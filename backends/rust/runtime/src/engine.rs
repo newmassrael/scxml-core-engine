@@ -3036,10 +3036,15 @@ impl<P: StatePolicy> Engine<P> {
 
     /// Be served by `invokers`, the tree's, and hand them on to every child
     /// this machine holds now: a child a restore resumed holds children of its
-    /// own, resumed with it before its parent could hand it anything.
+    /// own, resumed with it before its parent could hand it anything. Its calls
+    /// of seams that wait are served by the tree's runner, if the root was
+    /// given one ([`serve_seam_calls`](Self::serve_seam_calls)).
     #[cfg(feature = "std")]
     pub fn adopt_host_invokers(&mut self, invokers: &crate::host_processor::TreeInvokers) {
         self.state.host_processors.adopt_tree_invokers(invokers);
+        // docs/adr/0243, D1: the calls of seams that wait this session makes are
+        // served by the runner the tree's root was given.
+        self.serve_own_seam_calls();
         self.policy.adopt_host_invokers_in_children(invokers);
     }
 
@@ -3125,82 +3130,43 @@ impl<P: StatePolicy> Engine<P> {
         engine.start_host_invoke(request, deadline_at, policy.own_session_id())
     }
 
-    /// Serve this session's calls of seams that wait (docs/adr/0243, D1): each
-    /// start is handed to `runner` as a [`crate::seam_call::SeamCall`], whose
-    /// body is the one `bodies`, the generated machine's table of them, gives
-    /// for its `<invoke>`, run over the host's `<Machine>Seams` `seams`, and
-    /// whose answer is posted to this engine's inbox as the ending of that
-    /// start. A cancel is handed to `runner` too.
+    /// Serve the calls of seams that wait of every session of this machine's
+    /// tree (docs/adr/0243, D1): called on the root, once, with the runner the
+    /// host keeps. Each start is handed to `runner` as a
+    /// [`crate::seam_call::SeamCall`], whose body is the one the machine of the
+    /// session that made the call gives for its `<invoke>`, run over that
+    /// machine's own host ([`StatePolicy::seam_calls`]), and whose answer is
+    /// posted to this engine's inbox as the ending of that start in that
+    /// session. A cancel is handed to `runner` too.
     ///
-    /// The calls are this session's alone, as a Mesh request is
-    /// ([`EngineState::register_mesh_rpc_invoker`]): `seams` is the host's
-    /// for this machine. A restored engine is served again before it is first
-    /// driven, and then starts each call the saved state held again, with
-    /// `restarted` set and under the identity it had. A start whose `<invoke>`
-    /// `bodies` does not know is refused, and the document receives
-    /// `error.execution`.
-    ///
-    /// `seams` is shared with the runner's threads, which lock it for the
-    /// time of a body, so the bodies of two calls do not run at once.
+    /// A child the root holds now, or starts or resumes later, is served by the
+    /// same runner (docs/adr/0045), as a type the host registers is. A restored
+    /// engine is served again before it is first driven, and then starts each
+    /// call the saved state held again, with `restarted` set and under the
+    /// identity it had. A start whose `<invoke>` the machine knows no body of is
+    /// refused, and the document receives `error.execution`.
     #[cfg(feature = "std")]
-    pub fn serve_seam_calls<S, R>(
-        &mut self,
-        seams: std::sync::Arc<std::sync::Mutex<S>>,
-        bodies: crate::seam_call::SeamCallBodies<S>,
-        mut runner: R,
-    ) where
-        S: Send + 'static,
+    pub fn serve_seam_calls<R>(&mut self, runner: R)
+    where
         R: crate::seam_call::SeamCallRunner + 'static,
         P: 'static,
         P::Payload: Send,
     {
-        use crate::host_processor::{
-            HostInvokeEnding, HostInvokeEvent, HostInvokeResponse, SEAM_INVOKE_TYPE,
-        };
-        use crate::seam_call::{SeamCall, SeamCallOutcome};
+        use crate::host_processor::{HostInvokeEnding, SEAM_INVOKE_TYPE};
+        use crate::seam_call::SeamCallOutcome;
         let inbox = self.inbox();
-        let handler: crate::host_processor::HostInvokeHandler = Box::new(move |event, _acting| {
-            let request = match event {
-                HostInvokeEvent::Start(request) => request,
-                HostInvokeEvent::Cancel(cancel) => {
-                    runner.cancel(cancel);
-                    return None;
-                }
-            };
-            let Some(body) = bodies(&request.invoke_id) else {
-                return Some(HostInvokeResponse {
-                    refusal: Some(crate::json::quote(&format!(
-                        "no call of a seam that waits is made at <invoke id='{}'>",
-                        request.invoke_id
-                    ))),
-                    ..HostInvokeResponse::default()
-                });
-            };
-            let identity = crate::seam_call::seam_call_identity(&request);
-            let invoke_id = request.invoke_id.clone();
-            let token = request.token;
-            let restarted = request.restarted;
-            let held = identity.clone();
-            let shared = std::sync::Arc::clone(&seams);
-            let work = Box::new(move || {
-                let mut seams = shared
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                body(&mut *seams, &request, &held)
-            });
-            let inbox = inbox.clone();
-            let ended = invoke_id.clone();
-            let delivery = Box::new(move |outcome: SeamCallOutcome| {
+        let deliver = std::sync::Arc::new(
+            move |session_id: &str, invoke_id: &str, token: u64, outcome: SeamCallOutcome| {
                 let (done, data) = match outcome {
                     SeamCallOutcome::Done(data) => (true, data),
                     SeamCallOutcome::Broke(data) => (false, data),
                 };
                 inbox
                     .post(crate::inbox::InboxInput::host_invoke_ending(
-                        None,
+                        Some(session_id),
                         HostInvokeEnding {
                             processor_type: SEAM_INVOKE_TYPE,
-                            invoke_id: &ended,
+                            invoke_id,
                             token,
                             done,
                             data: &data,
@@ -3208,15 +3174,33 @@ impl<P: StatePolicy> Engine<P> {
                         },
                     ))
                     .is_ok()
-            });
-            runner.start(SeamCall::new(
-                invoke_id, token, restarted, identity, work, delivery,
-            ));
-            None
-        });
-        self.state
-            .host_processors
-            .register_invoker(SEAM_INVOKE_TYPE, handler);
+            },
+        );
+        let tree = self.state.host_processors.tree_invokers().clone();
+        tree.serve_seam_calls(crate::seam_call::SeamServing::new(
+            Box::new(runner),
+            deliver,
+        ));
+        self.serve_own_seam_calls();
+        self.policy.adopt_host_invokers_in_children(&tree);
+    }
+
+    /// Be served by the runner of the tree's calls of seams that wait, if the
+    /// host gave the root one, for the calls this machine makes, if it makes
+    /// any: an invoker of this session's own, over this machine's host.
+    #[cfg(feature = "std")]
+    fn serve_own_seam_calls(&mut self) {
+        let Some(serving) = self.state.host_processors.tree_invokers().seam_serving() else {
+            return;
+        };
+        let Some(calls) = self.policy.seam_calls() else {
+            return;
+        };
+        let session_id = self.policy.own_session_id().to_string();
+        self.state.host_processors.register_invoker(
+            crate::host_processor::SEAM_INVOKE_TYPE,
+            crate::seam_call::SeamServing::invoker(&serving, session_id, calls),
+        );
     }
 
     /// End the host-run invocation of session `session_id` of this machine's

@@ -821,7 +821,7 @@
 {% for binding in seam_call.bindings %}
                 {{ binding | rust_in_predicate }}
 {% endfor %}
-                let answer = self.actions.{{ seam_call.accessor }}().{{ seam_call.method }}({{ seam_call.args }});
+                let answer = {{ host_receiver }}{{ seam_call.accessor }}().{{ seam_call.method }}({{ seam_call.args }});
                 match answer {
                     Ok(result) => engine.complete_seam_call(
                         "{{ invoke_info.invoke_id | escape_rust }}",

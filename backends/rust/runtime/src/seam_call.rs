@@ -5,12 +5,17 @@
 //! declared `<sce:operation waits="true">` ends off the engine's thread.
 //!
 //! The machine's start site checks the call's preconditions and starts a
-//! host-run invocation of the type [`SEAM_INVOKE_TYPE`], which the engine
-//! serves for its own session ([`Engine::serve_seam_calls`]): each start is
-//! handed, as a [`SeamCall`], to a [`SeamCallRunner`] the host keeps, which
-//! runs the body where it chooses, never on the engine's thread, and delivers
-//! what it answered through the engine's inbox (docs/adr/0084), as a host-run
-//! invocation's ending is. So the call is a running invocation of the saved
+//! host-run invocation of the type [`SEAM_INVOKE_TYPE`], which the root of the
+//! tree of sessions serves for every session of it
+//! ([`Engine::serve_seam_calls`]): each start is handed, as a [`SeamCall`], to
+//! the one [`SeamCallRunner`] the host keeps, which runs the body where it
+//! chooses, never on the engine's thread, and delivers what it answered through
+//! the root's inbox (docs/adr/0084) to the session that made the call, as a
+//! host-run invocation's ending is.
+//!
+//! The body runs over the session's own host, which the machine holds once, as
+//! a [`SharedHost`]: its acts reach the host through the same lock, so a body
+//! and an act of one machine never reach the host at once. So the call is a running invocation of the saved
 //! state, a restore starts it again with `restarted` set under the identity it
 //! had ([`seam_call_identity`]), a cancel tells the runner, and an ending that
 //! arrives after the start it names ended is refused by the token check.
@@ -23,10 +28,14 @@
 //! [`SEAM_INVOKE_TYPE`]: crate::host_processor::SEAM_INVOKE_TYPE
 //! [`Engine::serve_seam_calls`]: crate::Engine::serve_seam_calls
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use sce_forge_runtime::cbor;
 use sce_forge_runtime::codec::SceSink;
 
-use crate::host_processor::{HostInvokeCancel, HostInvokeRequest};
+use crate::host_processor::{
+    HostInvokeEvent, HostInvokeHandler, HostInvokeRequest, HostInvokeResponse,
+};
 
 /// What the body of a call that waits answered, carried into the machine as
 /// the ending of its invocation.
@@ -84,7 +93,30 @@ pub trait SeamCallRunner: Send {
     /// exited, or its deadline passed. A runner that can stop the call stops
     /// it; what the call delivers afterwards is refused by the engine, so one
     /// that cannot stop it may let it run out.
-    fn cancel(&mut self, cancel: HostInvokeCancel);
+    fn cancel(&mut self, cancel: SeamCallCancel);
+}
+
+/// A start of a call of a seam that waits that ended before its call
+/// completed, as the runner of the tree is told it: the session that made the
+/// call, since the sessions of one tree number their starts each on its own,
+/// the `<invoke>` that made it, and the start's token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamCallCancel {
+    /// The session whose call it is.
+    pub session_id: String,
+    /// The id of the `<invoke>` that made the call.
+    pub invoke_id: String,
+    /// The token of the start that ended.
+    pub token: u64,
+}
+
+impl SeamCallCancel {
+    /// Whether `call` is the start this cancel names.
+    pub fn names(&self, call: &SeamCall) -> bool {
+        call.session_id == self.session_id
+            && call.invoke_id == self.invoke_id
+            && call.token == self.token
+    }
 }
 
 /// The work of a call: its body over the host's seams.
@@ -94,9 +126,164 @@ type Work = Box<dyn FnOnce() -> SeamCallOutcome + Send>;
 /// inbox took it.
 type Delivery = Box<dyn FnOnce(SeamCallOutcome) -> bool + Send>;
 
+/// The making of the work of a call from the request that starts it and its
+/// identity: `None` for an `<invoke>` that makes no call that waits.
+type MakeWork = Box<dyn Fn(&HostInvokeRequest, &[u8]) -> Option<Work> + Send>;
+
+/// The delivery of what a call answered to the root's inbox, as the ending of
+/// the start of `<invoke id>` `invoke_id` of token `token` in the session
+/// `session_id`: whether the inbox took it.
+type Deliver = Arc<dyn Fn(&str, &str, u64, SeamCallOutcome) -> bool + Send + Sync>;
+
+/// The host of a machine whose document calls an operation that waits
+/// (docs/adr/0243, D1), held once: the machine reaches it through
+/// [`SharedHost::held`] for each of its acts, and the bodies of its calls
+/// reach the same value on the runner's threads ([`SharedHost::seam_calls`]).
+/// So the host is handed to the machine once, and no second value of its seams
+/// can drift from the one the machine acts on.
+///
+/// A body holds the host for the time it runs, so an act of the machine that
+/// comes while a body runs waits for it.
+pub struct SharedHost<A>(Arc<Mutex<A>>);
+
+impl<A> SharedHost<A> {
+    /// Hold `host`.
+    pub fn new(host: A) -> Self {
+        Self(Arc::new(Mutex::new(host)))
+    }
+
+    /// The host, for as long as the guard lives. A body or an act that
+    /// panicked left the host as it was, and it is still the machine's.
+    pub fn held(&self) -> MutexGuard<'_, A> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The calls of seams that wait this host serves: each runs the body
+    /// `bodies`, the generated machine's table of them, gives for its
+    /// `<invoke>`, over this host.
+    pub fn seam_calls(&self, bodies: SeamCallBodies<A>) -> SeamCalls
+    where
+        A: Send + 'static,
+    {
+        let host = Arc::clone(&self.0);
+        SeamCalls(Box::new(move |request, identity| {
+            let body = bodies(&request.invoke_id)?;
+            let host = Arc::clone(&host);
+            let request = request.clone();
+            let identity = identity.to_vec();
+            let work: Work = Box::new(move || {
+                let mut host = host.lock().unwrap_or_else(PoisonError::into_inner);
+                body(&mut *host, &request, &identity)
+            });
+            Some(work)
+        }))
+    }
+}
+
+impl<A> core::fmt::Debug for SharedHost<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SharedHost").finish_non_exhaustive()
+    }
+}
+
+/// The calls of seams that wait one session makes, as its machine serves them
+/// (`StatePolicy::seam_calls`): the work of each start, its body over the
+/// session's host.
+pub struct SeamCalls(MakeWork);
+
+impl core::fmt::Debug for SeamCalls {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SeamCalls").finish_non_exhaustive()
+    }
+}
+
+/// The serving of the calls of seams that wait of a whole tree of sessions
+/// (docs/adr/0045): the one runner the host gave the root
+/// ([`Engine::serve_seam_calls`](crate::Engine::serve_seam_calls)), and the
+/// delivery of what a call answered to the session that made it, through the
+/// root's inbox. Each session is served by an invoker of its own
+/// ([`SeamServing::invoker`]), which runs the session's bodies over the
+/// session's host and hands the call to this runner.
+pub(crate) struct SeamServing {
+    runner: Mutex<Box<dyn SeamCallRunner>>,
+    deliver: Deliver,
+}
+
+impl SeamServing {
+    /// Serve with `runner`, delivering through `deliver`.
+    pub(crate) fn new(runner: Box<dyn SeamCallRunner>, deliver: Deliver) -> Self {
+        Self {
+            runner: Mutex::new(runner),
+            deliver,
+        }
+    }
+
+    /// The runner, for one start or cancel. A runner that panicked is the
+    /// host's still.
+    fn runner(&self) -> MutexGuard<'_, Box<dyn SeamCallRunner>> {
+        self.runner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The invoker of the calls of one session, whose machine serves them as
+    /// `calls`: each start is handed to the runner as a [`SeamCall`] whose
+    /// work is the body `calls` makes, and whose answer is delivered as the
+    /// ending of that start in the session that made it; a cancel is handed to
+    /// the runner, naming `session_id`, the session's. A start whose
+    /// `<invoke>` makes no call that waits is refused, and the document
+    /// receives `error.execution`.
+    pub(crate) fn invoker(
+        serving: &Arc<Self>,
+        session_id: String,
+        calls: SeamCalls,
+    ) -> HostInvokeHandler {
+        let serving = Arc::clone(serving);
+        Box::new(move |event, _acting| {
+            let request = match event {
+                HostInvokeEvent::Start(request) => request,
+                HostInvokeEvent::Cancel(cancel) => {
+                    serving.runner().cancel(SeamCallCancel {
+                        session_id: session_id.clone(),
+                        invoke_id: cancel.invoke_id,
+                        token: cancel.token,
+                    });
+                    return None;
+                }
+            };
+            let identity = seam_call_identity(&request);
+            let Some(work) = (calls.0)(&request, &identity) else {
+                return Some(HostInvokeResponse {
+                    refusal: Some(crate::json::quote(&format!(
+                        "no call of a seam that waits is made at <invoke id='{}'>",
+                        request.invoke_id
+                    ))),
+                    ..HostInvokeResponse::default()
+                });
+            };
+            let deliver = Arc::clone(&serving.deliver);
+            let session = request.session_id.clone();
+            let ended = request.invoke_id.clone();
+            let token = request.token;
+            let delivery: Delivery =
+                Box::new(move |outcome| deliver(&session, &ended, token, outcome));
+            let call = SeamCall::new(
+                request.session_id,
+                request.invoke_id,
+                token,
+                request.restarted,
+                identity,
+                work,
+                delivery,
+            );
+            serving.runner().start(call);
+            None
+        })
+    }
+}
+
 /// One start of a call of a seam that waits, handed to the host's
 /// [`SeamCallRunner`].
 pub struct SeamCall {
+    session_id: String,
     invoke_id: String,
     token: u64,
     restarted: bool,
@@ -106,10 +293,11 @@ pub struct SeamCall {
 }
 
 impl SeamCall {
-    /// A start of the call made at `<invoke id="invoke_id">`, its token
-    /// `token`, under `identity`, whose body is `work` and whose answer is
-    /// handed to `delivery`.
+    /// A start of the call made at `<invoke id="invoke_id">` in the session
+    /// `session_id`, its token `token`, under `identity`, whose body is
+    /// `work` and whose answer is handed to `delivery`.
     pub(crate) fn new(
+        session_id: String,
         invoke_id: String,
         token: u64,
         restarted: bool,
@@ -118,6 +306,7 @@ impl SeamCall {
         delivery: Delivery,
     ) -> Self {
         Self {
+            session_id,
             invoke_id,
             token,
             restarted,
@@ -127,12 +316,17 @@ impl SeamCall {
         }
     }
 
+    /// The session that makes the call.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     /// The id of the `<invoke>` that makes the call.
     pub fn invoke_id(&self) -> &str {
         &self.invoke_id
     }
 
-    /// The token of this start, which a [`HostInvokeCancel`] for it carries.
+    /// The token of this start, which a [`SeamCallCancel`] for it carries.
     pub fn token(&self) -> u64 {
         self.token
     }
@@ -168,6 +362,7 @@ impl SeamCall {
 impl core::fmt::Debug for SeamCall {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SeamCall")
+            .field("session_id", &self.session_id)
             .field("invoke_id", &self.invoke_id)
             .field("token", &self.token)
             .field("restarted", &self.restarted)

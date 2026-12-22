@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  relay.scxml - a statechart whose child session calls an operation that
+  waits (docs/adr/0243, D1): it starts asker.scxml beside it as its child,
+  forwards each external event to it (autoforward), and ends in relayed when
+  the child ends. It takes ask itself, doing nothing, so the event is one of
+  its own, which a host can hand it. The child's call of lookup.fetch is served by the runner the host gave
+  this machine, the root of the tree, over the host the child was built with.
+
+  backends/rust/tests/tests/a_seam_call_that_waits_is_started_again_after_a_restore.rs
+  runs it, and saves and restores it while the child's call runs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="relaying" datamodel="sce-static" name="relay">
+  <state id="relaying">
+    <invoke type="scxml" id="asker" src="asker.scxml" autoforward="true"/>
+    <transition event="ask"/>
+    <transition event="done.invoke.asker" target="relayed"/>
+  </state>
+  <final id="relayed"/>
+</scxml>

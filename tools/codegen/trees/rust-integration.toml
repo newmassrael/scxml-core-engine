@@ -213,14 +213,15 @@ keep = ["*_sm.rs"]
 # and tests/a_seam_call_that_waits_is_started_again_after_a_restore.rs runs it
 # over a body and a world of its own. The seam's unit is generated here beside
 # the machine, which names it as its sibling (`super::lookup`): no body of it is
-# proved, so no other crate holds it.
+# proved, so no other crate holds it. The machine is generated as the child of
+# `relay`, whose tree's runner serves the child's call too, in the same test.
 [[generation]]
 arguments = ["generate", "backends/rust/seam-conformance/documents/lookup.scxml", "-l", "rust", "-o", "{out}"]
 place = "backends/rust/tests/src/integration/waiting_seam_call"
 keep = ["lookup.rs"]
 
 [[generation]]
-arguments = ["generate", "backends/rust/seam-conformance/documents/asker.scxml", "-l", "rust", "-o", "{out}"]
+arguments = ["generate", "backends/rust/seam-conformance/documents/relay.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/waiting_seam_call"
 keep = ["*_sm.rs"]
 

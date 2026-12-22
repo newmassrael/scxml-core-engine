@@ -1287,6 +1287,17 @@ pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
     if model.imported_seams.is_empty() {
         return String::new();
     }
+    // docs/adr/0243, D1: the bodies of the calls that wait run over the host on
+    // the threads of the host's runner, so such a machine's host crosses them.
+    let (bound, crossing) = if makes_waiting_calls(model) {
+        (
+            ": Send",
+            "/// The bodies of its calls that wait run over the host on the threads of\n\
+             /// the host's runner (docs/adr/0243, D1).\n",
+        )
+    } else {
+        ("", "")
+    };
     let accessors: String = model
         .imported_seams
         .values()
@@ -1305,8 +1316,16 @@ pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
     format!(
         "/// The seams this machine imports, each by the checked caller the machine\n\
          /// calls it through (docs/adr/0170, the amendment of order step 6, item 9).\n\
-         pub trait {trait_name} {{\n{accessors}}}\n\n"
+         {crossing}pub trait {trait_name}{bound} {{\n{accessors}}}\n\n"
     )
+}
+
+/// Whether a call of an operation that waits is made by an `<invoke>` of
+/// `model` (docs/adr/0243, D1).
+pub(crate) fn makes_waiting_calls(model: &SCXMLModel) -> bool {
+    crate::forge::standard_host::host_invokes(model)
+        .filter_map(|info| info.seam_call.as_deref())
+        .any(|call| call.waits)
 }
 
 /// The Rust expression that makes `fault`, the `<Seam>Fault` the checked
@@ -1863,7 +1882,9 @@ pub(crate) fn rust_call_sites(
 #[derive(Debug, Clone)]
 pub(crate) struct RustSeamAct {
     /// The method the call goes through, on the host:
-    /// `self.actions.<accessor>().<method>`.
+    /// `self.actions.<accessor>().<method>`, or `self.actions.held()…` for a
+    /// machine that holds its host shared
+    /// ([`crate::forge::native_action::rust_host_receiver`]).
     pub call: String,
     /// The operation's parameters, each in the type a call carries it in, in
     /// the order the seam declares them, which is the order they are passed in.
@@ -1893,12 +1914,13 @@ pub(crate) struct RustSeamAct {
 /// call ([`acts`]), in the machine `machine_name`, by the name the action
 /// calls it by (item 8).
 fn rust_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, RustSeamAct> {
+    let host = crate::forge::native_action::rust_host_receiver(model);
     acts(model)
         .map(|(name, found)| {
             let imported = found.imported;
             let act = RustSeamAct {
                 call: format!(
-                    "self.actions.{}().{}",
+                    "{host}{}().{}",
                     accessor(&imported.alias),
                     crate::filters::to_snake_case(found.operation.name.clone())
                 ),

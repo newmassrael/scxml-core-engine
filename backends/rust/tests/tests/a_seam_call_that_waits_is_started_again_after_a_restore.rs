@@ -14,6 +14,11 @@
 //! calls. The world here is a ledger that answers `key + 2` and records the
 //! identity of each call it is handed; the runner holds each call it is given
 //! until the test runs it, so a call can be running when the machine is saved.
+//! The host is handed to the machine once: the bodies of its calls run over
+//! the host the machine holds, and the test reads the ledger through it.
+//!
+//! The same machine is the child of `relay.scxml` beside it, whose runner,
+//! given to the root of the tree, serves the child's call too (docs/adr/0045).
 //!
 //! Driven on `SceClock::Manual`: no case sleeps.
 
@@ -21,14 +26,15 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{
-    seam_call_identity, Engine, HostInvokeCancel, HostInvokeRequest, SceClock, SeamCall,
+    seam_call_identity, Engine, HostInvokeRequest, SceClock, SeamCall, SeamCallCancel,
     SeamCallOutcome, SeamCallRunner, SEAM_INVOKE_TYPE,
 };
 use sce_rust_tests::integration::waiting_seam_call::lookup::{
     Lookup, LookupCaller, LookupCalls, LookupWorld,
 };
 use sce_rust_tests::integration::waiting_seam_call::{
-    asker_seam_call_bodies, AskerActions, AskerPersist as _, AskerPolicy, AskerSeams, AskerState,
+    AskerActions, AskerPersist as _, AskerPolicy, AskerSeams, AskerState, RelayActions,
+    RelayPersist as _, RelayPolicy, RelayState,
 };
 
 /// The session id the machine is made with, which the identity of its call
@@ -106,7 +112,7 @@ type Policy = AskerPolicy<Host>;
 #[derive(Default)]
 struct Handed {
     calls: Vec<SeamCall>,
-    cancels: Vec<HostInvokeCancel>,
+    cancels: Vec<SeamCallCancel>,
 }
 
 /// A runner that holds each call it is given until the test runs it.
@@ -118,7 +124,7 @@ impl SeamCallRunner for Holding {
         self.0.lock().unwrap().calls.push(call);
     }
 
-    fn cancel(&mut self, cancel: HostInvokeCancel) {
+    fn cancel(&mut self, cancel: SeamCallCancel) {
         self.0.lock().unwrap().cancels.push(cancel);
     }
 }
@@ -142,26 +148,19 @@ impl Holding {
     }
 }
 
-/// The seams the runner's calls run over, shared with the test.
-type Seams = Arc<Mutex<Host>>;
-
-/// What the ledger has seen.
-fn seen(seams: &Seams) -> Vec<Vec<u8>> {
-    seams.lock().unwrap().lookup.world().seen.clone()
+/// What the ledger of the machine's host has seen.
+fn seen(engine: &Engine<Policy>) -> Vec<Vec<u8>> {
+    engine.policy().actions().lookup.world().seen.clone()
 }
 
 /// A machine that was asked, so its call of `fetch` was started, served by a
-/// runner over `seams`.
-fn asking(seams: &Seams) -> (Engine<Policy>, Holding) {
+/// runner over the host the machine holds.
+fn asking() -> (Engine<Policy>, Holding) {
     let runner = Holding::default();
     let mut engine =
         Engine::new(Policy::new_with_session_id(SESSION, Host::new()).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
-    engine.serve_seam_calls(
-        Arc::clone(seams),
-        asker_seam_call_bodies::<Host>,
-        runner.clone(),
-    );
+    engine.serve_seam_calls(runner.clone());
     let Ok(()) = engine.initialize();
     engine.raise_external_by_name("ask", "");
     engine.tick();
@@ -186,12 +185,12 @@ fn identity(start: u64) -> Vec<u8> {
 /// the call runs and restored; the world sees a second start under the same
 /// identity; the completion is taken once. Red if the restore tells the
 /// document the call was interrupted (`start_restored_host_invokes` reading a
-/// call of a seam as a request SCE sent), if the identity reads the token, or
-/// if a second completion of the start is taken.
+/// call of a seam as a request SCE sent), if the identity reads the token, if
+/// a second completion of the start is taken, or if the body runs over a host
+/// other than the one the machine holds (`SharedHost::seam_calls`).
 #[test]
 fn a_seam_call_that_waits_is_started_again_after_a_restore() {
-    let seams: Seams = Arc::new(Mutex::new(Host::new()));
-    let (engine, runner) = asking(&seams);
+    let (engine, runner) = asking();
     let first = runner.take_one();
     assert!(!first.restarted(), "the document's own start");
     assert_eq!(first.invoke_id(), "fetch");
@@ -205,7 +204,7 @@ fn a_seam_call_that_waits_is_started_again_after_a_restore() {
         "{:?}",
         made.outcome()
     );
-    assert_eq!(seen(&seams), [identity(1)]);
+    assert_eq!(seen(&engine), [identity(1)]);
     let saved = engine.save_at(SAVED_AT_MS).expect("saves");
     let [running] = saved.host_invokes.as_slice() else {
         panic!("one running invocation: {:?}", saved.host_invokes)
@@ -226,11 +225,7 @@ fn a_seam_call_that_waits_is_started_again_after_a_restore() {
     )
     .expect("restores");
     let runner = Holding::default();
-    engine.serve_seam_calls(
-        Arc::clone(&seams),
-        asker_seam_call_bodies::<Host>,
-        runner.clone(),
-    );
+    engine.serve_seam_calls(runner.clone());
     engine.tick();
     let again = runner.take_one();
     assert!(again.restarted(), "a restore's start");
@@ -246,9 +241,9 @@ fn a_seam_call_that_waits_is_started_again_after_a_restore() {
     };
     assert!(made.deliver(), "the inbox takes the answer");
     assert_eq!(
-        seen(&seams),
-        [identity(1), identity(1)],
-        "the world sees the same identity twice"
+        seen(&engine),
+        [identity(1)],
+        "the world of the restored machine's host sees the identity the first had"
     );
     engine.tick();
     assert_eq!(engine.terminal_state(), Some(AskerState::Answered));
@@ -263,14 +258,17 @@ fn a_seam_call_that_waits_is_started_again_after_a_restore() {
 /// leaving it out), or if the ending is taken after the cancel.
 #[test]
 fn a_completion_after_a_cancel_is_dropped() {
-    let seams: Seams = Arc::new(Mutex::new(Host::new()));
-    let (mut engine, runner) = asking(&seams);
+    let (mut engine, runner) = asking();
     let call = runner.take_one();
     let token = call.token();
     engine.raise_external_by_name("leave", "");
     engine.tick();
     assert_eq!(standing_in(&engine), [AskerState::Away]);
     assert_eq!(runner.cancels(), [("fetch".to_string(), token)]);
+    assert!(
+        runner.0.lock().unwrap().cancels[0].names(&call),
+        "the cancel names the call, in the session that made it"
+    );
 
     assert!(call.run(), "the inbox takes it, and the engine refuses it");
     engine.tick();
@@ -288,8 +286,7 @@ fn a_completion_after_a_cancel_is_dropped() {
 /// `error.invoke.fetch` in place of the seam's event.
 #[test]
 fn a_call_not_completed_within_its_bound_is_late() {
-    let seams: Seams = Arc::new(Mutex::new(Host::new()));
-    let (mut engine, runner) = asking(&seams);
+    let (mut engine, runner) = asking();
     let call = runner.take_one();
     engine.advance_time_ms(4);
     assert_eq!(standing_in(&engine), [AskerState::Asking], "not due yet");
@@ -304,20 +301,138 @@ fn a_call_not_completed_within_its_bound_is_late() {
 /// site hands the runner a call whose precondition does not hold.
 #[test]
 fn a_call_whose_precondition_fails_is_never_handed_to_the_runner() {
-    let seams: Seams = Arc::new(Mutex::new(Host::new()));
     let runner = Holding::default();
     let mut engine =
         Engine::new(Policy::new_with_session_id(SESSION, Host::new()).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
-    engine.serve_seam_calls(
-        Arc::clone(&seams),
-        asker_seam_call_bodies::<Host>,
-        runner.clone(),
-    );
+    engine.serve_seam_calls(runner.clone());
     let Ok(()) = engine.initialize();
     engine.raise_external_by_name("blank", "");
     engine.tick();
     assert!(runner.0.lock().unwrap().calls.is_empty());
     assert_eq!(engine.terminal_state(), Some(AskerState::Broken));
-    assert!(seen(&seams).is_empty());
+    assert!(seen(&engine).is_empty());
+}
+
+/// The session id the root of the tree, `relay`, is made with.
+const ROOT: &str = "relay-root";
+
+/// The session id of the child `relay` starts, as the root names it: its own,
+/// and what the child was started under.
+const CHILD: &str = "relay-root.relaying.1.asker";
+
+/// The host of `relay`, which builds the host of the child it starts: a
+/// child's host is its parent's host's to choose (docs/adr/0005, decision 6).
+struct Front;
+
+impl RelayActions for Front {
+    type ActionsForAsker = Host;
+
+    fn actions_for_asker(&mut self) -> Host {
+        Host::new()
+    }
+}
+
+type Relay = RelayPolicy<Front>;
+
+/// The identity of start `start` of the call in the child's session.
+fn child_identity(start: u64) -> Vec<u8> {
+    seam_call_identity(&HostInvokeRequest {
+        session_id: CHILD.to_string(),
+        invoke_id: "fetch".to_string(),
+        start,
+        ..HostInvokeRequest::default()
+    })
+}
+
+/// A tree whose child was asked, so the child's call of `fetch` was started,
+/// served by a runner the host gave the root.
+fn relaying() -> (Engine<Relay>, Holding) {
+    let runner = Holding::default();
+    let mut engine = Engine::new(Relay::new_with_session_id(ROOT, Front).expect("an Nmtoken"));
+    engine.set_clock(SceClock::Manual(0));
+    engine.serve_seam_calls(runner.clone());
+    let Ok(()) = engine.initialize();
+    engine.raise_external_by_name("ask", "");
+    // The root's step forwards the event to the child, which takes it as the
+    // root next ticks its children.
+    settle(&mut engine);
+    (engine, runner)
+}
+
+/// Tick the tree until what reached one session has reached the next: an event
+/// the root forwards reaches the child as the root next ticks it, and the
+/// child's end reaches the root as it next steps. A few ticks, each a no-op
+/// once the tree is settled.
+fn settle(engine: &mut Engine<Relay>) {
+    for _ in 0..3 {
+        engine.tick();
+    }
+}
+
+/// docs/adr/0243, D1, with docs/adr/0045: a child session's call of an
+/// operation that waits is served by the runner the host gave the root of the
+/// tree, under the child's identity, and its answer reaches the child, which
+/// ends, and so the root. Red if a child is not served by the tree's runner
+/// (`Engine::adopt_host_invokers` registering no invoker for its calls, so the
+/// runner is handed nothing), or if the answer is posted to the root's own
+/// session and not the child's (`Engine::serve_seam_calls` naming no session).
+#[test]
+fn a_child_sessions_call_that_waits_is_served_by_the_runner_its_root_was_given() {
+    let (mut engine, runner) = relaying();
+    let call = runner.take_one();
+    assert!(!call.restarted(), "the child's own start");
+    assert_eq!(call.session_id(), CHILD);
+    assert_eq!(
+        call.identity(),
+        child_identity(1).as_slice(),
+        "the call is the child's session's"
+    );
+    let made = call.perform();
+    assert!(
+        matches!(made.outcome(), SeamCallOutcome::Done(_)),
+        "{:?}",
+        made.outcome()
+    );
+    assert!(made.deliver(), "the root's inbox takes the answer");
+    settle(&mut engine);
+    assert_eq!(engine.terminal_state(), Some(RelayState::Relayed));
+}
+
+/// docs/adr/0243, D1, with docs/adr/0045: the tree is saved while its child's
+/// call runs and restored; the runner given to the restored root starts the
+/// child's call again, under the identity it had. Red if the root's runner is
+/// not handed to the children a restore resumed before it was given
+/// (`Engine::serve_seam_calls` not calling `adopt_host_invokers_in_children`),
+/// so the child's restart finds no invoker and the runner is handed nothing.
+#[test]
+fn a_child_sessions_call_is_started_again_through_the_runner_of_a_restored_root() {
+    let (engine, runner) = relaying();
+    let first = runner.take_one();
+    assert_eq!(first.identity(), child_identity(1).as_slice());
+    let text = engine.save_at(SAVED_AT_MS).expect("saves").to_json();
+    drop(engine);
+    drop(first);
+
+    let restored = SavedState::from_json(&text).expect("reads");
+    let mut engine = Engine::<Relay>::restore_with(
+        Relay::new(Front),
+        &restored,
+        SceClock::Manual(0),
+        SAVED_AT_MS + 1,
+    )
+    .expect("restores");
+    let runner = Holding::default();
+    engine.serve_seam_calls(runner.clone());
+    settle(&mut engine);
+    let again = runner.take_one();
+    assert!(again.restarted(), "a restore's start");
+    assert_eq!(
+        again.identity(),
+        child_identity(1).as_slice(),
+        "the child's call, under the identity it had"
+    );
+    assert!(again.run(), "the root's inbox takes the answer");
+    settle(&mut engine);
+    assert_eq!(engine.terminal_state(), Some(RelayState::Relayed));
 }
