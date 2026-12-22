@@ -13,10 +13,13 @@
 // build script, tree `rust-static-datamodel`); only the system adapter, which
 // plays the system under test, is written here.
 
+use std::sync::PoisonError;
+
 use sce_rust_runtime::portable::Inline;
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, Instant, LogKind, Message, ModuleParameters,
-    SystemAdapter, Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, LogKind, Message,
+    ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
+    Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     codec_message_configuration, codec_message_frame_arm, codec_message_frame_message,
@@ -41,9 +44,21 @@ const PING: [u8; 8] = [0x05, 0x01, 0x01, 0x07, 0x01, 0x02, 0xAA, 0xBB];
 const OTHER: [u8; 5] = [0x05, 0x00, 0x09, 0x12, 0x34];
 
 /// The system under test on the system port `sut`: it hands the run its
-/// octets at the start, as a frame, and is sent nothing.
+/// input at the start, a frame, and is sent nothing.
 struct Sender {
-    octets: Option<Vec<u8>>,
+    input: Option<Crossing>,
+}
+
+impl Sender {
+    /// The system under test that hands the run the frame `octets`.
+    fn of_octets(octets: &[u8]) -> Self {
+        Sender {
+            input: Some(Crossing::Octets {
+                type_name: FRAME.to_string(),
+                octets: octets.to_vec(),
+            }),
+        }
+    }
 }
 
 impl SystemAdapter for Sender {
@@ -52,21 +67,13 @@ impl SystemAdapter for Sender {
     }
 
     fn next_input(&self) -> Option<Instant> {
-        self.octets.as_ref().map(|_| 0)
+        self.input.as_ref().map(|_| 0)
     }
 
     fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.octets
+        self.input
             .take()
-            .map(|octets| {
-                (
-                    "sut".to_string(),
-                    Crossing::Octets {
-                        type_name: FRAME.to_string(),
-                        octets,
-                    },
-                )
-            })
+            .map(|input| ("sut".to_string(), input))
             .into_iter()
             .collect()
     }
@@ -79,9 +86,7 @@ fn run(octets: &[u8]) -> Vec<CaseResult> {
         &codec_message_suite::suite(),
         &Features::default(),
         move |_: &str| -> Option<Box<dyn SystemAdapter>> {
-            Some(Box::new(Sender {
-                octets: Some(octets.clone()),
-            }))
+            Some(Box::new(Sender::of_octets(&octets)))
         },
         &ModuleParameters::default(),
     )
@@ -186,4 +191,81 @@ fn an_octet_past_the_frame_is_refused() {
         .expect("the frame is a codec type of the configuration")
         .expect_err("an octet past the frame is refused");
     assert!(refusal.contains("1 octets follow"), "{refusal}");
+}
+
+/// The suite's run, its system under test handing the case `input`, through
+/// a recorder (docs/adr/0102, section 3), with what the recorder saw cross.
+fn recorded(input: Crossing) -> (Vec<CaseResult>, Recorded) {
+    let mut record = None;
+    let results = run_suite(
+        &codec_message_suite::suite(),
+        &Features::default(),
+        |_: &str| -> Option<Box<dyn SystemAdapter>> {
+            let sender = Sender {
+                input: Some(input.clone()),
+            };
+            let recorder =
+                RecordingAdapter::wrapping(Box::new(sender), codec_message_configuration::CODECS);
+            record = Some(recorder.record());
+            Some(Box::new(recorder))
+        },
+        &ModuleParameters::default(),
+    )
+    .expect("the suite declares no module parameter");
+    let record = record.expect("the case was given its adapter");
+    let recorded = record
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    (results, recorded)
+}
+
+/// docs/adr/0102, section 3: a recorder records a frame as the octets it
+/// crossed as, whether the system under test handed the run its octets or
+/// its value, which the configuration's door encodes, at the instant the run
+/// took it; the tester sends nothing, so the record's outputs are empty. The
+/// record replays to the run it records.
+#[test]
+fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
+    for input in [
+        Crossing::Octets {
+            type_name: FRAME.to_string(),
+            octets: PING.to_vec(),
+        },
+        Crossing::Value(decoded(&PING)),
+    ] {
+        let (results, crossed) = recorded(input);
+        assert_eq!(results.len(), 1);
+        let outcome = &results[0];
+        assert_eq!(
+            outcome.result.verdict,
+            Verdict::Pass,
+            "{:?}",
+            outcome.result.log
+        );
+        assert_eq!(
+            crossed.inputs,
+            [TraceMessage {
+                at: 0,
+                port: "sut".to_string(),
+                message_type: FRAME.to_string(),
+                payload: TracePayload::Octets(PING.to_vec()),
+            }]
+        );
+        assert!(crossed.outputs.is_empty(), "{:?}", crossed.outputs);
+        let suite = codec_message_suite::suite();
+        let trace = crossed.trace(&suite.name, &outcome.test_case);
+        let replayed = run_suite_with_traces(
+            &suite,
+            &Features::default(),
+            |_: &str| Ok(trace.clone()),
+            &ModuleParameters::default(),
+        )
+        .expect("the suite declares no module parameter");
+        assert_eq!(
+            replayed[0].canonical_log(&suite.name),
+            outcome.canonical_log(&suite.name),
+            "the record replays to the run it records"
+        );
+    }
 }

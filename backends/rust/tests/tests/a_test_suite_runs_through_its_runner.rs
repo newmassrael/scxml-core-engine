@@ -269,6 +269,13 @@ fn expected_logs_dir() -> std::path::PathBuf {
     runtime_dir().join("expected_logs")
 }
 
+/// The directory of the expected record of each committed trace, `<test
+/// case>.json` each: the canonical trace a reviewed run's recorder wrote of
+/// it (docs/adr/0102, section 3), with one newline after it.
+fn expected_records_dir() -> std::path::PathBuf {
+    runtime_dir().join("expected_records")
+}
+
 /// The world that selects every test case of the suite, so that the runner
 /// replays every trace of the directory.
 const EVERY_FEATURE: &str = "ptcs,removal,guard";
@@ -331,6 +338,34 @@ fn assert_every_log_is_its_expected_log(logs: &std::path::Path) {
     );
 }
 
+/// docs/adr/0102, C-8: every record the runner wrote into `records`,
+/// `<case>.json`, is the expected record of its case byte for byte, and the
+/// runner wrote a record for every expected record and nothing else.
+fn assert_every_record_is_its_expected_record(records: &std::path::Path) {
+    let expected = file_names(&expected_records_dir());
+    let written = file_names(records);
+    for name in &written {
+        let path = expected_records_dir().join(name);
+        let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "the record {name} has no expected record {}: {e}",
+                path.display()
+            )
+        });
+        let record = std::fs::read_to_string(records.join(name)).expect("the record is read");
+        assert_eq!(
+            record,
+            want.strip_suffix('\n')
+                .unwrap_or_else(|| panic!("the expected record {name} ends in one newline")),
+            "the record {name} is not its expected record"
+        );
+    }
+    assert_eq!(
+        written, expected,
+        "the runner wrote a record of each case that has an expected record, and of no other"
+    );
+}
+
 /// docs/SCE_TTCN3_LANE.md §10.5: the generated suite replayed from the
 /// committed trace of `answers_the_job` writes the test log every runtime
 /// writes of it, byte for byte: the configuration's unit reads the reply from
@@ -385,13 +420,20 @@ fn run_program(logs: &std::path::Path, args: &[&str]) -> std::process::Output {
 /// its world selects against its trace and writes `<case>.log.json`, the
 /// canonical log with nothing after it, and prints each case's verdict. In the
 /// world of every feature it replays every trace of the directory, and each
-/// log it writes is its case's expected log (§12, §13.1 S2). A module
-/// parameter's value on its command line replaces its default, and one the
-/// suite does not declare is refused with exit status 2 before any case runs.
+/// log it writes is its case's expected log (§12, §13.1 S2); given
+/// `--record-dir`, each record it writes there is its case's expected record
+/// (docs/adr/0102, C-8). A module parameter's value on its command line
+/// replaces its default, and one the suite does not declare is refused with
+/// exit status 2 before any case runs.
 #[test]
 fn the_suites_runner_program_writes_the_log_of_each_trace() {
     let logs = log_dir("every");
-    let output = run_program(&logs, &["--world", EVERY_FEATURE]);
+    let records = log_dir("every-record");
+    let record_dir = records.to_string_lossy().into_owned();
+    let output = run_program(
+        &logs,
+        &["--world", EVERY_FEATURE, "--record-dir", &record_dir],
+    );
     assert!(
         output.status.success(),
         "{}",
@@ -403,7 +445,9 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
          answers_before_the_guard error\n"
     );
     assert_every_log_is_its_expected_log(&logs);
+    assert_every_record_is_its_expected_record(&records);
     std::fs::remove_dir_all(&logs).expect("the logs are removed");
+    std::fs::remove_dir_all(&records).expect("the records are removed");
 
     let logs = log_dir("overridden");
     let output = run_program(&logs, &["--world", "", "--module-parameter", "job=9"]);

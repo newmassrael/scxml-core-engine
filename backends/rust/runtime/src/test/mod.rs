@@ -31,6 +31,12 @@
 //! docs/adr/0102, section 2.2). [`run_suite_with_traces`] runs a suite so, and
 //! [`runner`] is the program of a generated suite that does.
 //!
+//! What crosses the system adapter of a run is recorded by a
+//! [`RecordingAdapter`], which wraps any adapter, as a trace of the test case
+//! with its `outputs` (docs/adr/0102, section 3), which a replay plays again;
+//! [`record_suite_with_traces`] records a replay so, which the runner's
+//! `--record-dir` writes.
+//!
 //! ⚠ `std` only: a run holds its components' values, queues and log on the heap.
 
 #![cfg(feature = "std")]
@@ -40,6 +46,7 @@ mod crossing;
 pub mod from_canonical;
 mod module_parameters;
 mod port;
+mod recorder;
 mod run;
 pub mod runner;
 mod suite;
@@ -51,13 +58,14 @@ mod verdict;
 pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
 pub use module_parameters::{ModuleParameterValue, ModuleParameters};
 pub use port::{message_value, Duration, Instant, Message, MessageValue, Port, TestValue};
+pub use recorder::{Record, Recorded, RecordingAdapter};
 pub use run::{
     receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
     MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun, MTC_NAME,
 };
 pub use suite::{
-    enabled, run_suite, run_suite_with_traces, CaseResult, Execute, Features, OverrideRefusal,
-    Selection, Suite, TestCase,
+    enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
+    Features, OverrideRefusal, RecordedCase, Selection, Suite, TestCase,
 };
 pub use test_log::{TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS};
 pub use timer::{Timer, TimerStatus};

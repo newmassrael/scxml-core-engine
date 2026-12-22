@@ -11,7 +11,7 @@
 //! binary target. The command line is the same on every backend:
 //!
 //! ```text
-//! <runner> --trace-dir <dir> --log-dir <dir> [--world <feature>,…] [--module-parameter <id>=<value>]…
+//! <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,…] [--module-parameter <id>=<value>]…
 //! ```
 //!
 //! - `--trace-dir`: the directory of the traces, `<test case>.json` each
@@ -19,6 +19,11 @@
 //! - `--log-dir`: the directory the logs are written to, `<test case>.log.json`
 //!   each, the canonical test log's text with nothing after it
 //!   (`schemas/sce-test-log.v1.schema.json`), made where it is missing;
+//! - `--record-dir`: the directory the records are written to, `<test case>.json`
+//!   each, the canonical text of the trace of what crossed the system adapter
+//!   of the run, its `outputs` given, with nothing after it (docs/adr/0102,
+//!   section 3), made where it is missing; none is written where it is not
+//!   given, nor for a test case that ended before its trace was played;
 //! - `--world`: the features the world enables, by name, separated by commas;
 //!   none where it is not given (ADR 0057 §2);
 //! - `--module-parameter`: a module parameter's value in place of its default,
@@ -30,8 +35,13 @@
 //! written, the reason on the standard error (P13). The exit status is 0 when
 //! every selected test case ran and its log was written, whatever its
 //! verdict: the verdict is the log's. It is 2 when the command line is not
-//! one of the above, a module parameter's value is refused, or a log cannot
-//! be written.
+//! one of the above, a module parameter's value is refused, or a log or a
+//! record cannot be written.
+//!
+//! The record of a replay is a trace of the same test case (`--record-dir`):
+//! the same inputs, each at the instant the run took it, a value of a codec
+//! type as the octets its codec encodes it to, and the run's sends to the
+//! system ports. Replayed, it is the same run.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,7 +49,9 @@ use std::process::ExitCode;
 use super::from_canonical;
 use super::module_parameters::{ModuleParameterValue, ModuleParameters};
 use super::run::LogKind;
-use super::suite::{run_suite_with_traces, Features, OverrideRefusal, Suite};
+use super::suite::{
+    record_suite_with_traces, run_suite_with_traces, Features, OverrideRefusal, RecordedCase, Suite,
+};
 use super::trace::{Trace, TraceRefusal};
 use crate::json::Value;
 use crate::saved_state::{bytes_to_saved, SavedValue};
@@ -52,7 +64,8 @@ pub type ParameterReader = fn(&str, &str) -> Result<ModuleParameterValue, Overri
 
 /// The program's usage line.
 pub const USAGE: &str = "usage: <runner> --trace-dir <dir> --log-dir <dir> \
-                         [--world <feature>,...] [--module-parameter <id>=<value>]...";
+                         [--record-dir <dir>] [--world <feature>,...] \
+                         [--module-parameter <id>=<value>]...";
 
 /// What the command line asks of the runner.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,6 +74,9 @@ pub struct RunnerOptions {
     pub trace_dir: PathBuf,
     /// The directory the logs are written to, `<test case>.log.json` each.
     pub log_dir: PathBuf,
+    /// The directory the records are written to, `<test case>.json` each;
+    /// none where no record is asked for.
+    pub record_dir: Option<PathBuf>,
     /// The features the world enables.
     pub world: Features,
     /// Each `--module-parameter`, its id and the literal it gives, in the order
@@ -74,6 +90,7 @@ impl RunnerOptions {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = RunnerOptions::default();
         let (mut trace_dir, mut log_dir, mut world) = (None, None, None);
+        let mut record_dir = None;
         // Every option takes one value: the line is read a pair at a time.
         let args: Vec<String> = args.into_iter().collect();
         for pair in args.chunks(2) {
@@ -83,6 +100,7 @@ impl RunnerOptions {
             match option.as_str() {
                 "--trace-dir" if trace_dir.is_none() => trace_dir = Some(PathBuf::from(value)),
                 "--log-dir" if log_dir.is_none() => log_dir = Some(PathBuf::from(value)),
+                "--record-dir" if record_dir.is_none() => record_dir = Some(PathBuf::from(value)),
                 "--world" if world.is_none() => world = Some(value.clone()),
                 "--module-parameter" => {
                     let (id, literal) = value
@@ -99,7 +117,7 @@ impl RunnerOptions {
                         .module_parameters
                         .push((id.to_string(), literal.to_string()));
                 }
-                "--trace-dir" | "--log-dir" | "--world" => {
+                "--trace-dir" | "--log-dir" | "--record-dir" | "--world" => {
                     return Err(format!("{option} is given twice"));
                 }
                 _ => return Err(format!("{option} is no option of the runner")),
@@ -107,6 +125,7 @@ impl RunnerOptions {
         }
         options.trace_dir = trace_dir.ok_or("--trace-dir is not given")?;
         options.log_dir = log_dir.ok_or("--log-dir is not given")?;
+        options.record_dir = record_dir;
         options.world = world
             .iter()
             .flat_map(|features| features.split(','))
@@ -148,20 +167,31 @@ pub fn main(
             Err(refused) => return usage(&format!("--module-parameter {id}={literal}: {refused}")),
         }
     }
-    let results = match run_suite_with_traces(
-        suite,
-        &options.world,
-        |test_case| read_trace(&options.trace_dir, test_case),
-        &overrides,
-    ) {
-        Ok(results) => results,
+    let traces = |test_case: &str| read_trace(&options.trace_dir, test_case);
+    let ran = match &options.record_dir {
+        Some(_) => record_suite_with_traces(suite, &options.world, traces, &overrides),
+        None => run_suite_with_traces(suite, &options.world, traces, &overrides).map(|cases| {
+            cases
+                .into_iter()
+                .map(|case| RecordedCase { case, record: None })
+                .collect()
+        }),
+    };
+    let ran = match ran {
+        Ok(ran) => ran,
         Err(refused) => return usage(refused.reason()),
     };
-    if let Err(error) = std::fs::create_dir_all(&options.log_dir) {
-        eprintln!("{} is not made: {error}", options.log_dir.display());
-        return ExitCode::from(2);
+    for dir in std::iter::once(&options.log_dir).chain(&options.record_dir) {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            eprintln!("{} is not made: {error}", dir.display());
+            return ExitCode::from(2);
+        }
     }
-    for result in &results {
+    for RecordedCase {
+        case: result,
+        record,
+    } in &ran
+    {
         for line in &result.result.log {
             if line.kind == LogKind::Error {
                 eprintln!("{}: {}: {}", result.test_case, line.component, line.detail);
@@ -173,6 +203,13 @@ pub fn main(
         if let Err(error) = std::fs::write(&path, result.canonical_log(&suite.name)) {
             eprintln!("{} is not written: {error}", path.display());
             return ExitCode::from(2);
+        }
+        if let (Some(dir), Some(record)) = (&options.record_dir, record) {
+            let path = dir.join(format!("{}.json", result.test_case));
+            if let Err(error) = std::fs::write(&path, record.canonical_text()) {
+                eprintln!("{} is not written: {error}", path.display());
+                return ExitCode::from(2);
+            }
         }
         println!("{} {}", result.test_case, result.result.verdict.name());
     }
@@ -268,6 +305,7 @@ mod tests {
         .expect("the program's command line");
         assert_eq!(options.trace_dir, PathBuf::from("traces"));
         assert_eq!(options.log_dir, PathBuf::from("logs"));
+        assert_eq!(options.record_dir, None);
         assert_eq!(
             options.world,
             Features::from(["ptcs".to_string(), "guard".to_string()])
@@ -282,12 +320,39 @@ mod tests {
         let bare = RunnerOptions::parse(args(&["--log-dir", "l", "--trace-dir", "t"]))
             .expect("no world and no parameter");
         assert!(bare.world.is_empty());
+        let recording = RunnerOptions::parse(args(&[
+            "--record-dir",
+            "records",
+            "--trace-dir",
+            "t",
+            "--log-dir",
+            "l",
+        ]))
+        .expect("a record directory");
+        assert_eq!(recording.record_dir, Some(PathBuf::from("records")));
         for (line, why) in [
             (args(&["--log-dir", "l"]), "--trace-dir is not given"),
             (args(&["--trace-dir", "t"]), "--log-dir is not given"),
             (
                 args(&["--trace-dir", "t", "--log-dir", "l", "--trace-dir", "u"]),
                 "--trace-dir is given twice",
+            ),
+            (
+                args(&[
+                    "--trace-dir",
+                    "t",
+                    "--log-dir",
+                    "l",
+                    "--record-dir",
+                    "r",
+                    "--record-dir",
+                    "s",
+                ]),
+                "--record-dir is given twice",
+            ),
+            (
+                args(&["--trace-dir", "t", "--log-dir", "l", "--record-dir"]),
+                "--record-dir is given no value",
             ),
             (
                 args(&["--trace-dir", "t", "--log-dir", "l", "--seed", "1"]),

@@ -194,13 +194,14 @@ in each program's usage. Design choice: a change to one is announced as a change
 Every backend's runner takes one command line, so the downstream's lane calls the seven alike (design choice):
 
 ```text
-<runner> --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
+<runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,...] [--module-parameter <id>=<value>]...
 ```
 
 | Option | Meaning |
 |---|---|
 | `--trace-dir <dir>` | the directory of the traces, `<test case>.json` each (§10.2) |
 | `--log-dir <dir>` | the directory the logs are written to, made where it is missing: `<test case>.log.json` each, the canonical log's text with nothing after it (TP §12.5) |
+| `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case that ended before its trace was played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
 | `--world <feature>,...` | the features the world enables, by name, separated by commas; none where it is not given (ADR 0057 §2) |
 | `--module-parameter <id>=<value>` | a module parameter's value in place of its default, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
 
@@ -209,8 +210,8 @@ for each, and nothing else on the standard output; every diagnostic of the run, 
 goes to the standard error. A test case whose trace is missing or refused (§10.2) ends with `error` (P13) and its log
 is written, the reason on the standard error. The exit status is 0 when every selected test case ran and its log was written, whatever
 its verdict, since the verdict is the log's; it is 2 when the command line is not this one, a module parameter's value
-is refused (a parameter the suite does not declare, or a literal that is no value of its type), or a log cannot be
-written. The runner is generated per suite as the `main` of the suite's unit, which a crate makes a program with a
+is refused (a parameter the suite does not declare, or a literal that is no value of its type), or a log or a record
+cannot be written. The runner is generated per suite as the `main` of the suite's unit, which a crate makes a program with a
 binary target of one line (Rust: `<suite>::main`, over `sce_rust_runtime::test::runner`).
 On Kotlin the program is the class of the suite's unit, `<package>.<Suite>Kt`, whose `main` calls
 `com.sce.runtime.test.runnerMain` (the tests module runs `runtime_suite`'s as `:sce-kotlin-tests:runRuntimeSuite`).
@@ -324,7 +325,8 @@ Slice S1 landed the surface as `SCE_WIRE_CONTRACTS.md` requires every surface to
   - Status: `pre-release`;
   - Shape governance: this document §10, and `backends/rust/runtime/src/test/trace.rs`, held by
     `sce-build/tests/a_test_trace_is_held_to_its_wire_schema.rs`;
-  - Producers: the corpus's traces, written by hand, and the downstream's recorder (DD §8.1);
+  - Producers: the corpus's traces, written by hand; the native runners' recorder, `--record-dir` (§4; Rust's
+    `sce_rust_runtime::test::RecordingAdapter`); and the downstream's recorder (DD §8.1);
   - Readers: the native trace players (§10.5) and the downstream's trace player.
 
 The reader refuses a text that is not JSON, not of the shape, out of the order of §10.2, or not the trace's one
@@ -400,6 +402,13 @@ What is in place, on Rust:
   against the trace `traces` gives for its name, and returns each one's result and canonical log; a test case whose
   trace is not given, is of another test case, or does not fit ends with `error` (P13) before it starts, naming why.
   The program of §4 is the suite unit's `main`, over `sce_rust_runtime::test::runner`.
+- The recorder. `RecordingAdapter` (`backends/rust/runtime/src/test/recorder.rs`) wraps any system adapter, the
+  player or a consumer's live one, and records what crosses it as a trace of the test case (docs/adr/0102, section 3):
+  each input at the instant the run takes it, the octets of a codec type (a value handed for one as the octets the
+  configuration's `CODECS` encodes it to) and the value of an event schema; each send to a system port at the instant
+  it is sent, as it crossed; an input due after the test case ended is not recorded. `record_suite_with_traces` is
+  `run_suite_with_traces` with each player wrapped, which the program's `--record-dir` writes (§4). A record
+  replays to the run it records.
 - The tests. The trace of `answers_the_job`, `sce-build/tests/fixtures/test_profile/runtime/traces/answers_the_job.json`,
   is the input the Rust suite runner's test adapter gives that test case, as a file; the generated `runtime_suite`
   replayed from it writes `expected_logs/answers_the_job.json` byte for byte, through `run_suite_with_traces` and
@@ -551,7 +560,9 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
   suite's runner program replays the whole directory of traces in the world of every feature
   (`ptcs,removal,guard`), and so does the runner run in the process on every backend but Rust; each backend's test
   holds every log written to its expected log byte for byte, and the set of logs written to the set of expected
-  logs. `sce-codegen check-trace` holds each trace to fit the suite (§10.4).
+  logs. `sce-codegen check-trace` holds each trace to fit the suite (§10.4). Each trace's expected record,
+  `expected_records/<test case>.json`, is the trace the runner's recorder writes of its run (`--record-dir`, §4;
+  docs/adr/0102, C-8), held byte for byte on Rust (`a_test_suite_runs_through_its_runner.rs`).
 - **`boundary_suite`** (`sce-build/tests/fixtures/test_profile/boundary/`) runs what `runtime_suite` leaves out of
   every run (§12.2), each test case in a world with no feature, its traces and expected logs under
   `sce-build/tests/fixtures/test_profile/runs/boundary_suite/` (design choice: every suite but `runtime_suite`
@@ -576,10 +587,12 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     `p.receive(t) -> value v { ... }` and `t.timeout { ... }` log them).
 
   The suite's Rust runner, `boundary_suite_runner`, replays the directory and each log is held to its expected log
-  (`backends/rust/tests/tests/the_corpus_replays_to_its_expected_logs.rs`); `sce-codegen check-trace` holds each
+  and each record to its expected record, `expected_records/<test case>.json` (docs/adr/0102, C-8), and the records
+  it writes replay to the same logs (`backends/rust/tests/tests/the_corpus_replays_to_its_expected_logs.rs`, which
+  holds `job_suite`, `orders_suite` and `nested_suite` the same way); `sce-codegen check-trace` holds each
   trace to fit the suite, and the validator holds its export (`a_ttcn3_export_is_validated_apart_from_the_exporter`).
-  The expected logs are written by the Rust runner, `scripts/regen_corpus_expected_logs.sh`, and reviewed before
-  they are committed. The other six backends replay the same directory through their runners run in place, each
+  The expected logs and records are written by the Rust runner, `scripts/regen_corpus_expected_logs.sh`, and
+  reviewed before they are committed. The other six backends replay the same directory through their runners run in place, each
   log held to the same expected log: Kotlin `ACorpusSuiteReplaysToItsExpectedLogsTest.kt`, Go
   `a_corpus_suite_replays_to_its_expected_logs_test.go` (and the program `cmd/boundary_suite_runner`), Swift
   `ACorpusSuiteReplaysToItsExpectedLogsTests.swift`, Python `test_a_corpus_suite_replays_to_its_expected_logs.py`,

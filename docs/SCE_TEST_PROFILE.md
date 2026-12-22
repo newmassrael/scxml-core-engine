@@ -2077,6 +2077,11 @@ announces the instant of its next one, which step 4 advances to when it is the l
 test case, an input on a port that is no system port of it, of a type its port does not take, with a value that
 does not belong to its type, or with octets of a type that is no codec type, ends the test case with `error` (P13)
 before it starts; the octets of a codec type are decoded in step 1, and the trace's outputs are not delivered.
+What crosses the system adapter of a run is recorded by a recorder, an adapter that wraps any other (docs/adr/0102,
+section 3; Rust: `RecordingAdapter`, `record_suite_with_traces`): each input at the `NOW` of the step 1 that takes it,
+as the octets of a codec type, a value handed for one as the octets the codec door encodes it to, or the value of an
+event schema, and each send to a system port at its `NOW`, as it crossed; its record is a trace of the test case with
+its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 

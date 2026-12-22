@@ -9,7 +9,7 @@
 //! only makes it a program.
 //!
 //! ```text
-//! nested_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
+//! nested_suite_runner --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,...] [--module-parameter <id>=<value>]...
 //! ```
 
 fn main() -> std::process::ExitCode {

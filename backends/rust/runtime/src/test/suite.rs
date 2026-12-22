@@ -18,11 +18,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use super::crossing::Codecs;
 use super::module_parameters::ModuleParameters;
 use super::port::Duration;
+use super::recorder::RecordingAdapter;
 use super::run::{
     Configuration, LogKind, LogRecord, MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun,
     MTC_NAME,
@@ -178,10 +179,12 @@ pub fn run_suite(
     mut adapters: impl FnMut(&str) -> Option<Box<dyn SystemAdapter>>,
     overrides: &ModuleParameters,
 ) -> Result<Vec<CaseResult>, OverrideRefusal> {
-    run_selected(suite, world, overrides, |test_case| {
+    let ran = run_selected(suite, world, overrides, |test_case| {
         adapters(&test_case.name)
+            .map(|adapter| (adapter, ()))
             .ok_or_else(|| "no system adapter is given for the test case".to_string())
-    })
+    })?;
+    Ok(ran.into_iter().map(|(result, _)| result).collect())
 }
 
 /// Runs the test cases of `suite` that `world` selects, each against its
@@ -202,29 +205,88 @@ pub fn run_suite_with_traces(
     mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
     overrides: &ModuleParameters,
 ) -> Result<Vec<CaseResult>, OverrideRefusal> {
-    run_selected(suite, world, overrides, |test_case| {
-        let refused = |refusal: TraceRefusal| format!("the trace is refused: {refusal}");
-        let trace = traces(&test_case.name).map_err(refused)?;
-        if trace.suite != suite.name || trace.test_case != test_case.name {
-            return Err(format!(
-                "the trace is of the test case '{}' of the suite '{}'",
-                trace.test_case, trace.suite
-            ));
-        }
-        let adapter = TraceAdapter::replaying(&trace, test_case.inputs).map_err(refused)?;
-        Ok(Box::new(adapter) as Box<dyn SystemAdapter>)
-    })
+    let ran = run_selected(suite, world, overrides, |test_case| {
+        let player = played(suite, test_case, &mut traces)?;
+        Ok((Box::new(player) as Box<dyn SystemAdapter>, ()))
+    })?;
+    Ok(ran.into_iter().map(|(result, _)| result).collect())
 }
 
-/// The runner of [`run_suite`] and [`run_suite_with_traces`]: the test cases
-/// `world` selects, each against the adapter `adapter_of` builds for it, or
-/// ended with `error` for the reason it gives where it builds none.
-fn run_selected(
+/// What the runner reports of one test case it ran with a recorder
+/// (docs/adr/0102, section 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedCase {
+    /// The test case's name, verdict and log.
+    pub case: CaseResult,
+    /// What crossed its system adapter, as a trace of the test case, `inputs`
+    /// and `outputs`; none for a test case that ended before its adapter was
+    /// built, across which nothing crossed.
+    pub record: Option<Trace>,
+}
+
+/// [`run_suite_with_traces`], with the player of each test case's trace
+/// wrapped in a [`RecordingAdapter`] (docs/adr/0102, section 3), which
+/// records what crosses it as the trace the runner's `--record-dir` writes
+/// (docs/SCE_TTCN3_LANE.md §4): replayed, a record is the run it records.
+pub fn record_suite_with_traces(
+    suite: &Suite,
+    world: &Features,
+    mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
+    overrides: &ModuleParameters,
+) -> Result<Vec<RecordedCase>, OverrideRefusal> {
+    let ran = run_selected(suite, world, overrides, |test_case| {
+        let player = played(suite, test_case, &mut traces)?;
+        let recorder = RecordingAdapter::wrapping(Box::new(player), test_case.codecs);
+        let record = recorder.record();
+        Ok((Box::new(recorder) as Box<dyn SystemAdapter>, record))
+    })?;
+    Ok(ran
+        .into_iter()
+        .map(|(case, record)| {
+            let record = record.map(|record| {
+                record
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .trace(&suite.name, &case.test_case)
+            });
+            RecordedCase { case, record }
+        })
+        .collect())
+}
+
+/// The player of the trace `traces` gives for `test_case` of `suite`, or why
+/// there is none: the trace is not given, is of another suite or test case,
+/// or does not fit the test case's configuration.
+fn played(
+    suite: &Suite,
+    test_case: &TestCase,
+    traces: &mut impl FnMut(&str) -> Result<Trace, TraceRefusal>,
+) -> Result<TraceAdapter, String> {
+    let refused = |refusal: TraceRefusal| format!("the trace is refused: {refusal}");
+    let trace = traces(&test_case.name).map_err(refused)?;
+    if trace.suite != suite.name || trace.test_case != test_case.name {
+        return Err(format!(
+            "the trace is of the test case '{}' of the suite '{}'",
+            trace.test_case, trace.suite
+        ));
+    }
+    TraceAdapter::replaying(&trace, test_case.inputs).map_err(refused)
+}
+
+/// The adapter of a test case, with what its builder keeps of it, or why it
+/// has none.
+type Adapted<S> = Result<(Box<dyn SystemAdapter>, S), String>;
+
+/// The runner of [`run_suite`], [`run_suite_with_traces`] and
+/// [`record_suite_with_traces`]: the test cases `world` selects, each against
+/// the adapter `adapter_of` builds for it, with what the builder keeps of it,
+/// or ended with `error` for the reason it gives where it builds none.
+fn run_selected<S>(
     suite: &Suite,
     world: &Features,
     overrides: &ModuleParameters,
-    mut adapter_of: impl FnMut(&TestCase) -> Result<Box<dyn SystemAdapter>, String>,
-) -> Result<Vec<CaseResult>, OverrideRefusal> {
+    mut adapter_of: impl FnMut(&TestCase) -> Adapted<S>,
+) -> Result<Vec<(CaseResult, Option<S>)>, OverrideRefusal> {
     let mut parameters = suite.module_parameters.clone();
     for (id, value) in overrides.values() {
         if !parameters.has(id) {
@@ -246,18 +308,21 @@ fn run_selected(
             .iter()
             .find(|id| !parameters.has(id))
         {
-            results.push(refused(
-                &test_case.name,
-                format!(
-                    "the test case reads the module parameter '{missing}', which is given no value"
+            results.push((
+                refused(
+                    &test_case.name,
+                    format!(
+                        "the test case reads the module parameter '{missing}', which is given no value"
+                    ),
                 ),
+                None,
             ));
             continue;
         }
-        let adapter = match adapter_of(test_case) {
-            Ok(adapter) => adapter,
+        let (adapter, kept) = match adapter_of(test_case) {
+            Ok(adapted) => adapted,
             Err(why) => {
-                results.push(refused(&test_case.name, why));
+                results.push((refused(&test_case.name, why), None));
                 continue;
             }
         };
@@ -269,10 +334,11 @@ fn run_selected(
             parameters.clone(),
         )
         .with_codecs(test_case.codecs);
-        results.push(CaseResult {
+        let result = CaseResult {
             test_case: test_case.name.clone(),
             result: run.run(),
-        });
+        };
+        results.push((result, Some(kept)));
     }
     Ok(results)
 }

@@ -7,6 +7,9 @@
 # authoritative one (§10.4), replays the suite's directory of traces in the
 # world that selects every test case, and each log it writes becomes
 # `expected_logs/<test case>.json`, the canonical log with one newline after it.
+# Given `--record-dir`, it also writes the record of each run, what crossed the
+# system adapter as a trace with its outputs (docs/adr/0102, section 3), which
+# becomes `expected_records/<test case>.json` the same way (C-8).
 # Every backend's test of the corpus is held to these files byte for byte, so a
 # file written here is reviewed against docs/SCE_TEST_PROFILE.md §12.5 before it
 # is committed: the bytes are what the run did, not what the run should do.
@@ -32,8 +35,8 @@ case "${1:-}" in
 esac
 
 PROFILE="sce-build/tests/fixtures/test_profile"
-# Each suite: its runner program, the directory of its traces and expected logs,
-# and the world that selects every test case. runtime_suite's runs stand beside
+# Each suite: its runner program, the directory of its traces, expected logs
+# and expected records, and the world that selects every test case. runtime_suite's runs stand beside
 # its documents; every other suite's under runs/<suite>.
 SUITES=(
     "runtime_suite_runner|$PROFILE/runtime|ptcs,removal,guard"
@@ -53,19 +56,24 @@ differ=0
 for entry in "${SUITES[@]}"; do
     IFS='|' read -r runner runs world <<< "$entry"
     logs="$TMP/$runner"
-    "$TARGET_DIR/debug/$runner" --trace-dir "$runs/traces" --log-dir "$logs" --world "$world" > "$TMP/$runner.out"
-    mkdir -p "$runs/expected_logs"
-    for log in "$logs"/*.log.json; do
-        case_name="$(basename "$log" .log.json)"
-        expected="$runs/expected_logs/$case_name.json"
-        if [ "$CHECK" -eq 1 ]; then
-            if ! { cat "$log"; printf '\n'; } | cmp -s - "$expected"; then
-                echo "differs: $expected" >&2
-                differ=1
+    records="$TMP/$runner.records"
+    "$TARGET_DIR/debug/$runner" --trace-dir "$runs/traces" --log-dir "$logs" \
+        --record-dir "$records" --world "$world" > "$TMP/$runner.out"
+    for pair in "expected_logs|$logs|.log.json" "expected_records|$records|.json"; do
+        IFS='|' read -r kind written suffix <<< "$pair"
+        mkdir -p "$runs/$kind"
+        for file in "$written"/*"$suffix"; do
+            case_name="$(basename "$file" "$suffix")"
+            expected="$runs/$kind/$case_name.json"
+            if [ "$CHECK" -eq 1 ]; then
+                if ! { cat "$file"; printf '\n'; } | cmp -s - "$expected"; then
+                    echo "differs: $expected" >&2
+                    differ=1
+                fi
+            else
+                { cat "$file"; printf '\n'; } > "$expected"
             fi
-        else
-            { cat "$log"; printf '\n'; } > "$expected"
-        fi
+        done
     done
     echo "$runner:"
     cat "$TMP/$runner.out"

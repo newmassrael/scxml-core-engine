@@ -623,8 +623,18 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    name and the enum of the tag of its arms. `codegen_matrix::CODEC_MESSAGE_BACKENDS` names Rust; every other backend
    keeps the refusal of step 2. Tests: `backends/rust/tests/tests/a_codec_message_crosses_its_door.rs` runs the
    fixture's suite AOT on the octets of a ping and of a catch-all frame (C-6 with a generated codec), and
-   `a_codec_is_a_message_type.rs` holds the configuration's door and the tester's generation. The recorder and the
-   runner's `--record-dir` (C-8) remain.
+   `a_codec_is_a_message_type.rs` holds the configuration's door and the tester's generation.
+   Third landing 2026-12-22: the recorder and the runner's `--record-dir` on Rust. `RecordingAdapter`
+   (`backends/rust/runtime/src/test/recorder.rs`) wraps any system adapter and records each input at the `NOW` the
+   run takes it, a value of a codec type as the octets the configuration's door encodes it to, and each send to a
+   system port as it crossed; `record_suite_with_traces` wraps each test case's player in it, and the runner writes
+   each record with `--record-dir`. An input the adapter hands the run at the instant a dynamic error ends it is
+   recorded, since it crossed; one due after the end is not. Every trace of the corpus has its expected record,
+   `expected_records/<test case>.json` beside its expected log, written by `scripts/regen_corpus_expected_logs.sh`.
+   Tests: C-8 on Rust, `the_corpus_replays_to_its_expected_logs.rs` and `a_test_suite_runs_through_its_runner.rs`,
+   which also replay the records to the same logs; the recorder's own cases in its module; and
+   `a_codec_message_crosses_its_door.rs`, which records a frame handed as its octets and as its value, both as its
+   octets, and replays the record to the same log.
 6. **The other six backends, one at a time**, in the order S1 took (Kotlin, C++, Go, Swift, Python, C11), each lifting
    the refusal of step 2 for itself as it lands. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,

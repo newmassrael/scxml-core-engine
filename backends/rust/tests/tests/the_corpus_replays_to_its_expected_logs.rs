@@ -13,6 +13,12 @@
 // The expected logs are the canonical logs a reviewed run of the Rust runner wrote
 // for each trace, written by `scripts/regen_corpus_expected_logs.sh` and committed;
 // the other backends are held to the same files.
+//
+// docs/adr/0102, C-8: the runner given `--record-dir` writes the record of each
+// trace, what crossed the system adapter of the run as a trace of its own with
+// its `outputs` (section 3), and each record is its expected record byte for
+// byte, `expected_records/<test case>.json`, written by the same script; the
+// records, replayed, are the same runs, so they write the same logs.
 
 use std::path::{Path, PathBuf};
 
@@ -72,7 +78,8 @@ const NESTED: Replayed = Replayed {
     verdicts: "nested_case pass\n",
 };
 
-/// The directory of the runs of `suite`: its `traces/` and `expected_logs/`.
+/// The directory of the runs of `suite`: its `traces/`, `expected_logs/` and
+/// `expected_records/`.
 fn runs_dir(suite: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../sce-build/tests/fixtures/test_profile/runs")
@@ -95,32 +102,35 @@ fn file_names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// A directory of the runner's logs for `suite`, made empty.
-fn log_dir(suite: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("sce-corpus-runner-{}-{suite}", std::process::id()));
+/// A directory of the runner's `what` for `suite`, made empty.
+fn out_dir(suite: &str, what: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sce-corpus-runner-{}-{suite}-{what}",
+        std::process::id()
+    ));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).expect("an earlier run's logs are removed");
     }
     dir
 }
 
-/// Runs the suite's runner over every trace of its directory, in the world that
-/// selects every test case, and holds what it prints to the verdicts it expects,
-/// every log it writes to its expected log, and the set of logs to the set of
-/// expected logs.
-fn replays(replayed: &Replayed) {
-    let runs = runs_dir(replayed.suite);
-    let logs = log_dir(replayed.suite);
-    let output = std::process::Command::new(replayed.runner)
+/// Runs the suite's runner over every trace of `traces`, in the world that
+/// selects every test case, writing its logs into `logs` and, where
+/// `records` is given, its records there, and holds what it prints to the
+/// verdicts it expects.
+fn run_runner(replayed: &Replayed, traces: &Path, logs: &Path, records: Option<&Path>) {
+    let mut command = std::process::Command::new(replayed.runner);
+    command
         .arg("--trace-dir")
-        .arg(runs.join("traces"))
+        .arg(traces)
         .arg("--log-dir")
-        .arg(&logs)
+        .arg(logs)
         .arg("--world")
-        .arg(replayed.world)
-        .output()
-        .expect("the runner program runs");
+        .arg(replayed.world);
+    if let Some(records) = records {
+        command.arg("--record-dir").arg(records);
+    }
+    let output = command.output().expect("the runner program runs");
     assert!(
         output.status.success(),
         "{}",
@@ -132,45 +142,72 @@ fn replays(replayed: &Replayed) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let expected_dir = runs.join("expected_logs");
-    let expected: Vec<String> = file_names(&expected_dir)
+}
+
+/// Holds every file the runner wrote into `written`, `<case><suffix>`, to the
+/// file `<case>.json` of `expected_dir` byte for byte, its one newline aside,
+/// and the set of cases written to the set of cases expected. `what` names
+/// the files in a failure.
+fn assert_each_is_expected(written: &Path, suffix: &str, expected_dir: &Path, what: &str) {
+    let expected: Vec<String> = file_names(expected_dir)
         .iter()
         .map(|name| {
             name.strip_suffix(".json")
-                .unwrap_or_else(|| panic!("the expected log {name} is a .json file"))
+                .unwrap_or_else(|| panic!("the expected {what} {name} is a .json file"))
                 .to_string()
         })
         .collect();
-    let written = file_names(&logs);
-    for name in &written {
+    let mut cases = Vec::new();
+    for name in file_names(written) {
         let case = name
-            .strip_suffix(".log.json")
-            .unwrap_or_else(|| panic!("the runner wrote {name}, which is no log of a case"));
+            .strip_suffix(suffix)
+            .unwrap_or_else(|| panic!("the runner wrote {name}, which is no {what} of a case"));
         let path = expected_dir.join(format!("{case}.json"));
         let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
-                "the case {case} has no expected log {}: {e}",
+                "the case {case} has no expected {what} {}: {e}",
                 path.display()
             )
         });
-        let log = std::fs::read_to_string(logs.join(name)).expect("the written log is read");
+        let text = std::fs::read_to_string(written.join(&name)).expect("the written file is read");
         assert_eq!(
-            log,
+            text,
             want.strip_suffix('\n')
-                .unwrap_or_else(|| panic!("the expected log of {case} ends in one newline")),
-            "the log of {case} of {} is not its expected log",
-            replayed.suite
+                .unwrap_or_else(|| panic!("the expected {what} of {case} ends in one newline")),
+            "the {what} of {case} in {} is not its expected {what}",
+            written.display()
         );
+        cases.push(case.to_string());
     }
-    let written: Vec<String> = written
-        .iter()
-        .map(|name| name.trim_end_matches(".log.json").to_string())
-        .collect();
     assert_eq!(
-        written, expected,
-        "the runner wrote a log of each case that has an expected log, and of no other"
+        cases, expected,
+        "the runner wrote a {what} of each case that has an expected {what}, and of no other"
     );
-    std::fs::remove_dir_all(&logs).expect("the logs are removed");
+}
+
+/// Runs the suite's runner over every trace of its directory, in the world that
+/// selects every test case, and holds what it prints to the verdicts it expects,
+/// every log it writes to its expected log and every record to its expected
+/// record (docs/adr/0102, C-8), and each set to the set expected. Then replays
+/// the records it wrote, which write the same logs again.
+fn replays(replayed: &Replayed) {
+    let runs = runs_dir(replayed.suite);
+    let logs = out_dir(replayed.suite, "logs");
+    let records = out_dir(replayed.suite, "records");
+    run_runner(replayed, &runs.join("traces"), &logs, Some(&records));
+    assert_each_is_expected(&logs, ".log.json", &runs.join("expected_logs"), "log");
+    assert_each_is_expected(&records, ".json", &runs.join("expected_records"), "record");
+    let replayed_logs = out_dir(replayed.suite, "replayed");
+    run_runner(replayed, &records, &replayed_logs, None);
+    assert_each_is_expected(
+        &replayed_logs,
+        ".log.json",
+        &runs.join("expected_logs"),
+        "log",
+    );
+    for dir in [logs, records, replayed_logs] {
+        std::fs::remove_dir_all(&dir).expect("the runner's files are removed");
+    }
 }
 
 #[test]

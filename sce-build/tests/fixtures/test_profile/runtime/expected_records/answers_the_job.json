@@ -1,0 +1,1 @@
+{"inputs":[{"at":"500","port":"sut","type":"job_reply","value":{"code":"0","job":"7"}}],"outputs":[{"at":"0","port":"sut","type":"job_request","value":{"job":"7"}}],"schema":"sce-test-trace.v1","suite":"runtime_suite","test_case":"answers_the_job"}
