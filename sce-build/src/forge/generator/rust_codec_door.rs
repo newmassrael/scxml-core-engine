@@ -15,25 +15,28 @@
 //! meets a list, a text or a byte string longer than the other side's bound
 //! answers `None`, which the door refuses as a codec failure (docs/adr/0102,
 //! section 2.3).
+//!
+//! A codec is named by the module of its unit as the import identity resolves it
+//! (docs/adr/0174, as amended 2026-12-22): its sibling, or the path the build names
+//! for it, which the configuration's unit holds to the digest of the document it
+//! was generated against, as it holds every unit it names by its path.
 
 use std::collections::BTreeSet;
 
-use super::rust_test_template::{rust_record_type, rust_union_type};
 use super::*;
 use crate::forge::codec_door::{DoorArm, DoorCodec, DoorField, DoorTag, DoorTagValue};
 use crate::forge::composed_lowering::rust_case_ident;
 use crate::forge::model::SceType;
 use crate::forge::record_view::{bits_mask, bits_type, FlagPart};
+use crate::forge::schema_unit_type::{rust_record_type, rust_union_type};
 
 /// The storage profile the door holds a codec's value at.
 const STORAGE: &str = "::sce_forge_runtime::codec::DefaultStorage";
 
-/// The module of the unit of `codec`, its sibling (`super::<snake>`).
-fn module(codec: &DoorCodec) -> String {
-    crate::forge::schema_unit_type::rust_unit_module(
-        &codec.name,
-        &crate::ForgeCompileOptions::default(),
-    )
+/// The module of the unit of `codec`: its sibling (`super::<snake>`), or the path
+/// the build names for it under `options` (docs/adr/0174, D1).
+fn module(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
+    crate::forge::schema_unit_type::rust_unit_module(&codec.name, options)
 }
 
 /// The name the unit of `codec` declares its value under.
@@ -43,29 +46,37 @@ fn struct_name(codec: &DoorCodec) -> String {
 
 /// The type of a value of `codec` the door holds: its owned form at the
 /// default profile, or the plain struct of a codec that takes no profile.
-fn codec_type(codec: &DoorCodec) -> String {
+fn codec_type(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
     if codec.generic {
-        format!("{}::{}Owned<{STORAGE}>", module(codec), struct_name(codec))
+        format!(
+            "{}::{}Owned<{STORAGE}>",
+            module(codec, options),
+            struct_name(codec)
+        )
     } else {
-        format!("{}::{}", module(codec), struct_name(codec))
+        format!("{}::{}", module(codec, options), struct_name(codec))
     }
 }
 
 /// The struct a value of `codec` is written with.
-fn codec_constructor(codec: &DoorCodec) -> String {
+fn codec_constructor(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
     if codec.generic {
-        format!("{}::{}In", module(codec), struct_name(codec))
+        format!("{}::{}In", module(codec, options), struct_name(codec))
     } else {
-        codec_type(codec)
+        codec_type(codec, options)
     }
 }
 
 /// The enum of the arms of the variant of `codec`.
-fn variant_enum(codec: &DoorCodec) -> String {
+fn variant_enum(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
     if codec.generic {
-        format!("{}::{}VariantIn", module(codec), struct_name(codec))
+        format!(
+            "{}::{}VariantIn",
+            module(codec, options),
+            struct_name(codec)
+        )
     } else {
-        format!("{}::{}Variant", module(codec), struct_name(codec))
+        format!("{}::{}Variant", module(codec, options), struct_name(codec))
     }
 }
 
@@ -319,7 +330,11 @@ fn codec_field(field: &DoorField, place: &str) -> String {
 
 /// The fields of the record view of the value of `codec` at `place`: each
 /// field's, then the case of its variant's arm, where it has one.
-fn view_members(codec: &DoorCodec, place: &str) -> Vec<String> {
+fn view_members(
+    codec: &DoorCodec,
+    place: &str,
+    options: &crate::ForgeCompileOptions,
+) -> Vec<String> {
     let mut fields: Vec<String> = codec
         .fields
         .iter()
@@ -329,26 +344,31 @@ fn view_members(codec: &DoorCodec, place: &str) -> Vec<String> {
         fields.push(format!(
             "{}: {}",
             crate::forge::record_view::ARM_FIELD,
-            view_arm(codec, arm, place)
+            view_arm(codec, arm, place, options)
         ));
     }
     fields
 }
 
 /// The record view of the value of `codec` at `place`, written as its struct.
-fn view_literal(codec: &DoorCodec, place: &str) -> String {
+fn view_literal(codec: &DoorCodec, place: &str, options: &crate::ForgeCompileOptions) -> String {
     format!(
         "{} {{ {} }}",
-        rust_record_type(&codec.record),
-        view_members(codec, place).join(", ")
+        rust_record_type(&codec.record, options),
+        view_members(codec, place, options).join(", ")
     )
 }
 
 /// The case of the union of the arms of `codec` the arm of its value at
 /// `place` is.
-fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
-    let union = rust_union_type(&arm.union);
-    let variants = variant_enum(codec);
+fn view_arm(
+    codec: &DoorCodec,
+    arm: &DoorArm,
+    place: &str,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    let union = rust_union_type(&arm.union, options);
+    let variants = variant_enum(codec, options);
     let mut arms: Vec<String> = arm
         .cases
         .iter()
@@ -367,7 +387,7 @@ fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
     if let Some(other) = &arm.other {
         let default = variant_arm_name(None);
         let case = rust_case_ident(crate::forge::record_view::OTHER_ARM);
-        let record = rust_record_type(&other.record);
+        let record = rust_record_type(&other.record, options);
         // The pair of the tag and a body whose arm its bits name is read
         // through its accessors; a tag beside its body is read in place.
         let (tag, body) = if other.dispatched {
@@ -375,7 +395,7 @@ fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
         } else {
             ("tag", "body")
         };
-        let held = view_members(&other.body, body);
+        let held = view_members(&other.body, body, options);
         let pattern = match (other.dispatched, held.is_empty()) {
             (true, _) => format!("{default}(pair)"),
             // A body the record holds no field of is not read.
@@ -395,25 +415,34 @@ fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
 /// A value of `codec` of its view at `place`, written as its struct: every
 /// field the view holds, the arm of its variant, and each field the encoding
 /// derives at its default, which the encode writes.
-fn codec_literal(codec: &DoorCodec, place: &str) -> String {
+fn codec_literal(codec: &DoorCodec, place: &str, options: &crate::ForgeCompileOptions) -> String {
     let mut fields: Vec<String> = codec
         .fields
         .iter()
         .map(|field| codec_field(field, place))
         .collect();
     if let Some(arm) = &codec.arm {
-        fields.push(format!("body: {}", codec_arm(codec, arm, place)));
+        fields.push(format!("body: {}", codec_arm(codec, arm, place, options)));
     }
     if codec.derives {
         fields.push("..Default::default()".to_string());
     }
-    format!("{} {{ {} }}", codec_constructor(codec), fields.join(", "))
+    format!(
+        "{} {{ {} }}",
+        codec_constructor(codec, options),
+        fields.join(", ")
+    )
 }
 
 /// The arm of the variant of `codec` the case of the view at `place` is.
-fn codec_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
-    let union = rust_union_type(&arm.union);
-    let variants = variant_enum(codec);
+fn codec_arm(
+    codec: &DoorCodec,
+    arm: &DoorArm,
+    place: &str,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    let union = rust_union_type(&arm.union, options);
+    let variants = variant_enum(codec, options);
     let mut arms: Vec<String> = arm
         .cases
         .iter()
@@ -432,17 +461,17 @@ fn codec_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
     if let Some(other) = &arm.other {
         let tag = format!(
             "{}::{}::new(case.{})?",
-            module(codec),
+            module(codec, options),
             super::rust_source::unknown_tag_type(&struct_name(codec)),
             other.tag
         );
-        let body = codec_literal(&other.body, "case");
+        let body = codec_literal(&other.body, "case", options);
         // A body whose arm the bits of the tag name is held with the tag as
         // one pair, whose constructor refuses a body of another arm.
         let value = if other.dispatched {
             format!(
                 "({}::{}::new({tag}, {body})?)",
-                module(codec),
+                module(codec, options),
                 super::rust_source::default_arm_type(&struct_name(codec))
             )
         } else {
@@ -463,12 +492,17 @@ fn codec_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
 
 /// The conversion of each value of `codec`, and of every codec it holds, into
 /// its record view, each codec once (`written`), appended to `items`.
-fn view_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Vec<String>) {
+fn view_items(
+    codec: &DoorCodec,
+    options: &crate::ForgeCompileOptions,
+    written: &mut BTreeSet<String>,
+    items: &mut Vec<String>,
+) {
     if !written.insert(codec.name.clone()) {
         return;
     }
     for held in held(codec) {
-        view_items(held, written, items);
+        view_items(held, options, written, items);
     }
     items.push(format!(
         "/// A value of the codec `{name}` as its record view, or `None` where it holds\n\
@@ -476,21 +510,26 @@ fn view_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Vec
          fn {function}(value: &{codec}) -> Option<{view}> {{\n    Some({literal})\n}}",
         name = codec.name,
         function = view_fn(codec),
-        codec = codec_type(codec),
-        view = rust_record_type(&codec.record),
-        literal = view_literal(codec, "value"),
+        codec = codec_type(codec, options),
+        view = rust_record_type(&codec.record, options),
+        literal = view_literal(codec, "value", options),
     ));
 }
 
 /// The conversion of each value of the record view of `codec`, and of every
 /// codec it holds, into a value of the codec, each codec once (`written`),
 /// appended to `items`.
-fn codec_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Vec<String>) {
+fn codec_items(
+    codec: &DoorCodec,
+    options: &crate::ForgeCompileOptions,
+    written: &mut BTreeSet<String>,
+    items: &mut Vec<String>,
+) {
     if !written.insert(codec.name.clone()) {
         return;
     }
     for held in held(codec) {
-        codec_items(held, written, items);
+        codec_items(held, options, written, items);
     }
     items.push(format!(
         "/// A value of the record view of the codec `{name}` as a value of the codec,\n\
@@ -499,20 +538,23 @@ fn codec_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Ve
          fn {function}(view: &{view}) -> Option<{codec}> {{\n    Some({literal})\n}}",
         name = codec.name,
         function = codec_fn(codec),
-        codec = codec_type(codec),
-        view = rust_record_type(&codec.record),
-        literal = codec_literal(codec, "view"),
+        codec = codec_type(codec, options),
+        view = rust_record_type(&codec.record, options),
+        literal = codec_literal(codec, "view", options),
     ));
 }
 
 /// A codec message type a system port carries, as its door crosses it: the
 /// name of its type in the test log, its door, the event a message of it
-/// travels under, and whether a port takes it in, which the door decodes.
+/// travels under, whether a port takes it in, which the door decodes, and the
+/// options of the configuration's compile, under which each codec is named
+/// (docs/adr/0174, as amended 2026-12-22).
 pub(super) struct DoorType<'a> {
     pub(super) type_name: String,
     pub(super) door: &'a DoorCodec,
     pub(super) event: String,
     pub(super) decoded: bool,
+    pub(super) options: &'a crate::ForgeCompileOptions,
 }
 
 /// What a configuration's unit declares of its codec door: the conversions,
@@ -524,9 +566,9 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
     let mut encoded = BTreeSet::new();
     for door in types {
         if door.decoded {
-            view_items(door.door, &mut viewed, &mut items);
+            view_items(door.door, door.options, &mut viewed, &mut items);
         }
-        codec_items(door.door, &mut encoded, &mut items);
+        codec_items(door.door, door.options, &mut encoded, &mut items);
     }
     let refusal = "::sce_rust_runtime::test::CodecRefusal";
     let message = "::sce_rust_runtime::test::Message";
@@ -551,7 +593,7 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
              \x20   }})?;\n\
              \x20   Ok({message}::new({event}, view, {literal}, canonical_{type_name}))\n\
              }}",
-            codec = codec_with_turbofish(door.door),
+            codec = codec_with_turbofish(door.door, door.options),
             view_fn = view_fn(door.door),
             event = door.event,
             literal = super::rust_test_template::rust_literal(type_name),
@@ -580,7 +622,7 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
              \x20   }})?;\n\
              \x20   {encoded}\n\
              }}",
-            view = rust_record_type(&door.door.record),
+            view = rust_record_type(&door.door.record, door.options),
             codec_fn = codec_fn(door.door),
         ));
     }
@@ -589,15 +631,15 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
 
 /// The type of a value of `codec` as a path an associated function is
 /// called through.
-fn codec_with_turbofish(codec: &DoorCodec) -> String {
+fn codec_with_turbofish(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
     if codec.generic {
         format!(
             "{}::{}Owned::<{STORAGE}>",
-            module(codec),
+            module(codec, options),
             struct_name(codec)
         )
     } else {
-        codec_type(codec)
+        codec_type(codec, options)
     }
 }
 

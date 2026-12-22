@@ -2401,9 +2401,12 @@ struct GenerateArgs {
     /// generated), and the importer is held, where the compiler meets both
     /// units (on Python, as it is imported), to the unit there being generated
     /// from the document it read (its `SCE_DOCUMENT_DIGEST`). Only an enum, an
-    /// event schema or an algorithm is named so, and only one a document of
-    /// the run imports, at any depth; a path the lane cannot spell is refused,
-    /// and a statechart refuses the flag by name.
+    /// event schema, an algorithm or, on Rust, a codec is named so, and only one
+    /// a document of the run imports, at any depth; a path the lane cannot spell
+    /// is refused. A statechart and a unit of the test profile take the flag on
+    /// the lanes that name an import by its path (C++ and Rust for a
+    /// statechart, Rust for the test profile) and refuse it by name on every
+    /// other (docs/adr/0174, as amended 2026-12-22).
     #[arg(
         long = "extern",
         value_name = "DOCUMENT=PATH",
@@ -7912,13 +7915,18 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         if let Err(refusal) = crate::forge::extern_unit::check_set(&externs, &units) {
             error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
         }
-        // A statechart names a unit by its path on the C++ lane alone, so a
-        // check that asks any other lane of one is refused by name.
+        // A statechart names a unit by its path on the lanes of
+        // `STATECHART_LANES` alone, so a check that asks any other lane of one
+        // is refused by name.
         if matches!(
             crate::classify_document(&scxml_content),
             crate::Pipeline::Scxml
         ) {
-            if let Some(lane) = langs.iter().copied().find(|lang| *lang != Language::Cpp) {
+            if let Some(lane) = langs
+                .iter()
+                .copied()
+                .find(|lang| !crate::forge::extern_unit::STATECHART_LANES.contains(lang))
+            {
                 error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
                     ForgeError::from(crate::forge::extern_unit::statechart_refused(lane)),
                     scxml_path,
@@ -9414,14 +9422,16 @@ fn check_extern_units(
     let lang = parse_served_language(LanguageRoute::Generate, &args.language);
     let externs: BTreeMap<String, String> = args.externs.iter().cloned().collect();
     // Every statechart of the run is generated with the mapping, which its
-    // import lines honour on the C++ lane alone.
+    // import lines honour on the lanes of `STATECHART_LANES` alone.
     let generates_a_statechart = units
         .iter()
         .any(|unit| matches!(unit.kind, crate::import_closure::UnitKind::Statechart));
     let checked = crate::forge::extern_unit::check(&externs, lang)
         .and_then(|()| crate::forge::extern_unit::check_set(&externs, units))
         .and_then(|()| {
-            if generates_a_statechart && lang != Language::Cpp {
+            if generates_a_statechart
+                && !crate::forge::extern_unit::STATECHART_LANES.contains(&lang)
+            {
                 Err(crate::forge::extern_unit::statechart_refused(lang))
             } else {
                 Ok(())
@@ -9955,10 +9965,14 @@ fn cmd_generate(
             }
         }
         // docs/adr/0174: a statechart's import lines are written by the static
-        // lowering, which names a unit by its path on the C++ lane alone, so a
-        // mapping given to one on any other lane is refused by name rather than
-        // left to write a sibling the run no longer generates.
-        crate::Pipeline::Scxml if !externs.is_empty() && lang != Language::Cpp => {
+        // lowering, which names a unit by its path on the lanes of
+        // `STATECHART_LANES` alone, so a mapping given to one on any other lane is
+        // refused by name rather than left to write a sibling the run no longer
+        // generates.
+        crate::Pipeline::Scxml
+            if !externs.is_empty()
+                && !crate::forge::extern_unit::STATECHART_LANES.contains(&lang) =>
+        {
             error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
                 ForgeError::from(crate::forge::extern_unit::statechart_refused(lang)),
                 scxml_path,

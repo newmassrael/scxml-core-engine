@@ -12,14 +12,14 @@
 //! Rust, and the templates (`forge/rust/test_{configuration,case,suite}.rs.jinja2`)
 //! write the declarations around them.
 //!
-//! A unit names each unit it reads through its document's sibling module
-//! (`super::<snake>`), and a component's machine through the module its
-//! statechart is generated as (`super::<name>_sm`), as every generated Rust
-//! file reaches its siblings, so no unit has an import line to leave unread.
+//! A unit names each unit it reads through the module of that unit as the import
+//! identity resolves it: its document's sibling (`super::<snake>`), or the path
+//! the build names for it (docs/adr/0174, as amended 2026-12-22); and a
+//! component's machine through the module its statechart is generated as
+//! (`super::<name>_sm`), as every generated Rust file reaches its siblings, so
+//! no unit has an import line to leave unread.
 
-use super::rust_test_template::{
-    rust_literal as literal, rust_record_type, RustCanonical, RustReading,
-};
+use super::rust_test_template::{rust_literal as literal, RustCanonical, RustReading};
 use super::test_tables::{
     configuration_rows, execute_rows, module_parameter_defaults, selection_body,
     test_case_configuration, trace_records, EndpointRow,
@@ -28,6 +28,7 @@ use super::test_template_walk::{
     canonical_form, canonical_value, hex_octets, integer_literal, CanonicalForm, CanonicalSpelling,
 };
 use super::*;
+use crate::forge::schema_unit_type::rust_record_type;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -51,10 +52,16 @@ fn component_path(component: &TestComponentImport) -> String {
 /// The unit of the test configuration `m`, whose imports are `imports`: the
 /// configuration the runtime reads, the factory of the machines of its
 /// component types and the module parameters those components read.
+///
+/// Each record and codec another document declares is named under `options`:
+/// through its sibling, or the path the build names for its unit, which the unit
+/// holds to the document it was generated against (docs/adr/0174, as amended
+/// 2026-12-22).
 pub(super) fn render_test_configuration_rust(
     env: &minijinja::Environment,
     m: &TestConfigurationModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let rows = configuration_rows(m, imports)?;
     let ptcs: Vec<String> = rows
@@ -110,8 +117,8 @@ pub(super) fn render_test_configuration_rust(
         .collect();
     let module_parameters: Vec<String> =
         rows.module_parameters.iter().map(|id| owned(id)).collect();
-    let (system_ports, inputs, readers) = trace_inputs(m, imports)?;
-    let doors = door_types(m, imports);
+    let (system_ports, inputs, readers) = trace_inputs(m, imports, options)?;
+    let doors = door_types(m, imports, options);
     let door_items = super::rust_codec_door::rust_door_items(&doors);
     let (door_decode, door_encode) = super::rust_codec_door::rust_door_dispatch(&doors);
 
@@ -121,6 +128,10 @@ pub(super) fn render_test_configuration_rust(
     ctx.insert("inputs".into(), serde_json::Value::Array(inputs));
     ctx.insert("readers".into(), serde_json::Value::Array(readers));
     ctx.insert("door_items".into(), serde_json::json!(door_items));
+    ctx.insert(
+        "extern_checks".into(),
+        serde_json::json!(options.extern_units.rust_checks()),
+    );
     if !doors.is_empty() {
         ctx.insert("door_decode".into(), serde_json::json!(door_decode));
         ctx.insert("door_encode".into(), door_encode.into());
@@ -156,6 +167,7 @@ type TraceInputs = (Vec<String>, Vec<serde_json::Value>, Vec<serde_json::Value>)
 fn trace_inputs(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<TraceInputs, ForgeError> {
     let refused = |why: String| {
         super::test_tables::refused(
@@ -173,21 +185,19 @@ fn trace_inputs(
             let row = &record.row;
             let reading = RustReading {
                 what: record.type_name.clone(),
+                options,
             };
             let read_expr = canonical_form(&reading, &row.record_type, &reading.root(), row.scope)
                 .map_err(refused)?;
-            let canonical_expr = canonical_value(
-                &RustCanonical,
-                &row.record_type,
-                &RustCanonical.root(),
-                row.scope,
-            )
-            .map_err(refused)?;
+            let canonical = RustCanonical { options };
+            let canonical_expr =
+                canonical_value(&canonical, &row.record_type, &canonical.root(), row.scope)
+                    .map_err(refused)?;
             Ok(serde_json::json!({
                 "type": record.type_name,
                 "read": format!("read_{}", record.type_name),
                 "canonical": format!("canonical_{}", record.type_name),
-                "payload": rust_record_type(row.record),
+                "payload": rust_record_type(row.record, options),
                 "read_expr": read_expr,
                 "canonical_expr": canonical_expr,
             }))
@@ -200,7 +210,7 @@ fn trace_inputs(
             serde_json::json!({
                 "port": literal(arm.port),
                 "type": literal(&arm.type_name),
-                "event": event_name(arm.record),
+                "event": event_name(arm.record, options),
                 "read": format!("read_{}", arm.type_name),
                 "canonical": format!("canonical_{}", arm.type_name),
                 "octets": is_codec_message(arm.record),
@@ -212,11 +222,18 @@ fn trace_inputs(
 }
 
 /// The event a message of the record `record` travels under, as the unit it is
-/// generated as declares it ([`crate::forge::record_view::record_unit`]).
-fn event_name(record: &crate::forge::value_type::ScopedRecord) -> String {
+/// generated as declares it ([`crate::forge::record_view::record_unit`]), named
+/// through the module of that unit under `options`.
+fn event_name(
+    record: &crate::forge::value_type::ScopedRecord,
+    options: &crate::ForgeCompileOptions,
+) -> String {
     format!(
-        "super::{}::EVENT_NAME",
-        filters::to_snake_case(crate::forge::record_view::record_unit(record))
+        "{}::EVENT_NAME",
+        crate::forge::schema_unit_type::rust_unit_module(
+            &crate::forge::record_view::record_unit(record),
+            options
+        )
     )
 }
 
@@ -233,6 +250,7 @@ fn is_codec_message(record: &crate::forge::value_type::ScopedRecord) -> bool {
 fn door_types<'a>(
     m: &TestConfigurationModel,
     imports: &'a [ImportContext],
+    options: &'a crate::ForgeCompileOptions,
 ) -> Vec<super::rust_codec_door::DoorType<'a>> {
     let mut types: Vec<super::rust_codec_door::DoorType<'a>> = Vec::new();
     for port in &m.system_ports {
@@ -254,8 +272,9 @@ fn door_types<'a>(
                 None => types.push(super::rust_codec_door::DoorType {
                     type_name,
                     door,
-                    event: event_name(record),
+                    event: event_name(record, options),
                     decoded,
+                    options,
                 }),
             }
         }

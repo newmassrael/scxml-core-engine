@@ -25,10 +25,16 @@
 //! raises `ImportError` as the importer is imported, and a Kotlin or Swift import of the name
 //! the unit declares its digest by, which a unit of another revision does not declare.
 //!
-//! What may be named (D3): an enum, an event schema or an algorithm, which are imported by
-//! their unit's path ([`importable`], `generate/extern-not-importable`); a document some
-//! document of the build imports (`generate/extern-unused`); and a path the lane can spell
-//! (`generate/extern-path-malformed`).
+//! What may be named (D3): an enum, an event schema, an algorithm or a codec, which are
+//! imported by their unit's path ([`importable`], `generate/extern-not-importable`), a codec
+//! on the lanes of [`CODEC_LANES`] ([`refused_on`]); a document some document of the build
+//! imports (`generate/extern-unused`); and a path the lane can spell
+//! (`generate/extern-path-malformed`). Which importers name a unit by its path is a list per
+//! lane, in the order the lanes came to it (the amendment of 2026-12-22): every forge importer
+//! of an enum, an event schema or an algorithm on every lane; a statechart on the lanes of
+//! [`STATECHART_LANES`]; a unit of the test profile on the lanes of [`TEST_PROFILE_LANES`];
+//! and, of a codec, the importers [`names_codec_by_path`] says, on the lanes of
+//! [`CODEC_LANES`]. Every other is refused by name, naming its lane.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -71,14 +77,93 @@ pub fn path_of<'a>(externs: &'a BTreeMap<String, String>, document: &str) -> Opt
         .map(|(_, path)| path.as_str())
 }
 
-/// Whether a document of `kind` is imported by its unit's path: an enum, an event schema
-/// (its record) and a stateless algorithm. A statechart is never imported by type, and a
-/// kind an importer holds an instance of is generated with the importer that holds it.
+/// Whether a document of `kind` is imported by its unit's path on some lane: an enum, an
+/// event schema (its record), a stateless algorithm and a codec (its value, its view, its
+/// parts, its walks and its wire, every item of its unit an importer names). A statechart is
+/// never imported by type, and a kind an importer holds an instance of is generated with the
+/// importer that holds it. Every unit of such a kind carries the digest of its document
+/// (D2), whoever imports it.
 pub fn importable(kind: ForgeKind) -> bool {
     matches!(
         kind,
-        ForgeKind::Enum | ForgeKind::EventSchema | ForgeKind::Algorithm
+        ForgeKind::Enum | ForgeKind::EventSchema | ForgeKind::Algorithm | ForgeKind::Codec
     )
+}
+
+/// The lanes whose statechart names an imported unit by its path ([`statechart_units`]), in
+/// the order they came to it: C++ (docs/adr/0236, order of work step 5), then Rust (the
+/// amendment of 2026-12-22), each lowering its import lines through the one resolution
+/// ([`ExternUnits::options_for`]).
+pub const STATECHART_LANES: [Language; 2] = [Language::Cpp, Language::Rust];
+
+/// The lanes whose units of the test profile name an imported unit by its path (the
+/// amendment of 2026-12-22): Rust, whose template and configuration name each type of
+/// another document, and each codec a door crosses, through the module the import identity
+/// resolves, and hold each unit at a path they reach to its digest
+/// (`crate::ForgeCompileOptions::extern_units`).
+pub const TEST_PROFILE_LANES: [Language; 1] = [Language::Rust];
+
+/// The lanes whose importers name an imported codec's unit by its path (the amendment of
+/// 2026-12-22): Rust, whose codec prints every item of a codec it imports through the
+/// module of the import identity ([`crate::forge::generator::ImportContext::module`]). On
+/// every other lane a codec's printers name the sibling they generate beside it.
+pub const CODEC_LANES: [Language; 1] = [Language::Rust];
+
+/// The lanes of `lanes`, as a refusal names them.
+fn lanes_named(lanes: &[Language]) -> String {
+    let names: Vec<&str> = lanes
+        .iter()
+        .map(|lane| crate::forge::codegen_matrix::language_wire_name(*lane))
+        .collect();
+    match names.as_slice() {
+        [] => "no lane".to_string(),
+        [one] => format!("the {one} lane"),
+        [init @ .., last] => format!("the {} and {last} lanes", init.join(", ")),
+    }
+}
+
+/// The refusal of a mapping that names `document`, of `kind`, to an importer on `lang`, or
+/// `None` where the lane imports a document of that kind by its unit's path: a kind no lane
+/// imports so is not importable (`generate/extern-not-importable`), and a codec on a lane
+/// past [`CODEC_LANES`] is refused by name, naming its lane ([`codec_refused`]).
+pub fn refused_on(document: &str, kind: ForgeKind, lang: Language) -> Option<GenerateError> {
+    if !importable(kind) {
+        return Some(not_importable(document, &kind.to_string()));
+    }
+    if matches!(kind, ForgeKind::Codec) && !CODEC_LANES.contains(&lang) {
+        return Some(codec_refused(document, lang));
+    }
+    None
+}
+
+/// The refusal of a mapping that names the codec `document` on `lang`, a lane whose
+/// importers name a codec through the sibling they generate beside it.
+pub fn codec_refused(document: &str, lang: Language) -> GenerateError {
+    GenerateError::unsupported(format!(
+        "--extern names where the unit of the codec '{document}' lives, and an importer names \
+         a codec's unit by its path on {} alone, not yet on the {} lane ({RECORD})",
+        lanes_named(&CODEC_LANES),
+        crate::forge::codegen_matrix::language_wire_name(lang)
+    ))
+}
+
+/// Whether a forge document of `kind` names a codec it imports by the import identity, the
+/// one reader of the path the build names (D1): a codec, whose printers name every item of
+/// the codec through its module, and the units of the test profile, of which a configuration
+/// names each codec its door crosses so and a template, a port type, a test case and a suite
+/// name no codec's unit. Every other importer of a codec (a queue, a log, a collection, a
+/// link, a worker) names the codec's sibling.
+pub fn names_codec_by_path(kind: ForgeKind) -> bool {
+    matches!(kind, ForgeKind::Codec) || kind.is_test_profile()
+}
+
+/// The refusal of a mapping that names the codec `document`, which a document of `kind`
+/// imports and names through its sibling ([`names_codec_by_path`]).
+pub fn codec_importer_refused(kind: ForgeKind, document: &str) -> GenerateError {
+    GenerateError::unsupported(format!(
+        "--extern names where the unit of the codec '{document}' lives, and a {kind} names a \
+         codec it imports through the sibling generated beside it, not by its path ({RECORD})"
+    ))
 }
 
 /// The refusal of a mapping that names a document of `kind`, which is not imported by its
@@ -92,26 +177,30 @@ pub fn not_importable(document: &str, kind: &str) -> GenerateError {
 
 /// The refusal of a mapping given to the generation of a statechart on `lang`: a
 /// statechart's import lines are written by the static lowering, which names a unit by
-/// its path on the C++ lane alone ([`statechart_units`], docs/adr/0236, order of work
-/// step 5), so on any other lane the mapping is refused by name rather than left to write
-/// a sibling the run no longer generates.
+/// its path on the lanes of [`STATECHART_LANES`] alone ([`statechart_units`]), so on any
+/// other lane the mapping is refused by name rather than left to write a sibling the run
+/// no longer generates.
 pub fn statechart_refused(lang: Language) -> GenerateError {
     GenerateError::unsupported(format!(
         "--extern names where an imported document's unit lives, and a statechart's \
-         imports name a unit by its path on the cpp lane alone, not yet on the {} lane \
-         ({RECORD})",
+         imports name a unit by its path on {} alone, not yet on the {} lane ({RECORD})",
+        lanes_named(&STATECHART_LANES),
         crate::forge::codegen_matrix::language_wire_name(lang)
     ))
 }
 
-/// The refusal of a mapping that names a document a unit of the test profile
-/// imports: such a unit names what it imports through the importer's sibling
-/// module and not through the import identity, so the mapping is refused by
-/// name rather than left to write a path to a sibling the build does not write.
-pub fn test_profile_refused(kind: ForgeKind, document: &str) -> GenerateError {
+/// The refusal of a mapping that names a document a unit of the test profile imports, on
+/// `lang`, a lane past [`TEST_PROFILE_LANES`]: such a unit names what it imports through
+/// the importer's sibling module there and not through the import identity, so the mapping
+/// is refused by name rather than left to write a path to a sibling the build does not
+/// write.
+pub fn test_profile_refused(kind: ForgeKind, document: &str, lang: Language) -> GenerateError {
     GenerateError::unsupported(format!(
         "--extern names where the unit of '{document}' lives, and a {kind} of the test \
-         profile does not name an imported unit by its path yet ({RECORD})"
+         profile names an imported unit by its path on {} alone, not yet on the {} lane \
+         ({RECORD})",
+        lanes_named(&TEST_PROFILE_LANES),
+        crate::forge::codegen_matrix::language_wire_name(lang)
     ))
 }
 
@@ -216,10 +305,8 @@ pub fn guarded(
     };
     match lang {
         Language::Rust => beside(format!(
-            "{statement}\nconst _: () = assert!(\n    {path}::SCE_DOCUMENT_DIGEST == {expected},\n    \
-             \"{path} is not the unit of {document} this unit was generated against: its \
-             SCE_DOCUMENT_DIGEST is not {expected}; generate both from one revision of \
-             {document} ({RECORD})\"\n);"
+            "{statement}\n{}",
+            rust_check(document, path, digest)
         )),
         Language::C11 | Language::Cpp => beside(format!(
             "{statement}\n{}",
@@ -296,6 +383,23 @@ pub fn guarded(
     }
 }
 
+/// The check a Rust importer holds the unit at `path` to, the unit of the document
+/// `document` whose digest is `digest` (D2): a constant assertion that the unit's
+/// `SCE_DOCUMENT_DIGEST` is the digest, whose message names the document, the path and the
+/// digest expected. [`guarded`] writes it after the `use`; a Rust statechart and a unit of
+/// the test profile write one for each unit they reach ([`ExternUnits::rust_checks`]), since
+/// a path from the crate's root is reachable from any module, whether or not a line brings it
+/// into scope.
+pub fn rust_check(document: &str, path: &str, digest: u64) -> String {
+    let expected = super::document_digest::literal(digest);
+    format!(
+        "const _: () = assert!(\n    {path}::SCE_DOCUMENT_DIGEST == {expected},\n    \
+         \"{path} is not the unit of {document} this unit was generated against: its \
+         SCE_DOCUMENT_DIGEST is not {expected}; generate both from one revision of \
+         {document} ({RECORD})\"\n);"
+    )
+}
+
 /// The check a C or C++ importer holds the unit at `path` to, the unit of the document
 /// `document` whose digest is `digest` (D2): a static assertion that the unit's
 /// `SCE_DOCUMENT_DIGEST_<NAME>` is the digest, whose message names the document, the path and
@@ -348,34 +452,128 @@ impl ExternUnits {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &ExternUnit)> {
         self.units.iter().map(|(name, unit)| (name.as_str(), unit))
     }
+
+    /// Whether the build names no unit.
+    pub fn is_empty(&self) -> bool {
+        self.units.is_empty()
+    }
+
+    /// The options the import identity of `document` is resolved with
+    /// (`crate::forge::generator::forge_import_identity`): the path the build names for it,
+    /// where it names one, and no other. The one resolution of a unit's path for every
+    /// generation that is handed the units rather than the mapping: a statechart's lowering
+    /// on each lane of [`STATECHART_LANES`].
+    pub fn options_for(&self, document: &str) -> crate::ForgeCompileOptions {
+        let externs = self
+            .of(document)
+            .map(|unit| BTreeMap::from([(document.to_string(), unit.path.clone())]))
+            .unwrap_or_default();
+        crate::ForgeCompileOptions {
+            externs,
+            ..Default::default()
+        }
+    }
+
+    /// The Rust check of every unit ([`rust_check`]), in the order of the documents' names.
+    pub fn rust_checks(&self) -> Vec<String> {
+        self.units
+            .iter()
+            .map(|(document, unit)| rust_check(document, &unit.path, unit.digest))
+            .collect()
+    }
 }
 
 /// The units `externs` names of the documents the statechart `model`, read from
 /// `source_name`, reaches through its `<sce:import>`s, at any depth: an import line the
 /// machine writes may name a document it reaches only through another, the enum of a field
-/// of a record it imports. Each document reached is read as its importer reads it
-/// (`include_dirs`), for its name and kind; a document named that is not of an importable
-/// kind is refused at the import that reaches it, and the digest of each named one is taken
-/// of the document read. Nothing is read when `externs` names nothing.
+/// of a record it imports ([`units_reached`]).
 pub fn statechart_units(
     model: &crate::model::SCXMLModel,
     source_name: &str,
     externs: &BTreeMap<String, String>,
     include_dirs: &[PathBuf],
+    lang: Language,
+) -> Result<ExternUnits, Located<ForgeError>> {
+    let base = Path::new(source_name)
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf);
+    units_reached(
+        &model.forge_imports,
+        source_name,
+        &base,
+        externs,
+        include_dirs,
+        lang,
+    )
+}
+
+/// The units `externs` names of the documents `imports`, written by `importer` and
+/// resolved against `base`, reach, at any depth. Each document reached is read as its
+/// importer reads it (`include_dirs`), for its name and kind; a document named that `lang`
+/// does not import by its unit's path is refused at the import that reaches it
+/// ([`refused_on`]), and the digest of each named one is taken of the document read.
+/// Nothing is read when `externs` names nothing.
+pub fn units_reached(
+    imports: &[ForgeImport],
+    importer: &str,
+    base: &Path,
+    externs: &BTreeMap<String, String>,
+    include_dirs: &[PathBuf],
+    lang: Language,
+) -> Result<ExternUnits, Located<ForgeError>> {
+    reached_units(
+        imports,
+        importer,
+        base,
+        externs,
+        include_dirs,
+        |name, kind| refused_on(name, kind, lang),
+    )
+}
+
+/// The units `externs` names of the documents a unit of the test profile of `kind`, whose
+/// imports are `imports`, reaches on `lang` ([`units_reached`]). On a lane of
+/// [`TEST_PROFILE_LANES`] each is named by its path and held to its digest; on any other
+/// the first document named is refused at the import that reaches it, at any depth
+/// ([`test_profile_refused`]), since a unit there names what it reaches through its
+/// sibling.
+pub fn test_profile_units(
+    imports: &[ForgeImport],
+    importer: &str,
+    base: &Path,
+    externs: &BTreeMap<String, String>,
+    include_dirs: &[PathBuf],
+    kind: ForgeKind,
+    lang: Language,
+) -> Result<ExternUnits, Located<ForgeError>> {
+    if TEST_PROFILE_LANES.contains(&lang) {
+        return units_reached(imports, importer, base, externs, include_dirs, lang);
+    }
+    reached_units(imports, importer, base, externs, include_dirs, |name, _| {
+        Some(test_profile_refused(kind, name, lang))
+    })
+}
+
+/// The walk of [`units_reached`]: each document named is held to `refusal`, given its
+/// name and the kind its import gives it, and refused at the import that reaches it where
+/// `refusal` answers one.
+fn reached_units(
+    imports: &[ForgeImport],
+    importer: &str,
+    base: &Path,
+    externs: &BTreeMap<String, String>,
+    include_dirs: &[PathBuf],
+    refusal: impl Fn(&str, ForgeKind) -> Option<GenerateError>,
 ) -> Result<ExternUnits, Located<ForgeError>> {
     let mut units = ExternUnits::default();
     if externs.is_empty() {
         return Ok(units);
     }
-    let base = Path::new(source_name)
-        .parent()
-        .map_or_else(PathBuf::new, Path::to_path_buf);
     // Each import still to read, with the document that writes it and the directory that
     // document resolves its imports against.
-    let mut pending: Vec<(ForgeImport, String, PathBuf)> = model
-        .forge_imports
+    let mut pending: Vec<(ForgeImport, String, PathBuf)> = imports
         .iter()
-        .map(|import| (import.clone(), source_name.to_string(), base.clone()))
+        .map(|import| (import.clone(), importer.to_string(), base.to_path_buf()))
         .collect();
     let mut read: BTreeSet<PathBuf> = BTreeSet::new();
     while let Some((import, importer, dir)) = pending.pop() {
@@ -394,13 +592,8 @@ pub fn statechart_units(
         };
         let name = parsed.document.name().to_string();
         if let Some(named) = path_of(externs, &name) {
-            if !importable(import.kind) {
-                return Err(Located::new(
-                    not_importable(&name, &import.kind.to_string()).into(),
-                    &importer,
-                    import.line,
-                    None,
-                ));
+            if let Some(refused) = refusal(&name, import.kind) {
+                return Err(Located::new(refused.into(), &importer, import.line, None));
             }
             let digest = super::document_digest::of(&path, include_dirs).map_err(|e| {
                 Located::new(
@@ -637,13 +830,64 @@ mod tests {
     }
 
     #[test]
-    fn only_an_enum_an_event_schema_and_an_algorithm_are_imported_by_path() {
+    fn only_an_enum_an_event_schema_an_algorithm_and_a_codec_are_imported_by_path() {
         assert!(importable(ForgeKind::Enum));
         assert!(importable(ForgeKind::EventSchema));
         assert!(importable(ForgeKind::Algorithm));
-        assert!(!importable(ForgeKind::Codec));
+        assert!(importable(ForgeKind::Codec));
         assert!(!importable(ForgeKind::Statechart));
         assert!(!importable(ForgeKind::Union));
+    }
+
+    #[test]
+    fn a_codec_is_imported_by_path_on_the_rust_lane_alone() {
+        assert!(refused_on("frame", ForgeKind::Codec, Language::Rust).is_none());
+        assert!(refused_on("mood", ForgeKind::Enum, Language::Cpp).is_none());
+        let Some(GenerateError::UnsupportedFeature { detail, .. }) =
+            refused_on("frame", ForgeKind::Codec, Language::Cpp)
+        else {
+            panic!("a C++ importer takes a codec by its path");
+        };
+        assert!(
+            detail.contains("the codec 'frame'")
+                && detail.contains("on the rust lane alone, not yet on the cpp lane")
+                && detail.contains(RECORD),
+            "{detail}"
+        );
+        let Some(GenerateError::ExternNotImportable { document, kind }) =
+            refused_on("arm", ForgeKind::Union, Language::Rust)
+        else {
+            panic!("a union is taken as an extern unit");
+        };
+        assert_eq!((document.as_str(), kind.as_str()), ("arm", "union"));
+    }
+
+    #[test]
+    fn a_codec_is_named_by_path_by_a_codec_and_the_test_profile_alone() {
+        assert!(names_codec_by_path(ForgeKind::Codec));
+        assert!(names_codec_by_path(ForgeKind::TestConfiguration));
+        assert!(names_codec_by_path(ForgeKind::TestPortType));
+        assert!(!names_codec_by_path(ForgeKind::Queue));
+        let GenerateError::UnsupportedFeature { detail, .. } =
+            codec_importer_refused(ForgeKind::Queue, "frame")
+        else {
+            panic!("a queue's refusal is no refusal of a feature");
+        };
+        assert!(
+            detail.contains("the codec 'frame'") && detail.contains("a queue names"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn the_lanes_are_named_as_a_refusal_lists_them() {
+        assert_eq!(lanes_named(&[]), "no lane");
+        assert_eq!(lanes_named(&[Language::Rust]), "the rust lane");
+        assert_eq!(lanes_named(&STATECHART_LANES), "the cpp and rust lanes");
+        assert_eq!(
+            lanes_named(&[Language::Cpp, Language::Rust, Language::Go]),
+            "the cpp, rust and go lanes"
+        );
     }
 
     #[test]
@@ -1061,29 +1305,55 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_of_the_test_profile_refuses_a_mapping_by_name() {
+    fn a_unit_of_the_test_profile_refuses_a_mapping_by_name_past_its_lanes() {
         let GenerateError::UnsupportedFeature { detail, .. } =
-            test_profile_refused(ForgeKind::TestTemplate, "job_request")
+            test_profile_refused(ForgeKind::TestTemplate, "job_request", Language::Kotlin)
         else {
             panic!("a test template's refusal is no refusal of a feature");
         };
         assert!(
-            detail.contains("'job_request'") && detail.contains("test-template"),
+            detail.contains("'job_request'")
+                && detail.contains("test-template")
+                && detail.contains("on the rust lane alone, not yet on the kotlin lane"),
             "{detail}"
         );
     }
 
     #[test]
-    fn a_statechart_refuses_a_mapping_by_name() {
-        let GenerateError::UnsupportedFeature { detail, .. } = statechart_refused(Language::Rust)
+    fn a_statechart_refuses_a_mapping_by_name_past_its_lanes() {
+        let GenerateError::UnsupportedFeature { detail, .. } = statechart_refused(Language::Go)
         else {
             panic!("a statechart's refusal is no refusal of a feature");
         };
         assert!(
             detail.contains("statechart")
-                && detail.contains("not yet on the rust lane")
+                && detail.contains("on the cpp and rust lanes alone, not yet on the go lane")
                 && detail.contains(RECORD),
             "{detail}"
+        );
+    }
+
+    #[test]
+    fn the_units_resolve_an_identity_and_hold_each_unit_to_its_digest() {
+        let mut units = ExternUnits::default();
+        assert!(units.is_empty());
+        assert!(units.options_for("mood").externs.is_empty());
+        units.units.insert(
+            "mood".to_string(),
+            ExternUnit {
+                path: "::kinds::mood".to_string(),
+                digest: 0xab,
+            },
+        );
+        assert!(!units.is_empty());
+        assert_eq!(
+            units.options_for("Mood").externs,
+            BTreeMap::from([("Mood".to_string(), "::kinds::mood".to_string())])
+        );
+        assert!(units.options_for("frame").externs.is_empty());
+        assert_eq!(
+            units.rust_checks(),
+            vec![rust_check("mood", "::kinds::mood", 0xab)]
         );
     }
 

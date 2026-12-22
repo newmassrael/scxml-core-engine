@@ -19848,8 +19848,8 @@ fn render_codec(
                                         rust_view::chain_scan_rule_item(
                                             &chain_rule,
                                             &format!(
-                                                "super::{}::{}View",
-                                                entry_import.namespace, entry_import.type_name
+                                                "{}::{}View",
+                                                entry_import.module, entry_import.type_name
                                             ),
                                             import_codec_view_borrowed(imports, alias),
                                             rust_flag_acc.as_deref(),
@@ -23287,7 +23287,7 @@ fn render_codec(
             .filter(|i| i.kind == "codec" && i.codec_is_borrowed && !i.unspelled)
             .map(|i| {
                 (
-                    format!("super::{}::{}", i.namespace, i.type_name),
+                    format!("{}::{}", i.module, i.type_name),
                     import_cfgs.get(&i.alias).cloned(),
                 )
             })
@@ -39617,7 +39617,7 @@ pub fn generate_rust_with_imports_and_externs(
         // and a specific template's `value`, a union matched by the variant of
         // its case (`codegen_matrix::TEST_TEMPLATE_BACKENDS`).
         ForgeDocument::TestTemplate(m) => {
-            rust_test_template::render_test_template_rust(&env, m, imports)?
+            rust_test_template::render_test_template_rust(&env, m, imports, options)?
         }
         // docs/SCE_TEST_PROFILE.md §12.6, slice 6
         // (`codegen_matrix::TEST_SUITE_BACKENDS`): a port type writes no file,
@@ -39626,7 +39626,7 @@ pub fn generate_rust_with_imports_and_externs(
         // a suite are tables the profile's runtime reads.
         ForgeDocument::TestPortType(_) => return Ok(GeneratedOutput::default()),
         ForgeDocument::TestConfiguration(m) => {
-            rust_test_tables::render_test_configuration_rust(&env, m, imports)?
+            rust_test_tables::render_test_configuration_rust(&env, m, imports, options)?
         }
         ForgeDocument::TestCase(m) => rust_test_tables::render_test_case_rust(&env, m, imports)?,
         ForgeDocument::TestSuite(m) => rust_test_tables::render_test_suite_rust(&env, m, imports)?,

@@ -3045,7 +3045,13 @@ pub fn generate_with_options(
     template_dir: &Path,
     options: &StatechartCodegenOptions,
 ) -> Result<String, GenerateError> {
-    generate_rust_within(model, template_dir, options, &RustBounds::of(model))
+    generate_rust_within(
+        model,
+        template_dir,
+        options,
+        &RustBounds::of(model),
+        &crate::forge::extern_unit::ExternUnits::default(),
+    )
 }
 
 /// The sizes a Rust machine's buffers are given: what the microstep holds
@@ -5187,11 +5193,15 @@ fn register_rust_dynamic_filters(env: &mut Environment, model: &SCXMLModel, mach
 /// [`generate_with_options`] with the buffers sized by `bounds` rather than by
 /// `model`'s own: a variant of a product line generated for the machine of
 /// every build is given the document's, which hold each variant (ADR 0057 §9).
+/// Each unit of `externs` is named by the path the build names for it, and held
+/// to the digest of the document the machine read (docs/adr/0174, as amended
+/// 2026-12-22).
 pub fn generate_rust_within(
     model: &SCXMLModel,
     template_dir: &Path,
     options: &StatechartCodegenOptions,
     bounds: &RustBounds,
+    externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<String, GenerateError> {
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Rust);
     let model = lowered.as_ref();
@@ -5208,7 +5218,7 @@ pub fn generate_rust_within(
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Rust)?;
     filters::register_filters(&mut env, &document_scope(model));
-    render_rust(&mut env, model, options, bounds)
+    render_rust(&mut env, model, options, bounds, externs)
 }
 
 /// Render the `mod.rs` module index for a generated Rust state-machine
@@ -5750,6 +5760,7 @@ pub fn generate_with_templates(
             ..Default::default()
         },
         &bounds,
+        &crate::forge::extern_unit::ExternUnits::default(),
     )
 }
 
@@ -6061,6 +6072,7 @@ fn render_rust(
     model: &SCXMLModel,
     options: &StatechartCodegenOptions,
     bounds: &RustBounds,
+    externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<String, GenerateError> {
     // What the Rust backend does not lower of a composed value is refused by
     // name (docs/adr/0086, section 7.3), on every profile alike: the types it
@@ -6099,8 +6111,14 @@ fn render_rust(
     // lowered to Rust — its variables as the policy's fields — before the
     // payload channel is built, since the events whose payload a lowered
     // expression reads are ones that channel must carry.
-    let static_lowering =
-        crate::forge::static_lowering::lower_rust(&mut model_lowered, &machine_name)?;
+    // docs/adr/0174, as amended 2026-12-22: an import line of a unit the build
+    // names by its path names that path, through the one resolution the C++
+    // machine reads too.
+    let static_lowering = crate::forge::static_lowering::lower_rust_naming(
+        &mut model_lowered,
+        &machine_name,
+        externs,
+    )?;
     // The host `Actions` type parameter is `'static`: a host impl is a plain
     // owned type the engine keeps. A machine that holds a map over the runs
     // its opener lends (docs/adr/0206, D3 and D4) borrows them, so its policy
@@ -6265,6 +6283,12 @@ fn render_rust(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
+    // docs/adr/0174, D2: each unit the build names by its path among the
+    // documents the machine reaches, held to the digest of the document the
+    // machine read. A path from the crate's root is reachable from the
+    // machine's module whether or not a line brings it in, so every unit
+    // reached is checked, the units only an imported unit names among them.
+    let static_extern_checks = externs.rust_checks();
     // SCE Accepted Subset §2.12: a typed host-run invoke's records, its
     // host's interface and the adapter onto the generic invoker registry,
     // plus what the start site holds each request field to. Both empty for
@@ -6522,6 +6546,7 @@ fn render_rust(
         static_type_defs => static_lowering.type_defs.join("\n\n"),
         static_adapter_defs => static_lowering.adapter_defs.join("\n\n"),
         static_imports => &static_imports,
+        static_extern_checks => &static_extern_checks,
         static_records => minijinja::Value::from_serialize(&static_lowering.records),
         static_enums => minijinja::Value::from_serialize(&static_lowering.enums),
         static_unions => minijinja::Value::from_serialize(&static_lowering.unions),

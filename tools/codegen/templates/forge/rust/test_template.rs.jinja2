@@ -8,9 +8,15 @@
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
 
-{# Every enum, record and union is named through the sibling module of its
-   document (`super::<snake>`), so the unit has no import line to leave
-   unread. #}
+{# Every enum, record and union is named through the module of its document's
+   unit as the import identity resolves it: its sibling (`super::<snake>`), or
+   the path the build names for it (docs/adr/0174, as amended 2026-12-22), so
+   the unit has no import line to leave unread. A unit at a path is held to the
+   document the template was generated against, one check each. #}
+{% for check in extern_checks %}
+{{ check }}
+
+{% endfor %}
 {# docs/adr/0086, section 16.3: a template is a unit generated with no
    deployment, so it names the storage of every collection it holds `Inline`. #}
 /// Where the template keeps each text, byte string and list it names.

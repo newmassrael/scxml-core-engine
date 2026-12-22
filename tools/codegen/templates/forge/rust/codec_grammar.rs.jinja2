@@ -15,6 +15,13 @@
     a host and a statechart's lift alike read a text by (docs/adr/0208). #}
 {%- set rt = "::sce_forge_runtime::grammar::text" %}
 {%- set storage_param = "SceStorage: ::sce_forge_runtime::portable::ListStorage" %}
+{% if document_digest %}
+
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
+{% endif %}
 
 /// The terminal a scanner reads where the text ends, as the runtime numbers it.
 #[allow(dead_code)]

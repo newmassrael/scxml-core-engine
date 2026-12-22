@@ -1376,7 +1376,7 @@ fn enum_crossing_function_names(ty: &str) -> (String, String) {
 /// first seam written above another, item 1). [`lower`] declares both for
 /// every enum such a call carries.
 pub(crate) fn rust_enum_crossing(machine: &str, alias: &str) -> (String, String) {
-    let ty = RustTarget
+    let ty = RUST_TARGET
         .enum_type(machine, alias)
         .expect("a Rust machine holds every enum in a type of its own");
     enum_crossing_function_names(&ty)
@@ -6880,7 +6880,7 @@ fn rust_bound_local(
 /// the slot's comparison document, and the type says no more than that it is
 /// an order of the key. `None` for a part no map holds.
 fn rust_lent_map_type(
-    target: &RustTarget,
+    target: &RustTarget<'_>,
     spec: &AdapterSpec<'_>,
     ty: &crate::forge::model::AlgorithmValueType,
     (bound, index): (&str, usize),
@@ -7015,7 +7015,7 @@ impl RustHeld {
 /// units' types is handed (docs/adr/0108, D6 item 4) are built by this one
 /// function.
 fn rust_record_to_unit(
-    target: &RustTarget,
+    target: &RustTarget<'_>,
     crossing: &UnitCrossing<'_>,
     alias: &str,
     from: &str,
@@ -7056,7 +7056,7 @@ fn rust_record_to_unit(
 /// `None` for a record whose fields do not cross
 /// ([`UnitCrossing::plain_schema`]).
 fn rust_record_from_unit(
-    target: &RustTarget,
+    target: &RustTarget<'_>,
     crossing: &UnitCrossing<'_>,
     alias: &str,
     from: &str,
@@ -7086,7 +7086,21 @@ fn rust_record_from_unit(
 /// Rust: a variable is a field of the machine's policy struct, a record a
 /// plain `Copy` struct updated in place, a list a `BoundedList` whose bound is
 /// its type's (docs/adr/0086, section 7.4).
-pub struct RustTarget;
+///
+/// An import line, and every path to an item of an imported unit, names the
+/// unit of a document the build names by its path there (docs/adr/0174, as
+/// amended 2026-12-22) and the sibling's otherwise ([`Self::unit_options`]), as
+/// the C++ target does ([`CppTarget`]).
+pub struct RustTarget<'a> {
+    /// The units the build names by their path, each with the digest of its
+    /// document (`extern_unit::statechart_units`). `None` for a target that
+    /// only spells ([`target_for`]) and for a machine generated with none.
+    externs: Option<&'a crate::forge::extern_unit::ExternUnits>,
+}
+
+/// The Rust target of a machine generated with no unit named by its path, and
+/// of every spelling asked of the lane outside a machine's generation.
+const RUST_TARGET: RustTarget<'static> = RustTarget { externs: None };
 
 /// How a guard or a statement of a test component's Rust machine reaches the
 /// component's runtime context (docs/SCE_TEST_PROFILE.md §12.3): the policy's
@@ -7328,7 +7342,7 @@ fn rust_test_template_module(unit: &str) -> String {
     .namespace
 }
 
-impl RustTarget {
+impl RustTarget<'_> {
     /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive branch
     /// on `port` with `template`, which remove the head of the port, bind its
     /// value as the template's unit holds it to [`RUST_RECEIVED_VALUE`], hold
@@ -7360,6 +7374,31 @@ impl RustTarget {
              let {RUST_RECEIVED_VALUE} = sce_message.value_as::<{unit}::Value>().expect(\
              \"a receive branch takes the message its guard matched\");{held}{stored}",
             rust_text(port)
+        )
+    }
+
+    /// The options the import identity of `document` is resolved with: the path
+    /// the build names for its unit, where it names one
+    /// ([`crate::forge::extern_unit::ExternUnits::options_for`], the one
+    /// resolution the C++ target reads too), and the sibling's otherwise.
+    fn unit_options(&self, document: &str) -> crate::ForgeCompileOptions {
+        self.externs
+            .map(|units| units.options_for(document))
+            .unwrap_or_default()
+    }
+
+    /// The import identity of the unit of `document`, a stateful one where
+    /// `is_stateful` ([`crate::forge::generator::forge_import_identity`]).
+    fn unit_identity(
+        &self,
+        document: &str,
+        is_stateful: bool,
+    ) -> crate::forge::generator::ImportIdentity {
+        crate::forge::generator::forge_import_identity(
+            document,
+            &Language::Rust,
+            is_stateful,
+            &self.unit_options(document),
         )
     }
 
@@ -7558,15 +7597,27 @@ pub(crate) fn rust_enum_type(machine: &str, alias: &str) -> String {
     )
 }
 
-impl StaticTarget for RustTarget {
+impl StaticTarget for RustTarget<'_> {
     fn name(&self) -> &'static str {
         "Rust"
     }
+    // The call is qualified by the name the import line brings the unit in
+    // under, which is the document's whatever the path, so only the line
+    // follows the path the build names.
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
-        Some(generated_callee(Language::Rust, callee, None))
+        Some(Callee {
+            import: CalleeImport::Line(
+                self.unit_identity(&callee.document_name, false)
+                    .include_stmt,
+            ),
+            ..generated_callee(Language::Rust, callee, None)
+        })
     }
     fn text_template(&self, document: &str) -> Option<Callee> {
-        Some(generated_template(Language::Rust, document, None))
+        Some(Callee {
+            import: CalleeImport::Line(self.unit_identity(document, false).include_stmt),
+            ..generated_template(Language::Rust, document, None)
+        })
     }
     // The unit takes each text as `&str`, which a borrow of any of the machine's
     // texts (a `SceString`, a `String`, a `&str`) gives, and an enum value as the
@@ -7681,13 +7732,7 @@ impl StaticTarget for RustTarget {
     // The line a forge kind importing the schema writes, which is where the
     // algorithm's own generation put the record type the adapter names.
     fn schema_import(&self, schema_name: &str) -> Option<String> {
-        let identity = crate::forge::generator::forge_import_identity(
-            schema_name,
-            &Language::Rust,
-            false,
-            &crate::ForgeCompileOptions::default(),
-        );
-        Some(identity.include_stmt)
+        Some(self.unit_identity(schema_name, false).include_stmt)
     }
     // Both types are enums of the same declared variants, so a `match` over every
     // one of them is exhaustive, and a variant either side gains is a build error.
@@ -9023,13 +9068,7 @@ impl StaticTarget for RustTarget {
     // held its bound to the longest pointer of the type.
     fn lift_text(&self, lift: &TextLiftStatement<'_>) -> Option<Printed> {
         use crate::forge::composed_lowering::RUST_STORAGE;
-        let unit = crate::forge::generator::forge_import_identity(
-            lift.unit,
-            &Language::Rust,
-            false,
-            &crate::ForgeCompileOptions::default(),
-        )
-        .module;
+        let unit = self.unit_identity(lift.unit, false).module;
         let storage = crate::forge::schema_unit_type::rust_storage_arguments(
             crate::forge::schema_unit_type::rust_holds_storage(lift.codec_type, lift.codec_scope),
         );
@@ -9682,12 +9721,7 @@ impl StaticTarget for RustTarget {
         id: &str,
         view: &crate::forge::view::held::ResolvedView,
     ) -> Option<StaticView> {
-        let identity = crate::forge::generator::forge_import_identity(
-            &view.document,
-            &Language::Rust,
-            true,
-            &crate::ForgeCompileOptions::default(),
-        );
+        let identity = self.unit_identity(&view.document, true);
         let field = self.field_name(id);
         // The circuit and its two methods are the generator's own names, built
         // from the author's spelling of the variable.
@@ -13059,7 +13093,24 @@ pub fn lower_kotlin(
 /// Rewrite `model` — a clone the Rust backend renders — so every expression
 /// of a `sce-static` document is native Rust.
 pub fn lower_rust(model: &mut SCXMLModel, machine: &str) -> Result<StaticLowering, GenerateError> {
-    lower(model, machine, &RustTarget)
+    lower(model, machine, &RUST_TARGET)
+}
+
+/// [`lower_rust`] for a machine whose build names the units of `externs` by their
+/// path (docs/adr/0174, as amended 2026-12-22): each import line of such a unit, and
+/// each path to an item of it, names that path.
+pub fn lower_rust_naming(
+    model: &mut SCXMLModel,
+    machine: &str,
+    externs: &crate::forge::extern_unit::ExternUnits,
+) -> Result<StaticLowering, GenerateError> {
+    lower(
+        model,
+        machine,
+        &RustTarget {
+            externs: Some(externs),
+        },
+    )
 }
 
 /// Rewrite `model` — a clone one backend renders — so every expression of a
@@ -19496,21 +19547,12 @@ impl CppTarget<'_> {
     /// writes for it (`forge_import_identity`): of the path the build names, for a
     /// document whose unit it names, and of the sibling otherwise.
     fn unit_include(&self, document: &str) -> String {
-        let externs = self
+        let options = self
             .externs
-            .and_then(|units| units.of(document))
-            .map(|unit| BTreeMap::from([(document.to_string(), unit.path.clone())]))
+            .map(|units| units.options_for(document))
             .unwrap_or_default();
-        crate::forge::generator::forge_import_identity(
-            document,
-            &Language::Cpp,
-            false,
-            &crate::ForgeCompileOptions {
-                externs,
-                ..Default::default()
-            },
-        )
-        .include_stmt
+        crate::forge::generator::forge_import_identity(document, &Language::Cpp, false, &options)
+            .include_stmt
     }
 
     /// docs/SCE_TEST_PROFILE.md §12.3: the block taking the receive branch on
@@ -33149,7 +33191,7 @@ pub fn lower_swift(model: &mut SCXMLModel, machine: &str) -> Result<StaticLoweri
 pub(crate) fn target_for(lang: Language) -> Option<&'static dyn StaticTarget> {
     match lang {
         Language::Kotlin => Some(&KotlinTarget),
-        Language::Rust => Some(&RustTarget),
+        Language::Rust => Some(&RUST_TARGET),
         Language::Cpp => Some(&CPP_TARGET),
         // Only the call is spelled here, which the package's name alone fixes.
         Language::Go => Some(&GoTarget { import_root: None }),
@@ -41534,7 +41576,7 @@ mod tests {
             SwiftTarget.render_log("m", "Notice", "note").as_deref(),
             Some("sceLogRender(machine: \"m\", template: \"Notice\", location: \"note\")")
         );
-        assert!(RustTarget
+        assert!(RUST_TARGET
             .render_log("m", "Notice", "note")
             .is_some_and(|l| l.contains("sce_log_info!")));
         assert!(CPP_TARGET
@@ -42771,7 +42813,7 @@ mod tests {
     /// write as the call gave it.
     #[test]
     fn a_rust_list_variable_takes_a_returned_list_where_it_stands() {
-        let target = RustTarget;
+        let target = RUST_TARGET;
         let returned = target.list_within("call_f(&self.picked)?", 4, "call_f", &SceType::Uint8);
         assert_eq!(returned, "call_f(&self.picked)?");
         assert_eq!(
@@ -42791,7 +42833,7 @@ mod tests {
     /// destination block, are taken as any value is.
     #[test]
     fn a_rust_list_call_is_held_once_in_its_destination() {
-        let target = RustTarget;
+        let target = RUST_TARGET;
         let call = crate::forge::expr::rust_list_call_into_destination("call_f", &["&self.picked"]);
         let write = |v: &str| target.assign_list("self.picked", v);
         let taken = target

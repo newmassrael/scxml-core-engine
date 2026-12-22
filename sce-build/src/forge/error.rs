@@ -9273,13 +9273,13 @@ pub enum GenerateError {
     /// docs/adr/0174, D3: a build names where the unit of a document lives
     /// (`generate --extern`, a tree's `[extern]`, `ForgeCompileOptions::externs`)
     /// and the document is of a kind no importer refers to by its unit's path:
-    /// only an enum, an event schema and an algorithm are
+    /// only an enum, an event schema, an algorithm and a codec are
     /// ([`crate::forge::extern_unit::importable`]). `document` is the name as
     /// the build gives it, `kind` the document's kind.
     #[error(
         "the build names where the unit of '{document}' lives (--extern), and '{document}' is of \
-         kind {kind}, whose unit no importer names by its path: only an enum, an event schema \
-         and an algorithm are named so (docs/adr/0174, D3)"
+         kind {kind}, whose unit no importer names by its path: only an enum, an event schema, \
+         an algorithm and a codec are named so (docs/adr/0174, D3)"
     )]
     ExternNotImportable { document: String, kind: String },
 
