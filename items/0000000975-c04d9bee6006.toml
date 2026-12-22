@@ -6,3 +6,9 @@ commit = "daaadf69d3ccb7b391e15858fb556fb6d9f23c00"
 base = "478134855a303086223929e2ac5dbf704ceabe8c"
 machine = "mf977c53d872e"
 at = 1797890647
+
+[return]
+reason = "conflict"
+detail = "SCE_WIRE_CONTRACTS.md"
+report = "mb2af4e1c456c:0000000975-c04d9bee6006/attempt-3.log"
+at = 1797907546
