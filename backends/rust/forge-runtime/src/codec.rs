@@ -354,12 +354,13 @@ pub use crate::records::{
 // (`ChainTables`, `places_of`, `NO_PLACES`, docs/adr/0225, D7, fifth
 // amendment).
 pub use crate::chain::{
-    body_step, codec_number, judge_entry_body, judge_known_body, places_of, read_chain_into,
-    read_entry_body, read_known_body, show_body, walk_chain, walk_chain_with, Admits, AdmitsEvery,
-    AdmitsReading, ChainAdmit, ChainBodies, ChainBodiesShown, ChainEnd, ChainEnds, ChainRule,
-    ChainRules, ChainScanRule, ChainScanTable, ChainSiteRule, ChainTables, EntryAdmitted,
-    EntryCarriers, HoldsFirst, Kept, KeptEntry, KeptPlaces, KnownBody, NoFirst, Rank, Repeat,
-    SiteAdmitted, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
+    body_step, body_step_keeping, codec_number, judge_entry_body, judge_known_body,
+    keep_entry_body, places_of, read_chain_into, read_entry_body, read_known_body, show_body,
+    walk_chain, walk_chain_with, Admits, AdmitsEvery, AdmitsReading, ChainAdmit, ChainBodies,
+    ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScanRule, ChainScanTable,
+    ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers, HoldsFirst, KeepsBodies, Kept,
+    KeptEntry, KeptPlaces, KnownBody, NoBodies, NoFirst, Rank, Repeat, SiteAdmitted,
+    KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).
