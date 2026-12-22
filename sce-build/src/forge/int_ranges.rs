@@ -31,7 +31,18 @@
 // a store to either side ends what it said. A loop is iterated until its ranges
 // and bounds stop growing; a range still growing after a few rounds is widened
 // to its whole type, which the guarding condition then narrows again, and a
-// bound still growing is dropped. What remains is an
+// bound still growing is dropped. So the head of a loop climbs a chain of
+// bounded height (each range widened once, each bound held or dropped, every
+// join keeping only what both sides hold), and every iteration ends. A loop met
+// in a round of the loop around it is not iterated anew from its entry each
+// time: it keeps the head it reached the round before and goes on from there
+// (the recursive iteration strategy, Bourdoncle 1993), so it costs no round
+// where its entry is inside that head and otherwise the rounds that raise it,
+// whose number over all of them that height bounds, an entry that raises it
+// counted among them; the work of a nest of loops is a polynomial of its depth,
+// not a power with the depth as exponent. What such a loop does not write keeps
+// at its head what it held at its entry (its frame), and the loop is solved
+// whole once, on the reporting pass of the loop around it. What remains is an
 // over-approximation: every hazard it reports is an operation the analysis
 // could not prove safe, and every one it does not report is proven safe. In a
 // body that declares `may-fail` the operations it proves are written as they
@@ -211,6 +222,9 @@ pub(crate) struct Judgement {
     pub(crate) appends: Vec<UnprovenAppend>,
     pub(crate) shifts: ShiftCounts,
     pub(crate) proven: ProvenInBody,
+    /// How many statements the analysis judged, each pass over each counted.
+    #[cfg(test)]
+    pub(crate) steps: u64,
 }
 
 /// Whether an algorithm that declares `may_fail` or not, and returns
@@ -297,6 +311,9 @@ pub(crate) fn judge(
         capacities: BTreeMap::new(),
         appends: Vec::new(),
         walks: 0,
+        #[cfg(test)]
+        steps: 0,
+        iteration: Iteration::default(),
     };
     let mut env = Env::default();
     for (name, ty) in params {
@@ -325,6 +342,8 @@ pub(crate) fn judge(
         appends: analysis.appends,
         shifts: analysis.shifts,
         proven,
+        #[cfg(test)]
+        steps: analysis.steps,
     })
 }
 
@@ -515,15 +534,6 @@ impl Env {
         self.rel.keys().any(|(a, b)| a == term || b == term)
     }
 
-    /// Every term a bound names, and `also`.
-    fn terms(&self, also: [&Term; 2]) -> BTreeSet<Term> {
-        self.rel
-            .keys()
-            .flat_map(|(a, b)| [a.clone(), b.clone()])
-            .chain(also.into_iter().cloned())
-            .collect()
-    }
-
     /// A length the zone does not name yet, entered with what every length
     /// is: at least 0, so at least whatever is at most 0.
     fn admit(&mut self, term: &Term) {
@@ -568,20 +578,33 @@ impl Env {
         if self.bound(a, b).is_some_and(|known| known <= c) {
             return;
         }
-        let terms = self.terms([a, b]);
+        // Only a path through the new edge can be shorter: from each `x` with
+        // a bound to `a` (`a` itself at 0) to each `y` `b` has one to (`b`
+        // itself at 0), read off the rows and columns that name them rather
+        // than over every pair of terms.
+        let to_a: Vec<(Term, i128)> = std::iter::once((a.clone(), 0))
+            .chain(
+                self.rel
+                    .iter()
+                    .filter(|((_, y), _)| y == a)
+                    .map(|((x, _), c)| (x.clone(), *c)),
+            )
+            .collect();
+        let from_b: Vec<(Term, i128)> = std::iter::once((b.clone(), 0))
+            .chain(
+                self.rel
+                    .range((b.clone(), Term::Zero)..)
+                    .take_while(|((x, _), _)| x == b)
+                    .map(|((_, y), c)| (y.clone(), *c)),
+            )
+            .collect();
         let mut tighter = Vec::new();
-        for x in &terms {
-            let Some(to_a) = self.bound(x, a) else {
-                continue;
-            };
-            for y in &terms {
-                let Some(from_b) = self.bound(b, y) else {
-                    continue;
-                };
+        for (x, into_a) in &to_a {
+            for (y, out_of_b) in &from_b {
                 if x == y {
                     continue;
                 }
-                let through = to_a.saturating_add(c).saturating_add(from_b);
+                let through = into_a.saturating_add(c).saturating_add(*out_of_b);
                 if self.bound(x, y).is_none_or(|known| through < known) {
                     tighter.push(((x.clone(), y.clone()), through));
                 }
@@ -701,6 +724,226 @@ struct Analysis<'c, 'a> {
     /// keeps the rounds counted by one walk apart from those of a walk inside
     /// it ([`Self::counted_rounds`]).
     walks: usize,
+    /// How many statements the analysis has judged, each pass over each one
+    /// counted: the work it did, which the tests hold to a bound.
+    #[cfg(test)]
+    steps: u64,
+    /// Where the loops met inside the rounds of another keep their heads
+    /// ([`Self::kept_head`]).
+    iteration: Iteration,
+}
+
+/// Which iteration of a loop's head a loop is met in, and the head each loop
+/// met inside the rounds of another keeps between them: the recursive
+/// iteration strategy of Bourdoncle ("Efficient chaotic iteration strategies
+/// with widenings", 1993), where a loop's head is iterated to its fixed point
+/// each time the loop around it makes a round, from the head it reached the
+/// round before and not from nothing.
+#[derive(Default)]
+struct Iteration {
+    /// Whether a loop's head is being iterated ([`Analysis::fixed_point`]):
+    /// a loop met then keeps its head ([`Analysis::kept_head`]); one met on
+    /// the reporting pass, or outside every loop, is solved whole.
+    active: bool,
+    /// The scope the heads kept now belong to: the iteration of a loop
+    /// solved whole, one for each of its phases ([`Analysis::fixed_point`]),
+    /// or the rounds of a loop met inside one ([`Self::inner`]).
+    scope: usize,
+    /// The scopes made so far.
+    scopes: usize,
+    /// Each kept head, by its scope, the loop's place in the body and its
+    /// phase.
+    kept: HashMap<(usize, usize, Phase), Kept>,
+    /// The scope the loops inside a loop keep their heads in, by the scope
+    /// that loop keeps its own in and its place: one for every phase of the
+    /// loop, so the scopes a nest makes grow with its depth, not as a power
+    /// of it. A head kept there joins what each phase met it with; what a
+    /// loop does not write is held at its entry whatever the join kept
+    /// ([`Written::framed`]).
+    inner: HashMap<(usize, usize), usize>,
+}
+
+/// Which head of a loop is kept: a `<sce:foreach>` iterates one without the
+/// counters of its rounds, from which the share of each round is read
+/// ([`Analysis::counted_rounds`]), and one with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Phase {
+    Counted,
+    Rounds,
+}
+
+/// The head a loop keeps across the rounds of the loop around it.
+struct Kept {
+    /// The join of every head it reached in its scope, a post-fixpoint for
+    /// the join of every entry it was met with.
+    head: Env,
+    /// How many rounds raised the head, over every entry: the widening delay
+    /// is counted across them, so the head climbs a chain of bounded height
+    /// whatever number of times the loop is met.
+    raised: usize,
+    /// The share of each round of a walk, read from `head` and dropped
+    /// when `head` grows ([`Analysis::counted_rounds`]).
+    shares: Option<Vec<(String, i128)>>,
+    /// The round last made from `head`, which found it stable: what one
+    /// more round from it reaches, at most, whatever the loops inside it have
+    /// kept since, each of their heads holding every state it held then.
+    after: Option<Env>,
+    /// The counters a walk's rounds moved and the share each moved by, and
+    /// the most rounds the walk makes, which `head` is a post-fixpoint for: a
+    /// walk met with others is iterated from its entry again
+    /// ([`Analysis::counted_rounds`]).
+    with: (Vec<(Term, i128)>, Option<i128>),
+}
+
+/// What a loop's body can write: names stored, records stored whole, and
+/// collections whose length or contents it changes. What it cannot write
+/// holds at every round the value it held when the loop was entered.
+#[derive(Debug, Default)]
+struct Written {
+    names: BTreeSet<String>,
+    wholes: BTreeSet<String>,
+    contents: BTreeSet<String>,
+    /// How many walks the loop stands in: it moves the counters of rounds
+    /// of its own walk and of the walks inside it, those of that number or
+    /// more ([`Analysis::counted_rounds`]), and no other.
+    walks: usize,
+}
+
+impl Written {
+    /// What `body`, a loop's, can write, with `item` the name a walk binds,
+    /// the loop standing in `walks` walks.
+    fn of(body: &[AlgorithmStmt], item: Option<&str>, walks: usize) -> Self {
+        let mut written = Self {
+            walks,
+            ..Self::default()
+        };
+        if let Some(item) = item {
+            written.names.insert(item.to_string());
+        }
+        written.read(body);
+        written
+    }
+
+    fn read(&mut self, body: &[AlgorithmStmt]) {
+        for stmt in body {
+            match stmt {
+                AlgorithmStmt::Var { name, .. } | AlgorithmStmt::Assign { target: name, .. } => {
+                    self.names.insert(name.trim().to_string());
+                }
+                AlgorithmStmt::RecordVar { name, .. }
+                | AlgorithmStmt::RecordFromCall { name, .. }
+                | AlgorithmStmt::UnionVar { name, .. }
+                | AlgorithmStmt::UnionCopied { name, .. } => {
+                    self.wholes.insert(name.trim().to_string());
+                }
+                AlgorithmStmt::Append { target, .. } | AlgorithmStmt::Clear { target, .. } => {
+                    self.contents.insert(target.trim().to_string());
+                }
+                AlgorithmStmt::Put {
+                    target, outcome, ..
+                }
+                | AlgorithmStmt::Remove {
+                    target, outcome, ..
+                } => {
+                    self.contents.insert(target.trim().to_string());
+                    if let Some(outcome) = outcome {
+                        self.names.insert(outcome.trim().to_string());
+                    }
+                }
+                // A map or a set handed to a call can be written in place
+                // (docs/adr/0108, D6): every name an argument is counts.
+                AlgorithmStmt::Call { args, .. } => {
+                    for arg in args {
+                        self.contents.insert(arg.expr.trim().to_string());
+                    }
+                }
+                AlgorithmStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    self.read(then_body);
+                    if let Some(body) = else_body {
+                        self.read(body);
+                    }
+                }
+                AlgorithmStmt::While { body, .. } => self.read(body),
+                AlgorithmStmt::Foreach { item, body, .. } => {
+                    self.names.insert(item.trim().to_string());
+                    self.read(body);
+                }
+                AlgorithmStmt::Return { .. }
+                | AlgorithmStmt::Require { .. }
+                | AlgorithmStmt::Static(_) => {}
+            }
+        }
+    }
+
+    /// Whether the body can store `name`: a name it stores, a field of a
+    /// record it stores whole, or a counter of the rounds of its own walk or
+    /// of one inside it. The mark of where a buffer's length started a round
+    /// ([`Analysis::shares_of_a_round`]) is set once before the round and
+    /// moved by nothing in it.
+    fn name(&self, name: &str) -> bool {
+        if let Some(rest) = name.strip_prefix("#rounds") {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            return !digits.parse::<usize>().is_ok_and(|walk| walk < self.walks);
+        }
+        if name.starts_with("#start#") {
+            return false;
+        }
+        name.starts_with('#')
+            || self.names.contains(name)
+            || self.wholes.iter().any(|whole| {
+                name.strip_prefix(whole.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+    }
+
+    /// Whether the body can change what `collection` holds.
+    fn contents(&self, collection: &str) -> bool {
+        self.name(collection) || self.contents.contains(collection)
+    }
+
+    fn term(&self, term: &Term) -> bool {
+        match term {
+            Term::Zero => false,
+            Term::Name(name) => self.name(name),
+            Term::Len(collection) => self.contents(collection),
+        }
+    }
+
+    /// `head`, a loop's, with what the body cannot write held at what it was
+    /// at `entry`: the frame of the loop. Each such value is the one it held
+    /// when the loop was entered, at every round, so the facts `entry` holds
+    /// of them hold at the head too, whatever a head kept from other entries
+    /// says.
+    fn framed(&self, mut head: Env, entry: &Env) -> Env {
+        if head.unreachable || entry.unreachable {
+            return head;
+        }
+        for (name, range) in &entry.vars {
+            if !self.name(name) {
+                head.vars.insert(name.clone(), *range);
+            }
+        }
+        for name in &entry.nonzero {
+            if !self.name(name) {
+                head.nonzero.insert(name.clone());
+            }
+        }
+        for (map, key) in &entry.held_keys {
+            if !self.contents(map) && !self.name(key) {
+                head.held_keys.insert((map.clone(), key.clone()));
+            }
+        }
+        for ((a, b), c) in &entry.rel {
+            if !self.term(a) && !self.term(b) {
+                head.constrain(a, b, *c);
+            }
+        }
+        head
+    }
 }
 
 /// Rounds a loop is iterated before its still-growing ranges are widened.
@@ -729,6 +972,10 @@ impl Analysis<'_, '_> {
     }
 
     fn stmt(&mut self, stmt: &AlgorithmStmt, env: &mut Env) {
+        #[cfg(test)]
+        {
+            self.steps += 1;
+        }
         match stmt {
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic, each a document of its own.
@@ -1053,17 +1300,27 @@ impl Analysis<'_, '_> {
                 self.proven = turn.clone();
                 let tree = self.typed(cond, Some(InferredType::Bool));
                 self.proven = turn.and(&proves_written(cond, true));
-                let head = self.fixed_point(env, |this, head| {
+                let round = |this: &mut Self, head: &Env| {
                     let mut inner = this.narrowed(tree.as_ref(), head, true);
                     this.block(body, &mut inner);
                     inner
-                });
-                // The reporting pass, over the ranges the loop really reaches.
-                if let Some(tree) = &tree {
-                    self.eval(tree, cond, cond_spelling.as_ref(), &head);
-                }
-                let mut inner = self.narrowed(tree.as_ref(), &head, true);
-                self.block(body, &mut inner);
+                };
+                let head = if self.iteration.active {
+                    // Met inside the rounds of a loop around it: its head is
+                    // kept from the round before, and nothing is reported.
+                    let written = Written::of(body, None, self.walks);
+                    self.kept_head(place_of(stmt), Phase::Rounds, env, &written, round)
+                } else {
+                    let head = self.fixed_point(env, round);
+                    // The reporting pass, over the ranges the loop really
+                    // reaches.
+                    if let Some(tree) = &tree {
+                        self.eval(tree, cond, cond_spelling.as_ref(), &head);
+                    }
+                    let mut inner = self.narrowed(tree.as_ref(), &head, true);
+                    self.block(body, &mut inner);
+                    head
+                };
                 self.proven = outer;
                 *env = self.narrowed(tree.as_ref(), &head, false);
             }
@@ -1091,18 +1348,47 @@ impl Analysis<'_, '_> {
                 let outer = self.proven.clone();
                 self.proven = loop_entry(&outer, body);
                 let mut entry = env.clone();
+                let written = Written::of(body, Some(item), self.walks);
+                let place = place_of(stmt);
                 let counted = match rounds {
-                    Some(_) => self.counted_rounds(&mut entry, item, item_range, body),
+                    Some(_) => {
+                        self.counted_rounds(place, &written, &mut entry, item, item_range, body)
+                    }
                     None => Vec::new(),
                 };
+                // A head kept with other shares, or another most of rounds,
+                // holds counters moved and held by other amounts: it is no
+                // post-fixpoint of these rounds.
+                let kept = (self.iteration.scope, place, Phase::Rounds);
+                if self
+                    .iteration
+                    .kept
+                    .get(&kept)
+                    .is_some_and(|held| held.with.0 != counted || held.with.1 != rounds)
+                {
+                    self.iteration.kept.remove(&kept);
+                }
                 self.walks += 1;
-                let head = self.fixed_point(&entry, |this, head| {
+                let round = |this: &mut Self, head: &Env| {
                     this.walk_round(head, item, item_range, body, &counted, rounds)
-                });
-                let inner = self.walk_round(&head, item, item_range, body, &counted, rounds);
+                };
+                let mut after = if self.iteration.active {
+                    // Met inside the rounds of a loop around it: the head
+                    // kept is one round past itself already (a post-fixpoint
+                    // narrowed once), so it holds what the walk leaves.
+                    self.kept_head(place, Phase::Rounds, &entry, &written, round)
+                } else {
+                    let head = self.fixed_point(&entry, round);
+                    // The reporting pass, over the ranges the walk really
+                    // reaches.
+                    let inner = self.walk_round(&head, item, item_range, body, &counted, rounds);
+                    head.join(&inner)
+                };
                 self.walks -= 1;
+                if let Some(held) = self.iteration.kept.get_mut(&kept) {
+                    held.with = (counted.clone(), rounds);
+                }
                 self.proven = outer;
-                let mut after = head.join(&inner);
                 // Every round the walk made added at most its share: no more
                 // than the rounds the source's length allows.
                 if let Some(n) = rounds {
@@ -1193,6 +1479,8 @@ impl Analysis<'_, '_> {
     /// and is counted by nothing.
     fn counted_rounds(
         &mut self,
+        place: usize,
+        written: &Written,
         entry: &mut Env,
         item: &str,
         item_range: Option<Interval>,
@@ -1202,47 +1490,103 @@ impl Analysis<'_, '_> {
         if buffers.is_empty() {
             return Vec::new();
         }
+        let round =
+            |this: &mut Self, head: &Env| this.walk_round(head, item, item_range, body, &[], None);
+        let shares = if self.iteration.active {
+            // Met inside the rounds of a loop around it: the shares are read
+            // from the head the walk keeps, which every state a round starts
+            // in from this entry lies in, and read again only when that head
+            // grows.
+            self.kept_head(place, Phase::Counted, entry, written, round);
+            let key = (self.iteration.scope, place, Phase::Counted);
+            let kept = self.iteration.kept.get(&key);
+            match kept.and_then(|kept| kept.shares.clone()) {
+                Some(shares) => shares,
+                None => {
+                    let head = kept.map_or_else(|| entry.clone(), |kept| kept.head.clone());
+                    let scope = self.inner_scope(place);
+                    let shares =
+                        self.shares_of_a_round(scope, &head, &buffers, item, item_range, body);
+                    if let Some(kept) = self.iteration.kept.get_mut(&key) {
+                        kept.shares = Some(shares.clone());
+                    }
+                    shares
+                }
+            }
+        } else {
+            let head = self.fixed_point(entry, round);
+            let scope = self.new_scope();
+            self.shares_of_a_round(scope, &head, &buffers, item, item_range, body)
+        };
+        let walks = self.walks;
+        shares
+            .into_iter()
+            .map(|(buffer, share)| {
+                let counter = Term::Name(format!("#rounds{walks}#{buffer}"));
+                entry.forget_term(&counter);
+                entry.constrain(&counter, &Term::Zero, 0);
+                entry.constrain(&Term::Zero, &counter, 0);
+                (counter, share)
+            })
+            .collect()
+    }
+
+    /// The most one round of a walk adds to each of `buffers` from any state
+    /// `head` holds, by the buffer, where it is more than nothing: its length
+    /// at the round's end less the one it started with, bounded by the zone.
+    /// The round is judged as one of the iteration, its loops keeping their
+    /// heads in `scope`.
+    fn shares_of_a_round(
+        &mut self,
+        scope: usize,
+        head: &Env,
+        buffers: &[String],
+        item: &str,
+        item_range: Option<Interval>,
+        body: &[AlgorithmStmt],
+    ) -> Vec<(String, i128)> {
         let start_of = |buffer: &str| Term::Name(format!("#start#{buffer}"));
-        let head = self.fixed_point(entry, |this, head| {
-            this.walk_round(head, item, item_range, body, &[], None)
-        });
-        let mut start = head;
-        for buffer in &buffers {
+        let mut start = head.clone();
+        for buffer in buffers {
             let (mark, length) = (start_of(buffer), Term::Len(buffer.clone()));
             start.forget_term(&mark);
             start.constrain(&mark, &length, 0);
             start.constrain(&length, &mark, 0);
         }
         let recording = std::mem::replace(&mut self.recording, false);
+        let active = std::mem::replace(&mut self.iteration.active, true);
+        let outer_scope = std::mem::replace(&mut self.iteration.scope, scope);
         let end = self.walk_round(&start, item, item_range, body, &[], None);
+        self.iteration.scope = outer_scope;
+        self.iteration.active = active;
         self.recording = recording;
         if end.unreachable {
             return Vec::new();
         }
-        let walks = self.walks;
         buffers
-            .into_iter()
+            .iter()
             .filter_map(|buffer| {
-                let share = entailed(&end, &Term::Len(buffer.clone()), &start_of(&buffer))?;
-                (share > 0).then(|| {
-                    let counter = Term::Name(format!("#rounds{walks}#{buffer}"));
-                    entry.forget_term(&counter);
-                    entry.constrain(&counter, &Term::Zero, 0);
-                    entry.constrain(&Term::Zero, &counter, 0);
-                    (counter, share)
-                })
+                let share = entailed(&end, &Term::Len(buffer.clone()), &start_of(buffer))?;
+                (share > 0).then(|| (buffer.clone(), share))
             })
             .collect()
     }
 
     /// The loop-head ranges a loop whose one round is `round` reaches from
-    /// `entry`: iterated without reporting, then widened.
+    /// `entry`: iterated without reporting, then widened, then narrowed. A
+    /// loop met inside a round keeps its head from one round to the next in a
+    /// scope of this iteration's own ([`Self::kept_head`]), so each round
+    /// costs the loops inside it what raises their heads, not their whole
+    /// iteration again.
     fn fixed_point(&mut self, entry: &Env, mut round: impl FnMut(&mut Self, &Env) -> Env) -> Env {
         let recording = std::mem::replace(&mut self.recording, false);
+        let active = std::mem::replace(&mut self.iteration.active, true);
+        let scope = self.new_scope();
+        let outer_scope = std::mem::replace(&mut self.iteration.scope, scope);
         let mut head = entry.clone();
         let mut rounds = 0;
+        let mut after = round(self, &head);
         loop {
-            let after = round(self, &head);
             let next = head.join(&after);
             if next == head {
                 break;
@@ -1253,6 +1597,7 @@ impl Analysis<'_, '_> {
             } else {
                 self.widened(&head, &next)
             };
+            after = round(self, &head);
         }
         // Narrowing: a widened head holds every value the loop can reach but
         // usually more — a counter guarded by `run < 254` was widened to its
@@ -1261,15 +1606,131 @@ impl Analysis<'_, '_> {
         // from it joined with the entry is inside it too and still holds
         // every reachable value; keeping it while it shrinks is sound. The
         // guard in the body is what brings the counter back to 0..254.
-        for _ in 0..ROUNDS_OF_NARROWING {
-            let refined = entry.join(&round(self, &head));
+        // `after` is the round from `head` already, the first narrowing's.
+        let mut narrowed = 0;
+        loop {
+            let refined = entry.join(&after);
             if refined == head || head.join(&refined) != head {
                 break;
             }
             head = refined;
+            narrowed += 1;
+            if narrowed == ROUNDS_OF_NARROWING {
+                break;
+            }
+            after = round(self, &head);
         }
+        self.iteration.scope = outer_scope;
+        self.iteration.active = active;
         self.recording = recording;
         head
+    }
+
+    /// A scope no head is kept in yet.
+    fn new_scope(&mut self) -> usize {
+        self.iteration.scopes += 1;
+        self.iteration.scopes
+    }
+
+    /// The scope the loops inside the loop at `place` keep their heads in,
+    /// that loop met in the scope now.
+    fn inner_scope(&mut self, place: usize) -> usize {
+        let key = (self.iteration.scope, place);
+        if let Some(scope) = self.iteration.inner.get(&key) {
+            return *scope;
+        }
+        let scope = self.new_scope();
+        self.iteration.inner.insert(key, scope);
+        scope
+    }
+
+    /// The head of the loop at `place`, whose one round is `round`, met
+    /// from `entry` inside a round of a loop around it, in `phase`.
+    ///
+    /// The head the loop reached the last time it was met in this scope is
+    /// kept: the entry is joined to it and the iteration goes on from there,
+    /// so a loop met again with an entry its stable head holds already costs
+    /// no round: the round that found the head stable stands. Its widening
+    /// delay is counted over every rise of the head, an entry's among them,
+    /// so the kept head climbs a chain of bounded height (each range widened
+    /// once to its type, each bound held or dropped), and the rounds a loop
+    /// makes in a scope are at most that height and one more for each rise.
+    /// The round that found the head stable narrows it
+    /// once towards this entry, as [`Self::fixed_point`] does, and what the
+    /// body cannot write is held at what it was at the entry
+    /// ([`Written::framed`]): the precision a head iterated from this entry
+    /// alone would have of it. Nothing is reported here: the loop is judged
+    /// on the reporting pass of the loop around it, where it is solved whole.
+    fn kept_head(
+        &mut self,
+        place: usize,
+        phase: Phase,
+        entry: &Env,
+        written: &Written,
+        mut round: impl FnMut(&mut Self, &Env) -> Env,
+    ) -> Env {
+        let key = (self.iteration.scope, place, phase);
+        let mut kept = match self.iteration.kept.remove(&key) {
+            Some(kept) => kept,
+            None => Kept {
+                head: entry.clone(),
+                raised: 0,
+                shares: None,
+                after: None,
+                with: (Vec::new(), None),
+            },
+        };
+        let joined = kept.head.join(entry);
+        let (head, after) = match kept.after.take() {
+            // An entry the stable head holds already: the round that found it
+            // stable stands, and the loop costs no round.
+            Some(after) if joined == kept.head => (joined, after),
+            _ => {
+                // An entry that raises the head counts as a round that does:
+                // the widening delay is over every rise, whatever raised it.
+                let mut head = if joined == kept.head {
+                    joined
+                } else {
+                    kept.raised += 1;
+                    if kept.raised < ROUNDS_BEFORE_WIDENING {
+                        joined
+                    } else {
+                        self.widened(&kept.head, &joined)
+                    }
+                };
+                let inner = self.inner_scope(place);
+                let outer_scope = std::mem::replace(&mut self.iteration.scope, inner);
+                let mut after = round(self, &head);
+                loop {
+                    let next = head.join(&after);
+                    if next == head {
+                        break;
+                    }
+                    kept.raised += 1;
+                    head = if kept.raised < ROUNDS_BEFORE_WIDENING {
+                        next
+                    } else {
+                        self.widened(&head, &next)
+                    };
+                    after = round(self, &head);
+                }
+                self.iteration.scope = outer_scope;
+                if head != kept.head {
+                    kept.shares = None;
+                }
+                (head, after)
+            }
+        };
+        let refined = entry.join(&after);
+        let narrowed = if head.join(&refined) == head {
+            refined
+        } else {
+            head.clone()
+        };
+        kept.head = head;
+        kept.after = Some(after);
+        self.iteration.kept.insert(key, kept);
+        written.framed(narrowed, entry)
     }
 
     /// `next` with every range that grew from `prev` widened to its whole
@@ -2107,6 +2568,13 @@ fn utf8_width(most: i128) -> i128 {
     }
 }
 
+/// Where `stmt` stands in the body the analysis judges, which a loop's kept
+/// head is found by ([`Analysis::kept_head`]): the body is borrowed for the
+/// whole analysis, so each statement keeps its place.
+fn place_of(stmt: &AlgorithmStmt) -> usize {
+    std::ptr::from_ref(stmt) as usize
+}
+
 /// `node` as a term plus a constant, when it is one: an integer literal is
 /// `0` plus itself, a name or `len(xs)` is itself plus 0, and `e + k`,
 /// `k + e` and `e - k`, `k` a constant, move `e`'s constant by `k`. The
@@ -2749,6 +3217,9 @@ fn statechart_analysis<'c, 'a>(
         capacities: BTreeMap::new(),
         appends: Vec::new(),
         walks: 0,
+        #[cfg(test)]
+        steps: 0,
+        iteration: Iteration::default(),
     };
     let narrowed: HashMap<&str, (i128, i128)> = ctx
         .input_ranges
@@ -3781,6 +4252,9 @@ mod tests {
             capacities: BTreeMap::new(),
             appends: Vec::new(),
             walks: 0,
+            #[cfg(test)]
+            steps: 0,
+            iteration: Iteration::default(),
         }
     }
 
@@ -4783,5 +5257,273 @@ mod tests {
             SceType::Uint32,
             into(SceType::Uint32)
         ));
+    }
+
+    /// A nest of `depth` walks, each of a list of its own: a counter of its
+    /// rounds, an accumulator and an append to one list in each, the shape of a
+    /// body that joins several lists by scanning them. Its analysis, as
+    /// [`judge`] runs it.
+    fn walks_nested(depth: usize) -> Judgement {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint32).expect("uint32 is a list element");
+        let names: Vec<[String; 3]> = (0..depth)
+            .map(|level| {
+                [
+                    format!("xs{level}"),
+                    format!("v{level}"),
+                    format!("k{level}"),
+                ]
+            })
+            .collect();
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("n", InferredType::from_sce_type(&SceType::Uint64));
+        ctx.insert_var("out", InferredType::ListBuffer(words));
+        let mut params = Vec::new();
+        for [list, item, counter] in &names {
+            ctx.insert_var(list, InferredType::List(words));
+            ctx.insert_var(item, InferredType::from_sce_type(&SceType::Uint32));
+            ctx.insert_var(counter, InferredType::from_sce_type(&SceType::Uint32));
+            params.push((
+                list.clone(),
+                AlgorithmValueType::algorithm_from_attr("list<uint32>[64]")
+                    .expect("a list of uint32 is a parameter"),
+            ));
+        }
+        let mut inner: Vec<AlgorithmStmt> = Vec::new();
+        for level in (0..depth).rev() {
+            let mut body = vec![var(
+                &format!("k{level}"),
+                AlgorithmValueType::Scalar(SceType::Uint32),
+                "0",
+            )];
+            body.append(&mut inner);
+            body.push(if_(
+                &format!("v{level} > 3"),
+                vec![assign("n", "n + 1"), append_to("out", &format!("v{level}"))],
+            ));
+            body.push(assign(&format!("k{level}"), &format!("k{level} + 1")));
+            inner = vec![AlgorithmStmt::Foreach {
+                item: format!("v{level}"),
+                source: format!("xs{level}"),
+                source_spelling: None,
+                key: None,
+                key_spelling: None,
+                body,
+            }];
+        }
+        let mut stmts = vec![
+            AlgorithmStmt::Var {
+                name: "out".into(),
+                name_spelling: None,
+                sce_type: AlgorithmValueType::algorithm_from_attr("list<uint32>[4096]")
+                    .expect("a list of uint32 is an algorithm's local"),
+                init: None,
+                type_spelling: None,
+                init_spelling: None,
+                capacity_spelling: None,
+            },
+            var("n", AlgorithmValueType::Scalar(SceType::Uint64), "0"),
+        ];
+        stmts.append(&mut inner);
+        stmts.push(ret("n"));
+        judge(&params, None, &stmts, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+    }
+
+    /// A nest of `depth` counted loops, each guarded by its own counter.
+    fn whiles_nested(depth: usize) -> Judgement {
+        let counters: Vec<String> = (0..depth).map(|level| format!("i{level}")).collect();
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("n", InferredType::from_sce_type(&SceType::Uint64));
+        for counter in &counters {
+            ctx.insert_var(counter, InferredType::from_sce_type(&SceType::Uint8));
+        }
+        let mut inner: Vec<AlgorithmStmt> = vec![assign("n", "n + 1")];
+        for level in (0..depth).rev() {
+            let i = format!("i{level}");
+            let mut body = inner;
+            body.push(assign(&i, &format!("{i} + 1")));
+            inner = vec![var(&i, u8t(), "0"), while_(&format!("{i} < 10"), 16, body)];
+        }
+        let mut stmts = vec![var("n", AlgorithmValueType::Scalar(SceType::Uint64), "0")];
+        stmts.append(&mut inner);
+        stmts.push(ret("n"));
+        judge(&[], None, &stmts, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+    }
+
+    /// A counter guarded by the loop around an inner loop keeps, after both,
+    /// the bound its guard imposes: the inner loop met in each round of the
+    /// outer one keeps its head between them, and holds what it does not
+    /// write, the outer counter among it, at what it was when it was entered.
+    #[test]
+    fn a_counter_read_after_a_loop_with_a_loop_inside_keeps_its_bound() {
+        let nested = |returned: &str| {
+            [
+                var("i", u8t(), "0"),
+                while_(
+                    "i < 200",
+                    256,
+                    vec![
+                        var("j", u8t(), "0"),
+                        while_("j < 10", 16, vec![assign("j", "j + 1")]),
+                        assign("i", "i + 1"),
+                    ],
+                ),
+                ret(returned),
+            ]
+        };
+        let locals = [("i", SceType::Uint8), ("j", SceType::Uint8)];
+        assert!(analyse(&[], &locals, &nested("i + 50")).is_empty());
+        assert_eq!(
+            analyse(&[], &locals, &nested("i + 56")),
+            vec![("i + 56".to_string(), HazardKind::Overflow)]
+        );
+    }
+
+    /// The appends of a nest over `xs` (at most 8) and `ys` (at most 4)
+    /// into `out` of `capacity`, as `(appended, reached)`.
+    fn nested_appends(
+        capacity: u32,
+        nest: &dyn Fn() -> Vec<AlgorithmStmt>,
+    ) -> Vec<(String, Option<i128>)> {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint32).expect("uint32 is a list element");
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("xs", InferredType::List(words));
+        ctx.insert_var("ys", InferredType::List(words));
+        ctx.insert_var("x", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("y", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("k", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("i", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("out", InferredType::ListBuffer(words));
+        let list = |spelled: &str| {
+            AlgorithmValueType::algorithm_from_attr(spelled).expect("a list of uint32 is a type")
+        };
+        let params = vec![
+            ("xs".to_string(), list("list<uint32>[8]")),
+            ("ys".to_string(), list("list<uint32>[4]")),
+        ];
+        let mut stmts = vec![AlgorithmStmt::Var {
+            name: "out".into(),
+            name_spelling: None,
+            sce_type: list(&format!("list<uint32>[{capacity}]")),
+            init: None,
+            type_spelling: None,
+            init_spelling: None,
+            capacity_spelling: None,
+        }];
+        stmts.extend(nest());
+        stmts.push(ret("out"));
+        judge(&params, None, &stmts, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+            .appends
+            .into_iter()
+            .map(|append| (append.expr, append.reached))
+            .collect()
+    }
+
+    fn walk_of(item: &str, source: &str, body: Vec<AlgorithmStmt>) -> AlgorithmStmt {
+        AlgorithmStmt::Foreach {
+            item: item.into(),
+            source: source.into(),
+            source_spelling: None,
+            key: None,
+            key_spelling: None,
+            body,
+        }
+    }
+
+    /// An append to a walk's buffer beside a loop inside the walk, and one a
+    /// guard on the buffer's length bounds around a walk, keep the proofs a
+    /// loop alone has: the loop inside, met in each round of the walk, keeps
+    /// its head between rounds and holds what it does not write, the
+    /// buffer's length and the walk's counter of rounds, at what they were
+    /// when it was entered.
+    #[test]
+    fn an_append_beside_a_loop_inside_a_walk_keeps_its_proof() {
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        let beside_a_walk = || {
+            vec![walk_of(
+                "x",
+                "xs",
+                vec![
+                    append_to("out", "x"),
+                    walk_of("y", "ys", vec![assign("k", "y")]),
+                ],
+            )]
+        };
+        assert!(nested_appends(8, &beside_a_walk).is_empty());
+        assert_eq!(
+            nested_appends(7, &beside_a_walk),
+            vec![("x".to_string(), Some(8))]
+        );
+        let after_a_while = || {
+            vec![walk_of(
+                "x",
+                "xs",
+                vec![
+                    var("k", u32t(), "0"),
+                    while_("k < 4", 8, vec![assign("k", "k + 1")]),
+                    append_to("out", "x"),
+                ],
+            )]
+        };
+        assert!(nested_appends(8, &after_a_while).is_empty());
+        let walk_in_a_guarded_while = || {
+            vec![while_(
+                "len(out) < 8",
+                16,
+                vec![walk_of("y", "ys", vec![append_to("out", "y")])],
+            )]
+        };
+        assert!(nested_appends(40, &walk_in_a_guarded_while).is_empty());
+    }
+
+    /// The work of judging a nest of loops is a polynomial of its depth: a
+    /// loop met in each round of the loop around it keeps its head from the
+    /// round before ([`Analysis::kept_head`]), so it costs no round where its
+    /// entry is inside that head and otherwise the rounds that raise it, a
+    /// bounded number over all of them; it is solved whole once, on the
+    /// reporting pass. Solved whole in every round of the loop around it, a
+    /// nest of walks costs ten times as much for each level and one of
+    /// counted loops seven times (a depth of 2: 908 and 123 statements judged,
+    /// a depth of 4: 68157 and 6003), past both bounds below from a depth of 2.
+    #[test]
+    fn a_nest_of_loops_is_judged_in_work_polynomial_in_its_depth() {
+        for depth in 1..=8_u64 {
+            let walks = walks_nested(depth as usize);
+            assert!(
+                walks.steps <= 64 * depth.pow(3),
+                "a nest of {depth} walks judged {} statements",
+                walks.steps
+            );
+            // What the nest proves is what one level of it does: every
+            // round adds to `n`, which no guard bounds.
+            assert_eq!(
+                walks
+                    .hazards
+                    .iter()
+                    .map(|h| (h.expr.as_str(), h.kind))
+                    .collect::<Vec<_>>(),
+                vec![("n + 1", HazardKind::Overflow)]
+            );
+        }
+        for depth in 1..=8_u64 {
+            let whiles = whiles_nested(depth as usize);
+            assert!(
+                whiles.steps <= 16 * depth.pow(2),
+                "a nest of {depth} counted loops judged {} statements",
+                whiles.steps
+            );
+            assert_eq!(
+                whiles
+                    .hazards
+                    .iter()
+                    .map(|h| (h.expr.as_str(), h.kind))
+                    .collect::<Vec<_>>(),
+                vec![("n + 1", HazardKind::Overflow)]
+            );
+        }
     }
 }
