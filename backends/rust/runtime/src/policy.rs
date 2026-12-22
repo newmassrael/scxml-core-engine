@@ -944,6 +944,19 @@ pub trait StatePolicy: Sized {
         None
     }
 
+    /// The calls of seams that wait this session makes, served over the host
+    /// the machine holds ([`crate::seam_call::SharedHost::seam_calls`];
+    /// docs/adr/0243, D1): what the runner of the tree runs each start of one
+    /// with ([`Engine::serve_seam_calls`](crate::Engine::serve_seam_calls)).
+    /// `None` for a machine that makes none.
+    ///
+    /// Generated only when the document calls an operation that waits. `std`
+    /// only, as a host-run invocation is.
+    #[cfg(feature = "std")]
+    fn seam_calls(&self) -> Option<crate::seam_call::SeamCalls> {
+        None
+    }
+
     /// The ids of the `<invoke>`s whose child session is running (§scxml-6.4),
     /// in document order. A child that has ended is not running, though the
     /// policy may keep it until its state exits: a restore starts every id

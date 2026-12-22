@@ -6426,8 +6426,11 @@ fn render_rust(
         host_invoke_request_checks => &host_invoke_request_checks,
         seam_call_sites => &seam_call_sites,
         // docs/adr/0243, D1: whether the machine calls an operation that
-        // waits, whose calls a host serves with the bodies the machine writes.
-        waiting_seam_calls => seam_call_sites.values().any(|site| !site["waiting"].is_null()),
+        // waits, whose calls a host serves with the bodies the machine writes,
+        // over the host the machine holds shared with them, and how the
+        // policy's content reaches that host.
+        waiting_seam_calls => crate::forge::seam_call::makes_waiting_calls(model),
+        host_receiver => crate::forge::native_action::rust_host_receiver(model),
         answer_schemas => answer_schemas_context(model, Language::Rust),
         has_native_actions => native.any,
         has_native_duties => native.has_duty,

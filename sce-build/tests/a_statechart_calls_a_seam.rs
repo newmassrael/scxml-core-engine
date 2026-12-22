@@ -3155,6 +3155,9 @@ const LOOKUP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:operation name="maybe" result="uint16" waits="true">
     <sce:param name="key" type="optional&lt;uint16&gt;"/>
   </sce:operation>
+  <sce:operation name="note">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>
 </scxml>
 "#;
 
@@ -3300,6 +3303,36 @@ fn the_rust_machine_hands_a_call_that_waits_to_the_runner_of_its_host() {
         !code.contains("complete_seam_call("),
         "the call is not made where it starts:\n{code}"
     );
+}
+
+/// docs/adr/0243, D1: a machine that calls an operation that waits holds the
+/// host it is handed once, shared with the bodies of its calls, which it
+/// serves over that host; its acts and its other reaches of the host go
+/// through the same lock, and its host crosses the runner's threads. Red if
+/// the policy holds the host apart from what the bodies run over (`actions: A`,
+/// or no `seam_calls`), if an act reaches the host past the lock
+/// (`native_action::rust_host_receiver`), or if the seams' trait does not ask
+/// `Send`.
+#[test]
+fn the_rust_machine_that_makes_a_call_that_waits_holds_its_host_once() {
+    let note = r#"<sce:action name="lookup.note" effect="notice"><sce:arg name="key" expr="key"/></sce:action>"#;
+    let code = generated_rust_beside(BESIDE_LOOKUP, &[], &asker(FETCH, KEY, note))
+        .expect("the Rust machine is written");
+    for needle in [
+        "pub trait CallerSeams: Send {",
+        "    actions: ::sce_rust_runtime::SharedHost<A>,\n",
+        "::sce_rust_runtime::SharedHost::new(actions)",
+        "    pub fn actions(&self) -> ::std::sync::MutexGuard<'_, A> {\n        self.actions.held()\n",
+        "    fn seam_calls(&self) -> Option<::sce_rust_runtime::SeamCalls> {\n        \
+         Some(self.actions.seam_calls(caller_seam_call_bodies::<A>))\n",
+        "self.actions.held().lookup().note(",
+        "self.actions.held().told_calls(tell);",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
 }
 
 /// docs/adr/0243, D1: an action ends where it starts, so it cannot call an

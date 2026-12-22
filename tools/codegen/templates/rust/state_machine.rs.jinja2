@@ -2249,8 +2249,8 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
 // ── docs/adr/0243, D1: the bodies of the calls of seams that wait ──
 
 /// The body of each call of an operation that waits this machine makes, by the
-/// id of the `<invoke>` that makes it (docs/adr/0243, D1): what a host serves
-/// the calls with, over its `{{ machine_name }}Seams` (`Engine::serve_seam_calls`).
+/// id of the `<invoke>` that makes it (docs/adr/0243, D1): what the policy
+/// serves the calls with, over the host it holds (`StatePolicy::seam_calls`).
 pub fn {{ machine_name | to_snake_case }}_seam_call_bodies<S: {{ machine_name }}Seams>(
     invoke_id: &str,
 ) -> Option<::sce_rust_runtime::SeamCallBody<S>> {
@@ -2496,7 +2496,13 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
     // W3C SCXML G.7: host implementation of the `<sce:action>` operations.
     // The generated machine dispatches each native action through this field
     // (`self.actions.<op>(…)`) instead of a runtime script engine.
+{% if waiting_seam_calls %}
+    // docs/adr/0243, D1: held once, and shared with the bodies of the calls
+    // of seams that wait the host's runner runs (`self.actions.held().<op>(…)`).
+    actions: ::sce_rust_runtime::SharedHost<A>,
+{% else %}
     actions: A,
+{% endif %}
 {% endif %}
 {% if model.needs_event_name %}
     // W3C SCXML 5.10: Event name for _event.name binding
@@ -2963,7 +2969,7 @@ Default::default()
 #}
 {% macro policy_fields(form) %}
 {% if has_native_actions %}
-{{ policy_field(form, "actions", "actions") }}
+{{ policy_field(form, "actions", ("::sce_rust_runtime::SharedHost::new(actions)" if waiting_seam_calls else "actions")) }}
 {% endif %}
 {% if model.needs_script_engine %}
 {{ policy_field(form, "script_engine", "script_engine") }}
@@ -3526,9 +3532,17 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 
     /// W3C SCXML G.7: the host the `<sce:action>` operations are dispatched
     /// to — read back, e.g. a recording host's calls, since the machine owns it.
+{% if waiting_seam_calls %}
+    /// Held for as long as the guard lives, as a body of a call of a seam that
+    /// waits holds it while it runs (docs/adr/0243, D1).
+    pub fn actions(&self) -> ::std::sync::MutexGuard<'_, A> {
+        self.actions.held()
+    }
+{% else %}
     pub fn actions(&self) -> &A {
         &self.actions
     }
+{% endif %}
 {% endif %}
 {% if model.test_component %}
 
@@ -4110,7 +4124,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // docs/adr/0156, D17: the calls of the host a run trace says, as the host
     // tells them.
     fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {
-        self.actions.told_calls(tell);
+        {{ host_receiver }}told_calls(tell);
     }
 {% endif %}
 
@@ -4476,6 +4490,12 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
             _ => None,
         }
     }
+
+    // docs/adr/0243, D1: the calls of seams that wait this session makes, each
+    // run by the tree's runner over the host this policy holds.
+    fn seam_calls(&self) -> Option<::sce_rust_runtime::SeamCalls> {
+        Some(self.actions.seam_calls({{ machine_name | to_snake_case }}_seam_call_bodies::<A>))
+    }
 {% endif %}
 {% if static_saved_shape and not no_std and model.invokes | host_invoker %}
 
@@ -4654,7 +4674,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% if turn_sample.inputs %}
         self.sce_inputs = {{ machine_name }}Inputs {
 {% for input in turn_sample.inputs %}
-            {{ input.name }}: self.actions.{{ input.method }}(){% if input.ranged %}.get(){% endif %},
+            {{ input.name }}: {{ host_receiver }}{{ input.method }}(){% if input.ranged %}.get(){% endif %},
 {% endfor %}
         };
 {% endif %}

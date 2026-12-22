@@ -1859,6 +1859,21 @@ fn swift_identifier(ident: String) -> String {
 /// the call lends (docs/adr/0235, `filters::lent_host`).
 pub(crate) const RUST_HOST_RECEIVER: &str = "self.actions.";
 
+/// How a Rust policy whose document calls an operation that waits reaches its
+/// host: through the lock the bodies of its calls share with it
+/// (`SharedHost::held`; docs/adr/0243, D1), for the time of one statement.
+pub(crate) const RUST_HELD_HOST_RECEIVER: &str = "self.actions.held().";
+
+/// How the Rust policy of `model` reaches its host: through the lock it shares
+/// with the bodies of its calls that wait, if it makes any
+/// ([`RUST_HELD_HOST_RECEIVER`]), and through its field otherwise.
+pub(crate) fn rust_host_receiver(model: &SCXMLModel) -> &'static str {
+    receiver(
+        Language::Rust,
+        crate::forge::seam_call::makes_waiting_calls(model),
+    )
+}
+
 /// How the emitted code reaches the host object carrying the operations.
 ///
 /// Every backend already runs its executable content from ONE scope — a policy
@@ -1866,8 +1881,11 @@ pub(crate) const RUST_HOST_RECEIVER: &str = "self.actions.";
 /// scope's spelling of the interface member rather than a new concept. The C11
 /// form is the struct member; its `user_data` companion is threaded separately
 /// by [`call`], because a function pointer has no receiver to bind it to.
-fn receiver(lang: Language) -> &'static str {
+/// `shared`: the Rust policy holds its host shared with the bodies of its calls
+/// that wait ([`rust_host_receiver`]); no other backend makes such a call.
+fn receiver(lang: Language, shared: bool) -> &'static str {
     match lang {
+        Language::Rust if shared => RUST_HELD_HOST_RECEIVER,
         Language::Rust => RUST_HOST_RECEIVER,
         Language::Go => "p.actions.",
         Language::Cpp => "actions_->",
@@ -1883,9 +1901,10 @@ fn receiver(lang: Language) -> &'static str {
 ///
 /// C11 passes `user_data` first: a function pointer carries no receiver, so the
 /// vtable hands the host its own state back on every call — C's answer to the
-/// `&mut self` the other five bind for free.
-fn call(lang: Language, name: &str, args: &[String]) -> String {
-    let expression = call_expression(lang, name, args);
+/// `&mut self` the other five bind for free. `recv` is how the scope reaches
+/// the host ([`receiver`]).
+fn call(lang: Language, recv: &str, name: &str, args: &[String]) -> String {
+    let expression = call_expression(lang, recv, name, args);
     match lang {
         Language::Rust | Language::Cpp | Language::C11 => format!("{expression};"),
         Language::Go | Language::Kotlin | Language::Python | Language::Swift => expression,
@@ -1894,9 +1913,8 @@ fn call(lang: Language, name: &str, args: &[String]) -> String {
 
 /// [`call`] without its terminator: the value a call answers, where a call
 /// that answers one (a child's host) is an operand and not a statement.
-fn call_expression(lang: Language, name: &str, args: &[String]) -> String {
+fn call_expression(lang: Language, recv: &str, name: &str, args: &[String]) -> String {
     let method = method_name(lang, name);
-    let recv = receiver(lang);
     let mut all: Vec<String> = Vec::new();
     if matches!(lang, Language::C11) {
         all.push("sm->actions.user_data".to_string());
@@ -2172,7 +2190,13 @@ fn render_with_options(
     // from even when it declares no act itself. Read before the walk below
     // borrows `model` for the actions, and written on each invoke so the
     // template that starts the child reads the call and not a name.
-    let child_hosts = lower_child_hosts(model, lang, nesting, &interface);
+    // docs/adr/0243, D1: a Rust machine that calls an operation that waits
+    // reaches its host through the lock it shares with the bodies of its calls.
+    let host = receiver(
+        lang,
+        lang == Language::Rust && crate::forge::seam_call::makes_waiting_calls(model),
+    );
+    let child_hosts = lower_child_hosts(model, lang, host, nesting, &interface);
     // docs/adr/0172, D4: an input is answered by the host as an act is performed by
     // it, so a machine with an input has a host interface even with no act.
     let inputs = host_inputs(
@@ -2191,6 +2215,7 @@ fn render_with_options(
         symbol_prefix,
         raises_error,
         static_scope: static_scope.as_ref(),
+        receiver: host,
         seam_acts,
         sigs: BTreeMap::new(),
         payload_events: BTreeSet::new(),
@@ -3227,13 +3252,14 @@ fn child_interface_type(lang: Language, child_name: &str, nesting: &str) -> Stri
 fn lower_child_hosts(
     model: &mut SCXMLModel,
     lang: Language,
+    recv: &str,
     nesting: &str,
     parent_interface: &str,
 ) -> Vec<ChildHost> {
     let mut hosts: BTreeMap<String, ChildHost> = BTreeMap::new();
     // The call, and the type it answers where the child is generic over its host.
     let mut declare = |operation: String, child_name: &str| -> (String, String) {
-        let call = call_expression(lang, &operation, &[]);
+        let call = call_expression(lang, recv, &operation, &[]);
         let host = ChildHost {
             child_interface: child_interface_type(lang, child_name, nesting),
             operation: operation.clone(),
@@ -3298,6 +3324,8 @@ struct CallRendering<'r> {
     /// The document's scope under `datamodel="sce-static"`; `None` under
     /// any other data model.
     static_scope: Option<&'r crate::forge::type_ctx::StaticScope>,
+    /// How the scope every call site runs in reaches the host ([`receiver`]).
+    receiver: &'static str,
     /// The operations of the seams the document imports an action calls, by
     /// the name it calls one by ([`crate::forge::seam_call::act_sites`]);
     /// empty for a document that imports none, and for a backend whose machine
@@ -3401,7 +3429,7 @@ impl CallRendering<'_> {
 
         if action.params.is_empty() {
             self.sigs.entry(name.clone()).or_default();
-            action.native_action_rendered = call(lang, &name, &[]);
+            action.native_action_rendered = call(lang, self.receiver, &name, &[]);
             return;
         }
 
@@ -3468,13 +3496,13 @@ impl CallRendering<'_> {
                 )
                 .collect();
             self.sigs.entry(name.clone()).or_insert(params);
-            let callee = format!("{}{}", receiver(lang), method_name(lang, &name));
+            let callee = format!("{}{}", self.receiver, method_name(lang, &name));
             // Each argument is one parameter of the method on every target but
             // C11, which hands a byte string as its pointer and its length, and
             // a byte string lent on as the view of its slot, one parameter.
             let stmt = crate::forge::static_lowering::host_call_statement(
                 lang,
-                &call(lang, &name, &call_args),
+                &call(lang, self.receiver, &name, &call_args),
                 &callee,
                 &typed_args,
             )
@@ -3552,7 +3580,7 @@ impl CallRendering<'_> {
         self.payload_events.insert(binding.event.to_string());
         self.sigs.entry(name.clone()).or_insert(params);
 
-        let stmt = call(lang, &name, &call_args);
+        let stmt = call(lang, self.receiver, &name, &call_args);
         action.native_action_rendered = guard_payload(
             lang,
             self.machine_name,
@@ -7013,7 +7041,7 @@ mod tests {
                 };
                 assert_eq!(
                     action.native_action_rendered,
-                    call(lang, &action.native_action_name, &[]),
+                    call(lang, receiver(lang, false), &action.native_action_name, &[]),
                     "{lang:?}: the call the default transition of `{id}` makes"
                 );
             }

@@ -626,17 +626,49 @@ impl std::error::Error for HostInvokeEndRefusal {}
 /// host registers through [`EngineState::register_invoker`], and the generated
 /// parent only passes it on.
 ///
+/// It holds too the serving of the tree's calls of seams that wait, once the
+/// host gave the root its runner ([`crate::Engine::serve_seam_calls`]): each
+/// session that makes such a call is served by an invoker of its own over its
+/// own host, and every one hands its calls to that runner (docs/adr/0243, D1).
+///
 /// [`EngineState::register_invoker`]: crate::EngineState::register_invoker
 #[derive(Clone, Default)]
-pub struct TreeInvokers(std::sync::Arc<std::sync::Mutex<HashMap<String, HostInvokeHandler>>>);
+pub struct TreeInvokers {
+    handlers: std::sync::Arc<std::sync::Mutex<HashMap<String, HostInvokeHandler>>>,
+    seam_serving: SeamServingSlot,
+}
+
+/// Where a tree keeps the serving of its calls of seams that wait: empty until
+/// the host gives the root a runner.
+type SeamServingSlot =
+    std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::seam_call::SeamServing>>>>;
 
 impl TreeInvokers {
     fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, HostInvokeHandler>> {
         // A handler that panicked left the map as it was; the registrations
         // in it are still the host's.
-        self.0
+        self.handlers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Serve the tree's calls of seams that wait with `serving`, in place of
+    /// any serving before it.
+    pub(crate) fn serve_seam_calls(&self, serving: crate::seam_call::SeamServing) {
+        *self
+            .seam_serving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(std::sync::Arc::new(serving));
+    }
+
+    /// The serving of the tree's calls of seams that wait, `None` before the
+    /// host gave the root a runner.
+    pub(crate) fn seam_serving(&self) -> Option<std::sync::Arc<crate::seam_call::SeamServing>> {
+        self.seam_serving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 

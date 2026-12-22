@@ -27,6 +27,6 @@ mutation_oracles backends/rust/tests/tests/a_child_is_given_its_host_by_its_pare
 
 mutation_case "the parent's host is asked twice for one start" <<'PY'
 edit("sce-build/src/forge/native_action.rs",
-     "        let call = call_expression(lang, &operation, &[]);\n        let host = ChildHost {",
-     "        let call = { let c = call_expression(lang, &operation, &[]); format!(\"{{ let _ = {c}; {c} }}\") };\n        let host = ChildHost {")
+     "        let call = call_expression(lang, recv, &operation, &[]);\n        let host = ChildHost {",
+     "        let call = { let c = call_expression(lang, recv, &operation, &[]); format!(\"{{ let _ = {c}; {c} }}\") };\n        let host = ChildHost {")
 PY
