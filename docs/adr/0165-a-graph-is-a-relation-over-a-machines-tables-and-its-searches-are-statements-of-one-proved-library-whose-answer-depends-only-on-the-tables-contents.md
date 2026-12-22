@@ -9,9 +9,9 @@
   step 3, the judge's `includes` and its test `sce-build/tests/a_proof_holds_the_specification_it_includes.rs`,
   without which step 2's proof cannot be read: Verus reads the proved file with the specification it includes by
   path. Step 3 landed after it. Steps 4, 5 and 6 are built on the branch that builds them, and their tests are judged
-  where it lands, less what "Decided while building step 5" names as left out: `uint128`, a graph in an algorithm's
-  body, the cases of a record key through a generated document, and the case of a filtered table, which waits for
-  ADR 0151's step 7. Step 7 is not built ("What step 7 waits for"). Step 8 moved the documents whose subject is
+  where it lands, less what "Decided while building step 5" names as left out: `uint128`, the cases of a record key
+  through a generated document, and the case of a filtered table, which waits for ADR 0151's step 7. A graph in an
+  algorithm's body, which step 5 also left out, is built by the amendment of 2026-12-22. Step 7 is not built ("What step 7 waits for"). Step 8 moved the documents whose subject is
   built ("What step 8 moved, and what it left").
 - Amended by: ADR 0156 D17 (2026-11-29): what D9 and step 7 wait for, "a translation of the `sce-static` data model
   into the generated model, and the module of a map", is ADR 0156 D17, its order steps 2a to 2c, and
@@ -22,6 +22,9 @@
   type names its order (ADR 0207), served by the same adapter; the order a table walks its entries in decides no
   answer, and a result is walked in the order its own type names (section "A table or a result whose type names its
   order").
+- Amended 2026-12-22: an algorithm's body may declare a graph over its own bounded tables and search it with D3's
+  statements, by the same library, costed by its term and refused by name where no backend lowers it (section "A
+  graph in an algorithm's body").
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
@@ -950,7 +953,9 @@ Each a reading of the record where it left the form open, and what of the step i
    over an algorithm's slot or local, D3's refusal of an algorithm's parameter as a result, D6's working storage lent
    through an algorithm's Rust signature, and the amendment of `SCE_FORGE.md` §4.12 wait for a step that gives an
    algorithm's body the declaration. With it waits D3's rule that a map a statement writes is never an `inout`
-   argument of the same block's call, and its test: step 5 adds no refusal for it.
+   argument of the same block's call, and its test: step 5 adds no refusal for it. Built by the amendment of
+   2026-12-22 (section "A graph in an algorithm's body"), which says why the working storage is not lent through
+   the signature and why the rule needs no refusal in an algorithm.
 10. **The cases are replayed through generated documents for integer and text keys** (`graph_cases_integer`,
     `graph_cases_text` of `tests/forge/conformance/graph_machines/`, 40 of the 56). A case of record keys joins two
     records in one row, a record composed of records that no statechart builds from an event's data today, so the 16
@@ -1015,12 +1020,12 @@ Moved, each with its "Amended by: ADR 0165" line where the document carries such
   entry of `docs/formal/proofs.json` and the file a mutant is made `in` (step 3);
 - ADR 0151 D2, and D4 and D9 as "Decided while building step 6" item 4 reads them;
 - ADR 0156 D2, for `docs/formal/Compare.tla` (step 2);
-- `docs/formal/README.md` and `docs/formal/proofs.json`, the theorems of D8 (steps 2 and 3).
+- `docs/formal/README.md` and `docs/formal/proofs.json`, the theorems of D8 (steps 2 and 3);
+- `SCE_FORGE.md` §4.12, a graph in an algorithm's body (item 9 there), by the amendment of 2026-12-22.
 
 Left, each for the part of this record it waits for:
 
 - `SCE_FORGE.md` §3.3 and ADR 0101 section 1: `uint128` ("Decided while building step 5", item 8);
-- `SCE_FORGE.md` §4.12: a graph in an algorithm's body (item 9 there);
 - ADR 0151 D7 and D11 in TLA+, ADR 0156 D2's `Fixpoint.tla` and `Graph.tla`, and the semantics surface of
   `SCE_WIRE_CONTRACTS.md`, which that document does not register yet: step 7;
 - ADR 0151 D10: its own step 7, which has not landed (item 11 there);
@@ -1055,6 +1060,69 @@ writers of a result take a map or a set of any order.
   `a_graph_over_tables_that_name_their_order_is_generated_over_those_tables`
   (`sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs`): the document is judged, and the Rust machine
   holds each table in the type of its order and hands it to the statements where it stands.
+
+## A graph in an algorithm's body
+
+Amended 2026-12-22, building what "Decided while building step 5" item 9 left out. A consumer asks, inside an
+`<sce:algorithm>`, who is above whom over a table of reporting lines: reachability over a relation the algorithm is
+lent. The amendment gives an algorithm's body D1's declaration and D3's statements, over the same library, the same
+adapter and the same Rust spelling as a machine's, and nothing of D1 to D3 or of D5 changes for it.
+
+- **What a body declares.** `<sce:graph>` is a statement of `<sce:body>`, at its top level, before the first statement
+  that names it (D1, "Where it stands"), over two tables of the algorithm: each a parameter or a local that is a map or
+  a set whose type states its bound, as a number or a limit (ADR 0169 D2.4 holds a parameter's map to it at every
+  call). A vertex is a number, a truth value or a text. The searches are D3's five, `<sce:reach>` first among them, each
+  read, judged and refused by the same rules and codes as a machine's (`graph/*`, D11), placed at the attribute that
+  breaks them. An entry of `edges` is read by `key` and `row` in `tail`, `head` and `weight`, which shadow no name
+  of the body.
+- **What it writes.** A result is a local of the body, emptied and written whole (D3); a parameter is never one (D3's
+  refusal of an algorithm's parameter as a result, `graph/result-target`). A `<sce:prune>` writes its tables, so each
+  is a local or an `inout` parameter (ADR 0108 D6 item 2); a read-only parameter is refused at `graph`
+  (`algorithm/lvalue-unsupported`).
+- **The answer depends only on the tables' contents.** D2 holds unchanged: the adapter ranks the entries by the one
+  comparison and reads no table's order, no storage and nothing of the caller; a parameter's map in any storage its
+  caller keeps it in is the same graph.
+- **Working storage.** Rust holds the storage of D6 in the block of the statement, made for the bounds the two tables
+  state (`GraphStore<V, E, A>`, `V` at least one), a parameter's the bound it states of its argument, and gone when
+  the statement ends: the algorithm keeps nothing between calls and allocates nothing, and its signature does not
+  change. Item 9's storage lent through the
+  signature is not taken: it would make every caller hold what only the callee's body chooses to search, as no local
+  map of a body is lent by its caller. Since each table holds at most its bound, the storage's one assertion
+  (`Ranked::new`) is ruled out by the build.
+- **Cost.** A statement costs the library's term over the bounds of its tables (ADR 0169 D2.5), held in the
+  algorithm's cost budget as every statement's: with `V` and `E` the bounds of `nodes` and `edges`, `A` arcs and
+  `d(n)` the binary digits of `n`, the ranking of each table by a heapsort, `2n(d(n) + 1)` comparisons of its keys,
+  and of each end of each entry's arc by a binary search of `d(V)` (`GraphRank`), each a tick or, of two texts, a
+  walk of the shorter; each entry's `tail`, `head` and `weight` read once; the roots found as an end is; the search,
+  `V + A` (`GraphSearch`), with the heap of `<sce:shortest-paths>`, `(V + A) d(V)`, and of
+  `<sce:topological-order>`, `2V d(V)` (`GraphHeap`); each result emptied and written whole; and a prune's removes.
+  A table's length is a term of the table (`|lines|`), read at the bound it states, a parameter's the bound it
+  states of its argument, so a bound that names a limit moves the cost with the number a build gives the limit.
+- **Ranges and totality.** A statement is a writer of each result and of a prune's tables: what the build knew of
+  their contents and their relations is forgotten where it runs, and an `outcome` or a count `removed` is a value of
+  its type. `tail`, `head`, `weight` and the roots are proven total where they are read (`graph/expression-may-fail`),
+  so a statement never fails halfway and a body that holds one needs no `may-fail` for it. A walk whose body holds a
+  statement over a graph copies the map it walks, so no walk reads a table a statement writes; D3's rule that a map a
+  statement writes is never an `inout` argument of the same block's call, which item 9 left waiting, needs no
+  refusal here, since an algorithm's statements run one after another and a statement's borrows end with its block.
+- **Lanes.** The lanes of `GRAPH_BACKENDS`, Rust, lower it; every other lane refuses the algorithm by the name of
+  the first statement over a graph, or of the first graph where it holds none (D7, `generate/unsupported-feature`),
+  before anything of the maps the graph reads is asked of it, and the Interpreter's lowering refuses it as
+  `ecmascript`. The cross-backend harness schedules such an algorithm exactly where that list admits it.
+- **What stays refused, and why.**
+  - A graph declared inside a branch or a loop (`validation/attribute-rule-violated` at `id`): a graph is a relation of the
+    body and holds no value (D1), so it has the body's one scope, not a path's.
+  - A table whose bound is an expression of a generic's bound parameters or names an open value: the storage is made
+    for a number of the build, and a Rust const generic admits no expression of a parameter on stable Rust.
+  - A vertex that is a record (`validation/attribute-rule-violated` at `nodes`): a machine takes one by the name of a record of
+    its schema (D1), which an algorithm's body does not hold; it waits for a consumer.
+  - A `uint128` distance, as for a machine ("Decided while building step 5", item 8).
+- **Tests.** `algorithm_reports_above` (`sce-build/tests/fixtures/static_datamodel/`), held to its numerical
+  reference on every backend that lowers a graph, its cases drawn by `gen_cases.py` from the one model of the graph
+  statements (`graph_model.py`); `sce-build/tests/a_graph_in_an_algorithm_body_is_searched_by_the_one_library.rs`:
+  the Rust spelling, the refusal of every other lane and of the Interpreter by name, a refusal placed at its
+  attribute, and the cost term moving with the limit of a table's bound; and the conformance scheduler's
+  `an_algorithm_that_searches_a_graph_reaches_only_the_harnesses_that_lower_one`.
 
 ## Sources
 
