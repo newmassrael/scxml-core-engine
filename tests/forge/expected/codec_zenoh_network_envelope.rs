@@ -679,6 +679,24 @@ impl CodecZenohNetworkEnvelopeWire {
         _n
     }
 
+    /// Whether the frame [`Self::encode_form`] writes for `src` ends with a
+    /// read to the end of the frame, which a codec that holds the value
+    /// before another read refuses (docs/adr/0102, amendment of
+    /// 2026-12-22).
+    #[allow(unused_variables)]
+    pub fn reads_to_end<S: CodecZenohNetworkEnvelopeForm + ?Sized>(src: &S) -> bool {
+        match src.body() {
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohInterest(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohResponseFinal(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohResponse(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohRequest(_b) => super::codec_zenoh_request::CodecZenohRequestWire::reads_to_end(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohPush(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohDeclare(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohOam(_b) => false,
+            CodecZenohNetworkEnvelopeVariantForm::Default { body: _b, .. } => false,
+        }
+    }
+
     /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the arm `CodecZenohNetworkEnvelopePartsBody::CodecZenohInterest`, into the caller-owned sink: the bytes
     /// [`Self::encode_form`] writes for a value that holds that arm,

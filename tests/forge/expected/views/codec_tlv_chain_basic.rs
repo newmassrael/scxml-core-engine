@@ -430,6 +430,15 @@ impl CodecTlvChainBasicWire {
         }
         _n
     }
+
+    /// Whether the frame [`Self::encode_form`] writes for `src` ends with a
+    /// read to the end of the frame, which a codec that holds the value
+    /// before another read refuses (docs/adr/0102, amendment of
+    /// 2026-12-22).
+    #[allow(unused_variables)]
+    pub fn reads_to_end<S: CodecTlvChainBasicForm + ?Sized>(src: &S) -> bool {
+        true
+    }
 }
 
 impl<S: CodecTlvChainBasicForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecTlvChainBasicWire {

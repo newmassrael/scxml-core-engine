@@ -51,7 +51,10 @@ const CODEC_ROOTS: &[&str] = &[
 /// docs/adr/0185, D8); a codec that narrows the values a frame holds (docs/adr/0100 §6),
 /// which Swift refuses by name until its step of the landing order; and a text to the end of its
 /// frame, with the codec that embeds one (docs/adr/0099, amendment of 2026-12-17), which Swift
-/// refuses by name until it reads the text as a text. Of Rust's own conformance
+/// refuses by name until it reads the text as a text; and a list whose entry, or
+/// a codec that holds a body or a list whose value, may read to the end of the
+/// frame before another read (docs/adr/0102, amendment of 2026-12-22), whose
+/// refusal Swift refuses by name until it prints it. Of Rust's own conformance
 /// fixtures, two hold what Rust alone prints and
 /// every other backend refuses by name: a gated arm whose fields name a build feature
 /// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
@@ -109,6 +112,10 @@ const REFUSED: &[(&str, &str)] = &[
         "CodegenMcuClassKindOnNonMcuLanguage",
     ),
     (
+        "../tests/forge/resources/codec_read_to_end_list.scxml",
+        "may read to the end of the frame before another read",
+    ),
+    (
         "../tests/forge/resources/codec_text_tail.scxml",
         "the field 'name' is a text to the end of its frame",
     ),
@@ -152,6 +159,10 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "tests/fixtures/static_datamodel/codec_sort_text.scxml",
         "CodegenTextCodecNotServed",
+    ),
+    (
+        "tests/fixtures/test_profile/codec_message/codec_message_batch.scxml",
+        "may read to the end of the frame before another read",
     ),
 ];
 

@@ -25,6 +25,7 @@
 
 use crate::forge::bit_layout::{self, Piece, Slot};
 use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
+use crate::forge::codec_end::{self, EndCheck, EndStep};
 use crate::forge::codec_roles::{
     self, BindSite, CodecRoles, Derivation, ElementId, GateGroup, InputValue, Role,
 };
@@ -143,6 +144,16 @@ pub struct EncodePlan<'m> {
     /// import's `<sce:variant-dispatch>` names and how the encode comes by its
     /// bits. A dispatch at an embed is a [`Derive::ParentTag`] as it always was.
     pub arm_dispatches: Vec<ArmDispatch<'m>>,
+    /// Each element whose value may read to the end of the frame where another
+    /// read follows it, which the encode holds to reading to no end there
+    /// before it writes a byte ([`codec_end::end_checks`], docs/adr/0102,
+    /// amendment of 2026-12-22): a list's or a chain's entries but its last,
+    /// and the element itself where a read follows it.
+    pub end_checks: Vec<EndCheck<'m>>,
+    /// The test that a value of the codec reads to the end of its frame, from
+    /// its last read back ([`codec_end::last_reads`]), which a codec that
+    /// holds it asks; empty where no value of it does.
+    pub last_reads: Vec<EndStep<'m>>,
 }
 
 /// A dispatch at an arm or at the `<sce:default>` arm of the codec's variant
@@ -858,6 +869,8 @@ impl<'m> EncodePlan<'m> {
         let program = program(model, &roles, imports);
         let tag = TagPartition::of(model);
         let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
+        let end_checks = codec_end::end_checks(model, &mut codec_totality::Resolved(imports));
+        let last_reads = codec_end::last_reads(model, &mut codec_totality::Resolved(imports));
         // docs/adr/0100 §1.2: a known arm whose body's tag is its own holds the
         // body's one arm that tag names.
         let mut arms = arms;
@@ -882,6 +895,8 @@ impl<'m> EncodePlan<'m> {
             program,
             tag,
             arm_dispatches,
+            end_checks,
+            last_reads,
         }
     }
 

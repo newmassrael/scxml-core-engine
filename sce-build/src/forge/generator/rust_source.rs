@@ -29,6 +29,7 @@ use super::*;
 use crate::forge::codec_constraints::{
     fixed_flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
 };
+use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{
     BindSite, CodecRoles, ElementId, GateGroup, GateVar, GroupArm, InputCheck, InputSource,
     InputValue,
@@ -4467,6 +4468,240 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// Each value a codec the value holds reads to the end of the frame with
+    /// where another read follows it in the value, refused before the first
+    /// byte is written ([`EncodePlan::end_checks`], docs/adr/0102, amendment
+    /// of 2026-12-22): an entry of a list or a chain but its last, the last
+    /// too where a read follows the list, and a body a read follows. Its
+    /// decode would read the octets after it as its own.
+    fn end_checks(&self, program: &[Write<'_>], derived: &Derived, lines: &mut Vec<String>) {
+        for check in &self.encode.end_checks {
+            let field = check.field;
+            let child = self
+                .child(field)
+                .expect("`check` found the codec a list or a body holds");
+            let refuse = self.refuse(RefusalKind::ReadToEndNotLast, &field.id);
+            // What follows the element: nothing, a read every value holds, or
+            // the gated fields after it where the value holds one.
+            let follows = match &check.followed {
+                Followed::Never => None,
+                Followed::Always => Some(None),
+                Followed::When(after) => Some(Some(
+                    after
+                        .iter()
+                        .map(|later| self.end_presence(later, derived))
+                        .collect::<Vec<_>>()
+                        .join(" || "),
+                )),
+            };
+            let reads = |entry: &str| format!("{}::reads_to_end({entry})", child.type_name);
+            let optional = self.read_optional(field);
+            let read = self.read_src(field);
+            let held = if optional {
+                "_x".to_string()
+            } else {
+                read.clone()
+            };
+            let refused = format!("    return Err({refuse});");
+            let mut body: Vec<String> = Vec::new();
+            if check.entries {
+                let list = list_write_of(program, field);
+                let entry = self.end_entry_reads(field, list, &reads);
+                match &follows {
+                    // Every entry is followed: by the next, or by what follows
+                    // the list.
+                    Some(None) => {
+                        body.push(format!("if {}.any(|_e| {entry}) {{", end_walk(&held, list)));
+                    }
+                    follows => {
+                        let followed = match follows {
+                            Some(Some(after)) => format!("(_i + 1 < _n || {after})"),
+                            _ => "_i + 1 < _n".to_string(),
+                        };
+                        body.push(format!("let _l = {held};"));
+                        body.push("let _n = _l.len();".to_string());
+                        body.push(format!(
+                            "if {}.enumerate().any(|(_i, _e)| {followed} && {entry}) {{",
+                            end_walk("_l", list)
+                        ));
+                    }
+                }
+            } else {
+                let test = match &follows {
+                    Some(Some(after)) => format!("({after}) && {}", reads(&held)),
+                    _ => reads(&held),
+                };
+                body.push(format!("if {test} {{"));
+            }
+            body.push(refused);
+            body.push("}".to_string());
+            if optional {
+                lines.push(format!("if let Some(_x) = {read} {{"));
+                lines.extend(body.into_iter().map(|line| format!("    {line}")));
+                lines.push("}".to_string());
+            } else {
+                lines.push("{".to_string());
+                lines.extend(body.into_iter().map(|line| format!("    {line}")));
+                lines.push("}".to_string());
+            }
+        }
+    }
+
+    /// Whether the value holds `field`, a gated field read after a body or a
+    /// list that may read to the end ([`Self::end_checks`]): the presence the
+    /// value presents, or the gate of a field the encode derives.
+    fn end_presence(&self, field: &CodecField, derived: &Derived) -> String {
+        if self.has_accessor(field) || self.encode.roles.group_of(&field.id).is_some() {
+            self.presence_operand(field)
+        } else {
+            let gate = field
+                .present_if
+                .as_ref()
+                .expect("what follows a read to the end in some values is gated");
+            format!("({})", self.gate_test(gate, derived))
+        }
+    }
+
+    /// Whether the entry `_e` of the list `field` reads to the end of the
+    /// frame, `reads` the test of a value of its codec: a slot of a chain
+    /// walked as slots is the entry it holds, or the named one.
+    fn end_entry_reads(
+        &self,
+        field: &CodecField,
+        list: &ListWrite,
+        reads: &dyn Fn(&str) -> String,
+    ) -> String {
+        match list.slots {
+            Some(key) => format!(
+                "match _e {{ {RUNTIME_CODEC}::Slot::Entry(_s) => {}, {RUNTIME_CODEC}::Slot::Named => {} }}",
+                reads("&_s"),
+                reads(&format!("&{}::named()", key_type(self.name(), &field.id, key)))
+            ),
+            None => reads("&_e"),
+        }
+    }
+
+    /// [`Self::end_function`] after the functions before it, apart from them
+    /// by a blank line; nothing where it is nothing.
+    fn end_functions(&self) -> String {
+        let end = self.end_function();
+        if end.is_empty() {
+            end
+        } else {
+            format!("\n{end}")
+        }
+    }
+
+    /// `reads_to_end`, where some value of the codec reads to the end of its
+    /// frame ([`EncodePlan::last_reads`], docs/adr/0102, amendment of
+    /// 2026-12-22): a parent that holds a value of the codec before another
+    /// read refuses it where it does. The value does where a read of it that
+    /// may is there and does; nothing else is tested, as the read after such
+    /// a read is never there in a value the encode writes. Nothing for a
+    /// codec no value of which reads to the end.
+    fn end_function(&self) -> String {
+        if self.encode.last_reads.is_empty() {
+            return String::new();
+        }
+        let form = &self.trait_name;
+        let mut lines: Vec<String> = Vec::new();
+        let grouped = self.encode.last_reads.iter().any(|step| match step {
+            EndStep::Field { field, .. } => self.encode.roles.group_of(&field.id).is_some(),
+            EndStep::Variant { .. } => false,
+        });
+        if grouped {
+            self.group_bindings(&mut lines);
+        }
+        let tests: Vec<String> = self
+            .encode
+            .last_reads
+            .iter()
+            .map(|step| match step {
+                EndStep::Field { field, read } => self.end_step(field, read),
+                EndStep::Variant { reading } => self.end_variant(reading),
+            })
+            .collect();
+        lines.push(tests.join("\n    || "));
+        let body = indent(&lines, 8);
+        format!(
+            "\x20   /// Whether the frame [`Self::encode_form`] writes for `src` ends with a\n\
+             \x20   /// read to the end of the frame, which a codec that holds the value\n\
+             \x20   /// before another read refuses (docs/adr/0102, amendment of\n\
+             \x20   /// 2026-12-22).\n\
+             \x20   #[allow(unused_variables)]\n\
+             \x20   pub fn reads_to_end<S: {form} + ?Sized>(src: &S) -> bool {{\n\
+             {body}\
+             \x20   }}\n"
+        )
+    }
+
+    /// The test that the step `field`, read as `read` says, is there and
+    /// reads to the end of the frame ([`Self::end_function`]).
+    fn end_step(&self, field: &CodecField, read: &EndRead) -> String {
+        let value = self.read_src(field);
+        let optional = self.read_optional(field);
+        let held = if optional {
+            "_x".to_string()
+        } else {
+            value.clone()
+        };
+        let test = match read {
+            EndRead::Never => return "false".to_string(),
+            EndRead::Itself if optional => return format!("{value}.is_some()"),
+            EndRead::Itself => return "true".to_string(),
+            EndRead::Body(alias) => {
+                let child = self
+                    .child_of(alias)
+                    .expect("`check` found the codec a body holds");
+                format!("{}::reads_to_end({held})", child.type_name)
+            }
+            EndRead::LastEntry(alias) => {
+                let child = self
+                    .child_of(alias)
+                    .expect("`check` found the codec a list holds");
+                let list = list_write_of(&self.encode.program, field);
+                let reads = |entry: &str| format!("{}::reads_to_end({entry})", child.type_name);
+                format!(
+                    "{}.fold(false, |_, _e| {})",
+                    end_walk(&held, list),
+                    self.end_entry_reads(field, list, &reads)
+                )
+            }
+        };
+        if optional {
+            format!("match {value} {{ Some(_x) => {test}, None => false }}")
+        } else {
+            test
+        }
+    }
+
+    /// The test that the arm of the variant the value holds reads to the end
+    /// of the frame: the body of an arm of a codec in `reading`, by import
+    /// alias, does where its own test says; any other arm, and an arm the build
+    /// crossed, does not ([`Self::end_function`]).
+    fn end_variant(&self, reading: &[String]) -> String {
+        let mut arms = vec!["match src.body() {".to_string()];
+        for arm in self.arms() {
+            if let Some(feature) = &arm.feature {
+                arms.push(format!("    {}", rust_feature_cfg(feature)));
+            }
+            let test = if reading.contains(&arm.held) || reading.contains(&arm.alias) {
+                format!("{}::reads_to_end(_b)", arm.child.type_name)
+            } else {
+                "false".to_string()
+            };
+            arms.push(format!("    {} => {test},", self.arm_pattern(&arm)));
+        }
+        if self.input.crossing.is_some() {
+            arms.push(format!(
+                "    {}::{RUST_CROSSED}(_c) => false,",
+                self.body_enum()
+            ));
+        }
+        arms.push("}".to_string());
+        arms.join("\n")
+    }
+
     fn m(&self) -> &CodecModel {
         self.input.m
     }
@@ -7336,7 +7571,7 @@ impl<'a> Plan<'a> {
             }
             (
                 format!("\x20       src.write_form(w{args})\n"),
-                self.size_functions(),
+                format!("{}{}", self.size_functions(), self.end_functions()),
                 None,
             )
         } else {
@@ -7360,9 +7595,10 @@ impl<'a> Plan<'a> {
             (
                 format!("{guard}\x20       Self::write_printed(src, w{args})\n"),
                 format!(
-                    "{}{envelope}\n{}",
+                    "{}{envelope}\n{}{}",
                     self.write_functions(&body),
-                    self.size_functions()
+                    self.size_functions(),
+                    self.end_functions()
                 ),
                 head,
             )
@@ -7701,6 +7937,7 @@ impl<'a> Plan<'a> {
         self.gate_checks(&derived, lines);
         self.varint_checks(program, &derived, lines);
         self.value_checks(program, &derived, lines);
+        self.end_checks(program, &derived, lines);
         for input in self.given_inputs() {
             // A codec that does not test its input still takes it.
             lines.push(format!("let _ = {};", Self::input_name(input)));
@@ -10117,6 +10354,31 @@ fn list_walk_type(entry_trait: &str, bound: &str) -> String {
     format!(
         "{RUNTIME_CODEC}::BoundedIter<impl ExactSizeIterator<Item = impl {entry_trait}> + Clone, {bound}>"
     )
+}
+
+/// The write of the list `field` in `program`, which the plan walks.
+fn list_write_of<'p>(program: &'p [Write<'_>], field: &CodecField) -> &'p ListWrite {
+    program
+        .iter()
+        .find_map(|write| match write {
+            Write::Streamed {
+                field: written,
+                list: Some(list),
+                ..
+            } if written.id == field.id => Some(list),
+            _ => None,
+        })
+        .expect("the plan writes a list it holds")
+}
+
+/// The iterator over the entries of the list `l`, written as `list` says: a
+/// list held to its law is walked through it, as its write walks it.
+fn end_walk(l: &str, list: &ListWrite) -> String {
+    if list.lawful {
+        format!("{l}.into_iter()")
+    } else {
+        l.to_string()
+    }
 }
 
 #[cfg(test)]

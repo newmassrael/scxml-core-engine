@@ -884,6 +884,20 @@ impl CodecZenohRequestWire {
         _n
     }
 
+    /// Whether the frame [`Self::encode_form`] writes for `src` ends with a
+    /// read to the end of the frame, which a codec that holds the value
+    /// before another read refuses (docs/adr/0102, amendment of
+    /// 2026-12-22).
+    #[allow(unused_variables)]
+    pub fn reads_to_end<S: CodecZenohRequestForm + ?Sized>(src: &S) -> bool {
+        match src.body() {
+            CodecZenohRequestVariantForm::CodecZenohMsgPut(_b) => false,
+            CodecZenohRequestVariantForm::CodecZenohMsgDel(_b) => false,
+            CodecZenohRequestVariantForm::CodecZenohQuery(_b) => super::codec_zenoh_query::CodecZenohQueryWire::reads_to_end(_b),
+            CodecZenohRequestVariantForm::Default { body: _b, .. } => super::codec_zenoh_query::CodecZenohQueryWire::reads_to_end(_b),
+        }
+    }
+
     /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the arm `CodecZenohRequestPartsBody::CodecZenohMsgPut`, into the caller-owned sink: the bytes
     /// [`Self::encode_form`] writes for a value that holds that arm,
