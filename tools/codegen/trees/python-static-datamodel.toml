@@ -109,6 +109,7 @@ arguments = [
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml",
+    "sce-build/tests/fixtures/ttcn3_export/keepalive_suite.scxml",
     "-l", "python", "-o", "{out}",
 ]
 place = "backends/python/tests/integration/static_datamodel/generated"

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §4.7, P13: a main test component whose
+     timer's duration divides the lease by a module parameter the suite gives
+     as zero: a division by zero, a dynamic error that ends the test case with
+     `error` before the timer starts. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="zero_divisor_tester"
+       datamodel="sce-static" initial="keeping">
+  <sce:import kind="test-port-type" src="cookie_port.scxml" as="CookiePort"/>
+  <sce:test-port id="sut" type="CookiePort"/>
+  <sce:test-timer id="keepalive"/>
+  <datamodel>
+    <data id="lease" sce:type="uint32" sce:module-parameter="true"/>
+    <data id="spare" sce:type="uint8" sce:module-parameter="true"/>
+  </datamodel>
+  <state id="keeping">
+    <onentry>
+      <sce:start-timer timer="keepalive" durationexpr="lease / spare"/>
+    </onentry>
+    <transition sce:timeout="keepalive" target="kept">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="kept"/>
+</scxml>

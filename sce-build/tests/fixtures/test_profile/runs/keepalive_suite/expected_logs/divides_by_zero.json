@@ -1,0 +1,1 @@
+{"records":[{"at":"0","kind":"test-case-started"},{"at":"0","component":"mtc","kind":"component-created","type":"zero_divisor_tester"},{"at":"0","component":"mtc","kind":"verdict-set","verdict":"error"},{"at":"0","kind":"test-case-ended","verdict":"error"}],"schema":"sce-test-log.v1","suite":"keepalive_suite","test_case":"divides_by_zero","verdict":"error"}

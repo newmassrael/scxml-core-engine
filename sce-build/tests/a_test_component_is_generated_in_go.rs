@@ -1047,3 +1047,21 @@ fn a_component_whose_template_reaches_a_union_is_generated_on_go() {
         "order_watcher holds `{matched}`:\n{code}"
     );
 }
+
+/// §4.7, §12.3: a start whose duration is an expression of the module
+/// parameters hands the runtime the one fraction the expression is, its
+/// numerator and its denominator, each module parameter's read crossed into a
+/// signed 64-bit integer; the runtime divides, truncating once.
+#[test]
+fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ttcn3_export/keepalive_tester.scxml");
+    let code = text_at(&path);
+    // The start for `lease / per`, then the one for `lease * 3 / 2`.
+    for needle in [
+        "p.sceTestContext.StartTimerSeconds(\"keepalive\", int64(",
+        ") * int64(3)), int64(2))",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

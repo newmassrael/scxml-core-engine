@@ -33,6 +33,7 @@ from integration.static_datamodel.generated import (  # noqa: E402 -- path inser
     boundary_suite,
     cookie_suite,
     job_suite,
+    keepalive_suite,
     nested_suite,
     orders_suite,
 )
@@ -158,5 +159,21 @@ def test_the_cookie_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
         cookie_suite.module_parameter,
         "",
         ["echoes_the_cookie pass", "meets_a_short_cookie error"],
+        tmp_path / "logs",
+    )
+
+
+def test_the_keepalive_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
+    """docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed
+    from the module parameters, a third of a lease of 10 s (3333333 us, the
+    exact fraction truncated once) and half as long again as it, passing at
+    18333333 us; a division by zero and a negative duration, dynamic errors
+    (§5.2, P13)."""
+    replays(
+        "keepalive_suite",
+        keepalive_suite.suite(),
+        keepalive_suite.module_parameter,
+        "",
+        ["keeps_alive pass", "divides_by_zero error", "meets_a_negative_duration error"],
         tmp_path / "logs",
     )

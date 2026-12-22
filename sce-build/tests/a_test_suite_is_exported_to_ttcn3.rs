@@ -55,6 +55,12 @@ fn cookie_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml")
 }
 
+/// The suite whose testers start a timer for a duration computed from the
+/// module parameters (docs/SCE_TEST_PROFILE.md §4.7).
+fn keepalive_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/keepalive_suite.scxml")
+}
+
 fn codecs_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
 }
@@ -73,6 +79,7 @@ fn suites() -> Vec<PathBuf> {
         codecs_suite(),
         codec_message_suite(),
         cookie_suite(),
+        keepalive_suite(),
     ]
 }
 
@@ -431,6 +438,39 @@ fn the_cookie_suite_is_exported() {
         "      settle.start;\n      sut.send(echo_changed(cookie));\n      goto echoing;\n",
     ] {
         assert!(tester.contains(line), "{line:?} is not in {tester}");
+    }
+}
+
+/// The suite of `fixtures/ttcn3_export/keepalive_suite.scxml`
+/// (docs/SCE_TEST_PROFILE.md §4.7, §9.2 E10): a start's `durationexpr` is
+/// written as the one fraction it is, its numerator's microseconds over its
+/// denominator in TTCN-3's integers, which truncate toward zero as the runtimes
+/// do and fail on a zero divisor as they do, and `int2float` of that over a
+/// million, the float of seconds `T.start` takes.
+#[test]
+fn the_keepalive_suite_is_exported() {
+    let export = exported(&keepalive_suite());
+    assert_eq!(export.suite, "keepalive_suite");
+    for (function, start) in [
+        (
+            "f_keepalive_tester_in_keepalive_configuration",
+            "keepalive.start(int2float(lease * 1000000 / per) / 1000000.0);",
+        ),
+        (
+            "f_keepalive_tester_in_keepalive_configuration",
+            "keepalive.start(int2float((lease * 3) * 1000000 / 2) / 1000000.0);",
+        ),
+        (
+            "f_zero_divisor_tester_in_zero_divisor_configuration",
+            "keepalive.start(int2float(lease * 1000000 / spare) / 1000000.0);",
+        ),
+        (
+            "f_negative_lease_tester_in_negative_lease_configuration",
+            "keepalive.start(int2float((per - lease) * 1000000) / 1000000.0);",
+        ),
+    ] {
+        let tester = definition(&export.functions, function);
+        assert!(tester.contains(start), "{start:?} is not in {tester}");
     }
 }
 

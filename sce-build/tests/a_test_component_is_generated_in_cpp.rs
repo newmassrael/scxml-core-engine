@@ -491,3 +491,26 @@ fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_cpp() 
         );
     }
 }
+
+/// §4.7, §12.3: a start whose duration is an expression of the module
+/// parameters hands the runtime the one fraction the expression is, its
+/// numerator and its denominator, each module parameter's read crossed into a
+/// signed 64-bit integer; the runtime divides, truncating once.
+#[test]
+fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ttcn3_export/keepalive_tester.scxml");
+    let code = generate(&path, Language::Cpp)
+        .unwrap_or_else(|e| panic!("{} generates on C++: {e:?}", path.display()))
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n");
+    // The start for `lease / per`, then the one for `lease * 3 / 2`.
+    for needle in [
+        "this->testContext_->startTimerSeconds(\"keepalive\", static_cast<::std::int64_t>(",
+        ") * static_cast<::std::int64_t>(3LL)), static_cast<::std::int64_t>(2LL));",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

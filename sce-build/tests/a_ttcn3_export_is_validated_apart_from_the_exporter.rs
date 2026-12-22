@@ -55,7 +55,14 @@ fn suites() -> Vec<PathBuf> {
         codecs_suite(),
         manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml"),
         manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
+        keepalive_suite(),
     ]
+}
+
+/// The suite whose testers start a timer for a duration computed from the
+/// module parameters (docs/SCE_TEST_PROFILE.md §4.7).
+fn keepalive_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/keepalive_suite.scxml")
 }
 
 /// The function of the job suite's tester, and the place of the `alt` of its
@@ -314,6 +321,38 @@ fn a_timer_started_for_another_duration_is_found() {
     );
     let found = violations(&suite, &export.types_module, &changed, &export.witness);
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// A timer started for another fraction than the one its `durationexpr` is,
+/// one whose truncated sum the document never wrote, and one started for its
+/// default where the document computes a duration.
+#[test]
+fn a_timer_started_for_another_fraction_is_found() {
+    let suite = keepalive_suite();
+    let export = exported(&suite);
+    let written = "keepalive.start(int2float(lease * 1000000 / per) / 1000000.0);";
+    for changed in [
+        export.behaviour_module.replacen(
+            written,
+            "keepalive.start(int2float(per * 1000000 / lease) / 1000000.0);",
+            1,
+        ),
+        export.behaviour_module.replacen(
+            written,
+            "keepalive.start(int2float(lease / per * 1000000) / 1000000.0);",
+            1,
+        ),
+        export
+            .behaviour_module
+            .replacen(written, "keepalive.start;", 1),
+    ] {
+        assert_ne!(
+            changed, export.behaviour_module,
+            "the keepalive tester starts its timer for a third of the lease"
+        );
+        let found = violations(&suite, &export.types_module, &changed, &export.witness);
+        assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    }
 }
 
 /// A receive that stores another field of the message than the branch's

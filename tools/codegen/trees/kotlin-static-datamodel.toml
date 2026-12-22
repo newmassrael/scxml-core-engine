@@ -118,6 +118,7 @@ arguments = [
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml",
+    "sce-build/tests/fixtures/ttcn3_export/keepalive_suite.scxml",
     "-l", "kotlin", "-o", "{out}",
 ]
 place = "backends/kotlin/tests/src/main/kotlin"
