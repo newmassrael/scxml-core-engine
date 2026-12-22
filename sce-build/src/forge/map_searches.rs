@@ -451,6 +451,10 @@ fn own_expressions(statement: &AlgorithmStmt) -> Vec<&str> {
         AlgorithmStmt::Foreach { .. }
         | AlgorithmStmt::Remove { .. }
         | AlgorithmStmt::Clear { .. }
+        // A graph reads an entry of its tables, never a search of a map the
+        // body makes once; a statement over one reads its roots whole.
+        | AlgorithmStmt::Graph(_)
+        | AlgorithmStmt::GraphSearch(_)
         // docs/adr/0209, D2: no written document holds a static statement.
         | AlgorithmStmt::Static(_) => Vec::new(),
     }

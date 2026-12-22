@@ -7077,11 +7077,57 @@ pub enum AlgorithmStmt {
         #[serde(skip)]
         cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     },
+    /// `<sce:graph id nodes edges tail head [weight] [symmetric]/>` at the top
+    /// of the body (docs/adr/0165, amendment of 2026-12-22): a name for the
+    /// relation the build reads off two of the algorithm's map or set
+    /// parameters or locals, as a statechart's graph is. It holds no value:
+    /// each statement after it that names it reads its two tables where the
+    /// statement runs.
+    Graph(crate::model::GraphDecl),
+    /// `<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`,
+    /// `<sce:topological-order>` or `<sce:prune>` over a graph the body
+    /// declares before it (docs/adr/0165, D3, amendment of 2026-12-22): the
+    /// search of the library a statechart's statement runs, each result
+    /// written whole to a local of the body.
+    GraphSearch(GraphSearchStmt),
     /// A static statement of a generic over a `product` record
     /// (docs/adr/0209): `<sce:fields>`, `<sce:shape>`, `<sce:build>` or
     /// `<sce:give>`. An instance writes each as the statements its record
     /// makes, so a written document holds none and no lane meets one.
     Static(StaticStmt),
+}
+
+/// A statement over a graph an algorithm's body holds
+/// ([`AlgorithmStmt::GraphSearch`]): which of the five it is and what it
+/// names, as a statechart's statement names it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GraphSearchStmt {
+    /// Which statement it is, by its element's local name.
+    pub search: crate::forge::graph::Search,
+    /// The graph it reads, its roots and each result it names.
+    pub statement: crate::model::GraphStatement,
+    /// The element's attributes as written and where, for a refusal placed on
+    /// one of them. Not part of the IR.
+    #[serde(skip)]
+    pub spellings: crate::attribute_spelling::AttributeSpellings,
+    /// The element's position, where a refusal of an attribute it does not
+    /// write is placed. Not part of the IR.
+    #[serde(skip)]
+    pub source_location: Option<crate::forge::error::SourceLocation>,
+}
+
+impl GraphSearchStmt {
+    /// Each place the statement writes, as written: the local of each result
+    /// it names, and for a `<sce:prune>` each table of its graph
+    /// ([`crate::model::GraphStatement::pruned`]).
+    pub fn written(&self) -> impl Iterator<Item = &str> {
+        self.statement
+            .results
+            .iter()
+            .map(|result| result.variable.trim())
+            .chain(self.statement.pruned.iter().map(|table| table.trim()))
+    }
 }
 
 impl AlgorithmStmt {
@@ -7394,6 +7440,10 @@ pub(crate) fn collect_algorithm_bindings<'a>(
             // forms', each arm a scope of its own, and an instance holds the
             // statements in its place.
             AlgorithmStmt::Static(_) => {}
+            // A graph's id names no value, and the names its expressions read
+            // an entry by are bound only there (docs/adr/0165, D1); a
+            // statement over one writes locals declared before it.
+            AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => {}
         }
     }
 }
@@ -7738,7 +7788,9 @@ impl AlgorithmModel {
                     | AlgorithmStmt::Clear { .. }
                     | AlgorithmStmt::Return { expr: None, .. }
                     | AlgorithmStmt::Call { .. }
-                    | AlgorithmStmt::Require { .. } => {}
+                    | AlgorithmStmt::Require { .. }
+                    | AlgorithmStmt::Graph(_)
+                    | AlgorithmStmt::GraphSearch(_) => {}
                     AlgorithmStmt::Static(_) => {
                         for body in stmt.static_bodies() {
                             walk(body, into);
@@ -7923,6 +7975,8 @@ fn collect_buffers_and_returns<'a>(
             | AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             // docs/adr/0209, D5: a buffer an arm declares is its form's.
             | AlgorithmStmt::Static(_) => {}
         }

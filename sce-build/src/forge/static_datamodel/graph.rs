@@ -23,17 +23,19 @@
 use super::{enum_fields, record_schema, Judge, ScopedNames};
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{ForgeError, Located, ValidationError};
-use crate::forge::expr::{Expected, ExprKind};
+use crate::forge::expr::Expected;
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::graph::{
-    ResultRole, Search, ENTRY_KEY, ENTRY_ROW, ORDER_OUTCOME_DOCUMENT, WEIGHT,
+    computed, declared, distance_overflow, held_bound, holds_every_vertex, integer_range,
+    is_result, read_by_its_statement, result_type, results_of, ResultRole, Search, ENTRY_KEY,
+    ENTRY_ROW, ORDER_OUTCOME_DOCUMENT, WEIGHT,
 };
 use crate::forge::model::SceType;
 use crate::forge::type_ctx::LoopVariables;
 use crate::forge::types::{InferredType, TypeCtx};
 use crate::forge::value_path::Place;
-use crate::forge::value_type::{bound_order, Bound, BoundOrder, ValueType};
-use crate::forge::view::scope::{judged_in, store_failure, value_range, Judged};
+use crate::forge::value_type::{Bound, ValueType};
+use crate::forge::view::scope::{judged_in, store_failure};
 use crate::model::{Action, GraphDecl, GraphStatement, SCXMLModel, Variable};
 
 /// What the judge proved of a graph it accepted, for the statements that name
@@ -58,107 +60,6 @@ enum Unfit {
     Type(String),
     /// It is of the type and may fail: why.
     MayFail(String),
-}
-
-/// The bound of the map, the set or the list `ty` is; `None` for any other
-/// type.
-fn held_bound(ty: &ValueType) -> Option<&Bound> {
-    match ty {
-        ValueType::Map { max, .. } | ValueType::Set { max, .. } | ValueType::List { max, .. } => {
-            Some(max)
-        }
-        ValueType::Scalar(_)
-        | ValueType::Text { .. }
-        | ValueType::Regexp { .. }
-        | ValueType::Bytes { .. }
-        | ValueType::Optional { .. }
-        | ValueType::Record { .. }
-        | ValueType::Union { .. }
-        | ValueType::Decimal(_)
-        | ValueType::Param { .. }
-        | ValueType::Inductive { .. } => None,
-    }
-}
-
-/// Whether a result of the bound `result` holds an entry for every vertex of
-/// a table of the bound `nodes` (docs/adr/0165, D6): the numbers the build
-/// holds for both, after each limit a build moves, are compared, so two bounds
-/// of one name always agree and two of different names agree in the builds
-/// whose limits keep them so.
-fn holds_every_vertex(result: &Bound, nodes: &Bound) -> bool {
-    bound_order(nodes, result, &|_| 1) == BoundOrder::Fits
-}
-
-/// Whether a value of `ty` is one an expression computes: a number, a bool or
-/// a text. Every other vertex is taken whole from a place that holds one, an
-/// enum's value apart, which names its variant, and a record, which is taken
-/// by its name as the key of a map takes one ([`Judge::record_vertex`]).
-fn computed(ty: &ValueType) -> bool {
-    match ty {
-        ValueType::Text { .. } | ValueType::Regexp { .. } => true,
-        ValueType::Scalar(scalar) => !matches!(scalar, SceType::Enum(_)),
-        ValueType::Bytes { .. }
-        | ValueType::Optional { .. }
-        | ValueType::Record { .. }
-        | ValueType::Union { .. }
-        | ValueType::List { .. }
-        | ValueType::Map { .. }
-        | ValueType::Set { .. }
-        | ValueType::Decimal(_)
-        | ValueType::Param { .. }
-        | ValueType::Inductive { .. } => false,
-    }
-}
-
-/// The integers the expression `judged` may be, read in `ctx`: a literal's
-/// own value, or what the interval analysis proves of it (docs/adr/0133, D1)
-/// and failing that every value of the type it was judged at, held within the
-/// values of `own`, the type the expression has before the place it is summed
-/// in widens it. Each is a range the value lies in, so their meet is one.
-fn integer_range(judged: &Judged, own: InferredType, ctx: &TypeCtx<'_>) -> Option<(i128, i128)> {
-    if let ExprKind::NumberLit(literal) = &judged.tree.kind {
-        return crate::forge::model::parse_int_literal(literal.trim()).map(|n| (n, n));
-    }
-    let proven = crate::forge::int_ranges::proven_range(&judged.tree, ctx)
-        .or_else(|| value_range(judged.tree.ty));
-    match (proven, value_range(own)) {
-        (Some((least, most)), Some((own_least, own_most))) => {
-            Some((least.max(own_least), most.min(own_most)))
-        }
-        (range, None) | (None, range) => range,
-    }
-}
-
-/// Whether the expression `written` reads the name `name`, as its parsed tree
-/// has it: `row` in `row.a`, and never `a`. An expression that does not parse
-/// reads nothing, and is refused where it is judged.
-fn reads(written: &str, name: &str) -> bool {
-    crate::forge::expr::read_identifiers(written)
-        .is_ok_and(|names| names.iter().any(|read| read == name))
-}
-
-/// The graphs `graphs` holds, as a refusal names what a document declares.
-fn declared(graphs: &[JudgedGraph]) -> String {
-    let ids: Vec<String> = graphs
-        .iter()
-        .map(|held| format!("'{}'", held.decl.id))
-        .collect();
-    match ids.as_slice() {
-        [] => "no graph".to_string(),
-        [one] => format!("the graph {one}"),
-        many => format!("the graphs {}", many.join(", ")),
-    }
-}
-
-/// The results `search` may name, as a refusal lists them: `hops, parent,
-/// first or via`.
-fn results_of(search: Search) -> String {
-    let names: Vec<&str> = search.results().iter().map(|role| role.attr()).collect();
-    match names.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_string(),
-        [most @ .., last] => format!("{} or {last}", most.join(", ")),
-    }
 }
 
 impl Judge<'_> {
@@ -660,7 +561,7 @@ impl Judge<'_> {
                 ValidationError::GraphUnknownGraph {
                     statement: element,
                     graph: statement.graph.trim().to_string(),
-                    declared: declared(&graphs),
+                    declared: declared(graphs.iter().map(|held| held.decl.id.as_str())),
                 },
             ));
         };
@@ -705,7 +606,7 @@ impl Judge<'_> {
                 .iter()
                 .find(|other| other.variable.trim() == name)
                 .map(|other| other.name.as_str());
-            if let Some(why) = read_by_its_statement(name, statement, graph, earlier) {
+            if let Some(why) = read_by_its_statement(name, statement, &graph.decl, earlier) {
                 return Err(refused(ValidationError::GraphResultAliasesInput {
                     statement: element.clone(),
                     result: role.attr().to_string(),
@@ -722,7 +623,7 @@ impl Judge<'_> {
                     statement: element.clone(),
                     result: role.attr().to_string(),
                     variable: name.to_string(),
-                    expected: result_type(role, graph),
+                    expected: result_type(role, &graph.vertex.ty, &graph.edge_key.ty),
                     found: variable
                         .value_type
                         .as_ref()
@@ -835,45 +736,16 @@ impl Judge<'_> {
     }
 
     /// Whether a variable of `held` is what the result `role` of a statement
-    /// over `graph` is written to (docs/adr/0165, D3): a set of vertices, a
-    /// map from a vertex to its label, its neighbour or its arc's key, a list
-    /// of vertices, a count, or a value of the standard outcome enum.
+    /// over `graph` is written to (docs/adr/0165, D3), a value of the standard
+    /// outcome enum by the document the machine imports the enum from
+    /// ([`crate::forge::graph::is_result`]).
     fn is_result(&self, role: ResultRole, held: &ValueType, graph: &JudgedGraph) -> bool {
-        let vertex = &graph.vertex.ty;
-        let keyed_to = |written: &ValueType| {
-            matches!(
-                held,
-                ValueType::Map { key, value, .. } if **key == *vertex && **value == *written
-            )
+        let outcome = |alias: &str| {
+            self.enum_documents
+                .get(alias)
+                .is_some_and(|document| document.key == ORDER_OUTCOME_DOCUMENT)
         };
-        match role {
-            ResultRole::Reached => matches!(held, ValueType::Set { key, .. } if **key == *vertex),
-            ResultRole::Hops | ResultRole::Rank => keyed_to(&ValueType::Scalar(SceType::Uint32)),
-            ResultRole::Distance => keyed_to(&ValueType::Scalar(SceType::Uint64)),
-            ResultRole::Parent | ResultRole::First => keyed_to(vertex),
-            ResultRole::Via => keyed_to(&graph.edge_key.ty),
-            ResultRole::Cycle => matches!(held, ValueType::List { elem, .. } if **elem == *vertex),
-            ResultRole::Removed => *held == ValueType::Scalar(SceType::Uint32),
-            ResultRole::Outcome => match held {
-                ValueType::Scalar(SceType::Enum(reference)) => self
-                    .enum_documents
-                    .get(&reference.alias)
-                    .is_some_and(|document| document.key == ORDER_OUTCOME_DOCUMENT),
-                ValueType::Scalar(_)
-                | ValueType::Text { .. }
-                | ValueType::Regexp { .. }
-                | ValueType::Bytes { .. }
-                | ValueType::Optional { .. }
-                | ValueType::Record { .. }
-                | ValueType::Union { .. }
-                | ValueType::List { .. }
-                | ValueType::Map { .. }
-                | ValueType::Set { .. }
-                | ValueType::Decimal(_)
-                | ValueType::Param { .. }
-                | ValueType::Inductive { .. } => false,
-            },
-        }
+        is_result(role, held, &graph.vertex.ty, &graph.edge_key.ty, &outcome)
     }
 
     /// A `distance` the statement `action` over `graph` writes stays in a
@@ -892,79 +764,17 @@ impl Judge<'_> {
         let Some(largest) = graph.largest_weight else {
             return Ok(());
         };
-        let arcs = u128::from(graph.nodes_bound.max.saturating_sub(1));
-        if arcs.saturating_mul(largest) <= u128::from(u64::MAX) {
+        let Some(why) = distance_overflow(largest, &graph.nodes_bound, &graph.decl.nodes) else {
             return Ok(());
-        }
+        };
         Err(self.at_statement(
             action,
             "distance",
             ValidationError::GraphLabelMayOverflow {
                 graph: graph.decl.id.clone(),
                 what: "a distance".to_string(),
-                why: format!(
-                    "a path of at most {arcs} arcs, each of a weight of at most {largest}, may \
-                     weigh more than a uint64 holds, and no backend holds a wider distance yet: \
-                     lower the bound of '{}' or the type of the weight",
-                    graph.decl.nodes.trim()
-                ),
+                why,
             },
         ))
     }
-}
-
-/// The type the result `role` of a statement over `graph` is written to, as a
-/// refusal names it.
-fn result_type(role: ResultRole, graph: &JudgedGraph) -> String {
-    let vertex = &graph.vertex.ty;
-    match role {
-        ResultRole::Reached => format!("a `set<{vertex}>`"),
-        ResultRole::Hops | ResultRole::Rank => format!("a `map<{vertex}, uint32>`"),
-        ResultRole::Distance => format!("a `map<{vertex}, uint64>`"),
-        ResultRole::Parent | ResultRole::First => format!("a `map<{vertex}, {vertex}>`"),
-        ResultRole::Via => format!("a `map<{vertex}, {}>`", graph.edge_key.ty),
-        ResultRole::Cycle => format!("a `list<{vertex}>`"),
-        ResultRole::Removed => "a `uint32`".to_string(),
-        ResultRole::Outcome => {
-            format!("a value of the standard enum {ORDER_OUTCOME_DOCUMENT} (acyclic, cyclic)")
-        }
-    }
-}
-
-/// Which of what its statement reads the variable `name` is, if it is one
-/// (docs/adr/0165, D3): a table of the graph, a variable the roots or an
-/// expression of the graph read, or the variable of `earlier`, a result the
-/// statement names before it.
-fn read_by_its_statement(
-    name: &str,
-    statement: &GraphStatement,
-    graph: &JudgedGraph,
-    earlier: Option<&str>,
-) -> Option<String> {
-    let decl = &graph.decl;
-    for (attr, table) in [("nodes", &decl.nodes), ("edges", &decl.edges)] {
-        if table.trim() == name {
-            return Some(format!("the {attr} of the graph '{}'", decl.id));
-        }
-    }
-    if reads(&statement.roots, name) {
-        return Some(format!(
-            "read by the roots of the statement, `{}`",
-            statement.roots.trim()
-        ));
-    }
-    for (attr, expr) in [
-        ("tail", &decl.tail),
-        ("head", &decl.head),
-        ("weight", &decl.weight),
-    ] {
-        if reads(expr, name) {
-            return Some(format!(
-                "read by the {attr} of the graph '{}', `{}`",
-                decl.id,
-                expr.trim()
-            ));
-        }
-    }
-    earlier.map(|other| format!("the statement's `{other}` too"))
 }

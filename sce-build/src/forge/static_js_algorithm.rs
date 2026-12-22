@@ -1440,6 +1440,15 @@ impl Body<'_> {
                      (docs/adr/0209, D2),",
                 ))
             }
+            // docs/adr/0165, D7: refused by its name where the body is judged
+            // ([`judge`]), so none reaches a lowering.
+            AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => {
+                return Err(refusal(
+                    self.algorithm,
+                    "a graph or a statement over one, which the ECMAScript lowering does not \
+                     spell (docs/adr/0165, D7),",
+                ))
+            }
             // The body goes on only where the condition holds, and fails
             // `precondition` where it does not (SCE_FORGE.md §3.4.1).
             AlgorithmStmt::Require { cond, .. } => format!(
@@ -1584,7 +1593,11 @@ pub(crate) fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeEr
     // ECMAScript lowering appends no value a call answers yet (docs/adr/0210,
     // D7).
     crate::forge::buffer_call::reject_in_interpreter(m, &imports.contexts)?;
-    crate::judge_algorithm_body(m, &imports.contexts)
+    crate::judge_algorithm_body(m, &imports.contexts)?;
+    // docs/adr/0165, D7 and its amendment of 2026-12-22: a graph of the body,
+    // or a statement over one, by its name, as a statechart's is here.
+    crate::forge::graph::algorithm_unlowered(m, LOWERED_DATAMODEL)?;
+    Ok(())
 }
 
 /// The ECMAScript function `m` lowers to, as an expression —

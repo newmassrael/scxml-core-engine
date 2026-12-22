@@ -5098,6 +5098,7 @@ def catalog_capacity(fixture: str) -> int:
 
 TAKE_CAPACITY = catalog_capacity("take_generation")
 ABOVE_CAPACITY = catalog_capacity("any_above")
+REPORTING_CAPACITY = catalog_capacity("reports_above")
 
 
 def saved_peer(key: dict) -> tuple:
@@ -5193,6 +5194,51 @@ def any_above_args(rng: SplitMix64):
     else:
         least = rng.pick(ABOVE_VALUES)
     return [m, least]
+
+
+def reports_above(lines: list, above: int, below: int):
+    """Whether `above` is above `below` over the reporting lines `lines`, each
+    `[person, boss]` (sce-build/tests/fixtures/static_datamodel/
+    algorithm_reports_above.scxml): a reach from `below` over the graph whose
+    vertices are every end of a line and whose arcs run from a person to their
+    boss, read by the one model of the graph statements (graph_model.py), and
+    `above` among what it reaches and not `below` itself."""
+    people = sorted({end for line in lines for end in line})
+    graph = graph_model.Graph(
+        {
+            "keys": "integer",
+            "nodes": people,
+            "edges": [
+                {"key": person, "tail": person, "head": boss, "weight": 0}
+                for person, boss in lines
+            ],
+            "one_table": False,
+            "symmetric": False,
+            "roots": [below],
+        }
+    )
+    return ("ok", above != below and above in graph.reach(graph.roots))
+
+
+REPORTING_PEOPLE = [0, 1, 2, 3, 5, 7, 11, U32_MAX]
+
+
+def reports_above_args(rng: SplitMix64):
+    """Up to the map's bound of lines, each person once, among few people so a
+    chain of lines is drawn as often as a line alone, a cycle and a person who
+    is their own boss among them; and half the time an `above` and a `below`
+    that are ends of lines, otherwise drawn from all the people."""
+    size = rng.between(0, min(REPORTING_CAPACITY, len(REPORTING_PEOPLE)))
+    lines: list = []
+    while len(lines) < size:
+        person = rng.pick(REPORTING_PEOPLE)
+        if any(held == person for held, _ in lines):
+            continue
+        lines.append([person, rng.pick(REPORTING_PEOPLE)])
+    ends = [end for line in lines for end in line]
+    if ends and rng.below(2) == 0:
+        return [lines, rng.pick(ends), rng.pick(ends)]
+    return [lines, rng.pick(REPORTING_PEOPLE), rng.pick(REPORTING_PEOPLE)]
 
 
 #: fixture -> (model, argument generator, how many cases, seed).
@@ -5426,6 +5472,12 @@ FIXTURES = {
     "resolve_date_at": (lambda args: resolve_date_at(*args), resolve_date_at_args, 200, 0xE110_0070),
     "take_generation": (lambda args: take_generation(*args), take_args, 300, 0xE110_0074),
     "any_above": (lambda args: any_above(*args), any_above_args, 200, 0xE110_0075),
+    "reports_above": (
+        lambda args: reports_above(*args),
+        reports_above_args,
+        300,
+        0xE110_0165,
+    ),
     "algorithm_text_buffer": (
         lambda args: algorithm_text_buffer(*args),
         text_buffer_args,

@@ -1612,6 +1612,11 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             Part::Text(text(cond).into_owned()),
         ]),
         AlgorithmStmt::Static(statement) => render_static(statement, out),
+        // docs/adr/0165, amendment of 2026-12-22: as a machine's.
+        AlgorithmStmt::Graph(decl) => render_graph_decl(decl, out),
+        AlgorithmStmt::GraphSearch(search) => {
+            render_graph_statement(search.search, &search.statement, out)
+        }
         AlgorithmStmt::Call { target, args, .. } => {
             // One argument per line. Joined with `, ` they were several
             // free-text values on one line, and an argument containing
@@ -3897,23 +3902,7 @@ fn render_statechart(
         // tables are each one name, and each expression over an entry stands
         // last on a line of its own, since it may hold any word.
         for g in &m.graphs {
-            out.line_of(vec![
-                Part::Word(Word::Graph),
-                Part::Text(text(&g.id).into_owned()),
-                Part::Glued(":".into()),
-            ]);
-            out.nested(|out| {
-                out.line(&format!("nodes {}", text(&g.nodes)));
-                out.line(&format!("edges {}", text(&g.edges)));
-                out.line(&format!("tail {}", text(&g.tail)));
-                out.line(&format!("head {}", text(&g.head)));
-                if !g.weight.is_empty() {
-                    out.line(&format!("weight {}", text(&g.weight)));
-                }
-                if g.symmetric {
-                    out.line("symmetric");
-                }
-            });
+            render_graph_decl(g, out);
         }
         for s in &m.global_scripts {
             render_scxml_action(s, out);
@@ -5059,6 +5048,29 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
             _ => out.line(&format!("<unrendered action {}>", text(other))),
         },
     }
+}
+
+/// A graph (docs/adr/0165, D1), a machine's or an algorithm's: `graph <id>:`,
+/// and under it its two tables, each one name, and each expression over an
+/// entry last on a line of its own, since it may hold any word.
+fn render_graph_decl(g: &crate::model::GraphDecl, out: &mut Out<'_>) {
+    out.line_of(vec![
+        Part::Word(Word::Graph),
+        Part::Text(text(&g.id).into_owned()),
+        Part::Glued(":".into()),
+    ]);
+    out.nested(|out| {
+        out.line(&format!("nodes {}", text(&g.nodes)));
+        out.line(&format!("edges {}", text(&g.edges)));
+        out.line(&format!("tail {}", text(&g.tail)));
+        out.line(&format!("head {}", text(&g.head)));
+        if !g.weight.is_empty() {
+            out.line(&format!("weight {}", text(&g.weight)));
+        }
+        if g.symmetric {
+            out.line("symmetric");
+        }
+    });
 }
 
 /// The word a statement over a graph opens its block with: the one its

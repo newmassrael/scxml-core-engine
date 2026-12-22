@@ -863,6 +863,11 @@ impl AlgorithmWalk<'_, '_> {
                 cond,
                 cond_spelling,
             } => self.expect(cond, cond_spelling.as_ref(), &Slot::Scalar),
+            // docs/adr/0165, amendment of 2026-12-22: a graph's expressions and
+            // a statement's roots are held to a vertex's type or to an unsigned
+            // integer, neither of them an enum's, where the graph is judged
+            // ([`crate::forge::algorithm_graph::check_algorithm`]).
+            AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => Ok(()),
             // docs/adr/0209, D2: no written document holds a static statement.
             AlgorithmStmt::Static(_) => Ok(()),
         }

@@ -542,6 +542,7 @@ impl<'a> ContentCost<'a> {
                 scope: Vec::new(),
                 callees: true,
                 loops: Vec::new(),
+                graphs: Vec::new(),
             },
         }
     }
@@ -618,6 +619,14 @@ impl<'a> Analysis<'a> {
             scope: Vec::new(),
             callees,
             loops: Vec::new(),
+            graphs: m
+                .body
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    AlgorithmStmt::Graph(decl) => Some(decl.clone()),
+                    _ => None,
+                })
+                .collect(),
         };
         analysis.declare_signature(m);
         analysis
@@ -1173,6 +1182,9 @@ struct Analysis<'a> {
     callees: bool,
     /// The loops the walk is inside, the innermost last.
     loops: Vec<Frame>,
+    /// The graphs the body declares (docs/adr/0165, amendment of
+    /// 2026-12-22), which a statement over one is costed by.
+    graphs: Vec<crate::model::GraphDecl>,
 }
 
 impl Analysis<'_> {
@@ -1869,6 +1881,131 @@ impl Analysis<'_> {
             // A written document holds none: only a generic does, and it
             // generates nothing of its own.
             AlgorithmStmt::Static(_) => Term::atom(Atom::unbounded("a static statement")),
+            // A graph names a relation; nothing runs where it is declared.
+            AlgorithmStmt::Graph(_) => Term::zero(),
+            AlgorithmStmt::GraphSearch(search) => self.graph_search(search),
         }
+    }
+
+    /// What a statement over a graph costs (docs/adr/0165, D5, and its
+    /// amendment of 2026-12-22): the library's work over the bounds of the
+    /// graph's tables, `V` of its `nodes` and `E` of its `edges`, with `A`
+    /// arcs, `E` or, on a symmetric graph, `2E`, and `d(n)` the binary digits
+    /// of `n` at the build ([`placing_calls`]):
+    ///
+    /// - each table ranked by a heapsort, at most `2 n (d(n) + 1)`
+    ///   comparisons of two of its keys, and each end of each entry's arc
+    ///   found among the vertices by a binary search of `d(V)` comparisons,
+    ///   each comparison a tick or, of two texts, a walk of the shorter
+    ///   (`GraphRank`); each entry's `tail`, `head` and `weight` read once;
+    /// - the roots found among the vertices as an end is;
+    /// - the search, `V + A` (`GraphSearch`), with the heap of
+    ///   `<sce:shortest-paths>`, `(V + A) d(V)` moves, and of
+    ///   `<sce:topological-order>`, `2 V d(V)` (`GraphHeap`), and a second
+    ///   scan that finds a `cycle`;
+    /// - each result emptied and written whole, a put of each vertex at most,
+    ///   and a prune's removes from the tables it sweeps.
+    ///
+    /// A statement over no graph the body declares has no bound; the judge
+    /// refuses it before any cost is read.
+    fn graph_search(&self, search: &crate::forge::model::GraphSearchStmt) -> Term {
+        use crate::forge::graph::{ResultRole, Search};
+        let statement = &search.statement;
+        let Some(decl) = self
+            .graphs
+            .iter()
+            .find(|graph| graph.id == statement.graph.trim())
+        else {
+            return Term::atom(Atom::unbounded(statement.graph.trim()));
+        };
+        let two = Term::constant(2);
+        let vertices = self.entries(&decl.nodes);
+        let entries = self.entries(&decl.edges);
+        let arcs = if decl.symmetric {
+            two.times(&entries)
+        } else {
+            entries.clone()
+        };
+        let digits = placing_calls(&vertices);
+        // What one comparison of two keys of `table` costs.
+        let compared = |table: &str| match self.declared(table.trim()) {
+            Some(Shape::Keyed { key, .. }) => match &**key {
+                Shape::Text(len) => contract(Operation::TextComparison, len),
+                _ => Term::constant(1),
+            },
+            _ => Term::constant(1),
+        };
+        let vertex_compared = compared(&decl.nodes);
+        let sorted = |n: &Term, each: &Term| {
+            two.times(n)
+                .times(&placing_calls(n).plus(&Term::constant(1)))
+                .times(each)
+        };
+        let found = digits.times(&vertex_compared);
+        let comparisons = sorted(&vertices, &vertex_compared)
+            .plus(&sorted(&entries, &compared(&decl.edges)))
+            .plus(&two.times(&entries).times(&found));
+        let read = [&decl.tail, &decl.head, &decl.weight]
+            .into_iter()
+            .filter(|written| !written.trim().is_empty())
+            .fold(Term::constant(1), |sum, written| {
+                sum.plus(&self.expr(written))
+            });
+        let roots = match statement.roots.trim() {
+            "" => Term::zero(),
+            written => match self.declared(written) {
+                Some(Shape::Keyed { len, .. }) => len.plus(&len.times(&found)),
+                _ => self.expr(written).plus(&found),
+            },
+        };
+        let walked = vertices.plus(&arcs);
+        let searched = match search.search {
+            Search::Reach | Search::BreadthFirst | Search::Prune => {
+                contract(Operation::GraphSearch, &walked)
+            }
+            Search::ShortestPaths => contract(Operation::GraphSearch, &walked)
+                .plus(&contract(Operation::GraphHeap, &walked.times(&digits))),
+            Search::TopologicalOrder => contract(Operation::GraphSearch, &walked).plus(&contract(
+                Operation::GraphHeap,
+                &two.times(&vertices).times(&digits),
+            )),
+        };
+        let written = statement
+            .results
+            .iter()
+            .filter_map(|result| Some((ResultRole::of_attr(&result.name)?, result.variable.trim())))
+            .fold(Term::zero(), |sum, (role, place)| {
+                sum.plus(&match role {
+                    ResultRole::Reached
+                    | ResultRole::Hops
+                    | ResultRole::Distance
+                    | ResultRole::Parent
+                    | ResultRole::First
+                    | ResultRole::Via
+                    | ResultRole::Rank => contract(Operation::KeyedClear, &self.entries(place))
+                        .plus(&vertices.times(&self.put(place))),
+                    // The cycle is found by a scan of its own before it is
+                    // appended, a vertex at a time.
+                    ResultRole::Cycle => contract(Operation::GraphSearch, &walked)
+                        .plus(&vertices.times(&contract(Operation::Append, &Term::constant(1)))),
+                    ResultRole::Outcome | ResultRole::Removed => Term::constant(1),
+                })
+            });
+        let swept = if search.search == Search::Prune {
+            let nodes = vertices.times(&self.remove(&decl.nodes));
+            if decl.nodes.trim() == decl.edges.trim() {
+                nodes
+            } else {
+                nodes.plus(&entries.times(&self.remove(&decl.edges)))
+            }
+        } else {
+            Term::zero()
+        };
+        contract(Operation::GraphRank, &comparisons)
+            .plus(&entries.times(&read))
+            .plus(&roots)
+            .plus(&searched)
+            .plus(&written)
+            .plus(&swept)
     }
 }

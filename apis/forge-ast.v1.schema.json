@@ -1116,6 +1116,88 @@
           "type": "object"
         },
         {
+          "description": "`<sce:graph id nodes edges tail head [weight] [symmetric]/>` at the top of the body (docs/adr/0165, amendment of 2026-12-22): a name for the relation the build reads off two of the algorithm's map or set parameters or locals, as a statechart's graph is. It holds no value: each statement after it that names it reads its two tables where the statement runs.",
+          "properties": {
+            "edges": {
+              "description": "`edges`: the map or set variable each of whose entries is one arc.",
+              "type": "string"
+            },
+            "head": {
+              "description": "`head`: the vertex an entry's arc enters, as [`Self::tail`] is written.",
+              "type": "string"
+            },
+            "id": {
+              "description": "`id`: the name the statements name the graph by.",
+              "type": "string"
+            },
+            "nodes": {
+              "description": "`nodes`: the map or set variable whose keys are the vertices.",
+              "type": "string"
+            },
+            "stmt": {
+              "enum": [
+                "graph"
+              ],
+              "type": "string"
+            },
+            "symmetric": {
+              "description": "`symmetric=\"true\"`: each entry is two arcs, one each way.",
+              "type": "boolean"
+            },
+            "tail": {
+              "description": "`tail`: the vertex an entry's arc leaves, an expression over the entry (`key`, and `row` for a map's value).",
+              "type": "string"
+            },
+            "weight": {
+              "description": "`weight`: the weight of an entry's arc, an expression over the entry of an unsigned integer type. Empty for a graph that declares none.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "edges",
+            "head",
+            "id",
+            "nodes",
+            "stmt",
+            "symmetric",
+            "tail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`, `<sce:topological-order>` or `<sce:prune>` over a graph the body declares before it (docs/adr/0165, D3, amendment of 2026-12-22): the search of the library a statechart's statement runs, each result written whole to a local of the body.",
+          "properties": {
+            "search": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Search"
+                }
+              ],
+              "description": "Which statement it is, by its element's local name."
+            },
+            "statement": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/GraphStatement"
+                }
+              ],
+              "description": "The graph it reads, its roots and each result it names."
+            },
+            "stmt": {
+              "enum": [
+                "graph_search"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "search",
+            "statement",
+            "stmt"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A static statement of a generic over a `product` record (docs/adr/0209): `<sce:fields>`, `<sce:shape>`, `<sce:build>` or `<sce:give>`. An instance writes each as the statements its record makes, so a written document holds none and no lane meets one.",
           "oneOf": [
             {
@@ -10687,6 +10769,46 @@
         }
       },
       "type": "object"
+    },
+    "Search": {
+      "description": "The five statements over a graph (docs/adr/0165, D3).",
+      "oneOf": [
+        {
+          "description": "`<sce:reach>`: the vertices a walk from the roots reaches.",
+          "enum": [
+            "reach"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`<sce:breadth-first>`: the fewest arcs to each, and the tree of them.",
+          "enum": [
+            "breadth-first"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`<sce:shortest-paths>`: the least weight to each, and the tree of it.",
+          "enum": [
+            "shortest-paths"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`<sce:topological-order>`: a rank for each vertex, or the cycle that leaves some without one.",
+          "enum": [
+            "topological-order"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`<sce:prune>`: the removal of what the roots do not reach from the graph's two tables.",
+          "enum": [
+            "prune"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "SessionRoleKind": {
       "description": "Closed-set vocabulary for the cross-document session-FSM role that a SCXML document declares via the top-level `<sce:session-role kind=\"...\"/>` extension.\n\nv1 ships a single variant ([`AcceptSide`]) covering the canonical session-FSM accept-side state machine (`docs/session-fsm.md` §2.6 — `Accepting`, `Accepting.AwaitingInitSyn`, `Accepting.SentInitAck`, etc.). Future variants (initiator-side, broker-side, …) extend this enum in lockstep with their codegen- side semantics; declaring any unknown `kind` value at parse time fires [`crate::forge::error::ValidationError::ScxmlUnknownSessionRoleKind`] with the current vocabulary list embedded in the message.\n\nThe orchestrator (`crate::resolve_listener_links`) joins by named role only: a deploy.yaml link with `role: listener` pairs with the machine's source SCXML iff that SCXML declares `<sce:session-role kind=\"accept-side\"/>`. Partial-claim cases (either side declares the role but not the other) fire typed cross-doc diagnostics.\n\n`kind` values use the canonical session-FSM vocabulary (`accept-side`), NOT the wire-side deploy vocabulary (`listener`). The asymmetric pairing is hardcoded in the orchestrator — each domain uses its native term; the orchestrator knows the pairing table.\n\n[`AcceptSide`]: SessionRoleKind::AcceptSide",

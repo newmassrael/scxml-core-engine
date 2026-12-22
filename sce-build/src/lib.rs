@@ -7380,6 +7380,10 @@ pub(crate) fn judge_algorithm_body(
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.
     forge::narrowing::check_algorithm(m, imports)?;
+    // A graph over the body's own tables and each statement over one: their
+    // tables, their expressions, their roots and their results, by the rules a
+    // statechart's are judged by (docs/adr/0165, amendment of 2026-12-22).
+    forge::algorithm_graph::check_algorithm(m, imports)?;
     // A body that does not end in a `<sce:return>` ends where no path reaches,
     // past a chain of tests that returned on every variant of a value of a
     // closed enum, or it is refused (docs/adr/0092, section 6.1 item 4, and its

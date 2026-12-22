@@ -44444,6 +44444,10 @@ pub fn generate_swift_with_imports(
     // constructs Swift has yet to lower are asked about, and one that holds a
     // list of enum values by the one its own list answers.
     if let ForgeDocument::Algorithm(m) = doc {
+        // docs/adr/0165, D7: a graph of the body before the maps it reads.
+        if !crate::forge::codegen_matrix::GRAPH_BACKENDS.contains(&Language::Swift) {
+            crate::forge::graph::algorithm_unlowered(m, Language::Swift.canonical_name())?;
+        }
         reject_map_in_unsupported_lang(m, Language::Swift)?;
         reject_enum_list_in_unsupported_lang(m, Language::Swift)?;
         reject_text_buffer_in_unsupported_lang(m, Language::Swift)?;
@@ -44864,6 +44868,18 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D2: no lane meets a static statement.
             | AlgorithmStmt::Static(_) => None,
+            // docs/adr/0165, D7: a graph, which no Swift algorithm lowers.
+            AlgorithmStmt::Graph(decl) => Some(format!(
+                "the <sce:graph id=\"{}\">, which no Swift algorithm lowers ({})",
+                decl.id,
+                crate::forge::graph::served_by()
+            )),
+            AlgorithmStmt::GraphSearch(search) => Some(format!(
+                "the <sce:{} graph=\"{}\">, which no Swift algorithm lowers ({})",
+                search.search.element(),
+                search.statement.graph.trim(),
+                crate::forge::graph::served_by()
+            )),
             // A statement of a map or a set, which no Swift algorithm holds
             // (docs/adr/0108, D10).
             AlgorithmStmt::Put { target, .. }
@@ -51935,6 +51951,12 @@ fn rust_unevaluated_at_build(m: &AlgorithmModel, imports: &[ImportContext]) -> O
                     .and_then(|body| unlowered(body, imports, held, walked))
             }),
             AlgorithmStmt::Static(_) => Some("static statement".to_string()),
+            AlgorithmStmt::Graph(decl) => Some(format!("graph `{}`", decl.id)),
+            AlgorithmStmt::GraphSearch(search) => Some(format!(
+                "<sce:{}> over the graph `{}`",
+                search.search.element(),
+                search.statement.graph.trim()
+            )),
             AlgorithmStmt::Var { .. }
             | AlgorithmStmt::RecordVar { .. }
             | AlgorithmStmt::RecordFromCall { .. }
@@ -53136,7 +53158,9 @@ impl InPlaceWalk<'_> {
             AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
                 self.nested(body);
             }
-            AlgorithmStmt::Static(_) => self.opaque = true,
+            AlgorithmStmt::Static(_) | AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => {
+                self.opaque = true
+            }
             AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Assign { .. }
             | AlgorithmStmt::Append { .. }
@@ -53872,6 +53896,8 @@ fn record_locals(
                 | AlgorithmStmt::Return { .. }
                 | AlgorithmStmt::Call { .. }
                 | AlgorithmStmt::Require { .. }
+                | AlgorithmStmt::Graph(_)
+                | AlgorithmStmt::GraphSearch(_)
                 // docs/adr/0209, D2: no lane meets a static statement.
                 | AlgorithmStmt::Static(_) => {}
             }
@@ -53928,6 +53954,8 @@ fn optional_locals(body: &[AlgorithmStmt]) -> Vec<(&str, &AlgorithmValueType)> {
                 | AlgorithmStmt::Return { .. }
                 | AlgorithmStmt::Call { .. }
                 | AlgorithmStmt::Require { .. }
+                | AlgorithmStmt::Graph(_)
+                | AlgorithmStmt::GraphSearch(_)
                 // docs/adr/0209, D2: no lane meets a static statement.
                 | AlgorithmStmt::Static(_) => {}
             }
@@ -54169,6 +54197,8 @@ fn collect_bc_foreach_member_types(
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             // docs/adr/0209, D2: no lane meets a static statement.
             | AlgorithmStmt::Static(_) => {}
         }
@@ -54508,6 +54538,8 @@ fn collect_append_buffers(
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             // docs/adr/0209, D2: no lane meets a static statement.
             | AlgorithmStmt::Static(_) => {}
         }
@@ -55108,6 +55140,9 @@ struct AlgorithmBodyCfg<'a> {
     /// The whole values a C11 body spells, kept so a place takes each where it
     /// stands ([`AlgorithmLowerCtx::wholes`]); `None` on every other backend.
     wholes: Option<&'a crate::forge::static_lowering::CWholes>,
+    /// The limits of the working storage of each graph the body declares, by
+    /// its id ([`crate::forge::algorithm_graph::graph_limits`]).
+    graph_limits: &'a std::collections::HashMap<String, crate::forge::graph::GraphLimits>,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -55154,6 +55189,15 @@ fn lower_algorithm_body(
     let searches = cfg
         .maps
         .map(|maps| crate::forge::map_searches::SearchPlan::of(stmts, &|name| maps.holds(name)));
+    // docs/adr/0165, D6: each graph the body declares, with the limits of the
+    // working storage a statement over it holds, from its tables' bounds.
+    let graphs: Vec<(&crate::model::GraphDecl, crate::forge::graph::GraphLimits)> = stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            AlgorithmStmt::Graph(decl) => Some((decl, *cfg.graph_limits.get(&decl.id)?)),
+            _ => None,
+        })
+        .collect();
     let ctx = AlgorithmLowerCtx {
         lang: cfg.lang,
         type_ctx: cfg.type_ctx,
@@ -55175,6 +55219,7 @@ fn lower_algorithm_body(
         maps: cfg.maps,
         ticks: cfg.ticks,
         wholes: cfg.wholes,
+        graphs: &graphs,
     };
     lower_algorithm_block(
         stmts,
@@ -55270,6 +55315,14 @@ fn collect_algorithm_assigned_roots(
             AlgorithmStmt::Foreach { body, .. } => {
                 collect_algorithm_assigned_roots(body, out);
             }
+            // A statement over a graph writes each result it names whole, and a
+            // prune the tables of its graph (docs/adr/0165, D2 and D3).
+            AlgorithmStmt::GraphSearch(search) => {
+                for written in search.written() {
+                    insert_root(written, out);
+                }
+            }
+            AlgorithmStmt::Graph(_) => {}
             AlgorithmStmt::Var { .. }
             | AlgorithmStmt::RecordVar { .. }
             | AlgorithmStmt::RecordFromCall { .. }
@@ -55414,6 +55467,12 @@ struct AlgorithmLowerCtx<'a> {
     /// D11), as a machine's code writes the values it keeps. `None` on every
     /// other backend.
     wholes: Option<&'a crate::forge::static_lowering::CWholes>,
+    /// The graphs the body declares at its top (docs/adr/0165, amendment of
+    /// 2026-12-22), which each statement over one reads by its id.
+    graphs: &'a [(
+        &'a crate::model::GraphDecl,
+        crate::forge::graph::GraphLimits,
+    )],
 }
 
 impl AlgorithmLowerCtx<'_> {
@@ -56321,6 +56380,8 @@ fn c11_algorithm_map_write(
         | AlgorithmStmt::Return { .. }
         | AlgorithmStmt::Call { .. }
         | AlgorithmStmt::Require { .. }
+        | AlgorithmStmt::Graph(_)
+        | AlgorithmStmt::GraphSearch(_)
         | AlgorithmStmt::Static(_) => {
             return Err(GenerateError::InvalidConfig(
                 "a statement that writes no map reached the writer of a map".into(),
@@ -56469,6 +56530,201 @@ fn lower_c11_map_walk(
     )?;
     out.push_str(&format!("{pad}}}\n"));
     Ok(())
+}
+
+/// A statement over a graph a Rust body declares (docs/adr/0165, amendment of
+/// 2026-12-22), in the one Rust spelling a machine's statement has
+/// ([`crate::forge::static_lowering::rust_graph_statement`]), inside a block
+/// that holds the working storage the statement is lent: made for the bounds
+/// the graph's tables state (D6), as a machine's field is made for its widest
+/// graph, and gone when the statement ends, so the algorithm keeps nothing
+/// between calls. A table is read as the body reaches it, a lent one through
+/// the reference it is lent by; an end, the weight and the roots are the
+/// expressions they are, lowered in the scope of an entry of the graph's
+/// `edges` ([`crate::forge::algorithm_graph::entry_variables`]); each result
+/// is a local of the body written whole, and an `outcome` the variant of the
+/// standard enum its local holds, spelled as the body spells it.
+fn lower_rust_graph_search(
+    search: &crate::forge::model::GraphSearchStmt,
+    ctx: &AlgorithmLowerCtx<'_>,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    pad: &str,
+) -> Result<String, ForgeError> {
+    use crate::forge::algorithm_graph::{entry_variables, table_place};
+    use crate::forge::graph::{
+        ResultRole, ENTRY_KEY, ENTRY_ROW, ORDER_ACYCLIC, ORDER_CYCLIC, ORDER_OUTCOME_DOCUMENT,
+        WEIGHT,
+    };
+    use crate::forge::rust_algorithm_map::copied;
+    use crate::forge::static_lowering::{
+        rust_graph_statement, GraphRoots, GraphSearch, GraphWrite,
+    };
+    use crate::forge::types::InferredType;
+    let statement = &search.statement;
+    let named = statement.graph.trim();
+    let element = format!("<sce:{} graph=\"{named}\">", search.search.element());
+    let pipeline = |why: &str| -> ForgeError {
+        GenerateError::InvalidConfig(format!("{element}: {why}, which the judge refuses")).into()
+    };
+    let l = ctx.l;
+    let maps = ctx
+        .maps
+        .and_then(HeldMaps::rust)
+        .ok_or_else(|| pipeline("it stands in a body that holds no map"))?;
+    let (decl, limits) = ctx
+        .graphs
+        .iter()
+        .find(|(graph, _)| graph.id == named)
+        .copied()
+        .ok_or_else(|| pipeline("it names no graph the body declares"))?;
+    let place = |name: &str| {
+        table_place(type_ctx, name)
+            .ok_or_else(|| pipeline(&format!("`{}` is no map or set of the body", name.trim())))
+    };
+    let (nodes, edges) = (place(&decl.nodes)?, place(&decl.edges)?);
+    let vertex = nodes
+        .map_key()
+        .ok_or_else(|| pipeline("its nodes hold no key"))?;
+    let held = maps
+        .held(decl.edges.trim())
+        .ok_or_else(|| pipeline(&format!("`{}` is no map the body holds", decl.edges.trim())))?;
+    let entry_scope = entry_variables(&edges).ok_or_else(|| pipeline("its edges hold no key"))?;
+    let entry = entry_scope.bind(type_ctx);
+    let lower = |written: &str,
+                 spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+                 in_scope: &crate::forge::types::TypeCtx<'_>,
+                 slot: InferredType|
+     -> Result<String, ForgeError> {
+        let site = ExpressionSite::new(written, spelling);
+        expr::transpile_into(written, l.expr_target(), in_scope, ctx.renames, slot)
+            .map_err(|refusal| site.place(refusal))
+    };
+    let vertex_slot = InferredType::of_value(&vertex.ty);
+    let tail = lower(&decl.tail, decl.spellings.get("tail"), &entry, vertex_slot)?;
+    let head = lower(&decl.head, decl.spellings.get("head"), &entry, vertex_slot)?;
+    let weight = match decl.weight.trim() {
+        "" => None,
+        written => Some(lower(
+            written,
+            decl.spellings.get("weight"),
+            &entry,
+            WEIGHT,
+        )?),
+    };
+    // A set of vertices is named whole, as the judge read it, and walked
+    // through the reference a lent one is; anything else is a vertex.
+    let written_roots = statement.roots.trim();
+    let named_set = type_ctx
+        .value_of(written_roots)
+        .is_some_and(|place| place.is_set());
+    let set;
+    let root;
+    let roots = if written_roots.is_empty() {
+        GraphRoots::Every
+    } else if named_set {
+        set = l.local_id(written_roots);
+        GraphRoots::Set(&set)
+    } else {
+        root = lower(
+            written_roots,
+            search.spellings.get("roots"),
+            type_ctx,
+            vertex_slot,
+        )?;
+        GraphRoots::Vertex(&root)
+    };
+    // The two variants of an order's outcome, as the body spells a value of
+    // the enum its local holds.
+    let mut variants: Vec<(&str, String)> = Vec::new();
+    let mut results = Vec::new();
+    for result in &statement.results {
+        let Some(role) = ResultRole::of_attr(&result.name) else {
+            continue;
+        };
+        let variable = result.variable.trim();
+        let outcome_enum = if role == ResultRole::Outcome {
+            let alias = maps.outcome_alias(variable).ok_or_else(|| {
+                pipeline(&format!("the outcome `{variable}` is no local of an enum"))
+            })?;
+            for variant in [ORDER_ACYCLIC, ORDER_CYCLIC] {
+                variants.push((
+                    variant,
+                    lower(
+                        &format!("{alias}.{variant}"),
+                        None,
+                        type_ctx,
+                        InferredType::Unknown,
+                    )?,
+                ));
+            }
+            Some((alias.to_string(), ORDER_OUTCOME_DOCUMENT.to_string()))
+        } else {
+            None
+        };
+        results.push(GraphWrite {
+            role,
+            place: l.local_id(variable),
+            crossing: None,
+            outcome_enum,
+        });
+    }
+    // A table the body is lent is read through the reference it is lent by
+    // (`*<name>`), and one it holds by a borrow of it.
+    let read = |place: &str| match place.strip_prefix('*') {
+        Some(lent) => lent.to_string(),
+        None => format!("&{place}"),
+    };
+    let reached = |name: &str| {
+        let name = name.trim();
+        ctx.renames
+            .get(name)
+            .map_or_else(|| l.local_id(name), |lent| (*lent).to_string())
+    };
+    let (nodes_at, edges_at) = (reached(&decl.nodes), reached(&decl.edges));
+    let (key, row) = (l.local_id(ENTRY_KEY), l.local_id(ENTRY_ROW));
+    let store = crate::forge::static_lowering::RUST_GRAPH_STORE;
+    let code = rust_graph_statement(
+        &GraphSearch {
+            search: search.search,
+            store,
+            nodes: &nodes_at,
+            edges: &edges_at,
+            read: &read,
+            one_table: decl.nodes.trim() == decl.edges.trim(),
+            symmetric: decl.symmetric,
+            key: (key.as_str(), copied(&held.key)),
+            row: held
+                .value
+                .as_ref()
+                .map(|value| (row.as_str(), copied(value))),
+            tail: &tail,
+            head: &head,
+            weight: weight.as_deref(),
+            roots,
+            results: &results,
+        },
+        store,
+        &|_, _, variant| {
+            variants
+                .iter()
+                .find(|(name, _)| *name == variant)
+                .map(|(_, spelled)| spelled.clone())
+        },
+    )
+    .ok_or_else(|| pipeline("the statement has no Rust spelling"))?;
+    let inner = format!("{pad}    ");
+    let mut out = format!(
+        "{pad}{{\n{inner}let mut {store} = {}::GraphStore::<{}, {}, {}>::new();\n",
+        crate::forge::static_lowering::RUST_GRAPH,
+        limits.vertices.max(1),
+        limits.entries,
+        limits.arcs
+    );
+    for line in code.lines() {
+        out.push_str(&format!("{inner}{line}\n"));
+    }
+    out.push_str(&format!("{pad}}}\n"));
+    Ok(out)
 }
 
 /// A statement of a map or a set a Rust body holds, or a walk over one
@@ -56845,6 +57101,8 @@ fn lower_rust_map_stmt(
         | AlgorithmStmt::Return { .. }
         | AlgorithmStmt::Call { .. }
         | AlgorithmStmt::Require { .. }
+        | AlgorithmStmt::Graph(_)
+        | AlgorithmStmt::GraphSearch(_)
         | AlgorithmStmt::Static(_) => {
             return Err(pipeline(
                 "a statement that is no put, remove, clear or walk of a map reached the \
@@ -56902,6 +57160,7 @@ fn lower_algorithm_stmt(
         maps,
         ticks,
         wholes,
+        graphs: _,
     } = ctx;
     // The statement's expressions are read where `proven` holds: a `.value` the
     // narrowing admitted is a proven read here too.
@@ -58514,6 +58773,21 @@ fn lower_algorithm_stmt(
         AlgorithmStmt::Static(_) => {
             return Err(GenerateError::InvalidConfig(
                 crate::forge::model::NO_LANE_MEETS_A_STATIC_STATEMENT.into(),
+            )
+            .into())
+        }
+        // docs/adr/0165, amendment of 2026-12-22: a graph names a relation and
+        // runs nothing where it is declared; a statement over one is lowered
+        // on the lanes of `GRAPH_BACKENDS`, Rust, and every other lane refused
+        // the algorithm by the statement's name before its body was lowered.
+        AlgorithmStmt::Graph(_) => {}
+        AlgorithmStmt::GraphSearch(search) if lang == Language::Rust => {
+            out.push_str(&lower_rust_graph_search(search, ctx, type_ctx, pad)?);
+        }
+        AlgorithmStmt::GraphSearch(search) => {
+            return Err(crate::forge::graph::algorithm_statement_unlowered(
+                search,
+                lang.canonical_name(),
             )
             .into())
         }
@@ -63754,6 +64028,12 @@ fn render_algorithm(
     reject_may_fail_in_unsupported_lang(m, lang)?;
     reject_unevaluated_at_build(m, imports, lang, options)?;
     reject_union_in_unsupported_lang(m, lang)?;
+    // docs/adr/0165, D7 and its amendment of 2026-12-22: a graph of the body,
+    // or a statement over one, is refused by its name on a backend that lowers
+    // none, before anything of the maps the graph reads is asked of it.
+    if !crate::forge::codegen_matrix::GRAPH_BACKENDS.contains(&lang) {
+        crate::forge::graph::algorithm_unlowered(m, lang.canonical_name())?;
+    }
     reject_map_in_unsupported_lang(m, lang)?;
     reject_map_order_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
@@ -65200,6 +65480,7 @@ fn render_algorithm(
             lent: &lent,
             in_place: &in_place,
             wholes: c11_wholes.as_ref(),
+            graph_limits: &crate::forge::algorithm_graph::graph_limits(m),
         },
         body_indent,
     )?;

@@ -2951,6 +2951,21 @@ pub fn lang_supports_fixture(
             return Ok(false);
         }
     }
+    // Per-fixture graph gate (docs/adr/0165, D7 and the amendment of
+    // 2026-12-22): a backend lowers an algorithm that declares a graph or
+    // searches one where `GRAPH_BACKENDS` lists it, and refuses it by name
+    // everywhere else, so the harness schedules the fixture exactly where the
+    // generator's own refusal admits it.
+    if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
+        && !crate::forge::codegen_matrix::GRAPH_BACKENDS.contains(&language)
+    {
+        let document = fixture.document(resource_dir);
+        if document_exists(&document.path)
+            && read_algorithm_holds_graph(&document, &fixture.name, language)?
+        {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -3402,6 +3417,23 @@ fn read_algorithm_builds_text(
     Ok(!read_algorithm_model(document, fixture_name)?
         .text_buffers()
         .is_empty())
+}
+
+/// Whether an algorithm fixture declares a graph or searches one
+/// (docs/adr/0165, the amendment of 2026-12-22), which the lane of `language`
+/// refuses by name where [`crate::forge::codegen_matrix::GRAPH_BACKENDS`] does
+/// not list it: the refusal the generator gives
+/// (`forge::graph::algorithm_unlowered`), of the parse it reads.
+fn read_algorithm_holds_graph(
+    document: &FixtureDocument,
+    fixture_name: &str,
+    language: crate::generator::Language,
+) -> Result<bool, String> {
+    Ok(crate::forge::graph::algorithm_unlowered(
+        &read_algorithm_model(document, fixture_name)?,
+        language.canonical_name(),
+    )
+    .is_err())
 }
 
 /// Whether an algorithm fixture builds working lists (SCE_FORGE.md §4.12, v2),
@@ -9508,6 +9540,43 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// docs/adr/0165, the amendment of 2026-12-22: the algorithm that asks who
+    /// is above whom by a reach over a graph of its reporting lines is
+    /// scheduled on each backend of `GRAPH_BACKENDS` and on no other, by the
+    /// refusal the generator gives every other lane, and the harness of each
+    /// that schedules it calls it. Turns red if the graph gate of
+    /// `lang_supports_fixture` is dropped (every other lane schedules it and
+    /// its build fails on the refusal) or asks a list other than the
+    /// generator's.
+    #[test]
+    fn an_algorithm_that_searches_a_graph_reaches_only_the_harnesses_that_lower_one() {
+        let manifest = catalog_of(&["reports_above"]);
+        let template_base =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
+        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let fixture = &manifest.fixtures[0];
+        for &lang in Language::ALL
+            .iter()
+            .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
+        {
+            let lowers = crate::forge::codegen_matrix::GRAPH_BACKENDS.contains(&lang);
+            let scheduled = lang_supports_fixture(fixture, lang, &resource_dir)
+                .unwrap_or_else(|e| panic!("{lang:?}: schedule: {e}"));
+            assert_eq!(
+                scheduled, lowers,
+                "{lang:?}: the algorithm's graph is scheduled where the backend lowers one"
+            );
+            let rendered = render_harness(&manifest, lang, &template_base, &resource_dir)
+                .unwrap_or_else(|e| panic!("{lang:?}: render failed: {e}"));
+            let symbol = crate::forge::generator::forge_algorithm_symbol("reports_above", lang);
+            assert_eq!(
+                rendered.source.contains(&format!("{symbol}(")),
+                lowers,
+                "{lang:?}: the harness calls `{symbol}` exactly where it is scheduled"
+            );
         }
     }
 

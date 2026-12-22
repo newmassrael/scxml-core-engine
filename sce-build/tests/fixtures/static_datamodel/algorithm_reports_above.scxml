@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Who is above whom over reporting lines (docs/adr/0165, the amendment of
+  2026-12-22): `lines` holds, under each person, the one they report to, and
+  `above` is above `below` where a chain of lines leads from `below` up to
+  `above`. The people are every end of a line, put into a set the algorithm
+  builds for itself; the graph runs from a person to the one they report to,
+  and the search the library proves, a reach from `below`, writes everyone the
+  lines lead up to, `below` among them, so a person is never above
+  themselves. A put that names no outcome fails on a full set, so the
+  algorithm declares may-fail; the set holds two people for each line it may
+  be lent, so no call fails. Held to the numerical reference
+  (tests/forge/conformance/numerical_reference.json) on every backend that
+  lowers a graph in an algorithm, and refused by name on every other.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="reports_above"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="lines" type="map&lt;uint32, uint32&gt;[8]"/>
+    <sce:param name="above" type="uint32"/>
+    <sce:param name="below" type="uint32"/>
+    <sce:return type="bool" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="people" type="set&lt;uint32&gt;[16]"/>
+    <sce:foreach in="lines" item="boss" key="person">
+      <sce:put target="people" key="person"/>
+      <sce:put target="people" key="boss"/>
+    </sce:foreach>
+    <sce:var name="up" type="set&lt;uint32&gt;[16]"/>
+    <sce:graph id="reporting" nodes="people" edges="lines" tail="key" head="row"/>
+    <sce:reach graph="reporting" roots="below" reached="up"/>
+    <sce:return expr="above !== below &amp;&amp; has(up, above)"/>
+  </sce:body>
+</scxml>

@@ -928,6 +928,8 @@ fn returned_names(stmts: &[AlgorithmStmt], into: &mut Vec<String>) {
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             // docs/adr/0209, D2: no lane meets a static statement.
             | AlgorithmStmt::Static(_) => {}
         }
@@ -1103,8 +1105,9 @@ impl Walk<'_> {
 }
 
 /// Whether a key or a value of type `part` is bound by copy where a walk
-/// reads it: a number and a truth value.
-fn copied(part: &AlgorithmValueType) -> bool {
+/// reads it: a number and a truth value. An entry of a graph's `edges` is
+/// handed to its expressions the same way.
+pub(crate) fn copied(part: &AlgorithmValueType) -> bool {
     matches!(
         part,
         AlgorithmValueType::Scalar(scalar)

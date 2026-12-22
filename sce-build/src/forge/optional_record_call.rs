@@ -188,6 +188,13 @@ impl Walk<'_> {
                 cond,
                 cond_spelling,
             } => self.expression(cond, cond_spelling.as_ref(), None),
+            // docs/adr/0165, amendment of 2026-12-22: the expressions of a
+            // graph and the roots of a statement over one.
+            AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => {
+                crate::forge::algorithm_graph::expressions(stmt)
+                    .into_iter()
+                    .try_for_each(|(written, spelling)| self.expression(written, spelling, None))
+            }
             // docs/adr/0209, D2: no written document holds a static statement.
             AlgorithmStmt::Static(_) => Ok(()),
         }

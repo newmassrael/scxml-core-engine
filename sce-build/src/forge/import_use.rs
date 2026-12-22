@@ -513,6 +513,13 @@ impl Names<'_> {
                     cond,
                     cond_spelling,
                 } => self.expr(cond, cond_spelling.as_ref())?,
+                // docs/adr/0165, amendment of 2026-12-22: what a graph's
+                // expressions and a statement's roots name.
+                AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => {
+                    for (written, spelling) in crate::forge::algorithm_graph::expressions(stmt) {
+                        self.expr(written, spelling)?;
+                    }
+                }
                 // docs/adr/0209, D2: a static statement names what the
                 // statements it holds name, and a give what its expression
                 // does.
