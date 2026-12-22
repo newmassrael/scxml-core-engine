@@ -129,6 +129,27 @@ def sibling(name: str) -> types.ModuleType:
 PARALLELISM_COMPILE = 8
 PARALLELISM_SCRIPT = 1
 
+# The memory, in GiB, a build of the generator (`builds: ["sce-codegen"]`)
+# takes at its peak when it compiles from a cold target, and so the `peak_gb`
+# of every gate that runs one: `codegen-build`, and a gate whose own script
+# builds it again. A unit asks bx for the largest `peak_gb` of the gates it
+# runs (`unit_peak_gb` in gate_registry.py), so every gate that depends on
+# `codegen-build` asks for at least this, whatever its own script takes. A
+# cold target is no exception on a build machine: a gate in an image builds
+# the generator again in a target of its own (`target/gate-containers/<slug>`,
+# `gate_in_container` in scripts/gate), cold wherever that gate has not run.
+# MEASURED (bx peaks.tsv, the unit `codegen-build` of the set `prepush`, eight
+# job slots): 9.2 GiB committed (9.4 GiB memory.peak) on 2026-12-11 and 9.7
+# GiB committed (10.4 GiB memory.peak) on 2026-12-21, each after a first run
+# of the unit had ended at its own limit, at 8.0 and at 7.2 GiB. Twelve is the
+# larger committed reading with the quarter bx asks above a measured peak (bx
+# RFC 0010, 4.2). Until 2026-12-22 the figure was 5, read off one build of
+# 2026-11-04 (4.98 GB), and in landing item 974 the units of
+# `formal-isolation` and `formal-parse`, each asking for the 5 of the largest
+# figure it runs, ran out of memory while the cold build in their image ran:
+# the first reached its four-hour deadline, and the second was starved.
+PEAK_GENERATOR_BUILD = 12
+
 # A gate whose entry says `"inputs": INPUTS_ARE_TRIGGERS` is keyed on its
 # trigger globs (`gate_triggers`): the same derivation that decides whether a
 # change selects the gate decides which changes its kept pass outlives (ADR
@@ -162,6 +183,7 @@ INPUTS_ARE_READS = "reads"
 ENTRY_NAMES = {
     "PARALLELISM_COMPILE": PARALLELISM_COMPILE,
     "PARALLELISM_SCRIPT": PARALLELISM_SCRIPT,
+    "PEAK_GENERATOR_BUILD": PEAK_GENERATOR_BUILD,
     "INPUTS_ARE_TRIGGERS": INPUTS_ARE_TRIGGERS,
     "INPUTS_ARE_READS": INPUTS_ARE_READS,
 }

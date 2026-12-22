@@ -64,6 +64,9 @@
     "cache": True,
     "inputs": None,
     "commits": ["CHANGES"],
+    # Its own script's, which reads git. Its unit asks for the build of the
+    # generator it depends on as well, the largest figure of what it runs
+    # (`unit_peak_gb` in gate_registry.py).
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
 }

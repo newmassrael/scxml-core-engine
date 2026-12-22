@@ -1554,23 +1554,6 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
 
     let mapping: serde_json::Value = serde_json::from_str(&registry_stdout(&root, &["--mapping"]))
         .expect("--mapping prints a JSON object");
-    let deps_of = |slug: &str| -> BTreeSet<String> {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![slug.to_string()];
-        while let Some(s) = stack.pop() {
-            let deps = mapping[s.as_str()]["deps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.as_str());
-            for d in deps {
-                if seen.insert(d.to_string()) {
-                    stack.push(d.to_string());
-                }
-            }
-        }
-        seen
-    };
 
     let changes = [
         &["README.md"][..],
@@ -1661,10 +1644,7 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
                 .iter()
                 .filter_map(|a| a.as_str())
                 .collect();
-            let closure: BTreeSet<String> = deps_of(&name)
-                .into_iter()
-                .chain(std::iter::once(name.clone()))
-                .collect();
+            let closure = closure_of(&mapping, &name);
             let reads_head = closure.iter().any(|s| {
                 mapping[s.as_str()]["commits"]
                     .as_array()
@@ -1757,6 +1737,102 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
             "{changed:?}: selected, and run by no unit of the plan: {missing:?}"
         );
     }
+}
+
+/// The gates a unit of `slug` runs, as `--mapping` declares them: `slug`
+/// and every gate its `deps` reach.
+fn closure_of(mapping: &serde_json::Value, slug: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::from([slug.to_string()]);
+    let mut stack = vec![slug.to_string()];
+    while let Some(s) = stack.pop() {
+        let deps = mapping[s.as_str()]["deps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.as_str());
+        for d in deps {
+            if seen.insert(d.to_string()) {
+                stack.push(d.to_string());
+            }
+        }
+    }
+    seen
+}
+
+/// A unit that runs a build of the generator asks bx for what the build takes.
+///
+/// A unit's reservation is the peak of everything it runs, so a gate whose
+/// closure compiles `sce-codegen` (a gate of `--mapping` whose `builds` names
+/// it, `codegen-build` above all) inherits the compile's declared peak,
+/// whatever its own script takes. In landing item 974 the units of
+/// `formal-isolation` and `formal-parse` asked for 5 GiB while the cold
+/// build of the generator in their image took about ten, and ran out of
+/// memory at their limit. The plan of every gate is asked, and every gate
+/// that runs such a build must be run by one of its units.
+#[test]
+fn a_unit_that_builds_the_generator_asks_for_the_builds_peak() {
+    let root = repo_root();
+    let mapping: serde_json::Value = serde_json::from_str(&registry_stdout(&root, &["--mapping"]))
+        .expect("--mapping prints a JSON object");
+    let gates = mapping
+        .as_object()
+        .expect("--mapping prints one object, slug to gate");
+    let builders: BTreeSet<String> = gates
+        .iter()
+        .filter(|(_, spec)| {
+            spec["builds"]
+                .as_array()
+                .is_some_and(|b| b.iter().any(|v| v == "sce-codegen"))
+        })
+        .map(|(slug, _)| slug.clone())
+        .collect();
+    assert!(
+        builders.contains("codegen-build"),
+        "the gates that build sce-codegen read as {builders:?}, without \
+         codegen-build"
+    );
+    let inheriting: BTreeSet<String> = gates
+        .keys()
+        .filter(|slug| {
+            closure_of(&mapping, slug.as_str())
+                .iter()
+                .any(|s| builders.contains(s))
+        })
+        .cloned()
+        .collect();
+    assert!(
+        inheriting.len() >= 10,
+        "only {inheriting:?} run a build of sce-codegen; the test reads too \
+         little"
+    );
+
+    let plan = registry_stdout(&root, &["--plan", "--rust", "1.0.0", "--all"]);
+    let mut covered = BTreeSet::new();
+    for line in plan.lines().filter(|l| !l.trim().is_empty()) {
+        let unit: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|e| panic!("plan line {line:?} is not JSON: {e}"));
+        let unit_name = unit["name"].as_str().expect("a unit has a name");
+        let gate = shard_of(unit_name).map_or(unit_name, |(gate, _, _)| gate);
+        let closure = closure_of(&mapping, gate);
+        for builder in closure.iter().filter(|s| builders.contains(*s)) {
+            let peak = mapping[builder.as_str()]["peak_gb"]
+                .as_f64()
+                .expect("a gate declares peak_gb");
+            let asked = unit["mem_gb"].as_f64();
+            assert!(
+                asked.is_some_and(|m| m >= peak),
+                "unit {unit_name} runs {builder}, a build of sce-codegen that \
+                 peaks at {peak} GiB, and asks bx for {asked:?} GiB"
+            );
+        }
+        covered.extend(closure);
+    }
+    let missed: Vec<&String> = inheriting.difference(&covered).collect();
+    assert!(
+        missed.is_empty(),
+        "these gates run a build of sce-codegen and no unit of the plan of \
+         every gate runs them: {missed:?}"
+    );
 }
 
 /// The gate and the part of a shard unit's name, `<slug>-shard-<k>-of-<N>`.

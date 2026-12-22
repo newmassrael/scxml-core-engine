@@ -55,6 +55,9 @@
     # 2026-12-08 found `schemas/sce-forge.xsd` outside this key.
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
-    "peak_gb": 5,
+    # A cold build of the generator, which every gate that depends on this one
+    # asks for as well (`PEAK_GENERATOR_BUILD` in gate_table.py says what it
+    # was read off).
+    "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,
 }

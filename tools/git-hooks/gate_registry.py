@@ -90,6 +90,7 @@ gate_image = gate_table.sibling("gate_image")
 from gate_table import (  # noqa: E402  (loaded by path, above)
     INPUTS_ARE_READS,
     INPUTS_ARE_TRIGGERS,
+    PEAK_GENERATOR_BUILD,
     glob_to_regex,
 )
 from trigger_globs import (  # noqa: E402
@@ -898,8 +899,10 @@ def whole_tree_failures(table) -> list[str]:
 # shape, and holds each name to the gate's script or one it runs, so a
 # declaration cannot outlive the program it was for.
 PEAK_MEASURED: dict[str, str] = {
-    "codegen-build": "4.98 GB at the peak of an sce-codegen build (bx, "
-                     "2026-11-04)",
+    "codegen-build": "9.2 and 9.7 GiB committed at the peak of two cold "
+                     "builds of sce-codegen (bx peaks.tsv, 2026-12-11 and "
+                     "2026-12-21), where 4.98 GB was read on 2026-11-04 "
+                     "(PEAK_GENERATOR_BUILD in gate_table.py)",
     "regen-reproduces": "5 to 6.3 GB over a full regeneration of the "
                         "committed trees (bx, 2026-11-04)",
     "w3c-wasm": "5.3 GB at the peak of a cold emscripten configure and build "
@@ -4310,7 +4313,12 @@ def unit_gate(name: str) -> str:
 def unit_peak_gb(closure, table) -> float:
     """The memory a unit that runs the gates of `closure` asks bx for: the
     largest `peak_gb` among them, and at least `IMAGE_BUILD_PEAK_GB` when one
-    runs in an image, which the unit builds where the registry holds none."""
+    runs in an image, which the unit builds where the registry holds none.
+
+    `closure` is the gate and everything its `deps` reach, so a gate that
+    runs a build inherits the build's peak: a gate of a script of 1 GiB that
+    depends on `codegen-build` asks for `PEAK_GENERATOR_BUILD`
+    (`a-unit-that-builds-the-generator-asks-for-its-peak`)."""
     peak = max(table[s]["peak_gb"] for s in closure)
     if any(table[s].get("container") for s in closure):
         peak = max(peak, IMAGE_BUILD_PEAK_GB)
@@ -12444,6 +12452,48 @@ def self_test(repo_root: Path) -> int:
         if selection and not units:
             failures.append(f"plan[{label}]: a selection of "
                             f"{len(selection)} gate(s) planned no unit")
+
+    # a-unit-that-builds-the-generator-asks-for-its-peak. A unit's reservation
+    # is the peak of everything it runs, so a gate whose closure builds the
+    # generator (`builds: ["sce-codegen"]`) asks bx for at least what that
+    # build takes, whatever its own script takes. A gate that builds it
+    # declares `PEAK_GENERATOR_BUILD` at least, and every unit of the plan of
+    # every gate asks for the figure of each such build it runs. In landing
+    # item 974 the units of `formal-isolation` and `formal-parse` asked for
+    # 5 while the cold build of the generator in their image took about ten.
+    cases += 1
+    generator_builders = {slug for slug, spec in GATES.items()
+                          if "sce-codegen" in (spec.get("builds") or [])}
+    if "codegen-build" not in generator_builders:
+        failures.append(
+            f"generator-peak: the gates that build sce-codegen read as "
+            f"{sorted(generator_builders)}, without `codegen-build`")
+    for slug in sorted(generator_builders):
+        if GATES[slug]["peak_gb"] < PEAK_GENERATOR_BUILD:
+            failures.append(
+                f"generator-peak: {slug} builds sce-codegen and declares "
+                f"peak_gb={GATES[slug]['peak_gb']}, under the "
+                f"{PEAK_GENERATOR_BUILD} GiB a cold build of it takes "
+                f"(PEAK_GENERATOR_BUILD in gate_table.py)")
+    inheriting = {slug for slug in GATES
+                  if generator_builders & ({slug} | transitive_deps(slug))}
+    covered_by_plan: set[str] = set()
+    for unit in plan_units(set(GATES), rust="1.0.0",
+                           triggers=triggers_of_inputs, reads=reads_of_inputs):
+        gate = unit_gate(unit["name"])
+        closure = {gate} | transitive_deps(gate)
+        covered_by_plan |= closure
+        for builder in sorted(closure & generator_builders):
+            if unit.get("mem_gb", 0.0) < GATES[builder]["peak_gb"]:
+                failures.append(
+                    f"generator-peak: unit {unit['name']} runs {builder}, a "
+                    f"build of sce-codegen of {GATES[builder]['peak_gb']} GiB, "
+                    f"and asks bx for {unit.get('mem_gb')}")
+    if len(inheriting) < 10 or inheriting - covered_by_plan:
+        failures.append(
+            f"generator-peak: {len(inheriting)} gate(s) run a build of "
+            f"sce-codegen, and the plan of every gate runs none of "
+            f"{sorted(inheriting - covered_by_plan)}; the case reads too little")
 
     # a-sharded-gate-is-split-the-way-its-lane-splits-it. A gate that declares
     # `shard_env` reads it in its script and has a lane that sets it per job

@@ -34,6 +34,8 @@
                        "are when it runs, which move without any commit",
     "inputs": None,
     "commits": [],
-    "peak_gb": 5,
+    # It builds the generator, twice and one build after the other, each in a
+    # target of its own (`PEAK_GENERATOR_BUILD` in gate_table.py).
+    "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,
 }
