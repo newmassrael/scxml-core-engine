@@ -151,8 +151,10 @@ mutation_case "a C11 codec on the template's encode keeps its fixed value" <<'PY
 edit("sce-build/src/forge/generator.rs",
      r'''    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
         Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
 ''',
      r'''    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
         Language::C11 => |_, _| None,
+        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
 ''')
 PY

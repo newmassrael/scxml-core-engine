@@ -36793,11 +36793,10 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// ([`prints_fixed_value`]), a value constraint ([`prints_value_constraint`]) and
 /// a text to the end of its frame ([`prints_text_tail`]), a chain placed by
 /// identity ([`prints_placed_chain`]) or written from its kept identities
-/// ([`prints_tail_chain`]), the refusal of a value read to the end of its
-/// frame before another read ([`prints_read_to_end_refusal`]), and a gate that
-/// is a formula of another shape than a disjunction of clauses or a flag input
-/// wider than one bit ([`prints_gate_formula`]). A backend that does not is
-/// asked of each codec whether it refuses it ([`codec_construct_refusal`]).
+/// ([`prints_tail_chain`]), and a gate that is a formula of another shape than a
+/// disjunction of clauses or a flag input wider than one bit
+/// ([`prints_gate_formula`]). A backend that does not is asked of each codec
+/// whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_gate_formula(lang)
         && prints_in_place_source(lang)
@@ -36810,62 +36809,8 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_value_constraint(lang)
         && prints_crossed_arm(lang)
         && prints_text_tail(lang)
-        && prints_read_to_end_refusal(lang)
         && prints_variant_refusal(lang)
         && prints_until_unmatched(lang)
-}
-
-/// Whether the backend of `lang` prints the refusal of a value a codec it
-/// holds reads to the end of the frame with where another read follows it
-/// (docs/adr/0102, amendment of 2026-12-22, `ReadToEndNotLast`): an entry of
-/// a list or a chain but its last, or a body or a list a read follows, whose
-/// held codec's last read may be a tail, a list read until the frame ends or
-/// a chain that ends where the frame does ([`crate::forge::codec_end`]). The
-/// Rust printer prints one (`rust_source`'s `end_checks`, over the
-/// `reads_to_end` each such held codec has), and the C++ printer likewise
-/// (`cpp_source`'s `end_function`, which refuses by name the forms it does
-/// not lower), and the Python printer, which lowers a codec's plan whole or
-/// refuses it by name (`python_source`'s `end_function`); the Kotlin, the
-/// Go and the Swift printer print one in the encode each prints from a
-/// codec's plan (`kotlin_source`'s and `go_source`'s `end_function`,
-/// `swift_codec::source`'s `end_lines`), refusing by name a codec whose plan
-/// it does not lower ([`read_to_end_unprinted`]); every
-/// other backend refuses a codec whose encode would make one by name
-/// ([`own_read_to_end_refusal`]).
-pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bool {
-    match lang {
-        crate::generator::Language::Rust
-        | crate::generator::Language::Cpp
-        | crate::generator::Language::Kotlin
-        | crate::generator::Language::Go
-        | crate::generator::Language::Python
-        | crate::generator::Language::Swift => true,
-        crate::generator::Language::C11 => false,
-    }
-}
-
-/// [`codec_construct_refusal`] of the first element of `m` whose value the
-/// encode holds to reading to no end where another read follows it
-/// ([`crate::forge::codec_end::end_checks`]), on a backend that does not
-/// print that refusal ([`prints_read_to_end_refusal`]); `None` for a codec
-/// that holds no such element.
-fn own_read_to_end_refusal(
-    lang: crate::generator::Language,
-    m: &CodecModel,
-    imports: &[ImportContext],
-) -> Option<String> {
-    let check = crate::forge::codec_end::end_checks(
-        m,
-        &mut crate::forge::codec_totality::Resolved(imports),
-    )
-    .into_iter()
-    .next()?;
-    Some(format!(
-        "codec '{}': a value of '{}' at '{}' may read to the end of the frame before another \
-         read (docs/adr/0102, amendment of 2026-12-22), which the encode refuses \
-         (read-to-end-not-last) and which has no {lang:?} lowering yet",
-        m.name, check.codec, check.field.id
-    ))
 }
 
 /// Whether the backend of `lang` prints a variant's refusals (docs/adr/0100
@@ -36948,13 +36893,21 @@ pub(crate) fn variant_left_unmatched(m: &CodecModel) -> Option<u64> {
 
 /// [`codec_construct_refusal`] of the first element of `m` whose value the
 /// encode holds to reading to no end where another read follows it
-/// (docs/adr/0102, amendment of 2026-12-22), on a backend that prints the
-/// check only in the encode it prints from a codec's plan and keeps the
-/// template's encode, which makes no such check, for a codec whose plan holds
-/// a form its printer does not lower (docs/adr/0081 §6): Kotlin, Go and Swift. Such a codec
-/// is refused by name, the element and the first such form named, rather than
-/// written without the check. `None` on every other backend, for a codec that
-/// holds no such element, and where the printer lowers the plan whole.
+/// (docs/adr/0102, amendment of 2026-12-22, `ReadToEndNotLast`): an entry of
+/// a list or a chain but its last, or a body or a list a read follows, whose
+/// held codec's last read may be a tail, a list read until the frame ends or
+/// a chain that ends where the frame does ([`crate::forge::codec_end`]).
+/// Every printer prints the test, over a `reads_to_end` each such held codec
+/// has: Rust, C++ and Python in the encode they lower a codec's plan whole
+/// into or refuse whole; C11, Kotlin, Go and Swift in the encode each prints
+/// from a codec's plan (`c11_source`'s `end_check`, `kotlin_source`'s and
+/// `go_source`'s `end_function`, `swift_codec::source`'s `end_lines`), each
+/// keeping the template's encode, which makes no such test, for a codec whose
+/// plan holds a form its printer does not lower (docs/adr/0081 §6), the
+/// forms of the test it does not print among them. Such a codec is refused by
+/// name, the element and the first such form named, rather than written
+/// without the test. `None` on Rust, C++ and Python, for a codec that holds no
+/// such element, and where the printer lowers the plan whole.
 fn read_to_end_unprinted(
     lang: crate::generator::Language,
     m: &CodecModel,
@@ -36963,6 +36916,7 @@ fn read_to_end_unprinted(
     use crate::forge::encode_plan::CodecPlan;
     use crate::generator::Language;
     let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
+        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
         Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
@@ -36970,10 +36924,8 @@ fn read_to_end_unprinted(
         Language::Swift => {
             |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust, C++ and Python lower a codec's plan whole or refuse it whole;
-        // every other backend refuses the check itself
-        // (`own_read_to_end_refusal`).
-        Language::Rust | Language::Cpp | Language::C11 | Language::Python => return None,
+        // Rust, C++ and Python lower a codec's plan whole or refuse it whole.
+        Language::Rust | Language::Cpp | Language::Python => return None,
     };
     let check = crate::forge::codec_end::end_checks(
         m,
@@ -37312,19 +37264,18 @@ fn own_feature_group_arm_refusal(
 /// narrows (docs/adr/0100 §6, [`prints_value_constraint`]), and on C11 such a
 /// field in a codec whose plan its printer does not lower
 /// ([`value_constraint_unprinted`]); a text to the end of its frame
-/// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); a value a
-/// codec it holds reads to the end of the frame with before another read
-/// (docs/adr/0102, amendment of 2026-12-22, [`prints_read_to_end_refusal`]),
-/// and on Kotlin and Go such a value in a codec whose plan its printer does
-/// not lower ([`read_to_end_unprinted`]); a variant's refusal (docs/adr/0100 §2,
-/// [`prints_variant_refusal`]); a list that ends before a byte its element
-/// names no arm for, or a variant on a peeked byte whose decode answers a tag
-/// no arm names with `TagUnmatched` (docs/adr/0100 §5,
-/// [`prints_until_unmatched`]); and any of these in a codec it imports, at any
-/// depth ([`imported_construct_refusal`]); a gate that is a formula of another
-/// shape than a disjunction of clauses, or a flag input wider than one bit
-/// (docs/adr/0100 §1.3, §1.4, [`prints_gate_formula`]), named after the
-/// statement on the root. On
+/// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); on C11,
+/// Kotlin, Go and Swift, a value a codec it holds reads to the end of the
+/// frame with before another read (docs/adr/0102, amendment of 2026-12-22) in
+/// a codec whose plan its printer does not lower ([`read_to_end_unprinted`]);
+/// a variant's refusal (docs/adr/0100 §2, [`prints_variant_refusal`]); a list
+/// that ends before a byte its element names no arm for, or a variant on a
+/// peeked byte whose decode answers a tag no arm names with `TagUnmatched`
+/// (docs/adr/0100 §5, [`prints_until_unmatched`]); and any of these in a codec
+/// it imports, at any depth ([`imported_construct_refusal`]); a gate that is a
+/// formula of another shape than a disjunction of clauses, or a flag input wider
+/// than one bit (docs/adr/0100 §1.3, §1.4, [`prints_gate_formula`]), named after
+/// the statement on the root. On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
 /// Each is refused by name and never generated wrong; the conformance schedule
@@ -37397,11 +37348,6 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_text_tail(lang))
                 .then(|| own_text_tail_refusal(lang, m))
-                .flatten()
-        })
-        .or_else(|| {
-            (!prints_read_to_end_refusal(lang))
-                .then(|| own_read_to_end_refusal(lang, m, imports))
                 .flatten()
         })
         .or_else(|| {

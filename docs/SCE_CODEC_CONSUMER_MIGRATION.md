@@ -9043,13 +9043,15 @@ Landing: the commit that adds this section. No byte a codec reads or writes for 
 - **A new refusal, `read-to-end-not-last`.** The encode refuses a value that places an element reading to the end of
   the frame before another read: an entry of a list or a chain read to the end where another entry or a read follows,
   or a body no `sce:length-from` bounds where a read follows. On Rust it is `CodecError::ReadToEndNotLast`; the enum
-  is `non_exhaustive`, so a `match` keeps its wildcard arm.
+  is `non_exhaustive`, so a `match` keeps its wildcard arm. On C11 it is `SCE_FORGE_CODEC_READ_TO_END_NOT_LAST` (32)
+  of `sce_forge_codec_status_t`; a `switch` over the status keeps its `default`.
 - **Such a codec declares `sce:encode-may-fail="true"`.** A codec whose value can hold such a place and states that
   its encode is total is refused (`codec/undeclared-encode-refusal`); declare it on the root.
-- **Rust prints `{Codec}Wire::reads_to_end(src)`** on every codec a value of which may read to the end, the test a
-  codec that holds it asks.
-- **The other backends refuse such a codec by name** (`generate/unsupported-feature`, naming the element), and every
-  codec or document that holds it, until each prints the test.
+- **Every backend prints the test** on every codec a value of which may read to the end, which a codec that holds it
+  asks: `{Codec}Wire::reads_to_end(src)` on Rust, `{codec}_reads_to_end(src, ctx)` on C11.
+- **A backend that cannot print it refuses such a codec by name** (`generate/unsupported-feature`, naming the
+  element), and every codec or document that holds it: one that keeps the template's encode for a form its printer
+  does not lower, or one whose test would read the element off a group.
 - **A chain that ends with the frame is its codec's last read.** A field or a variant after a
   `<sce:tlv-chain>` without `terminate-on` (or with `terminate-on="exhaust-or-depth"`) is refused at its
   `terminate-on` (`validation/attribute-rule-violated`); end the chain on a flag of its entries

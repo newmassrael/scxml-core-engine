@@ -71,12 +71,6 @@ fn refused_detail(name: &str, xml: &str, lang: Language) -> String {
     }
 }
 
-/// The resource `name`, as its document reads.
-fn resource(name: &str) -> String {
-    std::fs::read_to_string(resources().join(format!("{name}.scxml")))
-        .unwrap_or_else(|e| panic!("{name} reads: {e}"))
-}
-
 /// A codec `name` of a carrier of one flag `A`, a field `n` the flag decides
 /// and `fields` after it, importing `codec_present_if_tail` as `entry`; its
 /// encode may refuse a value where `may_fail` says.
@@ -190,21 +184,39 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
     );
 }
 
-/// Every backend that prints no such test refuses a codec whose encode makes
-/// one by name, naming the element.
+/// C11 holds each entry of such a list but its last to reading to no end too,
+/// each tested by the `{prefix}_reads_to_end` of the entry's codec over the
+/// entry the walk is at, and refuses a value that does not with
+/// `SCE_FORGE_CODEC_READ_TO_END_NOT_LAST`; the entry's codec answers by its
+/// own, of the source it is handed.
 ///
-/// Turns red where a backend writes such a codec without the test, or prints
-/// the test and is not listed above.
+/// Turns red where the C11 printer drops the test of an entry before the
+/// last, or the entry's codec stops printing its `reads_to_end`.
 #[test]
-fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
-    let xml = resource("codec_read_to_end_list");
-    for lang in [Language::C11] {
-        let detail = refused_detail("codec_read_to_end_list", &xml, lang);
-        assert!(
-            detail.contains("at 'items' may read to the end of the frame before another read"),
-            "{lang:?}: {detail}"
-        );
-    }
+fn a_c11_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
+    let c11 = generated("codec_read_to_end_list", Language::C11);
+    assert!(
+        c11.contains("return SCE_FORGE_CODEC_READ_TO_END_NOT_LAST;"),
+        "{c11}"
+    );
+    assert!(
+        c11.contains("if (_i + 1u < _e_items.count && codec_present_if_tail_reads_to_end(_e_items.entry, _at)) {"),
+        "{c11}"
+    );
+    let tail = generated("codec_present_if_tail", Language::C11);
+    assert!(
+        tail.contains(
+            "static inline bool codec_present_if_tail_reads_to_end(\
+             const codec_present_if_tail_source_t *src, const void *ctx) {"
+        ),
+        "{tail}"
+    );
+    assert!(
+        tail.contains(
+            "    if (_e_payload.present) {\n        return true;\n    }\n    return false;\n"
+        ),
+        "{tail}"
+    );
 }
 
 /// A read to the end a group holds as the last read of its codec, which the
@@ -283,6 +295,22 @@ fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
     .collect::<Vec<_>>()
     .join("\n");
     assert!(!swift.contains("readsToEnd"), "{swift}");
+    // C11 keeps the template's encode for such a codec, which has no test of
+    // where its value ends.
+    let c11 = sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric("grouped_tail"),
+        Language::C11,
+        &resources(),
+        &options(Language::C11),
+    )
+    .unwrap_or_else(|e| panic!("C11 writes grouped_tail: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(!c11.contains("_reads_to_end("), "{c11}");
 }
 
 /// A list a group holds whose entries may read to the end is refused by name
@@ -359,6 +387,15 @@ fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_
         ),
         "{detail}"
     );
+    let detail = refused_detail("grouped_list", &xml, Language::C11);
+    assert!(
+        detail.starts_with(
+            "codec 'grouped_list': a value of 'entry' at 'items' may read to the end of the \
+             frame before another read (docs/adr/0102, amendment of 2026-12-22), which C11 \
+             refuses (read-to-end-not-last) only in the encode it prints from a codec's plan"
+        ) && detail.contains("field 'items': a body or a list a group holds"),
+        "{detail}"
+    );
 }
 
 /// A codec whose encode holds a list's entries to reading to no end, beside a
@@ -433,7 +470,7 @@ const BY_ENC: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce
 
 /// A variant on its whole header but `Z`, two of whose arms hold `by_enc`
 /// with its tag inside the header's: `0x22` its byte arm, `0x63` its arm to
-/// the end of the frame (docs/adr/0100 §1.2).
+/// the end of the frame (docs/adr/0100 §1.2); any other tag is a byte.
 const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="little" name="ends_by_arm">
   <sce:import src="unit.scxml" kind="codec" as="unit"/>
@@ -454,6 +491,7 @@ const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmln
       <sce:arm value="0x21" type="unit" default="true"/>
       <sce:arm value="0x22" type="by_byte"/>
       <sce:arm value="0x63" type="by_rest"/>
+      <sce:default type="unit"/>
     </sce:variant>
   </datamodel>
 </scxml>"#;
@@ -559,4 +597,23 @@ fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
         .collect();
     assert_eq!(asked.len(), 1, "{asked:?}\n{python}");
     assert!(asked[0].contains("tail_only"), "{}", asked[0]);
+    let c11 = sce_build::compile_forge_with_imports(
+        ENDS_BY_ARM,
+        sce_build::DocumentLabel::symmetric("ends_by_arm"),
+        Language::C11,
+        &docs.0,
+        &options(Language::C11),
+    )
+    .unwrap_or_else(|e| panic!("ends_by_arm generates for C11: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let asked: Vec<&str> = c11
+        .lines()
+        .filter(|line| line.contains("_t = ") && line.contains("_reads_to_end("))
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:?}\n{c11}");
+    assert!(asked[0].contains("tail_only_reads_to_end("), "{}", asked[0]);
 }

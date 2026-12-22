@@ -844,9 +844,11 @@ until the frame ends, a chain that ends with the frame (`terminate-on` `exhaust-
 a variant holds whose body does (`codec_end`, beside the encode plan). The encode refuses an entry that reads to the
 end before another entry or a read, and an unbounded body that does before a read, as `read-to-end-not-last`
 (`ReadToEndNotLast`), a refusal of the totality analysis, so a codec that holds such a place declares
-`sce:encode-may-fail="true"`. The Rust encode prints the test, through a predicate `{Codec}Wire::reads_to_end(src)`
-of every codec a value of which may read to the end; the other backends refuse such a codec by name until each prints
-it. The document holds the same rule for a chain that ends with the frame: a read after one is refused at its
+`sce:encode-may-fail="true"`. Every backend prints the test, through a predicate of every codec a value of which may
+read to the end that its holder asks: `{Codec}Wire::reads_to_end(src)` on Rust, `reads_to_end` of the codec's source
+on C++ and Python, `readsToEnd` on Kotlin and Swift, `{Codec}ReadsToEnd` on Go and `{codec}_reads_to_end` on C11
+(`SCE_FORGE_CODEC_READ_TO_END_NOT_LAST`). A backend that keeps the template's encode for a codec whose plan holds a form
+its printer does not lower, or that does not bind a group the test would read, refuses such a codec by name. The document holds the same rule for a chain that ends with the frame: a read after one is refused at its
 `terminate-on`. The conformance fixture `codec_read_to_end_list` holds a list of such entries and its refused values,
 and the batch of the fixture below holds a carry before another unit refused.
 

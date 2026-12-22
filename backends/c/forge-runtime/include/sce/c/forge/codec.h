@@ -197,6 +197,13 @@ typedef enum {
      * and on encode the value is refused before the first byte is written.
      * Mirrors the typed `CodecError::BytesAllZero` of Rust. */
     SCE_FORGE_CODEC_BYTES_ALL_ZERO = 31,
+    /* Encode-side (docs/adr/0102, amendment of 2026-12-22): the value places a
+     * body or an entry of a list whose read ends only at the end of the frame
+     * before another read: an entry of a list or a chain but its last, or a
+     * body or a list a read follows. Its octets would decode to another value,
+     * so no frame carries it. Refused before the first byte is written.
+     * Mirrors the typed `CodecError::ReadToEndNotLast` of Rust. */
+    SCE_FORGE_CODEC_READ_TO_END_NOT_LAST = 32,
 } sce_forge_codec_status_t;
 
 /* A refusal of a node's capacity, noted in `*over`, and every other status as

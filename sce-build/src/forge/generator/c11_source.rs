@@ -23,6 +23,7 @@
 use super::rust_source::{gates_label, group_accessor, held_default, list_laws};
 use super::*;
 use crate::forge::codec_constraints::{value_constraints, DispatchBits, UseSite, ValueRule};
+use crate::forge::codec_end::{EndCheck, EndRead, EndStep, Followed};
 use crate::forge::codec_roles::GateVar;
 use crate::forge::codec_roles::{ElementId, InputSource, InputValue};
 use crate::forge::codec_totality::{largest_held, RefusalKind};
@@ -901,6 +902,44 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
         if plan.presence(field) != Presence::Always || plan.roles.group_of(&field.id).is_some() {
             forms.push(format!(
                 "field '{}': a rule of the values of an element a gate decides",
+                field.id
+            ));
+        }
+    }
+    // A value whose body or list reads to the end of the frame before another
+    // read is refused where it does, each entry or body tested by the
+    // `{prefix}_reads_to_end` of the codec it holds, and a value that ends with
+    // such a read says so by its own (docs/adr/0102, amendment of 2026-12-22).
+    // The test of each entry walks a chain of slots as a list of entries, which
+    // misses its named entry, and the codec's own `reads_to_end` reads no
+    // group, so neither is printed.
+    for check in &plan.end_checks {
+        if plan.roles.group_of(&check.field.id).is_some() {
+            forms.push(format!(
+                "field '{}': a body or a list a group holds, whose value may read to the end \
+                 of the frame before another read",
+                check.field.id
+            ));
+        } else if check.entries && plan.walks_as_slots(check.field) {
+            forms.push(format!(
+                "field '{}': a chain of slots whose entries may read to the end of the frame",
+                check.field.id
+            ));
+        }
+    }
+    for step in &plan.last_reads {
+        let EndStep::Field { field, read } = step else {
+            continue;
+        };
+        if plan.roles.group_of(&field.id).is_some() {
+            forms.push(format!(
+                "field '{}': a read to the end of the frame a group holds, which the codec's \
+                 own reads_to_end reads",
+                field.id
+            ));
+        } else if matches!(read, EndRead::LastEntry(_)) && plan.walks_as_slots(field) {
+            forms.push(format!(
+                "field '{}': a chain of slots whose last entry may read to the end of the frame",
                 field.id
             ));
         }
@@ -2144,6 +2183,7 @@ fn before_encode(
          return &table;\n\
          }}\n\n"
     ));
+    out.push_str(&end_function(plan, l, snake, &arms));
     out.push_str(&arm_inputs(plan, imports, snake, &arms));
     out.push_str(&encode_source(plan, l, snake));
     out.push('\n');
@@ -2743,6 +2783,11 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             &format!("({}) != {present}", gate_holds(field)),
             &refusal(plan, RefusalKind::PresentIfMismatch, &field.id),
         ));
+    }
+    // Each body or list whose value may read to the end of the frame where
+    // another read follows it, held to reading to no end there.
+    for check in &plan.end_checks {
+        out.push_str(&end_check(plan, l, check, &gate_holds));
     }
     // How many bytes each body encodes to, counted by its encode, handed what
     // it is handed where it is written, over a counting sink.
@@ -3787,6 +3832,179 @@ fn value_checks(plan: &EncodePlan<'_>, read: &dyn Fn(&CodecField) -> String, out
         };
         out.push_str(&refuse_if(&broken, &refusal(plan, kind, &field.id)));
     }
+}
+
+/// The statements that refuse a value whose body or list `check` names reads
+/// to the end of the frame where another read follows it (docs/adr/0102,
+/// amendment of 2026-12-22): each entry but the last, the last too where a
+/// read follows the list, or the body where a read follows it, as the
+/// `{prefix}_reads_to_end` of the codec it holds answers. What follows is a
+/// read every value holds, or the gated fields after it where the value holds
+/// one: one it presents where it presents it, one the encode derives where its
+/// gate holds over the carriers it writes (`gate_holds`).
+fn end_check(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    check: &EndCheck<'_>,
+    gate_holds: &dyn Fn(&CodecField) -> String,
+) -> String {
+    let field = check.field;
+    let element = element_of(plan, &field.id)
+        .expect("a body or a list held to where it ends is an element the value presents");
+    let local = element_local(l, &field.id);
+    let optional = element.presence.optional();
+    let held = if optional {
+        format!("{local}.value")
+    } else {
+        local.clone()
+    };
+    let prefix = body_prefix(plan, &check.codec);
+    let fail = refusal(plan, RefusalKind::ReadToEndNotLast, &field.id);
+    let after = match &check.followed {
+        Followed::Never => None,
+        Followed::Always => Some(None),
+        Followed::When(later) => Some(Some(
+            later
+                .iter()
+                .map(|&later| match element_of(plan, &later.id) {
+                    Some(_) => format!("{}.present", element_local(l, &later.id)),
+                    None => format!("({})", gate_holds(later)),
+                })
+                .collect::<Vec<_>>()
+                .join(" || "),
+        )),
+    };
+    let test = if check.entries {
+        let reads = format!("{prefix}_reads_to_end({held}.entry, _at)");
+        // Every entry is followed: by the next, or by what follows the list.
+        let test = match &after {
+            Some(None) => reads,
+            Some(Some(after)) => format!("(_i + 1u < {held}.count || {after}) && {reads}"),
+            None => format!("_i + 1u < {held}.count && {reads}"),
+        };
+        format!(
+            "        const void *_at = {held}.walk->begin({held}.ctx);\n        \
+             for (size_t _i = 0; _i < {held}.count && _at != NULL; ++_i) {{\n            \
+             if ({test}) {{\n                {fail}\n            }}\n            \
+             _at = {held}.walk->next({held}.ctx, _at);\n        }}\n"
+        )
+    } else {
+        let reads = format!("{prefix}_reads_to_end({held}.table, {held}.ctx)");
+        let test = match &after {
+            Some(Some(after)) => format!("({after}) && {reads}"),
+            _ => reads,
+        };
+        format!("        if ({test}) {{\n            {fail}\n        }}\n")
+    };
+    if optional {
+        format!("    if ({local}.present) {{\n{test}    }}\n")
+    } else {
+        format!("    {{\n{test}    }}\n")
+    }
+}
+
+/// `{snake}_reads_to_end`, of a codec some value of which reads to the end of
+/// its frame ([`EncodePlan::last_reads`], docs/adr/0102, amendment of
+/// 2026-12-22): whether the value a source presents does, so that a codec that
+/// holds it before another read refuses it where it does. The value does
+/// where a step that may is there and does, from its last read back; the read
+/// after such a step is never there in a value the encode writes, so nothing
+/// else is tested. Nothing for a codec no value of which reads to the end.
+fn end_function(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arms) -> String {
+    if plan.last_reads.is_empty() {
+        return String::new();
+    }
+    let mut body = String::new();
+    let mut ended = false;
+    for step in &plan.last_reads {
+        match step {
+            // The arm the value holds, whose body reads to the end where its
+            // codec's own test says; any other arm does not. An arm that holds
+            // the one arm of its body its tag names is read as that arm
+            // (`Arm::held`).
+            EndStep::Variant { reading } => {
+                let held = "_r_body";
+                body.push_str(&format!(
+                    "    const {snake}_body_ref_t {held} = src->{BODY}(ctx);\n    \
+                     bool _t = false;\n"
+                ));
+                let read: Vec<usize> = plan
+                    .arms
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, arm)| reading.iter().any(|codec| codec == arm.held()))
+                    .map(|(i, _)| i)
+                    .collect();
+                body.push_str(&arms.switch(&format!("{held}.kind"), &read, |arm| {
+                    let (table, ctx) = arm_source(held, arm);
+                    format!(
+                        "            _t = {}_reads_to_end({table}, {ctx});\n",
+                        arm.prefix
+                    )
+                }));
+                body.push_str("    if (_t) {\n        return true;\n    }\n");
+            }
+            EndStep::Field { field, read } => {
+                let element = element_of(plan, &field.id)
+                    .expect("a step a group does not hold is an element the value presents");
+                let optional = element.presence.optional();
+                // What the step reads to the end by where the value holds it:
+                // itself, or the body or the last entry its codec answers for.
+                if matches!(read, EndRead::Itself) && !optional {
+                    body.push_str("    return true;\n");
+                    ended = true;
+                    break;
+                }
+                let local = element_local(l, &field.id);
+                body.push_str(&format!(
+                    "    const {} {local} = src->{}(ctx);\n",
+                    presented_type(plan, l, snake, element),
+                    l.codec_field_id(&field.id)
+                ));
+                let held = if optional {
+                    format!("{local}.value")
+                } else {
+                    local.clone()
+                };
+                let test = match read {
+                    EndRead::Never => unreachable!("a step reads to the end in some value"),
+                    EndRead::Itself => "        return true;\n".to_string(),
+                    EndRead::Body(codec) => format!(
+                        "        if ({}_reads_to_end({held}.table, {held}.ctx)) {{\n            \
+                         return true;\n        }}\n",
+                        body_prefix(plan, codec)
+                    ),
+                    // The last entry, as the list's own walk reads its entries.
+                    EndRead::LastEntry(codec) => format!(
+                        "        const void *_at = {held}.walk->begin({held}.ctx);\n        \
+                         bool _t = false;\n        \
+                         for (size_t _i = 0; _i < {held}.count && _at != NULL; ++_i) {{\n            \
+                         _t = {}_reads_to_end({held}.entry, _at);\n            \
+                         _at = {held}.walk->next({held}.ctx, _at);\n        }}\n        \
+                         if (_t) {{\n            return true;\n        }}\n",
+                        body_prefix(plan, codec)
+                    ),
+                };
+                body.push_str(&if optional {
+                    format!("    if ({local}.present) {{\n{test}    }}\n")
+                } else {
+                    format!("    {{\n{test}    }}\n")
+                });
+            }
+        }
+    }
+    if !ended {
+        body.push_str("    return false;\n");
+    }
+    format!(
+        "/* Whether the frame the source `src` presents over `ctx` encodes to ends\n \
+         * with a read to the end of the frame, which a codec that holds the value\n \
+         * before another read refuses (docs/adr/0102, amendment of 2026-12-22). */\n\
+         static inline bool {snake}_reads_to_end(const {snake}_source_t *src, const void *ctx) {{\n    \
+         (void)src;\n    \
+         (void)ctx;\n\
+         {body}}}\n\n"
+    )
 }
 
 /// The statement that returns the refusal of `kind` at `at`, which the

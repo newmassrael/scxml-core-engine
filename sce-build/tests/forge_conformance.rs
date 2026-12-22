@@ -1687,6 +1687,23 @@ fn forge_cpp_codec_message_batch_compiles() {
     .expect("a batch held to where its units end must compile under g++ -Werror");
 }
 
+/// The same list compiles on C11 under warnings as errors: the walk of each
+/// entry but its last over `codec_present_if_tail_reads_to_end` of the
+/// entry's source, which the entry's codec declares (docs/adr/0102, amendment
+/// of 2026-12-22).
+#[test]
+fn forge_c11_codec_read_to_end_list_compiles() {
+    compile_codec_set_c11(
+        &resource_dir(),
+        &[
+            "codec_read_to_end_list.scxml",
+            "codec_present_if_tail.scxml",
+        ],
+        "codec_read_to_end_list_c11",
+    )
+    .expect("a list held to where its entries end must compile under gcc -Werror");
+}
+
 #[test]
 fn forge_cpp_codec_repeat_unconditional_count_compiles() {
     compile_codec_set_cpp(
