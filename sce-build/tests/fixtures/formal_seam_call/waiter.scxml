@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  waiter.scxml - a statechart that calls the seam teller.scxml beside it,
+  whose operation waits (docs/adr/0243, D1), the fixture of the model of a
+  call that completes after its start. As it starts it asks the teller, and
+  it ends in pass when the completion answers true, and in fail when it
+  answers false or the call broke its contract.
+
+  Its model, docs/formal/Waiter.tla and its flat module WaiterFlat.tla, is
+  written by scripts/regen_all_committed_trees.sh (the step formal-models), and
+  judged as docs/formal/models.json declares it: the call is made at the
+  start and its completion held, and the session passes only where the
+  environment puts that completion on the queue; with the part CallsComplete
+  taken out TLC finds a session that waits forever.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" datamodel="sce-static" name="waiter">
+  <sce:import kind="seam" src="teller.scxml" as="teller"/>
+  <datamodel>
+    <data id="asked" sce:type="bool" expr="true"/>
+  </datamodel>
+  <state id="waiting">
+    <invoke type="sce:seam" id="tell" sce:operation="teller.tell">
+      <param name="asked" expr="asked"/>
+    </invoke>
+    <transition event="done.invoke.tell" cond="_event.data.result" target="pass"/>
+    <transition event="done.invoke.tell" target="fail"/>
+    <transition event="error.seam.contract" target="fail"/>
+  </state>
+  <final id="pass"/>
+  <final id="fail"/>
+</scxml>

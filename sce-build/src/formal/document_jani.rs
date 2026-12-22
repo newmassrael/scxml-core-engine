@@ -382,11 +382,13 @@ impl Encoding {
             "outcome".to_string(),
             Value::string(c.outcome.map_or(NO_OUTCOME, |s| self.order[s].as_str())),
         );
-        // No state this encoding holds is left to invoke, and no seam is
-        // called: a document that calls one is a `sce-static` document, whose
-        // typed data this encoding refuses (`typed_refusals`).
+        // No state this encoding holds is left to invoke, no seam is called
+        // and no completion of a call is held: a document that calls one is a
+        // `sce-static` document, whose typed data this encoding refuses
+        // (`typed_refusals`).
         state.insert("invoking".to_string(), Value::Set(BTreeSet::new()));
         state.insert("services".to_string(), Value::function(BTreeMap::new()));
+        state.insert("awaited".to_string(), Value::Seq(Vec::new()));
         Ok(state)
     }
 }
@@ -1662,7 +1664,8 @@ mod tests {
                /\ arrived = 1
                /\ outcome = "<none>"
                /\ invoking = {{}}
-               /\ services = <<>>"#,
+               /\ services = <<>>
+               /\ awaited = <<>>"#,
         ))
         .expect("a state");
         assert_eq!(state, parsed);

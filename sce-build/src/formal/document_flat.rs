@@ -95,7 +95,7 @@ pub(crate) const DELAYED_CAPACITY: &str = "DelayedCapacity";
 /// The parts of the flat module's `VariablesTyped`, in its order: one a
 /// variable, and one a sequence of what a step tells, each a definition of
 /// its own, so Houdini may drop one alone (docs/adr/0156, D9).
-pub(crate) const TYPED_PARTS: [&str; 16] = [
+pub(crate) const TYPED_PARTS: [&str; 17] = [
     "TypedActive",
     "TypedRecorded",
     "TypedData",
@@ -112,6 +112,7 @@ pub(crate) const TYPED_PARTS: [&str; 16] = [
     "TypedOutcome",
     "TypedInvoking",
     "TypedServices",
+    "TypedAwaited",
 ];
 
 /// The bounds of the flat module's `TypeOK`, and that no queue was ever given
@@ -145,7 +146,7 @@ const VERDICT: &str = "NeverFails";
 /// Each action of the flat module's `Next`, in its order, with the sets
 /// `Next` quantifies its parameters over: one obligation each of a round of
 /// Houdini (docs/adr/0156, D9).
-pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 7] = [
+pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 8] = [
     ("Start", &[]),
     ("Macrostep", &[]),
     ("External", &[]),
@@ -153,7 +154,14 @@ pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 7] = [
     ("Call", &[]),
     ("Due", &[("i", "1..DelayedCapacity")]),
     ("Arrive", &[("e", "Outside")]),
+    ("Complete", &[("i", WAITING_CALLS_RANGE)]),
 ];
+
+/// The places of the completions held a step of the environment may take
+/// (`Complete`): one for each call of the document that waits, the most
+/// held at once, since the exit of a state drops the completion of its call
+/// before the state is entered and calls again (docs/adr/0243, D1).
+const WAITING_CALLS_RANGE: &str = "1..WaitingCalls";
 
 /// The candidate invariants of a document's flat module Houdini judges
 /// (docs/adr/0156, D9): each part of the types, each bound, that no state is
@@ -2280,6 +2288,53 @@ impl<'a> Flat<'a> {
         text
     }
 
+    /// The calls of the document that wait (docs/adr/0243, D1): how many,
+    /// the most completions held at once (`WaitingCalls`), and
+    /// AppendixD.tla's `NotCancelled`, which `Becomes` reads: the
+    /// completions held but those of the calls of the states a step exited.
+    /// AppendixD.tla folds over what is held; here that fold is unrolled to
+    /// its bound, one place for each call that waits, as every fold of the
+    /// semantics is written out in the flat module. Where no call of the
+    /// document waits nothing is ever held, and `NotCancelled` keeps what it
+    /// is given.
+    fn waiting_calls(&self) -> String {
+        let count = self.doc.tables.awaiting.len();
+        let not_cancelled = if count == 0 {
+            "\\* AppendixD.tla's NotCancelled: no call of the document waits, so none is\n\
+             \\* held.\n\
+             \\* @type: (Seq($fawaited), Seq(Str)) => Seq($fawaited);\n\
+             NotCancelled(nc_aw, nc_exited) == nc_aw"
+                .to_string()
+        } else {
+            let mut kept = String::new();
+            for place in 1..=count {
+                let before = if place == 1 {
+                    "<<>>".to_string()
+                } else {
+                    format!("nc_{}", place - 1)
+                };
+                kept.push_str(&format!(
+                    "        nc_{place} == IF Len(nc_aw) >= {place} /\\ ~NcGone(nc_aw[{place}])\n\
+                     {:>16}THEN Append({before}, nc_aw[{place}]) ELSE {before}\n",
+                    ""
+                ));
+            }
+            format!(
+                "\\* AppendixD.tla's NotCancelled, its fold written out to the {count} places\n\
+                 \\* the completions held hold.\n\
+                 \\* @type: (Seq($fawaited), Seq(Str)) => Seq($fawaited);\n\
+                 NotCancelled(nc_aw, nc_exited) ==\n    \
+                 LET \\* @type: $fawaited => Bool;\n        \
+                 NcGone(nc_w) == \\E nc_j \\in DOMAIN nc_exited : nc_exited[nc_j] = nc_w.state\n\
+                 {kept}    IN  nc_{count}"
+            )
+        };
+        format!(
+            "\\* The calls of the document that wait, the most completions held at once.\n\
+             \\* @type: Int;\nWaitingCalls == {count}\n\n{not_cancelled}\n\n"
+        )
+    }
+
     /// The type invariant of the flat module (docs/adr/0156, D4): every
     /// variable holds a value of its type, as the tables give the values of
     /// each (the document's DataOK, EventOK and CallOK), and each bounded
@@ -2335,6 +2390,13 @@ impl<'a> Flat<'a> {
              \\* than its capacity, and an event of the document in each slot.\n\
              \\* @type: ${} => Bool;\nQueueTyped(q) ==\n    \
              /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN{}\n\n\
+             \\* The completions held of the calls that wait: each of a state of the\n\
+             \\* document, its events the document's.\n\
+             \\* @type: Seq($fawaited) => Bool;\n\
+             AwaitedTyped(aw) ==\n    \
+             \\A i \\in DOMAIN aw :\n        \
+             /\\ aw[i].state \\in FlatStates\n        \
+             /\\ \\A k \\in DOMAIN aw[i].events : {DOCUMENT_PREFIX}EventOK(aw[i].events[k])\n\n\
              \\* The delayed sends, held as a queue holds its events.\n\
              \\* @type: ${} => Bool;\nDelayedTyped(q) ==\n    \
              /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN{}\n\n",
@@ -2343,7 +2405,7 @@ impl<'a> Flat<'a> {
             delayed.alias,
             slots(&delayed, "PendingTyped"),
         ));
-        let parts: [String; 16] = [
+        let parts: [String; 17] = [
             "active \\in FlatConfigurations".to_string(),
             "recorded \\in FlatHistoryValues".to_string(),
             format!("{DOCUMENT_PREFIX}DataOK(datamodel)"),
@@ -2362,6 +2424,7 @@ impl<'a> Flat<'a> {
             format!("outcome \\in {{{}}}", outcomes.join(", ")),
             format!("invoking \\subseteq {DOCUMENT_PREFIX}Invokers"),
             format!("services \\in {DOCUMENT_PREFIX}Services"),
+            "AwaitedTyped(awaited)".to_string(),
         ];
         text.push_str(
             "\\* Each variable holds a value of its type: a part a variable, and one a\n\
@@ -2485,7 +2548,7 @@ impl<'a> Flat<'a> {
         text.push_str(&flat_parameters());
         text.push_str(
             "\nvars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,\n          \
-             currentEvent, phase, told, arrived, outcome, invoking, services>>\n\n",
+             currentEvent, phase, told, arrived, outcome, invoking, services, awaited>>\n\n",
         );
         let states = quoted(&self.states);
         let histories = quoted(&doc.histories);
@@ -2577,6 +2640,7 @@ impl<'a> Flat<'a> {
             "{stages}\\* AppendixD.tla's Microstep.\n\
              \\* @type: ($fselection, $fmachine) => $fresult;\nMicrostep(sel, m) ==\n{microstep}\n\n"
         ));
+        text.push_str(&self.waiting_calls());
         text.push_str(MACROSTEP);
         text.push_str(&init_text());
         let (stages, start) = self.start();
@@ -2869,8 +2933,9 @@ const FLAT_TYPES: &str = r##"  @typeAlias: fmachine = {conf: $fconf, hist: $fhis
                           intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool,
                           made: Seq($made), inv: Set(Str)};
-  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
-                         kept: Bool, cut: Bool};
+  @typeAlias: fawaited = {state: Str, events: Seq($event)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), wait: Seq($fawaited),
+                         services: $services, kept: Bool, cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -2929,7 +2994,11 @@ VARIABLES
     invoking,
     \* the state of the seams the document calls
     \* @type: $services;
-    services
+    services,
+    \* the completions of the calls that wait, each with the state that made
+    \* its call
+    \* @type: Seq($fawaited);
+    awaited
 "##;
 
 /// AppendixD.tla's Machine, NoTold, Unstarted, Kept and RunBlock, over the
@@ -2973,8 +3042,8 @@ RunBlock(b, m) ==
 
 "##;
 
-/// AppendixD.tla's TakeEvent, NextInMacrostep, MacrostepDone, Settled,
-/// Becomes and Init.
+/// AppendixD.tla's TakeEvent, NextInMacrostep, MacrostepDone, Settled and
+/// Becomes, which reads `NotCancelled` ([`Flat::waiting_calls`]).
 const MACROSTEP: &str = r##"\* AppendixD.tla's TakeEvent.
 \* @type: $fmachine => $fresult;
 TakeEvent(m) ==
@@ -3030,6 +3099,7 @@ Becomes(r) ==
     /\ told' = r.told
     /\ invoking' = r.m.inv
     /\ services' = services
+    /\ awaited' = NotCancelled(awaited, r.told.exited)
 
 "##;
 
@@ -3039,7 +3109,7 @@ Becomes(r) ==
 /// own written after `{q}`, which is empty in the module and the name of an
 /// instance where a composition that holds a copy of the module restarts it
 /// (docs/adr/0214, the amendment of 2026-12-09, S20).
-pub(crate) const STARTS: [(&str, &str, &str); 13] = [
+pub(crate) const STARTS: [(&str, &str, &str); 14] = [
     ("active", "=", "{q}Unstarted.conf"),
     ("recorded", "=", "{q}Unstarted.hist"),
     ("datamodel", "\\in", "{q}DocSample(TRUE, {q}Unstarted.data)"),
@@ -3053,6 +3123,7 @@ pub(crate) const STARTS: [(&str, &str, &str); 13] = [
     ("outcome", "=", "{q}None"),
     ("invoking", "=", "{q}Unstarted.inv"),
     ("services", "\\in", "{q}DocServicesStart"),
+    ("awaited", "=", "<<>>"),
 ];
 
 /// AppendixD.tla's Init, as [`STARTS`] says each variable starts.
@@ -3107,13 +3178,13 @@ CanStop == phase = "exit"
 /// of the tables reads.
 const ANSWERS: &str = r##"\* AppendixD.tla's NoAnswer.
 \* @type: $services => $fanswer;
-NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, wait |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
 
 \* AppendixD.tla's AnswerAfter.
 \* @type: ($fanswer, $fanswer) => $fanswer;
 AnswerAfter(a, b) ==
-    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
-     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, wait |-> a.wait \o b.wait,
+     services |-> b.services, kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
 
 "##;
 
@@ -3178,6 +3249,7 @@ Call ==
     /\ \E a \in InvokeAnswers :
            /\ internalQueue' = QueueCat(internalQueue, a.intq)
            /\ externalQueue' = QueueCat(externalQueue, a.extq)
+           /\ awaited' = awaited \o a.wait
            /\ services' = a.services
     /\ invoking' = {}
     /\ told' = NoTold
@@ -3211,7 +3283,7 @@ Due(i) ==
         /\ datamodel' \in IF du_send.out = <<>> THEN TurnOpened ELSE {datamodel}
         /\ told' = [NoTold EXCEPT !.called = du_send.out]
         /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
-                       services>>
+                       services, awaited>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -3223,7 +3295,32 @@ Arrive(e) ==
     /\ datamodel' \in TurnOpened
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, internalQueue, delayed,
-                   currentEvent, phase, outcome, invoking, services>>
+                   currentEvent, phase, outcome, invoking, services, awaited>>
+
+\* AppendixD.tla's CompleteReady.
+\* @type: Bool;
+CompleteReady == phase = "loop" /\ (ArriveSettled => Settled)
+
+\* AppendixD.tla's Complete, of a place i the completions held hold.
+\* @type: Int => Bool;
+Complete(i) ==
+    /\ CallsComplete
+    /\ CompleteReady
+    /\ i <= Len(awaited)
+    /\ externalQueue' = QueueCat(externalQueue, awaited[i].events)
+    /\ awaited' = SubSeq(awaited, 1, i - 1) \o SubSeq(awaited, i + 1, Len(awaited))
+    /\ datamodel' \in TurnOpened
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, internalQueue, delayed,
+                   currentEvent, phase, arrived, outcome, invoking, services>>
+
+\* AppendixD.tla's CanComplete.
+\* @type: Bool;
+CanComplete == CallsComplete /\ CompleteReady /\ awaited # <<>>
+
+\* AppendixD.tla's Completes.
+\* @type: Bool;
+Completes == \E i \in 1..WaitingCalls : Complete(i)
 
 \* The machine's own steps, which LiveSpec's fairness is of.
 \* @type: Bool;
@@ -3241,6 +3338,7 @@ Next ==
     \/ Call
     \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
+    \/ \E i \in 1..WaitingCalls : Complete(i)
 
 \* @type: Bool;
 Spec == Init /\ [][Next]_vars
@@ -3264,6 +3362,7 @@ LiveSpec ==
     /\ Spec
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
     /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ []<>(~CanComplete) \/ []<><<Completes>>_vars
 
 \* AppendixD.tla's CallsKeepPreconditions.
 \* @type: Bool;
@@ -3348,7 +3447,8 @@ mod tests {
                  Unstarted.intq\n    /\\ externalQueue = Unstarted.extq\n    /\\ delayed = \
                  Unstarted.delayed\n    /\\ currentEvent = Unstarted.event\n    /\\ phase = \
                  Unstarted.phase\n    /\\ told = NoTold\n    /\\ arrived = 0\n    /\\ outcome = \
-                 None\n    /\\ invoking = Unstarted.inv\n    /\\ services \\in DocServicesStart\n\n"
+                 None\n    /\\ invoking = Unstarted.inv\n    /\\ services \\in DocServicesStart\n    \
+                 /\\ awaited = <<>>\n\n"
             ),
             "{flat}"
         );
@@ -4367,7 +4467,8 @@ mod tests {
         assert_eq!(
             definition(&flat, "Next"),
             "Next ==\n    \\/ Start\n    \\/ Macrostep\n    \\/ External\n    \\/ Stop\n    \
-             \\/ Call\n    \\/ \\E i \\in 1..DelayedCapacity : Due(i)\n    \\/ \\E e \\in Outside : Arrive(e)"
+             \\/ Call\n    \\/ \\E i \\in 1..DelayedCapacity : Due(i)\n    \\/ \\E e \\in Outside : Arrive(e)\n    \
+             \\/ \\E i \\in 1..WaitingCalls : Complete(i)"
         );
         assert!(
             definition(&flat, "LiveSpec").contains("[]<><<Step>>_vars"),
@@ -4410,7 +4511,8 @@ mod tests {
                 "Stop",
                 "Call",
                 "Due",
-                "Arrive"
+                "Arrive",
+                "Complete"
             ]
         );
     }
@@ -4586,6 +4688,7 @@ mod tests {
                 "TypedOutcome == outcome \\in {None, \"pass\", \"fail\"}",
                 "TypedInvoking == invoking \\subseteq DocInvokers",
                 "TypedServices == services \\in DocServices",
+                "TypedAwaited == AwaitedTyped(awaited)",
             ]
         );
         let typed = parts.join("\n");

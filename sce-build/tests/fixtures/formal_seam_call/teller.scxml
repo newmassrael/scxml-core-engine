@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  teller.scxml - the seam waiter.scxml beside it calls (docs/adr/0243, D1).
+  Its operation tell waits: a call of it ends after its start, by a step of
+  the environment that puts its completion on the caller's external queue. A
+  caller asks with asked true, which the call checks as it starts, and the
+  answer is what it asked.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="teller">
+  <sce:operation name="tell" result="bool" waits="true">
+    <sce:param name="asked" type="bool"/>
+    <sce:require cond="asked"/>
+    <sce:ensure cond="result === asked"/>
+  </sce:operation>
+</scxml>

@@ -380,9 +380,12 @@ FORMAL_MODELS=(
 # corpus's verdict, but with no timed module, since no run of
 # docs/formal/models.json checks one. Door holds the one answer of a call on
 # its external queue at once, and sends nothing: its delayed sends are held in
-# one slot, the fewest a queue is held in.
+# one slot, the fewest a queue is held in. Waiter's call waits (docs/adr/0243,
+# D1), and its one completion comes onto the queue alone, so the same slots
+# hold it.
 FORMAL_SEAM_MODELS=(
     "Door sce-build/tests/fixtures/formal_seam_call/door.scxml 1 1"
+    "Waiter sce-build/tests/fixtures/formal_seam_call/waiter.scxml 1 1"
 )
 
 # The models of the documents of docs/formal/documents that read the turn's
