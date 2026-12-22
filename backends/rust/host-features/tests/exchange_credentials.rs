@@ -846,7 +846,7 @@ fn a_credential_that_could_go_astray_is_not_configured() {
         &[
             API,
             "https://api.example.com:8443/",
-            "http://localhost:8080",
+            "http://localhost:8000",
         ],
     )
     .expect("origins of a scheme, a host and a port");
