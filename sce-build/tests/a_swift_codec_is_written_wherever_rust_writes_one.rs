@@ -149,6 +149,11 @@ const REFUSED: &[(&str, &str)] = &[
         "is bounded by the build limit 'schema_max'",
     ),
     (
+        "tests/fixtures/cbor_codec/codec_cbor_sealed.scxml",
+        "CBOR entry 'entry' holds `record:Sealed`, a type of the language whose record the \
+         printer does not lower in a CBOR codec yet",
+    ),
+    (
         "tests/fixtures/formal_properties/lift_release_text.scxml",
         "CodegenTextCodecNotServed",
     ),
