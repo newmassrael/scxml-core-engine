@@ -678,8 +678,9 @@ What building the order of work decided that the decisions above leave open, eac
    position.
 
 **Step 3, a seam operation that waits** (`sce-build`'s seam reader, the Rust seam unit and the Rust machine;
-`sce-rust-runtime`'s `seam_call`; held by `a_seam_call_that_waits_is_started_again_after_a_restore` in
-`sce-rust-tests`, over `backends/rust/seam-conformance/documents/asker.scxml` and `lookup.scxml`):
+`sce-rust-runtime`'s `seam_call`, the threads of `sce-rust-host-features`; held by
+`a_seam_call_that_waits_is_started_again_after_a_restore` in `sce-rust-tests`, over
+`backends/rust/seam-conformance/documents/asker.scxml`, `lookup.scxml` and `relay.scxml`):
 
 1. **The handle of a call is the world's `call`.** A seam of an operation that waits holds a handle `call` before any it
    declares, so a world call takes it as `handle:call` and the name is refused for a handle, a field or a call of the
@@ -694,13 +695,19 @@ What building the order of work decided that the decisions above leave open, eac
    the body runs. The checked caller of an operation that waits does not time the call: `within` is the deadline
    the engine arms on its clock, and a call past it ends with `error.seam.timeout` whose `took_us` is the bound,
    the engine having stopped waiting there.
-4. **The host serves the calls**: `Engine::serve_seam_calls(seams, bodies, runner)` registers the session's invoker of
-   `sce:seam`, where `seams` is the host's `<Machine>Seams` behind an `Arc<Mutex<_>>`, `bodies` the machine's
-   generated `<machine>_seam_call_bodies` table, and `runner` a `SeamCallRunner` the host owns, handed each
-   `SeamCall` (its identity, `restarted`, its token) to run off the engine's thread and told each cancel. A call's
-   completion or breach enters through the inbox, and the engine's token check drops one that arrives after a cancel or
-   a deadline. A restore starts a waiting call again, `restarted` set, where a request SCE sends is told it was
-   interrupted.
+4. **The host is handed once, and serves the calls of the whole tree.** A machine that makes a call that waits holds
+   the host it is handed as a `SharedHost` (an `Arc<Mutex<_>>`): its acts reach the host through `held()`, and
+   `StatePolicy::seam_calls` serves its calls with its generated `<machine>_seam_call_bodies` table over that same
+   value, so no second value of the seams can drift from the one the machine acts on; its `<Machine>Seams` asks
+   `Send`. The host gives the root one `SeamCallRunner`, `Engine::serve_seam_calls(runner)`, which the tree's
+   invokers keep: each session that makes such a call (the root, a child it starts, a child a restore resumed before
+   the runner was given) registers an invoker of its own over its own host, which hands the runner each `SeamCall`
+   (its session, its identity, `restarted`, its token) and each cancel as a `SeamCallCancel` naming the session, since
+   the sessions of a tree number their starts each on its own. A call's completion or breach enters through the root's
+   inbox, posted to the session that made it, and the engine's token check drops one that arrives after a cancel or a
+   deadline. A restore starts a waiting call again, `restarted` set, where a request SCE sends is told it was
+   interrupted. A body holds the host for the time it runs, so an act of the machine that comes then waits for it: the
+   price of one value, which a host whose world blocks pays where the machine acts while a call runs.
 5. **What a restart cannot repeat is refused.** A parameter the start site hands the operation in its own type is no
    field of the request a saved state holds, so an operation that waits takes none (`validation/seam-call`); an action
    ends where it starts, so it calls no operation that waits (`validation/seam-call`); a seam above another calls the
@@ -724,6 +731,13 @@ What building the order of work decided that the decisions above leave open, eac
    that waits forever (`Waiter_live_without_completion.cfg`). The compositions (properties, children, the
    self-composed module) refuse a chart that calls a seam as before; the trace modules take `Complete` as a step no
    run records.
+7. **The reference host's runner is threads of its own.** `sce_rust_host_features::SeamCallThreads` runs the calls on
+   a fixed number of threads, each one call at a time in the order the engines handed them; a call cancelled before a
+   thread begins it is never run, and one already running runs out, its answer refused by the engine. D1 names a task
+   of the host's executor; the reference host keeps none, and a host that does implements `SeamCallRunner` over it.
+   `the_reference_hosts_threads_start_a_call_again_after_a_restore` saves a machine while its body waits on the world
+   and restores it, and the threads start the call again under the identity it had;
+   `a_call_cancelled_before_a_thread_begins_it_is_never_run` holds the cancel to the one session it names.
 
 ## Open questions
 
