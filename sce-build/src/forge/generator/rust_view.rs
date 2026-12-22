@@ -1272,9 +1272,62 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
              }}"
         )
     };
+    // docs/adr/0100 §5.1: a list that ends before a byte its element names no
+    // arm for reads each entry through the reader's `unmatched_entry`, which
+    // ends the list where the element answers `TagUnmatched` and refuses an
+    // entry an arm names past the bound before it is held, as the eager decode
+    // does; the entries it counts are the ones the walk reads again.
+    let scan_unmatched = |indent: &str| {
+        let call = format!("{entry}::read_with{held}(cursor{decode_arg}, _hook)");
+        let step = if list.law.is_some() {
+            format!("\n{indent}    _law.step(&_e);")
+        } else {
+            String::new()
+        };
+        let first = if list.headed() {
+            format!(
+                "\n{indent}    \
+                 if _first.is_none() {{\n{indent}        \
+                     _first_end = _rest.len() - cursor.remaining();\n{indent}        \
+                     _first = Some(_e);\n{indent}    \
+                 }}"
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "while let Some(_e) = cursor.unmatched_entry(_count == {max_count}, |cursor| {call}) \
+             {{{step}{first}\n{indent}    \
+                 _count += 1;\n{indent}\
+             }}"
+        )
+    };
     let judging = format!("{}{}", list.judging(), list.keeping_first());
     let value = list.value();
     match &field.present_if {
+        None if matches!(count_ref, CountRef::UntilUnmatched) => {
+            let scan = scan_unmatched("            ");
+            format!(
+                "{{\n            \
+                     {SCAN_OPEN}\n            \
+                     {judging}{scan}\n            \
+                     _out.{id} = {value};\n        \
+                 }}"
+            )
+        }
+        Some(pred) if matches!(count_ref, CountRef::UntilUnmatched) => {
+            let test = present_if_test_literal(list.fields, pred, crate::generator::Language::Rust);
+            let scan = scan_unmatched("            ");
+            format!(
+                "if {test} {{\n            \
+                     {SCAN_OPEN}\n            \
+                     {judging}{scan}\n            \
+                     _out.{id} = {value};\n        \
+                 }} else {{\n            \
+                     _out.{id} = None;\n        \
+                 }}"
+            )
+        }
         None => {
             let (guard, head) = match count_ref {
                 CountRef::LengthField(len_field) => {
@@ -1292,6 +1345,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
                     )
                 }
                 CountRef::UntilEof => (String::new(), "while cursor.remaining() > 0".to_string()),
+                CountRef::UntilUnmatched => unreachable!("read by its own scan above"),
             };
             let scan = scan("            ", &head);
             format!(
@@ -1332,6 +1386,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
                     String::new(),
                     "while cursor.remaining() > 0".to_string(),
                 ),
+                CountRef::UntilUnmatched => unreachable!("read by its own scan above"),
             };
             let scan = scan("            ", &head);
             format!(

@@ -1100,6 +1100,14 @@ fn read_of(
                     }
                     None
                 }
+                // docs/adr/0100 §5.1: where such a list ends is decided by its
+                // element's arms, which no row of the table reads.
+                CountRef::UntilUnmatched => {
+                    return no(format!(
+                        "the list `{}` ends before a byte its element names no arm for",
+                        f.id
+                    ));
+                }
             };
             Ok((
                 RowRead::List {
@@ -1441,6 +1449,12 @@ fn variant_of(
         return no(
             "a build crosses an arm of its variant (docs/adr/0072, amendment of 2026-12-15), \
              whose bytes no table's row reads"
+                .into(),
+        );
+    }
+    if !v.refusals.is_empty() {
+        return no(
+            "its variant refuses tags by rule (docs/adr/0100 §2), which no table's row states"
                 .into(),
         );
     }

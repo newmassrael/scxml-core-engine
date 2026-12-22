@@ -315,16 +315,11 @@ fn the_codecs_a_refusal_names_are_held_to_the_enum_of_its_path() {
     );
 }
 
-/// The standard enum of a refusal's reason names the link's own two reasons,
-/// then every failure a decode answers, in the order the vocabulary declares
-/// them, then a refusal outside it. Red if a failure is added to the
-/// vocabulary and not to `stdlib/link/refusal_reason.scxml`, which a coupling
-/// would then have no value for.
-#[test]
-fn the_standard_reasons_name_every_failure_a_decode_answers() {
+/// The standard enum of refusal reasons, parsed.
+fn standard_reasons() -> EnumModel {
     let text = std::fs::read_to_string(repository().join("stdlib/link/refusal_reason.scxml"))
         .expect("read the standard enum");
-    let reasons = match parse_forge(
+    match parse_forge(
         &text,
         DocumentLabel {
             identifier: "refusal_reason",
@@ -333,12 +328,32 @@ fn the_standard_reasons_name_every_failure_a_decode_answers() {
     ) {
         Ok(Some(ForgeDocument::Enum(reasons))) => reasons,
         other => panic!("the standard enum parses as an enum: {other:?}"),
-    };
-    let mut declared = vec![REASON_OVERSIZE.to_string(), REASON_UNMATCHED.to_string()];
-    declared.extend(CodecFailure::ALL.iter().map(|f| f.refusal_reason()));
-    declared.push(REASON_OTHER.to_string());
-    let expected: Vec<(&str, i128)> = declared.iter().map(String::as_str).zip(0i128..).collect();
-    assert_eq!(variants(&reasons), expected);
+    }
+}
+
+/// The standard enum of a refusal's reason names the link's own two reasons,
+/// every failure a decode answers and a refusal outside them, each once and
+/// each with a number of its own. Red if a failure is added to the vocabulary
+/// and not to `stdlib/link/refusal_reason.scxml`, which a coupling would then
+/// have no value for. It reads no order and no density from the numbers: they
+/// are given once and kept (`a_reason_keeps_the_number_it_was_given`).
+#[test]
+fn the_standard_reasons_name_every_failure_a_decode_answers() {
+    let reasons = standard_reasons();
+    let mut expected = vec![REASON_OVERSIZE.to_string(), REASON_UNMATCHED.to_string()];
+    expected.extend(CodecFailure::ALL.iter().map(|f| f.refusal_reason()));
+    expected.push(REASON_OTHER.to_string());
+    expected.sort();
+    let mut declared: Vec<String> = reasons.variants.iter().map(|v| v.name.clone()).collect();
+    declared.sort();
+    assert_eq!(declared, expected);
+    let numbers: std::collections::BTreeSet<i128> =
+        reasons.variants.iter().map(|v| v.value).collect();
+    assert_eq!(
+        numbers.len(),
+        reasons.variants.len(),
+        "a number is given twice"
+    );
     assert_eq!(reasons.underlying_type, SceType::Uint8);
     assert_eq!(
         (
@@ -347,6 +362,49 @@ fn the_standard_reasons_name_every_failure_a_decode_answers() {
         ),
         ("needMoreBytes".to_string(), "invalidUtf8".to_string())
     );
+}
+
+/// A reason's number travels on a link between peers built at different
+/// revisions, so each name keeps the number it was first given and a new name
+/// takes the next free one: the enumeration is append-only. Red if a reason is
+/// renumbered or removed; a new reason is added to this table with its number.
+#[test]
+fn a_reason_keeps_the_number_it_was_given() {
+    let given: &[(&str, i128)] = &[
+        ("oversize", 0),
+        ("unmatched", 1),
+        ("needMoreBytes", 2),
+        ("lengthOutOfRange", 3),
+        ("tooManyElements", 4),
+        ("vleWidthOverflow", 5),
+        ("invalidUtf8", 6),
+        ("undeclaredEnumValue", 7),
+        ("capacityExceeded", 8),
+        ("variantArmNotBuilt", 9),
+        ("fixedValueMismatch", 10),
+        ("valueOutOfRange", 11),
+        ("bytesAllZero", 12),
+        ("cborMalformed", 13),
+        ("cborWrongType", 14),
+        ("cborDuplicateKey", 15),
+        ("cborUnknownVariant", 16),
+        ("cborUnionEntries", 17),
+        ("cborRequiredKeyMissing", 18),
+        ("cborWrongLength", 19),
+        ("cborTooDeep", 20),
+        ("cborOutOfRange", 21),
+        ("lineMalformed", 22),
+        ("lineRequiredMissing", 23),
+        ("lineTooMany", 24),
+        ("lineTooLong", 25),
+        ("lineBadEscape", 26),
+        ("lineBadValue", 27),
+        ("other", 28),
+        ("tagRefused", 29),
+        ("tagUnmatched", 30),
+    ];
+    let reasons = standard_reasons();
+    assert_eq!(variants(&reasons), given.to_vec());
 }
 
 /// The record a refusal's event carries: the handle of the instance, as a

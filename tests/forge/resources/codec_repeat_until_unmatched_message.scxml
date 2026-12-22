@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §5): the element of a list ended
+     by lookahead. The variant peeks the message id, bits 0 to 4 of the
+     message's own first byte, and has no default: 0x1d and 0x1e name an
+     arm, the refusal covers 0x1f, and every other id names nothing, which
+     is where a list of these messages ends. Read alone, its decode answers
+     such an id with TagUnmatched, having read nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_repeat_until_unmatched_message">
+  <sce:import src="codec_repeat_until_unmatched_push.scxml" kind="codec" as="codec_repeat_until_unmatched_push"/>
+  <sce:import src="codec_repeat_until_unmatched_declare.scxml" kind="codec" as="codec_repeat_until_unmatched_declare"/>
+  <datamodel>
+    <sce:variant tag="peek.mid">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="mid" bit="0" width="5"/>
+      </sce:peek-byte>
+      <sce:arm value="0x1d" type="codec_repeat_until_unmatched_push" default="true"/>
+      <sce:arm value="0x1e" type="codec_repeat_until_unmatched_declare"/>
+      <sce:refuse mask="0x1f" value="0x1f"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

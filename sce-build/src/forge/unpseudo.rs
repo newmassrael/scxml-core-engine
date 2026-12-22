@@ -50,7 +50,7 @@ use crate::forge::model::{
     ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction,
     ProcedureState, ProcedureTransition, TestVector, TestVectorArg, TestVectorValue, TlvAdmission,
     TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy, ValueRange,
-    VariantArm,
+    VariantArm, VariantRefusal,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -3108,6 +3108,7 @@ fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
         Some("repeat") => BitSize::Repeat {
             count_ref: match w.get(1).copied() {
                 Some("until-eof") => CountRef::UntilEof,
+                Some("until-unmatched") => CountRef::UntilUnmatched,
                 Some("length-field") => {
                     CountRef::LengthField(undo(w.get(2).copied().unwrap_or(""), line)?)
                 }
@@ -4335,6 +4336,7 @@ fn parse_codec_variant(
         arms: Vec::new(),
         default_arm: None,
         peek_byte: None,
+        refusals: Vec::new(),
     };
     let mut peek_id: Option<String> = None;
     let mut i = 1;
@@ -4429,6 +4431,43 @@ fn parse_codec_variant(
                 } else {
                     v.default_arm = Some(arm);
                 }
+            }
+            // `refuse mask <m> value <v> [feature <name>]` (docs/adr/0100 §2.1).
+            Some("refuse") => {
+                let (mask, value, feature) = match kw.as_slice() {
+                    [_, "mask", mask, "value", value] => (*mask, *value, None),
+                    [_, "mask", mask, "value", value, "feature", name] => {
+                        (*mask, *value, Some(undo(name, k.number)?))
+                    }
+                    _ => {
+                        return Err(ParseError {
+                            line: k.number,
+                            why: "a refusal needs `mask <m> value <v> [feature <name>]`"
+                                .to_string(),
+                        })
+                    }
+                };
+                let number = |spelled: &str| -> Result<(u64, String), ParseError> {
+                    let spelling = undo(spelled, k.number)?;
+                    let n = crate::source_literal::read_unsigned(&spelling).ok_or_else(|| {
+                        ParseError {
+                            line: k.number,
+                            why: format!("`{spelling}` is not a refusal's mask or value"),
+                        }
+                    })?;
+                    Ok((n, spelling))
+                };
+                let (mask, mask_text) = number(mask)?;
+                let (value, value_text) = number(value)?;
+                v.refusals.push(VariantRefusal {
+                    mask,
+                    mask_text,
+                    value,
+                    value_text,
+                    feature,
+                    // A pseudocode line is not a row of the SCXML document.
+                    line: None,
+                });
             }
             _ => {
                 return Err(ParseError {
