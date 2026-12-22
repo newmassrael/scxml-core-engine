@@ -52,7 +52,8 @@ use crate::forge::codec_totality::child_alias;
 use crate::forge::generator::{collect_parent_tag_derivations, ImportContext};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, CountRef, FlagBind,
-    FlagBindSource, PresentIfPredicate, PresentIfScope, TlvEntryId, TlvTerminateStrategy,
+    FlagBindSource, PresentIfAtom, PresentIfPredicate, PresentIfScope, TlvEntryId,
+    TlvTerminateStrategy,
 };
 
 /// One element of a codec, as the table names it.
@@ -581,9 +582,10 @@ pub fn named_entry_is_bare(
 /// §6 R6a, R6b).
 fn memberships(model: &CodecModel, inputs: &mut dyn InputImports) -> BTreeMap<(String, u64), bool> {
     let mut held = BTreeMap::new();
-    let clauses = model.fields.iter().flat_map(|field| {
-        std::iter::successors(field.present_if.as_ref(), |p| p.or_with.as_deref())
-    });
+    let clauses = model
+        .fields
+        .iter()
+        .flat_map(|field| field.present_if.iter().flat_map(PresentIfPredicate::atoms));
     for gate in clauses {
         let (PresentIfScope::Chain, Some(key)) = (gate.scope, gate.entry_id) else {
             continue;
@@ -1111,28 +1113,7 @@ fn spell_gates(gates: &[GateVar]) -> String {
 
 /// The gate `predicate` states, as the codec spells it.
 fn describe_gate(predicate: &PresentIfPredicate) -> String {
-    let clause = match predicate.scope {
-        PresentIfScope::Local => format!("{}.{}", predicate.field_id, predicate.flag_name),
-        PresentIfScope::Input => predicate.flag_name.clone(),
-        PresentIfScope::Chain => {
-            // As the author wrote the identifier, else as a number.
-            let entry = if predicate.entry_id_text.is_empty() {
-                predicate.entry_id.unwrap_or_default().to_string()
-            } else {
-                predicate.entry_id_text.clone()
-            };
-            format!("{}.has({entry})", predicate.field_id)
-        }
-    };
-    let clause = if predicate.negate {
-        format!("!{clause}")
-    } else {
-        clause
-    };
-    match &predicate.or_with {
-        Some(rest) => format!("{clause} || {}", describe_gate(rest)),
-        None => clause,
-    }
+    predicate.to_string()
 }
 
 /// Classify the elements of `model`. `imports` is the codec's resolved import
@@ -1204,28 +1185,34 @@ pub fn classify_with(
         // a relation the measure checks. So is a gate on a flag wider than one
         // bit: presence says whether it is zero, not which value it holds.
         if let Some(gate) = &field.present_if {
-            let gated_flag = model
-                .fields
-                .iter()
-                .find(|c| c.id == gate.field_id)
-                .and_then(|c| c.flags.iter().find(|d| d.name == gate.flag_name));
-            let one_bit = gated_flag.is_none_or(|d| d.width == 1);
-            // A flag inside a tag that leaves flags out is the arm's
-            // (docs/adr/0100 §1.1): a gate on it is a check of the gate
-            // against the tag, not a second derivation of the flag.
-            let in_tag = masked_tag.as_ref().is_some_and(|tag| {
-                tag.field == gate.field_id && gated_flag.is_some_and(|d| tag.covers(d))
+            // The one-flag form `c.f` or `!c.f` (docs/adr/0100 §1.3); any
+            // other formula is a check, or an arm of a group (R4c) below.
+            let literal = gate.as_literal();
+            let derived = literal.filter(|test| {
+                let gated_flag = model
+                    .fields
+                    .iter()
+                    .find(|c| c.id == test.field_id)
+                    .and_then(|c| c.flags.iter().find(|d| d.name == test.flag_name));
+                let one_bit = gated_flag.is_none_or(|d| d.width == 1);
+                // A flag inside a tag that leaves flags out is the arm's
+                // (docs/adr/0100 §1.1): a gate on it is a check of the gate
+                // against the tag, not a second derivation of the flag.
+                let in_tag = masked_tag.as_ref().is_some_and(|tag| {
+                    tag.field == test.field_id && gated_flag.is_some_and(|d| tag.covers(d))
+                });
+                test.scope == PresentIfScope::Local && one_bit && !in_tag
             });
-            if gate.scope == PresentIfScope::Local && gate.or_with.is_none() && one_bit && !in_tag {
+            if let Some(test) = derived {
                 derive(
                     ElementId::Flag {
-                        field: gate.field_id.clone(),
-                        flag: gate.flag_name.clone(),
+                        field: test.field_id.clone(),
+                        flag: test.flag_name.clone(),
                     },
                     Derivation::PresenceOf {
                         gated: vec![Gated {
                             field: field.id.clone(),
-                            when_clear: gate.negate,
+                            when_clear: test.negate,
                         }],
                     },
                 );
@@ -1233,8 +1220,9 @@ pub fn classify_with(
                 checks.push(Check {
                     field: field.id.clone(),
                     gate: describe_gate(gate),
-                    input: (gate.scope == PresentIfScope::Input && gate.or_with.is_none())
-                        .then(|| gate.flag_name.clone()),
+                    input: literal
+                        .filter(|test| test.scope == PresentIfScope::Input)
+                        .map(|test| test.flag_name.clone()),
                 });
             }
         }
@@ -1633,8 +1621,11 @@ fn gate_groups(
         if derived_whole.contains(&field.id) || joined.contains(&field.id) {
             continue;
         }
+        let Some(test) = gate.as_literal() else {
+            continue;
+        };
         let Some(var) =
-            gate_var(model, gate, held).filter(|var| !matches!(var, GateVar::Member { .. }))
+            gate_var(model, &test, held).filter(|var| !matches!(var, GateVar::Member { .. }))
         else {
             continue;
         };
@@ -1645,7 +1636,7 @@ fn gate_groups(
                 sides.len() - 1
             }
         };
-        if gate.negate {
+        if test.negate {
             sides[index].2.push(field.id.clone());
         } else {
             sides[index].1.push(field.id.clone());
@@ -1713,7 +1704,8 @@ fn gate_groups(
     // decode refuses the one left out.
     let unbuilt_value = |gate: &GateVar| {
         model.unbuilt.iter().find_map(|arm| {
-            (gate_var(model, &arm.gate, held).as_ref() == Some(gate)).then_some(!arm.gate.negate)
+            let test = arm.gate.as_literal()?;
+            (gate_var(model, &test, held).as_ref() == Some(gate)).then_some(!test.negate)
         })
     };
     let mut groups: Vec<GateGroup> = sides
@@ -1777,20 +1769,28 @@ fn one_count_list(model: &CodecModel, gated: &str) -> Option<String> {
 
 /// The atoms the gate `gate` reads, each with whether its clause is negated, in
 /// the order its clauses name them, and whether every clause reads one
-/// ([`gate_var`]).
+/// ([`gate_var`]). A formula that is no disjunction of clauses (docs/adr/0100
+/// §1.3) is read as its atoms, each unnegated, and is never whole: a group of
+/// a chain's memberships is decided by clauses, and a formula that reads one
+/// of its atoms leaves the fields they reach to the checks.
 fn gate_atoms(
     model: &CodecModel,
     gate: &PresentIfPredicate,
     held: &BTreeMap<(String, u64), bool>,
 ) -> (Vec<(GateVar, bool)>, bool) {
+    let Some(clauses) = gate.clauses() else {
+        let atoms = gate
+            .atoms()
+            .into_iter()
+            .filter_map(|atom| gate_var(model, atom, held))
+            .map(|var| (var, false))
+            .collect();
+        return (atoms, false);
+    };
     let mut atoms = Vec::new();
     let mut whole = true;
-    for clause in std::iter::successors(Some(gate), |p| p.or_with.as_deref()) {
-        let single = PresentIfPredicate {
-            or_with: None,
-            ..clause.clone()
-        };
-        match gate_var(model, &single, held) {
+    for clause in clauses {
+        match gate_var(model, &clause, held) {
             Some(var) => atoms.push((var, clause.negate)),
             None => whole = false,
         }
@@ -1979,111 +1979,137 @@ fn membership_groups(
     groups
 }
 
-/// The groups of the disjunctions of `model` (docs/adr/0065 §6 R4c): a gate
-/// `a.X || b.Y` whose clauses each read a one-bit flag of the codec's own
-/// carrier, a different one each, that no other gate reads and nothing else
-/// derives. The fields under one such gate are present together, so they are
-/// one group with an arm for each assignment of the flags that satisfies it,
-/// and none under the one that does not. Any other disjunction stays a check.
+/// The groups of the formulas of `model` (docs/adr/0065 §6 R4c, widened by
+/// docs/adr/0100 §1.3 from a disjunction to any formula): a gate that is not
+/// one clause, whose atoms are each a one-bit flag of the codec's own carrier,
+/// two or more, that no other gate reads and nothing else derives, and that
+/// compares nothing. The fields under one such gate are present together, so
+/// they are one group with an arm for each assignment of the flags that
+/// satisfies it, each named after the flags it holds set. A gate that one
+/// assignment falsifies, a disjunction among them, holds no arm under that
+/// assignment (`absent`); a gate more than one assignment falsifies has an arm
+/// of no field for each of those too, since the value then says which of them
+/// the flags hold, as a frame the decode took does. Any other formula stays a
+/// check.
 fn disjunction_groups(
     model: &CodecModel,
     roles: &CodecRoles,
     derived_whole: &BTreeSet<String>,
     held: &BTreeMap<(String, u64), bool>,
 ) -> Vec<GateGroup> {
-    // Each disjunction as the flags its clauses read and whether each is
-    // negated, with the fields it gates.
-    type Clauses = Vec<(GateVar, bool)>;
-    let mut gates: Vec<(Clauses, Vec<String>)> = Vec::new();
+    // Each formula as the flags it reads, in the order it first names them,
+    // and the assignments of them it holds under, with the fields it gates.
+    type Formula = (Vec<GateVar>, Vec<bool>);
+    let mut gates: Vec<(Formula, Vec<String>)> = Vec::new();
     let mut flags_read: Vec<GateVar> = Vec::new();
     for field in &model.fields {
         let Some(gate) = &field.present_if else {
             continue;
         };
-        let mut clauses: Vec<(GateVar, bool)> = Vec::new();
-        let mut clause = Some(gate);
-        let mut every_clause_a_flag = true;
-        while let Some(p) = clause {
-            let single = PresentIfPredicate {
-                or_with: None,
-                ..p.clone()
-            };
-            match gate_var(model, &single, held) {
-                Some(var @ GateVar::Flag { .. }) => clauses.push((var, p.negate)),
+        let mut vars: Vec<GateVar> = Vec::new();
+        let mut every_atom_a_flag = gate.comparisons().is_empty();
+        let mut repeated = false;
+        for atom in gate.truth_atoms() {
+            match gate_var(model, atom, held) {
+                Some(var @ GateVar::Flag { .. }) => {
+                    if vars.contains(&var) {
+                        repeated = true;
+                    } else {
+                        vars.push(var);
+                    }
+                }
                 Some(var) => {
-                    every_clause_a_flag = false;
+                    every_atom_a_flag = false;
                     flags_read.push(var);
                 }
-                None => every_clause_a_flag = false,
+                None => every_atom_a_flag = false,
             }
-            clause = p.or_with.as_deref();
         }
-        flags_read.extend(clauses.iter().map(|(v, _)| v.clone()));
-        if clauses.len() < 2 || !every_clause_a_flag || derived_whole.contains(&field.id) {
+        flags_read.extend(vars.iter().cloned());
+        // A clause list that names a flag twice stays a check, as it did
+        // before the formula (docs/adr/0100 §1.3); a formula of other shape
+        // may name one in more than one place.
+        let distinct = !(repeated && gate.is_clause_list());
+        if gate.as_literal().is_some()
+            || vars.len() < 2
+            || !every_atom_a_flag
+            || !distinct
+            || derived_whole.contains(&field.id)
+        {
             continue;
         }
-        match gates.iter_mut().find(|(c, _)| *c == clauses) {
+        let table = assignments(vars.len())
+            .map(|values| {
+                gate.holds(&mut |atom| {
+                    let at = vars.iter().position(|var| match var {
+                        GateVar::Flag { carrier, flag } => {
+                            *carrier == atom.field_id && *flag == atom.flag_name
+                        }
+                        _ => false,
+                    });
+                    u64::from(at.is_some_and(|at| values[at]))
+                })
+            })
+            .collect();
+        let formula = (vars, table);
+        match gates.iter_mut().find(|(f, _)| *f == formula) {
             Some((_, fields)) => fields.push(field.id.clone()),
-            None => gates.push((clauses, vec![field.id.clone()])),
+            None => gates.push((formula, vec![field.id.clone()])),
         }
     }
     gates
         .into_iter()
-        .filter(|(clauses, fields)| {
-            let distinct: BTreeSet<&GateVar> = clauses.iter().map(|(v, _)| v).collect();
-            distinct.len() == clauses.len()
-                && clauses.iter().all(|(var, _)| {
-                    // Read by the fields under this gate alone (once each), and
-                    // derived by nothing else.
-                    let GateVar::Flag { carrier, flag } = var else {
-                        return false;
-                    };
-                    flags_read.iter().filter(|r| *r == var).count() == fields.len()
-                        && matches!(
-                            roles.role_of(&ElementId::Flag {
-                                field: carrier.clone(),
-                                flag: flag.clone(),
-                            }),
-                            Some(Role::Presented)
-                        )
-                })
+        .filter(|((vars, _), fields)| {
+            vars.iter().all(|var| {
+                // Read by the fields under this gate alone (once each), and
+                // derived by nothing else.
+                let GateVar::Flag { carrier, flag } = var else {
+                    return false;
+                };
+                flags_read.iter().filter(|r| *r == var).count() == fields.len()
+                    && matches!(
+                        roles.role_of(&ElementId::Flag {
+                            field: carrier.clone(),
+                            flag: flag.clone(),
+                        }),
+                        Some(Role::Presented)
+                    )
+            })
         })
-        .map(|(clauses, fields)| {
-            let k = clauses.len();
-            let assignment = |mask: usize| {
-                (0..k)
-                    .map(|i| (mask >> (k - 1 - i)) & 1 == 1)
-                    .collect::<Vec<bool>>()
-            };
-            let holds = |values: &[bool]| {
-                clauses
-                    .iter()
-                    .zip(values)
-                    .any(|((_, negate), v)| v != negate)
-            };
+        .map(|((vars, table), fields)| {
+            let k = vars.len();
             // The arms by how many flags they hold set, then in the order the
             // gate names its flags.
-            let mut assignments: Vec<Vec<bool>> = (0..1usize << k)
-                .map(assignment)
-                .filter(|values| holds(values))
-                .collect();
-            assignments.sort_by_key(|values| {
+            let order = |values: &Vec<bool>| {
                 (
                     values.iter().filter(|v| **v).count(),
                     values.iter().map(|v| !v).collect::<Vec<bool>>(),
                 )
-            });
-            let arms = assignments
+            };
+            let (mut holding, mut failing): (Vec<Vec<bool>>, Vec<Vec<bool>>) =
+                assignments(k).partition(|values| table[index_of(values)]);
+            holding.sort_by_key(order);
+            failing.sort_by_key(order);
+            let mut arms: Vec<GroupArm> = holding
                 .into_iter()
                 .map(|values| GroupArm {
                     values,
                     fields: fields.clone(),
                 })
                 .collect();
+            let absent = if failing.len() == 1 {
+                failing.pop()
+            } else {
+                arms.extend(failing.into_iter().map(|values| GroupArm {
+                    values,
+                    fields: Vec::new(),
+                }));
+                None
+            };
             GateGroup {
-                gates: clauses.iter().map(|(v, _)| v.clone()).collect(),
+                gates: vars,
                 arms,
-                absent: Some(clauses.iter().map(|(_, negate)| *negate).collect()),
+                absent,
                 aligned: None,
                 unbuilt: Vec::new(),
             }
@@ -2091,16 +2117,27 @@ fn disjunction_groups(
         .collect()
 }
 
-/// The flag a gate of one clause reads: a flag-input one bit wide, or a
-/// one-bit flag of a carrier of the codec. Any other gate decides no group.
+/// Every assignment of `k` flags, the first flag the most significant, in the
+/// order of the number they spell ([`index_of`] reads it back).
+fn assignments(k: usize) -> impl Iterator<Item = Vec<bool>> {
+    (0..1usize << k).map(move |mask| (0..k).map(|i| (mask >> (k - 1 - i)) & 1 == 1).collect())
+}
+
+/// The place of `values` among [`assignments`] of as many flags.
+fn index_of(values: &[bool]) -> usize {
+    values
+        .iter()
+        .fold(0usize, |index, value| (index << 1) | usize::from(*value))
+}
+
+/// The flag an atom of a gate reads: a flag-input one bit wide, a one-bit
+/// flag of a carrier of the codec, or a membership of a chain a group may
+/// hold. Any other atom decides no group.
 fn gate_var(
     model: &CodecModel,
-    gate: &PresentIfPredicate,
+    gate: &PresentIfAtom,
     held: &BTreeMap<(String, u64), bool>,
 ) -> Option<GateVar> {
-    if gate.or_with.is_some() {
-        return None;
-    }
     match gate.scope {
         PresentIfScope::Chain => gate.entry_id.and_then(|key| {
             held.get(&(gate.field_id.clone(), key))
@@ -2237,9 +2274,12 @@ fn said_inputs(
             if !gate_names_input(gate, &input.name) {
                 continue;
             }
-            if gate.scope == PresentIfScope::Input && gate.or_with.is_none() {
+            if let Some(test) = gate
+                .as_literal()
+                .filter(|test| test.scope == PresentIfScope::Input)
+            {
                 if !derived_whole.contains(&field.id) {
-                    gates.push((&field.id, gate.negate));
+                    gates.push((&field.id, test.negate));
                 }
             } else {
                 in_other_gate = true;
@@ -2358,16 +2398,11 @@ fn bound_arms(forwards: &[(&HeldCodec, &FlagBind)]) -> BTreeMap<String, String> 
         .collect()
 }
 
-/// Whether a clause of `gate` reads the flag-input `name`.
+/// Whether an atom of `gate` reads the flag-input `name`.
 fn gate_names_input(gate: &PresentIfPredicate, name: &str) -> bool {
-    let mut clause = Some(gate);
-    while let Some(p) = clause {
-        if p.scope == PresentIfScope::Input && p.flag_name == name {
-            return true;
-        }
-        clause = p.or_with.as_deref();
-    }
-    false
+    gate.atoms()
+        .into_iter()
+        .any(|atom| atom.scope == PresentIfScope::Input && atom.flag_name == name)
 }
 
 /// The roles of a codec whose every entry is presented.

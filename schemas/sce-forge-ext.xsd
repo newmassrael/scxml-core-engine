@@ -855,19 +855,33 @@
   <xs:attribute name="length-field" type="xs:string"/>
 
   <!-- RFC §synth-5-B present-if primitive (sce:present-if attribute).
-       Predicate grammar: a clause is `<field_id>.<flag_name>` — the
-       referenced field must be a `<sce:flags>` carrier declared
-       earlier in the same codec — or `<chain_id>.has(<value>)`, true
-       when an entry of the earlier `<sce:tlv-chain>` `chain_id` has the
-       identifier `value` (decimal, 0x or 0b; the chain's `entry-id`
-       says where an entry keeps it) — or a bare `<flag-input>` name. A
-       clause may carry a leading `!`, and clauses join with `||`.
+       A formula (docs/adr/0100 §1.3):
+         predicate  := disjunct ( "||" disjunct )*
+         disjunct   := unary ( "&&" unary )*
+         unary      := "!" unary | primary
+         primary    := "(" predicate ")" | comparison | atom
+         comparison := operand ( "==" | "!=" ) integer
+         atom       := carrier "." flag | input | chain ".has(" integer ")"
+         operand    := carrier "." flag | input
+       `!` binds tightest, then a comparison, then `&&`, then `||`;
+       integers are decimal, 0x or 0b. A carrier is a `<sce:flags>` field
+       declared earlier in the same codec, an input a `<sce:flag-input>` of
+       the codec, and `<chain>.has(<value>)` is true when an entry of the
+       earlier `<sce:tlv-chain>` has the identifier `value` (the chain's
+       `entry-id` says where an entry keeps it). A flag or an input is a
+       truth value where it is one bit wide and is read only through a
+       comparison where it is wider. Every gate of the grammar before the
+       formula, a disjunction of clauses each negated or not, reads as it did.
        Field shape (string typed at the XSD layer; semantic checks land
        in sce-build):
          - forward / unknown carrier or chain → codec/present-if-refs-later-field
          - non-flags carrier or unknown flag → validation/invalid-attribute
-         - `.has(…)` on a chain that declares no entry-id, or on a field
-           that is not a chain → validation/attribute-rule-violated -->
+         - a string that is no sentence of the grammar, and `.has(…)` on a
+           chain that declares no entry-id or on a field that is not a
+           chain → validation/attribute-rule-violated
+         - a multi-bit flag or input read as a truth value, a one-bit one
+           compared, or a constant past the operand's width →
+           codec/predicate-operand-width -->
   <xs:attribute name="present-if" type="xs:string"/>
 
   <!-- RFC §synth-5-B B3 DMA alignment primitive (sce:dma-burst-align attribute).
@@ -2242,9 +2256,12 @@
        `<sce:flag-inputs>`. The `name=` is the logical input name
        (referenced by `<sce:flag-bind input="X" .../>` at the parent's
        import site, and by `sce:present-if="X"` predicates in this
-       codec's body). The `width=` is the bit-width — v1 lock-in
-       fixes width=1 (multi-bit inputs defer to a reachable
-       consumer). -->
+       codec's body). The `width=` is the bit-width, 1 to 64
+       (docs/adr/0100 §1.4): a one-bit input is a truth value of a gate, a
+       wider one is read in a gate only through a comparison, and an
+       `<sce:flag-bind>` binds it to a flag or an input of the same width
+       (codec/flag-bind-width-mismatch). An `<sce:entry-flag-bind>` binds
+       only a one-bit input. -->
   <xs:element name="flag-input">
     <xs:complexType>
       <xs:attribute name="name" type="xs:NCName" use="required"/>

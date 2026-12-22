@@ -23,12 +23,13 @@ use sce_build::forge::model::{
     FoldBody, ForgeDocument, ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod,
     InterpolationModel, LinkClass, LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent,
     LinkRowInput, LinkTransmit, LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds,
-    OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
-    ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
-    ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, SetBodyDecl,
-    TestVector, TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission,
-    TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy,
-    TransformModel, ValidatorModel, ValidatorRules, ValueRange, VariantArm, WorkerModel,
+    OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfAtom, PresentIfPredicate, PresentIfScope,
+    ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction,
+    ProcedureState, ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType,
+    SetBodyDecl, TestVector, TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel,
+    TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvReserved,
+    TlvTerminateStrategy, TransformModel, ValidatorModel, ValidatorRules, ValueRange, VariantArm,
+    WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::unpseudo;
@@ -1059,33 +1060,22 @@ fn a_codec_renders_every_field_it_can_carry() {
                 line: None,
             },
         ],
-        present_if: Some(PresentIfPredicate {
-            scope: PresentIfScope::Input,
-            field_id: "hdr".to_string(),
-            flag_name: "ext".to_string(),
-            entry_id: None,
-            entry_id_text: String::new(),
-            negate: true,
-            or_with: Some(Box::new(PresentIfPredicate {
-                scope: PresentIfScope::Local,
-                field_id: "hdr".to_string(),
-                flag_name: "alt".to_string(),
-                entry_id: None,
-                entry_id_text: String::new(),
-                negate: false,
-                // The chain form, the author's hex spelling kept: the review
-                // surface must show `0x2`, not the `2` the model computes with.
-                or_with: Some(Box::new(PresentIfPredicate {
-                    scope: PresentIfScope::Chain,
-                    field_id: "ext".to_string(),
-                    flag_name: String::new(),
-                    entry_id: Some(2),
-                    entry_id_text: "0x2".to_string(),
-                    negate: true,
-                    or_with: None,
-                })),
-            })),
-        }),
+        present_if: Some(PresentIfPredicate::Or(vec![
+            PresentIfPredicate::literal(
+                PresentIfAtom {
+                    scope: PresentIfScope::Input,
+                    field_id: "hdr".to_string(),
+                    flag_name: "ext".to_string(),
+                    entry_id: None,
+                    entry_id_text: String::new(),
+                },
+                true,
+            ),
+            PresentIfPredicate::Atom(PresentIfAtom::local("hdr", "alt")),
+            // The chain form, the author's hex spelling kept: the review
+            // surface must show `0x2`, not the `2` the model computes with.
+            PresentIfPredicate::literal(PresentIfAtom::chain("ext", 2, "0x2"), true),
+        ])),
         feature: Some("wide-arm".to_string()),
         repeat_body_alias: Some("rb".to_string()),
         max_count: Some(9),

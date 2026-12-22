@@ -1894,7 +1894,7 @@
               "type": "null"
             }
           ],
-          "description": "RFC §synth-5-B present-if primitive. `Some(predicate)` when the field carries a `sce:present-if=\"<carrier>.<flag>\"` attribute; the field's host-language type is wrapped as a per-language optional (`Option<T>` / `std::optional<T>` / `T?` / `*T` / `Optional[T]` / `bool has_<id>; T <id>` paired in C11) and the streaming decode/encode skips the field's bytes when the predicate is false."
+          "description": "RFC §synth-5-B present-if primitive. `Some(predicate)` when the field carries a `sce:present-if` attribute, a formula over the flags, inputs and chains the codec reads (docs/adr/0100 §1.3); the field's host-language type is wrapped as a per-language optional (`Option<T>` / `std::optional<T>` / `T?` / `*T` / `Optional[T]` / `bool has_<id>; T <id>` paired in C11) and the streaming decode/encode skips the field's bytes when the predicate is false."
         },
         "quantity": {
           "anyOf": [
@@ -3179,7 +3179,7 @@
           "type": "string"
         },
         "width": {
-          "description": "Bit-width of the input value. v1 lock-in: width = 1 (single-bit flag carrying 0/1). Future widening to width > 1 (multi-bit dispatch inputs) defers to a reachable consumer.",
+          "description": "Bit-width of the input value, 1 to 64 (docs/adr/0100 §1.4). A one-bit input is a truth value of a gate; a wider one is read in a gate only through a comparison, and its value is its low `width` bits.",
           "format": "uint32",
           "minimum": 0.0,
           "type": "integer"
@@ -9020,11 +9020,11 @@
         }
       ]
     },
-    "PresentIfPredicate": {
-      "description": "RFC §synth-5-B present-if predicate — a single test on either a flags-bearing sibling field declared earlier in the same codec (Local scope), a declared `<sce:flag-input>` on the codec itself (Input scope), or the entries an earlier `<sce:tlv-chain>` decoded (Chain scope).\n\nv1 grammar covers four forms, plus the chain form below: - `<field_id>.<flag_name>` (Local positive) — predicate is true iff the named flag bit on the local carrier is set. - `!<field_id>.<flag_name>` (Local negative) — predicate is true iff the bit is clear. Required for Zenoh OpenSyn body where cookie is present iff the `A` input is NOT set. - `<name>` (Input positive) — true iff the named `<sce:flag-input>` value is non-zero. Single-bit input (v1 width=1). - `!<name>` (Input negative) — true iff the input is zero. - `<chain_id>.has(<value>)` (Chain positive) — true iff an entry of the earlier chain `chain_id` has the identifier `value`. `!` negates it like any other clause and `||` joins it with them. - `<a> || <b> [|| <c> ...]` (Disjunction) — predicate is true iff ANY listed clause is true. Each clause is itself one of the forms above (each can independently carry a leading `!`). Required for Zenoh interest where `not is_final` is `header.CURRENT || header.FUTURE` — `_Z_INTEREST_NOT_FINAL_MASK = (CURRENT | FUTURE)` per `interest.h:35`. Outer negation `!(a || b)` is not implemented until a consumer needs it.\n\n`field_id` is empty when `scope = Input` (carrier is implicit — the codec's own `<sce:flag-input>` parameter). `flag_name` is empty when `scope = Chain`: the chain, not a flag, is what is tested.\n\nConjunction (`flag1 && flag2`) and equality (`field == value`) are not implemented until a reachable consumer surfaces.\n\nEquality is by meaning: the author's spelling of `entry_id` (`0x2` against `2`) is not part of it, because the co-gating check asks whether two predicates say the same thing.",
+    "PresentIfAtom": {
+      "description": "One test a gate reads (docs/adr/0100 §1.3): a flag of a flags-bearing sibling field declared earlier in the same codec (Local scope), a declared `<sce:flag-input>` on the codec itself (Input scope), or the entries an earlier `<sce:tlv-chain>` decoded (Chain scope).\n\nThe author writes each form as: - `<field_id>.<flag_name>` (Local) — the named bits of the carrier; - `<name>` (Input) — the named flag input; `field_id` is empty, the carrier being the codec's own parameter; - `<chain_id>.has(<value>)` (Chain) — whether an entry of the chain carries the identifier `value`; `flag_name` is empty, since the chain, not a flag, is what is tested.\n\nAs a truth value a one-bit flag or input holds where it is set, and a chain's test where the chain holds such an entry; a flag or an input wider than one bit is read only through a [`PresentIfComparison`].\n\nEquality is by what the atom reads: the author's spelling of `entry_id` (`0x2` against `2`) is not part of it, because the co-gating check asks whether two predicates say the same thing.",
       "properties": {
         "entry_id": {
-          "description": "The identifier a `Chain`-scope predicate looks for among the chain's decoded entries. `None` for every other scope, and absent from the serialized form then, so a document that never uses the chain form keeps the AST it had.",
+          "description": "The identifier a `Chain`-scope atom looks for among the chain's decoded entries. `None` for every other scope, and absent from the serialized form then.",
           "format": "uint64",
           "minimum": 0.0,
           "type": [
@@ -9037,22 +9037,8 @@
           "type": "string"
         },
         "flag_name": {
+          "description": "The flag of the carrier when `scope = Local`, the flag input when `scope = Input`; empty when `scope = Chain`.",
           "type": "string"
-        },
-        "negate": {
-          "description": "Negation: when true, predicate fires when the named flag bit is *clear* (not set). Defaults to false to keep the JSON shape of all existing codec goldens byte-stable (skip_serializing_if elides the field).",
-          "type": "boolean"
-        },
-        "or_with": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/PresentIfPredicate"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "RFC §synth-5-B disjunction tail — when `Some`, the composite predicate is `<self> || <or_with>` (i.e. the named flag tests on this struct OR'd with the recursive tail). `or_with` is itself a `PresentIfPredicate`, so chains of length ≥ 3 (`a || b || c || ...`) compose by recursion. None for the v1 single-clause grammar (back-compat: existing goldens omit this field via skip_serializing_if)."
         },
         "scope": {
           "allOf": [
@@ -9060,7 +9046,7 @@
               "$ref": "#/definitions/PresentIfScope"
             }
           ],
-          "description": "Predicate scope. Defaults to `Local`; serialized only for non-Local scopes (`Input`, `Chain`) to keep the legacy local-scope JSON shape byte-stable."
+          "description": "Atom scope. Defaults to `Local`; serialized only for non-Local scopes (`Input`, `Chain`), so a local atom keeps the shape it had."
         }
       },
       "required": [
@@ -9068,6 +9054,134 @@
         "flag_name"
       ],
       "type": "object"
+    },
+    "PresentIfComparison": {
+      "description": "A comparison of a gate (docs/adr/0100 §1.3): a flag of a carrier or a flag input wider than one bit, tested against a constant its width holds.",
+      "properties": {
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PresentIfOp"
+            }
+          ],
+          "description": "The test."
+        },
+        "operand": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PresentIfAtom"
+            }
+          ],
+          "description": "The flag or input compared: an atom of the Local or the Input scope."
+        },
+        "value": {
+          "description": "The constant.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "operand",
+        "value"
+      ],
+      "type": "object"
+    },
+    "PresentIfOp": {
+      "description": "The test a comparison of a gate makes of its operand (docs/adr/0100 §1.3).",
+      "oneOf": [
+        {
+          "description": "`==`: the operand holds the constant.",
+          "enum": [
+            "eq"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`!=`: the operand holds a value other than the constant.",
+          "enum": [
+            "ne"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PresentIfPredicate": {
+      "description": "The condition of `sce:present-if` (docs/adr/0100 §1.3): a formula of the propositional calculus over the atoms a codec reads, a one-bit flag, a one-bit flag input or a chain's membership, and the comparisons of a wider flag or input with a constant.\n\nThe author writes it with `!`, `&&`, `||` and parentheses, `!` binding tightest, then a comparison, then `&&`, then `||`. The parser keeps a conjunction and a disjunction of two operands or more flat (`a || b || c` is one [`PresentIfPredicate::Or`] of three), and a double negation as what it negates, so the grammar of a disjunction of atoms, each negated or not, which every gate before this one was written in, is read as the [`PresentIfPredicate::clauses`] it was.\n\nTwo predicates are the same predicate for the co-gating rules when they have the same truth table over the atoms they read ([`PresentIfPredicate::same_meaning`]).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One atom, read as a truth value.",
+          "properties": {
+            "atom": {
+              "$ref": "#/definitions/PresentIfAtom"
+            }
+          },
+          "required": [
+            "atom"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The negation of a formula.",
+          "properties": {
+            "not": {
+              "$ref": "#/definitions/PresentIfPredicate"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The conjunction of two formulas or more.",
+          "properties": {
+            "and": {
+              "items": {
+                "$ref": "#/definitions/PresentIfPredicate"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "and"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The disjunction of two formulas or more.",
+          "properties": {
+            "or": {
+              "items": {
+                "$ref": "#/definitions/PresentIfPredicate"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "or"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A comparison of a multi-bit flag or input with a constant.",
+          "properties": {
+            "cmp": {
+              "$ref": "#/definitions/PresentIfComparison"
+            }
+          },
+          "required": [
+            "cmp"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PresentIfScope": {
       "description": "RFC §synth-5-B present-if predicate scope — distinguishes the local form (carrier in same codec) from the flag-input form (bare name resolves to a declared `<sce:flag-input>`, passed as a positional typed parameter).",
@@ -9080,7 +9194,7 @@
           "type": "string"
         },
         {
-          "description": "`<name>` (bare, no dot) — flag-input form. Resolves to a declared `<sce:flag-input name=\"X\">` on the codec itself; the input arrives as a typed positional parameter (`X: u8` for v1 width=1). Predicate reads `(X & ((1<<width)-1)) != 0` against the parameter directly — no carrier-byte threading, no struct prefix.",
+          "description": "`<name>` (bare, no dot) — flag-input form. Resolves to a declared `<sce:flag-input name=\"X\">` on the codec itself; the input arrives as a typed positional parameter (`X: u8` for a one-bit input). Predicate reads `(X & ((1<<width)-1)) != 0` against the parameter directly — no carrier-byte threading, no struct prefix.",
           "enum": [
             "input"
           ],

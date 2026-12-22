@@ -16209,42 +16209,27 @@ fn rust_group_storage(
             .gates
             .iter()
             .map(|gate| {
-                let clause = members
+                let atom = members
                     .iter()
                     .filter_map(|f| f.present_if.as_ref())
-                    .find_map(|p| {
-                        let mut clause = Some(p);
-                        while let Some(c) = clause {
-                            let reads = match gate {
-                                crate::forge::codec_roles::GateVar::Input(name) => {
-                                    c.scope == PresentIfScope::Input && &c.flag_name == name
-                                }
-                                crate::forge::codec_roles::GateVar::Flag { carrier, flag } => {
-                                    c.scope == PresentIfScope::Local
-                                        && &c.field_id == carrier
-                                        && &c.flag_name == flag
-                                }
-                                crate::forge::codec_roles::GateVar::Member {
-                                    chain, key, ..
-                                } => {
-                                    c.scope == PresentIfScope::Chain
-                                        && &c.field_id == chain
-                                        && c.entry_id == Some(*key)
-                                }
-                            };
-                            if reads {
-                                return Some(c);
-                            }
-                            clause = c.or_with.as_deref();
+                    .flat_map(PresentIfPredicate::atoms)
+                    .find(|c| match gate {
+                        crate::forge::codec_roles::GateVar::Input(name) => {
+                            c.scope == PresentIfScope::Input && &c.flag_name == name
                         }
-                        None
+                        crate::forge::codec_roles::GateVar::Flag { carrier, flag } => {
+                            c.scope == PresentIfScope::Local
+                                && &c.field_id == carrier
+                                && &c.flag_name == flag
+                        }
+                        crate::forge::codec_roles::GateVar::Member { chain, key, .. } => {
+                            c.scope == PresentIfScope::Chain
+                                && &c.field_id == chain
+                                && c.entry_id == Some(*key)
+                        }
                     })
                     .expect("a group's gate is read by a gate of its elements");
-                let holds = PresentIfPredicate {
-                    negate: false,
-                    or_with: None,
-                    ..clause.clone()
-                };
+                let holds = PresentIfPredicate::Atom(atom.clone());
                 present_if_test_literal(&m.fields, &holds, l.lang)
             })
             .collect();
@@ -24468,8 +24453,25 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
                 .at_line(bind.line)
             };
             let entry_name = &entry_codec.document_name;
-            // A flag-input is one bit wide (the parser fixes it, v1), so the 0
-            // or 1 a bind supplies is the whole of its value.
+            // The bind supplies a 0 or a 1, whether the entry before is of an
+            // identity: adjacency is a truth value, so the input it binds is one
+            // bit wide however wide another input may be (docs/adr/0100 §1.4).
+            if let Some(wide) = entry_codec
+                .codec_flag_inputs
+                .iter()
+                .find(|input| input.name == bind.input && input.width != 1)
+            {
+                return Err(refuse_bind(
+                    "input",
+                    &bind.input,
+                    format!(
+                        "an entry-flag-bind supplies whether the entry before is of an \
+                         identity, a truth value of one bit, and the input '{}' of the entry \
+                         codec '{entry_name}' is {} bits wide",
+                        bind.input, wide.width
+                    ),
+                ));
+            }
             if !entry_codec
                 .codec_flag_inputs
                 .iter()
@@ -25992,9 +25994,9 @@ fn validate_cross_codec_variant_dispatch(
 ///    local `<sce:flags id="X">` flag (dotted form `X.Y`) or one of the
 ///    parent's own `<sce:flag-input>` declarations (bare-name form).
 ///    Unresolved sources fire `CodecFlagBindSourceNotResolved`.
-/// 3. Width agreement: leaf-side input width matches source width. v1
-///    fixes width=1, so any non-unit source width fires
-///    `CodecFlagBindWidthMismatch`.
+/// 3. Width agreement: leaf-side input width matches source width, an
+///    input being 1 to 64 bits wide (docs/adr/0100 §1.4); a source of
+///    another width fires `CodecFlagBindWidthMismatch`.
 /// 4. Carrier-before-consumer ordering: when the bind source is a local
 ///    carrier flag, the carrier field must precede the first field that
 ///    consumes the import (an embed, the elements of a repeat, or the
@@ -34252,7 +34254,7 @@ enum PresentIfCarrier<'a> {
 
 fn present_if_carrier_info<'a>(
     fields: &'a [CodecField],
-    pred: &PresentIfPredicate,
+    pred: &PresentIfAtom,
 ) -> (u64, usize, PresentIfCarrier<'a>) {
     match pred.scope {
         PresentIfScope::Local => {
@@ -34317,8 +34319,11 @@ fn present_if_test_literal(
     present_if_test_literal_at(fields, pred, lang, PresentIfSite::Decode)
 }
 
-/// [`present_if_test_literal`] at either site: the walk over the `||` tail,
-/// each clause lowered by [`present_if_test_literal_clause`].
+/// [`present_if_test_literal`] at either site: the clauses of the gate, each
+/// lowered by [`present_if_test_literal_clause`], joined by the language's
+/// `||`. A gate is a disjunction of clauses here; a formula of another shape
+/// (docs/adr/0100 §1.3) is refused by name before a codec is rendered
+/// ([`codec_construct_refusal`]).
 fn present_if_test_literal_at(
     fields: &[CodecField],
     pred: &PresentIfPredicate,
@@ -34326,24 +34331,26 @@ fn present_if_test_literal_at(
     site: PresentIfSite,
 ) -> String {
     use crate::generator::Language;
-    let head = present_if_test_literal_clause(fields, pred, lang, site);
-    match &pred.or_with {
-        None => head,
-        Some(tail) => {
-            let rest = present_if_test_literal_at(fields, tail, lang, site);
-            let join = match lang {
-                Language::Python => " or ",
-                Language::Rust
-                | Language::Cpp
-                | Language::Kotlin
-                | Language::Go
-                | Language::C11 => " || ",
-                Language::Swift => no_swift_emitter("present_if_test_literal_at"),
-            };
-            format!("{head}{join}{rest}")
-        }
-    }
+    let join = match lang {
+        Language::Python => " or ",
+        Language::Rust | Language::Cpp | Language::Kotlin | Language::Go | Language::C11 => " || ",
+        Language::Swift => no_swift_emitter("present_if_test_literal_at"),
+    };
+    pred.clauses()
+        .expect(GATE_FORMULA_IS_REFUSED)
+        .into_iter()
+        .map(|clause| present_if_test_literal_clause(fields, clause, lang, site))
+        .collect::<Vec<_>>()
+        .join(join)
 }
+
+/// Why a printer that reads a gate's clauses meets no formula of another
+/// shape (docs/adr/0100 §1.3): every backend refuses a codec that holds one,
+/// or imports one that does, by name before it prints
+/// ([`codec_construct_refusal`], [`prints_gate_formula`]).
+pub(crate) const GATE_FORMULA_IS_REFUSED: &str =
+    "a gate that is no disjunction of clauses is refused before a codec is printed \
+     (codec_construct_refusal)";
 
 /// Emit the per-language single-clause test for one
 /// `PresentIfPredicate` (without walking the disjunction tail).
@@ -34357,7 +34364,7 @@ fn present_if_test_literal_at(
 /// site existed.
 fn present_if_test_literal_clause(
     fields: &[CodecField],
-    pred: &PresentIfPredicate,
+    pred: PresentIfLiteral<'_>,
     lang: crate::generator::Language,
     site: PresentIfSite,
 ) -> String {
@@ -34365,7 +34372,7 @@ fn present_if_test_literal_clause(
     if pred.scope == PresentIfScope::Chain {
         return present_if_chain_clause(pred, lang);
     }
-    let (mask, hex_digits, carrier) = present_if_carrier_info(fields, pred);
+    let (mask, hex_digits, carrier) = present_if_carrier_info(fields, pred.atom);
     let (id_owned, carrier_type) = match &carrier {
         PresentIfCarrier::Local(c) => (c.id.clone(), c.sce_type.clone()),
         // Flag inversion: identifier is the flag-input name itself
@@ -34546,13 +34553,13 @@ fn present_if_test_literal_encode(
 /// ascending and without repeats — one boolean local per identifier.
 fn chain_has_values(fields: &[CodecField], chain_id: &str) -> Vec<u64> {
     let mut values = Vec::new();
-    for field in fields {
-        let mut clause = field.present_if.as_ref();
-        while let Some(p) = clause {
-            if p.scope == PresentIfScope::Chain && p.field_id == chain_id {
-                values.extend(p.entry_id);
-            }
-            clause = p.or_with.as_deref();
+    for p in fields
+        .iter()
+        .filter_map(|field| field.present_if.as_ref())
+        .flat_map(PresentIfPredicate::atoms)
+    {
+        if p.scope == PresentIfScope::Chain && p.field_id == chain_id {
+            values.extend(p.entry_id);
         }
     }
     values.sort_unstable();
@@ -34569,7 +34576,7 @@ fn chain_has_local(chain_id: &str, value: u64, lang: crate::generator::Language)
 
 /// A chain-membership clause: the boolean local, negated when the author
 /// wrote `!<chain>.has(…)`.
-fn present_if_chain_clause(pred: &PresentIfPredicate, lang: crate::generator::Language) -> String {
+fn present_if_chain_clause(pred: PresentIfLiteral<'_>, lang: crate::generator::Language) -> String {
     let value = pred
         .entry_id
         .expect("the parser gives every chain-membership clause its identifier");
@@ -36301,14 +36308,16 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// chain's admission ([`prints_chain_admission`]), a gated arm under a build
 /// feature ([`prints_feature_group_arm`]), a fixed value
 /// ([`prints_fixed_value`]), a value constraint ([`prints_value_constraint`]) and
-/// a text to the end of its frame ([`prints_text_tail`]), and a chain placed by
+/// a text to the end of its frame ([`prints_text_tail`]), a chain placed by
 /// identity ([`prints_placed_chain`]) or written from its kept identities
-/// ([`prints_tail_chain`]), and the refusal of a value read to the end of
-/// its frame before another read ([`prints_read_to_end_refusal`]). A backend
-/// that does not is asked of each codec whether it refuses it
-/// ([`codec_construct_refusal`]).
+/// ([`prints_tail_chain`]), the refusal of a value read to the end of its
+/// frame before another read ([`prints_read_to_end_refusal`]), and a gate that
+/// is a formula of another shape than a disjunction of clauses or a flag input
+/// wider than one bit ([`prints_gate_formula`]). A backend that does not is
+/// asked of each codec whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
-    prints_in_place_source(lang)
+    prints_gate_formula(lang)
+        && prints_in_place_source(lang)
         && prints_identity_dispatch(lang)
         && prints_chain_admission(lang)
         && prints_placed_chain(lang)
@@ -36588,6 +36597,58 @@ fn fixed_value_unprinted(
     ))
 }
 
+/// Whether the backend of `lang` prints the gates a formula states
+/// (docs/adr/0100 §1.3) beyond a disjunction of clauses, each an atom negated or
+/// not, and a flag input wider than one bit (docs/adr/0100 §1.4): a conjunction,
+/// a negated group, a comparison of a multi-bit flag or input with a constant.
+/// Every printer spells the disjunctions of clauses it printed before the
+/// formula, byte for byte, and none prints another formula or a wide input
+/// yet, so every backend refuses a codec that holds one by name
+/// ([`own_gate_formula_refusal`]) until its step of docs/adr/0100.
+pub(crate) fn prints_gate_formula(lang: crate::generator::Language) -> bool {
+    match lang {
+        crate::generator::Language::Rust
+        | crate::generator::Language::C11
+        | crate::generator::Language::Cpp
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of a flag input of `m` wider than one bit
+/// (docs/adr/0100 §1.4), the first declared, which changes the interface of the
+/// codec and is named first; or else of a gate of `m` that is a formula of
+/// another shape than a disjunction of clauses (docs/adr/0100 §1.3), the first
+/// in wire order.
+fn own_gate_formula_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    let wide = m
+        .flag_inputs
+        .iter()
+        .find(|input| input.width != 1)
+        .map(|input| {
+            format!(
+                "codec '{}': the flag input '{}' is {} bits wide (docs/adr/0100 §1.4), which has \
+             no {lang:?} lowering yet",
+                m.name, input.name, input.width
+            )
+        });
+    wide.or_else(|| {
+        m.fields.iter().find_map(|f| {
+            let gate = f
+                .present_if
+                .as_ref()
+                .filter(|gate| !gate.is_clause_list())?;
+            Some(format!(
+                "codec '{}': the field '{}' is gated on `{gate}`, a formula that is no \
+                 disjunction of clauses (docs/adr/0100 §1.3), which has no {lang:?} lowering yet",
+                m.name, f.id
+            ))
+        })
+    })
+}
+
 /// Whether the backend of `lang` prints a gated arm whose fields name a build
 /// feature (docs/adr/0201): one that compiles the arm only where the feature
 /// is on and refuses a frame whose gate selects it where it is off. The Rust
@@ -36638,7 +36699,11 @@ fn own_feature_group_arm_refusal(
 /// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); a value a
 /// codec it holds reads to the end of the frame with before another read
 /// (docs/adr/0102, amendment of 2026-12-22, [`prints_read_to_end_refusal`]);
-/// and any of these in a codec it imports, at any depth ([`imported_construct_refusal`]). On
+/// and any of these in a codec it imports, at any depth
+/// ([`imported_construct_refusal`]); a gate that is a formula of another shape
+/// than a disjunction of clauses, or a flag input wider than one bit
+/// (docs/adr/0100 §1.3, §1.4, [`prints_gate_formula`]), named after the
+/// statement on the root. On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
 /// Each is refused by name and never generated wrong; the conformance schedule
@@ -36657,9 +36722,17 @@ pub(crate) fn codec_construct_refusal(
     }
     // docs/adr/0232: the statement on the codec's root, which changes the
     // interface of the whole codec, is named before any construct inside it.
+    // A gate of a formula (docs/adr/0100 §1.3) is named next, before any
+    // refusal that reads the codec's plan, whose printers read a gate's
+    // clauses.
     (!prints_in_place_source(lang))
         .then(|| own_in_place_refusal(lang, m))
         .flatten()
+        .or_else(|| {
+            (!prints_gate_formula(lang))
+                .then(|| own_gate_formula_refusal(lang, m))
+                .flatten()
+        })
         .or_else(|| {
             (!prints_identity_dispatch(lang))
                 .then(|| own_identity_dispatch_refusal(lang, m, imports))
