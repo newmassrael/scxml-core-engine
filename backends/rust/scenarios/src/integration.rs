@@ -6,6 +6,33 @@
 //! by the compiler as the generator wrote them: the build script writes the
 //! tree into OUT_DIR and the declaration of its module beside it, so a change
 //! to a fixture or a template reaches this crate with no step of its own.
+//!
+//! A machine that reserves more in place than the stack it is held to has no
+//! constructor that returns it by value, since each would hold it whole in a
+//! frame (docs/adr/0086, section 16.11): `built_where_it_lives`, about 6.5 MB
+//! in itself, past the 2 MiB of a thread a program spawns, has neither `new`
+//! nor `Default`, and calling either is a compile error.
+//!
+//! ```compile_fail,E0599
+//! use sce_rust_scenarios::integration::static_datamodel::built_where_it_lives_sm::BuiltWhereItLivesPolicy;
+//! let _ = BuiltWhereItLivesPolicy::new();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use sce_rust_scenarios::integration::static_datamodel::built_where_it_lives_sm::BuiltWhereItLivesPolicy;
+//! let _: BuiltWhereItLivesPolicy = Default::default();
+//! ```
+//!
+//! It is built where it lives, in the box its engine is kept in (docs/adr/0175):
+//!
+//! ```no_run
+//! use sce_rust_scenarios::integration::static_datamodel::built_where_it_lives_sm::BuiltWhereItLivesPolicy;
+//! let engine = sce_rust_runtime::Engine::new_boxed_with(|slot| {
+//!     Ok::<_, ()>(BuiltWhereItLivesPolicy::new_in_place(slot))
+//! })
+//! .expect("an initializer that refuses nothing");
+//! # drop(engine);
+//! ```
 
 // The machines are the generator's, and the replay calls only some of what
 // each one offers.

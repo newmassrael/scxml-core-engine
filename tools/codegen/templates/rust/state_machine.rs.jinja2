@@ -1871,8 +1871,10 @@ pub trait {{ machine_name }}Persist: Sized {
         ::sce_rust_runtime::place::try_boxed(|slot| Self::restore_in_place(slot, init, saved, clock, wall_now_ms))
     }
 
+{% if not built_only_in_place %}
     /// [`restore_in_place`](Self::restore_in_place) around `policy`, the
-    /// machine handed back by value.
+    /// machine handed back by value. Absent where the machine is past the stack
+    /// as a value (docs/adr/0086, section 16.11), as `restore` is.
     fn restore_with(
         policy: Self::Policy,
         saved: &::sce_rust_runtime::saved_state::SavedState,
@@ -1902,6 +1904,7 @@ pub trait {{ machine_name }}Persist: Sized {
             ::sce_rust_runtime::saved_state::wall_clock_ms(),
         )
     }
+{% endif %}
 }
 
 {# docs/adr/0109, D11: each conversion a migration step makes, the old value read as
@@ -2803,8 +2806,11 @@ Default::default()
    comes from the heap, and a document whose every field starts at a constant.
    A typed event payload starts at its type's `Default` and a datamodel
    variable at its declared initial value, neither of which this decides is a
-   constant, so a machine with either is built by `new_with_session_id`. #}
-{% set const_buildable = no_std and event_payload_type == '()' and not static_fields and not static_seeds_algorithms and not open_values %}
+   constant, so a machine with either is built by `new_with_session_id`. A
+   machine past the stack as a value has no `new_const` either (docs/adr/0086,
+   section 16.11): a `const fn` may be called at run time, where it holds the
+   machine whole in a frame. #}
+{% set const_buildable = no_std and event_payload_type == '()' and not static_fields and not static_seeds_algorithms and not open_values and not built_only_in_place %}
 {#
     docs/adr/0175, D1: what a variable of the static datamodel starts at where the
     machine is built: the value its component fills for a module parameter, its
@@ -3196,7 +3202,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// duties this machine states. Evaluated where a machine is built with a
     /// host type, so a recorder or a test double does not reach production
     /// by accident; build one on purpose with
-    /// [`Self::new_simulated_with_session_id`]{% if not no_std %} or `new_simulated`{% endif %}.
+    /// [`Self::new_simulated_with_session_id{{ sfx }}`]{% if not no_std %} or `new_simulated{{ sfx }}`{% endif %}.
     const HOST_PERFORMS_DUTIES: () = assert!(
         A::REALIZATION.is_performing(),
         "this machine states a duty and its host declares REALIZATION = Simulates: \
@@ -3221,7 +3227,17 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     machine. It has no other constructor, so no machine of it stands without
     its values, and none is a child its parent builds (D1).
 #}
+{#
+    docs/adr/0086, section 16.11: a machine that reserves more in place than
+    the stack it is held to is written with none of the constructors that
+    return it by value, each of which holds it whole in a frame; it is built
+    only where it lives, through the `_in_place` forms below. `sfx` names the
+    form a document link of this block can reach.
+#}
+{% set by_value = not built_only_in_place %}
+{% set sfx = "" if by_value else "_in_place" %}
 {% if open_values %}
+{% if by_value %}
 
     /// Open the machine under the session id its host gives, already proven an
     /// XML Nmtoken (docs/adr/0073), with `open`, the values it reads{% if open_lifetime %}, and
@@ -3248,6 +3264,30 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     ///
     /// As [`open`](Self::open): every value and every run is judged before
     /// anything is written, and a refused open leaves the slot as it was.
+{% else %}
+
+    /// Open the machine in `slot` under the session id its host gives, already
+    /// proven an XML Nmtoken (docs/adr/0073), with `open`, the values it reads{% if open_lifetime %}, and
+    /// `lent`, the runs its maps are held over, which it borrows for as long as
+    /// it is held{% endif %} (docs/adr/0206, D3), with no copy of it on any stack
+    /// (docs/adr/0175): the policy an engine is built around in its own slot
+    /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    ///
+    /// No constructor returns this machine by value: it reserves more in place
+    /// than the stack it is held to (docs/adr/0086, section 16.11), so it is
+    /// built only where it lives.
+{% if has_native_duties %}
+    /// A host whose `REALIZATION` is `Simulates` does not compile here.
+{% endif %}
+    ///
+    /// # Errors
+    ///
+    /// A value outside its range{% if open_lifetime %}, a run whose length is past what an index
+    /// counts, and a run lent shorter than the values need,{% endif %} is refused by
+    /// name ([`::sce_rust_runtime::OpenRefused`]), and no machine is opened: every
+    /// value and every run is judged before anything is written, and a refused
+    /// open leaves the slot as it was.
+{% endif %}
     pub fn open_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
@@ -3255,6 +3295,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
         Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
     }
 {% if has_native_duties %}
+{% if by_value %}
 
     /// [`open`](Self::open) with a host that only simulates its duties — a
     /// recorder, a test double — as the caller's statement that it means to.
@@ -3271,12 +3312,23 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`open`](Self::open).
+{% else %}
+
+    /// [`open_in_place`](Self::open_in_place) with a host that only simulates
+    /// its duties — a recorder, a test double — as the caller's statement that
+    /// it means to.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_in_place`](Self::open_in_place).
+{% endif %}
     pub fn open_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
         Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
     }
 {% endif %}
 {% else %}
 {% if not no_std %}
+{% if by_value %}
 
     /// Build the machine under a session id drawn from the operating system's
     /// randomness, a UUID version 4 (docs/adr/0045).
@@ -3295,6 +3347,24 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// [`new`](Self::new), built in `slot` with no copy of it on any stack
     /// (docs/adr/0175): the policy an engine is built around in its own slot
     /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+{% else %}
+
+    /// Build the machine in `slot` under a session id drawn from the operating
+    /// system's randomness, a UUID version 4 (docs/adr/0045), with no copy of it
+    /// on any stack (docs/adr/0175): the policy an engine is built around in its
+    /// own slot (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    ///
+    /// No constructor returns this machine by value: it reserves more in place
+    /// than the stack it is held to (docs/adr/0086, section 16.11), so it is
+    /// built only where it lives.
+{% if has_native_duties %}
+    /// A host whose `REALIZATION` is `Simulates` does not compile here.
+{% endif %}
+    ///
+    /// Absent on a target with no source of randomness the runtime reads
+    /// (`wasm32-unknown-unknown`): a host there gives the id, through
+    /// [`new_with_session_id_in_place`](Self::new_with_session_id_in_place).
+{% endif %}
     {{ draws_cfg }}
     pub fn new_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
@@ -3303,6 +3373,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
         Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
     }
 {% if has_native_duties %}
+{% if by_value %}
 
     /// [`new`](Self::new) with a host that only simulates its duties — a
     /// recorder, a test double — as the caller's statement that it means to.
@@ -3312,6 +3383,12 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     }
 
     /// [`new_simulated`](Self::new_simulated), built in `slot`.
+{% else %}
+
+    /// [`new_in_place`](Self::new_in_place) with a host that only simulates its
+    /// duties — a recorder, a test double — as the caller's statement that it
+    /// means to.
+{% endif %}
     {{ draws_cfg }}
     pub fn new_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>{{ ctor_rest_params }}) -> &'s mut Self {
         Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
@@ -3319,7 +3396,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endif %}
 {% endif %}
 
-    /// Build the machine under the session id its host gives: the host's own
+    /// Build the machine{% if not by_value %} in `slot`{% endif %} under the session id its host gives: the host's own
     /// name for the machine, say, or a fixed id a test holds a saved text to
     /// (docs/adr/0045, "Questions the owner answered" 2). `_sessionid` is bound
     /// here and kept until the session ends; a restore binds the saved id in
@@ -3332,7 +3409,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// A `no_std` target has no source of randomness the runtime reads, and
     /// takes the id from its host as it takes the time: here, or already
     /// proven through
-    /// [`new_with_checked_session_id`](Self::new_with_checked_session_id). The
+    /// [`new_with_checked_session_id{{ sfx }}`](Self::new_with_checked_session_id{{ sfx }}). The
     /// id is held, not copied.
 {% if map_seed_given %}
     ///
@@ -3343,15 +3420,27 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// not trust hands a seed drawn from entropy.
 {% endif %}
 {% else %}
-    /// With [`new_with_checked_session_id`](Self::new_with_checked_session_id),
+    /// With [`new_with_checked_session_id{{ sfx }}`](Self::new_with_checked_session_id{{ sfx }}),
     /// the way this machine is built on `wasm32-unknown-unknown`, which has no
     /// source of randomness the runtime reads.
+{% endif %}
+{% if not by_value %}
+    ///
+    /// Built in `slot` with no copy of it on any stack (docs/adr/0175): the
+    /// policy an engine is built around in its own slot
+    /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    ///
+    /// No constructor returns this machine by value: it reserves more in place
+    /// than the stack it is held to (docs/adr/0086, section 16.11), so it is
+    /// built only where it lives.
 {% endif %}
     ///
     /// # Errors
     ///
     /// An id that is not an XML Nmtoken (the empty text, a space, a `#`) is
-    /// refused with the reason, and no machine is built.
+    /// refused with the reason, and no machine is built{% if not by_value %}: the id is judged before
+    /// anything is written, and a refused one leaves the slot as it was{% endif %}.
+{% if by_value %}
     pub fn new_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3365,6 +3454,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id): the id is judged
     /// before anything is written, and a refused one leaves the slot as it was.
+{% endif %}
     pub fn new_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
@@ -3373,13 +3463,14 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     }
 {% if has_native_duties %}
 
-    /// [`new_with_session_id`](Self::new_with_session_id) with a host that only
+    /// [`new_with_session_id{{ sfx }}`](Self::new_with_session_id{{ sfx }}) with a host that only
     /// simulates its duties — a recorder, a test double — as the caller's
     /// statement that it means to.
     ///
     /// # Errors
     ///
-    /// As [`new_with_session_id`](Self::new_with_session_id).
+    /// As [`new_with_session_id{{ sfx }}`](Self::new_with_session_id{{ sfx }}).
+{% if by_value %}
     pub fn new_simulated_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::new_simulated_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3390,24 +3481,42 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id).
+{% endif %}
     pub fn new_simulated_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
         Ok(Self::build_in_place(slot, {{ given_session_id }}{{ ctor_rest_args }}))
     }
 {% endif %}
 
-    /// [`new_with_session_id`](Self::new_with_session_id) under an id already
+    /// [`new_with_session_id{{ sfx }}`](Self::new_with_session_id{{ sfx }}) under an id already
     /// proven to be an XML Nmtoken (docs/adr/0073), so nothing is refused. With
     /// the id written as `sce_rust_runtime::session_id!("...")`, a bad one is a
     /// compile error and the program carries no run-time check of it.
 {% if has_native_duties %}
     /// A host whose `REALIZATION` is `Simulates` does not compile here.
 {% endif %}
+{% if by_value %}
     pub fn new_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Self {
         ::sce_rust_runtime::place::by_value(|slot| Self::new_with_checked_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
 
     /// [`new_with_checked_session_id`](Self::new_with_checked_session_id), built
     /// in `slot` with no copy of it on any stack (docs/adr/0175).
+{% else %}
+    ///
+    /// Built in `slot` with no copy of it on any stack (docs/adr/0175).
+    ///
+    /// No constructor returns this machine by value: it reserves more in place
+    /// than the stack it is held to (docs/adr/0086, section 16.11), so it is
+    /// built only where it lives.
+    ///
+    /// A machine a program keeps in a `static` is written into the static's own
+    /// storage, once, as the program starts: `Engine::new_in_place_with` over a
+    /// `MaybeUninit<Engine<..>>` the program places (a `static mut` reached
+    /// through `core::ptr::addr_of_mut!`, or a cell that hands its slot out
+    /// once), with this constructor as the policy's initializer. No `new_const`
+    /// is written for it, since a `const fn` called at run time holds its value
+    /// whole in a frame.
+{% endif %}
     pub fn new_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
@@ -3416,6 +3525,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     }
 {% if has_native_duties %}
 
+{% if by_value %}
     /// [`new_with_checked_session_id`](Self::new_with_checked_session_id) with a
     /// host that only simulates its duties — a recorder, a test double — as the
     /// caller's statement that it means to.
@@ -3425,6 +3535,11 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 
     /// [`new_simulated_with_checked_session_id`](Self::new_simulated_with_checked_session_id),
     /// built in `slot`.
+{% else %}
+    /// [`new_with_checked_session_id_in_place`](Self::new_with_checked_session_id_in_place)
+    /// with a host that only simulates its duties — a recorder, a test double —
+    /// as the caller's statement that it means to.
+{% endif %}
     pub fn new_simulated_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
         Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
     }
@@ -3461,6 +3576,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endif %}
 {% if not no_std %}
 
+{% if by_value %}
     /// The policy of a child its parent invokes, under the id the tree gives it,
     /// `<parent>.<invokeid>` (docs/adr/0045): formed by the parent from its own
     /// id and the invoke id, both held to the rule already, so it is not
@@ -3471,6 +3587,17 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 
     /// [`for_child`](Self::for_child), built in `slot`: the policy of a child
     /// its parent builds in the child's own box (docs/adr/0175, D5).
+{% else %}
+    /// The policy of a child its parent invokes, built in `slot`, the child's
+    /// own box (docs/adr/0175, D5), under the id the tree gives it,
+    /// `<parent>.<invokeid>` (docs/adr/0045): formed by the parent from its own
+    /// id and the invoke id, both held to the rule already, so it is not
+    /// judged again.
+    ///
+    /// No constructor returns this machine by value: it reserves more in place
+    /// than the stack it is held to (docs/adr/0086, section 16.11), so it is
+    /// built only where it lives.
+{% endif %}
     pub(crate) fn for_child_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
@@ -3631,9 +3758,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 
 {# A machine built from what its deployment supplies has no default (docs/adr/0109, D12),
    and nor has one opened with values (docs/adr/0206, D3). #}
-{% if not model.needs_script_engine and not has_native_actions and not no_std and not deployment and not open_values %}
+{% if not model.needs_script_engine and not has_native_actions and not no_std and not deployment and not open_values and not built_only_in_place %}
 // docs/adr/0045: a machine built with no arguments draws its session id, so it
-// has a default only where `new` can draw one.
+// has a default only where `new` can draw one, and only where `new` is
+// written (docs/adr/0086, section 16.11).
 {{ draws_cfg }}
 impl Default for {{ machine_name }}Policy {
     fn default() -> Self {
@@ -4773,11 +4901,14 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// One thread; the engine's clock and scheduler take no part, since a
 /// component sends nothing delayed.
 ///
-/// The machine is built when the component starts, around a policy the context
-/// is already bound to, and there is none before.
+/// The machine is built in a box when the component starts, around a policy
+/// the context is already bound to, and there is none before. No frame holds
+/// it whole (docs/adr/0175, D3), so a machine past the stack as a value, which
+/// has no constructor that returns it by value (docs/adr/0086, section 16.11),
+/// is a component too.
 #[derive(Default)]
 pub struct {{ machine_name }}Component {
-    machine: Option<Engine<{{ machine_name }}Policy>>,
+    machine: Option<Box<Engine<{{ machine_name }}Policy>>>,
 }
 
 impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component {
@@ -4791,19 +4922,26 @@ impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component 
         // (`scxml_identifier::IDENTIFIER_ATTRIBUTES`, `reject_malformed` in
         // sce-build), which is an Nmtoken (docs/adr/0045). The refusal below
         // is therefore unreachable for a component a generated one creates.
-        let mut policy = {{ machine_name }}Policy::new_with_session_id(context.name())
-            .expect("a test component's name is an XML Name, which names a session");
-        policy.test_context = Some(context.clone());
+        let built = Engine::new_boxed_with(|slot| {
+            let policy = {{ machine_name }}Policy::new_with_session_id_in_place(slot, context.name())
+                .expect("a test component's name is an XML Name, which names a session");
+            policy.test_context = Some(context.clone());
 {% if model.test_component.module_parameters %}
-        // §11.5, §11.8: the module parameters take the suite's values before the
-        // machine starts. Without one, or with one not of its type, the run ends
-        // in error (P13), and the machine is not started on a value made up in
-        // its place.
-        if !context.read_module_parameters(|given| policy.accept_module_parameters(given)) {
-            return;
-        }
+            // §11.5, §11.8: the module parameters take the suite's values before the
+            // machine starts. Without one, or with one not of its type, the run ends
+            // in error (P13), and the machine is not started on a value made up in
+            // its place.
+            if !context.read_module_parameters(|given| policy.accept_module_parameters(given)) {
+                return Err(());
+            }
 {% endif %}
-        let mut machine = Engine::new(policy);
+            Ok::<_, ()>(policy)
+        });
+        // The one refusal is of the module parameters, after which the machine
+        // is not started.
+        let Ok(mut machine) = built else {
+            return;
+        };
         // P6: a send on a port is appended to the queue of the port it is
         // connected to, or handed to the system adapter where it is mapped. A
         // test-port send always carries its template's value

@@ -6181,6 +6181,35 @@ fn render_rust(
         options.no_std,
         &static_lowering.enums,
     );
+    // docs/adr/0086, section 16.3: the class the machine is generated for, a
+    // deployment's where one places it, which chooses where it keeps its
+    // collections.
+    let platform_class = model.platform_class.or(options.platform_class);
+    let keeps_inline = crate::forge::composed_lowering::rust_machine_keeps_inline(platform_class);
+    // docs/adr/0086, section 16.11: every use of the payload of an event the
+    // machine's channel carries holds it whole in a frame, so a payload that
+    // reserves more in place than the stack the machine's threads are given
+    // overflows the first time it is made, and is refused here rather than
+    // written.
+    if let Some((held, budget)) =
+        crate::forge::inline_size::first_payload_over_budget(model, keeps_inline, &payload.events)
+    {
+        let value = match &held.part {
+            Some(part) => format!(
+                "{} (its largest part `{}`, of type `{}`, at least {} bytes)",
+                held.what, part.name, part.ty, part.bytes
+            ),
+            None => held.what.clone(),
+        };
+        return Err(GenerateError::CodegenInlineValueOverStackBudget {
+            document: model.name.clone(),
+            value,
+            bytes: held.bytes,
+            budget,
+            inline: keeps_inline,
+            at: model.source_location.clone(),
+        });
+    }
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
     if model.datamodel != crate::model::Datamodel::SceStatic {
@@ -6372,17 +6401,17 @@ fn render_rust(
         .is_some_and(|plan| !plan["invokes"].as_bool().unwrap_or(false))
         && !native.empty_host_def.is_empty()
         && open_lifetime.is_none();
-    // docs/adr/0086, section 16.3: the class the machine is generated for, a
-    // deployment's where one places it, which chooses where it keeps its
-    // collections.
-    let platform_class = model.platform_class.or(options.platform_class);
     let ctx = minijinja::context! {
         model => minijinja::Value::from_serialize(&model_lowered),
         machine_name => machine_name,
         license_config => minijinja::Value::from_serialize(license_config()),
         no_std => options.no_std,
         rust_storage => crate::forge::composed_lowering::rust_machine_storage(platform_class),
-        keeps_inline => crate::forge::composed_lowering::rust_machine_keeps_inline(platform_class),
+        keeps_inline => keeps_inline,
+        // docs/adr/0086, section 16.11: a machine past the stack as a value is
+        // written with no constructor that returns it by value, so no frame
+        // holds it whole; it is built only where it lives (docs/adr/0175).
+        built_only_in_place => !crate::forge::inline_size::machine_fits_stack(model, keeps_inline),
         max_configuration => microstep_bounds.configuration,
         tables => minijinja::Value::from_serialize(&tables),
         compiled => minijinja::Value::from_serialize(&compiled),

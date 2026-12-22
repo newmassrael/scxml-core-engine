@@ -7402,6 +7402,10 @@ pub struct RustEventPayload {
     /// out. `""` for a machine none of whose events holds one, and under
     /// `no_std`, which saves no state.
     pub queued_lent: String,
+    /// The events the typed channel carries, one variant of the payload enum
+    /// each: what a raise, an inject and a lift hold whole in a frame
+    /// (docs/adr/0086, section 16.11). Empty when no typed channel is active.
+    pub events: std::collections::BTreeSet<String>,
 }
 
 /// The struct the typed payload channel of the Rust machine `machine_name`
@@ -7484,6 +7488,7 @@ pub fn build_rust_event_payload(
         trace_data: String::new(),
         row_wire: String::new(),
         queued_lent: String::new(),
+        events: std::collections::BTreeSet::new(),
     };
     let enum_name = format!("{machine_name}Payload");
     // docs/adr/0124: the data of the event being processed as every reader
@@ -8105,6 +8110,7 @@ matches!(payload, {})\n    }}\n",
         trace_data,
         row_wire,
         queued_lent,
+        events: payload_events,
     }
 }
 

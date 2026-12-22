@@ -712,6 +712,19 @@ pub struct PlatformConfig {
     /// phases. Optional at parse time.
     #[serde(default)]
     pub core_count: Option<u32>,
+    /// The bytes of stack the threads that run the machine are given
+    /// (docs/adr/0086, section 16.11): the payload of an event a Rust machine
+    /// carries, which a frame always holds whole, may reserve no more in place,
+    /// or the generator refuses the machine
+    /// (`codegen/inline-value-over-stack-budget`), and a machine that reserves
+    /// more as a value is written with no constructor that returns it by value.
+    /// Optional; with none the
+    /// budget is 2 MiB, the least stack a hosted Rust program gives a thread it
+    /// starts by default (a spawned `std::thread`, a tokio worker); a platform
+    /// whose threads have more states it. Zero is refused where the deploy is
+    /// read.
+    #[serde(default)]
+    pub stack_budget: Option<std::num::NonZeroU64>,
     /// Width in bits of the widest read-modify-write atomic the target has
     /// (SCE Protocol-Synthesis RFC §synth-5-P, Backends and Counter width): 64,
     /// 32, or 0 for a target with none at all (ARMv6-M, for instance). It
@@ -15835,6 +15848,43 @@ topology:
                 "target_os {os}"
             );
         }
+    }
+
+    /// docs/adr/0086, section 16.11: a platform states the stack its threads
+    /// are given in bytes, which is absent where it states none, and is never
+    /// zero.
+    #[test]
+    fn a_platform_states_the_stack_its_threads_are_given() {
+        let yaml = r##"
+version: "1.0"
+topology:
+  ecu1:
+    machines:
+      small:
+        source: small.scxml
+        platform:
+          class: ap
+          os: linux
+          stack_budget: 131072
+"##;
+        let budget = |yaml: &str| {
+            let cfg = parse_deploy_str(yaml).expect("the deployment parses");
+            cfg.device_for_machine("small")
+                .and_then(|device| device.machines.get("small"))
+                .and_then(|machine| machine.platform.as_ref())
+                .expect("the machine has a platform")
+                .stack_budget
+                .map(std::num::NonZeroU64::get)
+        };
+        assert_eq!(budget(yaml), Some(131_072));
+        assert_eq!(
+            budget(&yaml.replace("          stack_budget: 131072\n", "")),
+            None
+        );
+        assert!(
+            parse_deploy_str(&yaml.replace("131072", "0")).is_err(),
+            "a stack of no bytes is refused"
+        );
     }
 
     #[test]
