@@ -700,17 +700,30 @@ What building the order of work decided that the decisions above leave open, eac
    `SeamCall` (its identity, `restarted`, its token) to run off the engine's thread and told each cancel. A call's
    completion or breach enters through the inbox, and the engine's token check drops one that arrives after a cancel or
    a deadline. A restore starts a waiting call again, `restarted` set, where a request SCE sends is told it was
-   interrupted. A runner over an executor of the host features crate (D10) is not built in this step: the runtime gives
-   the trait, and a host implements it over its own executor.
+   interrupted.
 5. **What a restart cannot repeat is refused.** A parameter the start site hands the operation in its own type is no
    field of the request a saved state holds, so an operation that waits takes none (`validation/seam-call`); an action
    ends where it starts, so it calls no operation that waits (`validation/seam-call`); a seam above another calls the
    seam below on its own thread, so a seam below has no operation that waits (`validation/attribute-rule-violated` on
    the import). C11 and C++ refuse a call of one (`generate/unsupported-feature`), and the C11 interface and harness
    of a seam of one are not written.
-6. **The model of D1 is not built in this step.** The document model refuses a statechart that calls an operation that
-   waits, by name (`Construct::SeamCall`), so no model is checked of a call whose completion it reads in its start;
-   the environment step of D1 that puts the completion on the external queue is still owed.
+6. **The model holds a completion apart from its start.** Appendix D gains the completions held, `awaited`, each the
+   events of one outcome with the state that made the call. A call of an operation that waits is made by `Call` and
+   answers its outcome (the result, the breach of a postcondition it checks, the timeout) into `awaited` rather than
+   onto the external queue; `Complete`, a step of the environment under the new part `CallsComplete`, puts one held
+   completion on the external queue at any moment of the loop, before or after any other event from outside, and
+   `LiveSpec` owes it the fairness `Due` and `Call` are owed. A precondition the call checks is still answered at
+   the start, as the start site refuses before it hands the call over (item 3). A step that exits the state that made a
+   call drops its completion (`NotCancelled`), as the runtime's cancel does. The flat module holds a place for each
+   call of the document that waits (`WaitingCalls`), the most held at once, since an exit drops a call's completion
+   before its state is entered and calls again, and writes `NotCancelled` out to those places, as it writes every
+   fold. Two premises: the seam's state moves at the start, which is exact for a seam no other call reaches between
+   the start and the completion, and a restore is not modelled, since the model holds no saved state and the start
+   again under the same identity is the runtime's (item 2). `docs/formal/Waiter.tla`, of
+   `sce-build/tests/fixtures/formal_seam_call/waiter.scxml`, passes with the part, and without it TLC finds a session
+   that waits forever (`Waiter_live_without_completion.cfg`). The compositions (properties, children, the
+   self-composed module) refuse a chart that calls a seam as before; the trace modules take `Complete` as a step no
+   run records.
 
 ## Open questions
 
