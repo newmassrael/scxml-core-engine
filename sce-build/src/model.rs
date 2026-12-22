@@ -4645,6 +4645,12 @@ pub struct State {
     /// uniqueness validator on the `link` attribute.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub on_sample_blocks: Vec<OnSampleNode>,
+    /// `sce:takes` (docs/adr/0243, D5): the journals, a machine's or an observed
+    /// stream's, whose entries a follower is handed while its configuration holds
+    /// this state, each once, as written. Empty for a state that names none. A
+    /// journal no state names is taken in every configuration.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub takes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub donedata: Option<DoneData>,
     pub document_order: u32,

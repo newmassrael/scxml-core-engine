@@ -2267,7 +2267,8 @@ document; so are, placed on the call, a call of an operation that pulls whose
 `sce:observes` names a stream whose `pull:` is not the machine, a page that may hold
 a record of no schema of the stream or holds no record of one of them, and a
 record of the page whose schema marks no `sce:valid-time="from"` (docs/adr/0243, D2
-and D4); the events
+and D4), and, placed on the state, a `sce:takes` that names a journal the machine
+does not follow (D5); the events
 of the entries a machine follows (a followed machine's facts, the events of a
 stream's schemas, each of which must be an event schema,
 `mesh/topology-receiver-source-parse` otherwise) key its sessions as its requests
@@ -2288,7 +2289,15 @@ one, its key empty), or `journal://<stream>/<position>` for an observed stream. 
 position it took in of each journal in its checkpoint and drops a repeat, so each
 entry takes effect once (SCE_MESH.md §14.4, "Keyed session pool"). A follower
 and the machines it follows keep their sessions in one store, a session being its
-machine and its key (docs/adr/0114, D2).
+machine and its key (docs/adr/0114, D2). A `<state>`, `<parallel>` or `<final>`
+may name in `sce:takes` the journals, of those its machine follows, whose entries
+the session takes in while its configuration holds it (docs/adr/0243, D5): an
+entry of a journal some state names waits in the session's inbox, with every later
+entry of that journal for the key, until the configuration holds a state that
+names the journal, so the session's position and the reader's mark stay below it;
+a journal no state names is taken in every configuration. A blank `sce:takes` is
+refused where it is written (`validation/empty-value`); the Rust host core,
+which alone serves a follower, is the one that acts on it.
 
 What a client may subscribe to is declared on the machine that publishes it
 (docs/adr/0152, D1): `subscribable:`, a list of entries, each `value:`, the id

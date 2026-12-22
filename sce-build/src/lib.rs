@@ -15345,6 +15345,12 @@ pub fn compile_mesh_transport(
     // docs/adr/0243, D2 and D4: a session pulls only into a stream the deployment names its
     // machine to pull, of a page whose records are the stream's schemas, each of a valid time.
     mesh::topology::check_pulls(&effective_machine_name, model, &deploy_cfg, deploy_dir)?;
+    // docs/adr/0243, D5: a state takes only a journal its machine follows.
+    mesh::topology::check_takes(
+        &effective_machine_name,
+        device.and_then(|d| d.machines.get(&effective_machine_name)),
+        model,
+    )?;
     // docs/adr/0116, D10: a document that reads the person an instance acts for
     // is bound where a person is proved.
     mesh::principal::check_bound(&effective_machine_name, model, &deploy_cfg)?;

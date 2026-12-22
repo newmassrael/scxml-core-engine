@@ -798,6 +798,35 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    compacts its log does so after a count of pulls; that one is run in a life that is never killed, since a source
    does not take its compaction back and a source of the process would.
 
+**Step 5, the readiness of a follower** (`sce:takes`, read on `<state>`, `<parallel>` and `<final>`; tests
+`a_follower_is_handed_an_entry_only_where_its_configuration_takes_it` in `sce-rust-mesh`,
+`a_configuration_takes_a_journal_while_it_holds_a_state_that_names_it` in `sce-rust-tests`, and in `sce-build`
+`a_state_that_takes_a_followed_journal_is_listed_under_it`,
+`a_state_that_takes_a_journal_its_machine_does_not_follow_is_refused` and
+`a_blank_takes_is_refused_where_it_is_written`):
+
+1. **The entry waits in the session's inbox, and the reader keeps it open.** The pool's reader already hands each
+   entry to the session of its key in order and keeps it open until the session's checkpoint takes it in (ADR 0114,
+   D4), so an entry handed and not taken is one the reader holds: its mark stays below it, and no later entry of the
+   journal reaches the session first, since an entry of a journal the configuration does not take holds every later
+   one of that journal in the inbox. What changed is where the session's run stops: it takes past the waiting entry
+   every other input (an envelope, an entry of another journal), so that the macrostep that returns the configuration
+   to a taking state can come, and asks the machine after each macrostep (`SessionMachine::takes`, which a generated
+   machine answers by `EngineState::takes` from its policy's `TAKES`). The inbox's bound holds the reader at the key
+   as before (ADR 0116, D5).
+2. **A session that holds a waiting entry stays in memory.** A session is dropped from memory only with an empty
+   inbox, so one that holds an entry its configuration does not take keeps its place until it takes it; a stopping
+   pool does not run for such an entry, and the reader of the next process hands it again from the mark. Saving such
+   a session and dropping it would need its checkpoint to say which journals its configuration takes, so that a
+   reader could hold the entry without waking it; that is left for when a follower that waits long is measured.
+3. **The second refusal of D5 is step 6's.** A call made for an entry (`sce:for`, D6) in a state that can be active
+   together with one that takes the journal is refused where `sce:for` is read, which step 6 builds. Step 5 refuses a
+   `sce:takes` of a journal the machine does not follow, placed on the state, where the machine is generated with its
+   deployment (`mesh::topology::check_takes`), and a blank `sce:takes` where it is written.
+4. **The table is the generated policy's.** `StatePolicy::TAKES` lists, for each journal some state names, the
+   states that name it, in document order, and the engine answers whether its configuration holds one of them. A
+   document whose states name no journal states no table, so every follower that exists is generated as before.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:

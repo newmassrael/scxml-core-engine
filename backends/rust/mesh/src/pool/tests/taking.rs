@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A follower is handed an entry only where its configuration takes it (docs/adr/0243, D5): an
+//! entry of a journal the session's configuration does not take waits, unread, with every later
+//! one of its key, so the session's position and the reader's mark stay below it; it is handed at
+//! the first macrostep after which the configuration takes the journal again.
+
+use super::following::say;
+use super::journal::{SAID, SAID_RECORD};
+use super::*;
+use crate::peers::{FollowedEntry, Follows};
+use sce_rust_session_store::JournalStore;
+
+/// The journal the takers follow.
+const TELLERS: &str = "tellers";
+
+/// A follower of the tellers that leaves its taking state on each fact it takes in, and returns
+/// to it on `back` from the client: for each room, the facts it took in, in the order taken.
+/// Written by hand in the shape a generated one has to the pool, whose `takes` is its
+/// configuration's.
+struct Taker {
+    taken: Vec<String>,
+    taking: bool,
+}
+
+impl SessionMachine for Taker {
+    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
+        let mut stepped = false;
+        for call in calls {
+            let EngineCall::Raise(event) = call else {
+                continue;
+            };
+            if event.name == "back" {
+                stepped = true;
+                self.taking = true;
+                continue;
+            }
+            if event.name != SAID {
+                continue;
+            }
+            stepped = true;
+            match json::parse(&event.metadata.data)
+                .ok()
+                .and_then(|data| data.member("fact").cloned())
+            {
+                Some(Value::Text(fact)) => self.taken.push(fact),
+                other => panic!("an entry's data holds its fact: {other:?}"),
+            }
+            self.taking = false;
+        }
+        stepped
+    }
+
+    fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
+        let current = if self.taking { "taking" } else { "away" };
+        Ok(SavedState {
+            shape: "taker".to_string(),
+            configuration: vec![current.to_string()],
+            current: current.to_string(),
+            variables: vec![(
+                "taken".to_string(),
+                Value::Array(self.taken.iter().cloned().map(Value::Text).collect()),
+            )],
+            history: Vec::new(),
+            pending: Vec::new(),
+            invokes: SavedInvokes::Resumed(Vec::new()),
+            session_id: "taker".to_string(),
+            incarnation: None,
+            invoke_starts: Vec::new(),
+            host_invokes: Vec::new(),
+            host_invoke_starts: Vec::new(),
+            host_invoke_token: 0,
+            auto_send_seq: 0,
+            external: Vec::new(),
+            links: Vec::new(),
+            revisions: Vec::new(),
+            features: None,
+        })
+    }
+
+    fn finished(&self) -> bool {
+        false
+    }
+
+    fn takes(&self, journal: &str) -> bool {
+        journal != TELLERS || self.taking
+    }
+}
+
+/// What a saved taker took in.
+fn taken_in(state: &SavedState) -> Vec<String> {
+    match state.variable("taken") {
+        Ok(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Text(fact) => fact.clone(),
+                other => panic!("a fact that is {other:?}"),
+            })
+            .collect(),
+        other => panic!("what it took is {other:?}"),
+    }
+}
+
+/// The factory of takers.
+struct Takers;
+
+impl SessionFactory<Wire, Clock> for Takers {
+    type Machine = Taker;
+
+    fn start(
+        &self,
+        _key: &str,
+        _endpoint: &SessionEndpoint<Wire, Clock>,
+        _wall_now_ms: u64,
+    ) -> Result<Taker, String> {
+        Ok(Taker {
+            taken: Vec::new(),
+            taking: true,
+        })
+    }
+
+    fn restore(
+        &self,
+        _key: &str,
+        state: &SavedState,
+        _endpoint: &SessionEndpoint<Wire, Clock>,
+        _wall_now_ms: u64,
+    ) -> Result<Taker, String> {
+        Ok(Taker {
+            taken: taken_in(state),
+            taking: state.current == "taking",
+        })
+    }
+}
+
+/// The takers, keyed by the `room` field of the entries they follow, following the tellers.
+const TAKERS: Machine = Machine {
+    name: "takers",
+    sessions: Some(Sessions {
+        follows: Follows {
+            journals: &[TELLERS],
+            entries: &[FollowedEntry {
+                event: SAID,
+                record: SAID_RECORD,
+            }],
+        },
+        ..ROOMS_SESSIONS
+    }),
+    ..ROOMS
+};
+
+/// A pool of the takers kept in `store`, reading its journal, its links up.
+fn takers(store: &MemoryStore, clock: &Clock) -> Pool<Takers, Wire, Clock> {
+    let pool = Pool::new(
+        TAKERS,
+        PoolConfig {
+            owner: "p1".to_string(),
+            lease_ttl_ms: LEASE_TTL_MS,
+            renew_every_ms: 3_000,
+        },
+        Takers,
+        Arc::new(store.of_machine("takers")),
+        Wire::default(),
+        clock.clone(),
+    )
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
+    .follow_from(Arc::new(store.clone()));
+    pool.peer_ready("client");
+    pool
+}
+
+/// Follow until the reader hands nothing more, running each session it names.
+fn follow_all(pool: &Pool<Takers, Wire, Clock>) {
+    for _ in 0..64 {
+        let keys = pool.follow();
+        if keys.is_empty() {
+            return;
+        }
+        for key in keys {
+            pool.run(&key);
+        }
+    }
+    panic!("the reader never stopped handing entries");
+}
+
+/// What the durable checkpoint of the taker of `room` holds: the facts it took, and the position
+/// of the tellers' journal it took in.
+fn taker_of(store: &MemoryStore, room: &str) -> (Vec<String>, Option<u64>) {
+    let loaded = checkpoint::load(&store.of_machine("takers"), room)
+        .expect("read")
+        .expect("a taker saved");
+    (
+        taken_in(&loaded.checkpoint.state),
+        loaded.checkpoint.followed.get(TELLERS).copied(),
+    )
+}
+
+/// D5: the taker of r1 leaves its taking state on the first fact, so the second is not handed:
+/// it is not discarded, the session's position and the reader's mark stay below it, and the
+/// entries of another room go on; once the client brings r1 back to its taking state, the second
+/// is handed at that macrostep's end. Red if the pool hands an entry to a configuration that does
+/// not take its journal, or drops one it held.
+#[test]
+fn a_follower_is_handed_an_entry_only_where_its_configuration_takes_it() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b"), ("r2", "c")]);
+    let pool = takers(&store, &clock);
+    follow_all(&pool);
+    assert_eq!(taker_of(&store, "r1"), (vec!["a".to_string()], Some(1)));
+    assert_eq!(taker_of(&store, "r2"), (vec!["c".to_string()], Some(3)));
+    assert_eq!(
+        store.read_through("takers").expect("the mark"),
+        1,
+        "the mark stays below the entry that waits"
+    );
+
+    let key = pool
+        .receive("client", from_client("back", r#"{"room":"r1"}"#, 1, false))
+        .expect("placed in a session");
+    pool.run(&key);
+    follow_all(&pool);
+    assert_eq!(
+        taker_of(&store, "r1"),
+        (vec!["a".to_string(), "b".to_string()], Some(2))
+    );
+    assert_eq!(store.read_through("takers").expect("the mark"), 3);
+    assert!(pool.take_errors().is_empty());
+}

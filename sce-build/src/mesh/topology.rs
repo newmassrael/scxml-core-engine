@@ -5163,6 +5163,41 @@ pub fn check_pulls(
     Ok(())
 }
 
+/// Refuse a state of `machine` whose `sce:takes` names a journal the machine does not follow
+/// (docs/adr/0243, D5), as [`crate::mesh::error::CodegenError::JournalMismatch`] placed on the
+/// state: the entries a configuration takes are those of a journal its pool reads, one of
+/// `follows:` (`entry` is the machine's entry of the deployment), and a state that named another
+/// would wait for entries no reader hands it.
+pub fn check_takes(
+    machine: &str,
+    entry: Option<&crate::mesh::deploy::MachineConfig>,
+    model: &SCXMLModel,
+) -> Result<(), crate::mesh::error::MeshError> {
+    let follows = |journal: &str| entry.is_some_and(|m| m.follows.iter().any(|f| f == journal));
+    let mut states: Vec<&crate::model::State> = model.states.values().collect();
+    states.sort_by_key(|state| state.document_order);
+    for state in states {
+        if let Some(journal) = state
+            .takes
+            .iter()
+            .find(|journal| !follows(journal.as_str()))
+        {
+            return Err(crate::mesh::error::CodegenError::JournalMismatch {
+                machine: machine.to_string(),
+                reason: format!(
+                    "the state '{}' takes the journal '{journal}' (`sce:takes`), which the \
+                     machine does not follow (`follows:`), so no reader would hand it an entry \
+                     of it (docs/adr/0243, D5)",
+                    state.id
+                ),
+                at: state.source_location.clone(),
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Strict event coverage check for a single sender: every `<send event="Y"/>`
 /// to a static target must have a matching `<transition event="Y"/>` in the
 /// receiver — with the §mesh-9.5 exemption that RpcReply events targeting a

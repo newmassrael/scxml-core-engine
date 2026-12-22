@@ -3107,6 +3107,29 @@ pub fn rust_numbered_events(model: &SCXMLModel) -> Vec<&str> {
     events
 }
 
+/// The journals the states of `model` take (docs/adr/0243, D5), each by its name with the ids of
+/// the states whose `sce:takes` names it, in document order: what a policy's `TAKES` lists. In
+/// the order of the journals' names; empty for a document whose states name none.
+fn takes_table(model: &SCXMLModel) -> Vec<(String, Vec<String>)> {
+    let mut states: Vec<&crate::model::State> = model
+        .states
+        .values()
+        .filter(|state| !state.takes.is_empty())
+        .collect();
+    states.sort_by_key(|state| state.document_order);
+    let mut table: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for state in states {
+        for journal in &state.takes {
+            table
+                .entry(journal.clone())
+                .or_default()
+                .push(state.id.clone());
+        }
+    }
+    table.into_iter().collect()
+}
+
 /// What a Rust machine's template writes its tables from (docs/adr/0064): the
 /// rows [`crate::document_tables::DocumentTables::of`] computes for `model`, in
 /// the order the runtime numbers them, the sizes its buffers take from
@@ -6459,6 +6482,8 @@ fn render_rust(
         // over the host the machine holds shared with them, and how the
         // policy's content reaches that host.
         waiting_seam_calls => crate::forge::seam_call::makes_waiting_calls(model),
+        // docs/adr/0243, D5: each journal a state takes, with the states that take it.
+        takes => minijinja::Value::from_serialize(takes_table(model)),
         host_receiver => crate::forge::native_action::rust_host_receiver(model),
         answer_schemas => answer_schemas_context(model, Language::Rust),
         has_native_actions => native.any,

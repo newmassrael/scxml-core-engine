@@ -304,6 +304,17 @@ pub trait SessionMachine: Send {
     fn restore_cursors(&mut self, cursors: BTreeMap<String, Vec<u8>>) {
         let _ = cursors;
     }
+
+    /// Whether its configuration takes an entry of `journal`, a journal its machine follows
+    /// (docs/adr/0243, D5): the generated machine's `EngineState::takes`. While it does not, the
+    /// pool hands it no entry of the journal, which waits in its inbox unread, with every later
+    /// one of its key, so its position does not pass them; at the first macrostep after which it
+    /// takes the journal again, the pool hands them, in order. A machine whose document names no
+    /// state that takes the journal takes its entries in every configuration.
+    fn takes(&self, journal: &str) -> bool {
+        let _ = journal;
+        true
+    }
 }
 
 /// The endpoint a session's machine is registered with
@@ -710,25 +721,30 @@ impl Inbox {
     }
 
     /// Take the oldest input the session's owner may apply while the pool's reader has passed
-    /// `mark` (docs/adr/0116, D5): an envelope waits while it, or an envelope before it, carries a
-    /// position above `mark`, so that a client's envelopes keep their order; every other input,
-    /// an entry of a followed journal among them, is taken past it, so that the session takes in
+    /// `mark` (docs/adr/0116, D5) and the session's configuration takes the journals `takes`
+    /// says it takes (docs/adr/0243, D5): an envelope waits while it, or an envelope before it,
+    /// carries a position above `mark`, so that a client's envelopes keep their order; an entry of
+    /// a followed journal waits while the configuration does not take its journal, and each later
+    /// entry of that journal behind it, so that its entries keep theirs; every other input, an
+    /// entry of a journal taken among them, is taken past what waits, so that the session takes in
     /// what the reader must hand it for the mark to rise.
-    fn take(&mut self, mark: u64) -> Option<Input> {
-        let index = self.takeable(mark)?;
+    fn take(&mut self, mark: u64, takes: impl Fn(&str) -> bool) -> Option<Input> {
+        let index = self.takeable(mark, takes)?;
         let input = self.queue.remove(index)?;
         self.door.took(input.waits_as_an_envelope());
         Some(input)
     }
 
-    /// Where the oldest input [`Self::take`] takes at `mark` is in the queue.
-    fn takeable(&self, mark: u64) -> Option<usize> {
+    /// Where the oldest input [`Self::take`] takes at `mark`, of a session whose configuration
+    /// takes the journals `takes` says, is in the queue.
+    fn takeable(&self, mark: u64, takes: impl Fn(&str) -> bool) -> Option<usize> {
         let mut waiting = false;
         self.queue.iter().position(|input| match input {
             Input::Envelope { .. } => {
                 waiting |= input.waits_on_reader(mark);
                 !waiting
             }
+            Input::Followed(entry) => takes(&entry.journal),
             _ => true,
         })
     }
@@ -2447,9 +2463,18 @@ where
                 .into_iter()
                 .filter(|slot| {
                     // docs/adr/0116, D5: an envelope that waits for a reader a stopping pool no
-                    // longer runs is not run for; it is answered below.
+                    // longer runs is not run for; it is answered below. docs/adr/0243, D5: nor is
+                    // an entry the configuration of a session in memory does not take, which the
+                    // reader of the next process hands again. The session is held before its
+                    // inbox, in the order a run holds them; one a run holds now is run for.
+                    let live = try_hold(&slot.live);
                     let inbox = hold(&slot.inbox);
-                    inbox.takeable(self.read_mark()).is_some()
+                    inbox
+                        .takeable(self.read_mark(), |journal| match live.as_deref() {
+                            Some(Some(session)) => session.machine.takes(journal),
+                            _ => true,
+                        })
+                        .is_some()
                 })
                 .map(|slot| slot.key.clone())
                 .collect();
@@ -3013,7 +3038,9 @@ where
             if hold(&slot.lease).is_lost() {
                 return Served::Lost("its lease was not renewed".to_string());
             }
-            let next = hold(&slot.inbox).take(self.read_mark());
+            // docs/adr/0243, D5: an entry of a journal the configuration does not take waits.
+            let next =
+                hold(&slot.inbox).take(self.read_mark(), |journal| session.machine.takes(journal));
             let Some(input) = next else {
                 break;
             };
@@ -4049,6 +4076,7 @@ mod tests {
     mod pulling;
     mod queuing;
     mod reading;
+    mod taking;
 
     /// The wall clock every test starts at.
     const T0: u64 = 1_700_000_000_000;

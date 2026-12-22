@@ -4552,6 +4552,19 @@ impl<P: StatePolicy> EngineState<P> {
         self.run_store.view().is_active(P::state_id(state))
     }
 
+    /// Whether the configuration takes an entry of `journal` (docs/adr/0243,
+    /// D5): it holds a state whose `sce:takes` names the journal
+    /// ([`StatePolicy::TAKES`]), or the document names the journal in no
+    /// `sce:takes` and takes its entries in every configuration. What the host
+    /// asks before it hands the session an entry of a journal it follows; while
+    /// the answer is no, the entry waits unread.
+    pub fn takes(&self, journal: &str) -> bool {
+        match P::TAKES.iter().find(|(taken, _)| *taken == journal) {
+            Some((_, states)) => states.iter().any(|state| self.is_active(*state)),
+            None => true,
+        }
+    }
+
     /// Appendix D's isInFinalState for `state` over the configuration: what a
     /// generated `<final>` asks of the `<parallel>` it may complete.
     pub fn is_state_in_final_state(&self, state: P::State) -> bool {

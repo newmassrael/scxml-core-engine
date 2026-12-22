@@ -2680,6 +2680,40 @@ fn read_send_answers(
     Ok(raw.to_string())
 }
 
+/// Read `sce:takes` of a state element (docs/adr/0243, D5): the journals whose entries a
+/// follower is handed while its configuration holds the state, each once, in the order first
+/// written. Refused where it is written when it is present and blank (`validation/empty-value`).
+/// Whether the machine follows each journal named is the deployment's to judge, where the
+/// machine is generated with it (`crate::mesh::topology::check_takes`).
+fn read_state_takes(
+    node: &roxmltree::Node,
+    label: impl Fn() -> String,
+    source_name: &str,
+) -> Result<Vec<String>, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    use crate::forge::error::ValidationError;
+
+    let Some(raw) = crate::sce_attr::read(node, "takes") else {
+        return Ok(Vec::new());
+    };
+    if raw.trim().is_empty() {
+        return Err(crate::forge::parser::located(
+            node,
+            source_name,
+            ValidationError::EmptyValue {
+                element: label(),
+                attr: "sce:takes".to_string(),
+            },
+        ));
+    }
+    let mut takes: Vec<String> = Vec::new();
+    for journal in raw.split_whitespace() {
+        if !takes.iter().any(|taken| taken == journal) {
+            takes.push(journal.to_string());
+        }
+    }
+    Ok(takes)
+}
+
 /// Read `sce:types` of a `<send typeexpr>` (docs/adr/0005, decision 3): the
 /// Event I/O Processor types the expression can take, each the value it computes
 /// to name that processor. Read under every data model for the reason
@@ -5681,6 +5715,7 @@ impl SCXMLParser {
             } = read_traceability(&child, state_label, source_name)?;
             state.unhandled = parse_sce_unhandled(&child, state_label, source_name)
                 .map_err(|e| e.with_spec_provenance(state.provenance.clone()))?;
+            state.takes = read_state_takes(&child, state_label, source_name)?;
 
             // Parse transitions
             for trans_elem in scxml_children(&child, "transition") {
@@ -5831,6 +5866,7 @@ impl SCXMLParser {
             // and the withdrawn `sce:exhaustive` in silence.
             state.unhandled = parse_sce_unhandled(&child, final_label, source_name)
                 .map_err(|e| e.with_spec_provenance(state.provenance.clone()))?;
+            state.takes = read_state_takes(&child, final_label, source_name)?;
 
             for entry_elem in scxml_children(&child, "onentry") {
                 let block = self.parse_annotated_block(&entry_elem, model, source_name, || {
@@ -5883,6 +5919,7 @@ impl SCXMLParser {
             // is deliberate.
             state.unhandled = parse_sce_unhandled(&child, parallel_label, source_name)
                 .map_err(|e| e.with_spec_provenance(state.provenance.clone()))?;
+            state.takes = read_state_takes(&child, parallel_label, source_name)?;
 
             for trans_elem in scxml_children(&child, "transition") {
                 let transition = self.parse_transition(&trans_elem, model, source_name)?;

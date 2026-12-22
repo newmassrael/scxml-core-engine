@@ -68,10 +68,14 @@ keep = ["*.rs"]
 # - a_static_child_declares_its_data_with_a_handed_value holds docs/adr/0098
 #   for a `datamodel="sce-static"` child, whose handed values are typed
 #   (`InvokeParams`) and which the script-engine channels of the canonical
-#   fixture, a_child_takes_a_handed_value_in_place_of_its_data, do not run.
+#   fixture, a_child_takes_a_handed_value_in_place_of_its_data, do not run;
+# - a_state_takes_the_journal_it_names holds the table of the states a
+#   follower takes each journal in (docs/adr/0243, D5), which only the Rust
+#   lane serves.
 [[generation]]
 each = { list = [
     "a_child_timer_is_a_deadline_of_its_parent",
+    "a_state_takes_the_journal_it_names",
     "a_static_child_declares_its_data_with_a_handed_value",
     "external_chain_is_bounded",
     "parallel_region_root_external_domain",

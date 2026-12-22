@@ -4509,6 +4509,20 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% endfor %}
     ];
 {% endif %}
+{% if takes %}
+
+    // docs/adr/0243, D5: the states each journal the follower takes is taken
+    // in; an entry of one waits while the configuration holds none of them.
+    const TAKES: &'static [(&'static str, &'static [Self::State])] = &[
+{% for row in takes %}
+        ("{{ row[0] | escape_rust }}", &[
+{% for state_id in row[1] %}
+            {{ machine_name }}State::{{ state_id | to_state_variant }},
+{% endfor %}
+        ]),
+{% endfor %}
+    ];
+{% endif %}
 {% if links %}
 
     // docs/adr/0111, D1: the table of each link this document imports, with

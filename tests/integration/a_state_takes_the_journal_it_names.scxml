@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0243, D5: a follower's configuration takes the entries of a journal
+  while it holds a state whose sce:takes names the journal, and every entry of a
+  journal no state names. The engine answers which, from the table the policy
+  is generated with (StatePolicy::TAKES, EngineState::takes).
+
+  `taking` (initial) takes `tellers`; `told` leaves it for `away`, which takes
+  nothing named; `back` enters the <parallel> `both`, whose region `left` takes
+  `tellers` and `watchers`, beside `right`, which names none; `leave` returns
+  to `taking`. A journal no state names, such as `others`, is taken in each.
+
+  It sits beside its driver rather than under integration_resources/: only the
+  Rust lane serves a follower (docs/adr/0114, Scope), so no channel contract
+  holds it. backends/rust/tests/tests/a_state_takes_the_journal_it_names.rs
+  drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="taking" datamodel="sce-static"
+       name="a_state_takes_the_journal_it_names">
+  <state id="taking" sce:takes="tellers">
+    <transition event="told" target="away"/>
+  </state>
+  <state id="away">
+    <transition event="back" target="both"/>
+  </state>
+  <parallel id="both">
+    <state id="left" sce:takes="tellers watchers">
+      <transition event="leave" target="taking"/>
+    </state>
+    <state id="right"/>
+  </parallel>
+</scxml>

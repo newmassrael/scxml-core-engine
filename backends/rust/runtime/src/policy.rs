@@ -649,6 +649,15 @@ pub trait StatePolicy: Sized {
     /// from SCXML children.
     const HOST_INVOKE_IDS: &'static [&'static str] = &[];
 
+    /// The states each journal a follower takes is taken in (docs/adr/0243,
+    /// D5): for each journal a state of the document names in `sce:takes`,
+    /// every state that names it. The host hands the session an entry of such a
+    /// journal only while the configuration holds one of them
+    /// ([`EngineState::takes`](crate::EngineState::takes) asks it); an entry of
+    /// a journal no state names is handed in every configuration. Empty for a
+    /// document that names none.
+    const TAKES: &'static [(&'static str, &'static [Self::State])] = &[];
+
     /// The links this document imports, in the order it imports them: the
     /// table of each one's instances, as the machine keeps it, and the events
     /// it posts (docs/adr/0111, D1). Empty for a document that imports none.

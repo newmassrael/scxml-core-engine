@@ -2645,6 +2645,13 @@ name = "a_session_pulls_into_an_observed_stream"
 path = "tests/a_session_pulls_into_an_observed_stream.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to generate a follower whose states take the journals
+# it follows, so it carries the `cli` gate.
+[[test]]
+name = "a_state_takes_a_journal_its_machine_follows"
+path = "tests/a_state_takes_a_journal_its_machine_follows.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to write the documents the formal judge checks, so it
 # carries the `cli` gate.
 [[test]]

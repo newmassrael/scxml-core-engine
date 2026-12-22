@@ -283,4 +283,9 @@ where
     fn restore_cursors(&mut self, cursors: alloc::collections::BTreeMap<String, Vec<u8>>) {
         self.engine.restore_cursors(cursors);
     }
+
+    /// Whether the engine's configuration takes an entry of `journal` (docs/adr/0243, D5).
+    fn takes(&self, journal: &str) -> bool {
+        self.engine.takes(journal)
+    }
 }
