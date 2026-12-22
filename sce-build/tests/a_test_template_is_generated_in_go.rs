@@ -667,5 +667,5 @@ fn an_open_enum_and_a_list_of_records_are_written_by_their_types() {
 fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = unit_of(&dir, "echo_changed");
-    holds_each(&unit, &["copy(replaced[1:], []byte{0xFF})"]);
+    holds_each(&unit, &["copy(replaced[1:], []byte{0xff})"]);
 }

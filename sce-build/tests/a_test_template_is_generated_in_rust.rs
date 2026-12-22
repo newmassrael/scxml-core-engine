@@ -442,6 +442,6 @@ fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let unit = unit_of(&dir, "echo_changed");
     holds_each(
         &unit,
-        &[".as_mut_slice()[1..2].copy_from_slice(b\"\\xFF\")"],
+        &[".as_mut_slice()[1..2].copy_from_slice(b\"\\xff\")"],
     );
 }

@@ -937,5 +937,5 @@ fn a_value_of_an_open_enum_is_written_by_its_name_or_its_number() {
 fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = unit_of(&dir, "echo_changed");
-    holds_each(&unit, &["0xFF", ".data[2]"]);
+    holds_each(&unit, &["0xff", ".data[2]"]);
 }

@@ -703,5 +703,5 @@ fn a_record_or_an_enum_swift_does_not_write_is_refused_by_name() {
 fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = unit_of(&dir, "echo_changed", "EchoChanged");
-    holds_each(&unit, &["replaced.replaceSubrange(1..<2, with: [0xFF])"]);
+    holds_each(&unit, &["replaced.replaceSubrange(1..<2, with: [0xff])"]);
 }

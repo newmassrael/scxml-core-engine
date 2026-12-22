@@ -425,7 +425,7 @@ fn the_cookie_suite_is_exported() {
         "{}",
         export.types_module
     );
-    let tester = definition(&export.functions, "f_cookie_tester_in_cookie_configuration");
+    let tester = definition(&export.functions, "f_cookie_tester");
     for line in [
         "    [] sut.receive(batch_with_init) -> value (cookie := messages[1].initiation.cookie) {\n",
         "      settle.start;\n      sut.send(echo_changed(cookie));\n      goto echoing;\n",
