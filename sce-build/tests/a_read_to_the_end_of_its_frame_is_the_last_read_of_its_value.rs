@@ -9,6 +9,8 @@
 //! Kotlin, the Go, the Python and the Swift printer print both; every other
 //! backend refuses a codec whose encode makes the test by name.
 
+mod common;
+
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
 
@@ -452,6 +454,12 @@ fn one_field(name: &str, field: &str) -> String {
     )
 }
 
+/// A field of a byte.
+const BYTE: &str = r#"<sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+
+/// A payload to the end of the frame.
+const TAIL_PAYLOAD: &str = r#"<sce:field id="payload" sce:type="bytes" sce:byte="0" sce:bit-size="tail" sce:max-size="64"/>"#;
+
 /// A variant whose tag its caller supplies, of a byte (`0x0`, `0x1`) or a
 /// payload to the end of the frame (`0x3`).
 const BY_ENC: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -508,16 +516,9 @@ const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmln
 #[test]
 fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
     let docs = Documents::new("inner_arm");
-    let byte = r#"<sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
-    docs.write("unit", &one_field("unit", byte));
-    docs.write("zbuf", &one_field("zbuf", byte));
-    docs.write(
-        "tail_only",
-        &one_field(
-            "tail_only",
-            r#"<sce:field id="payload" sce:type="bytes" sce:byte="0" sce:bit-size="tail" sce:max-size="64"/>"#,
-        ),
-    );
+    docs.write("unit", &one_field("unit", BYTE));
+    docs.write("zbuf", &one_field("zbuf", BYTE));
+    docs.write("tail_only", &one_field("tail_only", TAIL_PAYLOAD));
     docs.write("by_enc", BY_ENC);
     for lang in [Language::Rust, Language::Cpp] {
         let text = sce_build::compile_forge_with_imports(
@@ -616,4 +617,101 @@ fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
         .collect();
     assert_eq!(asked.len(), 1, "{asked:?}\n{c11}");
     assert!(asked[0].contains("tail_only_reads_to_end("), "{}", asked[0]);
+}
+
+/// A variant on `header.kind` both of whose arms hold the whole of `by_enc`,
+/// each under an alias of its own, which `header.enc` dispatches: the bits
+/// lie outside the tag, so no arm holds one inner arm of the body.
+const TWO_ALIASES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="two_aliases">
+  <sce:import src="by_enc.scxml" kind="codec" as="first">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <sce:import src="by_enc.scxml" kind="codec" as="second">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="1"/>
+      <sce:flag name="enc" bit="4" width="2"/>
+    </sce:flags>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x0" type="first" default="true"/>
+      <sce:arm value="0x1" type="second"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+
+/// The `use` lines of `code` that it prints more than once.
+fn repeated_uses(code: &str) -> Vec<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    code.lines()
+        .filter(|line| line.starts_with("use "))
+        .filter(|line| !seen.insert(*line))
+        .collect()
+}
+
+/// A document a codec imports under two aliases is one module its Rust
+/// imports each name of once, and only where the unit names it: the set,
+/// generated as a build generates it, compiles as a crate that denies every
+/// warning. `two_aliases` holds `by_enc` whole under both aliases, so it
+/// names its view and its mirror once each; `ends_by_arm` holds only one inner
+/// arm of it under each, so it names `by_enc` by no import.
+///
+/// Turns red where the Rust codec prints the import line of each alias
+/// (`import_lines` in the generator), which `rustc` refuses as a name
+/// imported twice (E0252), and where it imports the mirror of a codec it
+/// holds only as inner arms (`EncodePlan::unheld_imports`), which it warns
+/// of as unused.
+#[test]
+fn a_document_imported_under_two_aliases_is_imported_once() {
+    if !common::shared_set::rustc_present() {
+        return;
+    }
+    let docs = Documents::new("two_aliases");
+    let set: Vec<(String, String)> = [
+        ("unit", one_field("unit", BYTE)),
+        ("zbuf", one_field("zbuf", BYTE)),
+        ("tail_only", one_field("tail_only", TAIL_PAYLOAD)),
+        ("by_enc", BY_ENC.to_string()),
+        ("ends_by_arm", ENDS_BY_ARM.to_string()),
+        ("two_aliases", TWO_ALIASES.to_string()),
+    ]
+    .into_iter()
+    .map(|(name, text)| (name.to_string(), text))
+    .collect();
+    let generated = common::shared_set::generated(&docs.0, &set, true);
+    let by_enc_uses = |name: &str| -> Vec<String> {
+        generated
+            .code(name)
+            .lines()
+            .filter(|line| line.starts_with("use ") && line.contains("by_enc::"))
+            .map(str::to_string)
+            .collect()
+    };
+    for name in ["ends_by_arm", "two_aliases"] {
+        let code = generated.code(name);
+        assert_eq!(repeated_uses(code), Vec::<&str>::new(), "{name}:\n{code}");
+    }
+    assert_eq!(by_enc_uses("ends_by_arm"), Vec::<String>::new());
+    assert_eq!(
+        by_enc_uses("two_aliases"),
+        [
+            "use super::by_enc::ByEncView;",
+            "use super::by_enc::ByEncOwned;"
+        ]
+    );
+    common::shared_set::compile_alone(
+        &docs.0.join("build"),
+        &generated,
+        &[
+            "unit",
+            "zbuf",
+            "tail_only",
+            "by_enc",
+            "ends_by_arm",
+            "two_aliases",
+        ],
+    )
+    .unwrap_or_else(|refused| panic!("the set compiles: {refused}"));
 }

@@ -926,6 +926,29 @@ impl<'m> EncodePlan<'m> {
         self.codec_names.get(alias).map_or(alias, String::as_str)
     }
 
+    /// The codecs the codec imports that a text printed from the plan names
+    /// nowhere: each the codec of known arms that each hold one inner arm of
+    /// it, chosen by the arm's own tag (docs/adr/0100 §1.2), that no other
+    /// arm, no embedded body and no list holds. Go refuses an import its file
+    /// does not use, and Rust warns of one, so neither imports them.
+    pub fn unheld_imports(&self) -> std::collections::BTreeSet<String> {
+        let held_elsewhere = |alias: &str| {
+            self.arms.iter().any(|arm| arm.held() == alias)
+                || self
+                    .model
+                    .fields
+                    .iter()
+                    .any(|field| codec_totality::child_alias(field) == Some(alias))
+        };
+        self.arms
+            .iter()
+            .filter(|arm| arm.inner.is_some())
+            .map(|arm| arm.codec)
+            .filter(|&alias| !held_elsewhere(alias))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The gate groups of the codec (docs/adr/0065 §6 R4): each holds the
     /// fields its gates decide, and a value presents them together.
     pub fn groups(&self) -> &[GateGroup] {

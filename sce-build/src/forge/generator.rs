@@ -731,11 +731,45 @@ fn rust_crossing_ctx(
 /// the import is compiled where one of those arms or identities is
 /// (docs/adr/0072). An import any build uses — a field's, an arm's or the
 /// catch-all's without a feature — has no entry.
+///
+/// Two imports of one document under two aliases print one line
+/// ([`import_lines`]), which is compiled where either is used: in every build
+/// where one of them is, else under the features of both. Each alias holds
+/// the features of its line.
 fn import_features(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-    import_features_by_alias(m, imports.iter().map(|imp| imp.alias.as_str()))
+    let by_alias = import_features_by_alias(m, imports.iter().map(|imp| imp.alias.as_str()));
+    imports
+        .iter()
+        .filter_map(|imp| {
+            let mut features = std::collections::BTreeSet::new();
+            for sharing in imports.iter().filter(|other| {
+                other.alias == imp.alias
+                    || (!imp.include_stmt.is_empty() && other.include_stmt == imp.include_stmt)
+            }) {
+                features.extend(by_alias.get(&sharing.alias)?.iter().cloned());
+            }
+            Some((imp.alias.clone(), features))
+        })
+        .collect()
+}
+
+/// The imports of `imports` a unit prints the line of, each line once: two
+/// imports of one document under two aliases, as two uses that read their
+/// body by different dispatched flags make, name it by one line, which Rust
+/// refuses twice (E0252) and Go refuses twice too. The first import of each
+/// line is kept, in order; an import that prints no line is kept as it is.
+/// Every lane's import printing reads its imports through this.
+pub(crate) fn import_lines<'a>(
+    imports: impl IntoIterator<Item = &'a ImportContext>,
+) -> Vec<&'a ImportContext> {
+    let mut lines = std::collections::BTreeSet::new();
+    imports
+        .into_iter()
+        .filter(|imp| imp.include_stmt.is_empty() || lines.insert(imp.include_stmt.as_str()))
+        .collect()
 }
 
 /// [`import_features`] of the imports of `m` whose aliases are `aliases`: the
@@ -2861,7 +2895,7 @@ fn build_template_imports(imports: &[ImportContext]) -> (bool, minijinja::Value,
     // be an unused one, which Go refuses and Rust warns of.
     let imports: Vec<&ImportContext> = imports.iter().filter(|i| !i.unspelled).collect();
     let has_imports = !imports.is_empty();
-    let all = minijinja::Value::from_serialize(&imports);
+    let all = minijinja::Value::from_serialize(import_lines(imports.iter().copied()));
     let stateful: Vec<&ImportContext> = imports.iter().copied().filter(|i| i.is_stateful).collect();
     let stateful_val = minijinja::Value::from_serialize(&stateful);
     (has_imports, all, stateful_val)
@@ -22785,21 +22819,19 @@ fn render_codec(
     // `sce:max-size` is absent (RFC §bytesguard-3 B2).
 
     l.insert_imports(&mut ctx, imports);
-    // docs/adr/0100 §1.2: a Go codec printed from its plan imports each package
-    // once, though two uses that need different dispatched flags import one
-    // document under two aliases, and does not import a codec it holds only as
-    // the body of known arms that each hold one inner arm of it, which its file
-    // names nowhere. Go refuses an import written twice and one not used.
+    // docs/adr/0100 §1.2: a Go codec printed from its plan does not import a
+    // codec it holds only as the body of known arms that each hold one inner
+    // arm of it, which its file names nowhere. Go refuses an import not used,
+    // and one written twice, which every lane's imports leave out
+    // (`import_lines`, read by `insert_imports`).
     if let Some((plan, _)) = &go_printed {
-        let unheld = go_source::unheld_imports(plan);
-        let mut lines: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        let unheld = plan.unheld_imports();
         let named: Vec<ImportContext> = imports
             .iter()
             .filter(|i| !i.unspelled && !unheld.contains(&i.alias))
             // docs/adr/0100 §3: nor an enum whose every field the document
             // fixes, which the file names nowhere (`enum_import_unnamed`).
             .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias)))
-            .filter(|i| lines.insert(i.include_stmt.as_str()))
             .cloned()
             .collect();
         if named.len() != imports.len() {
@@ -22825,14 +22857,23 @@ fn render_codec(
     // does not have (docs/adr/0077 §7). So the bare name is not imported.
     // Nor is an enum whose every field the document fixes (docs/adr/0100 §3):
     // the unit reads and writes such a field as the enum's carrier and names
-    // the enum nowhere (`enum_import_unnamed`).
+    // the enum nowhere (`enum_import_unnamed`). Nor is a codec the unit holds
+    // only as the inner arms of known arms (docs/adr/0100 §1.2), which it
+    // names by the codecs of those arms, in any form
+    // (`EncodePlan::unheld_imports`).
+    let rust_unheld = if matches!(l.lang, crate::generator::Language::Rust) && m.variant.is_some() {
+        crate::forge::encode_plan::EncodePlan::of(m, imports).unheld_imports()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     if matches!(l.lang, crate::generator::Language::Rust) {
-        let named: Vec<&ImportContext> = imports
-            .iter()
-            .filter(|i| !i.unspelled)
-            .filter(|i| !(i.kind == "codec" && i.codec_is_borrowed))
-            .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias)))
-            .collect();
+        let named = import_lines(
+            imports
+                .iter()
+                .filter(|i| !i.unspelled && !rust_unheld.contains(&i.alias))
+                .filter(|i| !(i.kind == "codec" && i.codec_is_borrowed))
+                .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias))),
+        );
         ctx.insert(
             "all_imports".into(),
             serde_json::to_value(&named).unwrap_or_default(),
@@ -23017,12 +23058,17 @@ fn render_codec(
             ),
         );
         // Each named through the module the import identity reached the unit
-        // by (`ImportContext::module`), as its import line is.
-        let owned_imports: Vec<serde_json::Value> = imports
-            .iter()
-            .filter(|i| i.kind == "codec" && i.codec_is_borrowed && !i.unspelled)
-            .map(|i| gated_use(&i.alias, format!("use {}::{}Owned;", i.module, i.type_name)).into())
-            .collect();
+        // by (`ImportContext::module`), as its import line is; none of a codec
+        // the unit holds only as inner arms (`rust_unheld`).
+        let owned_imports: Vec<serde_json::Value> = import_lines(imports.iter().filter(|i| {
+            i.kind == "codec"
+                && i.codec_is_borrowed
+                && !i.unspelled
+                && !rust_unheld.contains(&i.alias)
+        }))
+        .into_iter()
+        .map(|i| gated_use(&i.alias, format!("use {}::{}Owned;", i.module, i.type_name)).into())
+        .collect();
         ctx.insert(
             "owned_imports".into(),
             serde_json::Value::Array(owned_imports),

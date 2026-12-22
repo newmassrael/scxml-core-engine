@@ -143,29 +143,6 @@ fn printed_import<'i>(imports: &'i [ImportContext], alias: &str) -> Option<&'i I
         .find(|import| import.alias == alias && import.printed.is_some())
 }
 
-/// The codecs `plan` imports that the Go text of a codec printed from it names
-/// nowhere: each the codec of known arms that each hold one inner arm of it,
-/// chosen by the arm's own tag (docs/adr/0100 §1.2), that no other arm, no
-/// embedded body and no list holds. Go refuses an import its file does not
-/// use, so the printed codec does not import them.
-pub(super) fn unheld_imports(plan: &EncodePlan<'_>) -> BTreeSet<String> {
-    let held_elsewhere = |alias: &str| {
-        plan.arms.iter().any(|arm| arm.held() == alias)
-            || plan
-                .model
-                .fields
-                .iter()
-                .any(|field| crate::forge::codec_totality::child_alias(field) == Some(alias))
-    };
-    plan.arms
-        .iter()
-        .filter(|arm| arm.inner.is_some())
-        .map(|arm| arm.codec)
-        .filter(|&alias| !held_elsewhere(alias))
-        .map(str::to_string)
-        .collect()
-}
-
 /// [`unlowered_forms`] of a positional codec.
 fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<String> {
     let m = plan.model;
