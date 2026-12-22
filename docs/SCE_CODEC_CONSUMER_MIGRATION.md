@@ -9009,3 +9009,51 @@ was, as the last read of its codec.
 - **A list read to the end may hold an element that reads to the end only as its last**, which the encode of a
   value holds. A value that places one elsewhere writes octets that decode to another value; the codec's encode is to
   refuse it, a refusal ADR 0102's amendment of 2026-12-22 names as owed. Every decoded frame holds the rule already.
+
+## A build script builds for its target's class, and no value passes the stack (ADR 0086, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. A machine generated with a deployment, or by `sce-codegen generate`, keeps
+the storage it had. What changes is a machine a build script generates without naming a class, and which documents
+are accepted.
+
+- **`compile_scxml` builds for the class of Cargo's target.** `sce_build::compile_scxml`,
+  `compile_scxml_with_derives` and `compile_scxml_with_host_processors` name no class, and generated `Inline` before.
+  They now read the target Cargo builds the crate for (`CARGO_CFG_TARGET_OS`): on a hosted target (Linux, macOS,
+  Windows, Android, wasm and every other with a system) the machine keeps every text, byte string, list and map it
+  holds on the heap, so `<Machine>Storage` is `::sce_rust_runtime::portable::Heap`; on a target with no system or an
+  RTOS (`target_os` `none`, `espidf`, `nuttx`, `rtems`, `solid_asp3`) it stays `Inline`.
+- **What stops compiling.** A host that names the machine's storage as `Inline` where it builds a value the machine
+  takes (`SceString<16, Inline>`, `<Schema>Payload<Inline>`) names `machine::<Machine>Storage` instead, which follows
+  the class, or converts with `into_storage::<R>()` and `From` (ADR 0086 §16.3, item 3). A host that keeps the
+  machine `Inline` on a hosted target, as it did, states it:
+  `sce_build::compile_scxml_for_class(files, PlatformClass::Mcu)`. A build script that named `Ap` to avoid a stack
+  overflow may keep the call or return to `compile_scxml`; both generate `Heap` on a hosted target.
+- **A payload past the stack is refused by name.** The payload of each event a machine's typed channel carries is
+  held whole by every raise, inject and lift, and is measured, at least, as what it reserves in place; one past the
+  stack budget is `codegen/inline-value-over-stack-budget`, which names the payload, its largest field with its type
+  and bytes, and the budget, and no machine is written. The budget is the deployment's `platform.stack_budget`
+  (bytes), and 2 MiB where none is stated: the stack a thread a hosted Rust program spawns is given (`std::thread`
+  with `RUST_MIN_STACK` unset, a tokio worker). The repair is one of: keep the collections on the heap
+  (`platform.class: ap`, `--platform-class ap`, `compile_scxml_for_class(.., PlatformClass::Ap)`), lower the bounds,
+  or state the stack the machine's threads have.
+- **A machine past the stack has no by-value constructor.** A machine that reserves more in place than its stack
+  budget is generated, as before, but without the constructors that return it by value: `new`, `new_simulated`,
+  `new_with_session_id`, `new_with_checked_session_id`, `new_with_identity`, `open`, `open_with_identity`,
+  `new_const` and their `_simulated` forms, `Default`,
+  and `restore_with` and `restore` of its persisting trait. A host that called one gets a compile error that the
+  function does not exist (`E0599`; `E0277` for `Default`). It builds the machine where it lives instead:
+  `Engine::new_boxed_with(|slot| Ok::<_, ()>(<Machine>Policy::new_in_place(slot)))` in place of
+  `Engine::new(<Machine>Policy::new())`, `new_with_session_id_in_place(slot, id)` in place of
+  `new_with_session_id(id)` (its refusal is the initializer's error), `new_with_identity_in_place(slot, id,
+  incarnation)` in place of `new_with_identity(id, incarnation)` (the form a `wasm32-unknown-unknown` host, which
+  has no randomness the runtime reads, builds it by), `Engine::new_in_place_with` for a slot the
+  host places itself (a `static` of the machine is such a slot: a `MaybeUninit` written once as the program
+  starts, in place of `Engine::new_const(<Machine>Policy::new_const(id))`), and `restore_boxed` or
+  `restore_in_place` in place of `restore_with`. A machine that fits
+  keeps every constructor. Before this change the default budget did not exist, so a machine of `Inline` storage
+  over 2 MiB that a host built by value is the one to move; on a hosted target a build script now generates `Heap`,
+  whose machines rarely pass it.
+- **A deployment may state the stack its threads are given**: `platform.stack_budget: <bytes>` beside `class` and
+  `os`. Zero is refused where the deployment is read. A platform whose threads have more than 2 MiB states it to
+  keep the by-value constructors of a larger machine; one whose threads have less (a microcontroller's, a Windows
+  main thread's 1 MiB) states that, and is then held to it.
