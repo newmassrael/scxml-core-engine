@@ -751,6 +751,24 @@ text be the rest of its frame (`sce:type="string"` with `sce:bit-size="tail"`), 
 of the consumer's frames ends in one; that is a rule of texts, recorded in docs/adr/0099's amendment of 2026-12-17,
 Rust and C11 first as well.
 
+Amended 2026-12-22: `<sce:refuse>` of §2 and `until="unmatched"` of §5 land as a series of their own, as §3 did,
+since a consumer's clean-room codec lane reads frames that hold refused tags and lists ended by lookahead. That series
+is steps 2 to 5 below restricted to the two elements, Rust first: their grammar and validators with the xsd, the AST
+and the review page; exhaustiveness as a partition into arms, refusals in force in every build and the default arm,
+judged at each use for a peek-byte variant without default; the rules of a caller's tag held to the bits of the flag
+its importer dispatches it on; the FIRST and FOLLOW check of step 3, ahead of it; the four codes they raise
+(`codec/variant-refuse-unreachable`, `codec/variant-default-unreachable`, `codec/repeat-until-unmatched-element`,
+`codec/repeat-until-unmatched-ambiguous`) and the tag `codec/variant-arm-unreachable` names as left; R3's default arm
+without the tags a refusal in force covers; the fixtures `codec_variant_refuse.scxml` (§1.5's refusals on a four-bit
+tag, one under a feature), `codec_variant_refuse_peeked.scxml`, `codec_variant_refuse_by_enc.scxml`,
+`codec_repeat_until_unmatched.scxml`, `codec_repeat_until_unmatched_tail.scxml` and
+`codec_repeat_until_unmatched_message.scxml` with their bodies, byte cases and reject vectors; `TagRefused` and
+`TagUnmatched` on the Rust runtime with the two refusal reasons of a link; the Rust printer, the view's walk included.
+The corpus states the default build, every feature on; the build without a refusal's feature is read by the Rust
+lane's own test (`forge_variant_refuse.rs`). C++, C11, Go, Kotlin, Python and Swift refuse a codec that states
+either element by name until their steps, and their runtimes declare the two errors then. `empty-at-end` and the
+literal count of §6 are not of this series.
+
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
    SCE_FORGE.md §4.6.2 and §4.6.3; the appendix and catalog rows. Every printer spells the tree for the forms it
