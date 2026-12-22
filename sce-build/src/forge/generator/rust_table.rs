@@ -1103,6 +1103,34 @@ fn read_of(
                 counted,
             ))
         }
+        // docs/adr/0180, D6, amendment of 2026-12-22: a view that keeps the
+        // body of an identity as its view keeps it where the walk reads the
+        // body, by a type of the view's module (`KeepsBodies`), which the
+        // table's walker, generic over no view, is handed none of: the codec
+        // is printed, its unit saying why, and no build keeps the entry where
+        // another keeps the body.
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.known.iter().any(TlvKnown::keeps_its_body) => {
+            let kept: Vec<String> = admission
+                .known
+                .iter()
+                .filter(|known| known.keeps_its_body())
+                .map(|known| {
+                    format!(
+                        "the identity `{}` as its view (keep=\"{}\")",
+                        known.id_text,
+                        known.keep.as_deref().unwrap_or_default()
+                    )
+                })
+                .collect();
+            no(format!(
+                "the chain `{}` keeps the body of {}, which no table's walker reads",
+                f.id,
+                kept.join(" and of ")
+            ))
+        }
         // docs/adr/0199, D7: a table writes a list of the parts by the run
         // it is laid out as, and a chain placed by identity holds a place for
         // each identity, which no row states: the codec is written printed.
@@ -2379,6 +2407,65 @@ mod tests {
             why_not_a_table(&model_of(IMPORT, placed), &imports),
             Some(why)
         );
+    }
+
+    /// A view that keeps the body of an identity as its view keeps its codec
+    /// printed, the reason naming the identity and the field it keeps it in
+    /// (docs/adr/0180, D6, amendment of 2026-12-22); an identity known only
+    /// under a feature keeps its entry, which a table keeps, and so does one
+    /// that names no codec of its body.
+    ///
+    /// Turns red where `read_of` lays out a chain whose view keeps a body as
+    /// its view, or where `TlvKnown::keeps_its_body` holds for an identity a
+    /// feature gates or one whose body no codec reads.
+    #[test]
+    fn a_body_kept_as_its_view_keeps_the_codec_printed() {
+        let entry = codec_named("entry", "", ENTRY);
+        let imports = [entry_import("entry", entry.fields)];
+        let chain = |known: &str| {
+            format!(
+                r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="entry" sce:byte="1"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      {known}
+    </sce:tlv-chain>"#
+            )
+        };
+        let kept = chain(r#"<sce:known id="0x1" mandatory="false" body="stamp" keep="stamp"/>"#);
+        let why = NotATable(
+            "the chain `extensions` keeps the body of the identity `0x1` as its view \
+             (keep=\"stamp\"), which no table's walker reads"
+                .into(),
+        );
+        assert_eq!(
+            lower(&model_of(IMPORT, &kept), &imports, &SetShares::NOTHING).err(),
+            Some(why.clone())
+        );
+        assert_eq!(
+            why_not_a_table(&model_of(IMPORT, &kept), &imports),
+            Some(why)
+        );
+        for entry_kept in [
+            r#"<sce:known id="0x1" mandatory="false" body="stamp" keep="stamp" feature="stamped"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" keep="stamp"/>"#,
+        ] {
+            let model = model_of(IMPORT, &chain(entry_kept));
+            let BitSize::TlvChain {
+                admission: Some(admission),
+                ..
+            } = &model.fields[1].bit_size
+            else {
+                panic!("the second field is the chain");
+            };
+            assert!(
+                !admission.known[0].keeps_its_body(),
+                "{entry_kept} keeps its body"
+            );
+            assert_eq!(why_not_a_table(&model, &imports), None, "{entry_kept}");
+        }
     }
 
     /// A codec whose writer reads a consumer's value where it lies

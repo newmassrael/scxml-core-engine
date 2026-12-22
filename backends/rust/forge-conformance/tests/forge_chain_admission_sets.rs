@@ -533,7 +533,7 @@ fn where_the_feature_is_on_its_identity_is_known_and_kept() {
         view.shm.as_option().map(|e| e.header),
         Some(0x02 | MANDATORY | MORE)
     );
-    assert_eq!(view.timestamp.as_option().map(|e| e.header), Some(0x41));
+    assert_eq!(view.timestamp.as_option().map(|t| t.ext_size), Some(3));
 }
 
 /// With the feature off, 0x02 is an identity the chain does not know: its
@@ -554,7 +554,7 @@ fn where_the_feature_is_off_its_identity_is_unknown() {
     let mut cursor = SceCursor::new(&frame).admitting(&push::ADMISSION_LENIENT);
     let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
     assert!(view.shm.as_option().is_none(), "an unknown entry is kept");
-    assert_eq!(view.timestamp.as_option().map(|e| e.header), Some(0x41));
+    assert_eq!(view.timestamp.as_option().map(|t| t.ext_size), Some(3));
 }
 
 #[test]
@@ -720,20 +720,30 @@ fn a_target_outside_its_set_is_refused_and_one_inside_it_read() {
 }
 
 /// Read `frame` as `codec_admission_request`'s view, every chain judged by
-/// `set`: what the set does with it, and the header of the target entry the
-/// view keeps, if it keeps one.
-fn read_request_by(frame: &[u8], set: &'static AdmissionSet) -> (Verdict, Option<u8>) {
+/// `set`: what the set does with it, and the body of the target entry the
+/// view keeps, as the view of its codec, if it keeps one (docs/adr/0180, D6,
+/// amendment of 2026-12-22).
+fn read_request_by(
+    frame: &[u8],
+    set: &'static AdmissionSet,
+) -> (Verdict, Option<CodecAdmissionTargetView>) {
     let mut hook = Shown::default();
     let mut view = CodecAdmissionRequestView::default();
     let mut cursor = SceCursor::new(frame).admitting(set);
     let read = CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, &mut hook);
-    let kept = view.target.as_option().map(|entry| entry.header);
+    let kept = view.target.as_option().cloned();
     (verdict(read, &hook, &cursor, REQUEST), kept)
+}
+
+/// The target the body `body` holds, as the target's codec reads it.
+fn target_of(body: &[u8]) -> CodecAdmissionTargetView {
+    CodecAdmissionTargetView::decode(&mut SceCursor::new(body))
+        .unwrap_or_else(|e| panic!("{body:02x?}: the target's codec refused {e:?}"))
 }
 
 /// One document vector of the request's chain: its entries, what the
 /// document's set, `lenient` and `strict` do with the frame they make, the
-/// message carrying a timestamp, and the header of the target entry the view
+/// message carrying a timestamp, and the body of the target entry the view
 /// keeps where a set reads the frame.
 struct MarkedVector {
     note: &'static str,
@@ -741,7 +751,7 @@ struct MarkedVector {
     document: Verdict,
     lenient: Verdict,
     strict: Verdict,
-    kept: Option<u8>,
+    kept: Option<CodecAdmissionTargetView>,
 }
 
 /// docs/adr/0199, amendment of 2026-12-10: a known identity is whole, the
@@ -767,7 +777,7 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
             document: read(&[0x21, 0x34, 0x41]),
             lenient: read(&[0x21, 0x34, 0x41]),
             strict: read(&[0x21, 0x34, 0x41]),
-            kept: Some(0x24 | MANDATORY),
+            kept: Some(target_of(&TARGET[1..])),
         },
         MarkedVector {
             note: "a target entry not marked, its body outside the set: read past unread",
@@ -783,7 +793,7 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
             document: refused(0x31, true, Refusal::UnknownMandatory),
             lenient: read(&[0x34, 0x41]),
             strict: refused(0x31, true, Refusal::UnknownMandatory),
-            kept: Some(0x24 | MANDATORY),
+            kept: Some(target_of(&TARGET[1..])),
         },
         MarkedVector {
             note: "a target entry not marked before one that is: no repeat, the marked one kept",
@@ -791,7 +801,7 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
             document: read(&[0x34, 0x41]),
             lenient: read(&[0x34, 0x41]),
             strict: read(&[0x34, 0x41]),
-            kept: Some(0x24 | MANDATORY),
+            kept: Some(target_of(&TARGET[1..])),
         },
     ];
     for vector in &vectors {
@@ -942,4 +952,174 @@ fn the_hook_is_shown_each_known_body_as_the_view_its_codec_read() {
         Ok(())
     );
     assert_eq!(hook.shown, vec![ShownItem::Entry(PUSH, 0x43)]);
+}
+
+/// The body of the entry `entry` of the corpus (`source`'s `extensions`), the
+/// bytes past its header as `binary_model.py` writes them: a ZBuf's length and
+/// its bytes, a ZInt's one byte, a unit's none.
+fn body_of(entry: &serde_json::Value) -> Vec<u8> {
+    let byte = |value: &serde_json::Value| {
+        value
+            .as_u64()
+            .and_then(|b| u8::try_from(b).ok())
+            .filter(|b| *b < 0x80)
+            .expect("a byte the corpus writes as one")
+    };
+    let body = &entry["body"]["body"];
+    match entry["body"]["arm"].as_str() {
+        Some("codec_zenoh_ext_zbuf") => {
+            let bytes: Vec<u8> = body["value"]
+                .as_array()
+                .expect("a ZBuf holds its bytes")
+                .iter()
+                .map(byte)
+                .collect();
+            let mut out = vec![u8::try_from(bytes.len()).expect("a short ZBuf")];
+            out.extend(bytes);
+            out
+        }
+        Some("codec_zenoh_ext_zint") => vec![byte(&body["value"])],
+        _ => Vec::new(),
+    }
+}
+
+/// The set the corpus names `name`, of the codec whose sets are `sets`.
+fn set_named(name: &str, sets: &[(&str, &'static AdmissionSet)]) -> &'static AdmissionSet {
+    if name == "document" {
+        return &AdmissionSet::DOCUMENT;
+    }
+    sets.iter()
+        .find(|(named, _)| *named == name)
+        .map(|(_, set)| *set)
+        .unwrap_or_else(|| panic!("the corpus names the set {name}, which the codec does not"))
+}
+
+/// The rows of the corpus of `codec` (`tests/forge/conformance/numerical_reference.json`),
+/// written by `binary_model.py`, an independent reading of the page.
+fn corpus(codec: &str) -> Vec<serde_json::Value> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/forge/conformance/numerical_reference.json"
+    );
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let reference: serde_json::Value = serde_json::from_str(&text).expect("the reference is JSON");
+    reference["codecs"][codec]["sources"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the corpus holds the sources of {codec}"))
+        .clone()
+}
+
+/// docs/adr/0180, D6, amendment of 2026-12-22, and docs/adr/0225, D7: a field
+/// that keeps the body of a known identity its document reads by a codec holds
+/// that codec's view of the body of the entry every other lane's kept accessor
+/// answers, the place the corpus states for each set (docs/adr/0229, D4 and
+/// D6), and none where the corpus states none: the lanes differ in what the
+/// field holds, the body's view or its entry, and not in the value read through
+/// it. Held over every row of the corpus of the message, whose timestamp is
+/// kept so, and of the request, whose target is.
+///
+/// Turns red where the keep of the bodies `kept_bodies_item` of `rust_view.rs`
+/// prints keeps a body other than the last kept entry's, reads it by another
+/// codec, or keeps one where the corpus keeps none; or where the runtime's
+/// `keep_entry_body` hands a body other than the entry's past its header.
+#[test]
+fn a_kept_body_is_the_body_of_the_entry_the_corpus_keeps_under_every_set() {
+    let push_sets: [(&str, &'static AdmissionSet); 3] = [
+        ("lenient", &push::ADMISSION_LENIENT),
+        ("strict", &push::ADMISSION_STRICT),
+        ("audit", &push::ADMISSION_AUDIT),
+    ];
+    let request_sets: [(&str, &'static AdmissionSet); 2] = [
+        ("lenient", &request::ADMISSION_LENIENT),
+        ("strict", &request::ADMISSION_STRICT),
+    ];
+    let mut held = (0, 0);
+    for row in corpus("codec_admission_push") {
+        let frame: Vec<u8> = serde_json::from_value(row["encoded"].clone()).expect("a frame");
+        let entries = row["source"]["extensions"].as_array().expect("its entries");
+        for (name, verdict) in row["admission"].as_object().expect("its verdicts") {
+            if !verdict["refused"].is_null() {
+                continue;
+            }
+            let set = set_named(name, &push_sets);
+            let mut view = CodecAdmissionPushView::default();
+            let mut cursor = SceCursor::new(&frame).admitting(set);
+            CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut Shown::default())
+                .unwrap_or_else(|e| panic!("{name}: {frame:02x?} refused {e:?}"));
+            let body = verdict["kept"]["extensions"]["timestamp"]
+                .as_u64()
+                .map(|place| body_of(&entries[usize::try_from(place).expect("a place")]));
+            let expected = body.as_deref().map(|body| {
+                held.0 += 1;
+                CodecZenohTimestampExtView::decode(&mut SceCursor::new(body))
+                    .unwrap_or_else(|e| panic!("{body:02x?}: the timestamp's codec refused {e:?}"))
+            });
+            assert_eq!(
+                view.timestamp.as_option(),
+                expected.as_ref(),
+                "{name}: {frame:02x?}"
+            );
+        }
+    }
+    for row in corpus("codec_admission_request") {
+        let frame: Vec<u8> = serde_json::from_value(row["encoded"].clone()).expect("a frame");
+        let entries = row["source"]["extensions"].as_array().expect("its entries");
+        for (name, verdict) in row["admission"].as_object().expect("its verdicts") {
+            if !verdict["refused"].is_null() {
+                continue;
+            }
+            let (said, kept) = read_request_by(&frame, set_named(name, &request_sets));
+            assert!(
+                matches!(said, Verdict::Read(_)),
+                "{name}: {frame:02x?} {said:?}"
+            );
+            let expected = verdict["kept"]["extensions"]["target"]
+                .as_u64()
+                .map(|place| {
+                    held.1 += 1;
+                    target_of(&body_of(&entries[usize::try_from(place).expect("a place")]))
+                });
+            assert_eq!(kept, expected, "{name}: {frame:02x?}");
+        }
+    }
+    assert!(
+        held.0 > 0 && held.1 > 0,
+        "the corpus keeps no body of one of the codecs: {held:?}"
+    );
+}
+
+/// docs/adr/0180, D6, amendment of 2026-12-22: an observer's read judges no
+/// chain and reads no body (docs/adr/0229, D2), so a field that keeps a body as
+/// its view is none in it, where it kept the entry before; a participant's read
+/// of the same frame keeps the body.
+///
+/// Turns red where the runtime's `body_step_keeping` reads a body for a reader
+/// that carries no set.
+#[test]
+fn an_observers_read_keeps_no_body() {
+    let frame = request_frame(&[TARGET], &[TIMESTAMP]);
+    let mut view = CodecAdmissionRequestView::default();
+    let mut cursor = SceCursor::new(&frame).observing();
+    assert_eq!(
+        CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, &mut Shown::default()),
+        Ok(())
+    );
+    assert!(
+        view.target.as_option().is_none(),
+        "an observer keeps a target"
+    );
+    let frame = push_frame(&[TIMESTAMP]);
+    let mut view = CodecAdmissionPushView::default();
+    let mut cursor = SceCursor::new(&frame).observing();
+    assert_eq!(
+        CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut Shown::default()),
+        Ok(())
+    );
+    assert!(
+        view.timestamp.as_option().is_none(),
+        "an observer keeps a timestamp"
+    );
+    let mut cursor = SceCursor::new(&frame);
+    let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
+    assert_eq!(view.timestamp.as_option().map(|t| t.ext_size), Some(3));
 }

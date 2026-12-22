@@ -2844,6 +2844,17 @@ pub struct TlvKnown {
     pub line: Option<u32>,
 }
 
+impl TlvKnown {
+    /// Whether the Rust view keeps the body of this identity as the view of the codec its body
+    /// is read by, in place of its entry (docs/adr/0180, D6, amendment of 2026-12-22): it names
+    /// a field to keep in and the codec of its body, and every build knows it. One known only
+    /// under a feature keeps its entry: its body's codec is compiled only in a build with the
+    /// feature (docs/adr/0072), and the field is one of every build.
+    pub fn keeps_its_body(&self) -> bool {
+        self.keep.is_some() && self.body.is_some() && self.feature.is_none()
+    }
+}
+
 /// A value a chain reserves of a flag of its entries' identifier carrier (docs/adr/0199, D2).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

@@ -457,7 +457,9 @@ const BODY: &str = "codec_zenoh_ext_zint";
 
 /// The chains of a set whose two chains state one admission and read the body
 /// of 0x1 by [`BODY`], each document importing it under an alias of its own,
-/// and each view keeping the entry of 0x1.
+/// and each view keeping the entry of 0x2, whose body no codec reads, so its
+/// view is read by its table where its build makes tables (docs/adr/0180, D6,
+/// amendment of 2026-12-22).
 const READING: [(&str, &str); 2] = [
     ("codec_reads_a", "zint_body"),
     ("codec_reads_b", "ext_zint"),
@@ -473,8 +475,8 @@ fn reading_documents() -> Vec<(String, String)> {
     for (name, alias) in READING {
         let imports = format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="{alias}"/>"#);
         let known = format!(
-            r#"<sce:known id="0x1" mandatory="false" body="{alias}" keep="kept_one"/>
-      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#
+            r#"<sce:known id="0x1" mandatory="false" body="{alias}"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" keep="kept_two"/>"#
         );
         set.push((
             name.to_string(),
@@ -482,6 +484,112 @@ fn reading_documents() -> Vec<(String, String)> {
         ));
     }
     set
+}
+
+/// docs/adr/0180, D6, amendment of 2026-12-22, and docs/adr/0225, D7: a view
+/// that keeps the body of 0x1, which its document reads by [`BODY`], holds the
+/// body's view, read once where the walk reads the body; a reader whose set
+/// reads that body by another codec, the unit, reads it by the set's codec
+/// for the set's judgement and again by the document's for the field, which is
+/// none where the document's codec refuses the body the set admits; and an
+/// observer's read, which reads no body, keeps none. Generated alone and as a
+/// set, the codec compiles, every warning denied where its set shares its
+/// bodies, and reads so.
+///
+/// Turns red where the arm `kept_bodies_item` of `rust_view.rs` prints for a
+/// number other than the document's reads no second time, keeps what the
+/// set's codec read, or refuses the frame where the document's codec refuses;
+/// or where the runtime's `body_step_keeping` keeps a body for an observer.
+#[test]
+fn a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents() {
+    if !shared_set::rustc_present() {
+        return;
+    }
+    const UNIT: &str = "codec_zenoh_ext_unit";
+    const KEEPS: &str = "codec_keeps_its_body";
+    let mut set = documents(&[]);
+    for codec in [BODY, UNIT] {
+        let text = std::fs::read_to_string(resources().join(format!("{codec}.scxml")))
+            .expect("the body's codec is a fixture of the tree");
+        set.push((codec.to_string(), text));
+    }
+    set.push((
+        KEEPS.to_string(),
+        chain_codec_importing(
+            KEEPS,
+            &format!(
+                r#"<sce:import src="{BODY}.scxml" kind="codec" as="zint_body"/>
+  <sce:import src="{UNIT}.scxml" kind="codec" as="unit_body"/>
+  <sce:admission-set name="other">
+    <sce:body chain="extensions" id="0x1" codec="unit_body"/>
+  </sce:admission-set>"#
+            ),
+            r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="kept_one"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
+        ),
+    ));
+    for as_a_set in [false, true] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let codes = generated(dir.path(), &set, as_a_set);
+        let code = shared_set::flat(codes.code(KEEPS));
+        for said in [
+            "pub kept_one: ::sce_forge_runtime::codec::Maybe<super::codec_zenoh_ext_zint::",
+            "struct CodecKeepsItsBodyExtensionsKept",
+            ".keeping_bodies(_bodies_extensions)",
+        ] {
+            assert!(
+                code.contains(said),
+                "as a set {as_a_set}: {KEEPS} does not print `{said}`:\n{code}"
+            );
+        }
+        if as_a_set {
+            if let Err(refusal) = shared_set::compile_alone(
+                &dir.path().join(KEEPS),
+                &codes,
+                &[ENTRY, BODY, UNIT, KEEPS],
+            ) {
+                panic!("{KEEPS} does not compile beside its set's bodies:\n{refusal}");
+            }
+        }
+        // The kind byte, an entry of 0x1 whose body is one ZInt, the trailer;
+        // the same frame with a body no ZInt is, a byte that says another
+        // follows where none does.
+        let printed = probe(
+            &dir.path().join("build"),
+            &codes.modules(),
+            r#"
+use codec_keeps_its_body::{CodecKeepsItsBodyView, ADMISSION_OTHER};
+
+fn kept(mut cursor: SceCursor<'_>) -> String {
+    match CodecKeepsItsBodyView::decode(&mut cursor) {
+        Ok(view) => format!("{:?}", view.kept_one.as_option().map(|zint| zint.value)),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+fn main() {
+    let read = [0x00u8, 0x01, 0x05, 0x07];
+    let malformed = [0x00u8, 0x01, 0x80, 0x07];
+    println!("document {}", kept(SceCursor::new(&read)));
+    println!("document {}", kept(SceCursor::new(&malformed)));
+    println!("other {}", kept(SceCursor::new(&read).admitting(&ADMISSION_OTHER)));
+    println!("other {}", kept(SceCursor::new(&malformed).admitting(&ADMISSION_OTHER)));
+    println!("observer {}", kept(SceCursor::new(&read).observing()));
+}
+"#,
+        );
+        assert_eq!(
+            printed,
+            [
+                "document Some(5)",
+                "document ChainEntryRefused",
+                "other Some(5)",
+                "other None",
+                "observer None",
+            ],
+            "as a set {as_a_set}"
+        );
+    }
 }
 
 /// The walk of [`BODY`], at which each chain's bodies read the body of 0x1.
@@ -705,8 +813,8 @@ fn an_admission_and_the_numbers_it_holds_are_printed_once() {
         chain_codec_importing(
             BY_UNIT,
             &format!(r#"<sce:import src="{UNIT}.scxml" kind="codec" as="unit_body"/>"#),
-            r#"<sce:known id="0x1" mandatory="false" body="unit_body" keep="kept_one"/>
-      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" body="unit_body"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" keep="kept_two"/>"#,
         ),
     ));
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -1139,7 +1247,8 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
         r#"
 use ::sce_forge_runtime::codec::{
     walk_chain_with, Admits, ChainBodiesShown, ChainHook, ChainSite, ChainSiteRule,
-    EntryCarriers, EntryRefused, HoldsFirst, Judge, Kept, ListWalk, ListWalkWith, SceReader,
+    EntryCarriers, EntryRefused, HoldsFirst, Judge, KeepsBodies, Kept, ListWalk, ListWalkWith,
+    SceReader,
 };
 
 type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
@@ -1160,7 +1269,14 @@ impl<'f> ChainHook<'f, EntryView> for Walks {
         &mut self,
         reader: &mut SceReader<'f>,
         rule: ChainSiteRule<A>,
-        keep: &mut Kept<'_, EntryView, K, impl Judge<EntryView>, impl HoldsFirst<EntryView>>,
+        keep: &mut Kept<
+            '_,
+            EntryView,
+            K,
+            impl Judge<EntryView>,
+            impl HoldsFirst<EntryView>,
+            impl KeepsBodies<'f, Self>,
+        >,
     ) -> u32
     where
         Self: Sized,
@@ -1170,7 +1286,7 @@ impl<'f> ChainHook<'f, EntryView> for Walks {
         A::Bodies: ChainBodiesShown<'f, Self>,
     {
         self.0.push(core::any::type_name::<(W, A)>());
-        walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+        walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
     }
 }
 
@@ -1353,14 +1469,14 @@ fn main() {
     let repeated = [0x00u8, 0x82, 0x01, 0x02, 0x02, 0x07];
     let a = codec_reads_a::CodecReadsAView::decode(&mut SceCursor::new(&read))
         .expect("codec_reads_a reads the frame");
-    println!("a {}", a.kept_one.is_some());
+    println!("a {}", a.kept_two.is_some());
     println!(
         "a {}",
         verdict(codec_reads_a::CodecReadsAView::decode(&mut SceCursor::new(&repeated)))
     );
     let b = codec_reads_b::CodecReadsBView::decode(&mut SceCursor::new(&read))
         .expect("codec_reads_b reads the frame");
-    println!("b {}", b.kept_one.is_some());
+    println!("b {}", b.kept_two.is_some());
     println!(
         "b {}",
         verdict(codec_reads_b::CodecReadsBView::decode(&mut SceCursor::new(&repeated)))

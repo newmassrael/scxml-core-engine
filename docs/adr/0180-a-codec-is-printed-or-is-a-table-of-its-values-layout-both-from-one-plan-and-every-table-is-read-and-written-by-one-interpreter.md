@@ -161,6 +161,9 @@
 - Amended 2026-12-17 (section "Amendment of 2026-12-17"): D5's parts hold a text as the run of the texts a sender
   gathers it from, `Bounded<FrameTextRun<'a>, ..>`, held to its bound by their bytes together and written by the one
   write of a run.
+- Amended 2026-12-22 (section "Amendment of 2026-12-22"): D6's field of a kept identity whose body the document reads
+  by a codec, and which no feature gates, holds that codec's view of the body, read once by the walk; an observer's
+  read keeps none, and such a codec is printed in every build.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
@@ -722,6 +725,72 @@ does.
   the twin that holds them as its list, the flag of the first, a middle and the last entry with and without a list,
   the chain of no list, `size_of` to the length written, the frame read back, and the value of a query written and
   refused.
+
+## Amendment of 2026-12-22: a kept identity whose body a codec reads keeps the body's view
+
+D6 keeps the entry of an identity in its field. The walk reads the body of a known identity by its codec to judge it
+(ADR 0225, D7, second amendment of 2026-12-20), and then drops the view it read. A consumer that needs the body read
+it a second time from the entry the field held. The same consumer counted its read of a get, whose timestamp is such
+a body, against the reference implementation, and asked that the body be read once. The field now holds the view the
+walk reads.
+
+- **What the field holds.** An identity that states `keep` and `body` and no `feature` is kept as the body's view:
+  its field is `Maybe` of the view of the `body` codec (`Maybe<{module}::{Codec}View>`), not of the entry's. The
+  walk fills it from the one read of the body that judges it (`keep_entry_body`), so no body is read twice. Which
+  entry is kept does not change: the last one under `repeat="last"`, and a second one refuses the frame under
+  `repeat="refuse"`. An identity that states `keep` and no `body` keeps its entry. So does an identity whose body
+  only a set reads (ADR 0199, amendment of 2026-12-10), since the document names no codec for it.
+- **An identity known under a feature keeps its entry, so a field's type depends on the feature.** This follows
+  the tail precedent (amendment of 2026-12-18), where the parts hold a field only for an identity kept in every
+  build. A field holds a body's view only where every build of the document knows the identity and reads its body.
+  An identity a build may not know is held as the entry, as every kept entry is. As a result, the type of a kept
+  field depends on whether its identity states a `feature`: `Maybe` of the body's view without one, `Maybe` of the
+  entry's view with one. A document that adds or drops `feature` on such an identity changes the field's type.
+- **A set that reads the body by another codec.** Where the reader's set names another codec for the body (ADR 0199,
+  amendment of 2026-12-10), the walk reads the body by the set's codec, which judges the frame and is shown to the
+  hook as before. It then reads the body again by the document's codec for the field. Where the document's codec
+  refuses the body, the field is none and the frame stands: the set judges the frame, and the field is the
+  document's. Only such a reader reads a body twice.
+- **An observer's read keeps no body.** This is a change of behaviour. An observer's read
+  (`SceCursor::observing`, ADR 0229, D2) judges nothing and reads no body, so in it a field kept as a body's view
+  is none, where it held the entry before. A consumer that reads as an observer and needs the entry reads it from the
+  chain's list, or reads as a participant.
+- **No table keeps a body.** A table's walker keeps entries in slots and reads no body into one. A codec whose view
+  keeps a body as its view is therefore no table of its value's layout. Its unit says why, naming the chain, the
+  identity and its keep, as it does for `place="by-identity"` and `tail`, and every build prints it. A build that asks
+  for tables of every cold codec (`ColdCodecs::Tables`) generates it printed and does not refuse it.
+- **The keep holds a keeper of bodies as a type.** `Kept<'n, E, K, J, F, B = NoBodies>`, and
+  `Kept::keeping_bodies(keeper)` makes `B` the keeper's type. A keeper implements `KeepsBodies<'f, H>`: whether
+  it keeps a body (`KEEPS`, `false` for `NoBodies` alone, so a walk that keeps no body holds no test of it), how
+  many slots it holds after the slots of the entries (`SLOTS`), and `keep`, which reads, shows and keeps the body
+  of a slot. `walk_chain_with` and `ChainHook::walk` take the keep as
+  `&mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>`. The generator prints a
+  keeper for each chain that keeps a body as its view (`{Codec}{Chain}Kept`, a borrow of each such field) and hands
+  it to the walk beside the slots of the entries. An adapter around the consumer's hook was rejected: it would
+  forward every hook method of the codec's hook trait, a second copy of that trait for each codec.
+- **The lanes differ only in representation.** The other backends hold every entry in the value and answer the kept
+  accessor with the last entry of the identity (ADR 0229, D4). Rust's field holds the body of that same entry, read by
+  the document's codec. Read through either lane's accessor, the value is the same: the body of the last kept entry,
+  as the document's codec reads it. Where that codec refuses the body under a set that reads it by another, Rust holds
+  none, and the other lanes hold an entry whose body that codec refuses.
+  `a_kept_body_is_the_body_of_the_entry_the_corpus_keeps_under_every_set` (`forge_chain_admission_sets.rs`) holds
+  this. For every row of the corpus of `codec_admission_push` and `codec_admission_request` and every set that reads
+  the row, it checks the Rust field against the codec's read of the body of the entry `binary_model.py` keeps. That
+  is the place every other lane's harness holds its kept accessor to.
+- **What it costs.** The walk of a view that keeps a body as its view calls `keep_entry_body`, one function out of
+  line for each keeper and hook, once for each entry of such an identity, in place of `judge_entry_body` or
+  `read_entry_body`. The runtime's test counts those calls: one keep and no judgement or read for each such entry. It
+  counts calls, not instructions. The image's size and instructions are the consumer's to measure.
+- **Tests.** The runtime's `a_body_the_view_keeps_is_kept_as_its_view_by_the_walks_one_read`; the generator's
+  `a_body_kept_as_its_view_is_kept_in_a_slot_after_the_entries` and `a_body_kept_as_its_view_keeps_the_codec_printed`;
+  `a_view_that_keeps_a_body_as_its_view_is_printed_where_a_build_makes_tables` and
+  `a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents`, which compiles and runs a set whose
+  set reads the body by the unit while the document reads it by a ZInt; and in `forge_chain_admission_sets.rs`,
+  `an_observers_read_keeps_no_body` and the corpus test above.
+- **What moves.** The Rust goldens of `codec_walks_one_b` and `codec_walks_one_c`, the two goldens whose chains keep
+  an identity a codec reads the body of. The catalog's `codec_admission_push` and `codec_admission_request` hold no
+  golden; the conformance build generates them. No other backend's output, no byte a codec reads or writes, and no
+  verdict.
 
 ## Order of the changes
 

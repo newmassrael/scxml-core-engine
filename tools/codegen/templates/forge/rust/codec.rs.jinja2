@@ -1057,6 +1057,13 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 
 {{ field.view_chain_site_rule }}
 {% endif %}
+{# docs/adr/0180, D6, amendment of 2026-12-22: the keep of the bodies a view
+   keeps of the chain as their views, which its read hands the walk beside the
+   slots of its entries. A view that keeps one is no table (`lower_with`). #}
+{% if field.view_chain_bodies_kept is defined %}
+
+{{ field.view_chain_bodies_kept }}
+{% endif %}
 {% endfor %}
 {# The walk the form held in place of a hot body scans a chain with a walk of
    its own by: that walk, each entry read by its form held in place
