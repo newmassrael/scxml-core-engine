@@ -652,6 +652,93 @@ impl<'a> SceReader<'a> {
         inner
     }
 
+    /// One entry of a list that ends before a byte its element names no arm
+    /// for (`<sce:repeat until="unmatched">`, docs/adr/0100 §5.1), read through
+    /// `read`, the element's read: `None` where the list ends, which is where
+    /// the frame's bytes have ended or the element answers
+    /// [`CodecError::TagUnmatched`] having consumed nothing, the byte left for
+    /// what follows; `None` with the frame refused where the entry is refused;
+    /// and the entry where it is read.
+    ///
+    /// `past` says the list holds its `max-count` already: an entry whose tag
+    /// an arm names is then refused with [`CodecError::TooManyElements`],
+    /// before it is held, and one a refusal covers with
+    /// [`CodecError::TagRefused`], which a byte the element's grammar refuses
+    /// is, whatever the count.
+    ///
+    /// The element is read over a reader of its own that starts where this one
+    /// stands, so its refusal is seen before it is this frame's: that reader is
+    /// `Self::begin_entry`, and what it read is made this frame's by
+    /// `Self::end_entry`, each one function for every list of a program
+    /// (docs/adr/0138).
+    #[inline]
+    pub fn unmatched_entry<T>(
+        &mut self,
+        past: bool,
+        read: impl FnOnce(&mut SceReader<'a>) -> T,
+    ) -> Option<T> {
+        if self.remaining() == 0 {
+            return None;
+        }
+        let mut inner = self.begin_entry();
+        let value = read(&mut inner);
+        self.end_entry(&inner, past).then_some(value)
+    }
+
+    /// The reader one entry of [`Self::unmatched_entry`] is read through: the
+    /// bytes from where this reader stands, by its admission, nothing recorded.
+    #[inline(never)]
+    fn begin_entry(&self) -> SceReader<'a> {
+        SceReader {
+            place: self.place.part(self.place.rest),
+            fault: None,
+            over: false,
+        }
+    }
+
+    /// What the entry `inner` read, begun by `Self::begin_entry`, makes of
+    /// this frame, and whether it is an entry of the list: the end of the list
+    /// where it answered `TagUnmatched`; past the bound, the frame refused, by
+    /// `TagRefused` where a refusal covered a tag and by `TooManyElements`
+    /// where an arm named it; otherwise its bytes consumed and what it
+    /// recorded this frame's, as `Self::end_within` makes it.
+    ///
+    /// The element is a codec of no field of its own whose variant peeks its
+    /// first byte, and every variant on a peeked byte its arms read is
+    /// exhaustive where it is used (docs/adr/0100 §5.1, §5.2): so
+    /// `TagUnmatched` is the element's own answer, given before it consumed a
+    /// byte. A refusal is not told apart so: past the bound, a tag refused
+    /// inside an arm's body answers `TagRefused` as the element's own does.
+    #[inline(never)]
+    fn end_entry(&mut self, inner: &SceReader<'a>, past: bool) -> bool {
+        match inner.fault {
+            Some(CodecError::TagUnmatched) => false,
+            Some(refused @ CodecError::TagRefused { .. }) => {
+                if self.fault.is_none() {
+                    self.place.refused = inner.place.refused;
+                }
+                self.fail(refused);
+                false
+            }
+            _ if past => {
+                self.fail(CodecError::TooManyElements);
+                false
+            }
+            Some(refused) => {
+                if self.fault.is_none() {
+                    self.place.refused = inner.place.refused;
+                }
+                self.fail(refused);
+                false
+            }
+            None => {
+                self.place.rest = inner.place.rest;
+                self.over |= inner.over;
+                true
+            }
+        }
+    }
+
     /// What `inner`, begun by `Self::begin_within`, recorded, made this
     /// frame's: its refusal, the first of the two counting first, with the
     /// entry an admission refused where that is what it is, and a value past a
@@ -1122,6 +1209,97 @@ mod tests {
         assert_eq!(r.hold(Ok::<u8, CodecError>(3)), 3);
         assert_eq!(r.verdict(), Err(CodecError::InvalidUtf8));
     }
+    /// The element of a list that ends before a byte it names no arm for, by
+    /// hand: a byte below 8 begins an entry of two bytes, one from 0x18 up is
+    /// refused by the rule of ordinal 0, and any other is no tag of it.
+    fn element(r: &mut SceReader<'_>) -> u8 {
+        match r.peek_u8() {
+            0..=7 => r.take_array::<2>()[1],
+            0x18.. => {
+                r.fail(CodecError::TagRefused { rule: 0 });
+                0
+            }
+            _ => {
+                r.fail(CodecError::TagUnmatched);
+                0
+            }
+        }
+    }
+
+    /// docs/adr/0100 §5.1: the list reads entries while the element names
+    /// their tag and ends before the first byte it does not, which it leaves
+    /// unread. Turns red where `end_entry` reads `TagUnmatched` as a refusal.
+    #[test]
+    fn a_list_ends_before_a_byte_its_element_names_no_arm_for() {
+        let bytes = [1u8, 10, 2, 20, 0x09, 0x55];
+        let mut r = SceReader::new(&bytes);
+        let mut held = [0u8; 4];
+        let mut n = 0;
+        while let Some(entry) = r.unmatched_entry(false, element) {
+            held[n] = entry;
+            n += 1;
+        }
+        assert_eq!(
+            (&held[..n], r.position(), r.verdict()),
+            (&[10u8, 20][..], 4, Ok(()))
+        );
+        assert_eq!(r.rest(), &[0x09, 0x55]);
+        // A frame that ends after an entry ends the list there.
+        let mut whole = SceReader::new(&bytes[..4]);
+        while whole.unmatched_entry(false, element).is_some() {}
+        assert_eq!((whole.position(), whole.verdict()), (4, Ok(())));
+    }
+
+    /// docs/adr/0100 §5.1: a byte a refusal of the element covers refuses the
+    /// frame, whatever the count. Turns red where `end_entry` ends the list on
+    /// `TagRefused`.
+    #[test]
+    fn a_byte_the_element_refuses_refuses_the_frame() {
+        let bytes = [1u8, 10, 0x19, 0];
+        for past in [false, true] {
+            let mut r = SceReader::new(&bytes);
+            assert_eq!(r.unmatched_entry(false, element), Some(10));
+            assert_eq!(r.unmatched_entry(past, element), None);
+            assert_eq!(
+                r.verdict(),
+                Err(CodecError::TagRefused { rule: 0 }),
+                "past {past}"
+            );
+        }
+    }
+
+    /// docs/adr/0100 §5.1: past `max-count`, an entry an arm names is
+    /// refused with `TooManyElements` before it is held, and a byte no arm
+    /// names still ends the list. Turns red where `end_entry` ignores `past`.
+    #[test]
+    fn past_its_bound_the_list_refuses_an_entry_and_still_ends_on_an_unmatched_byte() {
+        let bytes = [1u8, 10, 2, 20];
+        let mut r = SceReader::new(&bytes);
+        assert_eq!(r.unmatched_entry(false, element), Some(10));
+        assert_eq!(r.unmatched_entry(true, element), None);
+        assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
+        let ends = [1u8, 10, 0x09];
+        let mut r = SceReader::new(&ends);
+        assert_eq!(r.unmatched_entry(false, element), Some(10));
+        assert_eq!(r.unmatched_entry(true, element), None);
+        assert_eq!((r.position(), r.verdict()), (2, Ok(())));
+    }
+
+    /// An entry the frame ends inside is the frame's refusal, as any read's is.
+    #[test]
+    fn an_entry_cut_short_is_the_frames_refusal() {
+        let bytes = [1u8, 10, 3];
+        let mut r = SceReader::new(&bytes);
+        assert_eq!(r.unmatched_entry(false, element), Some(10));
+        assert_eq!(r.unmatched_entry(false, element), None);
+        assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
+        assert_eq!(
+            r.unmatched_entry(false, element),
+            None,
+            "a failed frame reads no entry"
+        );
+    }
+
     #[test]
     fn a_negative_length_is_out_of_range_and_reads_nothing() {
         let bytes = [1u8, 2, 3];
