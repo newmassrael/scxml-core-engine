@@ -457,8 +457,10 @@ the profile, as on content-line.
 
 #### 4.4 Positional, once ADR 0100 lands
 
-A positional codec is a message type from step 8 of the landing order, after ADR 0100 lands; until then, a positional
-codec named as a message type is refused by name (`generate/unsupported-feature`, naming this record's step 8). Its
+A positional codec is a message type from step 2 of the landing order, since the amendment of 2026-12-21, which
+derives its record view there; step 5 generates it on Rust and step 6 on the other backends, each of which refuses it
+by name until then. The TTCN-3 export refuses a positional codec bound to no consumer's module by name
+(`generate/unsupported-feature`, naming this record's step 8) until step 8, after ADR 0100 lands, writes its rows. Its
 record view is its presented value (ADR 0058 §1), and every derived element is the encoding's, not a field: a length,
 a count, a flag a gate or an arm derives, a fixed value (ADR 0100 §3) and a tag are what a consumer's RAW module
 states with its own attributes (`LENGTHTO`, `PRESENCE`, `TAG`, `CROSSTAG`) and the reference binding reads from the
@@ -769,7 +771,8 @@ views derive under one name are `validation/duplicate-id`.
   variable reach outside the closures.
 - A codec named as a message type is refused by name where it would be generated: a template of one and a component
   that uses it (every backend), a configuration whose system port carries one, and the export of a suite that imports
-  one.
+  one. Step 3 lifted the export's refusal for a CBOR or a content-line codec, and step 5 the generators' on Rust
+  (`codegen_matrix::CODEC_MESSAGE_BACKENDS`); the other six keep it until step 6 lands on each.
 - C-1 and C-3 are `sce-build/tests/a_codec_is_a_message_type.rs`. C-2 holds every decoded case of the content-line
   and CBOR codecs of `numerical_reference.json`, converted to the record view, to the reader of the canonical form a
   trace's input is read by (`trace_check::read_canonical`); the Rust codec's own decode converted to the view is

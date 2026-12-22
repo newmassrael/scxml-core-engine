@@ -374,7 +374,7 @@ entry (`generate/unsupported-feature`). The exporter writes them into the types 
 | `union:X` | `union` with one alternative per case of `X`, named by its variant; a case that holds no record is an empty `record {}` | the tag is the alternative chosen, as ADR 0092 §1 makes it |
 | `float32`, `float64` | none | not in the profile (§8.1) |
 | an `event-schema` | `record` with one field per declared field, in declared order | |
-| a `codec` | the `record` of its record view | written from ADR 0102's step 3; until then the export refuses it by name (§11.9) |
+| a `codec` | the `record` of its record view | written since ADR 0102's step 3 for a CBOR or a content-line codec; a positional or a grammar codec that no binding binds to a consumer's module is refused by name until its step 8 (§11.9) |
 
 ## 7. The change to §scxml-D
 
@@ -1290,11 +1290,14 @@ order of work step 3 lands in a backend for a kind, generating a document of tha
 `codegen_matrix::TEST_SUITE_BACKENDS` list those that generate a template, a component, and the tables of a test
 with the port types they read.
 
-A codec message type (§6.3, ADR 0102 §1.1) is parsed and checked on every backend, and generated on none yet: a
-template whose type or a formal parameter's holds a codec's record view, a component that uses such a template, and a
-configuration whose system port carries a codec are refused by name (`generate/unsupported-feature`) on every
-backend, until ADR 0102's steps 5 and 6 lift the refusal for each; the TTCN-3 export refuses a suite that reaches an
-import of a codec until its step 3.
+A codec message type (§6.3, ADR 0102 §1.1) is parsed and checked on every backend and generated on those
+`codegen_matrix::CODEC_MESSAGE_BACKENDS` lists, Rust since ADR 0102's step 5: each record its record view derives is
+a unit `<name>_message`, and the configuration's unit declares the codec door of each codec type its system ports
+carry (§12.2). On every other backend a template whose type or a formal parameter's holds a codec's record view, a
+component that uses such a template, and a configuration whose system port carries a codec are refused by name
+(`generate/unsupported-feature`, naming the language), until ADR 0102's step 6 lifts the refusal for each. The
+TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) and refuses by name a positional or a
+grammar codec that no binding binds to a consumer's module, until its step 8.
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:
