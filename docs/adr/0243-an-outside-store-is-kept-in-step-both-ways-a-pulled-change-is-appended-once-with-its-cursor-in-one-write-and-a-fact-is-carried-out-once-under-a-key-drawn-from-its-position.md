@@ -833,6 +833,42 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    kept under the machine's name in the store and below the entry that waits, says which follower holds it. Test:
    `an_entry_that_waits_is_handed_again_by_the_next_process`, beside the test of step 5.
 
+**The formal level and the page, of pull and takes** (`sce-build/src/formal/`, `sce-build/src/forge/pseudo.rs` and
+`unpseudo.rs`):
+
+1. **A call that pulls is a call that waits whose cursor is the platform's.** The model of a call
+   (`formal::seam_model::CallReader::call`) gives it no argument for the cursor, which no `<param>` gives and the
+   model holds no value of, and refuses by name a contract clause that reads it. Its completion is held for a step of the
+   environment as step 3 holds every waiting call's (`Complete`), and the rules the checked caller holds the page to
+   (D2) are a clause the call checks over what the completion carries: an outcome but `pulled` carries no `next` and
+   no change, and `pulled` no more changes than a page's bound (`journal_page`); a body that breaks one breaches the
+   contract. The page and the cursor it moves are the stream's, which the document never reads: `OutsideStore.tla`
+   (step 1) models the write that appends them, and the document's model holds the record the call answers. Tests:
+   `a_call_that_pulls_holds_its_completion_and_the_rules_of_its_page`,
+   `a_pull_whose_contract_reads_its_cursor_is_refused_by_name` (fixture `formal_seam_call/puller.scxml`).
+2. **Takes is a guard of the environment's step.** `AppendixD.tla` gains the table `Takers`, the tag of each entry of
+   a journal a state takes to the states that take the journal, and `Handed(e)`, which `Arrive` asks: such an entry
+   comes from outside only while one of those states is active. The inbox is no variable of the model. An entry held
+   is one the environment has not given yet, and as it gives entries in any order, holding one with every later entry
+   of its journal leaves the document the behaviours the pool leaves it. Which events are entries of a journal only
+   the deployment says, so a model read under its deployment carries them (`SCXMLModel::followed_journals`, read by
+   `mesh::topology::followed_journal_entries`, of which `followed_entry_events` is now the union). The generator
+   refuses by name a journal states take of a machine read with no deployment, one the machine does not follow, and an
+   event that is an entry of two journals the machine follows, one of them taken: the model holds an event by its
+   name, which names no journal. The second encoding (JANI) holds the same guard. Tests:
+   `a_state_that_takes_a_journal_holds_its_entries_from_the_machine`,
+   `an_entry_of_a_journal_comes_only_where_a_state_takes_it`, `the_entries_of_an_observed_stream_are_of_no_machine`.
+3. **What is left to a later round, by name.** No run of `docs/formal/models.json` takes a journal yet, so no checker
+   has run a model with `Handed` taken out; the unit tests hold the text and the second encoding's steps, and a run
+   whose deployment follows a taken journal is the next fixture of the formal round. A member of a deployment's
+   product read with no deployment is refused for a state that takes a journal, as a machine alone is.
+4. **The page writes both and reads both back.** A state's `takes <journal>...`, a seam call's
+   `operation <alias>.<operation>` and `observes <stream>`, and an event schema field's `valid-time from` are
+   written and read back to the same page; a seam operation's `waits` and `pull page <records>...` are written, as a
+   seam's page is, which no reader reads back. Tests: `a_state_that_takes_journals_reads_back_taking_them`,
+   `a_call_of_a_seam_that_pulls_reads_back_with_its_stream`, `a_valid_time_field_reads_back_marked`,
+   `an_operation_that_waits_and_pulls_says_so_on_its_page`.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:
