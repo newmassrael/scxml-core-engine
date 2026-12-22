@@ -26,6 +26,7 @@ pub mod check_once;
 pub(crate) mod codec_call;
 pub mod codec_constraints;
 pub mod codec_door;
+pub mod codec_end;
 pub mod codec_failure;
 pub mod codec_format;
 pub mod codec_roles;

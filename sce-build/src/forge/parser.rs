@@ -13100,7 +13100,8 @@ fn parse_codec_embed_from_node(
 /// declare it earlier, widen/narrow the bit-size, switch to
 /// dotted form). No new diagnostic.
 /// SCE Forge layout rule: a field that reads to the end of the frame (a
-/// `<sce:field sce:bit-size="tail">`, or a `<sce:repeat until-eof="true">`)
+/// `<sce:field sce:bit-size="tail">`, a `<sce:repeat until-eof="true">`, or a
+/// `<sce:tlv-chain>` that ends where the frame does)
 /// consumes every remaining frame byte by definition, so no field can follow
 /// it on the wire — a trailing field is unreachable because the read to the
 /// end has already eaten its bytes. Reject the contradictory layout at parse
@@ -13158,6 +13159,16 @@ fn read_to_end_refused(
             "true",
             "a list read to the end of the frame consumes the rest of it",
             ". Use count=\"<field>\" if a field states how many entries the list holds",
+        ),
+        BitSize::TlvChain {
+            terminate_on: TlvTerminateStrategy::ExhaustOrDepth,
+            ..
+        } => (
+            "terminate-on",
+            "exhaust-or-depth",
+            "a chain that ends where the frame does consumes the rest of it",
+            ". Use terminate-on=\"entry-flag\" if a flag of each entry says whether another \
+             follows",
         ),
         _ => return None,
     };

@@ -53659,6 +53659,19 @@
       "rejects": [
         {"why": "the body's text FF FE is no UTF-8, inside the bytes size bounds", "encoded": [3, 1, 255, 254, 0], "error": "invalid-utf8"}
       ]
+    },
+    "codec_read_to_end_list": {
+      "fixture": "CodecReadToEndList",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a list read to the end of the frame whose entries may read to the end of it too: only the last entry may hold its payload, and the encode refuses a value whose payload is there in an entry another follows (docs/adr/0102, amendment of 2026-12-22).",
+      "sources": [
+        {"source": {"items": []}, "encoded": [], "note": "no entry: an empty frame"},
+        {"source": {"items": [{"flags": 0, "payload": null}, {"flags": 0, "payload": null}]}, "encoded": [0, 0], "note": "two entries of no payload, a byte each"},
+        {"source": {"items": [{"flags": 0, "payload": null}, {"flags": 1, "payload": [1, 2, 3]}]}, "encoded": [0, 1, 1, 2, 3], "note": "the last entry's payload is the rest of the frame"}
+      ],
+      "refused": [
+        {"source": {"items": [{"flags": 1, "payload": [9]}, {"flags": 0, "payload": null}]}, "error": "read-to-end-not-last", "note": "a payload in the first of two entries: the decode would read the second as its payload"},
+        {"source": {"items": [{"flags": 1, "payload": []}, {"flags": 1, "payload": [7]}]}, "error": "read-to-end-not-last", "note": "an empty payload is there, and reads the rest of the frame too"}
+      ]
     }
   },
   "string_lookups": {

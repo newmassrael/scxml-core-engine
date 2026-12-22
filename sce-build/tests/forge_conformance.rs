@@ -7603,10 +7603,10 @@ fn a_chain_membership_predicate_or_entry_id_that_is_wrong_is_refused_with_its_re
             "holds 4 bits",
         ),
         (
-            "a chain that ends only with the frame",
+            "a chain that ends only with the frame, before the field it gates",
             r#"entry-id="header.ext_id""#,
             "ext.has(1)",
-            "ends only when the frame does",
+            "so it must be the last read of the codec",
         ),
         (
             "entry-id-except without entry-id",
@@ -7738,6 +7738,35 @@ fn a_chain_membership_predicate_or_entry_id_that_is_wrong_is_refused_with_its_re
     assert!(
         message.contains("not declared earlier"),
         "forward reference must say so; got: {message}"
+    );
+
+    // A chain that ends only with the frame is its codec's last read, so no
+    // field follows it for a '.has(…)' predicate to gate: its identifier is
+    // refused unless a bind or an admission reads it.
+    let last = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="chain_has_last">
+  <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
+  <datamodel>
+    <sce:field id="lead" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="ext" type="codec_zenoh_ext_entry" sce:byte="1"
+                   max-depth="4" entry-id="header.ext_id"/>
+  </datamodel>
+</scxml>"#;
+    let message = match sce_build::compile_forge_with_imports(
+        last,
+        sce_build::DocumentLabel::symmetric("chain_has_last"),
+        sce_build::generator::Language::Rust,
+        &resource_dir(),
+        &sce_build::ForgeCompileOptions::default(),
+    ) {
+        Ok(_) => panic!("an identifier of a chain that ends with the frame must be refused"),
+        Err(e) => e.error.to_string(),
+    };
+    assert!(
+        message.contains("ends only when the frame does"),
+        "an identifier no field after the chain reads must say so; got: {message}"
     );
 }
 

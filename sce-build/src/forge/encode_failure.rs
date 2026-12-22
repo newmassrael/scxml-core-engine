@@ -42,17 +42,23 @@ pub enum EncodeFailure {
     /// docs/adr/0100 §6): the failure a decode answers the frame that holds
     /// it with.
     BytesAllZero,
+    /// A value a held codec reads to the end of the frame with where another
+    /// read follows it in the value (docs/adr/0102, amendment of 2026-12-22):
+    /// its decode would read what follows as its own. No decode answers it,
+    /// since the frame such a value would have is another value's.
+    ReadToEndNotLast,
 }
 
 impl EncodeFailure {
     /// Every refusal, in declaration order: the set `parse` accepts.
-    pub const ALL: [EncodeFailure; 6] = [
+    pub const ALL: [EncodeFailure; 7] = [
         EncodeFailure::LengthOutOfRange,
         EncodeFailure::PresentIfMismatch,
         EncodeFailure::InconsistentSource,
         EncodeFailure::VleWidthOverflow,
         EncodeFailure::ValueOutOfRange,
         EncodeFailure::BytesAllZero,
+        EncodeFailure::ReadToEndNotLast,
     ];
 
     /// The kebab-case name a refused case of the oracle states as its `error`.
@@ -64,6 +70,7 @@ impl EncodeFailure {
             EncodeFailure::VleWidthOverflow => "vle-width-overflow",
             EncodeFailure::ValueOutOfRange => "value-out-of-range",
             EncodeFailure::BytesAllZero => "bytes-all-zero",
+            EncodeFailure::ReadToEndNotLast => "read-to-end-not-last",
         }
     }
 
@@ -91,6 +98,7 @@ impl EncodeFailure {
             EncodeFailure::VleWidthOverflow => RefusalKind::VarintOutOfRange,
             EncodeFailure::ValueOutOfRange => RefusalKind::ValueOutOfRange,
             EncodeFailure::BytesAllZero => RefusalKind::BytesAllZero,
+            EncodeFailure::ReadToEndNotLast => RefusalKind::ReadToEndNotLast,
         }
     }
 
@@ -105,7 +113,8 @@ impl EncodeFailure {
             EncodeFailure::BytesAllZero => Some(CodecFailure::BytesAllZero),
             EncodeFailure::LengthOutOfRange
             | EncodeFailure::PresentIfMismatch
-            | EncodeFailure::InconsistentSource => None,
+            | EncodeFailure::InconsistentSource
+            | EncodeFailure::ReadToEndNotLast => None,
         }
     }
 
@@ -150,6 +159,9 @@ impl EncodeFailure {
                 EncodeFailure::BytesAllZero => {
                     "::sce_forge_runtime::codec::CodecError::BytesAllZero"
                 }
+                EncodeFailure::ReadToEndNotLast => {
+                    "::sce_forge_runtime::codec::CodecError::ReadToEndNotLast"
+                }
             },
             Language::Cpp => match self {
                 EncodeFailure::LengthOutOfRange => "::SCE::Forge::CodecError::LengthOutOfRange",
@@ -158,6 +170,7 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => "::SCE::Forge::CodecError::VleWidthOverflow",
                 EncodeFailure::ValueOutOfRange => "::SCE::Forge::CodecError::ValueOutOfRange",
                 EncodeFailure::BytesAllZero => "::SCE::Forge::CodecError::BytesAllZero",
+                EncodeFailure::ReadToEndNotLast => "::SCE::Forge::CodecError::ReadToEndNotLast",
             },
             // The runtime's exception class, which the harness names through
             // the module it imports whole.
@@ -168,6 +181,7 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => "sce_forge_runtime.codec.VleWidthOverflow",
                 EncodeFailure::ValueOutOfRange => "sce_forge_runtime.codec.ValueOutOfRange",
                 EncodeFailure::BytesAllZero => "sce_forge_runtime.codec.BytesAllZero",
+                EncodeFailure::ReadToEndNotLast => "sce_forge_runtime.codec.ReadToEndNotLast",
             },
             // The case of the runtime's typed `CodecError` a printed encode
             // throws (docs/adr/0099), which `#expect(throws:)` compares with.
@@ -178,6 +192,7 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => "CodecError.vleWidthOverflow",
                 EncodeFailure::ValueOutOfRange => "CodecError.valueOutOfRange",
                 EncodeFailure::BytesAllZero => "CodecError.bytesAllZero",
+                EncodeFailure::ReadToEndNotLast => "CodecError.readToEndNotLast",
             },
             // The runtime's error object, which the harness names whole, as
             // it names every declaration of a case.
@@ -198,6 +213,9 @@ impl EncodeFailure {
                     "com.sce.forge.runtime.CodecError.ValueOutOfRange"
                 }
                 EncodeFailure::BytesAllZero => "com.sce.forge.runtime.CodecError.BytesAllZero",
+                EncodeFailure::ReadToEndNotLast => {
+                    "com.sce.forge.runtime.CodecError.ReadToEndNotLast"
+                }
             },
             // The runtime's sentinel of the refusal's name, which a printed
             // encode returns unwrapped (`go_source::refusal`), so the harness
@@ -210,6 +228,7 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => "codec.ErrVLEWidthOverflow",
                 EncodeFailure::ValueOutOfRange => "codec.ErrValueOutOfRange",
                 EncodeFailure::BytesAllZero => "codec.ErrBytesAllZero",
+                EncodeFailure::ReadToEndNotLast => "codec.ErrReadToEndNotLast",
             },
             // The C runtime's status codes (`sce/c/forge/codec.h`).
             Language::C11 => match self {
@@ -219,6 +238,7 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => "SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW",
                 EncodeFailure::ValueOutOfRange => "SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE",
                 EncodeFailure::BytesAllZero => "SCE_FORGE_CODEC_BYTES_ALL_ZERO",
+                EncodeFailure::ReadToEndNotLast => "SCE_FORGE_CODEC_READ_TO_END_NOT_LAST",
             },
         }
     }

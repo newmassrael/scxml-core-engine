@@ -2,13 +2,15 @@
 <!--
   A batch, the units of a frame read to its end (docs/adr/0102, amendment of
   2026-12-22). A unit may be a carry, whose envelopes are read to the end of
-  the frame too, so a carry is the last unit a decode reads:
+  the frame too, so a carry is the last unit a decode reads, and the encode
+  refuses a value that holds one before another unit (read-to-end-not-last):
 
     units: list<record:codec_message_unit>[4]
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_message_batch">
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_message_batch">
   <sce:import src="codec_message_unit.scxml" kind="codec" as="unit"/>
   <datamodel>
     <sce:repeat id="units" type="unit" sce:byte="0" until-eof="true" max-count="4"/>
