@@ -327,13 +327,14 @@
 //!       peek-flag <name> bit <n> width <n> [value <v>]
 //!       tag-except <f>.<flag> (one per flag)
 //!       arm <n> [feature <name> [crosses]] -> <alias> [default]
+//!       refuse mask <m> value <v> [feature <name>]
 //!       default-arm <n> [feature <name> crosses] -> <alias> [default]
 //!     test <hex> @line <n>
 //!       <name> = (bool|uint|int|bytes|string) <literal>
 //! ```
 //!
 //! A `<bit-size>` is `fixed <n>`, `tail`, `length-ref`, `vle <n>`,
-//! `repeat (length-field <f>|until-eof)`, `embed`, or
+//! `repeat (length-field <f>|until-eof|until-unmatched)`, `embed`, or
 //! `tlv-chain max-depth <n> terminate <s>`.
 //!
 //! A codec's bound (`max-size`, `max-count`, `max-depth`, `max-values`) is
@@ -5373,6 +5374,7 @@ fn bit_size_words(b: &BitSize, depth_limit: Option<&str>) -> String {
         BitSize::Repeat { count_ref } => match count_ref {
             CountRef::LengthField(f) => format!("repeat length-field {}", text(f)),
             CountRef::UntilEof => "repeat until-eof".to_string(),
+            CountRef::UntilUnmatched => "repeat until-unmatched".to_string(),
         },
         // The entry identifier, the flag-inputs the chain supplies entry by
         // entry and its admission are clause lines of their own (`entry-id …`,
@@ -6095,6 +6097,19 @@ fn render_codec_variant(v: &CodecVariant, out: &mut Out<'_>) {
             );
             if a.is_default {
                 line.push_str(" default");
+            }
+            out.line(&line);
+        }
+        // Each rule that refuses tags no arm names, by its author's spelling,
+        // the feature it is in force under last (docs/adr/0100 §2.1).
+        for r in &v.refusals {
+            let mut line = format!(
+                "refuse mask {} value {}",
+                text(&crate::source_literal::as_written(&r.mask_text, r.mask)),
+                text(&crate::source_literal::as_written(&r.value_text, r.value))
+            );
+            if let Some(feature) = &r.feature {
+                line.push_str(&format!(" feature {}", text(feature)));
             }
             out.line(&line);
         }

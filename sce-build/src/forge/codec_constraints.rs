@@ -14,9 +14,12 @@
 //! - the flags a list such as `entry-id-except` leaves out of a carrier's
 //!   value, and the bits that remain ([`resolve_excepted`]);
 //! - the tag partition of a variant on a whole own field: the discriminant's
-//!   mask and domain, the named arms, the tags the default arm is admitted
-//!   with, and the bits a dispatched use inside the tag takes
-//!   ([`TagPartition`]);
+//!   mask and domain, the named arms, the refusals in force in every build,
+//!   the tags the default arm is admitted with, and the bits a dispatched use
+//!   inside the tag takes ([`TagPartition`]);
+//! - the tag domain of any variant, and whether its arms and its refusals
+//!   cover it, with a tag they leave where they do not ([`TagDomain`],
+//!   [`unclaimed_tag`]);
 //! - every use of an imported codec as a body, an embed, an arm or the default
 //!   arm, with the flag a `<sce:variant-dispatch>` on its import names there
 //!   ([`body_uses`]), and how an arm's use comes by those bits
@@ -26,9 +29,16 @@
 //!   bits of a carrier its fixed flags hold together ([`fixed_flag_bits`]);
 //! - each field whose values the document narrows, an integer to a range or a
 //!   byte string to one that holds a byte that is not zero
-//!   ([`value_constraints`]).
+//!   ([`value_constraints`]);
+//! - the bytes that can begin an element of a list that ends before a byte its
+//!   element names no arm for, and the bytes that can begin what follows it
+//!   ([`ListFirst`], [`peek_variant_starts`], [`fixed_first_bytes`]).
 
-use crate::forge::model::{CodecField, CodecModel, FlagDef, ValueRange, VariantArm};
+use std::collections::BTreeSet;
+
+use crate::forge::model::{
+    CodecField, CodecModel, CodecVariant, Endian, FlagDef, ValueRange, VariantArm, VariantRefusal,
+};
 
 /// The bits `width` wide that start at `bit`, as a mask over the carrier's
 /// integer value: the numbering the flag getters and setters use.
@@ -199,6 +209,10 @@ pub struct TagPartition {
     pub mask: u64,
     /// The tag each named arm is chosen by, in declaration order.
     pub named: Vec<u64>,
+    /// The refusals in force in every build, each `(mask, value)`: those that
+    /// name no feature (docs/adr/0100 §2.2). No tag they cover reaches the
+    /// default arm in any build.
+    pub refused: Vec<(u64, u64)>,
     /// Whether the variant has a `<sce:default>` arm.
     pub catch_all: bool,
 }
@@ -218,19 +232,22 @@ impl TagPartition {
             carrier,
             &variant.tag_except,
             &variant.arms,
+            &in_force_everywhere(&variant.refusals),
             variant.default_arm.is_some(),
         )
         .ok()
     }
 
     /// The partition of a variant whose tag is the whole field `carrier`,
-    /// less the flags `tag_except` names, with the arms `arms` and, where
+    /// less the flags `tag_except` names, with the arms `arms`, the refusals
+    /// `refused` in force in every build, each `(mask, value)`, and, where
     /// `catch_all`, a default arm: the excepted flags resolved by
     /// [`resolve_excepted`], as `entry-id-except` resolves them.
     pub fn resolve(
         carrier: &CodecField,
         tag_except: &[String],
         arms: &[VariantArm],
+        refused: &[(u64, u64)],
         catch_all: bool,
     ) -> Result<Self, ExceptRefusal> {
         let width = carrier.sce_type.int_bit_width().unwrap_or(64);
@@ -246,6 +263,7 @@ impl TagPartition {
             excepted,
             mask,
             named: arms.iter().map(|arm| arm.value).collect(),
+            refused: refused.to_vec(),
             catch_all,
         })
     }
@@ -287,9 +305,16 @@ impl TagPartition {
     }
 
     /// Whether the default arm is admitted with `tag`: a tag of the domain no
-    /// arm names, where the variant has a default arm.
+    /// arm names and no refusal in force in every build covers, where the
+    /// variant has a default arm (docs/adr/0100 §2.3).
     pub fn default_admits(&self, tag: u64) -> bool {
-        self.catch_all && self.in_domain(tag) && !self.named.contains(&tag)
+        self.catch_all
+            && self.in_domain(tag)
+            && !self.named.contains(&tag)
+            && !self
+                .refused
+                .iter()
+                .any(|&(mask, value)| tag & mask == value)
     }
 
     /// Whether the flag `flag` of the carrier lies inside the tag: every bit
@@ -321,25 +346,21 @@ impl TagPartition {
     }
 
     /// Whether some tag the default arm is admitted with gives the covered flag
-    /// `flag` the value `value`.
+    /// `flag` the value `value`: a tag of the domain whose flag holds `value`
+    /// that no arm names and no refusal in force in every build covers.
     pub fn default_hands(&self, flag: &FlagDef, value: u64) -> bool {
         let fits = flag.width >= 64 || value >> flag.width == 0;
         if !self.catch_all || !self.covers(flag) || !fits {
             return false;
         }
-        // The tags of the domain whose flag holds `value`: every other bit of
-        // the discriminant is free.
-        let free = self.domain_bits() - flag.width;
-        let named = self
-            .named
-            .iter()
-            .filter(|&&tag| self.in_domain(tag) && self.bits_of(tag, flag) == value)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len() as u64;
-        match 1u64.checked_shl(free) {
-            Some(tags) => tags > named,
-            None => true,
-        }
+        let bits = flag_bits(flag.bit, flag.width);
+        unclaimed_tag(
+            self.mask,
+            (bits, value << flag.bit),
+            &self.named,
+            &self.refused,
+        )
+        .is_some()
     }
 
     /// The least value the covered flag `flag` takes in a tag the default arm
@@ -372,6 +393,253 @@ impl TagPartition {
             .chain(least_free)
             .min()
     }
+}
+
+/// The refusals of `refusals` in force in every build, each `(mask, value)`:
+/// those that name no feature (docs/adr/0100 §2.2).
+pub fn in_force_everywhere(refusals: &[VariantRefusal]) -> Vec<(u64, u64)> {
+    refusals
+        .iter()
+        .filter(|refusal| refusal.feature.is_none())
+        .map(|refusal| (refusal.mask, refusal.value))
+        .collect()
+}
+
+/// A tag of the cube `cube`, `(fixed, value)`, of the domain `domain`, that no
+/// tag of `named` is and no rule of `rules` covers, or `None` where every tag
+/// of the cube is one of those (docs/adr/0100 §2.2: exhaustiveness is a
+/// partition).
+///
+/// The domain is the tags with no bit outside `domain`; the cube is those of
+/// them whose bits under `fixed`, a part of `domain`, are `value`'s, and the
+/// whole domain where `fixed` is 0. A rule `(mask, value)` covers the tags
+/// `t` with `t & mask == value`.
+///
+/// The cube is split on a bit a rule that meets it reads and the cube does not
+/// fix, until each part is either inside one rule, which covers it, or met by
+/// no rule, where the named tags in it are counted against its size. So it ends
+/// after at most one split per bit the rules read on each path, whatever the
+/// domain's width, and enumerates no more than one tag past the named ones.
+/// The tag it answers is the one it finds first, not the least.
+pub fn unclaimed_tag(
+    domain: u64,
+    cube: (u64, u64),
+    named: &[u64],
+    rules: &[(u64, u64)],
+) -> Option<u64> {
+    let (fixed, value) = cube;
+    // The rules that cover some tag of the cube: no bit of their value is
+    // outside their mask or the domain, and they agree with the cube on every
+    // bit both read.
+    let live: Vec<(u64, u64)> = rules
+        .iter()
+        .copied()
+        .filter(|&(mask, v)| v & !mask == 0 && v & !domain == 0 && (v ^ value) & mask & fixed == 0)
+        .collect();
+    let free = domain & !fixed;
+    // A rule that reads no bit of the domain the cube leaves free covers it.
+    if live.iter().any(|&(mask, _)| mask & free == 0) {
+        return None;
+    }
+    if let Some(&(mask, _)) = live.first() {
+        let reads = mask & free;
+        let bit = reads & reads.wrapping_neg();
+        return unclaimed_tag(domain, (fixed | bit, value), named, &live)
+            .or_else(|| unclaimed_tag(domain, (fixed | bit, value | bit), named, &live));
+    }
+    // No rule meets the cube: a tag of it no arm names, found among the first
+    // tags of the cube in ascending order, one more than the named tags in it.
+    let in_cube: std::collections::BTreeSet<u64> = named
+        .iter()
+        .copied()
+        .filter(|&tag| tag & !domain == 0 && tag & fixed == value)
+        .collect();
+    let mut rest = 0u64;
+    loop {
+        let tag = value | rest;
+        if !in_cube.contains(&tag) {
+            return Some(tag);
+        }
+        if rest == free {
+            return None;
+        }
+        // The next subset of `free`, in ascending order.
+        rest = (rest | !free).wrapping_add(1) & free;
+    }
+}
+
+/// The tags a variant of `model` reads, as the mask of the bits a tag may set:
+/// the bits of the flag a variant on a flag or a peek byte reads, or of its
+/// whole field less the flags `tag-except` leaves out, the sixty-two of a
+/// 64-bit `quic-varint` among them (docs/adr/0198 D5). `None` for a codec with
+/// no variant and for a variant whose tag its caller supplies, whose width the
+/// codec that imports it states.
+pub fn tag_domain(model: &CodecModel) -> Option<u64> {
+    let variant = model.variant.as_ref()?;
+    let field_id = variant.tag_field.as_ref()?;
+    if let Some(peek) = &variant.peek_byte {
+        let flag = peek
+            .flags
+            .iter()
+            .find(|f| Some(&f.name) == variant.tag_flag.as_ref())?;
+        return Some(flag_bits(0, flag.width.max(1)));
+    }
+    let carrier = model.fields.iter().find(|f| &f.id == field_id)?;
+    if let Some(flag_name) = &variant.tag_flag {
+        let flag = carrier.flags.iter().find(|f| &f.name == flag_name)?;
+        return Some(flag_bits(0, flag.width.max(1)));
+    }
+    let whole = TagPartition::of(model).map_or_else(
+        || flag_bits(0, carrier.sce_type.int_bit_width().unwrap_or(64)),
+        |partition| partition.mask,
+    );
+    Some(if carrier.varint_narrower_than_type() {
+        whole & crate::forge::model::QUIC_VARINT_MAX
+    } else {
+        whole
+    })
+}
+
+/// A tag of `domain` that `variant`'s arms do not name and its refusals do
+/// not cover, counting a refusal that names a feature where `featured`, or
+/// `None` where they cover the domain (docs/adr/0100 §2.2). An arm counts in
+/// every build: a build without its feature refuses its tag as an arm it
+/// leaves out, which is a destination.
+pub fn unclaimed_in(variant: &CodecVariant, domain: u64, featured: bool) -> Option<u64> {
+    let named: Vec<u64> = variant.arms.iter().map(|arm| arm.value).collect();
+    let rules: Vec<(u64, u64)> = variant
+        .refusals
+        .iter()
+        .filter(|refusal| featured || refusal.feature.is_none())
+        .map(|refusal| (refusal.mask, refusal.value))
+        .collect();
+    unclaimed_tag(domain, (0, 0), &named, &rules)
+}
+
+/// A tag of `domain` that `refusal` covers and no arm of `arms` names, or
+/// `None` where it covers none (docs/adr/0100 §2.1): its value sets a bit
+/// outside its mask, or every tag it covers is an arm's.
+pub fn refused_outside_arms(
+    refusal: &VariantRefusal,
+    arms: &[VariantArm],
+    domain: u64,
+) -> Option<u64> {
+    if refusal.value & !refusal.mask != 0 || refusal.value & !domain != 0 {
+        return None;
+    }
+    let named: Vec<u64> = arms.iter().map(|arm| arm.value).collect();
+    unclaimed_tag(domain, (refusal.mask & domain, refusal.value), &named, &[])
+}
+
+/// The flag of the peeked byte a variant on a peek byte reads its tag from;
+/// `None` for a variant on any other tag.
+pub fn peek_tag_flag(variant: &CodecVariant) -> Option<&FlagDef> {
+    let peek = variant.peek_byte.as_ref()?;
+    peek.flags
+        .iter()
+        .find(|flag| Some(&flag.name) == variant.tag_flag.as_ref())
+}
+
+/// The values of a byte whose bits under `flag` hold a tag `takes` takes.
+fn bytes_whose_tag(flag: &FlagDef, takes: impl Fn(u64) -> bool) -> BTreeSet<u8> {
+    let mask = flag_bits(0, flag.width.max(1));
+    (0..=u8::MAX)
+        .filter(|&byte| takes((u64::from(byte) >> flag.bit) & mask))
+        .collect()
+}
+
+/// The bytes that can begin an element of a list that ends before a byte its
+/// element names no arm for (`until="unmatched"`, docs/adr/0100 §5.3): the
+/// list's FIRST set, read from the flag of the byte the element's variant
+/// peeks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListFirst {
+    /// Each byte whose tag an arm of the element names or a refusal of it
+    /// covers, a refusal under a feature among them: in a build with the
+    /// feature such a byte is the element's, refused, and not the start of
+    /// what follows.
+    pub bytes: BTreeSet<u8>,
+    /// The lowest bit of the flag the tag is read from.
+    pub bit: u32,
+    /// The mask of the tag, as wide as the flag.
+    pub mask: u64,
+}
+
+impl ListFirst {
+    /// The FIRST set of a list whose element's variant is `variant`; `None`
+    /// where the variant does not dispatch on a peek-byte flag.
+    pub fn of(variant: &CodecVariant) -> Option<Self> {
+        let flag = peek_tag_flag(variant)?;
+        Some(Self {
+            bytes: bytes_whose_tag(flag, |tag| {
+                variant.arms.iter().any(|arm| arm.value == tag)
+                    || variant.refusals.iter().any(|refusal| refusal.covers(tag))
+            }),
+            bit: flag.bit,
+            mask: flag_bits(0, flag.width.max(1)),
+        })
+    }
+
+    /// The element's tags of the bytes `follow` can begin with that are in
+    /// the FIRST set too, ascending and each once: empty where the two are
+    /// disjoint, the list deterministic.
+    pub fn tags_in(&self, follow: &BTreeSet<u8>) -> Vec<u64> {
+        self.bytes
+            .intersection(follow)
+            .map(|&byte| (u64::from(byte) >> self.bit) & self.mask)
+            .collect::<BTreeSet<u64>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+/// The bytes that can begin a variant on a peek byte, read as what follows a
+/// list (docs/adr/0100 §5.3): each byte whose tag an arm names, and where the
+/// variant has a `<sce:default>`, each byte whose tag no refusal in force in
+/// every build covers, which the default takes. `None` for a variant on any
+/// other tag.
+pub fn peek_variant_starts(variant: &CodecVariant) -> Option<BTreeSet<u8>> {
+    let flag = peek_tag_flag(variant)?;
+    let rules = in_force_everywhere(&variant.refusals);
+    Some(bytes_whose_tag(flag, |tag| {
+        variant.arms.iter().any(|arm| arm.value == tag)
+            || (variant.default_arm.is_some()
+                && !rules.iter().any(|&(mask, value)| tag & mask == value))
+    }))
+}
+
+/// The bytes `field` can begin with where the document fixes them
+/// (docs/adr/0100 §3, §5.3), its integer laid out in `endian` order where the
+/// field does not say: a field of whole bytes fixed whole, whose first byte is
+/// one value, or a carrier of one byte whose fixed flags hold bits of it.
+/// `None` where no bit of its first byte is fixed, where the field does not
+/// begin on a byte of its own, or where it is laid out in the host's order.
+pub fn fixed_first_bytes(field: &CodecField, endian: Endian) -> Option<BTreeSet<u8>> {
+    if field.bit_offset.is_some_and(|offset| offset != 0) {
+        return None;
+    }
+    let bits = field
+        .fixed_bits()
+        .filter(|bits| *bits > 0 && bits.is_multiple_of(8))?;
+    if let Some(value) = field.fixed {
+        // A host's own order is not known where the build is made, so its
+        // first byte is not either.
+        let first = match field.effective_endian(endian) {
+            Endian::Little => value,
+            Endian::Big => value >> (bits - 8),
+            Endian::Native => return None,
+        };
+        return Some(BTreeSet::from([(first & 0xff) as u8]));
+    }
+    if bits != 8 {
+        return None;
+    }
+    let fixed = fixed_flag_bits(field)?;
+    Some(
+        (0..=u8::MAX)
+            .filter(|&byte| u64::from(byte) & fixed.mask == fixed.value)
+            .collect(),
+    )
 }
 
 /// Where a codec uses a codec it imports as a body (docs/adr/0100 §1.2): an
@@ -1025,5 +1293,167 @@ mod tests {
         // flags the value states.
         assert_eq!(fixed_flag_bits(field("start")), None);
         assert_eq!(fixed_flag_bits(&header()), None);
+    }
+
+    /// The element of a list that ends before a byte it names no arm for: a
+    /// variant on the peeked id, bits 0 to 4, with the arms 0x1d and 0x1e, a
+    /// refusal of 0x1f in every build, and no default arm.
+    const MESSAGE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+             sce:kind="codec" sce:default-endian="little" name="message">
+      <sce:import src="push.scxml" kind="codec" as="push"/>
+      <sce:import src="declare.scxml" kind="codec" as="declare"/>
+      <datamodel>
+        <sce:variant tag="peek.mid">
+          <sce:peek-byte id="peek" sce:type="uint8">
+            <sce:flag name="mid" bit="0" width="5"/>
+          </sce:peek-byte>
+          <sce:arm value="0x1d" type="push" default="true"/>
+          <sce:arm value="0x1e" type="declare"/>
+          <sce:refuse mask="0x1f" value="0x1f"/>
+        </sce:variant>
+      </datamodel>
+    </scxml>"#;
+
+    /// Each byte whose bits 0 to 4 hold one of `ids`.
+    fn bytes_of_ids(ids: &[u8]) -> BTreeSet<u8> {
+        (0..=u8::MAX)
+            .filter(|byte| ids.contains(&(byte & 0x1f)))
+            .collect()
+    }
+
+    #[test]
+    fn a_list_begins_with_a_byte_its_element_names_or_refuses() {
+        let model = codec(MESSAGE);
+        let variant = model.variant.as_ref().expect("the element is a variant");
+        let first = ListFirst::of(variant).expect("the element peeks its tag");
+        // The refused id is the element's too: a frame that holds it is
+        // refused, not ended before it.
+        assert_eq!(first.bytes, bytes_of_ids(&[0x1d, 0x1e, 0x1f]));
+        assert_eq!((first.bit, first.mask), (0, 0x1f));
+        assert_eq!(
+            first.tags_in(&BTreeSet::from([0x04, 0x3d, 0x5f, 0xbd])),
+            vec![0x1d, 0x1f]
+        );
+        assert!(first.tags_in(&BTreeSet::from([0x04, 0x1c])).is_empty());
+        // A variant that peeks nothing has no FIRST set.
+        let entry = codec(ENTRY);
+        let entry_variant = entry.variant.as_ref().expect("the entry is a variant");
+        assert_eq!(ListFirst::of(entry_variant), None);
+        assert_eq!(peek_variant_starts(entry_variant), None);
+    }
+
+    #[test]
+    fn a_variant_on_a_peek_byte_begins_with_its_arms_and_its_default() {
+        let model = codec(MESSAGE);
+        let variant = model.variant.as_ref().expect("the element is a variant");
+        // No default: the bytes of its arms, and not those of its refusal.
+        assert_eq!(
+            peek_variant_starts(variant),
+            Some(bytes_of_ids(&[0x1d, 0x1e]))
+        );
+        // A default takes every byte no refusal in force in every build covers;
+        // a refusal under a feature leaves its bytes to the default where the
+        // feature is off.
+        let defaulted = MESSAGE.replace(
+            r#"<sce:refuse mask="0x1f" value="0x1f"/>"#,
+            r#"<sce:refuse mask="0x1f" value="0x1f"/>
+          <sce:refuse mask="0x1f" value="0x1c" feature="strict"/>
+          <sce:default type="push"/>"#,
+        );
+        let model = codec(&defaulted);
+        let variant = model.variant.as_ref().expect("the element is a variant");
+        let every_id_but_the_refused: Vec<u8> = (0..0x1f).collect();
+        assert_eq!(
+            peek_variant_starts(variant),
+            Some(bytes_of_ids(&every_id_but_the_refused))
+        );
+    }
+
+    #[test]
+    fn a_fixed_field_begins_with_the_bytes_the_document_fixes() {
+        let model = fixed_frame();
+        let field = |id: &str| {
+            model
+                .fields
+                .iter()
+                .find(|f| f.id == id)
+                .expect("the frame has the field")
+        };
+        // A field fixed whole: its one first byte.
+        assert_eq!(
+            fixed_first_bytes(field("start"), Endian::Big),
+            Some(BTreeSet::from([0x7E]))
+        );
+        // A carrier whose flags fix bits of it: each byte that holds them,
+        // `ack` and bit 6 either way.
+        assert_eq!(
+            fixed_first_bytes(field("header"), Endian::Big),
+            Some(BTreeSet::from([0x1D, 0x3D, 0x5D, 0x7D]))
+        );
+        // A field the value states fixes no byte.
+        assert_eq!(fixed_first_bytes(field("payload"), Endian::Big), None);
+        // A field of two bytes begins with the byte its order puts first, and
+        // a host's order is not known where the build is made.
+        let wide = codec(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                     sce:kind="codec" sce:default-endian="big" name="wide">
+              <datamodel>
+                <sce:field id="sync" sce:type="uint16" sce:byte="0" sce:bit-size="16" sce:fixed="0x1234"/>
+              </datamodel>
+            </scxml>"#,
+        );
+        let sync = &wide.fields[0];
+        assert_eq!(
+            fixed_first_bytes(sync, Endian::Big),
+            Some(BTreeSet::from([0x12]))
+        );
+        assert_eq!(
+            fixed_first_bytes(sync, Endian::Little),
+            Some(BTreeSet::from([0x34]))
+        );
+        assert_eq!(fixed_first_bytes(sync, Endian::Native), None);
+    }
+
+    #[test]
+    fn a_tag_left_to_no_arm_and_no_refusal_is_found_in_its_domain() {
+        // Two arms and a rule in force cover the five-bit domain but for the
+        // ids the rule and the arms leave.
+        assert_eq!(
+            unclaimed_tag(0x1f, (0, 0), &[0x1d, 0x1e], &[(0x1f, 0x1f)]),
+            Some(0)
+        );
+        // A rule of the high bit and the arms of the rest cover a two-bit domain.
+        assert_eq!(unclaimed_tag(0x3, (0, 0), &[0, 1], &[(0x2, 0x2)]), None);
+        // A rule whose value sets a bit outside its mask covers nothing.
+        assert_eq!(unclaimed_tag(0x3, (0, 0), &[0, 1], &[(0x2, 0x3)]), Some(2));
+        // The variant's own reading: a refusal under a feature counts only
+        // where it is asked to.
+        let model = codec(MESSAGE);
+        let variant = model.variant.as_ref().expect("the element is a variant");
+        assert_eq!(unclaimed_in(variant, 0x1f, false), Some(0));
+        let covered = MESSAGE.replace(
+            r#"<sce:refuse mask="0x1f" value="0x1f"/>"#,
+            r#"<sce:refuse mask="0x1f" value="0x1f"/>
+          <sce:refuse mask="0x10" value="0x00" feature="strict"/>
+          <sce:refuse mask="0x18" value="0x10" feature="strict"/>
+          <sce:refuse mask="0x1c" value="0x18" feature="strict"/>
+          <sce:refuse mask="0x1f" value="0x1c" feature="strict"/>"#,
+        );
+        let model = codec(&covered);
+        let variant = model.variant.as_ref().expect("the element is a variant");
+        assert_eq!(unclaimed_in(variant, 0x1f, true), None);
+        assert!(unclaimed_in(variant, 0x1f, false).is_some());
+        // A refusal that covers only an arm's tag covers none outside the arms.
+        let refusal = &variant.refusals[0];
+        assert_eq!(
+            refused_outside_arms(refusal, &variant.arms, 0x1f),
+            Some(0x1f)
+        );
+        let on_an_arm = VariantRefusal {
+            mask: 0x1f,
+            value: 0x1d,
+            ..refusal.clone()
+        };
+        assert_eq!(refused_outside_arms(&on_an_arm, &variant.arms, 0x1f), None);
     }
 }

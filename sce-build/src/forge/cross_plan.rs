@@ -632,6 +632,19 @@ impl Printer {
                                 (1, slot, shift, m)
                             }
                             CountRef::UntilEof => (0, 0, 0, 0),
+                            // docs/adr/0100 §5.1: where such a list ends is
+                            // decided by its element's arms, which no word of
+                            // the crossing reads.
+                            CountRef::UntilUnmatched => {
+                                return Err(refused(
+                                    node,
+                                    format!(
+                                        "its list '{}' ends before a byte its element names no \
+                                         arm for, which the crossing does not read",
+                                        f.id
+                                    ),
+                                ));
+                            }
                         };
                         let mut operands = vec![at as u64, m];
                         operands.extend(&inputs);

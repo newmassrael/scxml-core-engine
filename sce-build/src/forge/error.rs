@@ -3871,10 +3871,18 @@ pub enum ValidationError {
     /// `domain_size` is `Some(N)` for practically enumerable tag types
     /// (uint8 = 256, uint16 = 65536); `None` for uint32 / uint64 whose
     /// domain is too large to enumerate.
+    ///
+    /// `left` names a tag the arms do not name and no refusal that names no
+    /// feature covers (docs/adr/0100 §2.2: exhaustiveness is a partition), and
+    /// the world or the use it is left in; `None` where no tag is named.
     #[error(
-        "codec '{codec}': variant on tag '{tag_field}' (type {tag_type}) has {arm_count} arm(s) but no <sce:default> declared{} — at least one tag value would have no matching arm at runtime; add <sce:default type=\"...\"/> or enumerate the missing values explicitly",
+        "codec '{codec}': variant on tag '{tag_field}' (type {tag_type}) has {arm_count} arm(s) but no <sce:default> declared{}{} — at least one tag value would have no matching arm at runtime; add <sce:default type=\"...\"/> or enumerate the missing values explicitly",
         match domain_size {
             Some(n) => format!(" (tag type domain has {n} values)"),
+            None => String::new(),
+        },
+        match left {
+            Some(left) => format!(", and {left}"),
             None => String::new(),
         }
     )]
@@ -3884,6 +3892,7 @@ pub enum ValidationError {
         tag_type: String,
         arm_count: usize,
         domain_size: Option<u64>,
+        left: Option<String>,
     },
 
     /// Variant default-arm uniformity rule: more than one
@@ -4042,6 +4051,69 @@ pub enum ValidationError {
         width: u32,
         expected: String,
         reason: String,
+    },
+
+    /// docs/adr/0100 §2.1: a `<sce:refuse>` covers no tag outside the arms of
+    /// its variant, so no decode reaches it: its value sets a bit outside its
+    /// mask, or every tag it covers is one an arm names. `mask` and `value`
+    /// are as written; `reason` says which.
+    #[error(
+        "codec '{codec}': <sce:refuse mask=\"{mask}\" value=\"{value}\"> of the variant on \
+         '{tag}' covers no tag outside its arms: {reason}; a refusal that refuses no tag is \
+         removed"
+    )]
+    CodecVariantRefuseUnreachable {
+        codec: String,
+        tag: String,
+        mask: String,
+        value: String,
+        reason: String,
+    },
+
+    /// docs/adr/0100 §2.2: a variant's `<sce:default>` reaches no tag, the arms
+    /// and the refusals that name no feature covering every tag of its domain.
+    #[error(
+        "codec '{codec}': the <sce:default type=\"{body}\"> of the variant on '{tag}' reaches no \
+         tag: its arms and the refusals that name no feature cover every tag of it; remove the \
+         <sce:default>"
+    )]
+    CodecVariantDefaultUnreachable {
+        codec: String,
+        tag: String,
+        body: String,
+    },
+
+    /// docs/adr/0100 §5.1: a `<sce:repeat until="unmatched">` reads an element
+    /// that is not a codec whose variant dispatches on a flag of a byte it
+    /// peeks and has no `<sce:default>`. `element` is the import alias it
+    /// names, `reason` what that codec is instead.
+    #[error(
+        "codec '{codec}': <sce:repeat id='{field}' until=\"unmatched\"> reads '{element}', \
+         {reason}; a list that ends before a byte its element names no arm for reads a codec \
+         whose variant dispatches on a flag of a byte it peeks and has no <sce:default>"
+    )]
+    CodecRepeatUntilUnmatchedElement {
+        codec: String,
+        field: String,
+        element: String,
+        reason: String,
+    },
+
+    /// docs/adr/0100 §5.3: what follows a `<sce:repeat until="unmatched">` can
+    /// begin with a byte whose tag the list's element names or refuses, so the
+    /// list cannot tell its end from its next element. `follower` is what
+    /// follows, `tags` the element's tags both can begin with.
+    #[error(
+        "codec '{codec}': <sce:repeat id='{field}' until=\"unmatched\"> is followed by \
+         {follower}, which can begin with a byte whose tag the list's element names or \
+         refuses ({}); the list could not tell where it ends",
+        tags.join(", ")
+    )]
+    CodecRepeatUntilUnmatchedAmbiguous {
+        codec: String,
+        field: String,
+        follower: String,
+        tags: Vec<String>,
     },
 
     /// docs/adr/0173 decision 5: a `<sce:tlv-chain>` states a part of its

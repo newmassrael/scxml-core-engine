@@ -105,6 +105,19 @@ pub enum CodecFailure {
     /// the decode reads it. Declared where [`CodecFailure::ValueOutOfRange`]
     /// is.
     BytesAllZero,
+    /// A variant's tag no arm names that a `<sce:refuse>` of the variant in
+    /// force covers (docs/adr/0100 §2.2): the frame is refused and not read as
+    /// the default arm's. The Rust error carries the rule's ordinal
+    /// (`TagRefused { rule }`), which a raise and an assertion of it name. A
+    /// runtime declares it where its backend prints a refusal
+    /// ([`CodecFailure::declared_on`]).
+    TagRefused,
+    /// The tag of a variant on a peeked byte with no `<sce:default>` that no
+    /// arm names and no refusal covers (docs/adr/0100 §5.2), answered having
+    /// consumed nothing: the end of a list that ends before such a byte, and
+    /// the refusal of a direct call of the codec's decode. Declared where the
+    /// backend prints that list.
+    TagUnmatched,
     /// An `sce:encoding="cbor"` codec (SCE_FORGE.md §4.6.1) read an item that
     /// is not well-formed (RFC 8949 Appendix F), or one of indefinite length,
     /// which the codec's profile of definite lengths does not hold
@@ -154,7 +167,7 @@ pub enum CodecFailure {
 
 impl CodecFailure {
     /// Every failure, in declaration order — the set `parse` accepts.
-    pub const ALL: [CodecFailure; 26] = [
+    pub const ALL: [CodecFailure; 28] = [
         CodecFailure::NeedMoreBytes,
         CodecFailure::LengthOutOfRange,
         CodecFailure::TooManyElements,
@@ -166,6 +179,8 @@ impl CodecFailure {
         CodecFailure::FixedValueMismatch,
         CodecFailure::ValueOutOfRange,
         CodecFailure::BytesAllZero,
+        CodecFailure::TagRefused,
+        CodecFailure::TagUnmatched,
         CodecFailure::CborMalformed,
         CodecFailure::CborWrongType,
         CodecFailure::CborDuplicateKey,
@@ -198,6 +213,8 @@ impl CodecFailure {
             CodecFailure::FixedValueMismatch => "fixed-value-mismatch",
             CodecFailure::ValueOutOfRange => "value-out-of-range",
             CodecFailure::BytesAllZero => "bytes-all-zero",
+            CodecFailure::TagRefused => "tag-refused",
+            CodecFailure::TagUnmatched => "tag-unmatched",
             CodecFailure::CborMalformed => "cbor-malformed",
             CodecFailure::CborWrongType => "cbor-wrong-type",
             CodecFailure::CborDuplicateKey => "cbor-duplicate-key",
@@ -269,7 +286,11 @@ impl CodecFailure {
     /// nothing returns: a fixed value's where the backend prints one
     /// ([`crate::forge::generator::prints_fixed_value`]), and a value
     /// constraint's two where it prints those
-    /// ([`crate::forge::generator::prints_value_constraint`]), the answer the
+    /// ([`crate::forge::generator::prints_value_constraint`]), a refused tag's
+    /// where it prints a variant's refusals
+    /// ([`crate::forge::generator::prints_variant_refusal`]) and an unmatched
+    /// tag's where it prints a list that ends before one
+    /// ([`crate::forge::generator::prints_until_unmatched`]), the answer the
     /// generator's refusal and the conformance schedule read.
     pub fn declared_on(self, lang: Language) -> bool {
         match self {
@@ -277,7 +298,21 @@ impl CodecFailure {
             CodecFailure::ValueOutOfRange | CodecFailure::BytesAllZero => {
                 crate::forge::generator::prints_value_constraint(lang)
             }
+            CodecFailure::TagRefused => crate::forge::generator::prints_variant_refusal(lang),
+            CodecFailure::TagUnmatched => crate::forge::generator::prints_until_unmatched(lang),
             _ => true,
+        }
+    }
+
+    /// The pattern a Rust `match` arm names this failure by: its symbol, with
+    /// `{ .. }` after a kind whose error carries a value
+    /// ([`CodecFailure::TagRefused`]'s rule), which matches it whatever the
+    /// value.
+    pub fn rust_pattern(self) -> String {
+        let symbol = self.symbol(Language::Rust);
+        match self {
+            CodecFailure::TagRefused => format!("{symbol} {{ .. }}"),
+            _ => symbol,
         }
     }
 
@@ -653,7 +688,11 @@ mod tests {
                 .any(|text| text.lines().any(|l| names(l, before, after)))
         };
         match lang {
-            Language::Rust => in_block("pub enum CodecError {", "\n}", "", ","),
+            // A kind whose error carries a value opens a block of its fields.
+            Language::Rust => {
+                in_block("pub enum CodecError {", "\n}", "", ",")
+                    || in_block("pub enum CodecError {", "\n}", "", " {")
+            }
             Language::Swift => in_block("public enum CodecError: Error", "\n}", "case ", ""),
             Language::Cpp => in_block("enum class CodecError", "\n};", "", " = "),
             Language::C11 => in_block("typedef enum {", "} sce_forge_codec_status_t;", "", " = "),
@@ -729,6 +768,41 @@ mod tests {
             assert_eq!(
                 fixed.declared_on(lang),
                 crate::forge::generator::prints_fixed_value(lang),
+                "{lang:?}"
+            );
+        }
+    }
+
+    /// The two kinds docs/adr/0100 §8 adds for a variant's refusals and for a
+    /// list that ends before a byte its element names no arm for, spelled on
+    /// each runtime by the rule every kind is, and declared exactly where the
+    /// backend prints the construct that raises it.
+    ///
+    /// Turns red where `declared_on` stops reading `prints_variant_refusal`
+    /// or `prints_until_unmatched`, or the Rust pattern of the refused tag
+    /// stops matching its rule.
+    #[test]
+    fn a_refused_and_an_unmatched_tags_kinds_are_spelled_as_adr_0100_names_them() {
+        let refused = CodecFailure::TagRefused;
+        let unmatched = CodecFailure::TagUnmatched;
+        assert_eq!(refused.wire_name(), "tag-refused");
+        assert_eq!(unmatched.wire_name(), "tag-unmatched");
+        assert_eq!(refused.symbol(Language::Rust), "CodecError::TagRefused");
+        assert_eq!(refused.rust_pattern(), "CodecError::TagRefused { .. }");
+        assert_eq!(unmatched.rust_pattern(), "CodecError::TagUnmatched");
+        assert_eq!(refused.symbol(Language::C11), "SCE_FORGE_CODEC_TAG_REFUSED");
+        assert_eq!(unmatched.symbol(Language::Go), "codec.ErrTagUnmatched");
+        assert_eq!(refused.refusal_reason(), "tagRefused");
+        assert_eq!(unmatched.refusal_reason(), "tagUnmatched");
+        for &lang in Language::ALL {
+            assert_eq!(
+                refused.declared_on(lang),
+                crate::forge::generator::prints_variant_refusal(lang),
+                "{lang:?}"
+            );
+            assert_eq!(
+                unmatched.declared_on(lang),
+                crate::forge::generator::prints_until_unmatched(lang),
                 "{lang:?}"
             );
         }

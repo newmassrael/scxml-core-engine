@@ -9,10 +9,15 @@
   - `oversize`: the frame's header states a length past the slot the instance
     reads into, or the slot cannot hold a header;
   - `unmatched`: no row's `when` holds for the frame;
-  - `needMoreBytes` to `lineBadValue`: the refusal of the codec the record's
-    `path` names, the failure a decode answers under the same name on every
-    backend (docs/adr/0099), in the order the conformance oracle declares them;
+  - `needMoreBytes` to `lineBadValue`, `tagRefused` and `tagUnmatched`: the
+    refusal of the codec the record's `path` names, the failure a decode
+    answers under the same name on every backend (docs/adr/0099);
   - `other`: a refusal of that codec outside the failures a decode answers.
+
+  A value travels between peers built at different revisions, so the numbers
+  are append-only: a name keeps the number it was given, a new name takes the
+  next free one, and `other` is not the greatest. A reader that meets a number
+  it does not know reads it as `other`.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="enum" name="refusal_reason" sce:underlying-type="uint8">
@@ -47,6 +52,8 @@
       <sce:variant name="lineBadEscape" value="26"/>
       <sce:variant name="lineBadValue" value="27"/>
       <sce:variant name="other" value="28"/>
+      <sce:variant name="tagRefused" value="29"/>
+      <sce:variant name="tagUnmatched" value="30"/>
     </data>
   </datamodel>
 </scxml>

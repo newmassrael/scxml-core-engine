@@ -53989,6 +53989,121 @@
         {"source": {"items": [{"flags": 1, "payload": [9]}, {"flags": 0, "payload": null}]}, "error": "read-to-end-not-last", "note": "a payload in the first of two entries: the decode would read the second as its payload"},
         {"source": {"items": [{"flags": 1, "payload": []}, {"flags": 1, "payload": [7]}]}, "error": "read-to-end-not-last", "note": "an empty payload is there, and reads the rest of the frame too"}
       ]
+    },
+    "codec_variant_refuse_short": {
+      "fixture": "CodecVariantRefuseShort",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the arm of a peeked op 0: its header, then one byte.",
+      "sources": [
+        {"source": {"header": 0, "payload": 5}, "encoded": [0, 5], "note": "op 0 in the header presented whole, then one byte"}
+      ]
+    },
+    "codec_variant_refuse_long": {
+      "fixture": "CodecVariantRefuseLong",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the arm of a peeked op 1: its header, then two bytes.",
+      "sources": [
+        {"source": {"header": 1, "payload": 4660}, "encoded": [1, 52, 18], "note": "op 1 in the header, then two bytes low first"}
+      ]
+    },
+    "codec_variant_refuse_peeked": {
+      "fixture": "CodecVariantRefusePeeked",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a refusal on a peek-byte flag (docs/adr/0100 \u00a72): op 0 and 1 name an arm and the refusal covers 2 and 3, so the decode refuses a frame whose first byte holds op 2 or 3 with the rule 0, and no value holds one.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_variant_refuse_short", "body": {"header": 0, "payload": 5}}}, "encoded": [0, 5], "note": "op 0: the short arm, its header the peeked byte"},
+        {"source": {"body": {"arm": "codec_variant_refuse_long", "body": {"header": 253, "payload": 4660}}}, "encoded": [253, 52, 18], "note": "op 1 with the header's other bits set: the long arm"}
+      ],
+      "rejects": [
+        {"why": "op 2, the least tag the refusal covers", "encoded": [2, 5], "error": "tag-refused", "rule": 0},
+        {"why": "op 3 with every other bit of the byte set", "encoded": [255, 5, 0], "error": "tag-refused", "rule": 0}
+      ]
+    },
+    "codec_variant_refuse_by_enc": {
+      "fixture": "CodecVariantRefuseByEnc",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a refusal on the tag a caller hands (docs/adr/0100 \u00a72): every tag whose two low bits are 3 is refused, so the default arm holds none of them.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}, "tag": 0, "encoded": [], "note": "encoding 0, unit: no bytes"},
+        {"source": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 5}}}, "tag": 1, "encoded": [5], "note": "encoding 1, z64"},
+        {"source": {"body": {"tag": 2, "body": {}}}, "tag": 2, "encoded": [], "note": "encoding 2, which no arm names and no refusal covers: the default arm"},
+        {"source": {"body": {"tag": 254, "body": {}}}, "tag": 254, "encoded": [], "note": "the largest tag the caller can hand that the refusal does not cover"}
+      ]
+    },
+    "codec_variant_refuse": {
+      "fixture": "CodecVariantRefuse",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a variant that refuses the tags its rules cover (docs/adr/0100 \u00a72): on an own flag, a refusal in force in every build and one in force where strict-refusal is on, which the default build turns on; on a peek-byte flag in the arm 2's body and on the tag its caller hands in the arm 3's. The decode tests the arms, then the refusals in order, then the default arm, and no value holds a refused tag.",
+      "sources": [
+        {"source": {"header": 1, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 4}}}, "encoded": [1, 4], "note": "kind 1, the arm marked as the default"},
+        {"source": {"header": 177, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 128}}}, "encoded": [177, 128, 1], "note": "kind 1 with enc 3 and more set, both the value's own"},
+        {"source": {"header": 2, "body": {"arm": "codec_variant_refuse_peeked", "body": {"body": {"arm": "codec_variant_refuse_short", "body": {"header": 0, "payload": 5}}}}}, "encoded": [2, 0, 5], "note": "kind 2: its body peeks op 0"},
+        {"source": {"header": 2, "body": {"arm": "codec_variant_refuse_peeked", "body": {"body": {"arm": "codec_variant_refuse_long", "body": {"header": 253, "payload": 4660}}}}}, "encoded": [2, 253, 52, 18], "note": "kind 2: its body peeks op 1"},
+        {"source": {"header": 3, "body": {"arm": "codec_variant_refuse_by_enc", "body": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}}}, "encoded": [3], "note": "kind 3: enc derived from its body's unit arm, 0"},
+        {"source": {"header": 19, "body": {"arm": "codec_variant_refuse_by_enc", "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 7}}}}}, "encoded": [19, 7], "note": "kind 3: enc derived from its body's z64 arm, 1"},
+        {"source": {"header": 163, "body": {"arm": "codec_variant_refuse_by_enc", "body": {"body": {"tag": 2, "body": {}}}}}, "encoded": [163], "note": "kind 3: enc 2 from its body's default arm, more set beside it"},
+        {"source": {"header": 0, "body": {"tag": 0, "body": {"value": 1}}}, "encoded": [0, 1], "note": "kind 0, which no arm names and no refusal covers: the default arm"},
+        {"source": {"header": 155, "body": {"tag": 11, "body": {"value": 2}}}, "encoded": [155, 2], "note": "kind 11, the largest no refusal covers, with enc 1 and more set"},
+        {"source": {"header": 7, "body": {"tag": 7, "body": {"value": 3}}}, "encoded": [7, 3], "note": "kind 7, beside the kind 8 the second refusal covers"}
+      ],
+      "rejects": [
+        {"why": "kind 12, the least tag the first refusal covers", "encoded": [12, 0], "error": "tag-refused", "rule": 0},
+        {"why": "kind 15 with enc 3 and more set: the first refusal", "encoded": [255, 0], "error": "tag-refused", "rule": 0},
+        {"why": "kind 8, which the second refusal covers where strict-refusal is on", "encoded": [8, 0], "error": "tag-refused", "rule": 1},
+        {"why": "kind 2, whose body peeks op 2: the body's own refusal", "encoded": [2, 2, 5], "error": "tag-refused", "rule": 0},
+        {"why": "kind 3 with enc 3, which its body's refusal covers", "encoded": [51], "error": "tag-refused", "rule": 0}
+      ]
+    },
+    "codec_repeat_until_unmatched_push": {
+      "fixture": "CodecRepeatUntilUnmatchedPush",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a message of the id 0x1d: its header, then one byte.",
+      "sources": [
+        {"source": {"header": 29, "payload": 9}, "encoded": [29, 9], "note": "mid 0x1d in the header, then one byte"}
+      ]
+    },
+    "codec_repeat_until_unmatched_declare": {
+      "fixture": "CodecRepeatUntilUnmatchedDeclare",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a message of the id 0x1e: its header, then two bytes.",
+      "sources": [
+        {"source": {"header": 62, "id": 258}, "encoded": [62, 2, 1], "note": "mid 0x1e with a flag of its own, then two bytes"}
+      ]
+    },
+    "codec_repeat_until_unmatched_message": {
+      "fixture": "CodecRepeatUntilUnmatchedMessage",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the element of a list ended by lookahead (docs/adr/0100 \u00a75): a variant on the peeked id with no default arm, whose refusal covers 0x1f.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}, "encoded": [29, 9], "note": "the id 0x1d: one message of one byte after its header"},
+        {"source": {"body": {"arm": "codec_repeat_until_unmatched_declare", "body": {"header": 62, "id": 258}}}, "encoded": [62, 2, 1], "note": "the id 0x1e: two bytes after its header"}
+      ],
+      "rejects": [
+        {"why": "the id 0x1f, which the refusal covers", "encoded": [31, 0], "error": "tag-refused", "rule": 0},
+        {"why": "the id 0x1f with every flag bit set", "encoded": [255], "error": "tag-refused", "rule": 0},
+        {"why": "the id 4, which no arm names and the refusal does not cover: where a list of these messages ends", "encoded": [4], "error": "tag-unmatched"},
+        {"why": "the id 0, the least the variant names nothing for", "encoded": [0, 1], "error": "tag-unmatched"}
+      ]
+    },
+    "codec_repeat_until_unmatched": {
+      "fixture": "CodecRepeatUntilUnmatched",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a list of network-like messages followed by a transport-like message (docs/adr/0100 \u00a75): no count measures the list, which ends before the first byte whose id no message names. The encode writes the messages and keep_alive after them; the decode peeks each byte before it reads a message.",
+      "sources": [
+        {"source": {"sn": 1, "messages": []}, "encoded": [1, 4], "note": "no message: keep_alive follows sn"},
+        {"source": {"sn": 2, "messages": [{"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}]}, "encoded": [2, 29, 9, 4], "note": "one message, then keep_alive, whose id 4 names none"},
+        {"source": {"sn": 3, "messages": [{"body": {"arm": "codec_repeat_until_unmatched_declare", "body": {"header": 62, "id": 258}}}, {"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}]}, "encoded": [3, 62, 2, 1, 29, 9, 4], "note": "two messages of either id"},
+        {"source": {"sn": 255, "messages": [{"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}, {"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}, {"body": {"arm": "codec_repeat_until_unmatched_declare", "body": {"header": 62, "id": 258}}}]}, "encoded": [255, 29, 9, 29, 9, 62, 2, 1, 4], "note": "three messages, max-count"}
+      ],
+      "rejects": [
+        {"why": "the second message begins with the id 0x1f, which the element refuses", "encoded": [1, 29, 9, 31, 4], "error": "tag-refused", "rule": 0},
+        {"why": "a fourth message, past max-count, begins before keep_alive", "encoded": [1, 29, 1, 29, 2, 29, 3, 29, 4, 4], "error": "too-many-elements"},
+        {"why": "the id 5 names no message, so the list ends before it, and keep_alive holds 5", "encoded": [1, 29, 9, 5], "error": "fixed-value-mismatch"}
+      ]
+    },
+    "codec_repeat_until_unmatched_tail": {
+      "fixture": "CodecRepeatUntilUnmatchedTail",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a list ended by lookahead that is the codec's last element (docs/adr/0100 \u00a75): the end of the frame ends it, as a byte its element does not name would.",
+      "sources": [
+        {"source": {"sn": 1, "messages": []}, "encoded": [1], "note": "no message: the frame ends after sn"},
+        {"source": {"sn": 2, "messages": [{"body": {"arm": "codec_repeat_until_unmatched_declare", "body": {"header": 62, "id": 258}}}]}, "encoded": [2, 62, 2, 1], "note": "one message, ended by the end of the frame"},
+        {"source": {"sn": 3, "messages": [{"body": {"arm": "codec_repeat_until_unmatched_push", "body": {"header": 29, "payload": 9}}}, {"body": {"arm": "codec_repeat_until_unmatched_declare", "body": {"header": 62, "id": 258}}}]}, "encoded": [3, 29, 9, 62, 2, 1], "note": "two messages, max-count"}
+      ],
+      "rejects": [
+        {"why": "a third message, past max-count", "encoded": [1, 29, 1, 29, 2, 29, 3], "error": "too-many-elements"},
+        {"why": "the first message begins with the refused id 0x1f", "encoded": [1, 63], "error": "tag-refused", "rule": 0}
+      ]
     }
   },
   "string_lookups": {

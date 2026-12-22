@@ -328,6 +328,14 @@
 {% endif %}
 {% endif %}
 {% endfor %}
+{# docs/adr/0100 §2.2: a tag a refusal in force covers refuses the frame with the
+   rule's ordinal, after the arms and before the default. #}
+{% for refusal in variant.refusals %}
+{% if refusal.rust_cfg %}
+            {{ refusal.rust_cfg }}
+{% endif %}
+            {{ refusal.pattern }} => cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} }),
+{% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_arm.crosses %}
             {{ variant.default_arm.rust_cfg_off }}
@@ -360,6 +368,10 @@
                 }
             }
 {% endif %}
+{% elif variant.unmatched_ends %}
+            // docs/adr/0100 §5.2: a tag no arm names and no refusal covers is
+            // the end of a list that ends there, which reads no byte of it.
+            _ => cursor.fail(CodecError::TagUnmatched),
 {% else %}
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag
@@ -398,6 +410,17 @@
 {% endif %}
 {% endif %}
 {% endfor %}
+{# docs/adr/0100 §2.2: a tag a refusal in force covers refuses the frame with the
+   rule's ordinal, after the arms and before the default. #}
+{% for refusal in variant.refusals %}
+{% if refusal.rust_cfg %}
+            {{ refusal.rust_cfg }}
+{% endif %}
+            {{ refusal.pattern }} => {
+                cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} });
+                {{ decode_variant_enum }}::default()
+            }
+{% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_arm.crosses %}
             {{ variant.default_arm.rust_cfg_off }}
@@ -411,6 +434,13 @@
                 tag: {{ variant.unknown_tag.type_name }}(other),
                 body: {{ variant.default_arm.view_body_type }}::read_with{{ site_suffix }}(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
             {{ variant.dclose }},
+{% elif variant.unmatched_ends %}
+            // docs/adr/0100 §5.2: a tag no arm names and no refusal covers is
+            // the end of a list that ends there, which reads no byte of it.
+            _ => {
+                cursor.fail(CodecError::TagUnmatched);
+                {{ decode_variant_enum }}::default()
+            }
 {% else %}
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag
@@ -465,6 +495,14 @@
 {% endif %}
 {% endif %}
 {% endfor %}
+{# docs/adr/0100 §2.2: a tag a refusal in force covers refuses the frame with the
+   rule's ordinal, after the arms and before the default. #}
+{% for refusal in variant.refusals %}
+{% if refusal.rust_cfg %}
+            {{ refusal.rust_cfg }}
+{% endif %}
+            {{ refusal.pattern }} => cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} }),
+{% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_arm.crosses %}
             {{ variant.default_arm.rust_cfg_off }}
@@ -493,6 +531,10 @@
                     {{ variant.default_arm.stored_body }}::read_into{{ site_suffix }}(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }});
                 }
             }
+{% elif variant.unmatched_ends %}
+            // docs/adr/0100 §5.2: a tag no arm names and no refusal covers is
+            // the end of a list that ends there, which reads no byte of it.
+            _ => cursor.fail(CodecError::TagUnmatched),
 {% else %}
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag

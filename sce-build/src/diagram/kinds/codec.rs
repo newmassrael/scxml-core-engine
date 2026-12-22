@@ -345,6 +345,7 @@ fn legend(m: &CodecModel, lexicon: &Lexicon) -> Result<Vec<(String, String)>, Re
                         format!("{} {field}", say(lexicon, Phrase::CountIn)?)
                     }
                     CountRef::UntilEof => say(lexicon, Phrase::UntilEnd)?.to_string(),
+                    CountRef::UntilUnmatched => say(lexicon, Phrase::UntilUnmatched)?.to_string(),
                 });
             }
             BitSize::TlvChain { max_depth, .. } => {

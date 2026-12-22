@@ -277,7 +277,16 @@ READ_ATTRIBUTES = {
         f"{SCE}nonzero",
     },
     "embed": {"id", "type", f"{SCE}byte", f"{SCE}present-if", f"{SCE}length-from"},
-    "repeat": {"id", "type", f"{SCE}byte", "count", "until-eof", "max-count", f"{SCE}present-if"},
+    "repeat": {
+        "id",
+        "type",
+        f"{SCE}byte",
+        "count",
+        "until-eof",
+        "until",
+        "max-count",
+        f"{SCE}present-if",
+    },
     "tlv-chain": {
         "id",
         "type",
@@ -393,10 +402,25 @@ class EncodeRefused(Exception):
 #: The refusals a decode answers a frame with that the model names, as a reject
 #: vector names them (`error`): an element the document fixes holds another
 #: value (docs/adr/0100 §3, §8), an element breaks a rule the document states
-#: of its value (§6), and the bytes of a text are no UTF-8 (docs/adr/0099).
+#: of its value (§6), the bytes of a text are no UTF-8 (docs/adr/0099), a tag
+#: is one a refusal of its variant covers (docs/adr/0100 §2.2), a tag of a
+#: variant on a peeked byte with no default arm is one no arm names and no
+#: refusal covers (§5.2), and a list ended by lookahead holds an element past
+#: its bound (§5.1).
 FIXED_VALUE_MISMATCH = "fixed-value-mismatch"
 INVALID_UTF8 = "invalid-utf8"
-DECODE_REFUSALS = (FIXED_VALUE_MISMATCH, VALUE_OUT_OF_RANGE, BYTES_ALL_ZERO, INVALID_UTF8)
+TAG_REFUSED = "tag-refused"
+TAG_UNMATCHED = "tag-unmatched"
+TOO_MANY_ELEMENTS = "too-many-elements"
+DECODE_REFUSALS = (
+    FIXED_VALUE_MISMATCH,
+    VALUE_OUT_OF_RANGE,
+    BYTES_ALL_ZERO,
+    INVALID_UTF8,
+    TAG_REFUSED,
+    TAG_UNMATCHED,
+    TOO_MANY_ELEMENTS,
+)
 
 
 class DecodeRefused(Exception):
@@ -406,12 +430,39 @@ class DecodeRefused(Exception):
     Any other frame that is none of the codec's (one that ends inside an
     element, a length past its bound, a number no closed enum declares) fails
     the model's decode with `ValueError`, which names no refusal: the reject
-    vectors of those are written by hand."""
+    vectors of those are written by hand.
 
-    def __init__(self, kind: str, why: str):
+    A refused tag names the ordinal of the refusal that covers it, `rule`
+    (docs/adr/0100 §2.2), and no other refusal names one."""
+
+    def __init__(self, kind: str, why: str, rule: int | None = None):
         assert kind in DECODE_REFUSALS, kind
+        assert (rule is not None) == (kind == TAG_REFUSED), (kind, rule)
         super().__init__(f"{kind}: {why}")
         self.kind = kind
+        self.rule = rule
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A `<sce:refuse mask value [feature]>` of a variant (docs/adr/0100 §2.1):
+    it covers each tag `t` with `t & mask == value`, in every build where it
+    names no feature and where its feature is on where it names one."""
+
+    mask: int
+    value: int
+    feature: str | None
+
+    def covers(self, tag: int) -> bool:
+        return tag & self.mask == self.value
+
+
+def refused_by(variant: "Field", tag: int) -> int | None:
+    """The ordinal of the first refusal of `variant` that covers `tag`, in
+    document order from 0 (docs/adr/0100 §2.2), or `None`. The corpus states
+    what the default build reads, every feature on, so a refusal that names a
+    feature is in force here."""
+    return next((i for i, r in enumerate(variant.refusals) if r.covers(tag)), None)
 
 
 @dataclass(frozen=True)
@@ -636,6 +687,13 @@ class Field:
     #: Of a variant whose tag is a whole carrier: the flags of it the tag leaves
     #: out (`tag-except`, docs/adr/0100 §1.1), in the order listed.
     tag_except: list[str] = field(default_factory=list)
+    #: Of a variant: its refusals (`<sce:refuse>`, docs/adr/0100 §2), in
+    #: document order, the order their ordinals count.
+    refusals: list[Refusal] = field(default_factory=list)
+    #: Of a list: whether it ends before a byte its element names no arm for
+    #: (`until="unmatched"`, docs/adr/0100 §5), its element a variant on a
+    #: peeked byte with no default arm.
+    until_unmatched: bool = False
     #: Of a variant whose tag a peeked byte holds (`<sce:peek-byte>`): that
     #: byte's flags, `tag_ref` naming one as `peek.flag`. The byte is the arm's
     #: own first, which the arm's value states: the variant writes no tag, and
@@ -1746,9 +1804,25 @@ def read_held(
         size, measured_by, most = "body", node.get(f"{SCE}length-from"), None
     elif kind == "repeat":
         count, until_eof = node.get("count"), node.get("until-eof") == "true"
-        if (count is None) == (not until_eof):
-            raise Unread(f"{stem}: `{id}` is counted and read to the end, or neither")
+        until_unmatched = node.get("until") is not None
+        if until_unmatched and node.get("until") != "unmatched":
+            raise Unread(f"{stem}: `{id}` ends {node.get('until')!r}")
+        if [count is not None, until_eof, until_unmatched].count(True) != 1:
+            raise Unread(f"{stem}: `{id}` is counted, read to the end or read until a byte "
+                         "its element does not name, not one of them")
         size, measured_by, most = "list", count, attribute_bound(node, "max-count", "")
+        if until_unmatched:
+            # docs/adr/0100 §5.1: the element dispatches on a peeked byte, has
+            # no default arm and reads nothing before its variant, so the byte
+            # it peeks says whether an element begins; every list states its
+            # bound.
+            element = child.variant()
+            if (element is None or element.peek is None or element.default_arm is not None
+                    or len(child.fields) != 1):
+                raise Refused(f"{stem}: `{id}` ends before a byte `{alias}` does not name, "
+                              "which is no variant on a peeked byte without a default arm")
+            if most is None:
+                raise Refused(f"{stem}: `{id}` states no max-count")
     else:
         size, measured_by, most = "list", None, attribute_bound(node, "max-depth", "")
     end_flag = None
@@ -1849,6 +1923,7 @@ def read_held(
         gate=read_gate(stem, node, inputs),
         measured_by=measured_by,
         most=most,
+        until_unmatched=kind == "repeat" and node.get("until") is not None,
         child=child,
         end_flag=end_flag,
         binds=bound,
@@ -1887,6 +1962,7 @@ def read_variant(
     default_arm = None
     peek: list[Flag] | None = None
     tag_except: list[str] = []
+    refusals: list[Refusal] = []
     if node.get("tag-except") is not None:
         # The grammar of a chain's `entry-id-except` (SCE_FORGE.md §4.6.2):
         # whitespace-separated `carrier.flag`, each a flag of the whole carrier
@@ -1926,6 +2002,14 @@ def read_variant(
     for child in node:
         if child.tag == f"{SCE}arm" and not set(child.attrib) - {"value", "type", "default"}:
             arms.append(arm(int(child.get("value"), 0), child.get("type")))
+        elif (child.tag == f"{SCE}refuse" and default_arm is None
+              and {"mask", "value"} <= set(child.attrib) <= {"mask", "value", "feature"}):
+            # docs/adr/0100 §2.1: after the arms and before the default arm; a
+            # value with a bit outside the mask covers no tag.
+            mask, value = int(child.get("mask"), 0), int(child.get("value"), 0)
+            if value & ~mask:
+                raise Refused(f"{stem}: the refusal {mask:#x}/{value:#x} covers no tag")
+            refusals.append(Refusal(mask, value, child.get("feature")))
         elif child.tag == f"{SCE}default" and set(child.attrib) == {"type"}:
             default_arm = arm(None, child.get("type"))
         elif (child.tag == f"{SCE}peek-byte" and set(child.attrib) == {"id", f"{SCE}type"}
@@ -1958,6 +2042,7 @@ def read_variant(
         default_arm=default_arm,
         peek=peek,
         tag_except=tag_except,
+        refusals=refusals,
     )
 
 
@@ -2854,6 +2939,10 @@ def arm_held(codec: Codec, variant: Field, value) -> Arm:
         mask = codec.tag_mask(variant)
         if mask is not None and tag & ~mask:
             raise ValueError(f"{codec.name}: {tag:#x} sets a bit the tag leaves out")
+        # Nor one a refusal covers (docs/adr/0100 §2.3): the default arm's
+        # tags are those no arm names and no refusal in force covers.
+        if refused_by(variant, tag) is not None:
+            raise ValueError(f"{codec.name}: {tag:#x} is a tag a refusal covers")
         return variant.default_arm
     raise ValueError(f"{codec.name}: a variant states `arm` or `tag`, and `body`")
 
@@ -3333,6 +3422,35 @@ def measure_on_wire(codec: Codec, name: str, raw: dict, carriers: dict[str, int]
     return raw[carrier]
 
 
+def unmatched_entries(
+    codec: Codec, f: Field, frame: bytes, at: int, end: int, handed: dict[str, int]
+) -> tuple[list[dict], int]:
+    """The entries of a list ended by lookahead (`until="unmatched"`,
+    docs/adr/0100 §5.1) read from `frame` at `at`, and where the list ends.
+    Before each entry one byte is peeked and nothing consumed: the scope has
+    ended, or the tag in the byte is one no arm of the element names and no
+    refusal covers, and the list ends there, the byte left for what follows;
+    a refusal covers it, and the frame is refused; an arm names it, and the
+    entry is read, past `max-count` refused before it is read."""
+    variant = f.child.variant()
+    flag = peek_flag(variant)
+    entries: list[dict] = []
+    while at < end:
+        tag = (frame[at] >> flag.bit) & ((1 << flag.width) - 1)
+        if not any(a.tag == tag for a in variant.arms):
+            rule = refused_by(variant, tag)
+            if rule is not None:
+                raise DecodeRefused(TAG_REFUSED, f"{codec.name}: an entry of `{f.id}` begins "
+                                    f"with the tag {tag:#x}, covered by the refusal {rule}", rule)
+            break
+        if len(entries) == f.most:
+            raise DecodeRefused(TOO_MANY_ELEMENTS, f"{codec.name}: `{f.id}` holds more than "
+                                f"{f.most} entries")
+        entry, at = decode_at(f.child, frame, at, end, dict(handed))
+        entries.append(entry)
+    return entries, at
+
+
 def decode_at(
     codec: Codec,
     frame: bytes,
@@ -3428,7 +3546,19 @@ def decode_at(
                 mask = codec.tag_mask(f)
                 if mask is not None:
                     arm_tag &= mask
-            arm = next((a for a in f.arms if a.tag == arm_tag), f.default_arm)
+            # An arm, then a refusal, then the default arm (docs/adr/0100 §2.2).
+            arm = next((a for a in f.arms if a.tag == arm_tag), None)
+            if arm is None:
+                rule = refused_by(f, arm_tag)
+                if rule is not None:
+                    raise DecodeRefused(TAG_REFUSED, f"{codec.name}: the tag {arm_tag:#x} is "
+                                        f"covered by the refusal {rule}", rule)
+                arm = f.default_arm
+            if arm is None and f.peek is not None:
+                # The one answer a list ended by lookahead reads as its end
+                # (docs/adr/0100 §5.2), the peeked byte left unread.
+                raise DecodeRefused(TAG_UNMATCHED, f"{codec.name}: no arm has the peeked tag "
+                                    f"{arm_tag:#x} and no refusal covers it")
             if arm is None:
                 raise ValueError(f"{codec.name}: no arm has the tag {arm_tag}")
             handed = handed_on(codec, arm.binds, carriers, inputs)
@@ -3458,6 +3588,9 @@ def decode_at(
             # carrier read before the list. A lawful list's start is that of
             # each input its law runs over.
             start = handed_on(codec, f.binds, carriers, inputs)
+            if f.until_unmatched:
+                raw[f.id], at = unmatched_entries(codec, f, frame, at, end, start)
+                continue
             more = True
             while more and ((len(entries) < count) if count is not None else (at < end)):
                 if f.most is not None and len(entries) == f.most:
@@ -3595,7 +3728,9 @@ def write(
     Each reject vector `(frame, kind, why)` is a frame the model's decode is
     held to refusing with `kind` ([`DecodeRefused`]): a frame it reads, or
     refuses otherwise, is a vector written wrong, and so is one that fails
-    with no refusal the model names (`ValueError`). A vector is read with
+    with no refusal the model names (`ValueError`). A vector of a refused tag
+    names the ordinal of the refusal the model's decode refuses it by,
+    `rule`. A vector is read with
     nothing handed, as each harness reads it, so a codec that takes flag
     inputs or its tag from its caller states none."""
     codec = read_codec(stem)
@@ -3670,9 +3805,15 @@ def write(
                 raise AssertionError(
                     f"{stem}: {list(frame)} is refused as {refusal.kind}, not {kind}: {refusal}"
                 ) from refusal
+            rule = refusal.rule
         else:
             raise AssertionError(f"{stem}: {list(frame)} is no refused frame: it reads as {read}")
-        vectors.append({"why": why, "encoded": list(frame), "error": kind})
+        vector = {"why": why, "encoded": list(frame), "error": kind}
+        # A refused tag names the refusal that covers it, which the model's
+        # decode found (docs/adr/0100 §2.2).
+        if rule is not None:
+            vector["rule"] = rule
+        vectors.append(vector)
     return Written(out, refusals, vectors)
 
 
@@ -3746,6 +3887,22 @@ def ext_reserved(ext_id: int, more: bool) -> dict:
     """A Zenoh extension whose `enc` is 3, the value a chain may reserve: no arm
     names it, so the variant's default arm holds it, with no body."""
     return {"header": ext_id | 0x60 | (0x80 if more else 0), "body": {"tag": 3, "body": {}}}
+
+
+#: The bodies of codec_variant_refuse (docs/adr/0100 §2), each by the name its
+#: import gives it.
+RF_PEEKED = "codec_variant_refuse_peeked"
+RF_BY_ENC = "codec_variant_refuse_by_enc"
+RF_SHORT = "codec_variant_refuse_short"
+RF_LONG = "codec_variant_refuse_long"
+
+
+#: A message of each arm of codec_repeat_until_unmatched_message (docs/adr/0100
+#: §5), as an entry of a list of them states it.
+UM_PUSH = {"body": {"arm": "codec_repeat_until_unmatched_push",
+                    "body": {"header": 0x1D, "payload": 9}}}
+UM_DECLARE = {"body": {"arm": "codec_repeat_until_unmatched_declare",
+                       "body": {"header": 0x3E, "id": 0x0102}}}
 
 
 #: A push `codec_admission_request` carries whose chain every set admits: one
@@ -6102,6 +6259,143 @@ FIXTURES = {
              "token reads three zeros to the end of the frame"),
             ([0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01], BYTES_ALL_ZERO,
              "the frame ends after the key, so the token is empty"),
+        ],
+    ),
+    "codec_variant_refuse_short": Fixture(
+        [({"header": 0x00, "payload": 5}, "op 0 in the header presented whole, then one byte")],
+        "the arm of a peeked op 0: its header, then one byte.",
+    ),
+    "codec_variant_refuse_long": Fixture(
+        [({"header": 0x01, "payload": 0x1234}, "op 1 in the header, then two bytes low first")],
+        "the arm of a peeked op 1: its header, then two bytes.",
+    ),
+    "codec_variant_refuse_peeked": Fixture(
+        [
+            ({"body": {"arm": RF_SHORT, "body": {"header": 0x00, "payload": 5}}},
+             "op 0: the short arm, its header the peeked byte"),
+            ({"body": {"arm": RF_LONG, "body": {"header": 0xFD, "payload": 0x1234}}},
+             "op 1 with the header's other bits set: the long arm"),
+        ],
+        "a refusal on a peek-byte flag (docs/adr/0100 §2): op 0 and 1 name an arm and the "
+        "refusal covers 2 and 3, so the decode refuses a frame whose first byte holds op 2 or "
+        "3 with the rule 0, and no value holds one.",
+        rejects=[
+            ([0x02, 0x05], TAG_REFUSED, "op 2, the least tag the refusal covers"),
+            ([0xFF, 0x05, 0x00], TAG_REFUSED, "op 3 with every other bit of the byte set"),
+        ],
+    ),
+    "codec_variant_refuse_by_enc": Fixture(
+        [
+            ({"body": {"arm": TE_UNIT, "body": {}}}, "encoding 0, unit: no bytes"),
+            ({"body": {"arm": TE_QOS, "body": {"value": 5}}}, "encoding 1, z64"),
+            ({"body": {"tag": 2, "body": {}}},
+             "encoding 2, which no arm names and no refusal covers: the default arm"),
+            ({"body": {"tag": 0xFE, "body": {}}},
+             "the largest tag the caller can hand that the refusal does not cover"),
+        ],
+        "a refusal on the tag a caller hands (docs/adr/0100 §2): every tag whose two low bits "
+        "are 3 is refused, so the default arm holds none of them.",
+    ),
+    "codec_variant_refuse": Fixture(
+        [
+            ({"header": 0x01, "body": {"arm": TE_QOS, "body": {"value": 4}}},
+             "kind 1, the arm marked as the default"),
+            ({"header": 0xB1, "body": {"arm": TE_QOS, "body": {"value": 0x80}}},
+             "kind 1 with enc 3 and more set, both the value's own"),
+            ({"header": 0x02, "body": {"arm": RF_PEEKED, "body": {
+                "body": {"arm": RF_SHORT, "body": {"header": 0x00, "payload": 5}}}}},
+             "kind 2: its body peeks op 0"),
+            ({"header": 0x02, "body": {"arm": RF_PEEKED, "body": {
+                "body": {"arm": RF_LONG, "body": {"header": 0xFD, "payload": 0x1234}}}}},
+             "kind 2: its body peeks op 1"),
+            ({"header": 0x03, "body": {"arm": RF_BY_ENC,
+                                       "body": {"body": {"arm": TE_UNIT, "body": {}}}}},
+             "kind 3: enc derived from its body's unit arm, 0"),
+            ({"header": 0x13, "body": {"arm": RF_BY_ENC,
+                                       "body": {"body": {"arm": TE_QOS, "body": {"value": 7}}}}},
+             "kind 3: enc derived from its body's z64 arm, 1"),
+            ({"header": 0xA3, "body": {"arm": RF_BY_ENC,
+                                       "body": {"body": {"tag": 2, "body": {}}}}},
+             "kind 3: enc 2 from its body's default arm, more set beside it"),
+            ({"header": 0x00, "body": {"tag": 0, "body": {"value": 1}}},
+             "kind 0, which no arm names and no refusal covers: the default arm"),
+            ({"header": 0x9B, "body": {"tag": 0xB, "body": {"value": 2}}},
+             "kind 11, the largest no refusal covers, with enc 1 and more set"),
+            ({"header": 0x07, "body": {"tag": 7, "body": {"value": 3}}},
+             "kind 7, beside the kind 8 the second refusal covers"),
+        ],
+        "a variant that refuses the tags its rules cover (docs/adr/0100 §2): on an own flag, "
+        "a refusal in force in every build and one in force where strict-refusal is on, which "
+        "the default build turns on; on a peek-byte flag in the arm 2's body and on the tag "
+        "its caller hands in the arm 3's. The decode tests the arms, then the refusals in "
+        "order, then the default arm, and no value holds a refused tag.",
+        rejects=[
+            ([0x0C, 0x00], TAG_REFUSED, "kind 12, the least tag the first refusal covers"),
+            ([0xFF, 0x00], TAG_REFUSED, "kind 15 with enc 3 and more set: the first refusal"),
+            ([0x08, 0x00], TAG_REFUSED,
+             "kind 8, which the second refusal covers where strict-refusal is on"),
+            ([0x02, 0x02, 0x05], TAG_REFUSED,
+             "kind 2, whose body peeks op 2: the body's own refusal"),
+            ([0x33], TAG_REFUSED, "kind 3 with enc 3, which its body's refusal covers"),
+        ],
+    ),
+    "codec_repeat_until_unmatched_push": Fixture(
+        [({"header": 0x1D, "payload": 9}, "mid 0x1d in the header, then one byte")],
+        "a message of the id 0x1d: its header, then one byte.",
+    ),
+    "codec_repeat_until_unmatched_declare": Fixture(
+        [({"header": 0x3E, "id": 0x0102}, "mid 0x1e with a flag of its own, then two bytes")],
+        "a message of the id 0x1e: its header, then two bytes.",
+    ),
+    "codec_repeat_until_unmatched_message": Fixture(
+        [
+            (UM_PUSH, "the id 0x1d: one message of one byte after its header"),
+            (UM_DECLARE, "the id 0x1e: two bytes after its header"),
+        ],
+        "the element of a list ended by lookahead (docs/adr/0100 §5): a variant on the peeked "
+        "id with no default arm, whose refusal covers 0x1f.",
+        rejects=[
+            ([0x1F, 0x00], TAG_REFUSED, "the id 0x1f, which the refusal covers"),
+            ([0xFF], TAG_REFUSED, "the id 0x1f with every flag bit set"),
+            ([0x04], TAG_UNMATCHED, "the id 4, which no arm names and the refusal does not "
+                                    "cover: where a list of these messages ends"),
+            ([0x00, 0x01], TAG_UNMATCHED, "the id 0, the least the variant names nothing for"),
+        ],
+    ),
+    "codec_repeat_until_unmatched": Fixture(
+        [
+            ({"sn": 1, "messages": []}, "no message: keep_alive follows sn"),
+            ({"sn": 2, "messages": [UM_PUSH]},
+             "one message, then keep_alive, whose id 4 names none"),
+            ({"sn": 3, "messages": [UM_DECLARE, UM_PUSH]}, "two messages of either id"),
+            ({"sn": 0xFF, "messages": [UM_PUSH, UM_PUSH, UM_DECLARE]},
+             "three messages, max-count"),
+        ],
+        "a list of network-like messages followed by a transport-like message (docs/adr/0100 "
+        "§5): no count measures the list, which ends before the first byte whose id no "
+        "message names. The encode writes the messages and keep_alive after them; the decode "
+        "peeks each byte before it reads a message.",
+        rejects=[
+            ([0x01, 0x1D, 0x09, 0x1F, 0x04], TAG_REFUSED,
+             "the second message begins with the id 0x1f, which the element refuses"),
+            ([0x01, 0x1D, 0x01, 0x1D, 0x02, 0x1D, 0x03, 0x1D, 0x04, 0x04], TOO_MANY_ELEMENTS,
+             "a fourth message, past max-count, begins before keep_alive"),
+            ([0x01, 0x1D, 0x09, 0x05], FIXED_VALUE_MISMATCH,
+             "the id 5 names no message, so the list ends before it, and keep_alive holds 5"),
+        ],
+    ),
+    "codec_repeat_until_unmatched_tail": Fixture(
+        [
+            ({"sn": 1, "messages": []}, "no message: the frame ends after sn"),
+            ({"sn": 2, "messages": [UM_DECLARE]}, "one message, ended by the end of the frame"),
+            ({"sn": 3, "messages": [UM_PUSH, UM_DECLARE]}, "two messages, max-count"),
+        ],
+        "a list ended by lookahead that is the codec's last element (docs/adr/0100 §5): the "
+        "end of the frame ends it, as a byte its element does not name would.",
+        rejects=[
+            ([0x01, 0x1D, 0x01, 0x1D, 0x02, 0x1D, 0x03], TOO_MANY_ELEMENTS,
+             "a third message, past max-count"),
+            ([0x01, 0x3F], TAG_REFUSED, "the first message begins with the refused id 0x1f"),
         ],
     ),
 }

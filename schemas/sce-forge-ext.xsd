@@ -2643,7 +2643,7 @@
        1. **Codec discriminated-union suffix (RFC §synth-5-B)**
           Inside `<datamodel>` of `<scxml sce:kind="codec">` — carries
           `tag` attribute + `<sce:peek-byte>` / `<sce:arm>` /
-          `<sce:default>` children. Parser `parse_codec_variant`
+          `<sce:refuse>` / `<sce:default>` children. Parser `parse_codec_variant`
           enforces `tag` presence + arm shape.
        2. **Buffer-pool variant discriminator (RFC §synth-5-M)**
           Top-level child of `<scxml sce:kind="buffer-pool">` — carries
@@ -2688,6 +2688,32 @@
           </xs:complexType>
         </xs:element>
         <xs:element ref="sce:arm" minOccurs="0" maxOccurs="unbounded"/>
+        <!-- docs/adr/0100 §2: a rule that refuses the tags t with
+             t & mask == value that no arm names. A decode refuses such a tag
+             with the ordinal of the first rule that covers it, among these
+             children in document order from 0, so a variant holds at most 256
+             of them; no value holds a refused tag. `mask` and `value` lie
+             inside the tag's bits and set no bit `tag-except` leaves out.
+             With `feature`, the rule is in force only in a build with that
+             feature on (docs/adr/0072), and a build without it hands the tags
+             to the <sce:default>. sce-build refuses a rule that covers no tag
+             outside the arms (`codec/variant-refuse-unreachable`). Without a
+             <sce:default>, the arms and the rules that name no feature cover
+             the tag's domain; with one, where they already do, the default
+             reaches no tag (`codec/variant-default-unreachable`). -->
+        <xs:element name="refuse" minOccurs="0" maxOccurs="256">
+          <xs:complexType>
+            <xs:attribute name="mask" type="xs:string" use="required"/>
+            <xs:attribute name="value" type="xs:string" use="required"/>
+            <xs:attribute name="feature" use="optional">
+              <xs:simpleType>
+                <xs:restriction base="xs:NCName">
+                  <xs:pattern value="[a-z][a-z0-9\-]*"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+          </xs:complexType>
+        </xs:element>
         <!-- The local name `default` does not collide with the global
              <xs:attribute name="default"/> declared earlier; XSD
              attribute and element symbol spaces are independent. -->
@@ -2822,10 +2848,11 @@
        <sce:field> / <sce:flags> declarations; carries an imported
        codec alias (`sce:type=`) that names each element's
        encode/decode. The streaming codec iterates either a sibling
-       integer field's decoded value (`count="<id>"`) or
-       cursor-exhaustion (`until-eof="true"`), both unqualified as
-       declared below; exactly one of the
-       two MUST be present.
+       integer field's decoded value (`count="<id>"`),
+       cursor-exhaustion (`until-eof="true"`), or the first byte its
+       element names no arm for (`until="unmatched"`, docs/adr/0100 §5),
+       each unqualified as declared below; exactly one of the three MUST be
+       present.
 
        `sce:type` here is locally redeclared as `xs:NCName` (the
        imported codec alias) — distinct from the document-level
@@ -2850,11 +2877,26 @@
            restricts to primitive sceType enum values). -->
       <xs:attribute name="type" type="xs:NCName" use="required"/>
       <xs:attribute ref="sce:byte" use="required"/>
-      <!-- Mutually exclusive: exactly one of count / until-eof must
-           appear. sce-build enforces; XSD allows either to keep the
+      <!-- Mutually exclusive: exactly one of count / until-eof / until must
+           appear. sce-build enforces; XSD allows each to keep the
            grammar declarative. -->
       <xs:attribute name="count" type="xs:string"/>
       <xs:attribute name="until-eof" type="xs:boolean"/>
+      <!-- docs/adr/0100 §5: the list ends before the first byte its element
+           names no arm for, which is left for what follows. The element is an
+           imported codec whose <sce:variant> dispatches on a peek-byte flag
+           and has no <sce:default> (`codec/repeat-until-unmatched-element`
+           otherwise); a byte one of its refusals covers refuses the frame.
+           `max-count` is required. sce-build refuses a list whose next element
+           can begin with a byte the element takes
+           (`codec/repeat-until-unmatched-ambiguous`). -->
+      <xs:attribute name="until" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="unmatched"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
       <!-- A number, or `name=N` where a limit names it (docs/adr/0077
            section 8). -->
       <xs:attribute name="max-count" type="sce:boundType"/>

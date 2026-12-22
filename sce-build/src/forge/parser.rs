@@ -9691,6 +9691,13 @@ fn parse_codec_variant(
 
     let mut arms: Vec<VariantArm> = Vec::new();
     let mut default_arm: Option<VariantArm> = None;
+    // docs/adr/0100 §2.1: the refusals, in document order, which is the order
+    // their ordinals count.
+    let mut refusals: Vec<VariantRefusal> = Vec::new();
+    // Where each refusal and the default arm stand, for the refusals of them
+    // judged once the arms are read.
+    let mut refusal_nodes = Vec::new();
+    let mut default_node = None;
     // RFC variant-default-uniformity: at most one
     // `<sce:arm default="true"/>` per variant. Tracked across the
     // arm-iteration loop so the second occurrence raises
@@ -9882,6 +9889,7 @@ fn parse_codec_variant(
                 // The catch-all is never the Default-trait starting
                 // arm (RFC variant-default-uniformity §3 —
                 // catch-all and default arm are distinct concepts).
+                default_node = Some(child);
                 default_arm = Some(VariantArm {
                     value: 0,
                     // No authored spelling: the catch-all has no
@@ -9895,6 +9903,53 @@ fn parse_codec_variant(
                     line: Some(row_of(&child)),
                 });
             }
+            // docs/adr/0100 §2.1: `<sce:refuse mask="M" value="V"
+            // [feature="name"]/>`, a rule that refuses the tags `t` with
+            // `t & M == V` no arm names. Its mask and value are judged against
+            // the tag's domain once the arms are read.
+            "refuse" => {
+                let read = |attr: &str| -> Result<(u64, String), Located<ForgeError>> {
+                    let written = child.attribute(attr).ok_or_else(|| {
+                        located(
+                            &child,
+                            label.diagnostic_label,
+                            ValidationError::MissingAttribute {
+                                element: "<sce:refuse>".into(),
+                                attr: attr.into(),
+                            },
+                        )
+                    })?;
+                    let value = parse_int_u64(written).ok_or_else(|| {
+                        located(
+                            &child,
+                            label.diagnostic_label,
+                            ValidationError::NumericParse {
+                                element: "<sce:refuse>".into(),
+                                attr: attr.into(),
+                                value: written.to_string(),
+                                detail: "expected unsigned integer (decimal or 0x-hex)".into(),
+                            },
+                        )
+                    })?;
+                    Ok((value, written.to_string()))
+                };
+                let (mask, mask_text) = read("mask")?;
+                let (value, value_text) = read("value")?;
+                let feature = read_build_feature(
+                    &child,
+                    label.diagnostic_label,
+                    format!("<sce:refuse mask=\"{mask_text}\" value=\"{value_text}\">"),
+                )?;
+                refusals.push(VariantRefusal {
+                    mask,
+                    mask_text,
+                    value,
+                    value_text,
+                    feature,
+                    line: Some(row_of(&child)),
+                });
+                refusal_nodes.push(child);
+            }
             // Peek-byte was already parsed
             // pre-pass — skip it here so the unknown-child fallback
             // below doesn't reject it.
@@ -9904,7 +9959,7 @@ fn parse_codec_variant(
                     &child,
                     label.diagnostic_label,
                     "<sce:variant>".into(),
-                    &["arm", "default", "peek-byte"],
+                    &["arm", "refuse", "default", "peek-byte"],
                 ));
             }
         }
@@ -9972,8 +10027,13 @@ fn parse_codec_variant(
                 .find(|f| &f.id == field_name)
                 .expect("tag-except was read against the variant's own tag field");
             use crate::forge::codec_constraints::{ExceptRefusal, TagPartition};
-            let resolved =
-                TagPartition::resolve(carrier, &tag_except, &arms, default_arm.is_some());
+            let resolved = TagPartition::resolve(
+                carrier,
+                &tag_except,
+                &arms,
+                &crate::forge::codec_constraints::in_force_everywhere(&refusals),
+                default_arm.is_some(),
+            );
             let partition = match resolved {
                 Ok(partition) => partition,
                 Err(ExceptRefusal::UnknownFlag { flag, declared }) => {
@@ -10041,66 +10101,199 @@ fn parse_codec_variant(
         _ => None,
     };
 
-    // RFC §synth-5-B `codec/variant-arm-unreachable`: when no <sce:default>
-    // arm is declared, the enumerated arms must cover the tag field's
-    // entire value domain — otherwise some incoming tag value would
-    // reach the runtime decoder with no matching branch. v1 considers
-    // uint8 (256) and uint16 (65536) practically enumerable; uint32 /
-    // uint64 always require a default. For the multi-bit-flag
-    // dispatch form the domain shrinks to `1 << width` of the named
-    // bit-range (e.g. width=5 ⇒ 32 values), which is always
-    // practically enumerable since `<sce:flag>` width itself is bounded
-    // by carrier_int_bit_width ≤ 64.
-    //
-    // RFC caller-tag variant shape: the leaf doesn't know the parent's
-    // flag width — domain is unknown at parse time. Exhaustiveness
-    // check moves to the parent-local validator
-    // (`validate_cross_codec_variant_dispatch`) which sees both arm
-    // count and the parent's `<sce:variant-dispatch>` flag width.
-    // Skip the local check for the caller-tag shape.
-    if let (None, Some(tag_field_name)) = (&default_arm, tag_field.as_ref()) {
-        // A tag that leaves flags out has the domain of the bits that remain,
-        // `2^(w - |E|)` values (docs/adr/0100 §1.1), enumerable where the
-        // carrier is.
-        let domain_size: Option<u64> = match (tag_flag_width, &partition) {
-            (Some(width), _) => Some(1u64 << width),
-            (None, Some(partition)) if partition.is_masked() => match tag_type {
-                SceType::Uint8 | SceType::Uint16 => partition.domain_size(),
-                _ => None,
+    // docs/adr/0100 §2.1: each refusal's mask and value lie inside the tag's
+    // domain, the bits the tag is read from with the flags `tag-except` leaves
+    // out cleared; a caller's tag is a byte here and is held to the width of
+    // the flag its importer dispatches on there. Its ordinal is a byte.
+    use crate::forge::codec_constraints::flag_bits;
+    let tag_bits_mask: u64 = match (&tag_field, tag_flag_width, &partition) {
+        (None, _, _) => flag_bits(0, 8),
+        (Some(_), Some(width), _) => flag_bits(0, width),
+        (Some(_), None, Some(partition)) => flag_bits(0, partition.width),
+        (Some(field_name), None, None) => {
+            let carrier = fields.iter().find(|f| &f.id == field_name);
+            let whole = flag_bits(0, tag_type.int_bit_width().unwrap_or(64));
+            match carrier {
+                Some(carrier) if carrier.varint_narrower_than_type() => {
+                    whole & crate::forge::model::QUIC_VARINT_MAX
+                }
+                _ => whole,
+            }
+        }
+    };
+    let excepted_bits = partition.as_ref().map_or(0, |p| p.excepted_bits());
+    let domain_mask = tag_bits_mask & !excepted_bits;
+    let display_tag = match (&tag_field, &tag_flag) {
+        (Some(field_name), Some(flag_name)) => format!("{field_name}.{flag_name}"),
+        (Some(field_name), None) => field_name.clone(),
+        (None, _) => "the caller's tag".to_string(),
+    };
+    if let (Some(extra), Some(node)) = (refusals.get(MAX_REFUSALS), refusal_nodes.get(MAX_REFUSALS))
+    {
+        return Err(located(
+            node,
+            label.diagnostic_label,
+            ValidationError::AttributeRuleViolated {
+                element: format!(
+                    "<sce:refuse mask=\"{}\" value=\"{}\">",
+                    extra.mask_text, extra.value_text
+                ),
+                attr: "mask".into(),
+                value: extra.mask_text.clone(),
+                rule: format!(
+                    "a variant states at most {MAX_REFUSALS} refusals, whose ordinal a \
+                     refused frame carries in one byte"
+                ),
             },
-            (None, _) => match tag_type {
-                SceType::Uint8 => Some(256),
-                SceType::Uint16 => Some(65_536),
-                _ => None,
-            },
-        };
-        let arm_count = arms.len();
-        let exhaustive = match domain_size {
-            Some(n) => (arm_count as u64) >= n,
-            None => false,
-        };
-        if !exhaustive {
-            // Surface the named bit-range in the diagnostic label so
-            // authors immediately see they're authoring a sub-domain
-            // (otherwise "tag 'header'" would mislead toward a 256-arm
-            // exhaustiveness expectation when the actual domain is
-            // 1<<width). The diagnostic's `tag_type` field stays the
-            // carrier type for back-compat with the unreachable test.
-            let display_tag = match &tag_flag {
-                Some(flag_name) => format!("{tag_field_name}.{flag_name}"),
-                None => tag_field_name.clone(),
+        ));
+    }
+    for (refusal, node) in refusals.iter().zip(&refusal_nodes) {
+        let element = format!(
+            "<sce:refuse mask=\"{}\" value=\"{}\">",
+            refusal.mask_text, refusal.value_text
+        );
+        for (attr, written, bits) in [
+            ("mask", &refusal.mask_text, refusal.mask),
+            ("value", &refusal.value_text, refusal.value),
+        ] {
+            let rule = if bits & !tag_bits_mask != 0 {
+                Some(format!(
+                    "a {attr} inside the {} bits of the tag '{display_tag}', at most {tag_bits_mask:#x}",
+                    tag_bits_mask.count_ones()
+                ))
+            } else if bits & excepted_bits != 0 {
+                let set = partition
+                    .as_ref()
+                    .map(|p| p.excepted_in(bits))
+                    .unwrap_or_default();
+                Some(format!(
+                    "the tag leaves out {} (tag-except), and the {attr} sets it; the {attr} \
+                     without those bits is {:#x}",
+                    set.join(", "),
+                    bits & domain_mask
+                ))
+            } else {
+                None
             };
+            if let Some(rule) = rule {
+                return Err(located(
+                    node,
+                    label.diagnostic_label,
+                    ValidationError::AttributeRuleViolated {
+                        element: element.clone(),
+                        attr: attr.into(),
+                        value: written.clone(),
+                        rule,
+                    },
+                ));
+            }
+        }
+        let reason = if refusal.value & !refusal.mask != 0 {
+            Some(format!(
+                "its value {} sets a bit its mask {} does not read",
+                refusal.value_text, refusal.mask_text
+            ))
+        } else if crate::forge::codec_constraints::refused_outside_arms(refusal, &arms, domain_mask)
+            .is_none()
+        {
+            Some("every tag it covers is one an arm names".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             return Err(located(
-                &variant_node,
+                node,
                 label.diagnostic_label,
-                ValidationError::CodecVariantArmUnreachable {
+                ValidationError::CodecVariantRefuseUnreachable {
                     codec: label.identifier.to_string(),
-                    tag_field: display_tag,
-                    tag_type: format!("{tag_type:?}").to_lowercase(),
-                    arm_count,
-                    domain_size,
+                    tag: display_tag.clone(),
+                    mask: refusal.mask_text.clone(),
+                    value: refusal.value_text.clone(),
+                    reason,
                 },
             ));
+        }
+    }
+
+    // docs/adr/0100 §2.2: exhaustiveness is a partition. Without a
+    // `<sce:default>`, the arms and the refusals that name no feature cover the
+    // tag's domain (`codec/variant-arm-unreachable`, naming a tag they leave
+    // and, where a refusal under a feature covers it, the world that leaves
+    // it); with one, where they already cover it, the default reaches no tag
+    // (`codec/variant-default-unreachable`). For a tag that leaves flags out
+    // the domain is the `2^(w - |E|)` values with none of their bits set
+    // (docs/adr/0100 §1.1).
+    //
+    // A caller's tag is as wide as the flag its importer dispatches on, so its
+    // domain is judged there (`validate_cross_codec_variant_dispatch`); a
+    // variant on a peek byte with no default is judged where it is used, and
+    // at the element of a list that ends before a byte it names no arm for
+    // not at all (docs/adr/0100 §5.2,
+    // `validate_cross_codec_peek_variant_uses`).
+    let judged_here = tag_field.is_some() && !(peek_byte.is_some() && default_arm.is_none());
+    if judged_here {
+        let claimed = |featured: bool| {
+            let named: Vec<u64> = arms.iter().map(|arm| arm.value).collect();
+            let rules: Vec<(u64, u64)> = refusals
+                .iter()
+                .filter(|refusal| featured || refusal.feature.is_none())
+                .map(|refusal| (refusal.mask, refusal.value))
+                .collect();
+            crate::forge::codec_constraints::unclaimed_tag(domain_mask, (0, 0), &named, &rules)
+        };
+        match (&default_arm, claimed(false)) {
+            (None, Some(left)) => {
+                // Surface the named bit-range in the diagnostic label so
+                // authors immediately see they're authoring a sub-domain
+                // (otherwise "tag 'header'" would mislead toward a 256-arm
+                // exhaustiveness expectation when the actual domain is
+                // 1<<width). The diagnostic's `tag_type` field stays the
+                // carrier type for back-compat with the unreachable test.
+                let domain_size: Option<u64> = match (tag_flag_width, &partition) {
+                    (Some(width), _) => Some(1u64 << width),
+                    (None, Some(partition)) if partition.is_masked() => match tag_type {
+                        SceType::Uint8 | SceType::Uint16 => partition.domain_size(),
+                        _ => None,
+                    },
+                    (None, _) => match tag_type {
+                        SceType::Uint8 => Some(256),
+                        SceType::Uint16 => Some(65_536),
+                        _ => None,
+                    },
+                };
+                let world = refusals
+                    .iter()
+                    .filter(|refusal| left & refusal.mask == refusal.value)
+                    .find_map(|refusal| refusal.feature.as_deref())
+                    .map(|feature| format!("in a build without the feature '{feature}', "))
+                    .unwrap_or_default();
+                return Err(located(
+                    &variant_node,
+                    label.diagnostic_label,
+                    ValidationError::CodecVariantArmUnreachable {
+                        codec: label.identifier.to_string(),
+                        tag_field: display_tag,
+                        tag_type: format!("{tag_type:?}").to_lowercase(),
+                        arm_count: arms.len(),
+                        domain_size,
+                        left: (!refusals.is_empty()).then(|| {
+                            format!("{world}the tag {left:#x} reaches no arm and no refusal")
+                        }),
+                    },
+                ));
+            }
+            (Some(catch_all), None) => {
+                return Err(located(
+                    default_node.as_ref().unwrap_or(&variant_node),
+                    label.diagnostic_label,
+                    ValidationError::CodecVariantDefaultUnreachable {
+                        codec: label.identifier.to_string(),
+                        tag: display_tag,
+                        body: catch_all.body_alias.clone(),
+                    },
+                ));
+            }
+            (None, None) | (Some(_), Some(_)) => {}
         }
     }
 
@@ -10109,6 +10302,7 @@ fn parse_codec_variant(
         tag_flag,
         tag_except,
         arms,
+        refusals,
         default_arm,
         peek_byte,
     }))
@@ -11470,15 +11664,16 @@ fn parse_codec_flags_from_node(
 
 /// RFC §synth-5-B B2 repeat primitive — parse `<sce:repeat id="..."
 /// type="<imported_alias>" sce:byte="N"
-/// (count="<id>" | until-eof="true")
+/// (count="<id>" | until-eof="true" | until="unmatched")
 /// [max-count="N"]/>`. Every attribute but `sce:byte` is read
 /// unqualified, as the grammar declares it.
 ///
 /// The element produces a `CodecField` whose `bit_size` is
 /// [`BitSize::Repeat`] and whose `repeat_body_alias` names the
 /// imported codec used for each element. Mutually exclusive
-/// `count` / `until-eof` (exactly one required) drives the
-/// streaming loop termination strategy.
+/// `count` / `until-eof` / `until` (exactly one required) drives the
+/// streaming loop termination strategy; `until="unmatched"` requires
+/// `max-count` (docs/adr/0100 §5.1).
 ///
 /// `sce:type` does NOT round-trip through [`SceType`] — it carries
 /// the imported codec alias verbatim (mirrors `<sce:arm type=...>`).
@@ -11552,8 +11747,8 @@ fn parse_codec_repeat_from_node(
         )
     })?;
 
-    // Mutually exclusive count source: exactly one of count / until-eof,
-    // both unqualified (SCE-internal) — the author flips between
+    // Mutually exclusive count source: exactly one of count / until-eof /
+    // until, all unqualified (SCE-internal) — the author flips between
     // length-prefix and greedy by editing one attribute.
     if let Some(other) = node
         .attribute("until-eof")
@@ -11570,21 +11765,38 @@ fn parse_codec_repeat_from_node(
             },
         ));
     }
+    // docs/adr/0100 §5.1: `until` takes the one value `unmatched`.
+    if let Some(other) = node
+        .attribute("until")
+        .filter(|value| *value != "unmatched")
+    {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::InvalidAttribute {
+                element: format!("<sce:repeat id='{id}'>"),
+                attr: "until".into(),
+                value: other.to_string(),
+                allowed: vec!["unmatched".into()],
+            },
+        ));
+    }
     // `until-eof="false"` is written and asserts nothing, so it stands
     // beside `count` as it always has.
     if let Some(refusal) = exactly_one_form(
         node,
         doc_name,
         format!("<sce:repeat id='{id}'>"),
-        &[&["count"], &["until-eof"]],
+        &[&["count"], &["until-eof"], &["until"]],
         |a| !(a.name() == "until-eof" && a.value() == "false"),
     ) {
         return Err(refusal);
     }
-    // Exactly one form is asserted, so `count` decides which.
-    let count_ref = match node.attribute("count") {
-        Some(target) => CountRef::LengthField(target.to_string()),
-        None => CountRef::UntilEof,
+    // Exactly one form is asserted, so `count` and `until` decide which.
+    let count_ref = match (node.attribute("count"), node.attribute("until")) {
+        (Some(target), _) => CountRef::LengthField(target.to_string()),
+        (None, Some(_)) => CountRef::UntilUnmatched,
+        (None, None) => CountRef::UntilEof,
     };
 
     let (max_count, max_count_limit) = match named_bound(
@@ -11610,6 +11822,23 @@ fn parse_codec_repeat_from_node(
     // protocol states one (docs/adr/0077 §7). A list with none and an entry that
     // can take no bytes has no frame that ends its walk, which is refused once
     // the field list is assembled.
+    //
+    // A list that ends before a byte its element names no arm for states its
+    // bound, as every list of docs/adr/0077 §5 does (docs/adr/0100 §5.1): no
+    // count on the wire bounds it, and the end of its scope may be far.
+    if matches!(count_ref, CountRef::UntilUnmatched)
+        && max_count.is_none()
+        && max_count_limit.is_none()
+    {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::MissingAttribute {
+                element: format!("<sce:repeat id='{id}' until=\"unmatched\">"),
+                attr: "max-count".into(),
+            },
+        ));
+    }
 
     // RFC §synth-5-B — present-if on `<sce:repeat>`.
     // Parses the optional `sce:present-if` attribute identically

@@ -15084,7 +15084,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (761 codes)
+## Appendix — `DiagnosticCode` index (765 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15336,6 +15336,10 @@ Codes that the author can avoid by writing a better SCXML /
 | `codec/variant-dispatch-arm-tag-unmatched` | Validation |
 | `codec/constraint-on-derived-element` | Validation |
 | `codec/predicate-operand-width` | Validation |
+| `codec/variant-refuse-unreachable` | Validation |
+| `codec/variant-default-unreachable` | Validation |
+| `codec/repeat-until-unmatched-element` | Validation |
+| `codec/repeat-until-unmatched-ambiguous` | Validation |
 | `codec/chain-admission-incomplete` | Validation |
 | `codec/chain-known-id-duplicate` | Validation |
 | `codec/chain-mandatory-flag-not-carrier-bit` | Validation |

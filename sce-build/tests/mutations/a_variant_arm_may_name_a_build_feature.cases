@@ -100,8 +100,9 @@ PY
 
 mutation_case "the generator hands the cfg to no arm" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());''',
-     r'''            let _ = feature;''')
+     r'''            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());
+            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());''',
+     r'''            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());''')
 PY
 
 mutation_case "the encode of the source interface drops the cfg of a gated arm" <<'PY'
