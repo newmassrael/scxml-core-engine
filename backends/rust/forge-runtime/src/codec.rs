@@ -37,9 +37,13 @@
 /// The variant primitive has no typed `UnknownVariantTag` variant — RFC
 /// §synth-5-B requires `<sce:default>` when arms don't exhaust the tag domain
 /// (`codec/variant-arm-unreachable` fires at build time otherwise), so the
-/// default arm catches every tag the document does not name. A tag the
-/// document names whose arm this build leaves out is another fact, refused
-/// as [`CodecError::VariantArmNotBuilt`] (docs/adr/0072).
+/// default arm catches every tag the document does not name and no refusal of
+/// the variant covers. A tag the document names whose arm this build leaves
+/// out is another fact, refused as [`CodecError::VariantArmNotBuilt`]
+/// (docs/adr/0072); a tag a `<sce:refuse>` of the variant covers is refused as
+/// [`CodecError::TagRefused`]; and a tag no arm of a variant on a peeked byte
+/// with no default names is [`CodecError::TagUnmatched`], the end of a list
+/// that ends there (docs/adr/0100 §2, §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CodecError {
@@ -229,6 +233,22 @@ pub enum CodecError {
     /// octets after it as its own, so no frame says the value. Refused before
     /// the first byte is written.
     ReadToEndNotLast,
+    /// Decode-side (docs/adr/0100 §2.2): the frame's variant tag is one no arm
+    /// names and a `<sce:refuse>` of the variant in force in this build covers.
+    /// The tag is one the protocol reserves or forbids, so the frame is refused
+    /// and not read as the default arm's.
+    TagRefused {
+        /// The ordinal of the first refusal in force that covers the tag,
+        /// among the variant's `<sce:refuse>` children in document order,
+        /// from 0: the codec's `REFUSALS` table states its mask and value.
+        rule: u8,
+    },
+    /// Decode-side (docs/adr/0100 §5.2): the tag of a variant on a peeked byte
+    /// with no `<sce:default>` is one no arm names and no refusal covers. The
+    /// decode has consumed nothing. A list that ends before such a byte
+    /// (`<sce:repeat until="unmatched">`) reads it as its end; a direct call
+    /// of the codec's decode answers it.
+    TagUnmatched,
 }
 
 /// Project an owned list into the bounded inline list
@@ -1865,11 +1885,16 @@ pub fn measure<C: SourceWrite<S>, S: ?Sized>(
 /// codecs whose arms hold different bodies under the same tags have the same set,
 /// and a value of one is a value of the other. [`UnknownTag::from_unknown`] relies
 /// on that fact, which [`Self::includes`] decides.
+///
+/// A variant that refuses tags (`<sce:refuse>`, docs/adr/0100 §2.3) leaves out
+/// of the set every tag a refusal in force covers: [`Self::refusing`] states
+/// the rules, each with whether the build that compiles the codec holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TagSpace {
     max: u64,
     except: u64,
     known: &'static [(u64, u64)],
+    refused: &'static [(u64, u64, bool)],
 }
 
 impl TagSpace {
@@ -1964,7 +1989,44 @@ impl TagSpace {
             }
             i += 1;
         }
-        Self { max, except, known }
+        Self {
+            max,
+            except,
+            known,
+            refused: &[],
+        }
+    }
+
+    /// This space less the tags the rules of `refused` in force cover: each
+    /// rule `(mask, value, in_force)` covers the tags `t` with
+    /// `t & mask == value`, and is in force where `in_force`, which a codec
+    /// writes as `true` for a rule that names no feature and as
+    /// `cfg!(feature = "...")` for one that names one, so the space is one
+    /// constant per build (docs/adr/0100 §2.3).
+    #[must_use]
+    pub const fn refusing(self, refused: &'static [(u64, u64, bool)]) -> Self {
+        Self { refused, ..self }
+    }
+
+    /// Whether the rule `(mask, value)` covers `tag`: `tag & mask == value`.
+    /// The one test a refusal of a variant is made by, in a decode's match and
+    /// in the space of its default arm's tag.
+    #[inline(always)]
+    pub const fn rule_covers(tag: u64, mask: u64, value: u64) -> bool {
+        tag & mask == value
+    }
+
+    /// Whether a rule of `refused` in force covers `tag`.
+    const fn refused_by(refused: &[(u64, u64, bool)], tag: u64) -> bool {
+        let mut i = 0;
+        while i < refused.len() {
+            let (mask, value, in_force) = refused[i];
+            if in_force && Self::rule_covers(tag, mask, value) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The largest tag the bits hold.
@@ -1980,7 +2042,10 @@ impl TagSpace {
 
     /// Whether a default arm holds `tag`.
     pub const fn admits(&self, tag: u64) -> bool {
-        tag <= self.max && tag & self.except == 0 && !Self::covered(self.known, tag, tag)
+        tag <= self.max
+            && tag & self.except == 0
+            && !Self::covered(self.known, tag, tag)
+            && !Self::refused_by(self.refused, tag)
     }
 
     /// Whether every tag `other` admits is one `self` admits.
@@ -2005,7 +2070,23 @@ impl TagSpace {
     ///
     /// Every tag `other` admits is in one gap, so these hold for every gap
     /// exactly when `self` admits every tag `other` admits.
+    ///
+    /// A space that refuses tags ([`Self::refusing`]) is held to a fourth
+    /// condition, sufficient and not necessary: each rule of `self` in force
+    /// covers no tag of `other`'s domain, or lies inside a rule of `other`
+    /// in force, whose tags `other` does not admit. The gaps are read without
+    /// `other`'s rules, which only leave out tags `self` need not admit. So
+    /// a conversion this refuses may be one whose every tag `self` admits,
+    /// and none it accepts is one with a tag `self` does not.
     pub const fn includes(&self, other: &TagSpace) -> bool {
+        let mut r = 0;
+        while r < self.refused.len() {
+            let (mask, value, in_force) = self.refused[r];
+            if in_force && !other.leaves_out(mask, value) {
+                return false;
+            }
+            r += 1;
+        }
         let mut start: Option<u64> = Some(0);
         let mut i = 0;
         while i <= other.known.len() {
@@ -2032,6 +2113,26 @@ impl TagSpace {
             i += 1;
         }
         true
+    }
+
+    /// Whether this space admits no tag the rule `(mask, value)` covers, by
+    /// the fourth condition of [`Self::includes`]: every such tag sets a bit
+    /// of [`Self::except`] or is past [`Self::max`], or the rule lies inside
+    /// a rule of this space in force, one that reads a part of its mask and
+    /// agrees with its value there.
+    const fn leaves_out(&self, mask: u64, value: u64) -> bool {
+        if value & mask & self.except != 0 || value > self.max {
+            return true;
+        }
+        let mut i = 0;
+        while i < self.refused.len() {
+            let (outer, outer_value, in_force) = self.refused[i];
+            if in_force && outer & mask == outer && value & outer == outer_value {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Whether `self` admits every tag from `a` to `b` that sets no bit of
@@ -4758,6 +4859,67 @@ mod tests {
         // leaves out, so only the whole one includes the other.
         assert!(spaces[0].includes(&spaces[2]));
         assert!(!spaces[2].includes(&spaces[0]));
+    }
+
+    /// docs/adr/0100 §2.3: a tag a refusal in force covers is not a tag of
+    /// the default arm, and a rule out of force refuses nothing. Turns red
+    /// where `admits` stops reading `refused_by`, or reads a rule whose
+    /// `in_force` is false.
+    #[test]
+    fn a_tag_space_leaves_out_the_tags_a_refusal_in_force_covers() {
+        let strict = TagSpace::masked(0x7F, 0, &[(0x21, 0x21), (0x33, 0x33), (0x42, 0x42)])
+            .refusing(&[(0x60, 0x60, true), (0x10, 0x10, true)]);
+        let lenient = TagSpace::masked(0x7F, 0, &[(0x21, 0x21), (0x33, 0x33), (0x42, 0x42)])
+            .refusing(&[(0x60, 0x60, true), (0x10, 0x10, false)]);
+        for tag in 0..=0x7F {
+            let named = matches!(tag, 0x21 | 0x33 | 0x42);
+            let reserved = tag & 0x60 == 0x60;
+            let marked = tag & 0x10 == 0x10;
+            assert_eq!(
+                strict.admits(tag),
+                !named && !reserved && !marked,
+                "{tag:#x}"
+            );
+            assert_eq!(lenient.admits(tag), !named && !reserved, "{tag:#x}");
+        }
+        assert!(TagSpace::rule_covers(0x75, 0x60, 0x60));
+        assert!(!TagSpace::rule_covers(0x25, 0x60, 0x60));
+    }
+
+    /// The inclusion of two spaces that refuse tags is never wider than the
+    /// definition: a conversion it accepts holds every tag in the target.
+    /// Turns red where `includes` stops holding `self`'s rules against
+    /// `other`, or `leaves_out` accepts a rule that covers a tag `other`
+    /// admits.
+    #[test]
+    fn a_tag_space_that_refuses_includes_another_only_where_every_tag_says_so() {
+        let spaces = [
+            TagSpace::new(15, &[(0, 2)]),
+            TagSpace::new(15, &[(0, 2)]).refusing(&[(0xC, 0xC, true)]),
+            TagSpace::new(15, &[(0, 2)]).refusing(&[(0x8, 0x8, true)]),
+            TagSpace::new(15, &[(0, 2)]).refusing(&[(0x8, 0x8, false)]),
+            TagSpace::masked(15, 0x8, &[(0, 2)]).refusing(&[(0x4, 0x4, true)]),
+            TagSpace::new(7, &[(0, 2)]).refusing(&[(0x8, 0x8, true)]),
+        ];
+        for wide in &spaces {
+            for narrow in &spaces {
+                if wide.includes(narrow) {
+                    assert!(
+                        includes_by_every_tag(wide, narrow),
+                        "{wide:?} includes {narrow:?}"
+                    );
+                }
+            }
+        }
+        // A rule inside one of the source's, and a rule over tags past the
+        // source's domain, take nothing the source admits.
+        assert!(spaces[1].includes(&spaces[2]));
+        assert!(!spaces[2].includes(&spaces[1]));
+        assert!(spaces[2].includes(&spaces[4]));
+        assert!(spaces[5].includes(&TagSpace::new(7, &[(0, 2)])));
+        // A rule out of force is no rule.
+        assert!(spaces[3].includes(&spaces[0]));
+        assert!(spaces[0].includes(&spaces[3]));
     }
 
     #[test]
