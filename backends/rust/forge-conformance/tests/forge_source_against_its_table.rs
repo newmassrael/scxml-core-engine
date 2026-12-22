@@ -30,8 +30,8 @@
 
 use core::convert::Infallible;
 use sce_forge_runtime::codec::{
-    Bounded, CountSink, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, RunWalk, SceCursor,
-    VecSink,
+    Bounded, CountSink, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, OnBytes, RunWalk,
+    SceCursor, VecSink,
 };
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
@@ -59,9 +59,9 @@ impl RunWalk for Chunks {
         self.0.iter().map(Vec::len).sum()
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, mut f: OnBytes<'_>) {
         for chunk in &self.0 {
-            f(chunk);
+            f.call(chunk);
         }
     }
 }

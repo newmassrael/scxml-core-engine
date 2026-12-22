@@ -6250,7 +6250,7 @@ fn a_byte_field_written_from_a_walked_run_writes_the_frame_of_its_chunks_laid_ou
 #[cfg(test)]
 mod tests {
     use crate::codec_walked_run::{CodecWalkedRunParts, CodecWalkedRunWire};
-    use ::sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, RunWalk, VecSink};
+    use ::sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, OnBytes, RunWalk, VecSink};
 
     /// A payload its sender lends by walking its chunks, as it walks the links
     /// of a chain of chunks.
@@ -6261,9 +6261,9 @@ mod tests {
             self.0.iter().map(|chunk| chunk.len()).sum()
         }
 
-        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        fn each(&self, mut f: OnBytes<'_>) {
             for chunk in self.0 {
-                f(chunk);
+                f.call(chunk);
             }
         }
     }

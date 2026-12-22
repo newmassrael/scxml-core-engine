@@ -426,6 +426,150 @@ impl<'f> From<&'f str> for FrameText<'f> {
     }
 }
 
+/// A borrowed callback that is handed bytes: what a [`RunWalk`] hands each of
+/// its slices to. Two words, the address of a function and the context it is
+/// called with, and no table: a closure lent as `&mut dyn FnMut(&[u8])` puts
+/// a table of its drop, its size, its alignment and its calls in the image
+/// for every closure so lent, and a shim to forward each call, where this
+/// puts one function for each closure, the one [`Self::call`] reaches
+/// (docs/adr/0204, amendment of 2026-12-22). Nothing is boxed and no
+/// allocator is reached.
+///
+/// It is made from the closure it lends, [`Self::new`], and handed by value,
+/// so a walk calls it as often as it has slices and lends it on whole
+/// ([`Self::reborrow`] lends it for a shorter while, to several walks in
+/// turn):
+///
+/// ```
+/// use sce_forge_runtime::codec::{OnBytes, RunWalk};
+///
+/// /// A payload in two pieces kept apart.
+/// struct Split<'s>(&'s [u8], &'s [u8]);
+///
+/// impl RunWalk for Split<'_> {
+///     fn len(&self) -> usize {
+///         self.0.len() + self.1.len()
+///     }
+///
+///     fn each(&self, mut f: OnBytes<'_>) {
+///         f.call(self.0);
+///         f.call(self.1);
+///     }
+/// }
+///
+/// let mut handed = 0;
+/// Split(b"ab", b"cde").each(OnBytes::new(&mut |slice: &[u8]| handed += slice.len()));
+/// assert_eq!(handed, 5);
+/// ```
+///
+/// # Why it is sound
+///
+/// - **The function is the one for the closure.** [`Self::new`] takes
+///   `&'a mut F` and keeps `hand::<F>`, instantiated for that `F` and no
+///   other, beside the closure's address; neither field is ever written
+///   again, and a reborrow copies both, so the function is only ever called
+///   with the address of an `F`.
+/// - **The closure lives while it is lent, and nothing else reaches it.** The
+///   lifetime `'a` is the lifetime of the borrow `new` took, held by a
+///   `PhantomData<&'a mut ()>`: the borrow checker keeps the closure alive and
+///   unused by its owner while an `OnBytes<'a>` is.
+/// - **One call at a time.** [`Self::call`] takes `&mut self`, and the type
+///   is neither `Clone` nor `Copy`, so no two calls of one closure overlap and
+///   each `&mut F` a call makes is the only one that is live; a reborrow
+///   holds `&mut self` for its whole life, so its calls and the original's do
+///   not interleave.
+/// - **No other thread calls it.** The closure is erased, so whether it may be
+///   sent or shared is not known: the context is a raw pointer, which makes the
+///   type neither `Send` nor `Sync`, and a walk that is `Sync` cannot hand it
+///   to another thread.
+///
+/// Under the stacked and the tree borrows models Miri checks, the address
+/// is taken from `&'a mut F` once, as a raw pointer whose borrow outlives
+/// every use of it, and each call makes a fresh `&mut F` from it that ends
+/// with the call: no use of the closure's owner comes between them, which
+/// `'a` forbids, so no tag a call uses has been invalidated. A closure that
+/// captures nothing is a zero-sized `F` at a dangling, aligned address, which
+/// a zero-sized reference may hold. The unit tests make each of these calls,
+/// a zero-sized closure and a reborrow among them.
+///
+/// ```compile_fail,E0277
+/// fn sent<T: Send>() {}
+/// sent::<sce_forge_runtime::codec::OnBytes<'static>>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn shared<T: Sync>() {}
+/// shared::<sce_forge_runtime::codec::OnBytes<'static>>();
+/// ```
+///
+/// ```compile_fail,E0499
+/// use sce_forge_runtime::codec::OnBytes;
+/// let mut count = 0usize;
+/// let mut add = |slice: &[u8]| count += slice.len();
+/// let mut on = OnBytes::new(&mut add);
+/// add(&[1, 2][..]);
+/// on.call(&[3][..]);
+/// ```
+pub struct OnBytes<'a> {
+    /// `hand::<F>` for the closure `context` points at.
+    call: unsafe fn(NonNull<()>, &[u8]),
+    /// The closure, erased.
+    context: NonNull<()>,
+    /// The borrow of the closure.
+    lent: PhantomData<&'a mut ()>,
+}
+
+impl<'a> OnBytes<'a> {
+    /// The callback that hands each slice to `f`, which it borrows for `'a`.
+    #[inline]
+    pub fn new<F: FnMut(&[u8])>(f: &'a mut F) -> Self {
+        Self {
+            call: hand::<F>,
+            context: NonNull::from(f).cast(),
+            lent: PhantomData,
+        }
+    }
+
+    /// Hand `bytes` to the closure.
+    #[inline]
+    pub fn call(&mut self, bytes: &[u8]) {
+        // SAFETY: `call` is `hand::<F>` and `context` the address of the `F`
+        // `new` borrowed for `'a`, which is live and reached by nothing else
+        // while `self` is; `&mut self` makes this the one call of it.
+        unsafe { (self.call)(self.context, bytes) }
+    }
+
+    /// The same callback, lent for as long as `self` is borrowed: what a walk
+    /// hands to each of several walks it is made of, in turn.
+    #[inline]
+    pub fn reborrow(&mut self) -> OnBytes<'_> {
+        OnBytes {
+            call: self.call,
+            context: self.context,
+            lent: PhantomData,
+        }
+    }
+}
+
+impl fmt::Debug for OnBytes<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OnBytes").finish_non_exhaustive()
+    }
+}
+
+/// Hand `bytes` to the `F` at `context`: the one function an [`OnBytes`]
+/// calls, one for each closure type.
+///
+/// # Safety
+///
+/// `context` is the address of a live `F` that nothing else reaches for the
+/// whole call.
+unsafe fn hand<F: FnMut(&[u8])>(context: NonNull<()>, bytes: &[u8]) {
+    // SAFETY: the caller's contract.
+    let f = unsafe { &mut *context.cast::<F>().as_ptr() };
+    f(bytes);
+}
+
 /// A run of bytes its sender hands slice by slice, in order, rather than as an
 /// array of slices it lays out: the slices of a chain whose links the sender
 /// walks (docs/adr/0204). A codec asks it for its length, which a length
@@ -450,7 +594,7 @@ pub trait RunWalk: Sync {
 
     /// Hand each slice to `f`, in order, each once. An empty slice adds no
     /// byte to the run.
-    fn each(&self, f: &mut dyn FnMut(&[u8]));
+    fn each(&self, f: OnBytes<'_>);
 }
 
 /// A slice is a run of one.
@@ -459,8 +603,8 @@ impl RunWalk for &[u8] {
         <[u8]>::len(self)
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
-        f(self);
+    fn each(&self, mut f: OnBytes<'_>) {
+        f.call(self);
     }
 }
 
@@ -470,8 +614,8 @@ impl RunWalk for FrameBytes<'_> {
         self.as_slice().len()
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
-        f(self.as_slice());
+    fn each(&self, mut f: OnBytes<'_>) {
+        f.call(self.as_slice());
     }
 }
 
@@ -481,8 +625,8 @@ impl RunWalk for FrameText<'_> {
         self.as_str().len()
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
-        f(self.as_str().as_bytes());
+    fn each(&self, mut f: OnBytes<'_>) {
+        f.call(self.as_str().as_bytes());
     }
 }
 
@@ -595,11 +739,11 @@ impl<'a> FrameRun<'a> {
     }
 
     /// Hand each slice to `f`, in order, in either form.
-    pub fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    pub fn each(&self, mut f: OnBytes<'_>) {
         match self.form {
             RunForm::Laid(slices) => {
                 for slice in slices.as_slice() {
-                    f(slice.as_slice());
+                    f.call(slice.as_slice());
                 }
             }
             RunForm::Walked { walk, .. } => walk.each(f),
@@ -630,7 +774,7 @@ impl RunWalk for FrameRun<'_> {
         FrameRun::len(self)
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, f: OnBytes<'_>) {
         FrameRun::each(self, f);
     }
 }
@@ -646,9 +790,9 @@ impl fmt::Debug for FrameRun<'_> {
     /// The slices, as the list of them prints, in either form.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut list = f.debug_list();
-        self.each(&mut |slice| {
+        self.each(OnBytes::new(&mut |slice: &[u8]| {
             list.entry(&slice);
-        });
+        }));
         list.finish()
     }
 }
@@ -745,7 +889,7 @@ impl RunWalk for FrameTextRun<'_> {
         FrameTextRun::len(self)
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, f: OnBytes<'_>) {
         self.run.each(f);
     }
 }
@@ -1084,8 +1228,133 @@ const fn laid_out(table: &CodecTable, size: usize, align: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::Maybe;
+    use super::{FrameBytes, FrameRun, Maybe, OnBytes, RunWalk};
     use core::cell::Cell;
+    use core::mem::size_of;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The slices a walk handed, as their lengths, and how many: what the
+    /// tests of `OnBytes` read back after the callback is gone.
+    #[derive(Default)]
+    struct Handed {
+        lengths: [usize; 4],
+        count: usize,
+    }
+
+    impl Handed {
+        /// Record `slice`.
+        fn take(&mut self, slice: &[u8]) {
+            self.lengths[self.count] = slice.len();
+            self.count += 1;
+        }
+    }
+
+    /// An `OnBytes` hands each slice to the closure it lends, in the order it
+    /// is called, and the closure's state is its owner's again once the
+    /// callback is gone. Turns red where `OnBytes::call` or `hand` drops a
+    /// call or calls another closure than the one `new` was given.
+    #[test]
+    fn on_bytes_hands_each_slice_to_the_closure_it_lends_in_order() {
+        let mut handed = Handed::default();
+        let mut take = |slice: &[u8]| handed.take(slice);
+        let mut on = OnBytes::new(&mut take);
+        on.call(&[1, 2]);
+        on.call(&[]);
+        on.call(&[3, 4, 5]);
+        assert_eq!((handed.lengths, handed.count), ([2, 0, 3, 0], 3));
+    }
+
+    /// A reborrow calls the same closure, and the callback it was taken from
+    /// calls it again once the reborrow is gone. Turns red where
+    /// `OnBytes::reborrow` keeps another function or context.
+    #[test]
+    fn a_reborrowed_on_bytes_hands_to_the_same_closure() {
+        /// Hand `slices` to `f`, as a walk of them does.
+        fn walk(mut f: OnBytes<'_>, slices: &[&[u8]]) {
+            for slice in slices {
+                f.call(slice);
+            }
+        }
+
+        let mut handed = Handed::default();
+        let mut take = |slice: &[u8]| handed.take(slice);
+        let mut on = OnBytes::new(&mut take);
+        walk(on.reborrow(), &[&[1], &[2, 3]]);
+        walk(on.reborrow(), &[&[]]);
+        on.call(&[4, 5, 6, 7]);
+        assert_eq!((handed.lengths, handed.count), ([1, 2, 0, 4], 4));
+    }
+
+    /// Two closures of two types, each lent by a callback of the one type,
+    /// are each called through the function made for its own type. Turns red
+    /// where `OnBytes::new` keeps a function made for another type.
+    #[test]
+    fn on_bytes_of_two_closure_types_each_call_their_own() {
+        let mut sum = 0u32;
+        let mut last = [0u8; 2];
+        let mut add = |slice: &[u8]| sum += slice.iter().map(|&byte| u32::from(byte)).sum::<u32>();
+        let mut keep = |slice: &[u8]| last.copy_from_slice(slice);
+        let mut both = [OnBytes::new(&mut add), OnBytes::new(&mut keep)];
+        for on in &mut both {
+            on.call(&[7, 9]);
+        }
+        assert_eq!((sum, last), (16, [7, 9]));
+    }
+
+    /// A closure that captures nothing is zero-sized, and its callback calls
+    /// it all the same. Turns red where a zero-sized closure is called
+    /// through another address than the one `new` took.
+    #[test]
+    fn on_bytes_calls_a_closure_that_captures_nothing() {
+        static HANDED: AtomicUsize = AtomicUsize::new(0);
+        let mut count = |slice: &[u8]| {
+            HANDED.fetch_add(slice.len(), Ordering::Relaxed);
+        };
+        assert_eq!(core::mem::size_of_val(&count), 0);
+        let mut on = OnBytes::new(&mut count);
+        on.call(&[1, 2, 3]);
+        on.call(&[4]);
+        assert_eq!(HANDED.load(Ordering::Relaxed), 4);
+    }
+
+    /// The callback is two words, a function and its context, and its
+    /// context is never null, so an absent one costs no word more. Turns red
+    /// where `OnBytes` holds a table or a third word.
+    #[test]
+    fn on_bytes_is_two_words() {
+        assert_eq!(size_of::<OnBytes<'_>>(), 2 * size_of::<usize>());
+        assert_eq!(size_of::<Option<OnBytes<'_>>>(), 2 * size_of::<usize>());
+    }
+
+    /// Each walk the runtime answers hands its slices through the callback:
+    /// a slice, a frame's bytes, and a run laid out or walked, through
+    /// `RunWalk::each` and `FrameRun::each`. Turns red where an `each` drops
+    /// or adds a slice.
+    #[test]
+    fn every_walk_of_the_runtime_hands_its_slices_through_on_bytes() {
+        let bytes: &[u8] = &[1, 2, 3];
+        let pieces = [
+            FrameBytes::new(&[1]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[2, 3]),
+        ];
+        let laid = FrameRun::new(&pieces);
+        let walked = FrameRun::walked(&laid);
+        let walks: [(&dyn RunWalk, [usize; 4], usize); 4] = [
+            (&bytes, [3, 0, 0, 0], 1),
+            (&pieces[2], [2, 0, 0, 0], 1),
+            (&laid, [1, 0, 2, 0], 3),
+            (&walked, [1, 0, 2, 0], 3),
+        ];
+        for (walk, lengths, count) in walks {
+            let mut handed = Handed::default();
+            walk.each(OnBytes::new(&mut |slice: &[u8]| handed.take(slice)));
+            assert_eq!((handed.lengths, handed.count), (lengths, count));
+        }
+        let mut handed = Handed::default();
+        walked.each(OnBytes::new(&mut |slice: &[u8]| handed.take(slice)));
+        assert_eq!((handed.lengths, handed.count), ([1, 0, 2, 0], 3));
+    }
 
     /// A value as long as a short list that says where it is dropped.
     struct Placed<'c> {

@@ -825,9 +825,9 @@ impl RunWalk for Chunks<'_> {
         self.0.iter().map(|s| s.len()).sum()
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, mut f: OnBytes<'_>) {
         for slice in self.0 {
-            f(slice);
+            f.call(slice);
         }
     }
 }

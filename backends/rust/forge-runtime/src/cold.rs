@@ -153,7 +153,7 @@ mod tests {
     use crate::codec::{
         ByteRun, ByteSink, CodecError, CountSink, SceSinkExt, SinkRefused, SliceSink,
     };
-    use crate::table::{ErasedSink, FrameBytes, FrameRun};
+    use crate::table::{ErasedSink, FrameBytes, FrameRun, OnBytes};
 
     /// That a cold read of `bytes` and the read in place it replaces consumed
     /// the same bytes and recorded the same verdict.
@@ -287,9 +287,9 @@ mod tests {
             self.0.iter().map(|s| s.len()).sum()
         }
 
-        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        fn each(&self, mut f: OnBytes<'_>) {
             for slice in self.0 {
-                f(slice);
+                f.call(slice);
             }
         }
     }
@@ -443,8 +443,8 @@ mod tests {
                 1
             }
 
-            fn each(&self, f: &mut dyn FnMut(&[u8])) {
-                f(&[1, 2]);
+            fn each(&self, mut f: OnBytes<'_>) {
+                f.call(&[1, 2]);
             }
         }
 

@@ -12,6 +12,8 @@
   form, by the amendment of 2026-12-07 recorded there.
 - Amended 2026-12-09 (section "Amendment of 2026-12-09"): section 4's two refused exits stand, and the exactness a
   list's walk had to be checked for is now carried by its type wherever its entries count themselves.
+- Amended 2026-12-22 (section "Amendment of 2026-12-22"): a walk's `each` is handed `OnBytes<'_>`, a borrowed
+  callback of two words with no table, where it was handed `&mut dyn FnMut(&[u8])`.
 - Amended by: ADR 0228 (2026-12-14): decision 8's `write_walked` is one function for every sink, generic over
   nothing, which writes each slice through the one slot of the sink's presentation (`ByteSink::put_bytes`), and each
   sink is presented by one function of its own (`write_walked_into`); the reading states that call too.
@@ -44,7 +46,8 @@ run laid out and one walked.
 
 - `len(&self) -> usize`: the bytes of every slice together, which the length prefix says; a run asks it once, where
   it is made, and keeps the answer (decision 8);
-- `each(&self, f: &mut dyn FnMut(&[u8]))`: each slice handed to `f` in order, once; an empty slice adds no byte;
+- `each(&self, f: OnBytes<'_>)`: each slice handed to `f` in order, once, by `f.call(slice)`; an empty slice adds no
+  byte (the amendment of 2026-12-22; it took `&mut dyn FnMut(&[u8])`);
 - `is_empty(&self)`, provided.
 
 The walker is lent, so nothing is boxed and no allocator is reached; the runtime stays `no_std` with no `alloc`. The
@@ -250,6 +253,58 @@ stop is changes (ADR 0219, D2). Each goes through the runtime's one stop, which 
 assertions are on. A release build aborts the process with `std` and halts in place without it. So an image built for
 release reaches no panic from a walk that disagrees with its count, and the `nostd-mcu` probe refuses one that does
 (ADR 0219, D5). The reasons this ADR gives against an error and against a silent end are unchanged.
+
+## Amendment of 2026-12-22: a walk is handed a borrowed callback of two words, `OnBytes`
+
+Requested by the downstream consumer that implements `RunWalk`, which measured what the callback cost its images: a
+closure lent as `&mut dyn FnMut(&[u8])` puts a table in the image for each closure type so lent (its drop, its size,
+its alignment and its call entries), with the relocations the table carries, and a shim that forwards the call. Its
+measure, not repeated here: 13 to 21 bytes for the forwarding shim, 53 to 72 for its closure, and 32 to 48 for each
+table and its relocations.
+
+`RunWalk::each` is now `fn each(&self, f: OnBytes<'_>)`. `OnBytes<'a>` (in `sce_forge_runtime::codec` and
+`sce_forge_runtime::table`, beside the lent types of `table::layout`) is two words: the address of a function and the
+context it is called with, the closure lent, erased to a non-null pointer, and a `PhantomData<&'a mut ()>` that holds
+the borrow. `OnBytes::new(&'a mut F)` for any `F: FnMut(&[u8])` keeps the address of one function made for that `F`,
+which casts the context back to `F` and calls it; `OnBytes::call(&mut self, bytes)` is safe; `OnBytes::reborrow`
+lends the same callback for a shorter while, to each of several walks in turn. It is handed by value, two words in
+two registers, as the fat reference it replaces was.
+
+It is sound because the function is the one for exactly the closure the context points at (both are set together
+by `new`, never written again, and copied together by a reborrow); the lifetime keeps the closure alive and its owner
+away from it while the callback lives; `call` takes `&mut self` and the type is not `Clone`, so no two calls of one
+closure overlap; and the raw context makes the type neither `Send` nor `Sync`, since whether the erased closure may
+cross a thread is not known. The type's documentation states this argument and the reading of it under the borrow
+models Miri checks, and its unit tests and three doctests that must not compile (not `Send`, not `Sync`, the closure
+used while lent) hold it.
+
+- **What an image holds.** For each closure type lent to a walk, one function, the call through the context; no
+  table, no shim, no relocation of a table. The write of a walked run (decision 8) lends one closure, so an image that
+  writes walked runs holds one such function where it held a table and a shim.
+- **The stack reading (decision 8) follows the new call.** A walk's `each` reaches, through the callback, the function
+  made for the closure `write_walked` lends, `table::layout::hand::<bounded::write_walked::{closure#0}>`, and that
+  function, or the closure where it is not inlined into it, writes the slice through the sink's presentation.
+  `scripts/codec_frame_probe.sh` states those pairs (`--dyn`) in place of the pair that named the closure.
+- **What stays.** No byte any codec writes changes; no golden or template moves, since no generated code implements
+  or calls a walk. `FrameRun`, its forms, its length and its write are as they were, and `FrameRun` stays `Copy`,
+  `Send` and `Sync`.
+
+Refused alternatives:
+
+- **`&mut dyn FnMut(&[u8])`, as it was.** The table and the shim are the cost the request removes.
+- **`each` generic over its closure (`fn each<F: FnMut(&[u8])>`).** No table either, but a generic method makes
+  `RunWalk` no trait object, and a run lends its walker as `&dyn RunWalk` so that a run's type, and so its writer, is
+  one (decision 2, and this record's first refused alternative).
+- **`&mut OnBytes<'_>`.** A pointer to the two words, read through on every call, and the borrow of a callback the
+  walk would own: the value is as cheap to hand on, and `reborrow` lends it for a while where a walk needs it again.
+- **An `unsafe` callback type a walk implements by hand** (a raw function pointer and context in the trait's own
+  signature). Every implementor would write the cast the runtime writes once, and could get it wrong.
+
+Verification: the unit tests of `table::layout` (a callback hands each slice to the closure it lends, in order; a
+reborrow hands to the same closure; two closure types each call their own; a closure that captures nothing is called;
+the callback is two words, its absence too; every walk the runtime answers hands its slices through it), the
+doctests of `OnBytes`, and every test of a walk listed under Verification above, each walk now written over the
+callback.
 
 ## Measured
 

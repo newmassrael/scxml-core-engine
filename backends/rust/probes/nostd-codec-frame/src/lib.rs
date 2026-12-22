@@ -127,7 +127,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use sce_forge_runtime::codec::{
     BodyHook, Bounded, ChainHook, ChainSite, CodecError, Copying, CountSink, EntryRefused,
-    FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk, SceBytes, SceCursor, SliceSink,
+    FrameRun, HoldsBytes, HoldsList, Lent, Maybe, OnBytes, RunWalk, SceBytes, SceCursor, SliceSink,
     Unfilled,
 };
 use sce_forge_runtime::table::{
@@ -464,10 +464,10 @@ impl RunWalk for Chained {
         bytes
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, mut f: OnBytes<'_>) {
         let mut at = self.first;
         while let Some(chunk) = at {
-            f(chunk.held());
+            f.call(chunk.held());
             at = chunk.next;
         }
     }

@@ -35,7 +35,8 @@ value is the caller's in both reply entry points, behind a pointer, so the frame
 An encode writes a byte string from a run its sender may walk, through a `&dyn RunWalk`, a call the disassembly
 names no callee for. The runtime makes that call in one function, `sce_forge_runtime::bounded::write_walked`, one
 for every sink, and the script states what it reaches to the reader (`--dyn`): every `RunWalk::each` of the image,
-from each the closure of `write_walked` that writes a slice, and from that closure the one slot of the sink's
+from each, through the walk's callback (`OnBytes`, docs/adr/0204, amendment of 2026-12-22), the one function that
+calls the closure of `write_walked` that writes a slice, and from that function or that closure the one slot of the sink's
 presentation it writes the slice through (`<ErasedSink<K> as ByteSink>::put_bytes`, docs/adr/0228). This crate's `Chained`, a chain of `Chunk`s, is the walker of the
 image, so both encodes are read to a worst-case stack with no allowance for an unknown callee, and
 `sce_codec_frame_reply_walked_encode` is the path that runs through it (docs/adr/0204, decision 8). Its frames are

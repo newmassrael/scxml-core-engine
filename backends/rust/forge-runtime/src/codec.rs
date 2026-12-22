@@ -369,7 +369,9 @@ pub use crate::table::{Bits, Carry, ChainTable, Gate, Source, Span, ROW_INPUTS};
 // and the runs a frame or a sender lends, a text among them as the pieces a
 // sender gathers it from, and the walk a sender lends a run's slices by
 // (docs/adr/0204).
-pub use crate::table::{FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, RunWalk};
+pub use crate::table::{
+    FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, OnBytes, RunWalk,
+};
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
 pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};

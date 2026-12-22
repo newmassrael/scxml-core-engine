@@ -37,7 +37,7 @@ use core::ops::Deref;
 
 use crate::array_sink::ArraySink;
 use crate::storage::{HeldList, SceList};
-use crate::table::{RunForm, RunWalk};
+use crate::table::{OnBytes, RunForm, RunWalk};
 use crate::view::{ListIter, ListView, ListWalk};
 
 /// A list a [`Bounded`] can hold: its entries in order, and how many there are.
@@ -1015,7 +1015,9 @@ pub trait ByteRun: Entries + RunWalk + Copy {
 /// presents, however that run is cut into slices.
 pub fn all_zero<R: RunWalk + ?Sized>(run: &R) -> bool {
     let mut zero = true;
-    run.each(&mut |slice| zero &= slice.iter().all(|&byte| byte == 0));
+    run.each(OnBytes::new(&mut |slice: &[u8]| {
+        zero &= slice.iter().all(|&byte| byte == 0);
+    }));
     zero
 }
 
@@ -1054,8 +1056,9 @@ pub(crate) fn write_walked_into<K: crate::codec::SceSink + ?Sized>(
 /// walked and no call through a pointer of its own, so what an encode's stack
 /// reaches through a walker is what the call of `each` here reaches, which a
 /// stack reading states once (docs/adr/0204, decision 8;
-/// `scripts/codec_frame_probe.sh`). Its closure writes each slice through
-/// the one slot of `w`'s table, which the reading states as well.
+/// `scripts/codec_frame_probe.sh`). Its closure, lent to the walk as an
+/// [`OnBytes`], writes each slice through the one slot of `w`'s table, which
+/// the reading states as well.
 #[inline(never)]
 pub(crate) fn write_walked(
     walk: &dyn RunWalk,
@@ -1064,12 +1067,12 @@ pub(crate) fn write_walked(
 ) -> Result<(), crate::codec::SinkRefused> {
     let mut written: Result<(), crate::codec::SinkRefused> = Ok(());
     let mut handed = 0usize;
-    walk.each(&mut |slice| {
+    walk.each(OnBytes::new(&mut |slice: &[u8]| {
         if written.is_ok() {
             handed = handed.saturating_add(slice.len());
             written = w.put_bytes(slice);
         }
-    });
+    }));
     written?;
     if handed != len {
         run_changed();
@@ -1089,12 +1092,12 @@ fn walks_agree(xs: &dyn RunWalk, ys: &dyn RunWalk) -> bool {
     }
     let mut agree = true;
     let mut at = 0usize;
-    xs.each(&mut |slice| {
+    xs.each(OnBytes::new(&mut |slice: &[u8]| {
         if agree && !slice.is_empty() {
             agree = holds_at(ys, at, slice);
             at = at.saturating_add(slice.len());
         }
-    });
+    }));
     agree && at == len
 }
 
@@ -1103,7 +1106,7 @@ fn holds_at(walk: &dyn RunWalk, at: usize, want: &[u8]) -> bool {
     let mut start = 0usize;
     let mut matched = 0usize;
     let mut agree = true;
-    walk.each(&mut |slice| {
+    walk.each(OnBytes::new(&mut |slice: &[u8]| {
         let end = start.saturating_add(slice.len());
         let next = at.saturating_add(matched);
         if agree && matched < want.len() && (start..end).contains(&next) {
@@ -1113,7 +1116,7 @@ fn holds_at(walk: &dyn RunWalk, at: usize, want: &[u8]) -> bool {
             matched += n;
         }
         start = end;
-    });
+    }));
     agree && matched == want.len()
 }
 
@@ -1237,7 +1240,7 @@ impl Iterator for RunBytes<'_> {
                 let (from, offset) = (*slice, *at);
                 let mut index = 0usize;
                 let mut found: Option<(usize, usize, u8)> = None;
-                walk.each(&mut |bytes| {
+                walk.each(OnBytes::new(&mut |bytes: &[u8]| {
                     if found.is_none() && index >= from {
                         let skip = if index == from { offset } else { 0 };
                         if let Some(&byte) = bytes.get(skip) {
@@ -1245,7 +1248,7 @@ impl Iterator for RunBytes<'_> {
                         }
                     }
                     index += 1;
-                });
+                }));
                 let (index, skip, byte) = found?;
                 (*slice, *at, *remaining) = (index, skip + 1, *remaining - 1);
                 Some(byte)
@@ -2810,10 +2813,10 @@ mod tests {
         assert_eq!(run.pieces().map(|pieces| pieces.len()), Some(4));
         let mut lengths = [usize::MAX; 4];
         let mut handed = 0;
-        run.each(&mut |slice| {
+        run.each(OnBytes::new(&mut |slice: &[u8]| {
             lengths[handed] = slice.len();
             handed += 1;
-        });
+        }));
         assert_eq!((lengths, handed), ([2, 0, 1, 2], 4));
         assert!(run.entries().eq([1, 2, 3, 4, 5]));
         let none = [FrameBytes::new(&[]), FrameBytes::new(&[])];
@@ -2940,9 +2943,9 @@ mod tests {
             self.said
         }
 
-        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        fn each(&self, mut f: OnBytes<'_>) {
             for slice in self.slices {
-                f(slice);
+                f.call(slice);
             }
         }
     }
@@ -3066,9 +3069,9 @@ mod tests {
             self.slices.iter().map(|s| s.len()).sum()
         }
 
-        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        fn each(&self, mut f: OnBytes<'_>) {
             for slice in self.slices {
-                f(slice);
+                f.call(slice);
             }
         }
     }

@@ -19,7 +19,7 @@
 #![cfg(feature = "alloc")]
 
 use sce_forge_runtime::codec::{
-    Bounded, ByteRun, FrameBytes, FrameRun, Maybe, RunWalk, SceCursor, VecSink,
+    Bounded, ByteRun, FrameBytes, FrameRun, Maybe, OnBytes, RunWalk, SceCursor, VecSink,
 };
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
@@ -128,9 +128,9 @@ impl RunWalk for Walked<'_> {
         self.0.iter().map(|slice| slice.len()).sum()
     }
 
-    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+    fn each(&self, mut f: OnBytes<'_>) {
         for slice in self.0 {
-            f(slice);
+            f.call(slice);
         }
     }
 }

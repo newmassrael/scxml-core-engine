@@ -8948,3 +8948,49 @@ printer now prints from the codec's plan instead of leaving to the template enco
   (`PRESENT_IF_MISMATCH`).
 - **A CBOR entry may be a record or a union,** which C11 refused before: a record is a struct of its fields and a
   union a kind and its cases, written as the Rust codec writes them.
+
+## A Rust walk of a byte run is handed a callback of two words: `OnBytes` (ADR 0204, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, no golden moves and nothing is
+regenerated: no generated code implements or calls a walk. What changes is the type a walk is handed its callback as,
+so every `RunWalk` a consumer implements, and every call of `each` it makes, is written again.
+
+- **`RunWalk::each` takes `OnBytes<'_>` by value** where it took `&mut dyn FnMut(&[u8])`, and so does
+  `FrameRun::each`. Import `sce_forge_runtime::codec::OnBytes` beside `RunWalk`, take the callback as `mut f`, and
+  hand each slice by `f.call(slice)` where the walk wrote `f(slice)`:
+
+  ```rust
+  use sce_forge_runtime::codec::{OnBytes, RunWalk};
+
+  // Was: fn each(&self, f: &mut dyn FnMut(&[u8])) { ... f(self.chunks.bytes(id)); ... }
+  impl RunWalk for Chained<'_> {
+      fn len(&self) -> usize {
+          self.len
+      }
+
+      fn each(&self, mut f: OnBytes<'_>) {
+          let mut at = Some(self.first);
+          while let Some(id) = at {
+              f.call(self.chunks.bytes(id));
+              at = self.chunks.next(id);
+          }
+      }
+  }
+  ```
+
+  A walk made of other walks hands each of them `f.reborrow()` and may call `f` again after; a walk that hands its
+  callback on whole, as its last act, passes `f` itself.
+- **A call of `each` lends its closure through `OnBytes::new`:** `run.each(OnBytes::new(&mut |slice: &[u8]| ...))`
+  where it wrote `run.each(&mut |slice| ...)`. The closure is borrowed for the call and its captures are the caller's
+  again after it, as before.
+- **`OnBytes` is neither `Send` nor `Sync`.** A walk that handed its `&mut dyn FnMut` to another thread did not
+  compile before either (it is not `Send`); one that does so now has the same answer.
+- **An image's stack reading names a new function.** A consumer that reads the worst-case stack of its images
+  statically and stated `<W as sce_forge_runtime::table::layout::RunWalk>::each` reaching
+  `sce_forge_runtime::bounded::write_walked::{closure#0}` states instead that each `each` reaches
+  `sce_forge_runtime::table::layout::hand::<sce_forge_runtime::bounded::write_walked::{closure#0}>`, the one function
+  the callback calls for that closure, and that this function, or the closure where it is not inlined into it, reaches
+  the sink's presentation (`<ErasedSink<K> as ByteSink>::put_bytes`). `scripts/codec_frame_probe.sh` states the
+  pairs for `tools/mcu_stack/worst_case_stack.py` (`--dyn`).
+- **What an image holds of a walk's callback:** one function for each closure type lent to a walk, and no table, shim
+  or relocation of one, where a `&mut dyn FnMut` put all three in for each closure type.

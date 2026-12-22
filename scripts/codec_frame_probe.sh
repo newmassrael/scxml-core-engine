@@ -202,12 +202,14 @@ ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_in
 # The runtime calls through a `&dyn RunWalk` on an encode in one function, the
 # write of a walked run, out of line and one copy for every sink: it reaches
 # every `RunWalk::each` of the image, the probe's walker among them. A walk's
-# `each` hands each slice to the closure it was given, and below these roots
-# the write of a walked run alone gives it one, so it reaches that write's
-# closure, which writes the slice through the one slot of the sink's
-# presentation (`ByteSink::put_bytes`, docs/adr/0228): the presentation of
-# each sink the image writes a walked run into, which hands the slice to that
-# sink's own write.
+# `each` hands each slice to the callback it was given (`OnBytes`, docs/adr/0204,
+# amendment of 2026-12-22), which calls the one function made for the closure
+# it lends, and below these roots the write of a walked run alone lends one, so
+# it reaches that function for that write's closure. The function, or the
+# closure where it is not inlined into it, writes the slice through the one
+# slot of the sink's presentation (`ByteSink::put_bytes`, docs/adr/0228): the
+# presentation of each sink the image writes a walked run into, which hands
+# the slice to that sink's own write.
 #
 # A run's own `each` (`FrameRun` is a walk too) calls on through a walker it
 # may hold; a cold body's write of a run reaches it (`cold::put_run`), and no
@@ -220,12 +222,14 @@ ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_in
 # states for a build that leaves the ask a call through the walker.
 RUN_WALK='\sas\ssce_forge_runtime::table::layout::RunWalk>::'
 WALKED_WRITE='^sce_forge_runtime::bounded::write_walked'
+WALKED_CLOSURE='sce_forge_runtime::bounded::write_walked::\{closure#[0-9]+\}'
+HAND='sce_forge_runtime::table::layout::hand::<'
 A_RUN='sce_forge_runtime::table::layout::FrameRun\s'
 BYTE_SINK='\sas\ssce_forge_runtime::codec::ByteSink>::put_bytes$'
 WALKED=(
     --dyn "${WALKED_WRITE}\$=${RUN_WALK}each\$"
-    --dyn "^<(?!${A_RUN}).*${RUN_WALK}each\$=${WALKED_WRITE}::\{closure#[0-9]+\}\$"
-    --dyn "${WALKED_WRITE}::\{closure#[0-9]+\}\$=${BYTE_SINK}"
+    --dyn "^<(?!${A_RUN}).*${RUN_WALK}each\$=^${HAND}${WALKED_CLOSURE}>\$"
+    --dyn "^(?:${HAND})?${WALKED_CLOSURE}>?\$=${BYTE_SINK}"
     --dyn "^sce_codec_frame_reply_walked_encode\$=${RUN_WALK}len\$"
 )
 # The shapes whose owned projection is read for the calls it reaches, each
