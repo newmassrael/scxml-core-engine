@@ -240,6 +240,7 @@ SendsComeDue == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueEnabled(n)) \/ <
 UntimedFair ==
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
     /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ []<>(~CanComplete) \/ []<><<Completes>>_vars
     /\ SendsComeDue
 
 \* With the clock beside its steps, the module still refines Appendix D

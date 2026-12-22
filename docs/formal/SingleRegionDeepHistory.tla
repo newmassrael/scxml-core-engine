@@ -100,7 +100,8 @@ Promise == INSTANCE AppendixD WITH
     RunToCompletion <- TRUE,
     ExitOneByOne <- TRUE,
     EntryUpToActive <- TRUE,
-    HistoryEntryInactive <- TRUE
+    HistoryEntryInactive <- TRUE,
+    CallsComplete <- TRUE
 
 \* A machine and a step's result of the flat module as AppendixD.tla holds
 \* them: the configuration and the history values as the sets their records
@@ -134,6 +135,7 @@ Agrees ==
     /\ CanInvoke = Ref!CanInvoke
     /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
+    /\ CanComplete = Ref!CanComplete
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled
