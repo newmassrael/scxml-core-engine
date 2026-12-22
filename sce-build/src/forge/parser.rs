@@ -15955,7 +15955,10 @@ fn parse_algorithm(
             },
         )
     })?;
-    let body = parse_algorithm_body(&body_node, label.diagnostic_label)?;
+    let mut body = parse_algorithm_body(&body_node, label.diagnostic_label)?;
+    // docs/adr/0165, amendment of 2026-12-22: each prune is given the tables of
+    // its graph, which every reader of what a statement writes then reads.
+    crate::forge::algorithm_graph::name_pruned_tables(&mut body);
     // docs/adr/0209, D5: a form of a generic that holds a static statement is
     // a part of it, and the part an arm with no statement leaves may hold
     // none; the generic itself holds the statement the form was made from.
@@ -16069,6 +16072,14 @@ fn parse_algorithm(
         may_fail: signature.may_fail,
     };
     judge_map_statements(&body, &slots, label.diagnostic_label)?;
+    // docs/adr/0165, amendment of 2026-12-22: where the body's graphs and the
+    // statements over them stand, judged once here for the same reason.
+    crate::forge::algorithm_graph::judge_structure(
+        &body,
+        &signature,
+        &enum_imports,
+        label.diagnostic_label,
+    )?;
     // A row is judged where every type it may name and every parameter the
     // generated function takes are known.
     let unwritable = test_vector_unwritable(root, &signature, locals().map(|(_, ty)| ty));
@@ -17934,11 +17945,28 @@ pub(crate) fn parse_algorithm_stmt(
         "fields" | "shape" | "when" | "build" | "give" => {
             crate::forge::field_walk::read(node, doc_name).map(AlgorithmStmt::Static)
         }
-        other => Err(located(
-            node,
-            doc_name,
-            ValidationError::UnsupportedKind(format!("<sce:{other}> in algorithm body")),
-        )),
+        // docs/adr/0165, amendment of 2026-12-22: a graph over the algorithm's
+        // own tables, and a statement over one, read as a statechart's are.
+        // Where each stands, what it names and what it holds are judged once the
+        // body is read ([`crate::forge::algorithm_graph`]).
+        crate::forge::graph::GRAPH_ELEMENT => {
+            crate::forge::graph::read_decl(node, doc_name).map(AlgorithmStmt::Graph)
+        }
+        other => match crate::forge::graph::Search::of_element(other) {
+            Some(search) => Ok(AlgorithmStmt::GraphSearch(
+                crate::forge::model::GraphSearchStmt {
+                    search,
+                    statement: crate::forge::graph::read_statement(search, node, doc_name)?,
+                    spellings: crate::attribute_spelling::AttributeSpellings::of(node),
+                    source_location: crate::parser::source_location_of(node, doc_name),
+                },
+            )),
+            None => Err(located(
+                node,
+                doc_name,
+                ValidationError::UnsupportedKind(format!("<sce:{other}> in algorithm body")),
+            )),
+        },
     }
 }
 
@@ -18066,6 +18094,8 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -18343,6 +18373,8 @@ fn refuse_text_buffer_writes(
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -18431,6 +18463,8 @@ fn refuse_returns_besides_the_output(
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -18547,6 +18581,8 @@ fn judge_buffer_uses(
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -18690,6 +18726,8 @@ fn reject_read_only_assignment(
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -18752,6 +18790,8 @@ fn reject_require_without_may_fail(
             | AlgorithmStmt::Call { .. }
             // docs/adr/0209, D5: a precondition an arm holds is judged in the
             // arm's form.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }
@@ -19026,6 +19066,8 @@ fn judge_map_statements(
             | AlgorithmStmt::Require { .. }
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             | AlgorithmStmt::Static(_) => {}
         }
     }

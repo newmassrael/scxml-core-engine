@@ -125,6 +125,30 @@ impl Reads {
                 args.iter().try_for_each(|arg| self.expr(&arg.expr))
             }
             AlgorithmStmt::Require { cond, .. } => self.expr(cond),
+            // docs/adr/0165, amendment of 2026-12-22: a graph reads its two
+            // tables and what its expressions read; a statement over one its
+            // roots, and a prune the tables it sweeps.
+            AlgorithmStmt::Graph(decl) => {
+                self.names
+                    .extend([decl.nodes.trim(), decl.edges.trim()].map(str::to_string));
+                [&decl.tail, &decl.head, &decl.weight]
+                    .into_iter()
+                    .filter(|written| !written.trim().is_empty())
+                    .try_for_each(|written| self.expr(written))
+            }
+            AlgorithmStmt::GraphSearch(search) => {
+                self.names.extend(
+                    search
+                        .statement
+                        .pruned
+                        .iter()
+                        .map(|table| table.trim().to_string()),
+                );
+                match search.statement.roots.trim() {
+                    "" => Some(()),
+                    roots => self.expr(roots),
+                }
+            }
             // docs/adr/0209, D2: a static statement reads what the statements
             // it holds read, and a give its expression.
             AlgorithmStmt::Static(held) => {

@@ -20,7 +20,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_graph_is_declared_over_a_machines_tables
-mutation_targets sce-build/src/forge/static_datamodel/graph.rs
+mutation_targets sce-build/src/forge/static_datamodel/graph.rs sce-build/src/forge/graph.rs
 mutation_oracles sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs
 
 mutation_case "the bound of a result is not compared with the bound of the nodes" <<'PY'
@@ -33,7 +33,7 @@ PY
 # place of. Read backwards, a set of four holds a search over eight, and a set
 # of eight is refused a search over four.
 mutation_case "the bound of the nodes is held to the result's, the order read backwards" <<'PY'
-edit("sce-build/src/forge/static_datamodel/graph.rs",
+edit("sce-build/src/forge/graph.rs",
      "    bound_order(nodes, result, &|_| 1) == BoundOrder::Fits",
      "    bound_order(result, nodes, &|_| 1) == BoundOrder::Fits")
 PY

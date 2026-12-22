@@ -1167,6 +1167,20 @@ pub enum Operation {
     /// judgment of a macrostep names; its arguments are expressions, counted
     /// as every expression is.
     HostAction,
+    /// The keys of a graph's tables ranked by the one comparison
+    /// (docs/adr/0165, D5): a heapsort of each table's keys and a binary
+    /// search of the vertices for each end of an arc, a tick for each
+    /// comparison of two keys a number or a bool is, and a walk of the shorter
+    /// text for each one of two texts (`TextComparison`).
+    GraphRank,
+    /// A search of a graph (docs/adr/0165, D5): each vertex taken from its
+    /// queue or its heap, and each arc scanned, once.
+    GraphSearch,
+    /// The moves of a vertex in the binary heap of `<sce:shortest-paths>` and
+    /// `<sce:topological-order>` (docs/adr/0165, D5 and C8): each insertion,
+    /// decrease and removal moves it through at most the heap's levels, the
+    /// binary digits of the vertices' bound.
+    GraphHeap,
 }
 
 /// What one built-in operation costs at most: `base` ticks, and `per_unit`
@@ -1270,6 +1284,24 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         base: 1,
         per_unit: 0,
         per: "",
+    },
+    OperationCost {
+        operation: Operation::GraphRank,
+        base: 1,
+        per_unit: 1,
+        per: "tick of a comparison of two keys of the graph's tables",
+    },
+    OperationCost {
+        operation: Operation::GraphSearch,
+        base: 1,
+        per_unit: 1,
+        per: "vertex taken or arc scanned",
+    },
+    OperationCost {
+        operation: Operation::GraphHeap,
+        base: 1,
+        per_unit: 1,
+        per: "level of the heap a vertex moves through",
     },
 ];
 
@@ -1408,7 +1440,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 14, "a contract for every operation");
+        assert_eq!(operations.len(), 17, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,

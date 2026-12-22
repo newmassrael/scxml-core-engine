@@ -2418,6 +2418,21 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             args_spelling: None,
         });
     }
+    // docs/adr/0165, amendment of 2026-12-22: a graph an algorithm declares
+    // and a statement over one, written as a machine's are.
+    if t.starts_with("graph ") && t.ends_with(':') {
+        return Ok(AlgorithmStmt::Graph(parse_graph(line, kids)?));
+    }
+    if let Some((search, graph)) = graph_statement_head(t) {
+        return Ok(AlgorithmStmt::GraphSearch(
+            crate::forge::model::GraphSearchStmt {
+                search,
+                statement: parse_graph_statement(search, graph, line, kids)?,
+                spellings: Default::default(),
+                source_location: None,
+            },
+        ));
+    }
     // docs/adr/0209: the static statements of a generic over a `product`
     // record. Each head is told from an assignment to a local of its word's
     // name by what no assignment writes: the clauses of a walk and of a
@@ -4620,6 +4635,55 @@ fn parse_statechart(
     Ok(m)
 }
 
+/// The head of a statement over a graph, `<statement> <graph>:`, the graph one
+/// name with no space in it (docs/adr/0165, D3), so `reach = x`, an assignment
+/// to a variable named `reach`, is never read as this: the statement and the
+/// graph it names. A machine's and an algorithm's are written alike.
+fn graph_statement_head(t: &str) -> Option<(crate::forge::graph::Search, &str)> {
+    crate::forge::graph::Search::ALL
+        .into_iter()
+        .find_map(|search| {
+            t.strip_prefix(search.element())
+                .and_then(|rest| rest.strip_prefix(' '))
+                .and_then(|rest| rest.strip_suffix(':'))
+                .filter(|graph| !graph.is_empty() && !graph.contains(' '))
+                .map(|graph| (search, graph))
+        })
+}
+
+/// The statement `search` over `graph`, whose head is `line`, and under it
+/// `roots <expr>` and each result it names, `<result> <variable>`.
+fn parse_graph_statement(
+    search: crate::forge::graph::Search,
+    graph: &str,
+    line: &Line<'_>,
+    kids: &[&Line<'_>],
+) -> Result<crate::model::GraphStatement, ParseError> {
+    let mut statement = crate::model::GraphStatement {
+        graph: undo(graph, line.number)?,
+        ..Default::default()
+    };
+    for k in kids {
+        let (name, value) = split_clause(k.text);
+        let result = crate::forge::graph::ResultRole::of_attr(name)
+            .filter(|role| search.results().contains(role));
+        match (name, result) {
+            ("roots", _) => statement.roots = undo(value, k.number)?,
+            (_, Some(role)) => statement.results.push(crate::model::GraphResult {
+                name: role.attr().to_string(),
+                variable: undo(value, k.number)?,
+            }),
+            (other, None) => {
+                return Err(ParseError {
+                    line: k.number,
+                    why: format!("`{other}` is not a {} clause", search.element()),
+                })
+            }
+        }
+    }
+    Ok(statement)
+}
+
 /// `graph <id>:`, a graph a statechart declares (docs/adr/0165, D1), and under
 /// it `nodes <table>`, `edges <table>`, `tail <expr>`, `head <expr>`, and
 /// where the document writes them `weight <expr>` and `symmetric`.
@@ -5786,44 +5850,9 @@ fn parse_scxml_action_body(
                 }
             }
         }
-    } else if let Some((search, graph)) =
-        crate::forge::graph::Search::ALL
-            .into_iter()
-            .find_map(|search| {
-                // `<statement> <graph>:`, the graph one name with no space in it
-                // (docs/adr/0165, D3), so `reach = x`, an assignment to a variable
-                // named `reach`, is never read as this.
-                t.strip_prefix(search.element())
-                    .and_then(|rest| rest.strip_prefix(' '))
-                    .and_then(|rest| rest.strip_suffix(':'))
-                    .filter(|graph| !graph.is_empty() && !graph.contains(' '))
-                    .map(|graph| (search, graph))
-            })
-    {
+    } else if let Some((search, graph)) = graph_statement_head(t) {
         a.action_type = search.action_type().to_string();
-        let mut statement = crate::model::GraphStatement {
-            graph: undo(graph, line.number)?,
-            ..Default::default()
-        };
-        for k in kids {
-            let (name, value) = split_clause(k.text);
-            let result = crate::forge::graph::ResultRole::of_attr(name)
-                .filter(|role| search.results().contains(role));
-            match (name, result) {
-                ("roots", _) => statement.roots = undo(value, k.number)?,
-                (_, Some(role)) => statement.results.push(crate::model::GraphResult {
-                    name: role.attr().to_string(),
-                    variable: undo(value, k.number)?,
-                }),
-                (other, None) => {
-                    return Err(ParseError {
-                        line: k.number,
-                        why: format!("`{other}` is not a {} clause", search.element()),
-                    })
-                }
-            }
-        }
-        a.graph_statement = Some(statement);
+        a.graph_statement = Some(parse_graph_statement(search, graph, line, kids)?);
     } else if let Some((template, location)) = t.strip_prefix("render ").and_then(|rest| {
         // `render <template> into <location>`: each is one name with no space
         // in it (docs/adr/0087, section 3.1, item 6), so the keyword between

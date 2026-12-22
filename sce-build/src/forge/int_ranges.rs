@@ -795,6 +795,17 @@ struct Kept {
     with: (Vec<(Term, i128)>, Option<i128>),
 }
 
+/// Whether the result `attr` of a statement over a graph is a value, an
+/// order's `outcome` or the count a prune `removed`, and not a collection
+/// (docs/adr/0165, D3).
+fn graph_result_is_a_value(attr: &str) -> bool {
+    use crate::forge::graph::ResultRole;
+    matches!(
+        ResultRole::of_attr(attr),
+        Some(ResultRole::Outcome | ResultRole::Removed)
+    )
+}
+
 /// What a loop's body can write: names stored, records stored whole, and
 /// collections whose length or contents it changes. What it cannot write
 /// holds at every round the value it held when the loop was entered.
@@ -872,8 +883,29 @@ impl Written {
                     self.names.insert(item.trim().to_string());
                     self.read(body);
                 }
+                // A statement over a graph writes each result whole, a
+                // collection's contents or a number, and a prune the tables it
+                // sweeps (docs/adr/0165, D2 and D3).
+                AlgorithmStmt::GraphSearch(search) => {
+                    for result in &search.statement.results {
+                        let name = result.variable.trim().to_string();
+                        if graph_result_is_a_value(&result.name) {
+                            self.names.insert(name);
+                        } else {
+                            self.contents.insert(name);
+                        }
+                    }
+                    self.contents.extend(
+                        search
+                            .statement
+                            .pruned
+                            .iter()
+                            .map(|table| table.trim().to_string()),
+                    );
+                }
                 AlgorithmStmt::Return { .. }
                 | AlgorithmStmt::Require { .. }
+                | AlgorithmStmt::Graph(_)
                 | AlgorithmStmt::Static(_) => {}
             }
         }
@@ -980,6 +1012,26 @@ impl Analysis<'_, '_> {
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic, each a document of its own.
             AlgorithmStmt::Static(_) => {}
+            // A graph names a relation and writes nothing; its expressions
+            // were proved total and in range where the graph was judged
+            // ([`crate::forge::algorithm_graph`]).
+            AlgorithmStmt::Graph(_) => {}
+            // A statement over a graph writes each result whole and a prune
+            // the tables it sweeps (docs/adr/0165, D2 and D3): nothing known of
+            // them holds past it.
+            AlgorithmStmt::GraphSearch(search) => {
+                for result in &search.statement.results {
+                    let name = result.variable.trim();
+                    if graph_result_is_a_value(&result.name) {
+                        env.forget_relations(name);
+                    } else {
+                        env.forget_contents(name);
+                    }
+                }
+                for table in &search.statement.pruned {
+                    env.forget_contents(table.trim());
+                }
+            }
             // Past a precondition the body runs only where it held, which is
             // what an `if` gives its then-branch.
             AlgorithmStmt::Require {

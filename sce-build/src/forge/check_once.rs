@@ -878,6 +878,10 @@ fn land_values(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            // docs/adr/0165, amendment of 2026-12-22: a statement over a graph
+            // writes each result whole, of the type its statement writes.
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_)
             // docs/adr/0209, D5: a form holds the statements in its place.
             | AlgorithmStmt::Static(_) => {}
         }

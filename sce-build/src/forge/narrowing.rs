@@ -536,9 +536,18 @@ impl Statement for AlgorithmStmt {
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. }
+            // A graph names a relation and writes nothing.
+            | AlgorithmStmt::Graph(_)
             // docs/adr/0209, D2: a static statement writes what the
             // statements it holds write ([`Self::blocks`]).
             | AlgorithmStmt::Static(_) => {}
+            // A statement over a graph writes each result it names whole, and
+            // a prune the tables of its graph (docs/adr/0165, D2 and D3).
+            AlgorithmStmt::GraphSearch(search) => {
+                for written in search.written() {
+                    into.write(written);
+                }
+            }
         }
     }
 
@@ -566,7 +575,9 @@ impl Statement for AlgorithmStmt {
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => Vec::new(),
+            | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_) => Vec::new(),
             AlgorithmStmt::Static(_) => self.static_bodies(),
         }
     }
@@ -1426,6 +1437,10 @@ impl AlgorithmWalk<'_, '_> {
             // docs/adr/0209, D5: what a static statement holds is judged in
             // the forms of its generic, each a document of its own.
             AlgorithmStmt::Static(_) => Ok(()),
+            // A graph's expressions read an entry of its tables, and a
+            // statement's roots a vertex, each judged total where the graph is
+            // ([`crate::forge::algorithm_graph::check_algorithm`]).
+            AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => Ok(()),
         }
     }
 

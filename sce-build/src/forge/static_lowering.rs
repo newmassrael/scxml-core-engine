@@ -2783,6 +2783,10 @@ pub struct GraphSearch<'a> {
     pub nodes: &'a str,
     /// The graph's `edges`, as the machine reaches the variable.
     pub edges: &'a str,
+    /// How a read borrows a table, given its place: `&<place>` for a
+    /// variable the code holds, and the reference itself for a table it is
+    /// lent by (`*<name>` read through `<name>`).
+    pub read: &'a dyn Fn(&str) -> String,
     /// Whether `nodes` and `edges` name one table.
     pub one_table: bool,
     /// Whether each entry is two arcs, one each way.
@@ -7025,12 +7029,159 @@ const RUST_ALGORITHM_SEED: &str = "sce_algorithm_seed";
 /// (docs/adr/0165, D6, [`StaticTarget::graph_store`]): written where the
 /// machine is built (`rust/state_machine.rs.jinja2`) and lent to each
 /// statement over a graph.
-const RUST_GRAPH_STORE: &str = "sce_graph_store";
+pub(crate) const RUST_GRAPH_STORE: &str = "sce_graph_store";
 
 /// The module of the Rust runtime a statement over a graph calls
 /// (docs/adr/0165, D4): the adapter that numbers a graph's tables, searches
 /// them and writes each result by key.
-const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
+pub(crate) const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
+
+/// The moves of the runtime's adapter (docs/adr/0165, D5): the working
+/// storage lent, the tables ranked and their arcs built in it, the search
+/// run, and each result written by key. A root is read before the storage
+/// is lent; each expression of the graph reads the entry it is handed and
+/// the machine's fields one by one; so the statement borrows the tables, the
+/// storage and each result apart. A prune's graph ends, its marks kept,
+/// before the sweep writes the tables it read. Nothing here answers a
+/// failure: the judge proved every expression total and every result's
+/// bound at least the vertices' (docs/adr/0133, D1).
+///
+/// The one Rust spelling of a statement over a graph, a machine's and an
+/// algorithm's alike (docs/adr/0165, amendment of 2026-12-22): `store` is the
+/// working storage lent, as the code reaches it, and `outcome` spells the
+/// variant of an order's outcome, given the type and the document of the enum
+/// ([`GraphWrite::outcome_enum`]) and the variant's name.
+pub(crate) fn rust_graph_statement(
+    statement: &GraphSearch<'_>,
+    store: &str,
+    outcome: &dyn Fn(&str, &str, &str) -> Option<String>,
+) -> Option<String> {
+    use crate::forge::graph::{ResultRole, Search, ORDER_ACYCLIC, ORDER_CYCLIC};
+    let (nodes, edges) = (statement.nodes, statement.edges);
+    // Each table as a read borrows it, which the search reads it through.
+    let (read_nodes, read_edges) = ((statement.read)(nodes), (statement.read)(edges));
+    let symmetric = statement.symmetric;
+    // An entry's key and its value are handed by reference: plain data is
+    // bound as the copy an expression reads, anything else where it stands.
+    let bound = |(name, copied): (&str, bool)| {
+        if copied {
+            format!("&{name}")
+        } else {
+            name.to_string()
+        }
+    };
+    // Each closure binds the entry's key and value only where its own
+    // expression reads them; one it does not read is `_`.
+    let key = |expression: &str| {
+        if crate::filters::names_word(expression, statement.key.0) {
+            bound(statement.key)
+        } else {
+            "_".to_string()
+        }
+    };
+    let row = |expression: &str| match statement.row {
+        Some(row) if crate::filters::names_word(expression, row.0) => bound(row),
+        _ => "_".to_string(),
+    };
+    let end = |vertex: &str| {
+        format!(
+            "|{}, {}, sce_vertex| sce_vertex.of(&{vertex})",
+            key(vertex),
+            row(vertex)
+        )
+    };
+    let weight = match statement.weight {
+        Some(weight) => format!("|{}, {}| {weight}", key(weight), row(weight)),
+        None => "|_, _| 0".to_string(),
+    };
+    let mut lines = vec!["{".to_string()];
+    let roots = match statement.roots {
+        GraphRoots::Every => None,
+        GraphRoots::Vertex(vertex) => {
+            lines.push(format!("    let sce_root = &{vertex};"));
+            Some("::core::iter::once(sce_root)".to_string())
+        }
+        GraphRoots::Set(set) => Some(format!("{set}.iter()")),
+    };
+    let search = match (statement.search, &roots) {
+        (Search::ShortestPaths, Some(roots)) => format!("shortest_paths({roots})"),
+        (Search::TopologicalOrder, Some(roots)) => format!("topological_order_from({roots})"),
+        (Search::TopologicalOrder, None) => "topological_order()".to_string(),
+        (Search::Reach | Search::BreadthFirst | Search::Prune, Some(roots)) => {
+            format!("breadth_first({roots})")
+        }
+        // Every other search names its roots, which the parser holds it to.
+        (Search::Reach | Search::BreadthFirst | Search::ShortestPaths | Search::Prune, None) => {
+            return None;
+        }
+    };
+    let ranked = [
+        format!(
+            "let sce_scratch = {RUST_GRAPH}::WorkingStore::lend(&mut {store}, {read_nodes}, \
+             {read_edges}, {symmetric});"
+        ),
+        format!(
+            "let mut sce_graph = {RUST_GRAPH}::Ranked::new({read_nodes}, {read_edges}, {}, {}, \
+             {weight}, {symmetric}, sce_scratch);",
+            end(statement.tail),
+            end(statement.head)
+        ),
+        format!("sce_graph.{search};"),
+    ];
+    if statement.search == Search::Prune {
+        lines.push("    let sce_marked = {".to_string());
+        lines.extend(ranked.iter().map(|line| format!("        {line}")));
+        lines.push("        sce_graph.into_marks()".to_string());
+        lines.push("    };".to_string());
+        let sweep = if statement.one_table {
+            format!("{RUST_GRAPH}::sweep_one_table(&mut {nodes}, sce_marked)")
+        } else {
+            format!("{RUST_GRAPH}::sweep(&mut {nodes}, &mut {edges}, sce_marked)")
+        };
+        let removed = statement
+            .results
+            .iter()
+            .find(|write| write.role == ResultRole::Removed);
+        lines.push(match removed {
+            Some(removed) => format!("    {} = {sweep};", removed.place),
+            None => format!("    let _ = {sweep};"),
+        });
+    } else {
+        lines.extend(ranked.iter().map(|line| format!("    {line}")));
+        for write in statement.results {
+            let place = &write.place;
+            let written = match write.role {
+                ResultRole::Reached => format!("sce_graph.write_reached(&mut {place});"),
+                ResultRole::Hops => format!("sce_graph.write_hops(&mut {place});"),
+                ResultRole::Distance => format!("sce_graph.write_distance(&mut {place});"),
+                ResultRole::Parent => format!("sce_graph.write_parent(&mut {place});"),
+                ResultRole::First => format!("sce_graph.write_first(&mut {place});"),
+                ResultRole::Via => format!("sce_graph.write_via(&mut {place});"),
+                ResultRole::Rank => format!("sce_graph.write_rank(&mut {place});"),
+                ResultRole::Cycle => match &write.crossing {
+                    Some(back) => format!(
+                        "sce_graph.write_cycle_by(&mut {place}, |sce_key| \
+                         {back}(sce_key.clone()));"
+                    ),
+                    None => format!("sce_graph.write_cycle(&mut {place});"),
+                },
+                ResultRole::Outcome => {
+                    let (ty, document) = write.outcome_enum.as_ref()?;
+                    format!(
+                        "{place} = if sce_graph.acyclic() {{ {} }} else {{ {} }};",
+                        outcome(ty, document, ORDER_ACYCLIC)?,
+                        outcome(ty, document, ORDER_CYCLIC)?
+                    )
+                }
+                // A count of what a prune removed, which no search writes.
+                ResultRole::Removed => return None,
+            };
+            lines.push(format!("    {written}"));
+        }
+    }
+    lines.push("}".to_string());
+    Some(lines.join("\n"))
+}
 
 /// What a map's put or remove answers (docs/adr/0108, D3 and D4): each
 /// variant the runtime answers, by its declared name and in the runtime's
@@ -9491,143 +9642,20 @@ impl StaticTarget for RustTarget {
             ),
         })
     }
-    // The moves of the runtime's adapter (docs/adr/0165, D5): the working
-    // storage lent, the tables ranked and their arcs built in it, the search
-    // run, and each result written by key. A root is read before the storage
-    // is lent; each expression of the graph reads the entry it is handed and
-    // the machine's fields one by one; so the statement borrows the tables, the
-    // storage and each result apart. A prune's graph ends, its marks kept,
-    // before the sweep writes the tables it read. Nothing here answers a
-    // failure: the judge proved every expression total and every result's
-    // bound at least the vertices' (docs/adr/0133, D1).
+    // The one Rust spelling of a statement over a graph
+    // ([`rust_graph_statement`]), lending the machine's working storage and
+    // spelling an outcome as the machine's enum names its variant.
     fn graph_statement(&self, statement: &GraphSearch<'_>) -> Option<String> {
-        use crate::forge::graph::{ResultRole, Search, ORDER_ACYCLIC, ORDER_CYCLIC};
-        let (nodes, edges) = (statement.nodes, statement.edges);
-        let symmetric = statement.symmetric;
-        // An entry's key and its value are handed by reference: plain data is
-        // bound as the copy an expression reads, anything else where it stands.
-        let bound = |(name, copied): (&str, bool)| {
-            if copied {
-                format!("&{name}")
-            } else {
-                name.to_string()
-            }
-        };
-        // Each closure binds the entry's key and value only where its own
-        // expression reads them; one it does not read is `_`.
-        let key = |expression: &str| {
-            if crate::filters::names_word(expression, statement.key.0) {
-                bound(statement.key)
-            } else {
-                "_".to_string()
-            }
-        };
-        let row = |expression: &str| match statement.row {
-            Some(row) if crate::filters::names_word(expression, row.0) => bound(row),
-            _ => "_".to_string(),
-        };
-        let end = |vertex: &str| {
-            format!(
-                "|{}, {}, sce_vertex| sce_vertex.of(&{vertex})",
-                key(vertex),
-                row(vertex)
-            )
-        };
-        let weight = match statement.weight {
-            Some(weight) => format!("|{}, {}| {weight}", key(weight), row(weight)),
-            None => "|_, _| 0".to_string(),
-        };
-        let mut lines = vec!["{".to_string()];
-        let roots = match statement.roots {
-            GraphRoots::Every => None,
-            GraphRoots::Vertex(vertex) => {
-                lines.push(format!("    let sce_root = &{vertex};"));
-                Some("::core::iter::once(sce_root)".to_string())
-            }
-            GraphRoots::Set(set) => Some(format!("{set}.iter()")),
-        };
-        let search = match (statement.search, &roots) {
-            (Search::ShortestPaths, Some(roots)) => format!("shortest_paths({roots})"),
-            (Search::TopologicalOrder, Some(roots)) => format!("topological_order_from({roots})"),
-            (Search::TopologicalOrder, None) => "topological_order()".to_string(),
-            (Search::Reach | Search::BreadthFirst | Search::Prune, Some(roots)) => {
-                format!("breadth_first({roots})")
-            }
-            // Every other search names its roots, which the parser holds it to.
-            (
-                Search::Reach | Search::BreadthFirst | Search::ShortestPaths | Search::Prune,
-                None,
-            ) => {
-                return None;
-            }
-        };
-        let ranked = [
-            format!(
-                "let sce_scratch = {RUST_GRAPH}::WorkingStore::lend(&mut self.{}, &{nodes}, \
-                 &{edges}, {symmetric});",
-                statement.store
-            ),
-            format!(
-                "let mut sce_graph = {RUST_GRAPH}::Ranked::new(&{nodes}, &{edges}, {}, {}, \
-                 {weight}, {symmetric}, sce_scratch);",
-                end(statement.tail),
-                end(statement.head)
-            ),
-            format!("sce_graph.{search};"),
-        ];
-        if statement.search == Search::Prune {
-            lines.push("    let sce_marked = {".to_string());
-            lines.extend(ranked.iter().map(|line| format!("        {line}")));
-            lines.push("        sce_graph.into_marks()".to_string());
-            lines.push("    };".to_string());
-            let sweep = if statement.one_table {
-                format!("{RUST_GRAPH}::sweep_one_table(&mut {nodes}, sce_marked)")
-            } else {
-                format!("{RUST_GRAPH}::sweep(&mut {nodes}, &mut {edges}, sce_marked)")
-            };
-            let removed = statement
-                .results
-                .iter()
-                .find(|write| write.role == ResultRole::Removed);
-            lines.push(match removed {
-                Some(removed) => format!("    {} = {sweep};", removed.place),
-                None => format!("    let _ = {sweep};"),
-            });
-        } else {
-            lines.extend(ranked.iter().map(|line| format!("    {line}")));
-            for write in statement.results {
-                let place = &write.place;
-                let written = match write.role {
-                    ResultRole::Reached => format!("sce_graph.write_reached(&mut {place});"),
-                    ResultRole::Hops => format!("sce_graph.write_hops(&mut {place});"),
-                    ResultRole::Distance => format!("sce_graph.write_distance(&mut {place});"),
-                    ResultRole::Parent => format!("sce_graph.write_parent(&mut {place});"),
-                    ResultRole::First => format!("sce_graph.write_first(&mut {place});"),
-                    ResultRole::Via => format!("sce_graph.write_via(&mut {place});"),
-                    ResultRole::Rank => format!("sce_graph.write_rank(&mut {place});"),
-                    ResultRole::Cycle => match &write.crossing {
-                        Some(back) => format!(
-                            "sce_graph.write_cycle_by(&mut {place}, |sce_key| \
-                             {back}(sce_key.clone()));"
-                        ),
-                        None => format!("sce_graph.write_cycle(&mut {place});"),
-                    },
-                    ResultRole::Outcome => {
-                        let (ty, document) = write.outcome_enum.as_ref()?;
-                        format!(
-                            "{place} = if sce_graph.acyclic() {{ {ty}::{} }} else {{ {ty}::{} }};",
-                            self.enum_variant(ty, document, ORDER_ACYCLIC),
-                            self.enum_variant(ty, document, ORDER_CYCLIC)
-                        )
-                    }
-                    // A count of what a prune removed, which no search writes.
-                    ResultRole::Removed => return None,
-                };
-                lines.push(format!("    {written}"));
-            }
-        }
-        lines.push("}".to_string());
-        Some(lines.join("\n"))
+        rust_graph_statement(
+            statement,
+            &format!("self.{}", statement.store),
+            &|ty, document, variant| {
+                Some(format!(
+                    "{ty}::{}",
+                    self.enum_variant(ty, document, variant)
+                ))
+            },
+        )
     }
     // A list held at a key of a map, or in a field of a record held there
     // (docs/adr/0108, D12), appended to as a list variable is ([`Self::append`]):
@@ -36898,6 +36926,7 @@ fn lower_graph_statement(
             store: &store.field,
             nodes: &graph.nodes,
             edges: &graph.edges,
+            read: &|place| format!("&{place}"),
             one_table: graph.one_table,
             symmetric: graph.symmetric,
             key: (graph.key.0.as_str(), graph.key.1),

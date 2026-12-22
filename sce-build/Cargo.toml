@@ -2515,6 +2515,14 @@ name = "a_graph_is_declared_over_a_machines_tables"
 path = "tests/a_graph_is_declared_over_a_machines_tables.rs"
 required-features = ["cli"]
 
+# A graph an algorithm's body declares over its own tables is judged, costed and lowered as a
+# machine's is, and refused by name where no backend lowers it (docs/adr/0165, the amendment of
+# 2026-12-22). It runs `sce-codegen`, so it needs the `cli` feature.
+[[test]]
+name = "a_graph_in_an_algorithm_body_is_searched_by_the_one_library"
+path = "tests/a_graph_in_an_algorithm_body_is_searched_by_the_one_library.rs"
+required-features = ["cli"]
+
 # A union variable is built where it is declared or starts absent. It runs `sce-codegen`, so it
 # carries the `cli` gate.
 [[test]]

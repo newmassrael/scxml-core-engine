@@ -762,6 +762,12 @@ fn eval_stmt(
         AlgorithmStmt::Static(_) => Err(ConstFoldKind::NotFoldable(
             crate::forge::model::NO_LANE_MEETS_A_STATIC_STATEMENT.to_string(),
         )),
+        AlgorithmStmt::Graph(_) | AlgorithmStmt::GraphSearch(_) => Err(ConstFoldKind::NotFoldable(
+            "a graph, or a statement over one, is forbidden inside a fold body (a search \
+                 runs in the library a backend lowers it to, which a build-time fold does not \
+                 run: docs/adr/0165, D5)"
+                .to_string(),
+        )),
     }
 }
 

@@ -1019,6 +1019,14 @@ impl<'b> Body<'b, '_> {
                 "the <sce:call target=\"{}\">",
                 target.trim()
             ))),
+            AlgorithmStmt::Graph(decl) => {
+                Err(unwritten(format!("the <sce:graph id=\"{}\">", decl.id)))
+            }
+            AlgorithmStmt::GraphSearch(search) => Err(unwritten(format!(
+                "the <sce:{} graph=\"{}\">",
+                search.search.element(),
+                search.statement.graph.trim()
+            ))),
             // docs/adr/0209, D2: a static statement stands only in a generic,
             // whose instance holds the statements its record makes in its
             // place, so no body read here holds one. One handed here is
