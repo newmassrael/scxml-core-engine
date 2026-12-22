@@ -18,7 +18,7 @@
       <sce:start-timer timer="reply"/>
     </onentry>
     <transition sce:receive="sut" sce:test-template="BatchWithInit"
-                sce:value-redirect="cookie = messages[1].init.cookie" target="done"/>
+                sce:value-redirect="cookie = messages[1].initiation.cookie" target="done"/>
   </state>
   <final id="done"/>
 </scxml>

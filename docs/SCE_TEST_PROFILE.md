@@ -1184,7 +1184,7 @@ that passes leaves `running`, which removes the helper (P9). No status in time f
 - **A value redirect.** `sce:value-redirect="v := f, w := g"` on a receive branch stores parts of the message it
   takes into variables of the component, -1 §22.2.2's `-> value (v := f, w := g)` one to one. Each `f` is a field
   reference that starts at a field of the template's record and goes on through `.name`, a field of a record or the
-  alternative of a union, and `[n]`, the element at a decimal index of a list (`messages[1].init.cookie`). The parts
+  alternative of a union, and `[n]`, the element at a decimal index of a list (`messages[1].initiation.cookie`). The parts
   are stored when the branch takes the message, before the exit set is exited (P4 step 1), so the state's `<onexit>`,
   the transition's content and the entered states' `<onentry>` read them, as the block of a TTCN-3 alternative reads
   what its receive stored.

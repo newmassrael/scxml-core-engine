@@ -16,7 +16,7 @@
     <onentry>
       <sce:start-timer timer="reply"/>
     </onentry>
-    <transition sce:timeout="reply" sce:value-redirect="cookie := messages[1].init.cookie"
+    <transition sce:timeout="reply" sce:value-redirect="cookie := messages[1].initiation.cookie"
                 target="done"/>
   </state>
   <final id="done"/>

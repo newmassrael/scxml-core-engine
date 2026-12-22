@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/SCE_TEST_PROFILE.md §11.4, §11.5: a main test component that
-     takes a batch whose second chunk is an init, stores the init's cookie by
+     takes a batch whose second chunk is an initiation, stores the initiation's cookie by
      a value redirect (ES 201 873-1 §22.2.2), and sends it back with its
      octet at the index 1 replaced. A cookie too short to hold that octet is
      a dynamic error of the send (P13), which ends the test case with
@@ -20,7 +20,7 @@
   </datamodel>
   <state id="waiting">
     <transition sce:receive="sut" sce:test-template="BatchWithInit"
-                sce:value-redirect="cookie := messages[1].init.cookie" target="echoing"/>
+                sce:value-redirect="cookie := messages[1].initiation.cookie" target="echoing"/>
   </state>
   <state id="echoing">
     <onentry>

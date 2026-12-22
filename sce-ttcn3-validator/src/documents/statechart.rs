@@ -758,9 +758,12 @@ pub(crate) mod tests {
     #[test]
     fn a_value_redirect_is_read_as_its_variables_and_fields() {
         assert_eq!(
-            super::stored_fields(" cookie := messages [1].init.cookie, n:=count, junk"),
+            super::stored_fields(" cookie := messages [1].initiation.cookie, n:=count, junk"),
             [
-                ("cookie".to_string(), "messages[1].init.cookie".to_string()),
+                (
+                    "cookie".to_string(),
+                    "messages[1].initiation.cookie".to_string()
+                ),
                 ("n".to_string(), "count".to_string()),
             ]
         );

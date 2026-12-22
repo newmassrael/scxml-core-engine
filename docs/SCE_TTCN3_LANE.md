@@ -545,8 +545,8 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
 - **`cookie_suite`** (`sce-build/tests/fixtures/ttcn3_export/`, ADR 0091's amendment of 2026-12-22) is exported
   and validated and replayed on all seven backends, its runner `cookie_suite_runner` (Go:
   `cmd/cookie_suite_runner`), each test case from one trace under `runs/cookie_suite/traces/`:
-  - `echoes_the_cookie`: a `chunk_batch` at 1 ms whose second chunk is an init; the tester stores its cookie by a
-    value redirect, `cookie := messages[1].init.cookie`, and sends a `cookie_echo` with the octet at index 1
+  - `echoes_the_cookie`: a `chunk_batch` at 1 ms whose second chunk is an initiation; the tester stores its cookie by a
+    value redirect, `cookie := messages[1].initiation.cookie`, and sends a `cookie_echo` with the octet at index 1
     replaced (`replace(cookie, 1, 1, 'FF'O)`), and passes at 2 ms.
   - `meets_a_short_cookie`: the same batch with a cookie of one octet, which holds no octet at index 1: the send is
     a dynamic error, and the test case ends with `error` at 1 ms with nothing sent.

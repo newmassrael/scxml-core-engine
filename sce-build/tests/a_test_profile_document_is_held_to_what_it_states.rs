@@ -990,12 +990,12 @@ const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
     (
         "refused_component_redirect_malformed.scxml",
         DiagnosticCode::ValidationAttributeRuleViolated,
-        Some("cookie = messages[1].init.cookie"),
+        Some("cookie = messages[1].initiation.cookie"),
     ),
     (
         "refused_component_redirect_module_parameter.scxml",
         DiagnosticCode::TestProfileModuleParameterWritten,
-        Some("key := messages[1].init.cookie"),
+        Some("key := messages[1].initiation.cookie"),
     ),
     (
         "refused_component_redirect_unknown_variable.scxml",
@@ -1005,17 +1005,17 @@ const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
     (
         "refused_component_redirect_unproven_case.scxml",
         DiagnosticCode::TestProfileMessageRead,
-        Some("cookie := messages[0].init.cookie"),
+        Some("cookie := messages[0].initiation.cookie"),
     ),
     (
         "refused_component_redirect_unproven_index.scxml",
         DiagnosticCode::TestProfileMessageRead,
-        Some("cookie := messages[2].init.cookie"),
+        Some("cookie := messages[2].initiation.cookie"),
     ),
     (
         "refused_component_redirect_type.scxml",
         DiagnosticCode::TestProfileMessageRead,
-        Some("count := messages[1].init.cookie"),
+        Some("count := messages[1].initiation.cookie"),
     ),
     // §11.4, ES 201 873-1 Annex C: a replacement builds a value to send.
     (

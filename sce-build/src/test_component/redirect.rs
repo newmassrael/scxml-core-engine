@@ -84,7 +84,7 @@ impl ValueRedirect {
         })
     }
 
-    /// The path as TTCN-3 writes a field reference: `messages[0].init.cookie`.
+    /// The path as TTCN-3 writes a field reference: `messages[0].initiation.cookie`.
     pub fn path_text(&self) -> String {
         let mut text = String::new();
         for (at, step) in self.path.iter().enumerate() {
@@ -176,7 +176,7 @@ mod tests {
     /// Turns red if `read_path` drops a step or reads an index as a field.
     #[test]
     fn a_redirect_reads_each_assignment_and_writes_its_path_back() {
-        let read = ValueRedirect::read_all(" cookie := messages[0].init.cookie , n:=count ")
+        let read = ValueRedirect::read_all(" cookie := messages[0].initiation.cookie , n:=count ")
             .expect("a redirect of two assignments");
         assert_eq!(
             read,
@@ -186,10 +186,10 @@ mod tests {
                     path: vec![
                         RedirectStep::Field("messages".to_string()),
                         RedirectStep::Element(0),
-                        RedirectStep::Field("init".to_string()),
+                        RedirectStep::Field("initiation".to_string()),
                         RedirectStep::Field("cookie".to_string()),
                     ],
-                    written: "cookie := messages[0].init.cookie".to_string(),
+                    written: "cookie := messages[0].initiation.cookie".to_string(),
                 },
                 ValueRedirect {
                     variable: "n".to_string(),
@@ -198,8 +198,11 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(read[0].path_text(), "messages[0].init.cookie");
-        assert_eq!(read[0].to_string(), "cookie := messages[0].init.cookie");
+        assert_eq!(read[0].path_text(), "messages[0].initiation.cookie");
+        assert_eq!(
+            read[0].to_string(),
+            "cookie := messages[0].initiation.cookie"
+        );
     }
 
     /// Each malformed redirect is refused with what is wrong in it. Turns red
