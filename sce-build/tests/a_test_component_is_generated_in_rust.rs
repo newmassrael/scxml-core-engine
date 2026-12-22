@@ -1046,3 +1046,21 @@ fn an_invoke_id_that_is_no_xml_name_is_refused_where_it_is_parsed() {
         other => panic!("refused at the parse: {other:?}"),
     }
 }
+
+/// §4.7, §12.3: a start whose duration is an expression of the module
+/// parameters hands the runtime the one fraction the expression is, its
+/// numerator and its denominator, each module parameter's read crossed into a
+/// signed 64-bit integer; the runtime divides, truncating once.
+#[test]
+fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ttcn3_export/keepalive_tester.scxml");
+    let code = text_at(&path);
+    // The start for `lease / per`, then the one for `lease * 3 / 2`.
+    for needle in [
+        "self.test_context().start_timer_seconds(\"keepalive\", i64::from(",
+        ") * 3_i64), 2_i64);",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

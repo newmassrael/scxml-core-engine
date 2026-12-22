@@ -90,6 +90,18 @@ const COOKIE: Replayed = Replayed {
     verdicts: "echoes_the_cookie pass\nmeets_a_short_cookie error\n",
 };
 
+/// docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed from
+/// the module parameters, a third of a lease of 10 s (3333333 us, the exact
+/// fraction truncated once) and half as long again as it, passing at
+/// 18333333 us; a division by zero and a negative duration, dynamic errors
+/// (§5.2, P13).
+const KEEPALIVE: Replayed = Replayed {
+    suite: "keepalive_suite",
+    runner: env!("CARGO_BIN_EXE_keepalive_suite_runner"),
+    world: "",
+    verdicts: "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n",
+};
+
 /// The directory of the runs of `suite`: its `traces/`, `expected_logs/` and
 /// `expected_records/`.
 fn runs_dir(suite: &str) -> PathBuf {
@@ -245,4 +257,9 @@ fn the_nested_suite_replays_to_its_expected_logs() {
 #[test]
 fn the_cookie_suite_replays_to_its_expected_logs() {
     replays(&COOKIE);
+}
+
+#[test]
+fn the_keepalive_suite_replays_to_its_expected_logs() {
+    replays(&KEEPALIVE);
 }

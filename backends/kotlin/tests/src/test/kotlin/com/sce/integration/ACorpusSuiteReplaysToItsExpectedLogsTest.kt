@@ -31,6 +31,8 @@ import com.sce.generated.cookie_suite.moduleParameter as cookieModuleParameter
 import com.sce.generated.cookie_suite.suite as cookieSuite
 import com.sce.generated.job_suite.moduleParameter as jobModuleParameter
 import com.sce.generated.job_suite.suite as jobSuite
+import com.sce.generated.keepalive_suite.moduleParameter as keepaliveModuleParameter
+import com.sce.generated.keepalive_suite.suite as keepaliveSuite
 import com.sce.generated.nested_suite.moduleParameter as nestedModuleParameter
 import com.sce.generated.nested_suite.suite as nestedSuite
 import com.sce.generated.orders_suite.moduleParameter as ordersModuleParameter
@@ -218,6 +220,30 @@ class ACorpusSuiteReplaysToItsExpectedLogsTest {
                 parameter = ::cookieModuleParameter,
                 world = "",
                 verdicts = listOf("echoes_the_cookie pass", "meets_a_short_cookie error"),
+            ),
+        )
+    }
+
+    /**
+     * docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed from
+     * the module parameters, a third of a lease of 10 s (3333333 us, the exact
+     * fraction truncated once) and half as long again as it, passing at
+     * 18333333 us; a division by zero and a negative duration, dynamic errors
+     * (§5.2, P13).
+     */
+    @Test
+    fun `the keepalive suite replays to its expected logs`() {
+        replays(
+            Replayed(
+                name = "keepalive_suite",
+                suite = keepaliveSuite(),
+                parameter = ::keepaliveModuleParameter,
+                world = "",
+                verdicts = listOf(
+                    "keeps_alive pass",
+                    "divides_by_zero error",
+                    "meets_a_negative_duration error",
+                ),
             ),
         )
     }

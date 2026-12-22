@@ -7077,7 +7077,10 @@ if("${_sce_c_runner_unmet}" STREQUAL "" AND NOT EMSCRIPTEN)
                          nested_tester nested_configuration nested_case nested_suite
                          chunk_kind cookie_init chunk chunk_batch cookie_echo batch_with_init echo_changed
                          cookie_tester cookie_configuration echoes_the_cookie meets_a_short_cookie
-                         cookie_suite)
+                         cookie_suite
+                         keepalive_tester zero_divisor_tester negative_lease_tester
+                         keepalive_configuration zero_divisor_configuration negative_lease_configuration
+                         keeps_alive divides_by_zero meets_a_negative_duration keepalive_suite)
         sce_c_integration_generation(_CS_${_CS_DOCUMENT}
             "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_CS_DOCUMENT}.scxml")
         list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})

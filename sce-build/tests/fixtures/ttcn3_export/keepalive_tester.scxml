@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §4.7, §11.5: a main test component that
+     keeps a lease alive: it waits a third of the lease the suite gives, as
+     TTCN-3's `T.start(lease / per)` waits, computed exactly and truncated
+     to whole microseconds once, and then half as long again as the lease,
+     and passes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="keepalive_tester"
+       datamodel="sce-static" initial="keeping">
+  <sce:import kind="test-port-type" src="cookie_port.scxml" as="CookiePort"/>
+  <sce:test-port id="sut" type="CookiePort"/>
+  <sce:test-timer id="keepalive"/>
+  <datamodel>
+    <data id="lease" sce:type="uint32" sce:module-parameter="true"/>
+    <data id="per" sce:type="uint8" sce:module-parameter="true"/>
+  </datamodel>
+  <state id="keeping">
+    <onentry>
+      <sce:start-timer timer="keepalive" durationexpr="lease / per"/>
+    </onentry>
+    <transition sce:timeout="keepalive" target="expiring"/>
+  </state>
+  <state id="expiring">
+    <onentry>
+      <sce:start-timer timer="keepalive" durationexpr="lease * 3 / 2"/>
+    </onentry>
+    <transition sce:timeout="keepalive" target="kept">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="kept"/>
+</scxml>

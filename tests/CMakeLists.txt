@@ -1119,7 +1119,8 @@ foreach(_TTCN3_EXPORT_RECORD chunk_kind cookie_init chunk chunk_batch cookie_ech
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_RECORD}.scxml
     )
 endforeach()
-foreach(_TTCN3_EXPORT_COMPONENT orders_tester nested_tester cookie_tester)
+foreach(_TTCN3_EXPORT_COMPONENT orders_tester nested_tester cookie_tester
+                                keepalive_tester zero_divisor_tester negative_lease_tester)
     sce_add_state_machine(
         TARGET static_datamodel_generated_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_COMPONENT}.scxml
@@ -1127,7 +1128,10 @@ foreach(_TTCN3_EXPORT_COMPONENT orders_tester nested_tester cookie_tester)
 endforeach()
 foreach(_TTCN3_EXPORT_DOCUMENT orders_configuration orders_case orders_suite
                                nested_configuration nested_case nested_suite
-                               cookie_configuration echoes_the_cookie meets_a_short_cookie cookie_suite)
+                               cookie_configuration echoes_the_cookie meets_a_short_cookie cookie_suite
+                               keepalive_configuration zero_divisor_configuration
+                               negative_lease_configuration keeps_alive divides_by_zero
+                               meets_a_negative_duration keepalive_suite)
     sce_add_algorithm(
         TARGET static_datamodel_generated_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_DOCUMENT}.scxml

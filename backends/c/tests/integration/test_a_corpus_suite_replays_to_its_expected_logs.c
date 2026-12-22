@@ -29,6 +29,7 @@
 #include "boundary_suite.h"
 #include "cookie_suite.h"
 #include "job_suite.h"
+#include "keepalive_suite.h"
 #include "nested_suite.h"
 #include "orders_suite.h"
 
@@ -250,6 +251,7 @@ static job_suite_storage_t job_storage;
 static orders_suite_storage_t orders_storage;
 static nested_suite_storage_t nested_storage;
 static cookie_suite_storage_t cookie_storage;
+static keepalive_suite_storage_t keepalive_storage;
 
 // docs/SCE_TTCN3_LANE.md §12.2: signed and 64-bit integers in a message, the
 // verdicts `fail` and `none`, the two ways to `error` a document leads a run to,
@@ -296,12 +298,22 @@ static void the_cookie_suite_replays_to_its_expected_logs(void) {
             "echoes_the_cookie pass\nmeets_a_short_cookie error\n");
 }
 
+// docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed from the
+// module parameters, a third of a lease of 10 s (3333333 us, the exact fraction
+// truncated once) and half as long again as it, passing at 18333333 us; a
+// division by zero and a negative duration, dynamic errors (§5.2, P13).
+static void the_keepalive_suite_replays_to_its_expected_logs(void) {
+    replays("keepalive_suite", keepalive_suite_suite(&keepalive_storage), keepalive_suite_module_parameter, "",
+            "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n");
+}
+
 int main(void) {
     the_boundary_suite_replays_to_its_expected_logs();
     the_job_suite_replays_to_its_expected_logs();
     the_orders_suite_replays_to_its_expected_logs();
     the_nested_suite_replays_to_its_expected_logs();
     the_cookie_suite_replays_to_its_expected_logs();
+    the_keepalive_suite_replays_to_its_expected_logs();
     if (failures != 0) {
         (void)fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

@@ -24,6 +24,7 @@
 #include "cookie_suite.h"
 #include "integration/RuntimeSuiteExpectedLogs.h"
 #include "job_suite.h"
+#include "keepalive_suite.h"
 #include "nested_suite.h"
 #include "orders_suite.h"
 #include "test/Runner.h"
@@ -148,6 +149,16 @@ TEST(TheCorpus, TheCookieSuiteReplaysToItsExpectedLogs) {
     replays(Replayed{"cookie_suite", SCE::Generated::CookieSuite::suite(),
                      &SCE::Generated::CookieSuite::moduleParameter, "",
                      "echoes_the_cookie pass\nmeets_a_short_cookie error\n"});
+}
+
+/// docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed from the
+/// module parameters, a third of a lease of 10 s (3333333 us, the exact fraction
+/// truncated once) and half as long again as it, passing at 18333333 us; a
+/// division by zero and a negative duration, dynamic errors (§5.2, P13).
+TEST(TheCorpus, TheKeepaliveSuiteReplaysToItsExpectedLogs) {
+    replays(Replayed{"keepalive_suite", SCE::Generated::KeepaliveSuite::suite(),
+                     &SCE::Generated::KeepaliveSuite::moduleParameter, "",
+                     "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n"});
 }
 
 }  // namespace

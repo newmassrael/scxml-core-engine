@@ -1424,3 +1424,21 @@ fn a_message_holding_a_union_its_content_reads_is_made_by_functions_on_c11() {
         "{code}"
     );
 }
+
+/// §4.7, §12.3: a start whose duration is an expression of the module
+/// parameters hands the runtime the one fraction the expression is, its
+/// numerator and its denominator, each module parameter's read crossed into a
+/// signed 64-bit integer; the runtime divides, truncating once.
+#[test]
+fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ttcn3_export/keepalive_tester.scxml");
+    let code = text_at(&path);
+    // The start for `lease / per`, then the one for `lease * 3 / 2`.
+    for needle in [
+        "sce_test_context_start_timer_seconds(&sm->test_context, \"keepalive\", ((int64_t)(",
+        ")) * INT64_C(3)), INT64_C(2));",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

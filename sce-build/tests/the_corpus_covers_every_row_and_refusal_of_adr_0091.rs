@@ -63,6 +63,7 @@ const JOB: &str = "job_suite";
 const ORDERS: &str = "orders_suite";
 const NESTED: &str = "nested_suite";
 const COOKIE: &str = "cookie_suite";
+const KEEPALIVE: &str = "keepalive_suite";
 
 /// job_suite's one test case, which every matcher of `every_matcher` runs in.
 const COMPLETES: Run = run(JOB, "completes_in_time");
@@ -318,6 +319,10 @@ const ROWS: &[Row] = &[
                 what: "a duration given at the start",
                 runs: &[COMPLETES, NESTS],
             },
+            Aspect {
+                what: "a duration computed from module parameters",
+                runs: &[run(KEEPALIVE, "keeps_alive")],
+            },
         ],
     },
     Row {
@@ -380,6 +385,8 @@ const ERRORS: &[Aspect] = &[
         runs: &[
             run(BOUNDARY, "sends_to_a_removed_ptc"),
             run(COOKIE, "meets_a_short_cookie"),
+            run(KEEPALIVE, "divides_by_zero"),
+            run(KEEPALIVE, "meets_a_negative_duration"),
         ],
     },
 ];

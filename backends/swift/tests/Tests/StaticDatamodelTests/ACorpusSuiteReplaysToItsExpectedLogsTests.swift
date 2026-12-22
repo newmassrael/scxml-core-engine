@@ -165,4 +165,16 @@ final class ACorpusSuiteReplaysToItsExpectedLogsTests: XCTestCase {
                 parameter: CookieSuite.moduleParameter(id:literal:), world: "",
                 verdicts: "echoes_the_cookie pass\nmeets_a_short_cookie error\n"))
     }
+
+    /// docs/SCE_TEST_PROFILE.md §4.7: timers started for durations computed from the module parameters,
+    /// a third of a lease of 10 s (3333333 us, the exact fraction truncated once) and half as long again
+    /// as it, passing at 18333333 us; a division by zero and a negative duration, dynamic errors (§5.2,
+    /// P13).
+    func testTheKeepaliveSuiteReplaysToItsExpectedLogs() throws {
+        try replays(
+            CorpusReplayed(
+                name: "keepalive_suite", suite: KeepaliveSuite.suite(),
+                parameter: KeepaliveSuite.moduleParameter(id:literal:), world: "",
+                verdicts: "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n"))
+    }
 }
