@@ -190,7 +190,7 @@ has is written with the SCXML element.
 | Control part | new forge kind `test-suite` | the ordered list of test cases, their selection and each one's guard timer (answer 4); exported as the module's `control` part |
 | `setverdict` | new executable content `<sce:setverdict value="pass\|inconclusive\|fail\|none" reason="…"/>` | the document cannot set `error` (as in TTCN-3); only the runtime sets it |
 | `alt` with receive branches | a state of a `test-component`; each `<transition sce:receive="port" sce:test-template="t">` is a branch | branches are evaluated in document order over one snapshot (§5); a branch stores parts of the message by `sce:value-redirect`, -1 §22.2.2's `-> value (v := f)` (amendment of 2026-12-22) |
-| `timer` | `<sce:test-timer>` declarations; `<sce:start-timer>`, `<sce:stop-timer>`; `sce:timeout="t"` as a branch | one-shot, unlike the periodic `timer` kind (`SCE_FORGE.md` §4.10) |
+| `timer` | `<sce:test-timer>` declarations; `<sce:start-timer>`, `<sce:stop-timer>`; `sce:timeout="t"` as a branch | one-shot, unlike the periodic `timer` kind (`SCE_FORGE.md` §4.10); a start's duration may be an expression of the module parameters, `T.start(e)` (amendment of 2026-12-22) |
 | `altstep` and `activate` | transitions of ancestor states | the innermost ancestor is the most recently activated default (TTCN-3 evaluates defaults in reverse order of activation; §2.1 states what this leaves out) |
 | `send` | SCXML `<send>` whose `type` is the test-port processor and whose `target` is the port, with `sce:test-template="t"` | the template must be specific (no matching symbols); the send leaves through ADR 0084's processor door (answer 6) |
 | PTC `create`, `start`, `done`, `kill` | SCXML `<invoke type="scxml">` (§scxml-6.4): the invocation creates and starts the PTC, `done.invoke.<id>` is `done`, and leaving the invoking state is `kill` | a PTC is a child machine; the runtime, not the document, returns its local verdict to the MTC. `create` and `start` are not separable (§2.1). ADR 0043 applies only to a PTC that talks to Mesh peers |
@@ -796,3 +796,46 @@ present, and -1's `ispresent` guard is an expression a branch's `cond` would hav
 message. A redirect of a whole record, list or union into a variable: a component variable holds a scalar, a text or
 a byte string of a message today. `replace` of a text or a list: the profile adds it for the byte string, the case a
 test of a protocol's tokens needs, and the form takes the others when a test needs them.
+
+## Amendment (2026-12-22): a timer's duration computed from the module parameters
+
+A protocol's timers are often a part of a value the test configures: a keepalive every third of a lease, an expiry
+half as long again as it. TTCN-3 writes `T.start(lease / T_KA_PER_LEASE)` (ES 201 873-1 §23.2), with the lease a
+module parameter. The profile's durations were literals of SCXML's delay syntax, so such a test wrote the lease twice,
+once as a module parameter and once in each duration, and the two could disagree.
+
+**Decision.**
+
+1. **`<sce:start-timer timer="T" durationexpr="lease / per"/>` is `T.start(e)` with `e` an expression of seconds.**
+   It is decimal integers and the component's integer module parameters, joined by `+`, `-`, `*` and `/` and
+   grouped by parentheses (docs/SCE_TEST_PROFILE.md P7). It reads module parameters only, the run's constants: a
+   duration that depends on what a test received is a different feature, and none has asked for it. A start writes at
+   most one of `duration` and `durationexpr`.
+2. **The value is exact, and rounded once.** The expression is brought to one fraction, a numerator over a
+   denominator, neither of which divides, and the duration is the numerator's microseconds divided by the denominator,
+   truncated toward zero. Floating point is not used anywhere: `lease / 3 * 3` is the lease, on every runtime.
+   Truncation toward zero is the rounding TTCN-3's own integer division does (-1 §7.1.1), which is what lets the
+   export compute the same microseconds (point 5).
+3. **A division by zero and a negative duration are dynamic errors (P13), as they are in TTCN-3.** A zero divisor
+   anywhere in the expression is the one denominator's zero, so the runtime finds both from the two integers it is
+   handed: the test case ends with `error` and the timer does not start.
+4. **The clock's range is decided where the component is read.** Every part of the numerator and the denominator, and
+   the numerator's microseconds, stay within a signed 64-bit integer for every value of the module parameters' types,
+   or the start is refused (`test-profile/duration`). This is stronger than a run-time check of the value the run
+   binds: no run of the document can pass the clock, every runtime computes the parts in one `int64` with no
+   overflow to handle, and TTCN-3, whose integers are unbounded, never computes a duration the runtimes would refuse.
+   The price is that a `uint64` or `int64` module parameter, or a product of two `uint32` ones, cannot be read by
+   a duration.
+5. **The export writes the fraction.** `T.start(int2float(N * 1000000 / D) / 1000000.0)`, with `N` and `D` the
+   numerator and the denominator, each operation in parentheses (E10). TTCN-3 computes the same microseconds the
+   runtimes do, fails on the same zero divisor and the same negative value, and `int2float` of whole microseconds
+   over a million is the float of seconds a timer takes, which reads back as those microseconds. The expression as
+   written is not exported: `lease / per` over TTCN-3 integers divides and truncates at once, and `T.start` takes no
+   integer; over `float` it rounds in binary at each step.
+6. **Each runtime divides in one place.** The generated machine hands the component's context the numerator and the
+   denominator, each module parameter crossed into a 64-bit integer, and the context's `start_timer_seconds` (each
+   runtime spells it its own way) truncates, raises the two dynamic errors, and starts the timer.
+7. **The corpus holds it on every backend.** `keepalive_suite` (`sce-build/tests/fixtures/ttcn3_export/`) starts a
+   timer for `lease / per`, a third of a lease of 10 s, 3333333 microseconds, then for `lease * 3 / 2`, and passes; two
+   more test cases divide by a module parameter of zero and subtract the lease from a smaller one, each ending with
+   `error`. The suite is replayed to one expected log on all seven backends, and its export is validated.

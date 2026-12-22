@@ -1126,7 +1126,14 @@ a part that is no scalar, text or byte string, and a part of another type than i
 are `test-profile/message-read`; a receive whose template replaces octets, itself or in a
 template it references, is `test-profile/matcher-type`. A timer's default or a
 `<sce:start-timer>` duration that is not a delay in whole microseconds is
-`test-profile/duration`. `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`
+`test-profile/duration`, and so is a start's `durationexpr` (`docs/SCE_TEST_PROFILE.md` P7)
+that is no expression of seconds over decimal integers and integer module parameters joined by
+`+`, `-`, `*` and `/`, that reads a variable that is no module parameter or a module parameter
+of no integer type, or whose parts or whose numerator's microseconds may pass a signed 64-bit
+integer; a start that writes both `duration` and `durationexpr` is
+`validation/exactly-one-attribute`, and one that reads a name the component does not declare
+`validation/invalid-attribute`. A division by zero and a negative duration are dynamic errors of
+the run, which end the test case with `error`. `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`
 are executable content, run in their place in their block; in a statechart that is not
 a `test-component` each is `validation/unexpected-child-element`. Read with the documents it names: `sce:template-args` whose count
 or whose variables' types differ from the template's formal parameters is
