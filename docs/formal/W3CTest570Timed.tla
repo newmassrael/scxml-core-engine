@@ -6,7 +6,7 @@
 \* steps, as AppendixDTimed.tla puts it beside Appendix D's, and checks that
 \* with the clock the module still refines Appendix D, its fairness to the
 \* interpreter and to each send earned from the clock's (TimedRefines).
-\* sce-semantics-sha256: 8097d9cddc7f5905206794242fc9c04b75e92ddff71a82f0bf22b684a42d9e67
+\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
 EXTENDS W3CTest570
 
 CONSTANTS
@@ -101,6 +101,11 @@ TimedCall == Call /\ UNCHANGED left
 \* @type: $event => Bool;
 TimedArrive(e) == Arrive(e) /\ UNCHANGED left
 
+\* A completion of a call that waits comes (the flat module's Completes),
+\* which takes no time and opens a turn as an event from outside does.
+\* @type: Bool;
+TimedComplete == Completes /\ UNCHANGED left
+
 \* The clock may tick on the running machine, settled as the flat module
 \* settles.
 \* @type: Bool;
@@ -120,6 +125,7 @@ TimedNext ==
     \/ TimedCall
     \/ \E i \in 1..DelayedCapacity : TimedDue(i)
     \/ \E e \in Outside : TimedArrive(e)
+    \/ TimedComplete
     \/ Tick
 
 \* @type: Bool;
@@ -159,6 +165,11 @@ InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
 \* @type: Bool;
 CallFair == []<>(~CanInvoke) \/ []<><<TimedCall>>_timedVars
 
+\* A call that waits completes: WF of TimedComplete, as the flat module's
+\* LiveSpec owes Completes.
+\* @type: Bool;
+CompleteFair == []<>(~CanComplete) \/ []<><<TimedComplete>>_timedVars
+
 \* The clock is not stopped: SF of Tick, with TickReady for its enabledness,
 \* so time passes though the steps of the machine and the events from
 \* outside take its turn away each time it comes.
@@ -174,12 +185,12 @@ TickFair == <>[](~TickReady) \/ []<><<Tick>>_timedVars
 DueFair == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueNowEnabled(n))
 
 \* @type: Bool;
-TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
+TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ CompleteFair /\ TickFair /\ DueFair
 
 \* What the module with the clock earns of the module's fairness: each send
 \* pending comes due, CameDue(n) strongly fair to each send by its mark, with
-\* DueEnabled for its enabledness, the interpreter is not starved, and the
-\* calls a macrostep left to make are made.
+\* DueEnabled for its enabledness, the interpreter is not starved, the calls
+\* a macrostep left to make are made, and a call that waits completes.
 \* @type: Bool;
 SendsComeDue == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueEnabled(n))
 \* @type: Bool;

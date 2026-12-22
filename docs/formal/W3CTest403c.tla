@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: 8097d9cddc7f5905206794242fc9c04b75e92ddff71a82f0bf22b684a42d9e67
+\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
 EXTENDS W3CTest403cFlat
 
 \* @type: $structure;
@@ -23,7 +23,7 @@ RefGuard(cond, data, event, conf) ==
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, ConfRecord(conf), pending)
 
-\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), wait: Seq({state: Str, events: Seq($event)}), services: $services, kept: Bool, cut: Bool});
 RefInvoke(state, data, event, conf, sv) ==
     DocInvoke(state, data, event, ConfRecord(conf), sv)
 

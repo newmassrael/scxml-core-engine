@@ -5,12 +5,12 @@
 \* outside, and when both are settled one copy's data alone changes by a
 \* removal that leaves what a statement holds fixed as it is; a statement
 \* holds where both are quiet (settled, or ended).
-\* sce-semantics-sha256: 8097d9cddc7f5905206794242fc9c04b75e92ddff71a82f0bf22b684a42d9e67
+\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
 EXTENDS ViewLeak, View
 
 VARIABLES
     \* the second copy of each variable of the machine
-    active2, recorded2, datamodel2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2,
+    active2, recorded2, datamodel2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2, awaited2,
     \* the viewer a statement of a view is of, chosen once
     viewer,
     \* the sends out of the session each copy told since the last arrival
@@ -31,9 +31,10 @@ Two == INSTANCE ViewLeak WITH
     arrived <- arrived2,
     outcome <- outcome2,
     invoking <- invoking2,
-    services <- services2
+    services <- services2,
+    awaited <- awaited2
 
-vars2 == <<active2, recorded2, datamodel2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2>>
+vars2 == <<active2, recorded2, datamodel2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2, awaited2>>
 scvars == <<vars, vars2, viewer, sent1, sent2>>
 
 \* The plan of the view the variable desk holds (docs/adr/0151, D7).
@@ -160,13 +161,13 @@ BothArrive ==
 FirstChanged(changed) ==
     /\ Quiet
     /\ datamodel' \in changed
-    /\ UNCHANGED <<active, recorded, internalQueue, externalQueue, delayed, currentEvent, phase, told, arrived, outcome, invoking, services, vars2, viewer, sent1, sent2>>
+    /\ UNCHANGED <<active, recorded, internalQueue, externalQueue, delayed, currentEvent, phase, told, arrived, outcome, invoking, services, awaited, vars2, viewer, sent1, sent2>>
 
 \* The second copy's data alone becomes one of changed.
 SecondChanged(changed) ==
     /\ Quiet
     /\ datamodel2' \in changed
-    /\ UNCHANGED <<vars, active2, recorded2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2, viewer, sent1, sent2>>
+    /\ UNCHANGED <<vars, active2, recorded2, internalQueue2, externalQueue2, delayed2, currentEvent2, phase2, told2, arrived2, outcome2, invoking2, services2, awaited2, viewer, sent1, sent2>>
 
 SCNext == FirstStep \/ SecondStep \/ BothArrive
 
