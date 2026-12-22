@@ -9033,3 +9033,24 @@ logger receives the records it received, at the same level, under the target `sc
   `<machine>.names.json` beside each machine it writes, a child machine's too. A consumer that commits its
   generated tree commits it; one that lists the files a generation writes (a build rule's declared outputs) adds it.
   A regeneration that no longer writes it removes it, as for every generated file.
+  value holds. A value that places one elsewhere writes octets that decode to another value, which the codec's encode
+  refuses; the next section says how.
+
+## A value that reads to the end before another read is refused by the encode (ADR 0102, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes for a value it accepted before changes.
+
+- **A new refusal, `read-to-end-not-last`.** The encode refuses a value that places an element reading to the end of
+  the frame before another read: an entry of a list or a chain read to the end where another entry or a read follows,
+  or a body no `sce:length-from` bounds where a read follows. On Rust it is `CodecError::ReadToEndNotLast`; the enum
+  is `non_exhaustive`, so a `match` keeps its wildcard arm.
+- **Such a codec declares `sce:encode-may-fail="true"`.** A codec whose value can hold such a place and states that
+  its encode is total is refused (`codec/undeclared-encode-refusal`); declare it on the root.
+- **Rust prints `{Codec}Wire::reads_to_end(src)`** on every codec a value of which may read to the end, the test a
+  codec that holds it asks.
+- **The other backends refuse such a codec by name** (`generate/unsupported-feature`, naming the element), and every
+  codec or document that holds it, until each prints the test.
+- **A chain that ends with the frame is its codec's last read.** A field or a variant after a
+  `<sce:tlv-chain>` without `terminate-on` (or with `terminate-on="exhaust-or-depth"`) is refused at its
+  `terminate-on` (`validation/attribute-rule-violated`); end the chain on a flag of its entries
+  (`terminate-on="entry-flag"`) or declare it last.
