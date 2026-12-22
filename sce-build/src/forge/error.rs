@@ -8706,6 +8706,16 @@ fn lane_names(lanes: &[crate::forge::standard_host::HostLane]) -> String {
         .join(", ")
 }
 
+/// Where a Rust machine keeps its collections, as
+/// [`GenerateError::CodegenInlineValueOverStackBudget`] says it.
+fn collections_kept(inline: bool) -> &'static str {
+    if inline {
+        "in itself (`Inline`)"
+    } else {
+        "on the heap (`Heap`)"
+    }
+}
+
 /// The message of [`GenerateError::CodegenStandardHostBoundRelation`]: the
 /// `<invoke>`, the two bounds by their names and the numbers the build gave
 /// them, why one is held to the other, and the `--limit` that repairs the
@@ -9953,6 +9963,39 @@ pub enum GenerateError {
     CodegenNoStdInternalQueueUnbounded {
         document: String,
         reason: String,
+        at: Option<SourceLocation>,
+    },
+
+    /// docs/adr/0086, section 16.11: the payload of an event a Rust machine
+    /// carries, which every raise, inject and lift holds whole in a frame,
+    /// reserves more in place than the stack its threads are given: the
+    /// deployment's `platform.stack_budget`, or 2 MiB, the least stack a hosted
+    /// Rust program gives a thread it starts by default. Such a machine
+    /// overflows the first time the payload is made, so it is refused where it
+    /// would have been written. (A machine past the stack as a value is not
+    /// refused: it is written with no constructor that returns it by value.)
+    /// Producer: the Rust generator, from
+    /// [`crate::forge::inline_size::first_payload_over_budget`]. `document` is the
+    /// machine's name; `value` the value and its largest part, by name, type
+    /// and bytes; `bytes` what the value reserves at least; `budget` the
+    /// stack; `inline` whether the machine keeps its collections in itself;
+    /// `at` the document's `<scxml>` element, when the model knows where it is
+    /// written.
+    #[error(
+        "Rust machine '{document}' keeps its collections {}, and {value} reserves at least \
+         {bytes} bytes in place, past the stack budget of {budget} bytes: a frame that holds it \
+         whole overflows the stack. Keep its collections on the heap (`platform.class: ap`, \
+         `--platform-class ap`, or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build \
+         script), lower the bounds it holds, or state the stack its threads are given \
+         (`platform.stack_budget`) (ADR 0086 §16.11)",
+        collections_kept(*.inline)
+    )]
+    CodegenInlineValueOverStackBudget {
+        document: String,
+        value: String,
+        bytes: u64,
+        budget: u64,
+        inline: bool,
         at: Option<SourceLocation>,
     },
 

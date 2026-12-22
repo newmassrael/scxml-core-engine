@@ -5875,6 +5875,16 @@ pub struct SCXMLModel {
     #[cfg_attr(test, schemars(skip))]
     pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
 
+    /// docs/adr/0086, section 16.11: the `platform.stack_budget` of the
+    /// machine this model is generated for, in bytes: the stack the threads
+    /// that run it are given, which no value a Rust machine holds whole in a
+    /// frame may pass. Set beside [`Self::platform_class`], and `None` where
+    /// the deployment states none or there is no deployment, where the budget
+    /// is [`crate::forge::inline_size::DEFAULT_STACK_BUDGET`].
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub stack_budget: Option<u64>,
+
     /// `<scxml sce:transition-table="emit">`: the generated machine carries
     /// its own transitions as constant data (`docs/SCE_TRANSITION_TABLE.md`,
     /// [`EmittedTransitionTable`]). A fact of the document and not of the
