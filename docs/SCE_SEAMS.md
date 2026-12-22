@@ -673,25 +673,30 @@ whatever the model answers (ADR 0169, D11), which is the point of the seam: the 
 An operation declared `waits="true"` (ADR 0243, D1) is called from an `<invoke type="sce:seam">` alone, and its call
 is a host-run invocation, not a call that ends where it starts. The start site checks the preconditions that read only
 the parameters, through the function `admit_<operation>` of the seam's Rust unit (a breach is `error.seam.contract`
-and nothing starts), and hands the call to the runner the host gave the engine; the body runs there, and its result or
-its breach arrives through the engine's inbox. A saved state holds the call while it runs, and a restore starts it
-again with `restarted` set under the identity it had, `[session id, invoke id, start]`. The exit of the state cancels
-it and tells the runner, and what the call answers after that is dropped. `<sce:returns within>` is the call's
+and nothing starts), and hands the call to the runner the host gave the root of the tree; the body runs there, and its
+result or its breach arrives through the root's inbox, posted to the session that made the call. A saved state holds
+the call while it runs, and a restore starts it again with `restarted` set under the identity it had, `[session id,
+invoke id, start]`. The exit of the state cancels it and tells the runner, and what the call answers after that is
+dropped. `<sce:returns within>` is the call's
 deadline on the engine's clock: a call not completed within it ends with `error.seam.timeout` and is cancelled.
 
 The seam's world holds a handle `call` beside the handles it declares, which the world makes of the call's identity
 (`fn call(&mut self, identity: &[u8]) -> Self::Call`) and the body is handed after the world, so the body passes it to
-the world calls that name the call, an exchange's idempotency key among them, and never reads it. The host serves the
-calls with `Engine::serve_seam_calls`: its `<Machine>Seams` behind an `Arc<Mutex<_>>`, the machine's generated
-`<machine>_seam_call_bodies` table, and a `SeamCallRunner` of its own, handed each `SeamCall` to run off the
-engine's thread (`SeamCall::run`) and told each cancel. A machine with no runner serving it raises `error.execution`
-where the call starts.
+the world calls that name the call, an exchange's idempotency key among them, and never reads it. A machine that calls
+one holds the host it is handed once, as a `SharedHost`: its acts reach the host through that lock, and the bodies of
+its generated `<machine>_seam_call_bodies` table run over the same value (`StatePolicy::seam_calls`), so its
+`<Machine>Seams` asks `Send`, and an act that comes while a body runs waits for it. The host gives the root of the
+tree one `SeamCallRunner` with `Engine::serve_seam_calls`, which serves every session of the tree, a child the root
+starts or a restore resumes as much as the root: it is handed each `SeamCall` to run off the engine's thread
+(`SeamCall::run`) and told each cancel, as a `SeamCallCancel` that names the session. The reference host's runner is
+`sce_rust_host_features::SeamCallThreads`, threads of its own. A machine with no runner serving it raises
+`error.execution` where the call starts.
 
 What a start again cannot repeat is refused: an operation that waits takes no parameter a request does not carry
 (`validation/seam-call`), an `<sce:action>` calls none (`validation/seam-call`), and a seam below another has none.
 It is generated for Rust alone: C11 and C++ refuse a call of one, and the C11 header and harness of a seam of one,
-with `generate/unsupported-feature` (D10). The model of a machine that calls one is not written yet: the document
-model refuses it by name (section 7).
+with `generate/unsupported-feature` (D10). The model of a machine that calls one holds the call's completion apart
+from its start, for a step of the environment (section 7).
 
 ## 4. What is generated
 
