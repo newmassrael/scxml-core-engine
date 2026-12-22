@@ -931,6 +931,15 @@ impl ComposedSpelling for GoComposed<'_> {
             )
         ))
     }
+    // An element by the slice's index, and the record of a case by the case's
+    // proven read the union's unit declares, as an algorithm reads one
+    // ([`go_unit_union_read`]).
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}[{index}]", held.text))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!("{}.{}()", held.text, go_case_read(variant)))
+    }
     // A list is copied into a slice of its own, as `copy_whole` copies one the
     // machine may append to; every other such value (a number, a truth value,
     // a text, a byte string, an optional one of them) is a Go value or one the

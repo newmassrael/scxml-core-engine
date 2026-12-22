@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5: a batch of chunks, a list whose
+     elements are a union, one alternative of which holds a record with a byte
+     string: the message a value redirect reads a part of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="chunk_batch"
+       sce:event-name="chunk.batch">
+  <sce:import kind="union" src="chunk.scxml" as="Chunk"/>
+  <datamodel>
+    <data id="messages" sce:type="list&lt;union:Chunk&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>

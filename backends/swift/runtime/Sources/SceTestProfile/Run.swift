@@ -763,6 +763,14 @@ public final class ComponentContext: CustomStringConvertible {
         access { state in state.setverdict(name, serial, verdict, reason) }
     }
 
+    /// A dynamic error a statement of the component meets (P13), which its machine finds itself: the
+    /// send of a template whose `<sce:replace>` writes past the end of the byte string it replaces into
+    /// (docs/SCE_TEST_PROFILE.md §11.4). The run ends with `error`; `why` is the machine's own prose,
+    /// which the test log does not record.
+    public func dynamicError(_ why: String) {
+        access { state in state.fail(name, why) }
+    }
+
     /// `<sce:start-timer>` (P7), for `duration` microseconds from `NOW`.
     public func startTimer(_ timer: String, _ duration: TestDuration) {
         access { state in

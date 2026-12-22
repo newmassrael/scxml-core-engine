@@ -33,7 +33,7 @@
 //! left out, as [`crate::forge::import_source::parse_quietly`] leaves it: the
 //! import pass reports it in its own words.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, Located, TestProfileRule, ValidationError};
@@ -193,6 +193,94 @@ fn specific_below(
             on_path.pop();
             specific
         })
+}
+
+/// The fewest octets the value of each formal parameter of `template` must
+/// hold, by the parameter's place in its list, where a `<sce:replace>` of the
+/// template, or of a template it references, replaces octets of it: the
+/// index and the octets written, the most of every replacement of the
+/// parameter (ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4). A
+/// referenced template's own parameter stands for the one of this template
+/// its reference binds to it. Empty for a template that replaces nothing.
+///
+/// `imports` are the template's own, written relative to `base_dir`; a
+/// reference that cannot be read, or that leads back to a template on the
+/// way, adds nothing: the import pass refuses the first, [`check`] the second.
+pub fn least_octets(
+    template: &TestTemplateModel,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+) -> BTreeMap<usize, u32> {
+    let mut least = BTreeMap::new();
+    least_below(
+        template,
+        imports,
+        base_dir,
+        &mut Vec::new(),
+        &mut |name, octets| {
+            if let Some(place) = template.parameters.iter().position(|p| p.id == name) {
+                let at = least.entry(place).or_insert(0);
+                *at = (*at).max(octets);
+            }
+        },
+    );
+    least
+}
+
+/// [`least_octets`] of `template`, each requirement handed to `note` by the
+/// name of the parameter of `template` it holds, with the identities of the
+/// templates on the way down.
+fn least_below(
+    template: &TestTemplateModel,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    on_path: &mut Vec<String>,
+    note: &mut dyn FnMut(&str, u32),
+) {
+    let mut pending = vec![&template.matcher];
+    while let Some(matcher) = pending.pop() {
+        match &matcher.form {
+            TestMatcherForm::Replace {
+                param,
+                index,
+                value,
+            } => {
+                if let Some(octets) = test_profile::replaced_octets(value) {
+                    note(param.as_str(), index.saturating_add(octets));
+                }
+            }
+            TestMatcherForm::TemplateRef {
+                template: alias,
+                args,
+            } => {
+                let Some(next) = referenced(imports, base_dir, alias) else {
+                    continue;
+                };
+                if on_path.contains(&next.identity) {
+                    continue;
+                }
+                on_path.push(next.identity.clone());
+                let parameters = &next.model.parameters;
+                least_below(
+                    &next.model,
+                    &next.imports,
+                    &next.dir,
+                    on_path,
+                    &mut |name, octets| {
+                        let bound = parameters
+                            .iter()
+                            .position(|p| p.id == name)
+                            .and_then(|place| args.get(place));
+                        if let Some(own) = bound {
+                            note(own.as_str(), octets);
+                        }
+                    },
+                );
+                on_path.pop();
+            }
+            _ => pending.extend(matcher.children()),
+        }
+    }
 }
 
 // ── The templates a template references ────────────────────────
@@ -452,6 +540,7 @@ impl Checker<'_> {
             TestMatcherForm::Specific {
                 value: TestValue::Param(_),
             }
+            | TestMatcherForm::Replace { .. }
             | TestMatcherForm::AnyValue
             | TestMatcherForm::AnyValueOrNone
             | TestMatcherForm::Omit => Ok(()),

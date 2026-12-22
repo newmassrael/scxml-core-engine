@@ -926,3 +926,16 @@ fn a_value_of_an_open_enum_is_written_by_its_name_or_its_number() {
         ],
     );
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the C11 unit writes the octet in its
+/// place among the parameter's other octets. Turns red if the `replaced`
+/// spelling writes the octet at another index, or leaves the parameter's octets
+/// out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = unit_of(&dir, "echo_changed");
+    holds_each(&unit, &["0xFF", ".data[2]"]);
+}

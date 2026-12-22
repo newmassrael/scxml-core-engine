@@ -2306,6 +2306,7 @@ fn parse_inductive(
 /// order its table lists them.
 const MATCHER_ELEMENTS: &[&str] = &[
     "specific",
+    "replace",
     "record-match",
     "list-match",
     "union-match",
@@ -2909,6 +2910,39 @@ impl MatcherReader<'_> {
             "specific" => TestMatcherForm::Specific {
                 value: self.read_value(node, element)?,
             },
+            // ES 201 873-1 Annex C: `replace(param, index, len, value)`, the
+            // length the octets `value` writes.
+            "replace" => {
+                let param = required_name(node, doc, element, "param")?;
+                self.parameter(node, element, &param)?;
+                let missing = |attr: &str| {
+                    located(
+                        node,
+                        doc,
+                        ValidationError::MissingAttribute {
+                            element: element.to_string(),
+                            attr: attr.to_string(),
+                        },
+                    )
+                };
+                let index = read_unsigned_written(
+                    node,
+                    doc,
+                    element,
+                    ("index", false),
+                    UnsignedInt::NonNegative,
+                )?
+                .ok_or_else(|| missing("index"))?;
+                let value = node
+                    .attribute("value")
+                    .map(|value| value.trim().to_string())
+                    .ok_or_else(|| missing("value"))?;
+                TestMatcherForm::Replace {
+                    param,
+                    index,
+                    value,
+                }
+            }
             "record-match" => {
                 let fields = children(MatcherPlace::RecordField, None)?;
                 // A field named twice is refused on the matcher that names

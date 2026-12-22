@@ -732,6 +732,47 @@ impl TemplateSpelling for CSpelling {
         format!("{}_{function}({})", import.namespace, arguments.join(", "))
     }
 
+    /// The parameter's octets, each in `[index, index + octets)` the octet
+    /// written there, with the parameter's count: an initializer of the byte
+    /// string where it is built, and a view of a compound literal of its
+    /// octets where it is compared, as a literal's octets are viewed.
+    fn replaced(
+        &self,
+        name: &str,
+        _ty: &ValueType,
+        at: &Position<'_, CAt>,
+        index: u32,
+        octets: &[String],
+        purpose: Use,
+    ) -> String {
+        let param = c_parameter(name);
+        let TypeOf::Bytes { max } = &at.ty else {
+            unreachable!(
+                "<sce:replace> stands only at a bytes[N] position (test_profile::matcher_admitted)"
+            )
+        };
+        let start = index as usize;
+        let data: Vec<String> = (0..max.max as usize)
+            .map(
+                |place| match place.checked_sub(start).and_then(|k| octets.get(k)) {
+                    Some(pair) => format!("0x{pair}"),
+                    None => format!("{param}.data[{place}]"),
+                },
+            )
+            .collect();
+        match purpose {
+            Use::Compare => format!(
+                "((sce_forge_bytes_view_t){{ (const uint8_t[{}]){{ {} }}, {param}.len }})",
+                max.max,
+                data.join(", ")
+            ),
+            Use::Build if at.at.composed => {
+                bytes_initializer(true, &format!("(uint32_t){param}.len"), &data)
+            }
+            Use::Build => bytes_initializer(false, &format!("{param}.len"), &data),
+        }
+    }
+
     fn absent(&self, _at: &Position<'_, CAt>) -> String {
         "{ .present = false }".to_string()
     }

@@ -27,7 +27,7 @@
 //! Eventless transitions stay as they are. Nothing here is a backend's
 //! spelling: that is the target's ([`crate::forge::static_lowering`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     TemplateUse, TestBranch, TestStatement, SNAPSHOT_EVENT, TEST_COMPONENT_INVOKE_TYPE,
@@ -35,7 +35,7 @@ use super::{
 };
 use crate::forge::error::GenerateError;
 use crate::generator::Language;
-use crate::model::SCXMLModel;
+use crate::model::{Action, SCXMLModel};
 
 /// The prefix of the event a done branch names: `done.invoke.<id>`, `<id>`
 /// the PTC its state invokes (docs/SCE_TEST_PROFILE.md §4.2).
@@ -279,6 +279,14 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
         return Err(why);
     }
 
+    // P13: a send whose template replaces octets of an argument runs where
+    // the argument holds them, and is a dynamic error where it does not, as
+    // TTCN-3's `replace` past the end of its value is (ES 201 873-1 Annex C).
+    let mut next_ordinal = largest_if_ordinal(&lowered) + 1;
+    for mut block in lowered.content_blocks_mut() {
+        guard_replacements(block.actions(), &model.test_templates, &mut next_ordinal);
+    }
+
     // The event the snapshot is delivered as, and the event of each message a
     // branch takes, which the payload channel of a machine that reads one is
     // keyed by.
@@ -290,10 +298,105 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
     Ok(lowered)
 }
 
+/// The largest [`crate::model::Action::if_ordinal`] of `model`, nested
+/// blocks included: a check the lowering adds is numbered past it, as every
+/// `<if>` of one machine is numbered apart.
+fn largest_if_ordinal(model: &SCXMLModel) -> u32 {
+    let mut largest = 0;
+    crate::host_processor_analyzer::walk_model_actions(model, &mut |_, action| {
+        if action.action_type == "if" {
+            largest = largest.max(action.if_ordinal);
+        }
+    });
+    largest
+}
+
+/// Each send of `actions`, nested ones included, whose template replaces
+/// octets of an argument ([`super::TestTemplateUnit::least_octets`]), made
+/// the `<if>` that sends it where every such argument holds the octets its
+/// template replaces, and whose `<else>` is the dynamic error that ends the
+/// run with `error` (P13). The send is checked when it runs, so the check
+/// reads the arguments' values of that moment, as the template's value does.
+fn guard_replacements(
+    actions: &mut [Action],
+    templates: &BTreeMap<String, super::TestTemplateUnit>,
+    next_ordinal: &mut u32,
+) {
+    for action in actions {
+        let check = action
+            .test_template
+            .as_ref()
+            .filter(|_| action.action_type == "send")
+            .and_then(|used| octets_check(used, templates));
+        let Some((cond, why)) = check else {
+            for block in action.nested_blocks_mut() {
+                guard_replacements(block, templates, next_ordinal);
+            }
+            continue;
+        };
+        let send = std::mem::take(action);
+        let location = send.source_location.clone();
+        let mut guarded = Action::if_then(cond.clone(), vec![send]);
+        guarded.if_ordinal = *next_ordinal;
+        *next_ordinal += 1;
+        guarded.source_location = location.clone();
+        let statement = TestStatement::DynamicError { why };
+        guarded.set_else(vec![Action {
+            action_type: statement.action_type().to_string(),
+            test_statement: Some(statement),
+            source_location: location,
+            ..Default::default()
+        }]);
+        *action = guarded;
+    }
+}
+
+/// The condition under which a send of the template `used` names holds every
+/// argument to the octets the template replaces of it, `len(<arg>) >= <n>`
+/// for each, with the prose of the dynamic error where it does not; `None`
+/// for a template that replaces nothing.
+fn octets_check(
+    used: &TemplateUse,
+    templates: &BTreeMap<String, super::TestTemplateUnit>,
+) -> Option<(String, String)> {
+    let alias = used.template.as_deref()?;
+    let unit = templates.get(alias)?;
+    let checks: Vec<(String, String)> = unit
+        .least_octets
+        .iter()
+        .filter_map(|(place, least)| {
+            let arg = used.args.get(*place)?;
+            Some((
+                format!("len({arg}) >= {least}"),
+                format!("'{arg}' holds fewer than the {least} octets"),
+            ))
+        })
+        .collect();
+    if checks.is_empty() {
+        return None;
+    }
+    let cond = checks
+        .iter()
+        .map(|(cond, _)| cond.as_str())
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let short = checks
+        .iter()
+        .map(|(_, why)| why.as_str())
+        .collect::<Vec<_>>()
+        .join(", or ");
+    Some((
+        cond,
+        format!(
+            "the template '{alias}' replaces octets past the end of its value: {short} it replaces"
+        ),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Action, State, Transition};
+    use crate::model::{State, Transition};
     use crate::test_component::{TestComponentProfile, TestInvocation, TestTimer};
 
     fn branch(receive: Option<&str>, timeout: Option<&str>, template: Option<&str>) -> Transition {
@@ -306,6 +409,7 @@ mod tests {
                     template: template.map(str::to_string),
                     args: vec!["limit".to_string()],
                 },
+                value_redirect: None,
             }),
             ..Default::default()
         }
@@ -341,6 +445,7 @@ mod tests {
                 event: Some("job.done".to_string()),
                 union: None,
                 codec: None,
+                ..Default::default()
             },
         );
         let done = Transition {
@@ -464,6 +569,57 @@ mod tests {
             .host_invoker_types
             .iter()
             .any(|t| t == TEST_COMPONENT_INVOKE_TYPE));
+    }
+
+    /// docs/SCE_TEST_PROFILE.md §11.4, §5.2 (P13): a send of a template that
+    /// replaces octets of an argument becomes an `<if>` on that argument's
+    /// length, its `<else>` the dynamic error, a send nested in a block
+    /// included; a send of a template that replaces nothing stays as it is.
+    /// Turns red if `guard_replacements` leaves the nested send bare, or
+    /// `octets_check` measures an argument other than the replaced one.
+    #[test]
+    fn a_send_that_replaces_octets_is_guarded_by_its_arguments_length() {
+        let send = |template: &str| Action {
+            action_type: "send".to_string(),
+            test_template: Some(TemplateUse {
+                template: Some(template.to_string()),
+                args: vec!["n".to_string(), "cookie".to_string()],
+            }),
+            ..Default::default()
+        };
+        let templates = BTreeMap::from([
+            (
+                "Echo".to_string(),
+                crate::test_component::TestTemplateUnit {
+                    least_octets: BTreeMap::from([(1, 2)]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "Plain".to_string(),
+                crate::test_component::TestTemplateUnit::default(),
+            ),
+        ]);
+        let mut nested = Action::if_then("ready", vec![send("Echo")]);
+        nested.if_ordinal = 1;
+        let mut actions = vec![send("Plain"), nested];
+        let mut next_ordinal = 2;
+        guard_replacements(&mut actions, &templates, &mut next_ordinal);
+        assert_eq!(actions[0].action_type, "send");
+        let guarded = &actions[1].then_actions[0];
+        assert_eq!(guarded.action_type, "if");
+        assert_eq!(guarded.cond, "len(cookie) >= 2");
+        assert_eq!(guarded.if_ordinal, 2);
+        assert_eq!(next_ordinal, 3);
+        assert_eq!(guarded.then_actions[0].action_type, "send");
+        assert_eq!(
+            guarded.else_actions[0].test_statement,
+            Some(TestStatement::DynamicError {
+                why: "the template 'Echo' replaces octets past the end of its value: 'cookie' \
+                      holds fewer than the 2 octets it replaces"
+                    .to_string(),
+            })
+        );
     }
 
     /// A template whose unit was not read is refused by name, not sent as an

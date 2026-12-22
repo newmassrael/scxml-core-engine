@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5: the record a test component sends
+     back, the cookie it stored with one octet changed. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="cookie_echo"
+       sce:event-name="cookie.echo">
+  <datamodel>
+    <data id="cookie" sce:type="bytes[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

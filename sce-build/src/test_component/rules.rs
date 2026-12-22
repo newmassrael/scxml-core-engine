@@ -39,6 +39,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::redirect::{RedirectStep, ValueRedirect};
 use super::{
     is_sce, is_scxml, required, TestComponentProfile, TestTemplateUnit, TEST_COMPONENT_INVOKE_TYPE,
     TEST_PORT_PROCESSOR,
@@ -46,10 +47,10 @@ use super::{
 use crate::forge::error::{ForgeError, ImportError, Located, TestProfileRule, ValidationError};
 use crate::forge::import_source::ImportSource;
 use crate::forge::model::{
-    ForgeDocument, ForgeImport, ForgeKind, SceType, TestPortTypeModel, TestTemplateModel,
-    SCE_NAMESPACE,
+    ForgeDocument, ForgeImport, ForgeKind, SceType, TestMatcherForm, TestPortTypeModel,
+    TestTemplateModel, SCE_NAMESPACE,
 };
-use crate::forge::value_type::{TypeOf, ValueType};
+use crate::forge::value_type::{TypeOf, TypeScope, ValueType};
 use crate::model::SCXMLModel;
 
 // ── Placing a refusal ──────────────────────────────────────────
@@ -789,6 +790,90 @@ fn transition(node: &roxmltree::Node, c: &Component) -> Result<(), Located<Forge
     if let Some(event) = event {
         done_branch(node, event, c)?;
     }
+    if let Some(written) = sce_attribute(node, "value-redirect") {
+        value_redirect(node, written, receive.is_some(), c)?;
+    }
+    Ok(())
+}
+
+/// docs/SCE_TEST_PROFILE.md §11.5: `sce:value-redirect` stores parts of the
+/// message a receive branch takes, so it stands on a branch that receives with
+/// a template, which proves the shape of what it takes; it is the TTCN-3
+/// list of assignments (ES 201 873-1 §22.2.2), each a variable of the
+/// component, never a module parameter, which the component does not write.
+/// What each path reaches, and that the template proves it there, is asked
+/// where the template's documents are read ([`read_imports`]).
+fn value_redirect(
+    node: &roxmltree::Node,
+    written: &str,
+    receives: bool,
+    c: &Component,
+) -> Result<(), Located<ForgeError>> {
+    if !receives {
+        return Err(c.refused(
+            node,
+            TestProfileRule::Branch,
+            "sce:value-redirect",
+            "<transition> writes sce:value-redirect and receives nothing: a value redirect \
+             stores parts of the message a receive branch takes (docs/SCE_TEST_PROFILE.md \
+             §11.5)"
+                .to_string(),
+        ));
+    }
+    if sce_attribute(node, "test-template").is_none() {
+        return Err(c.refused(
+            node,
+            TestProfileRule::Branch,
+            "sce:value-redirect",
+            "<transition> writes sce:value-redirect and names no sce:test-template: a receive \
+             with no template takes any message of its port, whose parts nothing proves, so \
+             it stores none (docs/SCE_TEST_PROFILE.md §11.5)"
+                .to_string(),
+        ));
+    }
+    let redirects = ValueRedirect::read_all(written).map_err(|why| {
+        crate::forge::parser::located(
+            node,
+            c.diag_label,
+            ValidationError::AttributeRuleViolated {
+                element: "<transition>".to_string(),
+                attr: "sce:value-redirect".to_string(),
+                value: written.to_string(),
+                rule: format!(
+                    "a list of `<variable> := <path>`, each path a field of the message's \
+                     record followed by `.name` and `[n]` (ES 201 873-1 §22.2.2): {why}"
+                ),
+            },
+        )
+    })?;
+    for redirect in &redirects {
+        if c.profile
+            .module_parameters
+            .iter()
+            .any(|p| *p == redirect.variable)
+        {
+            return Err(c.refused(
+                node,
+                TestProfileRule::ModuleParameterWritten,
+                &redirect.written,
+                format!(
+                    "sce:value-redirect stores into '{}', a module parameter: its value is the \
+                     one the suite declares, so the component writes none \
+                     (docs/SCE_TEST_PROFILE.md §11.5)",
+                    redirect.variable
+                ),
+            ));
+        }
+        if !c.variables.iter().any(|v| *v == redirect.variable) {
+            return Err(c.unknown(
+                node,
+                "<transition>",
+                "sce:value-redirect",
+                &redirect.variable,
+                c.variables.clone(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1164,6 +1249,11 @@ pub(crate) fn read_imports(
                         &types,
                     ),
                     codec: message_codec(template),
+                    least_octets: crate::forge::test_template_check::least_octets(
+                        &template.model,
+                        scope.imports,
+                        scope.dir,
+                    ),
                 },
             ))
         })
@@ -1221,12 +1311,41 @@ pub(crate) fn read_imports(
                 &c,
             )?;
         }
+        // docs/SCE_TEST_PROFILE.md §11.5: each part a value redirect stores
+        // is one the template proves the message holds, of the type of the
+        // variable it is stored in.
+        let redirects = sce_attribute(&node, "value-redirect")
+            .and_then(|written| ValueRedirect::read_all(written).ok())
+            .unwrap_or_default();
         if matches!(direction, Direction::In) {
+            if !redirects.is_empty() {
+                stored_parts(
+                    &node, alias, template, &redirects, &variables, &component, &c,
+                )?;
+            }
+            // ES 201 873-1 Annex C: a template that replaces octets builds a
+            // value to send, and matches none it is not built from.
+            if units
+                .get(alias)
+                .is_some_and(|unit| !unit.least_octets.is_empty())
+            {
+                return Err(c.refused(
+                    &node,
+                    TestProfileRule::MatcherType,
+                    alias,
+                    format!(
+                        "the receive branch matches with the template '{alias}', which holds a \
+                         <sce:replace>, itself or in a template it references: a replacement \
+                         builds the value a send sends, and a template a message is received by \
+                         holds matching mechanisms (docs/SCE_TEST_PROFILE.md §11.4)"
+                    ),
+                ));
+            }
             match received_record(template, &component) {
                 Some(record) => {
                     received.insert(alias.to_string(), record);
                 }
-                None if content_reads_message(&node) => {
+                None if content_reads_message(&node) || !redirects.is_empty() => {
                     return Err(c.refused(
                         &node,
                         TestProfileRule::MessageRead,
@@ -1269,6 +1388,209 @@ pub(crate) fn read_imports(
         received_records: received,
         templates: units,
     })
+}
+
+/// The rules of the parts `redirects` store of a message the receive branch
+/// `node` takes with `template` (docs/SCE_TEST_PROFILE.md §11.5): each path
+/// reaches a part [`redirected`] proves present, of the type of the variable
+/// it is stored in, a scalar, a text or a byte string (`test-profile/message-read`).
+fn stored_parts(
+    node: &roxmltree::Node,
+    alias: &str,
+    template: &Imported<TestTemplateModel>,
+    redirects: &[ValueRedirect],
+    variables: &[(&str, Option<ValueType>)],
+    component: &ImportScope,
+    c: &Component,
+) -> Result<(), Located<ForgeError>> {
+    let scope = template.scope();
+    let types = crate::forge::import_source::type_scope(scope.imports, scope.dir);
+    let refused = |redirect: &ValueRedirect, why: String| {
+        c.refused(
+            node,
+            TestProfileRule::MessageRead,
+            &redirect.written,
+            format!(
+                "sce:value-redirect stores '{}' of the message the template '{alias}' matches: \
+                 {why} (docs/SCE_TEST_PROFILE.md §11.5)",
+                redirect.path_text()
+            ),
+        )
+    };
+    for redirect in redirects {
+        let (part, enum_document) =
+            redirected(redirect, &template.model, &types).map_err(|why| refused(redirect, why))?;
+        let Some(variable) = variables
+            .iter()
+            .find(|(id, _)| *id == redirect.variable)
+            .and_then(|(_, ty)| ty.as_ref())
+        else {
+            continue;
+        };
+        let same = match (&part, variable) {
+            (TypeOf::Scalar(SceType::Enum(_)), TypeOf::Scalar(SceType::Enum(declared))) => {
+                enum_document.is_some() && enum_document == component.document(&declared.alias)
+            }
+            _ => same_type(&part, component, variable, component),
+        };
+        if !same {
+            return Err(refused(
+                redirect,
+                format!(
+                    "the part is of {part}, and the variable '{}' is of {variable}: a redirect \
+                     stores a value of the variable's own type",
+                    redirect.variable
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The type of the part of a message of `template`'s type that `redirect`'s
+/// path reaches, read in `types`, the scope of the template's document, with
+/// the identity of the enum document where the part is a value of an enum;
+/// or why the path reaches no part every message the template matches holds.
+///
+/// A field of a record is held by every value of the record. The alternative
+/// of a union is held where the template matches only that alternative (a
+/// `<sce:union-match>` of it), and the element at an index of a list where the
+/// template matches more elements than the index (a `<sce:list-match>` of
+/// more, or a `length-min` past it) and the list's bound holds one there: the
+/// proof TTCN-3 leaves to run time is asked here, so a redirect never reads
+/// a part the message does not hold. A part inside an optional value is held
+/// by no proof the profile reads, and a value list, a complement or a
+/// reference proves no alternative or count; the part reached is a scalar, a
+/// text or a byte string, the values a variable of the component holds of a
+/// message.
+fn redirected(
+    redirect: &ValueRedirect,
+    template: &TestTemplateModel,
+    types: &TypeScope,
+) -> Result<(ValueType, Option<String>), String> {
+    let mut ty = template.template_type.clone();
+    let mut scope = types;
+    let mut matcher = Some(&template.matcher);
+    let mut reached = String::new();
+    for step in &redirect.path {
+        let step_text = match step {
+            RedirectStep::Field(name) if reached.is_empty() => name.clone(),
+            RedirectStep::Field(name) => format!(".{name}"),
+            RedirectStep::Element(index) => format!("[{index}]"),
+        };
+        let at = if reached.is_empty() {
+            "the message".to_string()
+        } else {
+            format!("'{reached}'")
+        };
+        match (&ty, step) {
+            (TypeOf::Record { alias }, RedirectStep::Field(name)) => {
+                let record = scope.records.get(alias).ok_or_else(|| {
+                    format!("{at} is of a record no import of the template reads")
+                })?;
+                let (_, field) = record
+                    .fields
+                    .iter()
+                    .find(|(id, _)| id == name)
+                    .ok_or_else(|| format!("{at}, a {}, has no field '{name}'", record.name))?;
+                matcher = matcher.and_then(|m| match &m.form {
+                    TestMatcherForm::RecordMatch { fields } => fields
+                        .iter()
+                        .find(|f| f.field.as_deref() == Some(name.as_str())),
+                    _ => None,
+                });
+                ty = field.clone();
+                scope = &record.scope;
+            }
+            (TypeOf::Union { alias }, RedirectStep::Field(variant)) => {
+                let union = scope
+                    .unions
+                    .get(alias)
+                    .ok_or_else(|| format!("{at} is of a union no import of the template reads"))?;
+                let case = union
+                    .cases
+                    .iter()
+                    .find(|case| case.variant.name == *variant)
+                    .ok_or_else(|| {
+                        format!("{at}, a {}, has no alternative '{variant}'", union.name)
+                    })?;
+                let record = case.record.as_ref().ok_or_else(|| {
+                    format!("the alternative '{variant}' of {at} holds no value to store a part of")
+                })?;
+                let proved = matcher.and_then(|m| match &m.form {
+                    TestMatcherForm::UnionMatch {
+                        variant: matched,
+                        case,
+                    } if matched == variant => Some(case.as_deref()),
+                    _ => None,
+                });
+                let Some(inner) = proved else {
+                    return Err(format!(
+                        "the template does not match {at} only in the alternative '{variant}': \
+                         a <sce:union-match variant=\"{variant}\"> there proves the message holds it"
+                    ));
+                };
+                matcher = inner;
+                ty = TypeOf::Record {
+                    alias: record.clone(),
+                };
+                scope = &union.scope;
+            }
+            (TypeOf::List { elem, max }, RedirectStep::Element(index)) => {
+                if *index >= max.max {
+                    return Err(format!(
+                        "{at} holds at most {} elements, and none at the index {index}",
+                        max.max
+                    ));
+                }
+                let place = *index as usize;
+                let held = matcher.and_then(|m| match &m.form {
+                    TestMatcherForm::ListMatch { elements } if elements.len() > place => {
+                        Some(elements.get(place))
+                    }
+                    _ if m.length_min.is_some_and(|least| least > *index) => Some(None),
+                    _ => None,
+                });
+                let Some(element) = held else {
+                    return Err(format!(
+                        "the template does not prove {at} holds an element at the index {index}: \
+                         a <sce:list-match> of more elements, or a length-min past the index, \
+                         proves it"
+                    ));
+                };
+                matcher = element;
+                ty = (**elem).clone();
+            }
+            (TypeOf::Optional { .. }, _) => {
+                return Err(format!(
+                    "{at} is an optional value, which a message may leave out, and no matcher \
+                     the profile reads proves it present"
+                ));
+            }
+            (_, RedirectStep::Field(name)) => {
+                return Err(format!("{at} is of {ty}, which has no field '{name}'"));
+            }
+            (_, RedirectStep::Element(index)) => {
+                return Err(format!(
+                    "{at} is of {ty}, which has no element at the index {index}"
+                ));
+            }
+        }
+        reached.push_str(&step_text);
+    }
+    match &ty {
+        TypeOf::Scalar(SceType::Enum(reference)) => {
+            let identity = scope
+                .enums
+                .get(&reference.alias)
+                .map(|declared| declared.identity.clone());
+            Ok((ty, identity))
+        }
+        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => Ok((ty, None)),
+        other => Err(format!(
+            "'{reached}' is of {other}, and a redirect stores a scalar, a text or a byte string"
+        )),
+    }
 }
 
 /// What [`read_imports`] reads of the documents a test component names, for

@@ -370,6 +370,24 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         DiagnosticCode::TestProfileTemplateParameter,
         Some("wide"),
     ),
+    // §11.4, ES 201 873-1 Annex C: a replacement is made in a byte string
+    // parameter of the position's type, writes whole octets, and ends within
+    // the octets the type holds at most.
+    (
+        "refused_template_replace_not_bytes.scxml",
+        DiagnosticCode::TestProfileTemplateParameter,
+        Some("n"),
+    ),
+    (
+        "refused_template_replace_value.scxml",
+        DiagnosticCode::TestProfileLiteral,
+        Some("F"),
+    ),
+    (
+        "refused_template_replace_past_bound.scxml",
+        DiagnosticCode::TestProfileMatcherType,
+        Some("4"),
+    ),
     (
         "refused_template_omit_not_optional.scxml",
         DiagnosticCode::TestProfileMatcherType,
@@ -954,6 +972,56 @@ const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_component_done_branch_stays.scxml",
         DiagnosticCode::TestProfileDoneBranch,
         Some("running"),
+    ),
+    // §11.5, ES 201 873-1 §22.2.2: a value redirect stores parts of the
+    // message a receive branch with a template takes, each into a variable of
+    // the component of its own type, each part one the template proves the
+    // message holds.
+    (
+        "refused_component_redirect_on_timeout.scxml",
+        DiagnosticCode::TestProfileBranch,
+        Some("sce:value-redirect"),
+    ),
+    (
+        "refused_component_redirect_without_template.scxml",
+        DiagnosticCode::TestProfileBranch,
+        Some("sce:value-redirect"),
+    ),
+    (
+        "refused_component_redirect_malformed.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("cookie = messages[1].init.cookie"),
+    ),
+    (
+        "refused_component_redirect_module_parameter.scxml",
+        DiagnosticCode::TestProfileModuleParameterWritten,
+        Some("key := messages[1].init.cookie"),
+    ),
+    (
+        "refused_component_redirect_unknown_variable.scxml",
+        DiagnosticCode::ValidationInvalidAttribute,
+        Some("cookies"),
+    ),
+    (
+        "refused_component_redirect_unproven_case.scxml",
+        DiagnosticCode::TestProfileMessageRead,
+        Some("cookie := messages[0].init.cookie"),
+    ),
+    (
+        "refused_component_redirect_unproven_index.scxml",
+        DiagnosticCode::TestProfileMessageRead,
+        Some("cookie := messages[2].init.cookie"),
+    ),
+    (
+        "refused_component_redirect_type.scxml",
+        DiagnosticCode::TestProfileMessageRead,
+        Some("count := messages[1].init.cookie"),
+    ),
+    // §11.4, ES 201 873-1 Annex C: a replacement builds a value to send.
+    (
+        "refused_component_receive_template_replace.scxml",
+        DiagnosticCode::TestProfileMatcherType,
+        Some("EchoChanged"),
     ),
     (
         "refused_component_done_branch_no_target.scxml",

@@ -425,6 +425,10 @@ pub enum Word {
     SetVerdict,
     StartTimer,
     StopTimer,
+    /// The dynamic error a send of a template that replaces octets past the
+    /// end of its argument is (docs/SCE_TEST_PROFILE.md P13): the lowering
+    /// writes it, no document does.
+    DynamicError,
     /// The static statements of a generic over a `product` record
     /// (docs/adr/0209): a walk over a record's fields, the shape that
     /// chooses an arm by a field's type, and a build of a record, each
@@ -680,6 +684,7 @@ impl Word {
         Word::SetVerdict,
         Word::StartTimer,
         Word::StopTimer,
+        Word::DynamicError,
         Word::Fields,
         Word::FieldType,
         Word::Shape,
@@ -949,6 +954,7 @@ fn en_word(w: Word) -> &'static str {
         Word::SetVerdict => "setverdict",
         Word::StartTimer => "start-timer",
         Word::StopTimer => "stop-timer",
+        Word::DynamicError => "dynamic-error",
         Word::Fields => "fields",
         Word::FieldType => "field-type",
         Word::Shape => "shape",
@@ -1637,6 +1643,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::SetVerdict => "판정설정",
         Word::StartTimer => "타이머켜기",
         Word::StopTimer => "타이머끄기",
+        Word::DynamicError => "동적오류",
         Word::Fields => "필드마다",
         Word::FieldType => "필드타입",
         Word::Shape => "형태별",

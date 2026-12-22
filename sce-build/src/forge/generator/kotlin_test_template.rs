@@ -1000,6 +1000,29 @@ impl TemplateSpelling for KotlinSpelling {
         )
     }
 
+    /// The octets copied into a copy of the parameter's array from `index`
+    /// on: `copyInto` answers the array it copies into. One spelling compares
+    /// and builds.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, KotlinAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let written: Vec<String> = octets
+            .iter()
+            .map(|pair| format!("0x{pair}.toByte()"))
+            .collect();
+        format!(
+            "byteArrayOf({}).copyInto({}, {index})",
+            written.join(", "),
+            self.parameter(name, ty, at, Use::Build)
+        )
+    }
+
     fn absent(&self, _at: &Position<'_, KotlinAt>) -> String {
         "null".to_string()
     }

@@ -11,7 +11,7 @@
 
 use super::ast::{
     Alternative, Call, Connection, Definition, Event, Field, Local, Member, Message, Module,
-    Parameter, Statement, TypeBody, TypeExpr,
+    Parameter, Redirect, Statement, TypeBody, TypeExpr,
 };
 use super::lexer::{spelled, Lexed, Token};
 use super::ParseError;
@@ -502,6 +502,24 @@ impl Parser {
                         self.punct("(")?;
                         self.matchers_until(")")
                     }
+                    // -1 Annex C: `replace(value, index, len, octets)`, the
+                    // form a byte string with octets replaced is written in.
+                    "replace" => {
+                        self.at += 1;
+                        self.punct("(")?;
+                        self.name()?;
+                        self.punct(",")?;
+                        self.integer()?;
+                        self.punct(",")?;
+                        self.integer()?;
+                        self.punct(",")?;
+                        if !matches!(self.peek(), Some(Token::Octets(_))) {
+                            return self
+                                .fail(format!("an octetstring expected, {} found", self.found()));
+                        }
+                        self.at += 1;
+                        self.punct(")")
+                    }
                     _ => {
                         self.at += 1;
                         if self.eat_punct("(") {
@@ -944,6 +962,62 @@ impl Parser {
         Ok(Statement::Alt(alternatives))
     }
 
+    /// What `-> value` stores (-1 §22.2.2): a variable, or a list in
+    /// parentheses of variables, each that stores a field of the message
+    /// followed by `:=` and the field's reference; the variable the whole
+    /// message is stored in stands first.
+    fn redirect(&mut self) -> Parsed<Redirect> {
+        if !self.eat_punct("(") {
+            return Ok(Redirect {
+                message: Some(self.name()?),
+                fields: Vec::new(),
+            });
+        }
+        let mut redirect = Redirect {
+            message: None,
+            fields: Vec::new(),
+        };
+        loop {
+            let variable = self.name()?;
+            if self.eat_punct(":=") {
+                let reference = self.field_reference()?;
+                redirect.fields.push((variable, reference));
+            } else if redirect.message.is_none() && redirect.fields.is_empty() {
+                redirect.message = Some(variable);
+            } else {
+                return self.fail(format!(
+                    "'{variable}' stores the whole message, and only the first variable of the \
+                     list does"
+                ));
+            }
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.punct(")")?;
+        Ok(redirect)
+    }
+
+    /// A reference to a field of a value: a field's name, then `.name` or
+    /// `[index]` any number of times, as its text with no spaces.
+    fn field_reference(&mut self) -> Parsed<String> {
+        let mut text = self.name()?;
+        loop {
+            if self.eat_punct(".") {
+                text.push('.');
+                text.push_str(&self.name()?);
+            } else if self.eat_punct("[") {
+                let digits = self.integer()?;
+                self.punct("]")?;
+                text.push('[');
+                text.push_str(&digits);
+                text.push(']');
+            } else {
+                return Ok(text);
+            }
+        }
+    }
+
     /// `p.receive[(t)] [-> value v]`, `T.timeout` or `c.done`.
     fn event(&mut self) -> Parsed<Event> {
         let subject = self.name()?;
@@ -960,7 +1034,7 @@ impl Parser {
                 };
                 let redirect = if self.eat_punct("->") {
                     self.word("value")?;
-                    Some(self.name()?)
+                    Some(self.redirect()?)
                 } else {
                     None
                 };

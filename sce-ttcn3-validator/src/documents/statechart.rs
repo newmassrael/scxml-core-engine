@@ -122,11 +122,14 @@ pub struct Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
     /// `sce:receive`, the alias of its `sce:test-template` where it names
-    /// one, and its `sce:template-args`.
+    /// one, its `sce:template-args`, and each `variable := field` of its
+    /// `sce:value-redirect`, the field's reference with no spaces, in the
+    /// order written.
     Receive {
         port: String,
         template: Option<String>,
         args: Vec<String>,
+        stored: Vec<(String, String)>,
     },
     /// `sce:timeout`.
     Timeout { timer: String },
@@ -460,6 +463,23 @@ impl Reader {
     }
 }
 
+/// Each `variable := field` of a `sce:value-redirect`, the variable's name
+/// and the field's reference each with no spaces; an assignment with no
+/// `:=` is left out, as a document that writes one is refused where it is
+/// read.
+fn stored_fields(written: &str) -> Vec<(String, String)> {
+    let bare = |text: &str| {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    written
+        .split(',')
+        .filter_map(|assignment| assignment.split_once(":="))
+        .map(|(variable, field)| (bare(variable), bare(field)))
+        .collect()
+}
+
 /// A state's default entry and each of its transitions' targets, resolved.
 type Resolved = (Vec<usize>, Vec<Vec<usize>>);
 
@@ -488,6 +508,9 @@ fn transition(
             port,
             template,
             args,
+            stored: sce_attribute(&element, "value-redirect")
+                .map(|written| stored_fields(&written))
+                .unwrap_or_default(),
         }),
         (None, Some(timer), _) => Some(Trigger::Timeout { timer }),
         (None, None, Some(invoke)) => Some(Trigger::Done {
@@ -726,6 +749,22 @@ fn written(transition: &ChartTransition, document: &mut Document) {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeMap;
+
+    /// -1 §22.2.2: each assignment of a value redirect is read as its
+    /// variable and its field's reference with no spaces, in the order
+    /// written, and an assignment with no `:=` is left out. Turns red if
+    /// `stored_fields` keeps the spaces the document writes, or reads the
+    /// assignments in another order.
+    #[test]
+    fn a_value_redirect_is_read_as_its_variables_and_fields() {
+        assert_eq!(
+            super::stored_fields(" cookie := messages [1].init.cookie, n:=count, junk"),
+            [
+                ("cookie".to_string(), "messages[1].init.cookie".to_string()),
+                ("n".to_string(), "count".to_string()),
+            ]
+        );
+    }
 
     use super::super::tests::Memory;
     use super::super::{Documents, Node};

@@ -1039,6 +1039,7 @@ impl<'d> Forms<'d> {
                     port,
                     template,
                     args,
+                    stored,
                 }),
                 Event::Receive {
                     port: written,
@@ -1047,6 +1048,23 @@ impl<'d> Forms<'d> {
                 },
             ) => {
                 named("the port it receives on", written, port)?;
+                // -1 §22.2.2: each field the branch stores, in the variable
+                // its `sce:value-redirect` names, in the order written.
+                let fields = redirect.as_ref().map_or(&[][..], |r| r.fields.as_slice());
+                if fields != stored.as_slice() {
+                    let text = |pairs: &[(String, String)]| {
+                        pairs
+                            .iter()
+                            .map(|(variable, field)| format!("{variable} := {field}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    return Err(format!(
+                        "it stores ({}), and the branch stores ({})",
+                        text(fields),
+                        text(stored)
+                    ));
+                }
                 match (template, matched) {
                     (None, None) if redirect.is_none() => Ok(()),
                     (None, _) => Err(

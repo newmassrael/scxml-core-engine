@@ -1271,6 +1271,15 @@ impl ComposedSpelling for C11Composed<'_> {
             )
         ))
     }
+    // An element of the list's `items`, and the record of a case as the case's
+    // member of the union's `as`, as an algorithm reads one
+    // ([`c11_unit_union_read`]); each of the value a pointer or a place holds.
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}.items[{index}]", value_of(held)))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!("{}.{}", value_of(held), c11_case_read(variant)))
+    }
     // A unit holds a byte string that is one entry of its record in the buffer
     // of its bound beside its length, and the machine in the buffer of the
     // same bound, which is filled from the view of the unit's bytes.

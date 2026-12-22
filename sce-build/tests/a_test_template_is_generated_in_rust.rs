@@ -430,3 +430,18 @@ fn an_absent_element_of_a_list_is_written_as_null() {
         &["pub const TYPE: &str = \"tag_record\";", written.as_str()],
     );
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the Rust unit copies the parameter and
+/// puts the octet in its slice. Turns red if the `replaced` spelling writes the
+/// octet at another index, or leaves the parameter's octets out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = unit_of(&dir, "echo_changed");
+    holds_each(
+        &unit,
+        &[".as_mut_slice()[1..2].copy_from_slice(b\"\\xFF\")"],
+    );
+}

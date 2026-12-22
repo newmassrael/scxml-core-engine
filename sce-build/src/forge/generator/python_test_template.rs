@@ -1062,6 +1062,23 @@ impl TemplateSpelling for PythonSpelling {
         )
     }
 
+    /// The parameter's octets before `index`, the octets written, and its
+    /// octets after them, joined. One spelling compares and builds.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, PythonAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let param = self.parameter(name, ty, at, Use::Build);
+        let end = index as usize + octets.len();
+        let written: String = octets.iter().map(|pair| format!("\\x{pair}")).collect();
+        format!("({param}[:{index}] + b\"{written}\" + {param}[{end}:])")
+    }
+
     /// `None`, the absent value of every optional position.
     fn absent(&self, at: &Position<'_, PythonAt>) -> String {
         if !at.optional() {

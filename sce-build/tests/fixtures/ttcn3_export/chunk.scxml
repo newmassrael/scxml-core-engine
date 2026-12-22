@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One chunk of a batch: an init, which holds a cookie, or a ping, which
+     holds nothing (docs/adr/0092, section 1.1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="chunk">
+  <sce:import kind="enum" src="chunk_kind.scxml" as="ChunkKind"/>
+  <sce:import kind="event-schema" src="cookie_init.scxml" as="CookieInit"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:ChunkKind">
+      <sce:case variant="init" record="CookieInit"/>
+      <sce:case variant="ping"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §6.2, §11.4: a specific template over an
+     echo whose cookie is its parameter with the octet at the index 1 replaced,
+     ES 201 873-1 Annex C's replace(cookie, 1, 1, 'FF'O). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="echo_changed"
+       sce:type="record:CookieEcho">
+  <sce:import kind="event-schema" src="cookie_echo.scxml" as="CookieEcho"/>
+  <datamodel>
+    <data id="cookie" sce:type="bytes[4]" sce:direction="in"/>
+  </datamodel>
+  <sce:record-match>
+    <sce:replace field="cookie" param="cookie" index="1" value="FF"/>
+  </sce:record-match>
+</scxml>

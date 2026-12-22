@@ -3567,6 +3567,18 @@ fn render_test_matcher(m: &TestMatcher, out: &mut Out<'_>) {
         TestMatcherForm::Specific { value } => {
             let _ = write!(words, " {}", test_value_words(value));
         }
+        TestMatcherForm::Replace {
+            param,
+            index,
+            value,
+        } => {
+            let _ = write!(
+                words,
+                " param {} index {index} value {}",
+                text(param),
+                text(value)
+            );
+        }
         TestMatcherForm::RecordMatch { .. }
         | TestMatcherForm::ListMatch { .. }
         | TestMatcherForm::ValueList { .. }
@@ -4585,6 +4597,7 @@ fn render_test_statement(statement: &crate::test_component::TestStatement, out: 
             (Word::StartTimer, rest)
         }
         TestStatement::StopTimer { timer } => (Word::StopTimer, text(timer).into_owned()),
+        TestStatement::DynamicError { why } => (Word::DynamicError, text(why).into_owned()),
     };
     out.line_of(vec![Part::Word(word), Part::Text(rest)]);
 }
@@ -5025,10 +5038,12 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
                 }
             });
         }
-        "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => match &a.test_statement {
-            Some(statement) => render_test_statement(statement, out),
-            None => out.line(&format!("<unrendered action {}>", text(&a.action_type))),
-        },
+        "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {
+            match &a.test_statement {
+                Some(statement) => render_test_statement(statement, out),
+                None => out.line(&format!("<unrendered action {}>", text(&a.action_type))),
+            }
+        }
         other => match (
             crate::forge::graph::Search::of_action_type(other),
             &a.graph_statement,

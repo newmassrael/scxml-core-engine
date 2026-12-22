@@ -9163,6 +9163,7 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
             "sce_clear",
             "sce_lift",
             "sce_render",
+            "sce_dynamic_error",
             "sce_setverdict",
             "sce_start_timer",
             "sce_stop_timer",

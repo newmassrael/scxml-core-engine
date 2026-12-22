@@ -2,7 +2,8 @@
     (docs/SCE_TEST_PROFILE.md §6.1, §9.2 E2, §9.5): its type, its value
     parameters in order, a parameter that may be absent as `template (omit)`
     (-1 §15.8), and each matching mechanism of §6.1 as -1 Annex B.1 writes
-    it. A record at the root is written a field to a line, in the record's
+    it, and a byte string with octets replaced as -1 Annex C's `replace`
+    writes it. A record at the root is written a field to a line, in the record's
     order; every other matcher on the line it stands in. `template` is
     `ttcn3_export::templates::TemplateView`. -#}
 {%- import "ttcn3/_types.ttcn.jinja2" as types -%}
@@ -20,6 +21,8 @@
 '{{ b.hex }}'O
 {%- elif b.form == "param" -%}
 {{ b.name }}
+{%- elif b.form == "replace" -%}
+replace({{ b.param }}, {{ b.index }}, {{ b.count }}, '{{ b.hex }}'O)
 {%- elif b.form == "record" -%}
 { {%- for f in b.fields %} {{ f.name }} := {{ matcher(f.matcher) }}{% if not loop.last %},{% endif %}{% endfor %} }
 {%- elif b.form == "list" and not b.elements -%}

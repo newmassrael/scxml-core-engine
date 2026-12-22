@@ -462,3 +462,18 @@ fn a_records_canonical_form_reaches_an_enum_and_a_byte_string() {
         format!("return {c}::record({{{{\"voucher_code\", {c}::bytes(value.voucher_code)}}}});");
     assert!(voucher.contains(&code), "`{code}` is not in:\n{voucher}");
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the C++ header copies the parameter's
+/// octets and writes the octet in place. Turns red if the `replaced` spelling
+/// writes the octet at another index, or leaves the parameter's octets out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = header_of(&dir, "echo_changed");
+    assert!(
+        unit.contains(" replaced[1] = 0xFF;"),
+        "the octet is not written at the index 1 in:\n{unit}"
+    );
+}

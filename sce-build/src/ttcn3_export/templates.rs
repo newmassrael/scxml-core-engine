@@ -104,6 +104,15 @@ pub enum Body {
     Param {
         name: String,
     },
+    /// The byte string of the formal parameter `param` with `count` octets
+    /// from `index` on replaced by those `hex` writes, in upper case: -1
+    /// Annex C's `replace`.
+    Replace {
+        param: String,
+        index: u32,
+        count: u32,
+        hex: String,
+    },
     Record {
         fields: Vec<FieldMatcher>,
     },
@@ -275,6 +284,18 @@ fn matcher(
         TestMatcherForm::Specific {
             value: TestValue::Param(name),
         } => Body::Param { name: name.clone() },
+        // -1 Annex C: `replace(param, index, len, value)`, the length the
+        // octets the value writes.
+        TestMatcherForm::Replace {
+            param,
+            index,
+            value,
+        } => Body::Replace {
+            param: param.clone(),
+            index: *index,
+            count: crate::forge::test_profile::replaced_octets(value).ok_or_else(unread)?,
+            hex: value.trim().to_ascii_uppercase(),
+        },
         TestMatcherForm::Specific {
             value: TestValue::Value(text),
         } => match present(&at.ty) {

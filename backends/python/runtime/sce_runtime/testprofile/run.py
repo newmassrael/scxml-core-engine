@@ -740,6 +740,15 @@ class ComponentContext:
         with _held(self._run, self._name) as state:
             state.setverdict(self._name, self._serial, verdict, reason)
 
+    def dynamic_error(self, why: str) -> None:
+        """A dynamic error a statement of the component meets (P13), which its
+        machine finds itself: the send of a template whose ``<sce:replace>``
+        writes past the end of the byte string it replaces into
+        (docs/SCE_TEST_PROFILE.md §11.4). The run ends with ``error``; ``why``
+        is the machine's own prose, which the test log does not record."""
+        with _held(self._run, self._name) as state:
+            state.fail(self._name, why)
+
     def start_timer(self, timer: str, duration: Duration) -> None:
         """``<sce:start-timer>`` (P7), for ``duration`` microseconds from
         ``NOW``."""

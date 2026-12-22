@@ -864,6 +864,15 @@ impl ComposedSpelling for KotlinComposed<'_> {
             )
         ))
     }
+    // An element by the list's index, and the record of a case by the case's
+    // proven read the union's unit declares, as an algorithm reads one
+    // ([`kotlin_unit_union_read`]).
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}[{index}]", held.text))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!("{}.{}()", held.text, kotlin_case_read(variant)))
+    }
     // The machine's constant of the same declared name as the unit's value
     // answers, as a record of entries' enum crosses (`StaticTarget::take_branch`).
     // The lambda names its parameter, since the walk binds `it` to the element

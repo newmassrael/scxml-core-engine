@@ -887,6 +887,21 @@ pub trait ComposedSpelling {
     fn unit_field(&self, _held: &Held, _field: &str) -> Option<String> {
         None
     }
+    /// The read of the element at `index` of `held`, a list as a record's
+    /// unit declares it, which a test proved holds more elements than
+    /// `index` ([`part_at_unit_path`]). `None`, the default, for a backend
+    /// that makes no machine's value from a unit's, as for [`Self::unit_field`].
+    fn unit_element(&self, _held: &Held, _index: u32) -> Option<String> {
+        None
+    }
+    /// The read of the record of the case `variant` of `held`, a union as its
+    /// own unit declares it, which a test proved is in that case
+    /// ([`part_at_unit_path`]): the case's proven read, the one a union's
+    /// unit declares for each case that holds a record. `None`, the default,
+    /// as for [`Self::unit_field`].
+    fn unit_case(&self, _held: &Held, _variant: &str) -> Option<String> {
+        None
+    }
     /// The machine's value of `held`, a value of `ty` that names no record,
     /// enum or union, which a record's unit and the machine hold in one type
     /// ([`fields_from_unit`]): [`Self::copy_whole`] of it, the default. A
@@ -2680,6 +2695,136 @@ fn field_from_unit(
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
         | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
+    }
+}
+
+/// One step of a path into a value as the units of its types declare it
+/// ([`part_at_unit_path`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitStep<'p> {
+    /// `.name`: the field of a record, or the case of a union, which a path
+    /// names by one form, as TTCN-3's field reference does.
+    Named(&'p str),
+    /// `[n]`: the element at the index `n` of a list.
+    Element(u32),
+}
+
+/// The machine's value of the part `path` reaches in `held`, a value of `ty`,
+/// written in the scope `within` names, as the units of its types declare it
+/// (a record as its event schema's unit, a union as its own): each field read as
+/// [`fields_from_unit`] reads it ([`ComposedSpelling::unit_field`]), each
+/// element by [`ComposedSpelling::unit_element`] and each case by its proven
+/// read ([`ComposedSpelling::unit_case`]), and the part reached made as
+/// [`from_unit`] makes it, a field of a record as [`fields_from_unit`] makes
+/// one. What a test component's value redirect stores
+/// (docs/SCE_TEST_PROFILE.md §11.5): the template the message matched proved
+/// each case the path names and each index inside its list, so no read here
+/// tests either. `Err` names a step the type does not hold, a value that may
+/// be absent on the way, which no proof reaches into, and a part the backend
+/// makes no value of.
+#[allow(clippy::too_many_arguments)]
+pub fn part_at_unit_path(
+    ty: &ValueType,
+    within: Option<&str>,
+    path: &[UnitStep<'_>],
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    documents: &BTreeMap<String, String>,
+    spelling: &dyn ComposedSpelling,
+    held: &Held,
+) -> Result<String, String> {
+    let unread = |what: &str| unmade(&format!("the read of {what} of a path"));
+    let mut ty = ty.clone();
+    let mut within = within.map(str::to_string);
+    let mut at = held.clone();
+    // Whether the part reached is a field of a record, which a record's unit
+    // holds as one entry ([`field_from_unit`]).
+    let mut entry = false;
+    for step in path {
+        let (next, next_within, read, is_field) = match (step, &ty) {
+            (UnitStep::Named(name), ValueType::Record { alias }) => {
+                let held_record = records.record(within.as_deref(), alias)?;
+                let field = held_record
+                    .schema
+                    .fields
+                    .iter()
+                    .find(|field| field.id == *name)
+                    .ok_or_else(|| format!("`record:{alias}` holds no field `{name}`"))?;
+                let read = spelling
+                    .unit_field(&at, name)
+                    .ok_or_else(|| unread(&format!("the field `{name}`")))?;
+                (
+                    field.sce_type.clone(),
+                    Some(held_record.alias.to_string()),
+                    read,
+                    true,
+                )
+            }
+            (UnitStep::Named(name), ValueType::Union { alias }) => {
+                let union = records.union(within.as_deref(), alias)?;
+                let case = union
+                    .union
+                    .cases
+                    .iter()
+                    .find(|case| case.variant.name == *name)
+                    .ok_or_else(|| format!("`union:{alias}` has no case `{name}`"))?;
+                let record = case.record.clone().ok_or_else(|| {
+                    format!("the case `{name}` of `union:{alias}` holds no record to read")
+                })?;
+                let read = spelling
+                    .unit_case(&at, name)
+                    .ok_or_else(|| unread(&format!("the case `{name}`")))?;
+                (
+                    ValueType::Record { alias: record },
+                    Some(union.key.clone()),
+                    read,
+                    false,
+                )
+            }
+            (UnitStep::Element(index), ValueType::List { elem, .. }) => {
+                let read = spelling
+                    .unit_element(&at, *index)
+                    .ok_or_else(|| unread(&format!("the element {index}")))?;
+                ((**elem).clone(), within.clone(), read, false)
+            }
+            (UnitStep::Named(name), _) => {
+                return Err(format!("`{ty}` is no record or union to read `{name}` of"));
+            }
+            (UnitStep::Element(index), _) => {
+                return Err(format!("`{ty}` is no list to read the element {index} of"));
+            }
+        };
+        if matches!(next, ValueType::Optional { .. }) {
+            return Err(format!(
+                "`{next}` may be absent, and a path reads no part of a value no test proved \
+                 present"
+            ));
+        }
+        ty = next;
+        within = next_within;
+        at = at.part(read);
+        entry = is_field;
+    }
+    if entry {
+        field_from_unit(
+            &ty,
+            within.as_deref(),
+            records,
+            enums,
+            documents,
+            spelling,
+            &at,
+        )
+    } else {
+        from_unit(
+            &ty,
+            within.as_deref(),
+            records,
+            enums,
+            documents,
+            spelling,
+            &at,
+        )
     }
 }
 

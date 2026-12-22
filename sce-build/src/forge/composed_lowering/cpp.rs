@@ -798,6 +798,15 @@ impl ComposedSpelling for CppComposed<'_> {
             )
         ))
     }
+    // An element by the list's index, and the record of a case by the case's
+    // proven read the union's unit declares, as an algorithm reads one
+    // ([`cpp_unit_union_read`]).
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}[{index}]", held.text))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!("{}.{}()", held.text, cpp_case_read(variant)))
+    }
     // A unit holds a byte string that is one entry of its record in a
     // `std::vector<uint8_t>`, which holds no bound, and the machine in the
     // `OwnedBytes` of the field's bound. A message holds a value of its type,
