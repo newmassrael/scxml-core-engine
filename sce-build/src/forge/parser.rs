@@ -8444,9 +8444,9 @@ fn parse_codec(
     // RFC §synth-5-B — co-gating constraint for
     // repeat-with-present-if. When a `<sce:repeat count="X"
     // sce:present-if="P"/>` field is gated, the count source field
-    // `X` MUST carry the IDENTICAL `sce:present-if="P"` predicate
-    // (same scope, same field_id, same flag_name, same negate). The
-    // semantic invariant: when the gate fires off, the count byte(s)
+    // `X` MUST carry the same `sce:present-if="P"` predicate: one that
+    // holds for the same values of what it reads (docs/adr/0100 §1.3,
+    // `PresentIfPredicate::same_meaning`). The semantic invariant: when the gate fires off, the count byte(s)
     // are absent from the wire too — co-gating is the only authoring
     // shape where the streaming decoder can safely read the count
     // before emitting the repeat block. Folded into
@@ -8615,13 +8615,14 @@ fn parse_flag_inputs(
                     element: format!("<sce:flag-input name=\"{}\">", name),
                     attr: "width".into(),
                     value: width_str.clone(),
-                    rule: "positive integer bit-width (v1 lock-in: width=1; \
-                               wider inputs defer to a reachable consumer)"
-                        .into(),
+                    rule: "a bit-width from 1 to 64 (docs/adr/0100 §1.4)".into(),
                 },
             )
         })?;
-        if width != 1 {
+        // docs/adr/0100 §1.4: an input is as wide as it declares, from one
+        // bit, a truth value of a gate, to the 64 bits the widest carrier
+        // holds; a wider one is read in a gate through a comparison.
+        if !(1..=64).contains(&width) {
             return Err(located(
                 &child,
                 doc_name,
@@ -8629,10 +8630,7 @@ fn parse_flag_inputs(
                     element: format!("<sce:flag-input name=\"{}\">", name),
                     attr: "width".into(),
                     value: width_str,
-                    rule: "v1 fixes flag-input width at 1 (single-bit). \
-                               Multi-bit dispatch inputs defer to a reachable \
-                               consumer"
-                        .into(),
+                    rule: "a bit-width from 1 to 64 (docs/adr/0100 §1.4)".into(),
                 },
             ));
         }
@@ -8794,13 +8792,11 @@ fn validate_codec_present_if_predicates(
     let mut by_id_so_far: BTreeMap<&str, &CodecField> = BTreeMap::new();
     for field in fields {
         let written = field_element(datamodel, &field.id);
-        // RFC §synth-5-B disjunction chains: validate every clause of the
-        // disjunction chain (`a.X || b.Y || ...`) — each clause
-        // independently must satisfy the same Local/Input scope rules
-        // as the v1 single-clause grammar. Walk the chain via the
-        // `or_with` recursive tail; the head is `field.present_if`.
-        let mut clause_opt = field.present_if.as_ref();
-        while let Some(predicate) = clause_opt {
+        // docs/adr/0100 §1.3: every atom of the formula, the operand of a
+        // comparison among them, names what it reads by the rules of its
+        // scope; the widths of what it reads are judged once every atom is
+        // known to name something (`validate_present_if_operand_widths`).
+        for predicate in field.present_if.iter().flat_map(PresentIfPredicate::atoms) {
             if predicate.scope == PresentIfScope::Input {
                 // Flag inversion: bare-name predicate resolves to a
                 // codec-declared `<sce:flag-input>`. The leaf-side
@@ -8833,7 +8829,7 @@ fn validate_codec_present_if_predicates(
                 // referenced field must be one, and the chain must have said
                 // which part of an entry is its identifier — otherwise there
                 // is nothing for `<value>` to be compared with.
-                let written_predicate = format_present_if_predicate_for_diag(predicate);
+                let written_predicate = predicate.to_string();
                 let rule_violated = |rule: String| {
                     located(
                         &written,
@@ -8978,8 +8974,7 @@ fn validate_codec_present_if_predicates(
                                         predicate.field_id, predicate.flag_name
                                     ),
                                     declaration: format!(
-                                        "sce:present-if=\"{}\" on field '{}'",
-                                        format_present_if_predicate_for_diag(whole),
+                                        "sce:present-if=\"{whole}\" on field '{}'",
                                         field.id
                                     ),
                                     derived_by: format!(
@@ -8992,11 +8987,102 @@ fn validate_codec_present_if_predicates(
                     }
                 }
             }
-            // Advance to the next clause in the disjunction chain (or
-            // exit the loop when the tail is None).
-            clause_opt = predicate.or_with.as_deref();
+        }
+        if let Some(gate) = &field.present_if {
+            validate_present_if_operand_widths(
+                gate,
+                field,
+                &by_id_so_far,
+                flag_inputs,
+                label,
+                &written,
+            )?;
         }
         by_id_so_far.insert(field.id.as_str(), field);
+    }
+    Ok(())
+}
+
+/// docs/adr/0100 §1.3: a flag or an input is a truth value of a gate only where
+/// it is one bit wide, and is compared with a constant only where it is wider,
+/// the constant one its width holds (one spelling for one test). Each other
+/// reading is `codec/predicate-operand-width`, naming the operand, its width
+/// and the spelling that reads it. A chain's membership is a truth value and
+/// is no operand of a comparison, which the grammar already refuses.
+fn validate_present_if_operand_widths(
+    gate: &PresentIfPredicate,
+    field: &CodecField,
+    carriers: &std::collections::BTreeMap<&str, &CodecField>,
+    flag_inputs: &[crate::forge::model::FlagInput],
+    label: DocumentLabel<'_>,
+    written: &roxmltree::Node,
+) -> Result<(), Located<ForgeError>> {
+    let width = |atom: &crate::forge::model::PresentIfAtom| match atom.scope {
+        PresentIfScope::Local => carriers
+            .get(atom.field_id.as_str())
+            .and_then(|carrier| carrier.flags.iter().find(|f| f.name == atom.flag_name))
+            .map(|flag| flag.width),
+        PresentIfScope::Input => flag_inputs
+            .iter()
+            .find(|input| input.name == atom.flag_name)
+            .map(|input| input.width),
+        PresentIfScope::Chain => None,
+    };
+    let refuse = |operand: String, width: u32, expected: &str, reason: String| {
+        located(
+            written,
+            label.diagnostic_label,
+            ValidationError::CodecPredicateOperandWidth {
+                codec: label.identifier.to_string(),
+                field: field.id.clone(),
+                predicate: gate.to_string(),
+                operand,
+                width,
+                expected: expected.to_string(),
+                reason,
+            },
+        )
+    };
+    for atom in gate.truth_atoms() {
+        if let Some(bits) = width(atom).filter(|bits| *bits != 1) {
+            return Err(refuse(
+                atom.to_string(),
+                bits,
+                "a one-bit flag or input",
+                format!(
+                    "a flag or an input wider than one bit is read only through a \
+                     comparison: write '{atom} == <value>' or '{atom} != <value>'"
+                ),
+            ));
+        }
+    }
+    for cmp in gate.comparisons() {
+        let Some(bits) = width(&cmp.operand) else {
+            continue;
+        };
+        if bits == 1 {
+            return Err(refuse(
+                cmp.operand.to_string(),
+                bits,
+                "a flag or an input wider than one bit",
+                format!(
+                    "a one-bit flag or input is a truth value and is not compared: write \
+                     '{0}' or '!{0}'",
+                    cmp.operand
+                ),
+            ));
+        }
+        if bits < 64 && cmp.value >> bits != 0 {
+            return Err(refuse(
+                cmp.operand.to_string(),
+                bits,
+                &format!("a constant below {}", 1u64 << bits),
+                format!(
+                    "the constant {} is past the {bits} bits it is compared with",
+                    crate::source_literal::as_written(&cmp.value_text, cmp.value)
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -10176,7 +10262,10 @@ fn validate_codec_group_feature(
                 .into(),
         ));
     };
-    if gate.negate || gate.or_with.is_some() || matches!(gate.scope, PresentIfScope::Chain) {
+    if !gate
+        .as_literal()
+        .is_some_and(|test| !test.negate && test.scope != PresentIfScope::Chain)
+    {
         return Err(refuse(
             named,
             "its gate is not one positive test of a flag the codec reads or is \
@@ -10221,10 +10310,7 @@ fn validate_codec_group_feature(
             _ => {}
         }
     }
-    let negation = PresentIfPredicate {
-        negate: true,
-        ..gate.clone()
-    };
+    let negation = gate.negation();
     if !fields
         .iter()
         .any(|f| f.present_if.as_ref() == Some(&negation))
@@ -10283,12 +10369,10 @@ fn validate_codec_group_feature(
         if let Some(length) = field.embed_length_from.as_deref() {
             reads.push(length);
         }
-        let mut test = field.present_if.as_ref();
-        while let Some(p) = test {
+        for p in field.present_if.iter().flat_map(PresentIfPredicate::atoms) {
             if !matches!(p.scope, PresentIfScope::Input) {
                 reads.push(p.field_id.as_str());
             }
-            test = p.or_with.as_deref();
         }
         for read in reads {
             if !arm_field && in_arm(read) {
@@ -10993,87 +11077,20 @@ fn read_field_nonzero(
     Ok(stated)
 }
 
-/// RFC §synth-5-B present-if predicate grammar (Local / Parent / negated /
-/// flag-input forms).
-///
-/// Six forms in v1:
-///   - `<field_id>.<flag_name>` (Local positive) — `field_id`
-///     names a flags-bearing sibling field declared earlier in the
-///     same codec; predicate fires when the bit is set.
-///   - `!<field_id>.<flag_name>` (Local negative) — same
-///     carrier, predicate fires when the bit is *clear*.
-///   - `parent.<flag_name>` (Parent positive) — the literal
-///     `parent` keyword references the codec's declared
-///     `<sce:requires-parent-flags>` block; predicate fires when the
-///     bit is set.
-///   - `!parent.<flag_name>` (Parent negative) — fires when
-///     the parent flag bit is clear. Required for Zenoh OpenSyn body
-///     where cookie is present iff parent.A is NOT set.
-///   - `<name>` (Input positive) — bare name (no dot)
-///     resolves to a declared `<sce:flag-input name="<name>">` on the
-///     codec itself; predicate fires when the input value is non-zero
-///     (single-bit envelope for v1 width=1).
-///   - `!<name>` (Input negative) — same input,
-///     predicate fires when the input is zero. Mirrors the
-///     Local/Parent negative shape.
-///   - `<chain_id>.has(<value>)` and its `!` negation (Chain) — `chain_id`
-///     names a `<sce:tlv-chain>` declared earlier in the same codec;
-///     the predicate fires when one of the entries it decoded has the
-///     identifier `value` (decimal, `0x` or `0b`). Which part of an entry
-///     is its identifier is the chain's `entry-id`, checked in
-///     [`validate_codec_present_if_predicates`].
-///
-/// `field_id` is empty when scope = Parent or Input (carrier is
-/// implicit — the codec's RPF block for Parent; the codec's flag-input
-/// declaration for Input).
-///
-/// Both halves match the SCE attribute name shape (alphanumeric +
-/// `_`, non-empty). Conjunction (`flag1 && flag2`) and equality
-/// (`field == value`) defer to a later B-stage. Disjunction
-/// (`a.X || b.Y || ...`) lifted by the disjunction-chain extension — each `||`-
-/// separated clause is itself one of the four single-clause forms
-/// (each can independently carry a leading `!`). Outer negation
-/// `!(a || b)` defers to a future RFC stage.
+/// The formula of a `sce:present-if` attribute (docs/adr/0100 §1.3), read by
+/// [`crate::forge::present_if::parse`]: atoms (`<carrier>.<flag>`, a flag
+/// input's bare name, `<chain>.has(<value>)`), comparisons of a flag or an
+/// input with an integer (`==`, `!=`), and `!`, `&&`, `||` and
+/// parentheses over them. What each atom names is judged against the codec by
+/// [`validate_codec_present_if_predicates`]; text that is no sentence of the
+/// grammar is `validation/attribute-rule-violated`, naming why.
 fn parse_present_if_predicate(
     raw: &str,
     node: &roxmltree::Node,
     doc_name: &str,
     field_id: &str,
 ) -> Result<PresentIfPredicate, Located<ForgeError>> {
-    let trimmed = raw.trim();
-    // A parenthesised group, negated or not, is a refusal in its own right.
-    // It is judged on the whole attribute before anything is split on `||`:
-    // split first, and the refusal is about a fragment of what the author
-    // wrote (`' ext.has(2))'`) and not about the group they wrote. Looking at
-    // every `||`-separated clause once, here, also means the recursion below
-    // only ever sees text this check has passed.
-    let opens_group = trimmed.split("||").any(|clause| {
-        let clause = clause.trim();
-        clause
-            .strip_prefix('!')
-            .unwrap_or(clause)
-            .trim_start()
-            .starts_with('(')
-    });
-    if opens_group {
-        return Err(located(
-            node,
-            doc_name,
-            ValidationError::AttributeRuleViolated {
-                element: format!("field '{field_id}'"),
-                attr: "sce:present-if".into(),
-                value: raw.to_string(),
-                rule: "a parenthesised group is not part of this grammar: '!' \
-                       negates one clause, and there is no '&&' to spell \
-                       '!(<clause> || <clause>)' as '!<clause> && !<clause>'. \
-                       When the group lists several spellings of one chain \
-                       identifier, declare the chain's entry-id-except instead \
-                       and test the one identifier"
-                    .into(),
-            },
-        ));
-    }
-    let invalid = || {
+    crate::forge::present_if::parse(raw).map_err(|why| {
         located(
             node,
             doc_name,
@@ -11081,117 +11098,15 @@ fn parse_present_if_predicate(
                 element: format!("field '{field_id}'"),
                 attr: "sce:present-if".into(),
                 value: raw.to_string(),
-                rule: "one of '<field_id>.<flag_name>' / \
-                           '!<field_id>.<flag_name>' / 'parent.<flag_name>' / \
-                           '!parent.<flag_name>' / '<chain_id>.has(<value>)' / \
-                           '!<chain_id>.has(<value>)' / disjunction \
-                           '<clause> || <clause> [|| ...]' where each \
-                           clause is one of the single forms (Y3 \
-                           atomic 2b-ii); both halves are non-empty \
-                           identifiers and <value> is an unsigned integer \
-                           (decimal, 0x or 0b); conjunction and equality \
-                           defer to a later RFC §5.B stage; outer negation \
-                           '!(<chain>)' defers to a future stage"
-                    .into(),
+                rule: format!(
+                    "{why}. A gate is a formula: atoms '<carrier>.<flag>', '<input>' and \
+                     '<chain>.has(<value>)', comparisons '<carrier>.<flag> == <value>' and \
+                     '<input> != <value>' of a flag or an input wider than one bit, and \
+                     '!', '&&', '||' and parentheses over them, each <value> an unsigned \
+                     integer (decimal, 0x or 0b)"
+                ),
             },
         )
-    };
-    // RFC §synth-5-B disjunction chains: split on `||` first so the leading-`!`
-    // negation applies to each clause independently. v1 disjunction
-    // grammar binds `||` looser than the per-clause `!` and `.` (matches
-    // C/Python/Rust precedence), so `!a.X || b.Y` parses as
-    // `(!a.X) || (b.Y)`. Recursion handles 3-clause chains (`a || b || c`)
-    // by parsing the head and re-entering on the remainder.
-    let (head_raw, tail_raw_opt) = match trimmed.split_once("||") {
-        Some((h, t)) => (h, Some(t)),
-        None => (trimmed, None),
-    };
-    let head_trim = head_raw.trim();
-    if head_trim.is_empty() {
-        return Err(invalid());
-    }
-    // Negation: optional leading `!` (per-clause).
-    let (negate, body) = match head_trim.strip_prefix('!') {
-        Some(rest) => (true, rest.trim_start()),
-        None => (false, head_trim),
-    };
-    let is_ident = crate::scxml_identifier::is_code_identifier;
-    // Flag-input bare-name form (Input scope) — when the clause has
-    // no dot, treat the whole body as the leaf-declared flag-input name.
-    // Cross-codec carrier/bit-position assertions live on the parent's
-    // `<sce:flag-bind>` directive, so this leaf-side form references only
-    // a name in the codec's own scope.
-    let (lhs, rhs) = match body.split_once('.') {
-        Some((l, r)) => (l.trim(), r.trim()),
-        None => {
-            let name = body.trim();
-            if !is_ident(name) {
-                return Err(invalid());
-            }
-            let or_with_input = match tail_raw_opt {
-                Some(tail) => {
-                    let tail_pred = parse_present_if_predicate(tail, node, doc_name, field_id)?;
-                    Some(Box::new(tail_pred))
-                }
-                None => None,
-            };
-            return Ok(PresentIfPredicate {
-                scope: PresentIfScope::Input,
-                field_id: String::new(),
-                flag_name: name.to_string(),
-                entry_id: None,
-                entry_id_text: String::new(),
-                negate,
-                or_with: or_with_input,
-            });
-        }
-    };
-    if lhs.is_empty() || rhs.is_empty() {
-        return Err(invalid());
-    }
-    // Recurse on the tail when present so 3+-clause chains compose
-    // (`a || b || c` parses as `a || (b || c)`).
-    let or_with = match tail_raw_opt {
-        Some(tail) => {
-            let tail_pred = parse_present_if_predicate(tail, node, doc_name, field_id)?;
-            Some(Box::new(tail_pred))
-        }
-        None => None,
-    };
-    // Chain-membership form `<chain_id>.has(<value>)`. The right-hand side
-    // is a call, not an identifier, so it is recognised before the
-    // identifier check below would refuse it. The value is read in the
-    // grammar every integer attribute shares, and kept as the author wrote
-    // it for the pseudocode surface.
-    if let Some(argument) = rhs.strip_prefix("has(").and_then(|r| r.strip_suffix(')')) {
-        let argument = argument.trim();
-        let Some(entry_id) = parse_int_u64(argument) else {
-            return Err(invalid());
-        };
-        if !is_ident(lhs) {
-            return Err(invalid());
-        }
-        return Ok(PresentIfPredicate {
-            scope: PresentIfScope::Chain,
-            field_id: lhs.to_string(),
-            flag_name: String::new(),
-            entry_id: Some(entry_id),
-            entry_id_text: argument.to_string(),
-            negate,
-            or_with,
-        });
-    }
-    if !is_ident(lhs) || !is_ident(rhs) {
-        return Err(invalid());
-    }
-    Ok(PresentIfPredicate {
-        scope: PresentIfScope::Local,
-        field_id: lhs.to_string(),
-        flag_name: rhs.to_string(),
-        entry_id: None,
-        entry_id_text: String::new(),
-        negate,
-        or_with,
     })
 }
 
@@ -13728,10 +13643,11 @@ fn validate_codec_repeat_count_refs(
 ///       * repeat gated by `P != Q` — the count could be absent while the
 ///         repeat is present.
 ///
-/// `CountRef::UntilEof` skips this check (no count target). Predicate
-/// identity compares all four fields of `PresentIfPredicate` (scope,
-/// field_id, flag_name, negate); any drift folds into `validation/
-/// attribute-rule-violated` with a rule naming both fields.
+/// `CountRef::UntilEof` skips this check (no count target). Two predicates
+/// are the same when they have one truth table over the atoms they read
+/// (docs/adr/0100 §1.3, [`PresentIfPredicate::same_meaning`]); any other
+/// pair folds into `validation/attribute-rule-violated` with a rule naming
+/// both fields.
 fn validate_codec_repeat_present_if_co_gating(
     fields: &[CodecField],
     label: DocumentLabel<'_>,
@@ -13756,26 +13672,18 @@ fn validate_codec_repeat_present_if_co_gating(
         // Gated count: the repeat must carry the IDENTICAL predicate so the
         // count is present exactly when the repeat is.
         let reject = match &field.present_if {
-            Some(repeat_pred) if repeat_pred == count_pred => None,
+            Some(repeat_pred) if repeat_pred.same_meaning(count_pred) => None,
             Some(repeat_pred) => Some((
-                format!(
-                    "repeat='{}' vs count='{}'",
-                    format_present_if_predicate_for_diag(repeat_pred),
-                    format_present_if_predicate_for_diag(count_pred)
-                ),
+                format!("repeat='{repeat_pred}' vs count='{count_pred}'"),
                 format!(
                     "co-gating contract: count source field '{}' MUST carry \
-                     the IDENTICAL sce:present-if predicate as the repeat — \
-                     scope, field_id, flag_name, and negate must match",
+                     the same sce:present-if predicate as the repeat — the \
+                     two must hold for the same values of what they read",
                     target
                 ),
             )),
             None => Some((
-                format!(
-                    "repeat unconditional, count='{}' gated on '{}'",
-                    target,
-                    format_present_if_predicate_for_diag(count_pred)
-                ),
+                format!("repeat unconditional, count='{target}' gated on '{count_pred}'"),
                 format!(
                     "co-gating contract: an unconditional <sce:repeat> is \
                      always on the wire, so its count source '{}' must also be \
@@ -13839,24 +13747,18 @@ fn validate_codec_length_present_if_co_gating(
             continue;
         };
         let reject = match &field.present_if {
-            Some(field_pred) if field_pred == length_pred => None,
+            Some(field_pred) if field_pred.same_meaning(length_pred) => None,
             Some(field_pred) => Some((
-                format!(
-                    "field='{}' vs length='{}'",
-                    format_present_if_predicate_for_diag(field_pred),
-                    format_present_if_predicate_for_diag(length_pred)
-                ),
+                format!("field='{field_pred}' vs length='{length_pred}'"),
                 format!(
                     "co-gating contract: length source field '{target}' MUST carry \
-                     the IDENTICAL sce:present-if predicate as the field it \
-                     measures — scope, field_id, flag_name, and negate must match"
+                     the same sce:present-if predicate as the field it \
+                     measures — the two must hold for the same values of what \
+                     they read"
                 ),
             )),
             None => Some((
-                format!(
-                    "field unconditional, length='{target}' gated on '{}'",
-                    format_present_if_predicate_for_diag(length_pred)
-                ),
+                format!("field unconditional, length='{target}' gated on '{length_pred}'"),
                 format!(
                     "co-gating contract: an unconditional field is always on the \
                      wire, so its length source '{target}' must also be \
@@ -13879,27 +13781,6 @@ fn validate_codec_length_present_if_co_gating(
         }
     }
     Ok(())
-}
-
-/// Render a `PresentIfPredicate` back to its source-text form for
-/// diagnostic messages. Mirrors `parse_present_if_predicate` inverse
-/// so the repair hint reads as the author wrote it. Disjunction
-/// chains render as `<a> || <b> [|| ...]`.
-fn format_present_if_predicate_for_diag(p: &PresentIfPredicate) -> String {
-    let prefix = if p.negate { "!" } else { "" };
-    let head = match p.scope {
-        PresentIfScope::Local => format!("{prefix}{}.{}", p.field_id, p.flag_name),
-        PresentIfScope::Input => format!("{prefix}{}", p.flag_name),
-        PresentIfScope::Chain => format!(
-            "{prefix}{}.has({})",
-            p.field_id,
-            crate::source_literal::as_written(&p.entry_id_text, p.entry_id.unwrap_or_default())
-        ),
-    };
-    match &p.or_with {
-        None => head,
-        Some(tail) => format!("{head} || {}", format_present_if_predicate_for_diag(tail)),
-    }
 }
 
 /// RFC §synth-5-B B3 DMA alignment cross-field validation. For every field

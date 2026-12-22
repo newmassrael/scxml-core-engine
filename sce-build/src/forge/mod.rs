@@ -117,6 +117,7 @@ pub mod parser;
 pub mod payload_record;
 pub mod payload_schema;
 pub mod pool_registry;
+pub mod present_if;
 pub mod previous_value;
 pub mod principal;
 pub mod print;

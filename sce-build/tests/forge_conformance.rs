@@ -2499,13 +2499,11 @@ fn forge_codec_present_if_negation() {
 // fixtures' shape but uses an OR chain — the trailing seq field is
 // gated on `flags.wants_a || flags.wants_b`. Each clause contributes
 // its own `(carrier & MASK) != 0` test, joined by the per-language
-// logical-OR token (`||` for 5 backends, `or` for Python). Closes
-// the deferral comment on `PresentIfPredicate` ("Conjunction and
-// equality remain deferred to later B-stages when a reachable
-// consumer surfaces") for the disjunction half — zenoh-pico interest
-// is the surfaced consumer (`_Z_INTEREST_NOT_FINAL_MASK = (CURRENT
-// | FUTURE)`, interest.h:35), exercised at codec level by
-// codec_zenoh_interest.
+// logical-OR token (`||` for 5 backends, `or` for Python). The gate is
+// a formula (docs/adr/0100 §1.3), and a disjunction of clauses is the
+// form of it every backend prints; zenoh-pico interest is the surfaced
+// consumer (`_Z_INTEREST_NOT_FINAL_MASK = (CURRENT | FUTURE)`,
+// interest.h:35), exercised at codec level by codec_zenoh_interest.
 
 #[test]
 fn forge_codec_present_if_disjunction() {
@@ -7669,10 +7667,11 @@ fn a_chain_membership_predicate_or_entry_id_that_is_wrong_is_refused_with_its_re
             "holds 8 bits",
         ),
         (
-            "a negated group of clauses",
+            "a negated group of clauses, which no lane prints yet",
             r#"terminate-on="entry-flag" entry-flag-name="Z" entry-id="header" entry-id-except="header.Z""#,
             "!(ext.has(0x12) || ext.has(0x13))",
-            "is not part of this grammar",
+            "is gated on `!(ext.has(0x12) || ext.has(0x13))`, a formula that is no disjunction of \
+             clauses (docs/adr/0100 §1.3), which has no Rust lowering yet",
         ),
     ];
 
@@ -8694,10 +8693,14 @@ fn a_field_narrower_than_its_type_compiles_on_every_backend() {
         .unwrap_or_else(|e| panic!("Kotlin:\n{e}"));
 }
 
-/// `!` negates one clause. A group under it is refused as a group, and the
-/// refusal quotes the attribute the author wrote, whole, wherever in it the
-/// group stands: splitting on `||` before looking made it quote the fragment
-/// `' ext.has(2))'`, which is nothing the author typed.
+/// A negated group is a formula, not a disjunction of clauses (docs/adr/0100
+/// §1.3): the parser reads it as the tree the author wrote, and every lane
+/// refuses it by name (`generate/unsupported-feature`) until its step of that
+/// record, quoting the attribute whole wherever in it the group stands. A
+/// refusal that quoted a fragment split on `||`, such as `' ext.has(2))'`,
+/// would name nothing the author typed. The codec declares
+/// `sce:encode-may-fail`, as any codec whose field a chain's membership gates
+/// must, so the gate's shape is the one thing refused.
 #[test]
 fn a_negated_group_is_refused_as_what_the_author_wrote() {
     for predicate in [
@@ -8708,7 +8711,7 @@ fn a_negated_group_is_refused_as_what_the_author_wrote() {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="chain_has_group">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="chain_has_group">
   <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
   <datamodel>
     <sce:tlv-chain id="ext" type="codec_zenoh_ext_entry" sce:byte="0"
@@ -8728,15 +8731,27 @@ fn a_negated_group_is_refused_as_what_the_author_wrote() {
             &sce_build::ForgeCompileOptions::default(),
         ) {
             Ok(_) => panic!("{predicate}: a negated group must be refused"),
-            Err(e) => e.error.to_string(),
+            Err(e) => e.error,
         };
-        assert!(
-            error.contains(&format!("'{predicate}'")),
-            "{predicate}: the refusal must quote the whole attribute; got: {error}"
-        );
-        assert!(
-            error.contains("is not part of this grammar"),
-            "{predicate}: the refusal must say a negated group is not a clause; got: {error}"
+        let detail = match &error {
+            sce_build::forge::error::ForgeError::Generate(boxed) => match boxed.as_ref() {
+                sce_build::forge::error::GenerateError::UnsupportedFeature { detail, .. } => {
+                    detail.clone()
+                }
+                other => {
+                    panic!("{predicate}: expected generate/unsupported-feature, got {other:?}")
+                }
+            },
+            other => panic!("{predicate}: expected generate/unsupported-feature, got {other:?}"),
+        };
+        assert_eq!(
+            detail,
+            format!(
+                "codec 'chain_has_group': the field 'after' is gated on `{predicate}`, a formula \
+                 that is no disjunction of clauses (docs/adr/0100 §1.3), which has no Rust \
+                 lowering yet"
+            ),
+            "{predicate}: the refusal must name the formula as the author wrote it"
         );
     }
 }

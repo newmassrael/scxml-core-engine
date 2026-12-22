@@ -2502,6 +2502,13 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/constraint-on-derived-element")]
     CodecConstraintOnDerivedElement,
 
+    // ── docs/adr/0100 §1.3: a gate reads a flag or an input at a width
+    //    its reading does not take (a multi-bit one as a truth value, a
+    //    one-bit one compared, or a constant past the operand's width).
+    //    Stage = Validation. ──
+    #[serde(rename = "codec/predicate-operand-width")]
+    CodecPredicateOperandWidth,
+
     // ── docs/adr/0173 decision 5: a chain states which entries it admits.
     //    A part of the statement stated without its head or the head without
     //    a part, an identity known twice, a mark that is no one-bit flag of the
@@ -2603,9 +2610,9 @@ pub enum DiagnosticCode {
     CodecFlagBindSourceNotResolved,
 
     // ── Flag inversion: parent's `<sce:flag-bind>` source width
-    //    does not match the leaf-side input's declared width. v1 fixes
-    //    flag-input width at 1; multi-bit inputs defer to a reachable
-    //    consumer. Stage = Validation. ──
+    //    does not match the leaf-side input's declared width; an input
+    //    is as wide as it declares (docs/adr/0100 §1.4). Stage =
+    //    Validation. ──
     #[serde(rename = "codec/flag-bind-width-mismatch")]
     CodecFlagBindWidthMismatch,
 
@@ -5507,6 +5514,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // a derived element
         CodecVariantDispatchArmTagUnmatched,
         CodecConstraintOnDerivedElement,
+        // docs/adr/0100 §1.3 — a gate's operand read at a width it does not take
+        CodecPredicateOperandWidth,
         // docs/adr/0173 decision 5 — a chain's admission
         CodecChainAdmissionIncomplete,
         CodecChainKnownIdDuplicate,
@@ -6590,6 +6599,7 @@ impl DiagnosticCode {
             // ── A tag with flags left out, and a dispatch at every use of an
             //    import (SCE_FORGE.md §4.6, docs/adr/0100) ──
             CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1, §3, §6"),
+            CodecPredicateOperandWidth => Some("SCE Forge §4.6.2 + ADR 0100 §1.3"),
             // ── Which entries a chain admits (SCE_FORGE.md §4.6.5, docs/adr/0173) ──
             CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
@@ -7680,6 +7690,7 @@ impl DiagnosticCode {
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecPredicateOperandWidth
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit
@@ -8430,6 +8441,7 @@ impl DiagnosticCode {
             CodecVariantArmInnerMidUndeclared => "codec/variant-arm-inner-mid-undeclared",
             CodecVariantDispatchArmTagUnmatched => "codec/variant-dispatch-arm-tag-unmatched",
             CodecConstraintOnDerivedElement => "codec/constraint-on-derived-element",
+            CodecPredicateOperandWidth => "codec/predicate-operand-width",
             CodecChainAdmissionIncomplete => "codec/chain-admission-incomplete",
             CodecChainKnownIdDuplicate => "codec/chain-known-id-duplicate",
             CodecChainMandatoryFlagNotCarrierBit => "codec/chain-mandatory-flag-not-carrier-bit",
@@ -13140,6 +13152,25 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(element.clone()),
             fix: None,
             key_fragments: vec![codec.clone(), element.clone(), declaration.clone()],
+        },
+        // docs/adr/0100 §1.3. The width the reading takes rides `expected`,
+        // the operand `actual`; whether to compare it or to read another is
+        // the author's, so no fix.
+        ValidationError::CodecPredicateOperandWidth {
+            codec,
+            field,
+            predicate,
+            operand,
+            width: _,
+            expected,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecPredicateOperandWidth,
+            stage: Stage::Validation,
+            expected: Some(vec![expected.clone()]),
+            actual: Some(operand.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), field.clone(), predicate.clone(), operand.clone()],
         },
         // docs/adr/0173 decision 5. What the chain needs beside what it states
         // rides `expected`; whether to add it or drop what is stated is the
@@ -23502,6 +23533,23 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:b013936089198fb1","code":"codec/constraint-on-derived-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.1, §3, §6","message":"codec 'push_message': <sce:tlv-chain id='exts' entry-flag-name=\"Z\"> states the flag 'header.Z' of 'push_ext_entry', and the tag of the variant of 'push_ext_entry' derives it; an element one declaration derives is stated by no other, so remove one of the two","expected":["the tag of the variant of 'push_ext_entry'"],"actual":"the flag 'header.Z' of 'push_ext_entry'"}"#,
             ),
+            // ── docs/adr/0100 §1.3 — a gate reads a multi-bit flag as a truth value ─
+            (
+                "forge/codec-predicate-operand-width",
+                ValidationError::CodecPredicateOperandWidth {
+                    codec: "codec_present_if_formula".into(),
+                    field: "payload".into(),
+                    predicate: "header.enc && header.Z".into(),
+                    operand: "header.enc".into(),
+                    width: 2,
+                    expected: "a one-bit flag or input".into(),
+                    reason: "a flag or an input wider than one bit is read only through a \
+                             comparison: write 'header.enc == <value>' or 'header.enc != <value>'"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2bbce88a5e0f008b","code":"codec/predicate-operand-width","stage":"validation","spec":"SCE Forge §4.6.2 + ADR 0100 §1.3","message":"codec 'codec_present_if_formula': sce:present-if=\"header.enc && header.Z\" on field 'payload' reads 'header.enc', which is 2 bit(s) wide; a flag or an input wider than one bit is read only through a comparison: write 'header.enc == <value>' or 'header.enc != <value>'","expected":["a one-bit flag or input"],"actual":"header.enc"}"#,
+            ),
             // ── docs/adr/0173 decision 5 — which entries a chain admits ─
             (
                 "forge/codec-chain-admission-incomplete",
@@ -23693,7 +23741,7 @@ mod tests {
                     input_width: 1,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:29ec86e6e42266e2","code":"codec/flag-bind-width-mismatch","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'codec_zenoh_request': <sce:flag-bind input=\"has_suffix\" source=\"header.priority\"/> on <sce:import as=\"key\"> has source width 3 but leaf-side input 'has_suffix' declares width 1. v1 lock-in fixes flag-input width at 1; multi-bit inputs defer to a reachable consumer.","expected":["input width 1"],"actual":"header.priority"}"#,
+                r#"{"v":1,"id":"fnv1a:29ec86e6e42266e2","code":"codec/flag-bind-width-mismatch","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'codec_zenoh_request': <sce:flag-bind input=\"has_suffix\" source=\"header.priority\"/> on <sce:import as=\"key\"> has source width 3 but leaf-side input 'has_suffix' declares width 1; a flag input is bound by a flag or an input of its own width.","expected":["input width 1"],"actual":"header.priority"}"#,
             ),
             (
                 "forge/codec-flag-input-unbound",
@@ -27742,6 +27790,7 @@ mod tests {
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecPredicateOperandWidth
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit
@@ -29440,6 +29489,7 @@ mod tests {
                 | CodecVariantArmInnerMidUndeclared
                 | CodecVariantDispatchArmTagUnmatched
                 | CodecConstraintOnDerivedElement
+                | CodecPredicateOperandWidth
                 | CodecChainAdmissionIncomplete
                 | CodecChainKnownIdDuplicate
                 | CodecChainMandatoryFlagNotCarrierBit
@@ -29883,9 +29933,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            760,
+            761,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 760 distinct variants to match the DiagnosticCode \
+             expected 761 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30772,6 +30822,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecPredicateOperandWidth
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit

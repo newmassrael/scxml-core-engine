@@ -757,7 +757,15 @@ Rust and C11 first as well.
    prints today, byte-identically; a new form is refused by name on every backend. Tests:
    `an_existing_predicate_denotes_what_it_did.rs`, `a_gate_is_a_formula_of_flags_inputs_and_comparisons.rs` (parser
    and refusals), `a_flag_input_is_as_wide_as_it_declares.rs` (parser and binding), `forge_ast_export.rs`, the
-   diagnostic goldens; every golden of `tests/forge/expected/` unchanged.
+   diagnostic goldens; every golden of `tests/forge/expected/` unchanged. Landed 2026-12-22: the tree
+   (`PresentIfPredicate`, with `clauses()` the disjunction of clauses every printer reads) and its parser
+   (`forge/present_if.rs`); the co-gating rules judged by truth table; `codec/predicate-operand-width`; inputs 1 to 64
+   bits wide, bound by a flag or an input of their width, and an `<sce:entry-flag-bind>` of one bit. R4c is widened
+   here, ahead of step 3: a formula over two or more one-bit flags of the codec's own carriers that no other gate
+   reads and that compares nothing is a group, with an arm for each satisfying assignment and, where more than one
+   assignment falsifies it, an arm of no field for each of those, so the flags are derived from the arm whatever the
+   formula; where one does, it is the group's absent assignment, as before. A formula that is no disjunction of
+   clauses and a wider input are refused by name on all seven backends, Rust included, and so is what imports one.
 2. **The other elements' grammar and validators.** `tag-except` (sharing the resolver of `entry-id-except`), the
    dispatch at every use (one validator; the retired code), `<sce:refuse>`, `fixed`, `empty-at-end`,
    `until="unmatched"`, `sce:range`, `sce:nonzero`, the literal count; exhaustiveness as a partition and its move to

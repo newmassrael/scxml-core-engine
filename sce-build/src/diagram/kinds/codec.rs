@@ -361,13 +361,9 @@ fn legend(m: &CodecModel, lexicon: &Lexicon) -> Result<Vec<(String, String)>, Re
                 parts.extend(f.embed_body_alias.clone());
             }
         }
+        // The gate whole, as the author writes it (docs/adr/0100 §1.3).
         if let Some(p) = &f.present_if {
-            parts.push(format!(
-                "{} {}.{}",
-                say(lexicon, Phrase::PresentIf)?,
-                p.field_id,
-                p.flag_name
-            ));
+            parts.push(format!("{} {p}", say(lexicon, Phrase::PresentIf)?));
         }
         lines.push((f.id.clone(), parts.join(", ")));
         for flag in &f.flags {

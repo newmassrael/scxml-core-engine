@@ -279,8 +279,7 @@ impl Layout {
         let mut wanted: BTreeSet<String> = demanded.cloned().unwrap_or_default();
         let mut watched: BTreeSet<(String, u64)> = BTreeSet::new();
         for f in &model.fields {
-            let mut clause = f.present_if.as_ref();
-            while let Some(p) = clause {
+            for p in f.present_if.iter().flat_map(PresentIfPredicate::atoms) {
                 match p.scope {
                     PresentIfScope::Local => {
                         wanted.insert(p.field_id.clone());
@@ -290,7 +289,6 @@ impl Layout {
                     }
                     PresentIfScope::Input => {}
                 }
-                clause = p.or_with.as_deref();
             }
             match &f.bit_size {
                 BitSize::LengthRef { length_field } => {
@@ -408,15 +406,24 @@ impl Layout {
     }
 
     /// The clauses of the gate `pred` states: the slot, whether its bits are
-    /// set, and their mask.
+    /// set, and their mask. A program tests a disjunction of clauses; a gate
+    /// of another formula (docs/adr/0100 §1.3) is not crossed.
     fn clauses(
         &self,
         node: &SizedCodec,
         pred: Option<&PresentIfPredicate>,
     ) -> Result<Vec<(u8, bool, u64)>, Uncrossable> {
         let mut out = Vec::new();
-        let mut clause = pred;
-        while let Some(p) = clause {
+        let clauses = match pred {
+            None => Vec::new(),
+            Some(gate) => gate.clauses().ok_or_else(|| {
+                refused(
+                    node,
+                    "its gate is a formula that is no disjunction of clauses",
+                )
+            })?,
+        };
+        for p in clauses {
             let set = !p.negate;
             match p.scope {
                 PresentIfScope::Local => {
@@ -442,7 +449,6 @@ impl Layout {
                     out.push((slot, set, 1));
                 }
             }
-            clause = p.or_with.as_deref();
         }
         Ok(out)
     }
@@ -1164,32 +1170,26 @@ fn holds(
     input: &dyn Fn(&str) -> u64,
     chain_ids: &BTreeMap<String, Vec<u64>>,
 ) -> bool {
-    let Some(first) = pred else {
+    let Some(gate) = pred else {
         return true;
     };
-    let mut clause = Some(first);
-    while let Some(p) = clause {
-        let set = match p.scope {
-            PresentIfScope::Local => {
-                let held = values.get(&p.field_id).copied().unwrap_or(0);
-                node.model
-                    .fields
-                    .iter()
-                    .find(|f| f.id == p.field_id)
-                    .and_then(|f| f.flags.iter().find(|d| d.name == p.flag_name))
-                    .is_some_and(|d| (held >> d.bit) & mask(d.width) != 0)
-            }
-            PresentIfScope::Input => input(&p.flag_name) != 0,
-            PresentIfScope::Chain => chain_ids
+    gate.holds(&mut |p| match p.scope {
+        PresentIfScope::Local => {
+            let held = values.get(&p.field_id).copied().unwrap_or(0);
+            node.model
+                .fields
+                .iter()
+                .find(|f| f.id == p.field_id)
+                .and_then(|f| f.flags.iter().find(|d| d.name == p.flag_name))
+                .map_or(0, |d| (held >> d.bit) & mask(d.width))
+        }
+        PresentIfScope::Input => input(&p.flag_name),
+        PresentIfScope::Chain => u64::from(
+            chain_ids
                 .get(&p.field_id)
                 .is_some_and(|ids| ids.contains(&p.entry_id.unwrap_or(0))),
-        };
-        if set != p.negate {
-            return true;
-        }
-        clause = p.or_with.as_deref();
-    }
-    false
+        ),
+    })
 }
 
 /// The inputs a least frame of `callee` takes from `node`'s numbers: each bind's

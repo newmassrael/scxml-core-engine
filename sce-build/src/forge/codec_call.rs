@@ -957,7 +957,9 @@ fn refuse(node: &TypedExpr, what: String) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::model::{CodecEncoding, CountRef, EnumRef, FlagInput, PresentIfPredicate};
+    use crate::forge::model::{
+        CodecEncoding, CountRef, EnumRef, FlagInput, PresentIfAtom, PresentIfPredicate,
+    };
 
     /// The codec a fixture's `<datamodel>` and root attributes `root` declare.
     fn codec(root: &str, datamodel: &str) -> CodecModel {
@@ -1099,15 +1101,9 @@ mod tests {
             ),
             (
                 |model| {
-                    model.fields[2].present_if = Some(PresentIfPredicate {
-                        scope: Default::default(),
-                        field_id: "kind".into(),
-                        flag_name: "more".into(),
-                        entry_id: None,
-                        entry_id_text: String::new(),
-                        negate: false,
-                        or_with: None,
-                    })
+                    model.fields[2].present_if = Some(PresentIfPredicate::Atom(
+                        PresentIfAtom::local("kind", "more"),
+                    ))
                 },
                 "holds the field `offset` only where its `sce:present-if` says",
             ),

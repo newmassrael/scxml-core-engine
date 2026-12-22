@@ -4023,6 +4023,27 @@ pub enum ValidationError {
         derived_by: String,
     },
 
+    /// docs/adr/0100 §1.3: a `sce:present-if` reads a flag or an input at a
+    /// width its reading does not take. A one-bit flag or input is a truth
+    /// value and is not compared (one spelling for one test); a wider one is
+    /// read only through a comparison, with a constant its width holds.
+    /// `operand` is what the formula reads, `width` its bits, `expected` what
+    /// the reading takes, and `reason` the rule and the spelling that reads
+    /// it.
+    #[error(
+        "codec '{codec}': sce:present-if=\"{predicate}\" on field '{field}' reads \
+         '{operand}', which is {width} bit(s) wide; {reason}"
+    )]
+    CodecPredicateOperandWidth {
+        codec: String,
+        field: String,
+        predicate: String,
+        operand: String,
+        width: u32,
+        expected: String,
+        reason: String,
+    },
+
     /// docs/adr/0173 decision 5: a `<sce:tlv-chain>` states a part of its
     /// admission and not the statement it belongs to. Admission is one
     /// statement headed by `unknown-mandatory="refuse"`, which reads the
@@ -4349,12 +4370,11 @@ pub enum ValidationError {
     },
 
     /// Parent-side flag-bind rule: parent's `<sce:flag-bind>` source width
-    /// does not match the leaf-side input's declared width. v1 fixes
-    /// flag-input width at 1 (single-bit), so this fires when the
-    /// parent's source flag declares `width != 1`. Multi-bit input
-    /// widening defers to a reachable consumer.
+    /// does not match the leaf-side input's declared width. An input is as
+    /// wide as it declares (docs/adr/0100 §1.4), and the flag or input that
+    /// binds it is of that width.
     #[error(
-        "codec '{parent_codec}': <sce:flag-bind input=\"{input}\" source=\"{bind_source}\"/> on <sce:import as=\"{embedded_alias}\"> has source width {source_width} but leaf-side input '{input}' declares width {input_width}. v1 lock-in fixes flag-input width at 1; multi-bit inputs defer to a reachable consumer."
+        "codec '{parent_codec}': <sce:flag-bind input=\"{input}\" source=\"{bind_source}\"/> on <sce:import as=\"{embedded_alias}\"> has source width {source_width} but leaf-side input '{input}' declares width {input_width}; a flag input is bound by a flag or an input of its own width."
     )]
     CodecFlagBindWidthMismatch {
         parent_codec: String,
