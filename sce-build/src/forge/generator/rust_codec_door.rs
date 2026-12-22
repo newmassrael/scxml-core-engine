@@ -83,16 +83,16 @@ fn codec_fn(codec: &DoorCodec) -> String {
 /// The codecs `codec` holds a value of through a conversion of their own:
 /// each field's, and each arm's body. The body of the catch-all arm is
 /// written in place, as the record of the case `other` holds it beside its
-/// tag, so it is none of them, and the codecs its fields hold are.
+/// tag, so it is none of them, and the codecs it holds are.
 fn held(codec: &DoorCodec) -> Vec<&DoorCodec> {
-    let mut held: Vec<&DoorCodec> = field_codecs(codec).collect();
+    let mut codecs: Vec<&DoorCodec> = field_codecs(codec).collect();
     if let Some(arm) = &codec.arm {
-        held.extend(arm.cases.iter().filter_map(|case| case.body.as_deref()));
+        codecs.extend(arm.cases.iter().filter_map(|case| case.body.as_deref()));
         if let Some(other) = &arm.other {
-            held.extend(field_codecs(&other.body));
+            codecs.extend(held(&other.body));
         }
     }
-    held
+    codecs
 }
 
 /// The codecs the fields of `codec` hold a value of.
@@ -317,8 +317,9 @@ fn codec_field(field: &DoorField, place: &str) -> String {
     )
 }
 
-/// The record view of the value of `codec` at `place`, written as its struct.
-fn view_literal(codec: &DoorCodec, place: &str) -> String {
+/// The fields of the record view of the value of `codec` at `place`: each
+/// field's, then the case of its variant's arm, where it has one.
+fn view_members(codec: &DoorCodec, place: &str) -> Vec<String> {
     let mut fields: Vec<String> = codec
         .fields
         .iter()
@@ -331,10 +332,15 @@ fn view_literal(codec: &DoorCodec, place: &str) -> String {
             view_arm(codec, arm, place)
         ));
     }
+    fields
+}
+
+/// The record view of the value of `codec` at `place`, written as its struct.
+fn view_literal(codec: &DoorCodec, place: &str) -> String {
     format!(
         "{} {{ {} }}",
         rust_record_type(&codec.record),
-        fields.join(", ")
+        view_members(codec, place).join(", ")
     )
 }
 
@@ -359,21 +365,27 @@ fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
         })
         .collect();
     if let Some(other) = &arm.other {
-        let held: Vec<String> = other
-            .body
-            .fields
-            .iter()
-            .flat_map(|field| view_fields(field, "body"))
-            .collect();
-        // A body the record holds no field of is not read.
-        let body = if held.is_empty() { "body: _" } else { "body" };
-        let mut fields = vec![format!("{}: tag.get()", other.tag)];
+        let default = variant_arm_name(None);
+        let case = rust_case_ident(crate::forge::record_view::OTHER_ARM);
+        let record = rust_record_type(&other.record);
+        // The pair of the tag and a body whose arm its bits name is read
+        // through its accessors; a tag beside its body is read in place.
+        let (tag, body) = if other.dispatched {
+            ("pair.tag()", "pair.body()")
+        } else {
+            ("tag", "body")
+        };
+        let held = view_members(&other.body, body);
+        let pattern = match (other.dispatched, held.is_empty()) {
+            (true, _) => format!("{default}(pair)"),
+            // A body the record holds no field of is not read.
+            (false, true) => format!("{default} {{ tag, body: _ }}"),
+            (false, false) => format!("{default} {{ tag, body }}"),
+        };
+        let mut fields = vec![format!("{}: {tag}.get()", other.tag)];
         fields.extend(held);
         arms.push(format!(
-            "{variants}::{} {{ tag, {body} }} => {union}::{}({} {{ {} }})",
-            variant_arm_name(None),
-            rust_case_ident(crate::forge::record_view::OTHER_ARM),
-            rust_record_type(&other.record),
+            "{variants}::{pattern} => {union}::{case}({record} {{ {} }})",
             fields.join(", ")
         ));
     }
@@ -418,14 +430,28 @@ fn codec_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
         })
         .collect();
     if let Some(other) = &arm.other {
-        arms.push(format!(
-            "{union}::{}(case) => {variants}::{} {{ tag: {}::{}::new(case.{})?, body: {} }}",
-            rust_case_ident(crate::forge::record_view::OTHER_ARM),
-            variant_arm_name(None),
+        let tag = format!(
+            "{}::{}::new(case.{})?",
             module(codec),
             super::rust_source::unknown_tag_type(&struct_name(codec)),
-            other.tag,
-            codec_literal(&other.body, "case")
+            other.tag
+        );
+        let body = codec_literal(&other.body, "case");
+        // A body whose arm the bits of the tag name is held with the tag as
+        // one pair, whose constructor refuses a body of another arm.
+        let value = if other.dispatched {
+            format!(
+                "({}::{}::new({tag}, {body})?)",
+                module(codec),
+                super::rust_source::default_arm_type(&struct_name(codec))
+            )
+        } else {
+            format!(" {{ tag: {tag}, body: {body} }}")
+        };
+        arms.push(format!(
+            "{union}::{}(case) => {variants}::{}{value}",
+            rust_case_ident(crate::forge::record_view::OTHER_ARM),
+            variant_arm_name(None),
         ));
     }
     format!(

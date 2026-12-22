@@ -356,7 +356,9 @@ fn a_binary_codec_s_record_view_holds_its_arms_its_chain_and_its_enum() {
 /// body whose fields its inputs gate holds them as optional ones; and the
 /// record of a catch-all arm whose tag is a part of a byte, of the arm's own
 /// first byte or of a carrier, holds the tag as the narrowest integer of its
-/// bits.
+/// bits, and one whose tag is a whole field but the flag its chain writes
+/// (`tag-except`) holds it as a number of the field's type, beside the arm of
+/// a body the tag's bits choose.
 #[test]
 fn a_carrier_of_derived_flags_is_held_by_the_flags_it_leaves() {
     let envelope = view_of(&fixtures(), "codec_message_envelope.scxml").expect("a view");
@@ -423,6 +425,28 @@ fn a_carrier_of_derived_flags_is_held_by_the_flags_it_leaves() {
         made(&batch, "codec_message_unit_other"),
         ["mid: uint8", "lease: uint32"]
     );
+
+    let bundle = view_of(&fixtures(), "codec_message_bundle.scxml").expect("a view");
+    assert_eq!(
+        shape(&bundle.record),
+        ["items: list<record:codec_message_item>[4]"]
+    );
+    assert_eq!(
+        made(&bundle, "codec_message_item"),
+        [
+            "header_id: uint8",
+            "attrs: optional<list<record:codec_message_attr>[4]>"
+        ]
+    );
+    assert_eq!(
+        made(&bundle, "codec_message_attr"),
+        ["arm: union:codec_message_attr_arm"]
+    );
+    assert_eq!(
+        made(&bundle, "codec_message_attr_other"),
+        ["header: uint8", "arm: union:codec_message_attr_body_arm"]
+    );
+    assert_eq!(made(&bundle, "codec_message_blob"), ["octets: bytes[8]"]);
 }
 
 /// docs/adr/0102, section 1.1: a codec whose value is not read from octets
@@ -544,6 +568,9 @@ fn a_codec_message_type_is_generated_or_refused_by_name() {
         "fn encode_codec_message_ping(message: &::sce_rust_runtime::test::Message)",
         "fn view_of_codec_message_option(",
         "fn codec_of_codec_message_option(",
+        "fn codec_of_codec_message_attr(",
+        "::CodecMessageAttrDefaultArm::new(",
+        "Default(pair) => ",
         "\"codec_message_frame\" => Some(decode_codec_message_frame(octets)),",
         "decode: decode_octets,",
         "encode: encode_message,",
@@ -780,7 +807,7 @@ fn the_record_view_is_the_value_the_reference_decodes() {
 
 // ── C-3: the binding is the suite's ─────────────────────────────
 
-/// docs/adr/0102, section 1.3: a suite that binds both codec message types its
+/// docs/adr/0102, section 1.3: a suite that binds every codec message type its
 /// system port carries to one module is accepted with the documents it
 /// reaches: the port type, the template, the configuration and the test case.
 #[test]
@@ -811,7 +838,8 @@ fn a_suite_that_binds_the_codecs_its_system_port_carries_is_accepted() {
             ("Frame", "frame_types", true),
             ("Ping", "frame_types", false),
             ("Envelope", "frame_types", false),
-            ("Batch", "frame_types", false)
+            ("Batch", "frame_types", false),
+            ("Bundle", "frame_types", false)
         ]
     );
 }

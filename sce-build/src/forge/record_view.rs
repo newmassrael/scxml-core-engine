@@ -33,8 +33,10 @@
 //!   (`<sce:default>`) is the case `other`, whose record `<codec>_other` holds the
 //!   tag it read and then the body's fields: a whole field's tag by its type, a
 //!   flag's (of a carrier, or of the arm's first byte, `<sce:peek-byte>`) as
-//!   the narrowest unsigned integer of its bits. The case is a value of the
-//!   enum `<codec>_arm_tag`, each variant numbered by its arm's tag;
+//!   the narrowest unsigned integer of its bits, and the tag of a field that
+//!   leaves flags out of it (`tag-except`) by the field's type, the bits it
+//!   leaves out clear, since they are their holder's. The case is a value of
+//!   the enum `<codec>_arm_tag`, each variant numbered by its arm's tag;
 //! - a carrier of flags some of which the encoding derives (a gate's flag, a
 //!   fixed flag, the part of a tag, a flag bound to an input a body says) or
 //!   the codec's holder writes (a chain's continuation flag of its entries,
@@ -52,9 +54,8 @@
 //! What the view has no form for is refused by name, as
 //! `generate/unsupported-feature`: a codec that takes a flag input or its
 //! variant's tag from its caller, a field bounded by a limit the build fixes,
-//! a carrier of a derived flag that holds a bit no flag names, a catch-all arm
-//! whose tag leaves flags out of its field (`tag-except`), and a text read by
-//! a grammar.
+//! a carrier of a derived flag that holds a bit no flag names, and a text read
+//! by a grammar.
 
 use std::path::{Path, PathBuf};
 
@@ -794,9 +795,8 @@ impl Views {
         if let Some(other) = &variant.default_arm {
             let Some((tag, tag_type)) = other_tag(&codec.model, variant) else {
                 return Err(Refused::Unsupported(format!(
-                    "the catch-all arm of the codec '{name}' keeps the tag it read from a field \
-                     that leaves flags out of it (tag-except), and a record holds the tag as \
-                     one number"
+                    "the catch-all arm of the codec '{name}' reads a tag its caller hands it, \
+                     which no field of its record holds"
                 )));
             };
             if cases.iter().any(|case| case.variant.name == OTHER_ARM) {
@@ -1330,12 +1330,13 @@ pub(crate) fn peek_written(
 /// `codec`, holds the tag it read under, and its type: a whole field by its
 /// id and type; a flag of a carrier or of the first byte (`<sce:peek-byte>`)
 /// by its name in snake case, an unsigned integer of the narrowest width that
-/// holds its bits (docs/adr/0102, amendment of 2026-12-22). None for a tag
-/// that leaves flags out of its field (`tag-except`).
+/// holds its bits (docs/adr/0102, amendment of 2026-12-22). A whole field
+/// that leaves flags out of the tag (`tag-except`) is held by its id and
+/// type too, the bits it leaves out clear: they are their holder's, a chain's
+/// continuation flag or a field of the view, and the encode writes them from
+/// there and refuses a tag that sets one. None for a tag the caller hands the
+/// variant.
 pub(crate) fn other_tag(codec: &CodecModel, variant: &CodecVariant) -> Option<(String, SceType)> {
-    if !variant.tag_except.is_empty() {
-        return None;
-    }
     let part = |flag: &crate::forge::model::FlagDef| {
         (
             crate::filters::to_snake_case(flag.name.clone()),

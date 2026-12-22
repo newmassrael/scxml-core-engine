@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An item of a bundle (docs/adr/0102, amendment of 2026-12-22): its header
+  holds a seven-bit identifier and Z, the gate of its chain of attributes,
+  which the encoding derives:
+
+    header_id: uint8
+    attrs: optional<list<record:codec_message_attr>[4]>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_item">
+  <sce:import src="codec_message_attr.scxml" kind="codec" as="attr"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="7"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="attrs" type="attr" sce:byte="1" max-depth="4"
+                   sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

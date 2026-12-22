@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An attribute, an entry of a chain its holder ends by the flag Z of its
+  entries, whose variant reads its tag from the whole header but Z
+  (tag-except; docs/adr/0102, amendment of 2026-12-22). The header holds a
+  four-bit identifier, a flag M and the two-bit encoding of the body, each
+  the tag's, and Z, which the chain writes. The tag 0x21 is a number; every
+  other tag is read by the catch-all arm, whose body reads its own arm by
+  the encoding, two bits inside the tag (sce:variant-dispatch). The view of
+  an entry holds no bit of its header, and the record of the catch-all arm
+  holds the tag as one number of the header's type, Z clear, beside the arm
+  of its body:
+
+    arm: union:codec_message_attr_arm
+      number -> codec_message_number { amount: uint64 }
+      other  -> codec_message_attr_other { header: uint8,
+                                           arm: union:codec_message_attr_body_arm }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_attr">
+  <sce:import src="codec_message_number.scxml" kind="codec" as="number"/>
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="attr_body">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x21" type="number" default="true"/>
+      <sce:default type="attr_body"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
