@@ -2638,6 +2638,13 @@ name = "a_session_says_a_fact_into_its_journal"
 path = "tests/a_session_says_a_fact_into_its_journal.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to generate a machine that pulls into an observed stream
+# with its deployment, so it carries the `cli` gate.
+[[test]]
+name = "a_session_pulls_into_an_observed_stream"
+path = "tests/a_session_pulls_into_an_observed_stream.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to write the documents the formal judge checks, so it
 # carries the `cli` gate.
 [[test]]
