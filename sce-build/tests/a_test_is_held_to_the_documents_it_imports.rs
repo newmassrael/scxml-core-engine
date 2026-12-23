@@ -99,7 +99,8 @@ fn a_test_whose_documents_agree_is_accepted() {
 /// type holds whole: two port types that list the octets message type of one
 /// bound carry one type, so a port of either maps to a system port of its
 /// own, and the tester's send of a template of `bytes[16]` is on the `out`
-/// list of each.
+/// list of each; the listener receives and sends a template of it on a port
+/// whose type lists it both ways.
 #[test]
 fn the_octets_message_suite_is_accepted_whole() {
     let octets =
@@ -107,8 +108,11 @@ fn the_octets_message_suite_is_accepted_whole() {
     for name in [
         "octets_message_port.scxml",
         "octets_message_aux_port.scxml",
+        "octets_message_echo_port.scxml",
         "octets_message_configuration.scxml",
+        "octets_message_echo_configuration.scxml",
         "octets_message_case.scxml",
+        "octets_message_echo_case.scxml",
         "octets_message_suite.scxml",
     ] {
         if let Err(err) = check_in(&octets, name) {

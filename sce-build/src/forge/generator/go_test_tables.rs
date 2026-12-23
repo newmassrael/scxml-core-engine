@@ -250,7 +250,7 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::Go)?;
     let spelling = GoSpelling::default();
     let mut text = String::new();
     let mut readers = Vec::new();

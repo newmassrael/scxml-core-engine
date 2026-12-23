@@ -206,7 +206,7 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::Swift)?;
     let readers = traced
         .records
         .iter()

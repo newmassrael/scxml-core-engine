@@ -347,13 +347,15 @@ JSON pointer (`/inputs/0/value/code`); `sce-build/tests/a_trace_is_checked_again
 holds every committed trace of `runtime_suite`, one for each of its test cases, and a trace of every form of the
 every-form fixtures, to fit.
 
-A message of a codec type may be given as its `octets` instead of its value, and a recorder's trace holds the
+A message of a codec type or of the octets message type may be given as its `octets` instead of its value, and a recorder's trace holds the
 `outputs` the run sent (docs/adr/0102, section 2.1). The check reads both with the Rust reader, which refuses a message
 that holds both or neither and octets that are not upper-case hex of two digits each, and refuses beside the above:
-an input or an output that holds octets for a type that is no codec type (`test-profile/trace-octets`, at
+an input or an output that holds octets for a type of neither kind (`test-profile/trace-octets`, at
 `/inputs/<n>/octets` or `/outputs/<n>/octets`); an output on a port that is no system port, or of a type the `out`
 list of that port's type does not name (`trace-port`, `trace-type`, at `/outputs/<n>`). It decodes no octets: a codec
-failure is an outcome of the run that both sides reach alike (docs/adr/0102, section 2.3), not a malformed trace.
+failure, a frame past the bound of the octets message type among them, is an outcome of the run that both sides reach
+alike (docs/adr/0102, section 2.3), not a malformed trace. An input that gives the octets message type as its value
+gives the text of a byte string, which is held to the bound as every value is.
 
 ### 10.5 Native trace replay
 
@@ -384,10 +386,10 @@ What is in place, on Rust:
   the port type (a port type writes no unit). So the configuration's unit declares, per record a system port takes,
   `read_<record>`, which reads the record from its canonical form or refuses it by name, and `canonical_<record>`,
   its writer, both over the walk, and `input(system_port, type_name, payload)`, which refuses a port that is no system
-  port of the configuration, a type the port's `in` list does not name and octets of a type that is no codec type,
+  port of the configuration, a type the port's `in` list does not name and octets of a type that is no codec type and not the octets message type,
   and otherwise reads the value into the message that crosses the system adapter (`Crossing`). Beside it the unit
   declares `CODECS`, the codec door of the configuration (`Codecs`): the decode and the encode of each codec type its
-  system ports carry, through which the run decodes the octets of an input at its instant, encodes and decodes a value
+  system ports carry, and of the octets message type, whose octets are handed on as they are, through which the run decodes the octets of an input at its instant, encodes and decodes a value
   of a codec type, and encodes a send of one to a system port, a codec failure ending the test case with `error`
   (docs/adr/0102, sections 2.2 and 2.3). The test case's unit hands `input` and `CODECS` to the runner
   (`TestCase::inputs`, `TestCase::codecs`). The readers of each

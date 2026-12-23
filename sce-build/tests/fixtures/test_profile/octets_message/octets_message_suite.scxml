@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0102, amendment of 2026-12-23: a suite whose system ports carry
-     the octets message type of one bound, listed by two port types. -->
+     the octets message type of one bound, listed by three port types: sent
+     in the first case, taken in and sent back in the second. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="test-suite" name="octets_message_suite">
   <sce:import kind="test-case" src="octets_message_case.scxml" as="OctetsCase"/>
+  <sce:import kind="test-case" src="octets_message_echo_case.scxml" as="EchoCase"/>
   <sce:execute test-case="OctetsCase"/>
+  <sce:execute test-case="EchoCase"/>
 </scxml>

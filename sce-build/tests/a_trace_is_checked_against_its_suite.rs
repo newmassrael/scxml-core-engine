@@ -827,6 +827,57 @@ fn octets_of_no_codec_and_outputs_that_do_not_fit_are_refused() {
     );
 }
 
+/// docs/adr/0102, amendment of 2026-12-23: an input of the octets message type
+/// is accepted as its octets, whose count the run judges, and as its value,
+/// which is held to the bound of the type; an output of it is accepted as its
+/// octets.
+#[test]
+fn an_input_of_the_octets_message_type_is_its_octets_or_their_text() {
+    let suite = manifest_dir()
+        .join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml");
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let past = "5A".repeat(17);
+    let text = |inputs: &str| {
+        format!(
+            "{{\"inputs\":[{inputs}],\"outputs\":[{{\"at\":\"0\",\"octets\":\"00FF10A0\",\
+             \"port\":\"sut\",\"type\":\"octets_16\"}}],\"schema\":\"sce-test-trace.v1\",\
+             \"suite\":\"octets_message_suite\",\"test_case\":\"octets_message_echo_case\"}}"
+        )
+    };
+    let input = |payload: &str, text: &str| {
+        let port = "\"port\":\"sut\",\"type\":\"octets_16\"";
+        if payload == "octets" {
+            format!("{{\"at\":\"0\",\"octets\":\"{text}\",{port}}}")
+        } else {
+            format!("{{\"at\":\"0\",{port},\"value\":\"{text}\"}}")
+        }
+    };
+    let accepted = [
+        input("octets", "00FF10A0"),
+        input("octets", &past),
+        input("value", "00FF10A0"),
+    ];
+    let trace = written(dir.path(), "accepted", &text(&accepted.join(",")));
+    let checked = check_trace(&suite, &trace);
+    assert_eq!(checked.status, 0, "{}", checked.stderr);
+
+    let trace = written(dir.path(), "past", &text(&input("value", &past)));
+    let checked = check_trace(&suite, &trace);
+    assert_eq!(checked.status, 1, "{}", checked.stderr);
+    assert_eq!(
+        checked.codes(),
+        ["test-profile/trace-value"],
+        "{}",
+        checked.stderr
+    );
+    let record = checked.only_record();
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        message.starts_with("/inputs/0/value: input 0, at 0: "),
+        "{message}"
+    );
+}
+
 /// docs/SCE_TTCN3_LANE.md §10.2: every refusal of one trace is reported, in
 /// the order of its inputs, not only the first: a port that is no system port
 /// in one input and a value that does not belong to its type in the next.

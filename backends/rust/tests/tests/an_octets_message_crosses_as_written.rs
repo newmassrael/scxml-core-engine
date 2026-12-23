@@ -7,8 +7,11 @@
 // octets message type of that bound, each mapped to a system port. The codec
 // door of the configuration hands the system adapter the octets as they are
 // written, with no encode, and the test log writes each `message-sent` of the
-// type `octets_16` with the octets in upper-case hex. The suite and its
-// configuration are what sce-codegen writes into
+// type `octets_16` with the octets in upper-case hex. The listener of the
+// suite's second case takes the type in: a frame crosses to it as its octets,
+// which no codec reads, the probe's octets are sent back and pass, any others
+// fail, and a frame past the bound of the type ends the case with `error`. The
+// suite and its configurations are what sce-codegen writes into
 // `src/integration/static_datamodel/` (the crate's build script, tree
 // `rust-static-datamodel`); only the system adapter, which plays the system
 // under test, is written here.
@@ -17,12 +20,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::{Inline, SceBytes};
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, Instant, Message, ModuleParameters, SystemAdapter,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, Message,
+    ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
-    octets_message_configuration, octets_message_suite,
+    octets_message_configuration, octets_message_echo_configuration, octets_message_suite,
 };
+
+/// The test case whose tester sends the probe on two ports.
+const SENDS: &str = "octets_message_case";
+
+/// The test case whose listener takes one frame in.
+const ECHOES: &str = "octets_message_echo_case";
 
 /// The name of the octets message type of the two port types.
 const OCTETS: &str = "octets_16";
@@ -33,13 +43,14 @@ const PROBE: [u8; 4] = [0x00, 0xFF, 0x10, 0xA0];
 /// What the system under test was sent: each system port and the crossing.
 type Sent = Arc<Mutex<Vec<(String, Crossing)>>>;
 
-/// The system under test: it hands the run nothing, and keeps what it is
-/// sent.
-struct Receiver {
+/// The system under test: it hands the run its input at the start on the
+/// system port `sut`, where it has one, and keeps what it is sent.
+struct Sut {
+    input: Option<Crossing>,
     sent: Sent,
 }
 
-impl SystemAdapter for Receiver {
+impl SystemAdapter for Sut {
     fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
         self.sent
             .lock()
@@ -48,28 +59,70 @@ impl SystemAdapter for Receiver {
     }
 
     fn next_input(&self) -> Option<Instant> {
-        None
+        self.input.as_ref().map(|_| 0)
     }
 
     fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        Vec::new()
+        self.input
+            .take()
+            .map(|input| ("sut".to_string(), input))
+            .into_iter()
+            .collect()
     }
 }
 
-/// The suite's run, with what its system under test was sent.
-fn run() -> (Vec<CaseResult>, Vec<(String, Crossing)>) {
+/// The result of the test case `name` among `results`, the suite's two.
+fn case_of<'r>(results: &'r [CaseResult], name: &str) -> &'r CaseResult {
+    assert_eq!(results.len(), 2, "the suite executes two cases");
+    results
+        .iter()
+        .find(|result| result.test_case == name)
+        .unwrap_or_else(|| panic!("the suite executes {name}"))
+}
+
+/// The run of the test case `name` of the suite, its system under test handing
+/// it `input`, with what the system under test was sent.
+fn run(name: &str, input: Option<Crossing>) -> (CaseResult, Vec<(String, Crossing)>) {
     let sent = Sent::default();
     let results = run_suite(
         &octets_message_suite::suite(),
         &Features::default(),
-        |_: &str| -> Option<Box<dyn SystemAdapter>> {
-            Some(Box::new(Receiver { sent: sent.clone() }))
+        |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
+            Some(Box::new(if test_case == name {
+                Sut {
+                    input: input.clone(),
+                    sent: sent.clone(),
+                }
+            } else {
+                Sut {
+                    input: None,
+                    sent: Sent::default(),
+                }
+            }))
         },
         &ModuleParameters::default(),
     )
     .expect("the suite declares no module parameter");
     let sent = sent.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    (results, sent)
+    (case_of(&results, name).clone(), sent)
+}
+
+/// The frame `octets` as the octets it is.
+fn frame(octets: &[u8]) -> Crossing {
+    Crossing::Octets {
+        type_name: OCTETS.to_string(),
+        octets: octets.to_vec(),
+    }
+}
+
+/// The message of the octets message type that holds `octets`, as a sender
+/// hands one: its canonical form is no part of what the door encodes.
+fn message_of(octets: &[u8]) -> Message {
+    let value: SceBytes<16, Inline> =
+        SceBytes::from_slice(octets).expect("the octets fit the bound");
+    Message::new(OCTETS, value, OCTETS, |_: &SceBytes<16, Inline>| {
+        sce_rust_runtime::json::Value::Null
+    })
 }
 
 /// docs/adr/0102, amendment of 2026-12-23: a message of the octets message
@@ -77,9 +130,8 @@ fn run() -> (Vec<CaseResult>, Vec<(String, Crossing)>) {
 /// system port, and the case passes.
 #[test]
 fn an_octets_message_crosses_as_the_octets_it_holds() {
-    let (results, sent) = run();
-    assert_eq!(results.len(), 1);
-    let outcome = &results[0].result;
+    let (case, sent) = run(SENDS, None);
+    let outcome = &case.result;
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
     let crossed: Vec<(&str, &str, &[u8])> = sent
         .iter()
@@ -101,9 +153,9 @@ fn an_octets_message_crosses_as_the_octets_it_holds() {
 /// hex, as every byte string of the log is written.
 #[test]
 fn the_log_writes_an_octets_message_by_its_type_and_its_octets() {
-    let (results, _) = run();
+    let (case, _) = run(SENDS, None);
     let suite = octets_message_suite::suite();
-    let log = results[0].canonical_log(&suite.name);
+    let log = case.canonical_log(&suite.name);
     for port in ["sut", "aux"] {
         let sent = format!(
             "\"component\":\"mtc\",\"kind\":\"message-sent\",\"port\":\"{port}\",\"type\":\"{OCTETS}\",\"value\":\"00FF10A0\"}}"
@@ -118,14 +170,168 @@ fn the_log_writes_an_octets_message_by_its_type_and_its_octets() {
 #[test]
 fn the_door_hands_on_the_octets_a_message_holds() {
     for octets in [&[][..], &PROBE[..], &[0x5A; 16][..]] {
-        let value: SceBytes<16, Inline> =
-            SceBytes::from_slice(octets).expect("the octets fit the bound");
-        let message = Message::new(OCTETS, value, OCTETS, |_: &SceBytes<16, Inline>| {
-            sce_rust_runtime::json::Value::Null
-        });
-        let encoded = (octets_message_configuration::CODECS.encode)(&message)
+        let encoded = (octets_message_configuration::CODECS.encode)(&message_of(octets))
             .expect("the octets message type is carried by the configuration")
             .unwrap_or_else(|refusal| panic!("the octets cross: {refusal}"));
         assert_eq!(encoded, octets);
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: a frame of the octets message type
+/// is received as the octets it is, whether the system under test hands the
+/// run its octets or its value; the listener's template of `bytes[16]` matches
+/// it, and the log writes what the port took in under the type's name.
+#[test]
+fn a_frame_is_received_as_the_octets_it_is() {
+    let suite = octets_message_suite::suite();
+    for input in [frame(&PROBE), Crossing::Value(message_of(&PROBE))] {
+        let (case, sent) = run(ECHOES, Some(input));
+        assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let (port, Crossing::Octets { type_name, octets }) = &sent[0] else {
+            panic!("the probe is sent back as its octets: {sent:?}");
+        };
+        assert_eq!(
+            (port.as_str(), type_name.as_str(), octets.as_slice()),
+            ("sut", OCTETS, &PROBE[..])
+        );
+        let log = case.canonical_log(&suite.name);
+        let taken = format!("\"type\":\"{OCTETS}\",\"value\":\"00FF10A0\"}}");
+        assert!(
+            log.matches(&taken).count() >= 2,
+            "the frame taken in and the frame sent back: {log}"
+        );
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: a frame of other octets does not
+/// match the template of the probe and is taken by the branch that names no
+/// template: one octet fewer, the empty frame, and one of the bound's length.
+#[test]
+fn a_frame_of_other_octets_is_not_the_probe() {
+    for octets in [&PROBE[..3], &[][..], &[0x5A; 16][..]] {
+        let (case, sent) = run(ECHOES, Some(frame(octets)));
+        assert_eq!(
+            case.result.verdict,
+            Verdict::Fail,
+            "{octets:02X?}: {:?}",
+            case.result.log
+        );
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+}
+
+/// docs/adr/0102, section 2.3 and the amendment of 2026-12-23: a frame past
+/// the bound of the type is refused by the door, which ends the test case with
+/// `error`, its log line naming the two lengths.
+#[test]
+fn a_frame_past_the_bound_ends_the_case_with_error() {
+    let (case, sent) = run(ECHOES, Some(frame(&[0x5A; 17])));
+    assert_eq!(case.result.verdict, Verdict::Error, "{:?}", case.result.log);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(
+        case.result.log.iter().any(|record| record
+            .detail
+            .contains("a frame of 17 octets is past the 16 'octets_16' holds")),
+        "{:?}",
+        case.result.log
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: the door decodes a frame into the
+/// message that holds its octets, up to the bound of the type; the door of the
+/// configuration that only sends the type decodes none.
+#[test]
+fn the_door_reads_a_frame_as_the_octets_it_is() {
+    for octets in [&[][..], &PROBE[..], &[0x5A; 16][..]] {
+        let message = (octets_message_echo_configuration::CODECS.decode)(OCTETS, octets)
+            .expect("the configuration takes the octets message type in")
+            .unwrap_or_else(|refusal| panic!("the octets are read: {refusal}"));
+        assert_eq!(message.type_name(), OCTETS);
+        let value = message
+            .value_as::<SceBytes<16, Inline>>()
+            .expect("the message holds the octets");
+        assert_eq!(value.as_slice(), octets);
+    }
+    assert!(
+        (octets_message_echo_configuration::CODECS.decode)(OCTETS, &[0; 17])
+            .expect("the configuration takes the octets message type in")
+            .is_err()
+    );
+    assert!((octets_message_configuration::CODECS.decode)(OCTETS, &PROBE).is_none());
+}
+
+/// docs/adr/0102, section 3 and the amendment of 2026-12-23: a recorder records
+/// the frame the listener takes in and the one it sends back as their octets,
+/// and the record replays to the run it records; so does a trace that gives
+/// the frame as its value, the canonical form of its octets.
+#[test]
+fn a_recorded_frame_replays_to_its_run() {
+    let suite = octets_message_suite::suite();
+    let mut record = None;
+    let results = run_suite(
+        &suite,
+        &Features::default(),
+        |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
+            if test_case != ECHOES {
+                return Some(Box::new(Sut {
+                    input: None,
+                    sent: Sent::default(),
+                }));
+            }
+            let sut = Sut {
+                input: Some(frame(&PROBE)),
+                sent: Sent::default(),
+            };
+            let recorder = RecordingAdapter::wrapping(
+                Box::new(sut),
+                octets_message_echo_configuration::CODECS,
+            );
+            record = Some(recorder.record());
+            Some(Box::new(recorder))
+        },
+        &ModuleParameters::default(),
+    )
+    .expect("the suite declares no module parameter");
+    let recorded: Recorded = record
+        .expect("the case was given its adapter")
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let crossed = [TraceMessage {
+        at: 0,
+        port: "sut".to_string(),
+        message_type: OCTETS.to_string(),
+        payload: TracePayload::Octets(PROBE.to_vec()),
+    }];
+    assert_eq!(recorded.inputs, crossed);
+    assert_eq!(recorded.outputs, crossed);
+
+    let run = case_of(&results, ECHOES);
+    let of_octets = recorded.trace(&suite.name, ECHOES);
+    let mut of_value = of_octets.clone();
+    of_value.inputs[0].payload =
+        TracePayload::Value(sce_rust_runtime::json::Value::Text("00FF10A0".to_string()));
+    for trace in [of_octets, of_value] {
+        let replayed = run_suite_with_traces(
+            &suite,
+            &Features::default(),
+            |test_case: &str| {
+                let mut trace = trace.clone();
+                if test_case != ECHOES {
+                    trace.test_case = test_case.to_string();
+                    trace.inputs.clear();
+                    trace.outputs = None;
+                }
+                Ok(trace)
+            },
+            &ModuleParameters::default(),
+        )
+        .expect("the suite declares no module parameter");
+        assert_eq!(
+            case_of(&replayed, ECHOES).canonical_log(&suite.name),
+            run.canonical_log(&suite.name),
+            "the trace replays to the run it records"
+        );
     }
 }

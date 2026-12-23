@@ -202,7 +202,7 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::C11)?;
     let readers = traced
         .records
         .iter()

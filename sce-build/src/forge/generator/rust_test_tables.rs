@@ -19,7 +19,9 @@
 //! (`super::<name>_sm`), as every generated Rust file reaches its siblings, so
 //! no unit has an import line to leave unread.
 
-use super::rust_test_template::{rust_literal as literal, RustCanonical, RustReading};
+use super::rust_test_template::{
+    rust_literal as literal, rust_octets_read, rust_octets_written, RustCanonical, RustReading,
+};
 use super::test_tables::{
     configuration_rows, execute_rows, module_parameter_defaults, selection_body,
     test_case_configuration, trace_records, EndpointRow,
@@ -178,8 +180,8 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
-    let readers = traced
+    let traced = trace_records(m, imports, Language::Rust)?;
+    let mut readers = traced
         .records
         .iter()
         .map(|record| {
@@ -195,29 +197,51 @@ fn trace_inputs(
                 canonical_value(&canonical, &row.record_type, &canonical.root(), row.scope)
                     .map_err(refused)?;
             Ok(serde_json::json!({
+                "what": "record",
                 "type": record.type_name,
                 "read": format!("read_{}", record.type_name),
                 "canonical": format!("canonical_{}", record.type_name),
                 "payload": rust_record_type(row.record, options),
-                "read_expr": read_expr,
+                "read_result": format!("Ok({read_expr})"),
                 "canonical_expr": canonical_expr,
             }))
         })
         .collect::<Result<Vec<_>, ForgeError>>()?;
-    let inputs = traced
-        .arms
-        .iter()
-        .map(|arm| {
-            serde_json::json!({
-                "port": literal(arm.port),
-                "type": literal(&arm.type_name),
-                "event": event_name(arm.record, options),
-                "read": format!("read_{}", arm.type_name),
-                "canonical": format!("canonical_{}", arm.type_name),
-                "octets": is_codec_message(arm.record),
-            })
+    // docs/adr/0102, amendment of 2026-12-23: the canonical form of the octets
+    // message type is a byte string's.
+    for held in octets_types(m, imports).iter().filter(|held| held.decoded) {
+        let type_name = &held.type_name;
+        readers.push(serde_json::json!({
+            "what": "octets message type",
+            "type": type_name,
+            "read": format!("read_{type_name}"),
+            "canonical": format!("canonical_{type_name}"),
+            "payload": held.value_type(),
+            "read_result": rust_octets_read(type_name, held.max),
+            "canonical_expr": rust_octets_written(),
+        }));
+    }
+    let records = traced.arms.iter().map(|arm| {
+        serde_json::json!({
+            "port": literal(arm.port),
+            "type": literal(&arm.type_name),
+            "event": event_name(arm.record, options),
+            "read": format!("read_{}", arm.type_name),
+            "canonical": format!("canonical_{}", arm.type_name),
+            "octets": is_codec_message(arm.record),
         })
-        .collect();
+    });
+    let octets = traced.octets.iter().map(|arm| {
+        serde_json::json!({
+            "port": literal(arm.port),
+            "type": literal(&arm.type_name),
+            "event": literal(&arm.type_name),
+            "read": format!("read_{}", arm.type_name),
+            "canonical": format!("canonical_{}", arm.type_name),
+            "octets": true,
+        })
+    });
+    let inputs = records.chain(octets).collect();
     let system_ports = traced.system_ports.iter().map(|id| literal(id)).collect();
     Ok((system_ports, inputs, readers))
 }
@@ -283,26 +307,33 @@ fn door_types<'a>(
     types
 }
 
-/// Each octets message type the system ports of the configuration `m` carry
-/// out, once, in document order (docs/adr/0102, amendment of 2026-12-23): the
-/// door hands its octets on as they are.
+/// Each octets message type the system ports of the configuration `m` carry,
+/// once, in document order (docs/adr/0102, amendment of 2026-12-23): decoded
+/// where a port takes it in, and encoded wherever it is carried, each as the
+/// octets it is.
 fn octets_types(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
 ) -> Vec<super::rust_codec_door::OctetsType> {
     let mut types: Vec<super::rust_codec_door::OctetsType> = Vec::new();
     for port in &m.system_ports {
-        let Some(max) = imports
+        let Some((message, max)) = imports
             .iter()
             .find(|import| import.alias == port.port_type)
             .and_then(|import| import.test_port_type.as_ref())
-            .and_then(|port_type| port_type.octets_out())
+            .and_then(|port_type| port_type.octets.as_ref())
+            .and_then(|message| Some((message, message.octets()?)))
         else {
             continue;
         };
-        let type_name = crate::forge::model::octets_type_name(max);
-        if !types.iter().any(|held| held.type_name == type_name) {
-            types.push(super::rust_codec_door::OctetsType { type_name, max });
+        let decoded = message.direction.is_in();
+        match types.iter_mut().find(|held| held.max == max) {
+            Some(held) => held.decoded |= decoded,
+            None => types.push(super::rust_codec_door::OctetsType {
+                type_name: crate::forge::model::octets_type_name(max),
+                max,
+                decoded,
+            }),
         }
     }
     types

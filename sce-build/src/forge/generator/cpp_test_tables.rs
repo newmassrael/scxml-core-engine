@@ -158,7 +158,7 @@ fn trace_inputs(
             &crate::ForgeCompileOptions::default(),
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::Cpp)?;
     let readers = traced
         .records
         .iter()

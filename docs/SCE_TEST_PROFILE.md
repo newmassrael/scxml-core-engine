@@ -998,10 +998,12 @@ A port of `job_port` sends and receives a job's status, `job_status.scxml`, and 
   of the view (ADR 0102 §1.1).
 - `<sce:message type="octets" max-size="N">` names the octets message type of the bound N (ADR 0102, amendment of
   2026-12-23): a message that is its octets, at most N of them, which the system adapter is handed as they are
-  written and no codec encodes, for a test that sends a frame no codec writes. `octets` is a reserved type name, read
+  written and no codec encodes, for a test that sends a frame no codec writes, and which it hands the run as they
+  are and no codec decodes, for a port whose frames no codec reads; a frame past the bound ends the test case with
+  `error`, as one a codec refuses does. `octets` is a reserved type name, read
   from no import, and `max-size`, a positive integer, is required on it and bounds it alone. Its name is
   `octets_<N>`: the type of a message of it in the test log, the event it travels under, and the type the types
-  module declares. A template of it is a template of `bytes[N]`, an octets literal or a bytes expression, sent on a
+  module declares. A template of it is a template of `bytes[N]`, an octets literal or a bytes expression, sent or received on a
   port whose type lists the octets message type of that bound (§11.5).
 - The `in` list of a port type is the set of messages with direction `in` or `inout`, and the `out` list is the set
   with `out` or `inout`. §11.6 checks ports against each other by these lists.
@@ -2166,11 +2168,11 @@ configuration, whose unit generates it (`input`, with the reader of each record 
 the canonical form its writer shares), delivers the inputs due at each instant in the trace's order in step 1, and
 announces the instant of its next one, which step 4 advances to when it is the least. A trace that does not fit the
 test case, an input on a port that is no system port of it, of a type its port does not take, with a value that
-does not belong to its type, or with octets of a type that is no codec type, ends the test case with `error` (P13)
-before it starts; the octets of a codec type are decoded in step 1, and the trace's outputs are not delivered.
+does not belong to its type, or with octets of a type that is no codec type and not the octets message type, ends the test case with `error` (P13)
+before it starts; the octets of either are decoded in step 1, and the trace's outputs are not delivered.
 What crosses the system adapter of a run is recorded by a recorder, an adapter that wraps any other (docs/adr/0102,
 section 3; Rust: `RecordingAdapter`, `record_suite_with_traces`): each input at the `NOW` of the step 1 that takes it,
-as the octets of a codec type, a value handed for one as the octets the codec door encodes it to, or the value of an
+as the octets of a codec type or of the octets message type, a value handed for one as the octets the codec door encodes it to, or the value of an
 event schema, and each send to a system port at its `NOW`, as it crossed; its record is a trace of the test case with
 its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;

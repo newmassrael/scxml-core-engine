@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-23: a tester that takes in one frame:
+     the octets of the probe, which it sends back and passes on, or any other
+     octets, on which it fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="octets_message_listener"
+       datamodel="sce-static" initial="listening">
+  <sce:import kind="test-port-type" src="octets_message_echo_port.scxml" as="EchoPort"/>
+  <sce:import kind="test-template" src="octets_message_probe.scxml" as="Probe"/>
+  <sce:test-port id="sut" type="EchoPort"/>
+  <state id="listening">
+    <transition sce:receive="sut" sce:test-template="Probe" target="heard">
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Probe"/>
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" target="heard">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <final id="heard"/>
+</scxml>

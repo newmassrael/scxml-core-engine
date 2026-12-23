@@ -1972,6 +1972,16 @@ impl TestPortTypeImport {
             .octets()
     }
 
+    /// The bound of its octets message type, where it lists one on its `in`
+    /// list: a frame the system adapter hands the run on a port of it, which
+    /// no codec reads.
+    pub fn octets_in(&self) -> Option<u32> {
+        self.octets
+            .as_ref()
+            .filter(|m| m.direction.is_in())?
+            .octets()
+    }
+
     /// The same port type with the door of each of its codec message types.
     pub fn with_doors(self, doors: crate::forge::codec_door::Doors) -> Self {
         Self { doors, ..self }

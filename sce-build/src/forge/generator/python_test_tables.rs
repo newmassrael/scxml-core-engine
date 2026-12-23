@@ -276,7 +276,7 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::Python)?;
     let mut documents = BTreeSet::new();
     let mut readers = Vec::new();
     for record in &traced.records {

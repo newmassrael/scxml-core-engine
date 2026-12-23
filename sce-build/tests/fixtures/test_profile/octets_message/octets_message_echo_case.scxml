@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.7: the listener run in its configuration. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="octets_message_echo_case"
+       sce:configuration="Echo">
+  <sce:import kind="test-configuration" src="octets_message_echo_configuration.scxml" as="Echo"/>
+</scxml>

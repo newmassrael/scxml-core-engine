@@ -308,14 +308,27 @@ impl CanonicalSpelling for RustCanonical<'_> {
 /// The writer of the canonical form of a message of the octets message type
 /// (docs/adr/0102, amendment of 2026-12-23) whose value the template unit
 /// `unit` builds: a closure over the unit's `Value`, a byte string, written as
-/// every byte string is (`CanonicalSpelling::bytes`). It names no type another
-/// document declares, so no option of the build changes it.
+/// every byte string is (`CanonicalSpelling::bytes`).
 pub(crate) fn rust_octets_canonical(unit: &str) -> String {
+    format!("|value: &{unit}::Value| {}", rust_octets_written())
+}
+
+/// The canonical form of `value`, a message of the octets message type: a byte
+/// string's, as [`rust_octets_canonical`] writes it of a template's value. It
+/// names no type another document declares, so no option of the build changes it.
+pub(super) fn rust_octets_written() -> String {
     let options = crate::ForgeCompileOptions::default();
     let canonical = RustCanonical { options: &options };
+    canonical.bytes(&canonical.root())
+}
+
+/// The reading of `value` as a message of the octets message type `type_name`
+/// of the bound `max` (docs/adr/0102, amendment of 2026-12-23): the canonical
+/// form of a byte string of at most `max` octets, or its refusal.
+pub(super) fn rust_octets_read(type_name: &str, max: u32) -> String {
     format!(
-        "|value: &{unit}::Value| {}",
-        canonical.bytes(&canonical.root())
+        "{FROM_CANONICAL}::bytes(value, {max}, {})",
+        rust_literal(type_name)
     )
 }
 

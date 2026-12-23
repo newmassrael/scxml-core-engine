@@ -211,22 +211,6 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
         })
     };
 
-    // A message of the octets message type is sent and not yet received: the
-    // receive reads the octets the system adapter hands the run with no codec
-    // (docs/adr/0102, amendment of 2026-12-23), which no backend generates.
-    let receivable = |template: TemplateRef| match template.octets {
-        Some(max) => Err(GenerateError::unsupported(format!(
-            "a receive branch of the test component '{}' matches the template '{}', a message \
-             of the octets message type '{}', whose receive is not generated on {} yet \
-             (docs/adr/0102, amendment of 2026-12-23)",
-            model.name,
-            template.alias,
-            crate::forge::model::octets_type_name(max),
-            language.canonical_name()
-        ))),
-        None => Ok(template),
-    };
-
     // P2, P3: each branch a transition on the snapshot event, in its place.
     let mut received: BTreeSet<String> = BTreeSet::new();
     for state in lowered.states.values_mut() {
@@ -239,7 +223,7 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
                 }) => SnapshotBranch::Receive {
                     port: port.clone(),
                     template: if template.template.is_some() {
-                        Some(receivable(template_ref(template, "a receive branch")?)?)
+                        Some(template_ref(template, "a receive branch")?)
                     } else {
                         None
                     },
@@ -717,21 +701,33 @@ mod tests {
     }
 
     /// docs/adr/0102, amendment of 2026-12-23: a template of the octets message
-    /// type is sent where a backend generates a codec message type, carrying
-    /// its bound, and refused by its type's name on any other; its receive is
-    /// refused on every backend.
+    /// type is received and sent where a backend generates a codec message
+    /// type, carrying its bound, and refused by its type's name on any other,
+    /// the send alone too.
     #[test]
-    fn a_template_of_the_octets_message_type_is_sent_where_codec_messages_are_generated() {
+    fn a_template_of_the_octets_message_type_is_lowered_where_codec_messages_are_generated() {
         let mut model = component();
         if let Some(unit) = model.test_templates.get_mut("Done") {
             unit.octets = Some(8);
         }
         for &language in Language::ALL {
-            let refused = lower(&model, language).expect_err("its receive is refused");
-            assert!(
-                format!("{refused:?}").contains("the octets message type 'octets_8'"),
-                "{language:?}: {refused:?}"
-            );
+            let lowered = lower(&model, language);
+            if crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language) {
+                let lowered =
+                    lowered.unwrap_or_else(|why| panic!("{language:?} receives octets: {why:?}"));
+                let taken = lowered.states["waiting"].transitions[0]
+                    .snapshot_branch
+                    .as_ref()
+                    .and_then(SnapshotBranch::template)
+                    .and_then(|template| template.octets);
+                assert_eq!(taken, Some(8), "{language:?}");
+            } else {
+                let refused = lowered.expect_err("an octets message is refused");
+                assert!(
+                    format!("{refused:?}").contains("the octets message type 'octets_8'"),
+                    "{language:?}: {refused:?}"
+                );
+            }
         }
         model
             .states

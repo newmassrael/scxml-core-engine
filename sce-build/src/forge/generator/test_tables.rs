@@ -167,13 +167,15 @@ pub(crate) struct TraceInputRow<'a> {
 /// the records on the `in` list of its type, which a trace may carry on it as
 /// inputs, and the records on its `out` list, which a recorder's outputs of a
 /// trace may carry, each in document order; and the octets message type on
-/// its `out` list, which a recorder's output carries as its octets
-/// (docs/adr/0102, amendment of 2026-12-23).
+/// its `in` list, by its bound, which an input carries as its octets or as
+/// their canonical form, and on its `out` list, which a recorder's output
+/// carries as its octets (docs/adr/0102, amendment of 2026-12-23).
 pub(super) struct SystemPortRow<'a> {
     pub(super) id: &'a str,
     pub(super) inputs: Vec<TraceInputRow<'a>>,
     pub(super) outputs: Vec<&'a ScopedRecord>,
-    pub(super) octets: Option<String>,
+    pub(super) octets_in: Option<u32>,
+    pub(super) octets_out: Option<u32>,
 }
 
 /// Each system port of the test configuration `m` with the records a trace may
@@ -262,9 +264,8 @@ fn system_port_rows<'a>(
                 id: port.id.as_str(),
                 inputs,
                 outputs,
-                octets: port_type
-                    .octets_out()
-                    .map(crate::forge::model::octets_type_name),
+                octets_in: port_type.octets_in(),
+                octets_out: port_type.octets_out(),
             })
         })
         .collect()
@@ -286,6 +287,15 @@ pub(crate) struct TraceArm<'a> {
     pub(crate) record: &'a ScopedRecord,
 }
 
+/// One arm of the `input` of a configuration's unit for a system port whose
+/// type lists the octets message type on its `in` list (docs/adr/0102,
+/// amendment of 2026-12-23): the port, the type's name and its bound.
+pub(crate) struct TraceOctetsArm<'a> {
+    pub(crate) port: &'a str,
+    pub(crate) type_name: String,
+    pub(crate) max: u32,
+}
+
 /// A system port and the name of a record its type's `out` list names: an
 /// output a recorder may write of it (docs/adr/0102, section 2.6); or the name
 /// of the octets message type on that list, whose output is its octets
@@ -304,6 +314,9 @@ pub(crate) struct TraceRecords<'a> {
     /// An arm of `input` per system port and record its type's `in` list
     /// names, in document order.
     pub(crate) arms: Vec<TraceArm<'a>>,
+    /// An arm of `input` per system port whose type lists the octets message
+    /// type on its `in` list, in document order.
+    pub(crate) octets: Vec<TraceOctetsArm<'a>>,
     /// An output per system port and record its type's `out` list names, in
     /// document order, which no unit writes and the check of a trace reads.
     pub(crate) outputs: Vec<TraceOutputArm<'a>>,
@@ -316,14 +329,43 @@ pub(crate) struct TraceRecords<'a> {
 /// configuration `m`, whose imports are `imports` (docs/SCE_TTCN3_LANE.md
 /// §10.2, §10.5), as every backend's unit of it writes them
 /// ([`trace_records_of`], each port type read from the import enrichment).
+///
+/// A system port that carries the octets message type is refused by name on a
+/// `language` that generates no codec door yet
+/// ([`crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]; docs/adr/0102,
+/// amendment of 2026-12-23), whose unit would read it as no type of its port.
 pub(super) fn trace_records<'a>(
     m: &'a TestConfigurationModel,
     imports: &'a [ImportContext],
+    language: crate::generator::Language,
 ) -> Result<TraceRecords<'a>, ForgeError> {
-    trace_records_of(m, |alias| {
+    let port_type_of = |alias: &str| {
         import_of(imports, alias, ForgeKind::TestPortType.as_attr())
             .and_then(|i| i.test_port_type.as_ref())
-    })
+    };
+    if !crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language) {
+        let carried = m.system_ports.iter().find_map(|port| {
+            let message = port_type_of(&port.port_type)?.octets.as_ref()?;
+            Some((port, message.octets()?))
+        });
+        if let Some((port, max)) = carried {
+            return Err(refused(
+                ForgeKind::TestConfiguration,
+                &m.name,
+                m.source_location.as_ref(),
+                format!(
+                    "the type '{}' of the system port '{}' carries the octets message type \
+                     '{}', which is not generated on {} yet (docs/adr/0102, amendment of \
+                     2026-12-23)",
+                    port.port_type,
+                    port.id,
+                    crate::forge::model::octets_type_name(max),
+                    language.canonical_name()
+                ),
+            ));
+        }
+    }
+    trace_records_of(m, port_type_of)
 }
 
 /// The inputs a recorded trace may carry on the system ports of the test
@@ -336,7 +378,8 @@ pub(super) fn trace_records<'a>(
 /// (`crate::ttcn3_export::trace_check`), so both read one table.
 ///
 /// Two records of one name are refused by name, as the types module of the
-/// export would hold them under one name.
+/// export would hold them under one name, and so is a record of the name of
+/// an octets message type the system ports carry.
 pub(crate) fn trace_records_of<'a>(
     m: &'a TestConfigurationModel,
     port_type_of: impl Fn(&str) -> Option<&'a TestPortTypeImport>,
@@ -377,6 +420,41 @@ pub(crate) fn trace_records_of<'a>(
             });
         }
     }
+    for port in &ports {
+        for max in [port.octets_in, port.octets_out].into_iter().flatten() {
+            let octets = crate::forge::model::octets_type_name(max);
+            let named_alike = ports
+                .iter()
+                .flat_map(|port| {
+                    let inputs = port.inputs.iter().map(|input| input.record);
+                    inputs.chain(port.outputs.iter().copied())
+                })
+                .find(|record| log_type_name(record) == octets);
+            if let Some(record) = named_alike {
+                return Err(refused(
+                    ForgeKind::TestConfiguration,
+                    &m.name,
+                    m.source_location.as_ref(),
+                    format!(
+                        "two types its system ports carry are named '{octets}': {} and the \
+                         octets message type of the system port '{}'",
+                        record.identity, port.id
+                    ),
+                ));
+            }
+        }
+    }
+    let octets = ports
+        .iter()
+        .filter_map(|port| {
+            let max = port.octets_in?;
+            Some(TraceOctetsArm {
+                port: port.id,
+                type_name: crate::forge::model::octets_type_name(max),
+                max,
+            })
+        })
+        .collect();
     let outputs = ports
         .iter()
         .flat_map(|port| {
@@ -385,9 +463,9 @@ pub(crate) fn trace_records_of<'a>(
                 type_name: log_type_name(record),
                 octets: false,
             });
-            let octets = port.octets.iter().map(|type_name| TraceOutputArm {
+            let octets = port.octets_out.map(|max| TraceOutputArm {
                 port: port.id,
-                type_name: type_name.clone(),
+                type_name: crate::forge::model::octets_type_name(max),
                 octets: true,
             });
             records.chain(octets)
@@ -396,6 +474,7 @@ pub(crate) fn trace_records_of<'a>(
     Ok(TraceRecords {
         system_ports: ports.iter().map(|port| port.id).collect(),
         arms,
+        octets,
         outputs,
         records,
     })

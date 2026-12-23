@@ -178,7 +178,7 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports)?;
+    let traced = trace_records(m, imports, Language::Kotlin)?;
     let readers = traced
         .records
         .iter()

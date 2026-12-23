@@ -713,11 +713,12 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
 }
 
 /// docs/adr/0102, amendment of 2026-12-23: the suite of
-/// `fixtures/test_profile/octets_message` reaches two port types that list the
-/// octets message type of the bound 16. The types module declares it once, a
+/// `fixtures/test_profile/octets_message` reaches three port types that list
+/// the octets message type of the bound 16. The types module declares it once, a
 /// named octetstring subtype, with its codec functions, whose binding encodes
-/// it as itself; each port type lists it by its name, and the template of
-/// `bytes[16]` the tester sends is of it.
+/// it as itself; each port type lists it by its name, one of them both ways,
+/// and the template of `bytes[16]` the tester sends and the listener receives
+/// is of it.
 #[test]
 fn the_octets_message_type_of_one_bound_is_declared_once() {
     let export = exported(&octets_message_suite());
@@ -747,6 +748,12 @@ type record octets_message_ack {{
         "type port octets_message_aux_port message {
   out octets_16;
   in octets_message_ack;
+}"
+    );
+    assert_eq!(
+        definition(&export.port_types, "octets_message_echo_port"),
+        "type port octets_message_echo_port message {
+  inout octets_16;
 }"
     );
     assert_eq!(

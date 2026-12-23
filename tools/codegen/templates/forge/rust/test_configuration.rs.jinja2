@@ -111,15 +111,15 @@ pub fn module_parameters() -> Vec<String> {
    so a host reads and writes a record's form with them as the runner does. #}
 {% for reader in readers %}
 
-/// The record `{{ reader.type }}` read from the canonical form of the test log
+/// The {{ reader.what }} `{{ reader.type }}` read from the canonical form of the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5), as a recorded input trace holds it (docs/SCE_TTCN3_LANE.md
 /// §10.3), or refused, naming where its value does not belong to its type. The inverse of
 /// `{{ reader.canonical }}`.
 pub fn {{ reader.read }}(value: &::sce_rust_runtime::json::Value) -> Result<{{ reader.payload }}, ::sce_rust_runtime::test::TraceRefusal> {
-    Ok({{ reader.read_expr }})
+    {{ reader.read_result }}
 }
 
-/// The record `{{ reader.type }}` in the canonical form of the test log
+/// The {{ reader.what }} `{{ reader.type }}` in the canonical form of the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5), which a message of it a trace hands the run carries.
 pub fn {{ reader.canonical }}(value: &{{ reader.payload }}) -> ::sce_rust_runtime::json::Value {
     {{ reader.canonical_expr }}
@@ -129,10 +129,10 @@ pub fn {{ reader.canonical }}(value: &{{ reader.payload }}) -> ::sce_rust_runtim
 /// The reader of the inputs of a recorded trace (docs/SCE_TTCN3_LANE.md §10.2,
 /// `sce_rust_runtime::test::InputReader`): what an input of the record type `type_name` on the
 /// system port `system_port` hands the run, its value read from the canonical form, or the
-/// octets of a codec type as they are, which the run decodes with the codec door (docs/adr/0102,
-/// section 2.1). Refused, naming why, where the configuration has no such system port, the `in`
+/// octets of a codec type or of the octets message type as they are, which the run decodes with
+/// the codec door (docs/adr/0102, section 2.1). Refused, naming why, where the configuration has no such system port, the `in`
 /// list of its type does not name the type, the value does not belong to it, or the input holds
-/// octets, which only a codec type is given as.
+/// octets, which only a type of these two kinds is given as.
 {% if inputs %}
 pub fn input(system_port: &str, type_name: &str, payload: &::sce_rust_runtime::test::TracePayload) -> Result<::sce_rust_runtime::test::Crossing, ::sce_rust_runtime::test::TraceRefusal> {
     match (system_port, type_name) {
@@ -157,7 +157,7 @@ pub fn input(system_port: &str, type_name: &str, _payload: &::sce_rust_runtime::
 
 {# docs/adr/0102, section 2.2: the codec door, each codec type read and written by the
    codec's own generated decode and encode, its value converted to and from the type's
-   record view. #}
+   record view, and each octets message type as its octets. #}
 {% for item in door_items %}
 
 {{ item }}
@@ -171,7 +171,8 @@ pub fn input(system_port: &str, type_name: &str, _payload: &::sce_rust_runtime::
 {{ door_encode }}
 
 /// The codec door of the configuration (docs/adr/0102, section 2.2): the decode and the encode of
-/// each codec type its system ports carry, each by the codec's own generated decode and encode.
+/// each codec type its system ports carry, each by the codec's own generated decode and encode, and
+/// of each octets message type they carry, as the octets it is.
 pub const CODECS: ::sce_rust_runtime::test::Codecs = ::sce_rust_runtime::test::Codecs {
 {% if door_decode %}
     decode: decode_octets,

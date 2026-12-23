@@ -22,13 +22,14 @@
 //!   table every backend's unit of the configuration writes its `input` from
 //!   (`trace_records_of`), and said in the words of the Rust runtime's
 //!   refusal (`TraceRefusal::not_an_input`);
-//! - an input holds `octets` and its type is no codec type
-//!   (`test-profile/trace-octets`, docs/adr/0102, section 2.6), said in the
+//! - an input holds `octets` and its type is no codec type and not the octets
+//!   message type (`test-profile/trace-octets`, docs/adr/0102, section 2.6 and
+//!   the amendment of 2026-12-23), said in the
 //!   words of the Rust runtime's refusal (`TraceRefusal::octets_of_no_codec`);
 //!   octets are not decoded, since a codec failure is an outcome of the run;
 //! - an output's `port` is no system port, its `type` is not on the `out`
 //!   list of that port's type (`TraceRefusal::not_an_output`), or it holds
-//!   `octets` and its type is no codec type;
+//!   `octets` and its type is of neither kind;
 //! - an input's `value` does not belong to its record type. The value is read
 //!   as the generated Rust reader of the record reads it, by the runtime's own
 //!   reader of each form (`sce_rust_runtime::test::from_canonical`), in the
@@ -201,6 +202,29 @@ pub fn check_trace(
         // The words the player adds to a reader's refusal of an input
         // (`TraceAdapter::replaying`).
         let of_input = |why: &str| format!("input {index}, at {}: {why}", input.at);
+        // docs/adr/0102, amendment of 2026-12-23: an input of the octets
+        // message type is its octets, which the run reads whatever their
+        // count, a frame past the bound an outcome of it; or their canonical
+        // form, a byte string's, held to the bound as every value is.
+        if let Some(arm) = traced
+            .octets
+            .iter()
+            .find(|arm| arm.port == input.port && arm.type_name == input.message_type)
+        {
+            if let TracePayload::Value(value) = &input.payload {
+                let read =
+                    from_canonical::bytes::<Vec<u8>>(value, arm.max as usize, &arm.type_name);
+                if let Err(refusal) = read {
+                    refusals.push(placed(
+                        TraceRule::Value,
+                        format!("/inputs/{index}/value"),
+                        token(value),
+                        of_input(refusal.reason()),
+                    ));
+                }
+            }
+            continue;
+        }
         let Some(arm) = traced
             .arms
             .iter()

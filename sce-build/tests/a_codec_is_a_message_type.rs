@@ -627,6 +627,128 @@ fn a_codec_message_type_is_generated_or_refused_by_name() {
     );
 }
 
+/// The configuration `name` in `dir` generated on `language`, its files as one
+/// text, or the code and the text of its refusal.
+fn configuration_text(
+    dir: &Path,
+    name: &str,
+    language: Language,
+) -> Result<String, (String, String)> {
+    sce_build::compile_forge_file(&dir.join(name), language, &[], &options())
+        .map(|output| {
+            output
+                .files
+                .iter()
+                .map(|(_, content)| content.as_str())
+                .collect()
+        })
+        .map_err(|err| {
+            let (code, text) = refusal(&err.error);
+            (code.to_string(), text)
+        })
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: a configuration whose system port
+/// takes the octets message type in declares its decode, its encode and the
+/// reader of its canonical form in Rust, one that only sends it the encode
+/// alone; a backend that generates no codec door refuses both by the type's
+/// name.
+#[test]
+fn a_configuration_of_the_octets_message_type_is_generated_or_refused_by_name() {
+    let dir = fixtures().with_file_name("octets_message");
+    let both = "octets_message_echo_configuration.scxml";
+    let sent = "octets_message_configuration.scxml";
+    let text = configuration_text(&dir, both, Language::Rust)
+        .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    for needle in [
+        "fn decode_octets_16(octets: &[u8])",
+        "fn encode_octets_16(message: &::sce_rust_runtime::test::Message)",
+        "\"octets_16\" => Some(decode_octets_16(octets)),",
+        "fn read_octets_16(",
+        "fn canonical_octets_16(",
+        "decode: decode_octets,",
+    ] {
+        assert!(text.contains(needle), "`{needle}` in:\n{text}");
+    }
+    let text = configuration_text(&dir, sent, Language::Rust)
+        .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    assert!(text.contains("fn encode_octets_16("), "{text}");
+    assert!(!text.contains("fn decode_octets_16("), "{text}");
+    assert!(!text.contains("fn read_octets_16("), "{text}");
+
+    for language in [
+        Language::C11,
+        Language::Cpp,
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+        Language::Swift,
+    ] {
+        for name in [both, sent] {
+            let (code, text) = configuration_text(&dir, name, language)
+                .expect_err("a configuration of the octets message type is refused");
+            assert_eq!(
+                code,
+                DiagnosticCode::GenerateUnsupportedFeature.as_str(),
+                "{language:?} {name}: {text}"
+            );
+            assert!(
+                text.contains("carries the octets message type 'octets_16'"),
+                "{language:?} {name}: {text}"
+            );
+        }
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: a record the system ports carry
+/// under the name of an octets message type they carry too would be one name
+/// for two types in the test log, so the configuration is refused.
+#[test]
+fn a_record_named_as_an_octets_message_type_is_refused() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let document = |name: &str, attributes: &str, body: &str| {
+        let text = format!(
+            "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+             version=\"1.0\" name=\"{name}\" {attributes}>{body}</scxml>"
+        );
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text).expect("write a document");
+    };
+    document(
+        "octets_16",
+        "sce:kind=\"event-schema\" sce:event-name=\"octets.sixteen\"",
+        "<datamodel><data id=\"count\" sce:type=\"uint8\" sce:direction=\"in\"/></datamodel>",
+    );
+    document(
+        "alike_port",
+        "sce:kind=\"test-port-type\"",
+        "<sce:import kind=\"event-schema\" src=\"octets_16.scxml\" as=\"Alike\"/>\
+         <sce:message type=\"octets\" max-size=\"16\" direction=\"out\"/>\
+         <sce:message type=\"Alike\" direction=\"in\"/>",
+    );
+    document(
+        "alike_tester",
+        "sce:kind=\"test-component\" datamodel=\"sce-static\" initial=\"passing\"",
+        "<sce:import kind=\"test-port-type\" src=\"alike_port.scxml\" as=\"AlikePort\"/>\
+         <sce:test-port id=\"sut\" type=\"AlikePort\"/>\
+         <state id=\"passing\"><transition target=\"passed\">\
+         <sce:setverdict value=\"pass\"/></transition></state><final id=\"passed\"/>",
+    );
+    document(
+        "alike_configuration",
+        "sce:kind=\"test-configuration\"",
+        "<sce:import kind=\"test-component\" src=\"alike_tester.scxml\" as=\"Tester\"/>\
+         <sce:import kind=\"test-port-type\" src=\"alike_port.scxml\" as=\"AlikePort\"/>\
+         <sce:mtc type=\"Tester\"/><sce:system-port id=\"sut\" type=\"AlikePort\"/>\
+         <sce:map component=\"mtc\" port=\"sut\" system-port=\"sut\"/>",
+    );
+    let (_, text) = configuration_text(dir.path(), "alike_configuration.scxml", Language::Rust)
+        .expect_err("two types of one name are refused");
+    assert!(
+        text.contains("two types its system ports carry are named 'octets_16'"),
+        "{text}"
+    );
+}
+
 /// docs/adr/0102, section 1.1: a test component that receives a codec message
 /// type, its branch reading the message, is generated in Rust: the machine
 /// holds every record the view derives, the enum its field names and the enum
