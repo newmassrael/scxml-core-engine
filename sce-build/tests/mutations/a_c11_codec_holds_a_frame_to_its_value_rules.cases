@@ -31,7 +31,9 @@ mutation_tests -p sce-build --features cli --test a_value_constraint_is_refused_
 mutation_targets tools/codegen/templates/forge/c/codec.h.jinja2
 mutation_targets sce-build/src/forge/generator.rs
 mutation_targets sce-build/src/forge/generator/c11_source.rs
-mutation_targets backends/c/forge-runtime/include/sce/c/forge/codec.h
+# Read at run time: the C compiler the test runs reads the header off this tree,
+# and no Rust binary of the round compiles it in.
+mutation_runtime_targets backends/c/forge-runtime/include/sce/c/forge/codec.h
 mutation_oracles sce-build/tests/a_value_constraint_is_refused_by_decode_and_encode.rs
 
 # The streamed decode reads each number and compares none. Killed by the
@@ -82,12 +84,16 @@ edit("sce-build/src/forge/generator.rs",
         "",''')
 PY
 
-# Killed by the values the driver encodes, each of which breaks one rule.
+# The checks are written where no one reads them, rather than never written:
+# `value_checks` is called from one place, and a mutant that drops the call
+# leaves it dead code, which does not compile under `-D warnings`. Killed by the
+# values the driver encodes, each of which breaks one rule.
 mutation_case "the C11 encode writes a value that breaks a rule" <<'PY'
 edit("sce-build/src/forge/generator/c11_source.rs",
      r'''    value_checks(plan, &read, &mut out);
 ''',
-     r'''''')
+     r'''    value_checks(plan, &read, &mut String::new());
+''')
 PY
 
 # The runtime finds a byte other than zero where there is a byte at all.
