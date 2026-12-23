@@ -84,6 +84,15 @@ compiled-documents = ["dep:sce-nostd-compiled-machine"]
 # `second-machine`, so each image enables exactly the machines it links.
 compiled-second-machine = ["compiled-documents", "dep:sce-nostd-compiled-second"]
 compiled-form = ["compiled-documents"]
+# The runtime's log records (docs/adr/0244), weighed by the gate's step of that
+# name. With `log-sink` the image installs a sink, so every record the engine
+# makes is handed to it as numbers, and the image must hold no template and no
+# formatting, as the image with neither feature must not. With `log-facade`
+# the runtime writes each record as its template's text through `log`: the
+# control, which shows the reading finds the templates and the formatting
+# where they are.
+log-sink = ["sce-rust-runtime/log-sink"]
+log-facade = ["sce-rust-runtime/log"]
 
 # Release, because a debug build measures the inliner's day off. The consumer
 # reports on `--release`, and a footprint compared across two profiles is two

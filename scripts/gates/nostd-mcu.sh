@@ -613,6 +613,74 @@ read -r compiled_one compiled_machine < <(
 printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one machine, %d of each machine more\n' \
     "$(( tables_one - compiled_one ))" "$(( tables_machine - compiled_machine ))"
 
+# The runtime's log records (docs/adr/0244): a record is an event's number, its
+# level and its values, handed to a sink, and only the runtime's `log` feature
+# writes it as text, through the template of its event. So an image that asks
+# for no feature, and one that installs a sink and so pays for every record the
+# engine makes, must hold no template and none of the formatting the text would
+# need. A template is found by its longest run of literal text in the image's
+# bytes, and formatting by a symbol of `core::fmt`. The image with `log` is the
+# control: it must hold every template and link formatting, or the reading
+# finds nothing anywhere and proves nothing.
+sce_gate_step "log seam (no template and no formatting without the log feature)"
+LOG_CATALOG="backends/rust/runtime/sce-runtime.log-catalog.json"
+# How many of the catalog's templates the image holds, and of how many.
+sce_log_templates_held() {
+    python3 - "$LOG_CATALOG" "$FOOTPRINT_LIB" <<'PY'
+import json
+import sys
+
+catalog = json.load(open(sys.argv[1], encoding="utf-8"))
+image = open(sys.argv[2], "rb").read()
+held = 0
+for event in catalog["events"]:
+    text, runs, run, at = event["template"], [], "", 0
+    while at < len(text):
+        if text.startswith("{{", at) or text.startswith("}}", at):
+            run += text[at]
+            at += 2
+        elif text.startswith("{}", at):
+            runs.append(run)
+            run = ""
+            at += 2
+        else:
+            run += text[at]
+            at += 1
+    runs.append(run)
+    if max(runs, key=len).encode("utf-8") in image:
+        held += 1
+print(held, len(catalog["events"]))
+PY
+}
+# The defined symbols of `core::fmt` the image links.
+sce_log_formatting() {
+    nm -C --defined-only "$FOOTPRINT_LIB" 2>/dev/null | grep -c 'core::fmt::' || true
+}
+sce_log_image() {
+    local label="$1"; shift
+    local bytes held total formatting
+    bytes="$(sce_footprint_image "log seam, $label" "$@")"
+    read -r held total < <(sce_log_templates_held) \
+        || sce_gate_fail "log seam: the catalog could not be read ($label)"
+    formatting="$(sce_log_formatting)"
+    printf '  [nostd-mcu] log seam, %-10s %d byte(s), %d of %d template(s), %d core::fmt symbol(s)\n' \
+        "$label:" "$bytes" "$held" "$total" "$formatting" >&2
+    echo "$bytes $held $total $formatting"
+}
+read -r plain_bytes plain_held log_total plain_fmt < <(sce_log_image "no sink") \
+    || sce_gate_fail "log seam, no sink"
+read -r sink_bytes sink_held _ sink_fmt < <(sce_log_image "a sink" --features log-sink) \
+    || sce_gate_fail "log seam, a sink"
+read -r _ facade_held _ facade_fmt < <(sce_log_image "log" --features log-facade) \
+    || sce_gate_fail "log seam, log"
+(( log_total > 0 && facade_held == log_total && facade_fmt > 0 )) \
+    || sce_gate_fail "log seam: the image with \`log\` holds $facade_held of $log_total templates and $facade_fmt core::fmt symbols; the reading is blind"
+(( plain_held == 0 && plain_fmt == 0 )) \
+    || sce_gate_fail "log seam: the image with no sink holds $plain_held template(s) and $plain_fmt core::fmt symbol(s) (nm -C --defined-only $FOOTPRINT_LIB names them)"
+(( sink_held == 0 && sink_fmt == 0 )) \
+    || sce_gate_fail "log seam: the image with a sink holds $sink_held template(s) and $sink_fmt core::fmt symbol(s); a record reaches it as text"
+printf '  [nostd-mcu] log seam: a sink costs %d byte(s)\n' "$(( sink_bytes - plain_bytes ))"
+
 # The frame of a codec's lent decode on the target, which the engine's stack
 # above does not reach: a bare-metal client measured a put's `decode_into` at
 # 1,416 bytes while its group read its lists into locals, and the decode now
