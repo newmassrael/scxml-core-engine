@@ -4299,6 +4299,13 @@ pub trait StaticTarget {
     fn assign_string(&self, target: &str, value: &str) -> String {
         self.assign(target, value)
     }
+    /// `value`, a text as a composed walk makes it
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::unit_whole`]), as
+    /// [`Self::assign_string`] takes one: the same, the default, for a target
+    /// whose expressions read a text in the type it is held in.
+    fn made_text(&self, value: &str) -> String {
+        value.to_string()
+    }
     /// `target = value` for a byte string, `value` being the bytes it was held to
     /// the bound as. The assignment of any other value by default.
     fn assign_bytes(&self, target: &str, value: &str) -> String {
@@ -5174,8 +5181,10 @@ pub trait StaticTarget {
     /// value redirect (docs/SCE_TEST_PROFILE.md §11.5), each writing a part of
     /// the message into a variable, which run once the statement holds the
     /// message, before the microstep exits anything, as TTCN-3 stores a
-    /// redirect before the alternative's block runs; a branch that stores
-    /// anything holds its message whether or not its content reads it.
+    /// redirect before the alternative's block runs. They read the value the
+    /// statement binds ([`Self::received_binding`]), so a branch that stores
+    /// parts of a message its content does not read has no `payload`, and the
+    /// machine declares nothing to hold the message in.
     fn take_branch(
         &self,
         _machine: &str,
@@ -5188,10 +5197,12 @@ pub trait StaticTarget {
     /// docs/SCE_TEST_PROFILE.md §12.3: the name the statement taking a receive
     /// branch ([`Self::take_branch`]) binds the value of the message to, as
     /// the unit of its record declares it, where the branch's content reads a
-    /// composed message: what the machine's value of the message is made from
-    /// ([`crate::forge::composed_lowering::fields_from_unit`]). `None` for a
-    /// target that makes no machine's value of a composed message, which
-    /// refuses such a branch by name.
+    /// composed message or its value redirect stores a part of one: what the
+    /// machine's value of the message is made from
+    /// ([`crate::forge::composed_lowering::fields_from_unit`]), and what each
+    /// part is read of ([`crate::forge::composed_lowering::part_at_unit_path`]).
+    /// `None` for a target that makes no machine's value of a composed message,
+    /// which refuses such a branch by name.
     fn received_binding(&self) -> Option<&'static str> {
         None
     }
@@ -5487,30 +5498,35 @@ const KOTLIN_RECEIVED_VALUE: &str = "sceValue";
 impl KotlinTarget {
     /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive branch
     /// on `port` with `template`, which remove the head of the port, bind its
-    /// value as the template's unit holds it to [`KOTLIN_RECEIVED_VALUE`], and
-    /// hold the machine's payload class of `copies`, each a member of it by its
-    /// id with its value, in the field the content reads `_event.data` through.
+    /// value as the template's unit holds it to [`KOTLIN_RECEIVED_VALUE`], hold
+    /// the machine's payload class of `copies`, each a member of it by its id
+    /// with its value, in the field the content reads `_event.data` through,
+    /// where the content reads the message, and run `stores`.
     fn received_record(
         &self,
         machine: &str,
         port: &str,
         template: &TemplateRef,
-        copies: &[(String, String)],
+        copies: Option<&[(String, String)]>,
         stores: &[String],
     ) -> String {
-        let record = self.record_value(
-            &crate::forge::generator::kotlin_payload_class(machine, &template.event),
-            copies,
-        );
+        let held = copies.map_or_else(String::new, |copies| {
+            format!(
+                "\n{} = {}",
+                kotlin_payload_field(&template.event),
+                self.record_value(
+                    &crate::forge::generator::kotlin_payload_class(machine, &template.event),
+                    copies
+                )
+            )
+        });
         let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
         format!(
             "val sceMessage = {KOTLIN_TEST_CONTEXT}.receive({})\n\
              val {KOTLIN_RECEIVED_VALUE} = checkNotNull(sceMessage.valueAs<{}>()) {{ \
-             \"a receive branch takes the message its guard matched\" }}\n\
-             {} = {record}{stored}",
+             \"a receive branch takes the message its guard matched\" }}{held}{stored}",
             kotlin_text(port),
-            kotlin_test_template(&template.unit, "Value"),
-            kotlin_payload_field(&template.event)
+            kotlin_test_template(&template.unit, "Value")
         )
     }
 
@@ -6663,7 +6679,7 @@ impl StaticTarget for KotlinTarget {
                         Some((f.id.clone(), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
             // A record that holds a composition: each member of the payload
             // class made from the unit's value by the walk of its type
@@ -6675,10 +6691,22 @@ impl StaticTarget for KotlinTarget {
                     template: Some(template),
                 },
                 Some(ReceivedMessage::Composed(members)),
-            ) => self.received_record(machine, port, template, members, stores),
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            ) => self.received_record(machine, port, template, Some(members), stores),
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => {
                 format!("{KOTLIN_TEST_CONTEXT}.receive({})", kotlin_text(port))
             }
@@ -7150,6 +7178,40 @@ fn rust_test_template_module(unit: &str) -> String {
 }
 
 impl RustTarget {
+    /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive branch
+    /// on `port` with `template`, which remove the head of the port, bind its
+    /// value as the template's unit holds it to [`RUST_RECEIVED_VALUE`], hold
+    /// the machine's payload struct of `copies`, each a member of it by its id
+    /// with its value, in the policy's `taken_message`, where the content reads
+    /// the message, and run `stores`.
+    fn received_record(
+        &self,
+        machine: &str,
+        port: &str,
+        template: &TemplateRef,
+        copies: Option<&[(String, String)]>,
+        stores: &[String],
+    ) -> String {
+        let held = copies.map_or_else(String::new, |copies| {
+            format!(
+                "\nself.taken_message = {machine}Payload::{}({});",
+                filters::to_event_variant(template.event.clone()),
+                self.record_value(
+                    &crate::forge::generator::rust_payload_struct(machine, &template.event),
+                    copies
+                )
+            )
+        });
+        let unit = rust_test_template_module(&template.unit);
+        let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
+        format!(
+            "let sce_message = {RUST_TEST_CONTEXT}.receive({});\n\
+             let {RUST_RECEIVED_VALUE} = sce_message.value_as::<{unit}::Value>().expect(\
+             \"a receive branch takes the message its guard matched\");{held}{stored}",
+            rust_text(port)
+        )
+    }
+
     /// `lines` as the text of one expression spread over several lines, each as
     /// it was given — indentation included, for the statements rustfmt leaves
     /// as they are (one carrying the long message of a raised error). A line
@@ -10295,24 +10357,23 @@ impl StaticTarget for RustTarget {
                     }
                     ReceivedMessage::Composed(members) => members.clone(),
                 };
-                let unit = rust_test_template_module(&template.unit);
-                let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
-                format!(
-                    "let sce_message = {RUST_TEST_CONTEXT}.receive({});\n\
-                     let {RUST_RECEIVED_VALUE} = sce_message.value_as::<{unit}::Value>().expect(\
-                     \"a receive branch takes the message its guard matched\");\n\
-                     self.taken_message = {machine}Payload::{}({});{stored}",
-                    rust_text(port),
-                    filters::to_event_variant(template.event.clone()),
-                    self.record_value(
-                        &crate::forge::generator::rust_payload_struct(machine, &template.event),
-                        &members
-                    )
-                )
+                self.received_record(machine, port, template, Some(&members), stores)
             }
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => {
                 format!("{RUST_TEST_CONTEXT}.receive({});", rust_text(port))
             }
@@ -14729,7 +14790,7 @@ pub fn lower(
                 &rewrites,
             )? && payload.is_some()
             {
-                payload_events.insert(trigger.clone());
+                payload_events.insert(trigger);
                 transition.content_reads_payload = true;
             }
             // docs/SCE_TEST_PROFILE.md §12.3: a branch of a test component is
@@ -14737,11 +14798,7 @@ pub fn lower(
             // taking it runs the statement that removes what it matched before
             // its content.
             if let Some(branch) = transition.snapshot_branch.clone() {
-                // A take that holds the message holds it in the payload
-                // channel of its record's event.
-                if lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)? {
-                    payload_events.insert(trigger);
-                }
+                lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)?;
             }
         }
         rewrites.open_payload(None, None, None, None);
@@ -19432,32 +19489,38 @@ impl CppTarget<'_> {
     /// `port` with `template`, which removes the head of the port, binds its
     /// value as the template's unit holds it to [`CPP_RECEIVED_VALUE`], copies
     /// `copies`, each a member of the payload by its id with its value, into
-    /// the member the payload channel holds its record's event in, and sets the
-    /// tag that says the channel holds it.
+    /// the member the payload channel holds its record's event in and sets the
+    /// tag that says the channel holds it, where the content reads the message,
+    /// and runs `stores`.
     fn received_record(
         &self,
         machine: &str,
         port: &str,
         template: &TemplateRef,
-        copies: &[(String, String)],
+        copies: Option<&[(String, String)]>,
         stores: &[String],
     ) -> String {
         let unit = cpp_test_template_namespace(&template.unit);
-        let member = self.payload_accessor(&template.event);
         let stored: String = stores
             .iter()
             .map(|store| format!("    {store}\n"))
             .collect();
-        let copies: String = copies
-            .iter()
-            .map(|(id, value)| format!("    {member}.{id} = {value};\n"))
-            .collect();
+        let held = copies.map_or_else(String::new, |copies| {
+            let member = self.payload_accessor(&template.event);
+            let copies: String = copies
+                .iter()
+                .map(|(id, value)| format!("    {member}.{id} = {value};\n"))
+                .collect();
+            format!(
+                "{copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n",
+                filters::to_event_variant(template.event.clone())
+            )
+        });
         format!(
             "{{\n    const ::SCE::Test::Message sceMessage = {CPP_TEST_CONTEXT}->receive({});\n    \
              const auto &{CPP_RECEIVED_VALUE} = sceMessage.value.get<{unit}::Value>();\n\
-             {copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n{stored}}}",
-            cpp_text(port),
-            filters::to_event_variant(template.event.clone())
+             {held}{stored}}}",
+            cpp_text(port)
         )
     }
 
@@ -21099,7 +21162,7 @@ impl StaticTarget for CppTarget<'_> {
                         )
                     })
                     .collect();
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
             // A record that holds a composition: each member of the payload
             // made from the unit's value by the walk of its type
@@ -21111,10 +21174,22 @@ impl StaticTarget for CppTarget<'_> {
                     template: Some(template),
                 },
                 Some(ReceivedMessage::Composed(members)),
-            ) => self.received_record(machine, port, template, members, stores),
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            ) => self.received_record(machine, port, template, Some(members), stores),
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => {
                 format!("{CPP_TEST_CONTEXT}->receive({});", cpp_text(port))
             }
@@ -21390,31 +21465,37 @@ pub struct GoTarget<'a> {
 impl GoTarget<'_> {
     /// docs/SCE_TEST_PROFILE.md §12.3: the statement taking the receive branch
     /// on `port` with `template`, which removes the head of the port, binds its
-    /// value as the template's unit holds it to [`GO_RECEIVED_VALUE`], and
-    /// holds the machine's payload struct of `copies`, each a member of it by
-    /// its Go name with its value, in the policy's field the content reads
-    /// `_event.data` through. One statement, a block of its own, so its locals
-    /// stand beside none of the content's.
+    /// value as the template's unit holds it to [`GO_RECEIVED_VALUE`], holds
+    /// the machine's payload struct of `copies`, each a member of it by its Go
+    /// name with its value, in the policy's field the content reads
+    /// `_event.data` through, where the content reads the message, and runs
+    /// `stores`. One statement, a block of its own, so its locals stand beside
+    /// none of the content's.
     fn received_record(
         &self,
         machine: &str,
         port: &str,
         template: &TemplateRef,
-        copies: &[(String, String)],
+        copies: Option<&[(String, String)]>,
         stores: &[String],
     ) -> String {
-        let record = self.record_value(
-            &crate::forge::generator::go_payload_struct(machine, &template.event),
-            copies,
-        );
+        let held = copies.map_or_else(String::new, |copies| {
+            format!(
+                "; {} = {}",
+                self.payload_accessor(&template.event),
+                self.record_value(
+                    &crate::forge::generator::go_payload_struct(machine, &template.event),
+                    copies
+                )
+            )
+        });
         let stored: String = stores.iter().map(|store| format!("; {store}")).collect();
         format!(
             "{{ {GO_RECEIVED_VALUE}, sceTaken := {GO_TEST_RUNTIME}.ValueAs[{}]({GO_TEST_CONTEXT}.\
              Receive({})); if !sceTaken {{ panic(\"a receive branch takes the message its guard \
-             matched\") }}; {} = {record}{stored} }}",
+             matched\") }}{held}{stored} }}",
             go_test_template(&template.unit, "Value"),
-            go_text(port),
-            self.payload_accessor(&template.event)
+            go_text(port)
         )
     }
 
@@ -22965,7 +23046,7 @@ impl StaticTarget for GoTarget<'_> {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
             // A record that holds a composition: each member of the payload
             // struct made from the unit's value by the walk of its type
@@ -22982,11 +23063,23 @@ impl StaticTarget for GoTarget<'_> {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => {
                 format!("{GO_TEST_CONTEXT}.Receive({})", go_text(port))
             }
@@ -23177,30 +23270,35 @@ impl PythonTarget {
     /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive
     /// branch on `port` with `template`, which remove the head of the port
     /// into [`PYTHON_TEST_MESSAGE`], hold its value to the template's unit's
-    /// type, and hold the machine's payload class of `copies`, each a field of
-    /// it by its id with its value, in the member the content reads
-    /// `_event.data` through.
+    /// type, hold the machine's payload class of `copies`, each a field of it
+    /// by its id with its value, in the member the content reads `_event.data`
+    /// through, where the content reads the message, and run `stores`.
     fn received_record(
         &self,
         machine: &str,
         port: &str,
         template: &TemplateRef,
-        copies: &[(String, String)],
+        copies: Option<&[(String, String)]>,
         stores: &[String],
     ) -> String {
-        let record = self.record_value(
-            &crate::forge::generator::python_payload_class(machine, &template.event),
-            copies,
-        );
+        let held = copies.map_or_else(String::new, |copies| {
+            format!(
+                "\n{} = {}",
+                self.payload_accessor(&template.event),
+                self.record_value(
+                    &crate::forge::generator::python_payload_class(machine, &template.event),
+                    copies
+                )
+            )
+        });
         let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
         format!(
             "{PYTHON_TEST_MESSAGE} = {PYTHON_TEST_CONTEXT}.receive({})\n\
              if not isinstance({PYTHON_RECEIVED_VALUE}, {}):\n    \
-             raise RuntimeError(\"a receive branch takes the message its guard matched\")\n\
-             {} = {record}{stored}",
+             raise RuntimeError(\"a receive branch takes the message its guard matched\")\
+             {held}{stored}",
             python_text(port),
-            python_test_template(&template.unit, "Value"),
-            self.payload_accessor(&template.event)
+            python_test_template(&template.unit, "Value")
         )
     }
 
@@ -24404,7 +24502,7 @@ impl StaticTarget for PythonTarget {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
             // A record that holds a composition: each member of the payload
             // class made from the unit's value by the walk of its type
@@ -24420,11 +24518,23 @@ impl StaticTarget for PythonTarget {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => {
                 format!("{PYTHON_TEST_CONTEXT}.receive({})", python_text(port))
             }
@@ -26257,7 +26367,8 @@ impl CTarget {
     /// block where the run refuses the removal, bind a pointer to its value as
     /// the template's unit holds it to [`C_TEST_RECEIVED`], ending the block
     /// where the value is of another type, and then run `copies`, which copy
-    /// the message into the machine's payload channel.
+    /// the message into the machine's payload channel, empty where the content
+    /// does not read the message, and `stores`.
     fn received_record(
         port: &str,
         template: &TemplateRef,
@@ -28493,6 +28604,11 @@ impl StaticTarget for CTarget {
     fn assign_string(&self, target: &str, value: &str) -> String {
         format!("memmove({target}, {value}, sce_text_length({value}) + 1u);")
     }
+    // A walk makes a text the buffer of its bound, and an expression reads the
+    // buffer's text.
+    fn made_text(&self, value: &str) -> String {
+        format!("({value}).{C_BUFFER_TEXT}")
+    }
     // A record's string field is the buffer of its bound, which an expression
     // reads as the buffer's text, as it reads a string variable's, and as it
     // reads a text a composed value holds at any depth (docs/adr/0086, section
@@ -30514,9 +30630,21 @@ impl StaticTarget for CTarget {
                     stores,
                 )
             }
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => Self::received_record(port, template, "", stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             (SnapshotBranch::Receive { port, .. }, _) => format!(
                 "if (!sce_test_context_receive({C_TEST_CONTEXT}, {}, NULL)) {{ return; }}",
                 c_text(port)
@@ -31382,32 +31510,37 @@ fn swift_verdict(verdict: crate::test_component::Verdict) -> String {
 impl SwiftTarget {
     /// docs/SCE_TEST_PROFILE.md §12.3: the statement taking the receive branch
     /// on `port` with `template`, which removes the head of the port, binds its
-    /// value as the template's unit holds it to [`SWIFT_RECEIVED_VALUE`], and
+    /// value as the template's unit holds it to [`SWIFT_RECEIVED_VALUE`],
     /// holds the machine's payload struct of `copies`, each a member of it by
     /// its label with its value, in the member the content reads `_event.data`
-    /// through. One `do` block, so its constants stand beside none of the
-    /// content's.
+    /// through, where the content reads the message, and runs `stores`. One
+    /// `do` block, so its constants stand beside none of the content's.
     fn received_record(
         &self,
         machine: &str,
         port: &str,
         template: &TemplateRef,
-        copies: &[(String, String)],
+        copies: Option<&[(String, String)]>,
         stores: &[String],
     ) -> String {
-        let record = self.record_value(
-            &crate::forge::generator::swift_payload_struct(machine, &template.event),
-            copies,
-        );
+        let held = copies.map_or_else(String::new, |copies| {
+            format!(
+                "; {} = {}",
+                self.payload_accessor(&template.event),
+                self.record_value(
+                    &crate::forge::generator::swift_payload_struct(machine, &template.event),
+                    copies
+                )
+            )
+        });
         let value = swift_test_template(&template.unit, "Value");
         let stored: String = stores.iter().map(|store| format!("; {store}")).collect();
         format!(
             "do {{ let sceMessage = {SWIFT_TEST_CONTEXT}.receive({}); \
              guard let {SWIFT_RECEIVED_VALUE} = sceMessage.valueAs({value}.self) else {{ \
              Swift.preconditionFailure(\"a receive branch takes the message its guard \
-             matched\") }}; {} = {record}{stored} }}",
-            swift_text(port),
-            self.payload_accessor(&template.event)
+             matched\") }}{held}{stored} }}",
+            swift_text(port)
         )
     }
 
@@ -32808,7 +32941,7 @@ impl StaticTarget for SwiftTarget {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
             // A record that holds a composition: each member of the payload
             // struct made from the unit's value by the walk of its type
@@ -32825,11 +32958,23 @@ impl StaticTarget for SwiftTarget {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies, stores)
+                self.received_record(machine, port, template, Some(&copies), stores)
             }
-            // A message read by a branch that takes it with no template is
-            // refused where the document is read; none reaches here.
+            // Parts stored of a message the content does not read: each is read
+            // from the value the statement binds, and the machine holds nothing
+            // else of the message.
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(template),
+                },
+                None,
+            ) if !stores.is_empty() => self.received_record(machine, port, template, None, stores),
+            // A message read, or a part of one stored, by a branch that takes it
+            // with no template is refused where the document is read; none
+            // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
+            _ if !stores.is_empty() => return None,
             // The message is removed and not read: a receive any branch, or one
             // whose content does not read it.
             (SnapshotBranch::Receive { port, .. }, _) => {
@@ -33694,6 +33839,12 @@ fn expand_computed_type(send: &Action, if_ordinal: u32) -> Action {
 /// reads as its `_event.data` ([`crate::model::Transition::native_prelude`]),
 /// so the content runs with no check of its own that the delivery carried one:
 /// the snapshot's event carries none and the branch's message is the payload.
+/// The parts a value redirect stores (§11.5) are read from the value of the
+/// message as its unit declares it, not from the channel, so a branch that
+/// stores parts and whose content does not read the message holds none of it
+/// there, and asks nothing of the machine for the rest of the message: a type
+/// of it the machine could not declare, as a union whose tag's enum the
+/// component does not import, is none it needs.
 fn lower_snapshot_branch(
     transition: &mut crate::model::Transition,
     branch: &SnapshotBranch,
@@ -33701,7 +33852,7 @@ fn lower_snapshot_branch(
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<bool, GenerateError> {
+) -> Result<(), GenerateError> {
     let target = rewrites.target;
     let lang = target.name();
     let unspelled = |what: &str| {
@@ -33742,8 +33893,7 @@ fn lower_snapshot_branch(
              yet: {why} (docs/SCE_TEST_PROFILE.md §12.6)"
         ))
     })?;
-    let content_reads = transition.content_reads_payload;
-    let bound = if content_reads || !stores.is_empty() {
+    let bound = if transition.content_reads_payload {
         Some(match schema {
             Some(schema) => ReceivedMessage::Entries(schema),
             None => ReceivedMessage::Composed(received_composed(ctx, rewrites).map_err(|why| {
@@ -33761,15 +33911,15 @@ fn lower_snapshot_branch(
         .ok_or_else(|| unspelled("taking a branch"))?;
     if bound.is_some() {
         // The take held the message in the payload channel of its record's
-        // event before the exits; content that reads it reads it from there,
-        // through the binding a target opens it with where it reads
-        // `_event.data` through one of its own.
-        if let Some(template) = branch.template().filter(|_| content_reads) {
+        // event before the exits; the content reads it from there, through the
+        // binding a target opens it with where it reads `_event.data` through
+        // one of its own.
+        if let Some(template) = branch.template() {
             transition.native_prelude = target.taken_binding(rewrites.machine, &template.event);
         }
         transition.content_reads_payload = false;
     }
-    Ok(bound.is_some())
+    Ok(())
 }
 
 /// docs/SCE_TEST_PROFILE.md §12.3: each member of the payload struct a receive
@@ -33817,7 +33967,7 @@ fn received_composed(
         &*spelling,
         &composed::Held::reference(binding),
     )?;
-    crossed_from_unit(&place.ty, names, &*spelling, rewrites)?;
+    crossed_from_unit(&place.ty, None, names, &*spelling, rewrites)?;
     Ok(members)
 }
 
@@ -33874,7 +34024,7 @@ fn redirect_stores(
                 RedirectStep::Element(index) => UnitStep::Element(*index),
             })
             .collect();
-        let value = composed::part_at_unit_path(
+        let part = composed::part_at_unit_path(
             &place.ty,
             None,
             &path,
@@ -33885,15 +34035,28 @@ fn redirect_stores(
             &composed::Held::reference(binding),
         )
         .map_err(|why| format!("`{redirect}`: {why}"))?;
+        let kind = FieldValue::of(&redirect.variable, rewrites);
+        let value = match kind {
+            FieldValue::Text => target.made_text(&part.value),
+            FieldValue::Plain | FieldValue::Bytes => part.value,
+        };
         stores.push(write_place(
             rewrites,
             renames,
             &redirect.variable,
             &value,
-            FieldValue::of(&redirect.variable, rewrites),
+            kind,
         ));
+        // The steps to the part name no type, each a read the unit's value
+        // answers; the part alone crosses into the machine's own.
+        crossed_from_unit(
+            &part.ty,
+            part.within.as_deref(),
+            names,
+            &*spelling,
+            rewrites,
+        )?;
     }
-    crossed_from_unit(&place.ty, names, &*spelling, rewrites)?;
     Ok(stores)
 }
 
@@ -33909,8 +34072,9 @@ fn held_enum_documents(rewrites: &Rewrites<'_>) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// What the machine names once the walk has made its value of `ty` from the
-/// value of the same type as the units of its types declare it
+/// What the machine names once the walk has made its value of `ty`, written in
+/// the scope `within` names, from the value of the same type as the units of
+/// its types declare it
 /// ([`crate::forge::composed_lowering::from_unit`]): the functions the walk
 /// reached, which a target that makes a part by a function of the machine
 /// declares beside the machine's statements, as C has no closure to make it by
@@ -33920,6 +34084,7 @@ fn held_enum_documents(rewrites: &Rewrites<'_>) -> BTreeMap<String, String> {
 /// ([`Rewrites::crossed_imports`]).
 fn crossed_from_unit(
     ty: &crate::forge::value_type::ValueType,
+    within: Option<&str>,
     names: &ComposedNames,
     spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
     rewrites: &Rewrites<'_>,
@@ -33934,7 +34099,7 @@ fn crossed_from_unit(
         return Ok(());
     }
     let mut reached = composed::Reached::default();
-    composed::held_records(ty, None, &names.records, &mut reached)?;
+    composed::held_records(ty, within, &names.records, &mut reached)?;
     let mut imports = rewrites.crossed_imports.borrow_mut();
     for held_as in &reached.enums {
         if let Some(line) = rewrites
@@ -35863,7 +36028,7 @@ fn lower_action(
                 &crate::forge::composed_lowering::Held::place(TEXT_LIFT_VALUE),
             )
             .map_err(|why| unlowered(&why))?;
-            crossed_from_unit(&value, names, &*spelling, rewrites)
+            crossed_from_unit(&value, None, names, &*spelling, rewrites)
                 .map_err(|why| unlowered(&why))?;
             let statement = TextLiftStatement {
                 machine: rewrites.machine,
