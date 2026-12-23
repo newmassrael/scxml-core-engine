@@ -105,6 +105,13 @@ const WIRE_FORMAT_EXEMPT: &[&str] = &[
     // across the crate, and `bound` is also the name of a field the Rust and
     // Kotlin templates probe on their own models, which this record is not.
     "requirement_manifest.rs",
+    // The figures of `sce-codegen diagram --format json`
+    // (`schemas/sce-diagram.v1.schema.json`), serialised straight to JSON for
+    // the host that draws them and never fed into a minijinja template, so
+    // omitting an absent `initial` marker is the wire convention. The
+    // `initial` the Rust and C11 templates probe is `shell.entries.initial`
+    // of a compiled machine's plan, which this record is not.
+    "diagram/json.rs",
 ];
 
 fn is_wire_format_exempt(rs_file: &Path, repo_root: &Path) -> bool {
