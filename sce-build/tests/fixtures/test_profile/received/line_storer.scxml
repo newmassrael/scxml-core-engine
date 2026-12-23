@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5: a test component that stores each part of
+     an order line by a value redirect (ES 201 873-1 §22.2.2), a text, a number
+     and a value of an enum, and whose content reads nothing of the message. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="line_storer"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="line_port.scxml" as="LinePort"/>
+  <sce:import kind="test-template" src="../imports/order_line_exact.scxml" as="LineExact"/>
+  <sce:import kind="event-schema" src="../imports/order_line.scxml" as="OrderLine"/>
+  <sce:import kind="enum" src="../imports/paint_color.scxml" as="PaintColor"/>
+  <sce:test-port id="sut" type="LinePort"/>
+  <datamodel>
+    <data id="item" sce:type="string[16]" expr="''"/>
+    <data id="count" sce:type="uint16" expr="0"/>
+    <data id="paint" sce:type="enum:PaintColor" expr="PaintColor.blue"/>
+  </datamodel>
+  <state id="waiting">
+    <transition sce:receive="sut" sce:test-template="LineExact"
+                sce:value-redirect="item := sku, count := quantity, paint := color" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

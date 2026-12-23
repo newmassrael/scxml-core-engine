@@ -514,3 +514,29 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }
 }
+
+/// docs/SCE_TEST_PROFILE.md §11.5, §12.3: a value redirect reads each part it
+/// stores, a text, a number and a value of an enum, from the value the port
+/// held, and the machine holds the message nowhere, since the branch's content
+/// reads nothing of it. Holding the message for the redirect's sake, or
+/// refusing to, turns it red.
+#[test]
+fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/received/line_storer.scxml");
+    let code = generate(&path, Language::Cpp)
+        .unwrap_or_else(|e| panic!("{} generates on C++: {e:?}", path.display()))
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let read = at(
+        &code,
+        "const auto &sceValue = sceMessage.value.get<::SCE::Generated::OrderLineExact::Value>();",
+    );
+    for needle in ["= sceValue.sku;", "= sceValue.quantity;", "sceValue.color"] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+    assert!(read < at(&code, "= sceValue.sku;"), "{code}");
+    assert!(!code.contains("OrderLinePayload"), "{code}");
+}

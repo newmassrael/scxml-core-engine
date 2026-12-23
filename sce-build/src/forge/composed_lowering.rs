@@ -2709,6 +2709,18 @@ pub enum UnitStep<'p> {
     Element(u32),
 }
 
+/// The part a path reaches in a value as the units of its types declare it
+/// ([`part_at_unit_path`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitPathPart {
+    /// The machine's value of the part.
+    pub value: String,
+    /// The part's type, the only one of the message's the value crosses into.
+    pub ty: ValueType,
+    /// The record or union whose document `ty` is written in.
+    pub within: Option<String>,
+}
+
 /// The machine's value of the part `path` reaches in `held`, a value of `ty`,
 /// written in the scope `within` names, as the units of its types declare it
 /// (a record as its event schema's unit, a union as its own): each field read as
@@ -2732,7 +2744,7 @@ pub fn part_at_unit_path(
     documents: &BTreeMap<String, String>,
     spelling: &dyn ComposedSpelling,
     held: &Held,
-) -> Result<String, String> {
+) -> Result<UnitPathPart, String> {
     let unread = |what: &str| unmade(&format!("the read of {what} of a path"));
     let mut ty = ty.clone();
     let mut within = within.map(str::to_string);
@@ -2805,27 +2817,17 @@ pub fn part_at_unit_path(
         at = at.part(read);
         entry = is_field;
     }
-    if entry {
-        field_from_unit(
-            &ty,
-            within.as_deref(),
-            records,
-            enums,
-            documents,
-            spelling,
-            &at,
-        )
-    } else {
-        from_unit(
-            &ty,
-            within.as_deref(),
-            records,
-            enums,
-            documents,
-            spelling,
-            &at,
-        )
-    }
+    let make = if entry { field_from_unit } else { from_unit };
+    let value = make(
+        &ty,
+        within.as_deref(),
+        records,
+        enums,
+        documents,
+        spelling,
+        &at,
+    )?;
+    Ok(UnitPathPart { value, ty, within })
 }
 
 #[cfg(test)]

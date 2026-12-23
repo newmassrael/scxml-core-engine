@@ -2197,6 +2197,7 @@ mod tests {
                 &RUST,
                 &Held::reference("sce_value"),
             )
+            .map(|part| part.value)
         };
         let items = UnitStep::Named("items");
         assert_eq!(
@@ -2249,13 +2250,16 @@ mod tests {
                 &Held::place("sce_value.shape"),
             )
         };
+        // The part is given with its own type, in the scope of the record it is
+        // a field of: what its value crosses into, and not the union's.
+        let radius = case(&[UnitStep::Named("circle"), UnitStep::Named("radius")])
+            .expect("the radius of the circle");
         assert_eq!(
-            case(&[UnitStep::Named("circle"), UnitStep::Named("radius")]),
-            Ok(
-                "sce_forge_runtime::union_case::proven(sce_value.shape.as_circle()).radius"
-                    .to_string()
-            )
+            radius.value,
+            "sce_forge_runtime::union_case::proven(sce_value.shape.as_circle()).radius"
         );
+        assert_eq!(radius.ty, ty("uint16"));
+        assert_eq!(radius.within.as_deref(), Some("Radius"));
         assert!(case(&[UnitStep::Named("dot")])
             .unwrap_err()
             .contains("the case `dot` of `union:Shape` holds no record to read"));

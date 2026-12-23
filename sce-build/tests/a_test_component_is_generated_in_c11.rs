@@ -1442,3 +1442,36 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }
 }
+
+/// docs/SCE_TEST_PROFILE.md §11.5, §12.3: a value redirect reads each part it
+/// stores, a text, a number and a value of an enum, from the value the port
+/// held, and the machine holds the message nowhere, since the branch's content
+/// reads nothing of it. Holding the message for the redirect's sake, or
+/// refusing to, turns it red; so does storing the text from the buffer the
+/// unit holds it in rather than from the buffer's text.
+#[test]
+fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
+    let code = text_at(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/test_profile/received/line_storer.scxml"),
+    );
+    let read = at(
+        &code,
+        "const order_line_exact_value_t *sce_test_received_ = ",
+    );
+    for needle in [
+        "memmove(sm->policy.v_item.data, (((*sce_test_received_).sku)).data, ",
+        "sm->policy.v_count = ((*sce_test_received_).quantity);",
+        "sm->policy.v_paint = ((*sce_test_received_).color);",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+    assert!(
+        read < at(
+            &code,
+            "memmove(sm->policy.v_item.data, (((*sce_test_received_).sku)).data, "
+        ),
+        "{code}"
+    );
+    assert!(!code.contains("pending_payload.as.order_line"), "{code}");
+}
