@@ -190,6 +190,61 @@ mod log_sink {
     }
 }
 
+/// A logger of the `log` facade, installed with the `log-facade` feature
+/// only: the control of the gate's reading (docs/adr/0244). With no logger
+/// installed nothing in the image raises the facade's maximum level from
+/// `Off`, so the optimiser folds that level into every record and drops the
+/// record with its template, and the control would show an image without text
+/// where the feature writes text. It hands each record's text on in the pieces
+/// the formatting makes of it.
+#[cfg(feature = "log-facade")]
+mod log_facade {
+    use core::fmt::Write;
+
+    use sce_rust_runtime::log;
+
+    extern "C" {
+        /// Where the probe's logger hands each piece of a record's text, left
+        /// undefined for the reason the sink's call is.
+        fn sce_footprint_log_text(text: *const u8, length: usize);
+    }
+
+    struct Pieces;
+
+    impl Write for Pieces {
+        fn write_str(&mut self, piece: &str) -> core::fmt::Result {
+            // SAFETY: `piece` is `length` readable bytes for the whole call;
+            // the probe is weighed and never run.
+            unsafe { sce_footprint_log_text(piece.as_ptr(), piece.len()) }
+            Ok(())
+        }
+    }
+
+    struct ProbeLogger;
+
+    impl log::Log for ProbeLogger {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            let _ = Pieces.write_fmt(*record.args());
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: ProbeLogger = ProbeLogger;
+
+    /// Installs the probe's logger at every level, as a host's start does.
+    #[no_mangle]
+    pub extern "C" fn sce_footprint_install_logger() -> bool {
+        let installed = log::set_logger(&LOGGER).is_ok();
+        log::set_max_level(log::LevelFilter::Trace);
+        installed
+    }
+}
+
 /// The machines of a program whose documents are of the compiled class
 /// (docs/adr/0159), with `compiled-documents`: each driven as `Engine` over
 /// its tables, or with `compiled-form` as its own transition body, by the same

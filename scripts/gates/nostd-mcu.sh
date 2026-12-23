@@ -620,8 +620,9 @@ printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one m
 # engine makes, must hold no template and none of the formatting the text would
 # need. A template is found by its longest run of literal text in the image's
 # bytes, and formatting by a symbol of `core::fmt`. The image with `log` is the
-# control: it must hold every template and link formatting, or the reading
-# finds nothing anywhere and proves nothing.
+# control: it installs a logger, without which the facade's level stays `Off`
+# and the optimiser drops every record, and it must hold every template and link
+# formatting, or the reading finds nothing anywhere and proves nothing.
 sce_gate_step "log seam (no template and no formatting without the log feature)"
 LOG_CATALOG="backends/rust/runtime/sce-runtime.log-catalog.json"
 # How many of the catalog's templates the image holds, and of how many.
@@ -652,9 +653,13 @@ for event in catalog["events"]:
 print(held, len(catalog["events"]))
 PY
 }
-# The defined symbols of `core::fmt` the image links.
+# The defined symbols of `core::fmt` the image links, but the impls of
+# `compiler_builtins` for its own integers (`u256`, `i256`): the toolchain puts
+# that crate whole into every staticlib, so they are in an image that makes no
+# record and say nothing of one.
 sce_log_formatting() {
-    nm -C --defined-only "$FOOTPRINT_LIB" 2>/dev/null | grep -c 'core::fmt::' || true
+    nm -C --defined-only "$FOOTPRINT_LIB" 2>/dev/null \
+        | awk '/core::fmt::/ && !/<compiler_builtins::/ { n++ } END { print n + 0 }' || true
 }
 sce_log_image() {
     local label="$1"; shift
