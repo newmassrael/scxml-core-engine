@@ -119,9 +119,12 @@ every generator change.
 
 The `nostd-mcu` gate builds the footprint probe for thumbv7em three times: with no feature, with `log-sink` and a
 sink installed, and with `log`. It finds each template of the catalog by its longest run of literal text in the
-image's bytes, and formatting by the symbols of `core::fmt` the image defines. The first two images must hold no
-template and no symbol of `core::fmt`; the third must hold every template and link formatting, or the reading is
-blind and proves nothing. The step prints what a sink costs in bytes.
+image's bytes, and formatting by the symbols of `core::fmt` the image defines, leaving out the four impls
+`compiler_builtins` has for its own integers: the toolchain puts that crate whole into every staticlib. The first two
+images must hold no template and no symbol of `core::fmt`; the third must hold every template and link formatting, or
+the reading is blind and proves nothing. The third installs a logger: with none, nothing raises the facade's maximum
+level from `Off`, the optimiser drops every record, and the image holds no template although the feature writes text.
+The step prints what a sink costs in bytes.
 
 ## Consequences
 
