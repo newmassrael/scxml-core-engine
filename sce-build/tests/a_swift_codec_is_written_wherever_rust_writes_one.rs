@@ -54,7 +54,10 @@ const CODEC_ROOTS: &[&str] = &[
 /// refuses by name until it reads the text as a text; and a list whose entry, or
 /// a codec that holds a body or a list whose value, may read to the end of the
 /// frame before another read (docs/adr/0102, amendment of 2026-12-22), whose
-/// refusal Swift refuses by name until it prints it. Of Rust's own conformance
+/// refusal Swift refuses by name until it prints it; and a variant that refuses
+/// tags by rule and a list that ends before a byte its element names no arm for
+/// (docs/adr/0100 §2, §5), which Rust alone prints and Swift refuses by name
+/// until its step of the landing order. Of Rust's own conformance
 /// fixtures, two hold what Rust alone prints and
 /// every other backend refuses by name: a gated arm whose fields name a build feature
 /// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
@@ -116,6 +119,18 @@ const REFUSED: &[(&str, &str)] = &[
         "may read to the end of the frame before another read",
     ),
     (
+        "../tests/forge/resources/codec_repeat_until_unmatched.scxml",
+        r#"the <sce:repeat id='messages' until=\"unmatched\">, which ends before a byte its element names"#,
+    ),
+    (
+        "../tests/forge/resources/codec_repeat_until_unmatched_message.scxml",
+        r#"the <sce:refuse mask=\"0x1f\" value=\"0x1f\"> of its variant"#,
+    ),
+    (
+        "../tests/forge/resources/codec_repeat_until_unmatched_tail.scxml",
+        r#"the <sce:repeat id='messages' until=\"unmatched\">, which ends before a byte its element names"#,
+    ),
+    (
         "../tests/forge/resources/codec_text_tail.scxml",
         "the field 'name' is a text to the end of its frame",
     ),
@@ -131,6 +146,19 @@ const REFUSED: &[(&str, &str)] = &[
         "../tests/forge/resources/codec_variant_dispatch_at_arm.scxml",
         "the arm value=0x2, whose import 'codec_variant_tag_except_by_enc' carries a \
          <sce:variant-dispatch>, has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_variant_refuse.scxml",
+        "the arm value=0x3, whose import 'codec_variant_refuse_by_enc' carries a \
+         <sce:variant-dispatch>, has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_variant_refuse_by_enc.scxml",
+        r#"the <sce:refuse mask=\"0x3\" value=\"0x3\"> of its variant"#,
+    ),
+    (
+        "../tests/forge/resources/codec_variant_refuse_peeked.scxml",
+        r#"the <sce:refuse mask=\"0x2\" value=\"0x2\"> of its variant"#,
     ),
     (
         "../tests/forge/resources/codec_variant_tag_except.scxml",
