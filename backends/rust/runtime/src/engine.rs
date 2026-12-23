@@ -3134,7 +3134,12 @@ impl<P: StatePolicy> Engine<P> {
         let deadline_at = P::waiting_seam_call(&request.invoke_id)
             .and_then(|waiting| waiting.within_us)
             .map(|us| engine.sched_now_plus(Duration::from_micros(us)));
-        engine.start_host_invoke(request, deadline_at, policy.own_session_id())
+        engine.start_host_invoke(
+            request,
+            deadline_at,
+            policy.own_session_id(),
+            policy.own_incarnation(),
+        )
     }
 
     /// Serve the calls of seams that wait of every session of this machine's
