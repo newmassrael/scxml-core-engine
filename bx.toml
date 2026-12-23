@@ -2286,9 +2286,18 @@ cache = true
 # item no longer waits behind a long head it does not touch. The judge is the
 # pre-push hook, so `reach` names the set the hook runs; without it bx cannot
 # know what the hook reads and counts every item in conflict.
+#
+# `window_max = 3`: the most candidates judged at once, one for each build machine that takes a run
+# of this repository. A candidate past what the machines take only waits, and a unit no machine
+# starts within its bound is not measured, so the whole candidate is judged again. Under
+# the default of 20 ten candidates of eleven items were out at once on 2026-12-24, and
+# formal-isolation and regen-trees each ran out their 1800 s behind the queue's own other
+# candidates. The largest candidate always has a place (bx RFC 0083, 4.6), so what passes together
+# lands together, and three places narrow a failure in fewer rounds than one (bx RFC 0109, 4.2).
 [land]
 order = "conflicts"
 reach = ["prepush"]
+window_max = 3
 derive = [
     "regen-trees",
     "regen-embed-manifest",
