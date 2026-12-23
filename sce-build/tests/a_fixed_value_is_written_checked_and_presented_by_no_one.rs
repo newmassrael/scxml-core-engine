@@ -1552,8 +1552,8 @@ fn a_c11_codec_of_fixed_elements_alone_holds_a_placeholder_and_names_no_enum_val
 /// value, and would write a fixed flag as the value holds it.
 #[test]
 fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
-    // A fixture neither the C11 nor the Go printer lowers (a group of a
-    // chain's memberships), one flag of its header fixed.
+    // A fixture the Go printer does not lower (a group of a chain's
+    // memberships), one flag of its header fixed.
     let marker = (
         "codec_chain_has_marker",
         r#"<sce:flag name="kind" bit="0" width="5"/>"#,
@@ -1570,7 +1570,6 @@ fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
         "head.ver",
     );
     for (lang, options, (name, flag, fixed_flag, element)) in [
-        (Language::C11, c11_options(), marker),
         (Language::Go, options(Language::Go), marker),
         (Language::Kotlin, options(Language::Kotlin), group),
     ] {
@@ -1603,8 +1602,8 @@ fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
             "{lang:?}: {detail}"
         );
     }
-    // The Swift printer lowers every codec of the resources Swift writes, so
-    // the codec is one of a value the printer does not lower: a reading in a
+    // For the C11 and the Swift printer the codec is one of a value neither
+    // lowers, not a fixture either may come to lower: a reading in a
     // `float32`, beside a start byte the document fixes. It is refused for the
     // fixed value first, the form named, before the template is asked of the
     // float.
@@ -1612,18 +1611,20 @@ fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
         r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
     <sce:field id="reading" sce:type="float32" sce:byte="1" sce:bit-size="32"/>"#,
     );
-    let detail = unsupported(refused(
-        &measure,
-        "fixed_frame",
-        Language::Swift,
-        &resources(),
-    ));
-    assert_eq!(
-        detail,
-        "codec 'fixed_frame': the field 'start' holds a fixed value (sce:fixed), which has no \
-         Swift lowering yet: the Swift printer prints it only from the codec's plan, which uses \
-         field 'reading': a `float32` value"
-    );
+    for (lang, form) in [
+        (Language::C11, "field 'reading': a `float32` field"),
+        (Language::Swift, "field 'reading': a `float32` value"),
+    ] {
+        let detail = unsupported(refused(&measure, "fixed_frame", lang, &resources()));
+        assert_eq!(
+            detail,
+            format!(
+                "codec 'fixed_frame': the field 'start' holds a fixed value (sce:fixed), which \
+                 has no {lang:?} lowering yet: the {lang:?} printer prints it only from the \
+                 codec's plan, which uses {form}"
+            )
+        );
+    }
 }
 
 /// A C11 program over the printed headers of the fixed-value fixtures: what
