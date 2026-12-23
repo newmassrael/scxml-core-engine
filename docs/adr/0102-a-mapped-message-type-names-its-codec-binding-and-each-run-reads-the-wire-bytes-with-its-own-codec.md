@@ -909,7 +909,8 @@ E1 of the first port type, by its unit name, that lists it, which the validator 
 the octets message type on the `in` list of a port type a codec message type of which is on it too, since a frame the
 system adapter hands the run is read by one decoder, and section 2.3 keeps a port whose codec holds the frame as a
 byte string for judging a received malformed frame. The octets message type with no `max-size` is
-`validation/missing-attribute`, and one whose `max-size` is no positive integer `validation/attribute-rule-violated`.
+`validation/missing-attribute`, and one whose `max-size` is past 32 bits `validation/attribute-rule-violated`;
+the grammar refuses a `max-size` that is no positive integer (`xml/schema-validation`).
 A configuration whose system ports carry the octets message type and a record of the same name is refused, since the
 test log would name two types alike.
 

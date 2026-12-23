@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: the octets message type of a bound past 32 bits: its max-size is
+     a positive integer that fits in them (docs/adr/0102, amendment of
+     2026-12-23). A max-size of 0 the grammar refuses. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="refused_port_type_octets_max_size_past_32_bits">
+  <sce:message type="octets" max-size="4294967296" direction="out"/>
+</scxml>

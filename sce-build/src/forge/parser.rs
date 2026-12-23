@@ -2501,8 +2501,8 @@ fn octets_max_size(
                 element: element.to_string(),
                 attr: "max-size".to_string(),
                 value: written,
-                rule: "a positive integer: the most octets a message of the octets message type \
-                       holds"
+                rule: "a positive integer that fits in 32 bits: the most octets a message of the \
+                       octets message type holds"
                     .to_string(),
             },
         )),

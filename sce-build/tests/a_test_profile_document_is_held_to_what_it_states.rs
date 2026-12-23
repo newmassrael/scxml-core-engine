@@ -321,9 +321,9 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         None,
     ),
     (
-        "refused_port_type_octets_max_size_zero.scxml",
+        "refused_port_type_octets_max_size_past_32_bits.scxml",
         DiagnosticCode::ValidationAttributeRuleViolated,
-        Some("0"),
+        Some("4294967296"),
     ),
     (
         "refused_port_type_max_size_of_a_record.scxml",

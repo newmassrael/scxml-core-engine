@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Refused: the octets message type bounded by no octet: its max-size is a
-     positive integer (docs/adr/0102, amendment of 2026-12-23). -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml"
-       xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-port-type" name="refused_port_type_octets_max_size_zero">
-  <sce:message type="octets" max-size="0" direction="out"/>
-</scxml>
