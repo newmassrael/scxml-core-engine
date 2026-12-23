@@ -257,19 +257,27 @@ fn a_cbor_codec_names_an_enum_it_reaches_through_a_record_by_the_path_the_build_
 }
 
 #[test]
-fn a_unit_of_the_test_profile_refuses_a_mapping_of_what_it_imports() {
-    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/test_profile/runtime/any_request.scxml");
-    let refused = refusal(
-        &template,
+fn a_unit_of_the_test_profile_names_what_it_imports_by_the_path_the_build_gives() {
+    // The lanes that refuse the mapping are held where the codecs of another crate are
+    // (`a_codec_of_another_crate_is_named_by_its_path`).
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/runtime");
+    let text = generated(
+        &fixtures.join("any_request.scxml"),
         Language::Rust,
         &naming("job_request", "::records::job_request"),
     );
-    let GenerateError::UnsupportedFeature { detail, .. } = refused else {
-        panic!("a test template takes a mapping it cannot spell");
-    };
     assert!(
-        detail.contains("'job_request'") && detail.contains("test profile"),
-        "{detail}"
+        text.contains("::records::job_request::JobRequest"),
+        "{text}"
+    );
+    assert!(!text.contains("super::job_request"), "{text}");
+    let record = fixtures.join("job_request.scxml");
+    let digest = document_digest::literal(document_digest::of(&record, &[]).expect("read"));
+    assert!(
+        text.contains(&format!(
+            "::records::job_request::SCE_DOCUMENT_DIGEST == {digest},"
+        )),
+        "the template does not hold the unit to the record's digest {digest}:\n{text}"
     );
 }
