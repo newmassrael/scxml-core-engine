@@ -157,7 +157,8 @@ fn every_code_the_generator_raises_is_declared_and_an_execution_code() {
 /// One backend's spelling of a code, read where its templates and runtime write it.
 struct Spelling {
     language: Language,
-    /// Captures the member as the backend spells it.
+    /// Captures the member as the backend spells it, in whichever of the
+    /// pattern's groups took part in the match.
     member: &'static str,
     /// What marks a line as raising `error.communication` in this backend.
     communication: &'static [&'static str],
@@ -235,8 +236,10 @@ const SPELLINGS: &[Spelling] = &[
         // `ErrorReason::X` wherever a site writes the member (the AOT
         // templates, the static engine, the Interpreter's `raiseError`), and
         // the member a template hands as text: a `send_arg_error` macro's
-        // first argument and the two arms of a `<param>`'s choice.
-        member: r"(?:ErrorReason::|send_arg_error\('|\{\{ '|if param\.expr else ')([A-Z][A-Za-z0-9]*)",
+        // first argument and the two arms of a `<param>`'s choice. The first
+        // arm is a whole quoted name: a template chooses other text the same
+        // way (`{{ 'ENGINE_CELLS.data()' if …`), and none of that is a code.
+        member: r"(?:ErrorReason::|send_arg_error\('|param\.expr else ')([A-Z][A-Za-z0-9]*)|\{\{ '([A-Z][A-Za-z0-9]*)' if ",
         communication: &["Event::Error_communication"],
         execution: &["Event::Error_execution", "send_arg_error("],
         // The C++ templates are the top level of the template tree, its
@@ -307,7 +310,13 @@ fn every_code_a_backend_writes_is_declared_and_raised_as_its_event() {
                         // also match a type of the same name in another
                         // backend's text inside native_action.rs; only the
                         // spelling of this backend is judged.
-                        let ident = &found[1];
+                        let ident = found
+                            .iter()
+                            .skip(1)
+                            .flatten()
+                            .next()
+                            .expect("each alternative of the pattern captures the member")
+                            .as_str();
                         let Some(value) = declared.get(ident) else {
                             if spelling.language == Language::Rust
                                 || !shown.to_string().ends_with("native_action.rs")
