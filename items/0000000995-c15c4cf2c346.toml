@@ -7,3 +7,9 @@ base = "d92d927eb410f5b09a50bdbe56ba86bda2739d4e"
 machine = "mf977c53d872e"
 at = 1797980947
 after = [988]
+
+[return]
+reason = "refused"
+detail = "it lands after item 988, which ended without landing"
+report = ""
+at = 1797984560
