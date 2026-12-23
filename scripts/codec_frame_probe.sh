@@ -60,7 +60,8 @@
 # image holds no read of a body generic over that hook. The crate is built a
 # second time at the profile a consumer builds its x86_64 image at (fat LTO,
 # opt-level 3), read for the same instances, and both images' bytes by section
-# are printed, the data of the chains' site rules held to none.
+# and the relocations of their read-only data are printed, the data of the
+# chains' site rules held to none.
 #
 # Two more read the chains that read a body by the document's own set, an
 # admission the read names as a type (`sce_codec_frame_bodies_*_by_document_decode`,
@@ -672,6 +673,20 @@ section_sizes() {
         $2 ~ /^\.bss/ { print "bss", $3; next }
     '
 }
+# The relocations of the image `$2` that `$1` reads in its read-only data the
+# loader relocates (`.data.rel.ro`): each a pointer a constant holds. A chain's
+# site and its rule hold none, the site a number of its names and the rule
+# numbers (docs/adr/0225, D7, sixteenth amendment), so what is counted here is
+# the image's other pointers: the tables of a trait object, a slice of names.
+# The compiler's builtins are left out as they are of the sections' sizes.
+data_relocations() {
+    "$1" -r "$2" 2>/dev/null | awk '
+        /file format/ { skip = ($0 ~ /compiler_builtins/); data = 0; next }
+        /^RELOCATION RECORDS FOR \[/ { data = (!skip && $0 ~ /\[\.data\.rel\.ro/); next }
+        data && NF >= 3 && $1 ~ /^[0-9A-Fa-f]+$/ { count++ }
+        END { print count + 0 }
+    '
+}
 # The data of a site rule of a chain, or of a scan or an admission of its own:
 # what a rule held when it was a static (the rule, its scan, its admission
 # and the set's shared scans and admissions, each by its name). A rule is a
@@ -681,11 +696,12 @@ RULE_DATA='::[A-Z][A-Z0-9_]*_(SITE_RULE|SCAN|ADMIT|RULES)$|::CHAIN_(SCAN|ADMIT)_
 rules_refused=0
 # Print the bytes of the image `$5` at the profile `$2`, read by the symbol
 # reader `$3` and the section reader `$4`, its sizes kept as `$1`: the walks,
-# the judgements and the read of a body, the image by section, and the data
-# of the site rules, which is held to none.
+# the judgements and the read of a body, the image by section and the
+# relocations of its read-only data, and the data of the site rules, which is
+# held to none.
 read_bytes() {
     local label="$2" nm="$3" objdump="$4" lib="$5"
-    local sized="$WORK/$1.sized" kind size rules
+    local sized="$WORK/$1.sized" kind size rules relocations
     "$nm" --print-size --defined-only -C "$lib" >"$sized" 2>/dev/null \
         || { echo "codec_frame_probe: $nm could not read the sizes of $lib" >&2; exit 1; }
     printf '  %s:\n' "$label"
@@ -719,6 +735,9 @@ read_bytes() {
     printf '    %-46s text %d B, rodata %d B, data.rel.ro %d B, data %d B, bss %d B\n' \
         "the image by section" "${sections[text]}" "${sections[rodata]}" \
         "${sections[data.rel.ro]}" "${sections[data]}" "${sections[bss]}"
+    relocations="$(data_relocations "$objdump" "$lib")" \
+        || { echo "codec_frame_probe: $objdump could not read the relocations of $lib" >&2; exit 1; }
+    printf '    %-46s %d\n' "relocations of its .data.rel.ro" "$relocations"
     rules="$(sized_bytes "$sized" "$DATA" "$RULE_DATA")"
     printf '    %-46s %d B (held to 0)\n' "the data of the chains' site rules" "$rules"
     if (( rules != 0 )); then
