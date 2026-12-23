@@ -148,10 +148,15 @@
 #
 #     scripts/mutate --check <casefile>
 #
-# Applies every case and restores it, without building or running anything.
-# It answers the cheap half of the question a full round asks — *does this
-# case still say what it was written to say* — in milliseconds rather than a
-# rebuild per case.
+# Applies every case and restores it, without building the tree under study
+# or running a test. It answers the cheap half of the question a full round
+# asks — *does this case still say what it was written to say* — in
+# milliseconds rather than a rebuild per case. One build it may need: a case
+# that names a file of a generated tree (`<tree>:<path>`, below) is checked
+# against the tree sce-codegen writes, and the generator is built for that
+# only on a build machine; elsewhere, with none built from these sources, the
+# casefile is refused with `bx -- scripts/mutate --check <casefile>`, which
+# runs it where the build is placed.
 #
 # It exists because a casefile is source that nothing compiles. Each case is
 # written against an anchor in a file that goes on changing, and when the
@@ -810,9 +815,16 @@ mutation_regen() { MUTATION_REGEN_CMDS+=("$*"); }
 #     (`sce-codegen materialize --replace`), as `scripts/materialize.sh` and
 #     the lanes do; the Gradle runner then keeps its build from writing over it
 #     (`mutation_gradle_invoke`);
-#   - `--check` builds nothing, so it materializes the tree into its scratch
-#     (`sce-codegen materialize`) and applies each case to that copy, which
-#     holds the bytes the build compiles because both come from the actions.
+#   - `--check` builds no tree and runs no test, so it materializes the tree
+#     into its scratch (`sce-codegen materialize`) and applies each case to
+#     that copy, which holds the bytes the build compiles because both come
+#     from the actions. The generator it materializes with is the one built
+#     from these sources; where none is, it is built only on a build machine
+#     (inside bx, or on a hosted runner), and anywhere else the check is
+#     refused with the command that runs it there, `bx -- scripts/mutate
+#     --check <casefile>` (`sce_codegen_require_where_built`): a generator
+#     built on a developer's machine by a check that reads one file held a
+#     laptop at load 150 for 30 minutes on 2026-12-23.
 #
 # A name whose tree has no manifest is a path like any other, and fails the
 # existence check by that name.
@@ -889,7 +901,8 @@ for line in sys.stdin:
         if [[ "$MUTATION_MODE" == "check" ]]; then
             if [[ -z "${materialized[$tree]+set}" ]]; then
                 mutation_source_lib sce_codegen.sh
-                codegen="$(sce_codegen_require "$SCE_REPO_ROOT")" || return 1
+                codegen="$(sce_codegen_require_where_built "$SCE_REPO_ROOT" \
+                    scripts/mutate --check "$CASEFILE")" || return 1
                 if ! "$codegen" materialize "$tree" --into "$WORK/trees" >"$WORK/materialize.log" 2>&1; then
                     red "sce-codegen materialize $tree failed, so $declared cannot be checked:"
                     tail -20 "$WORK/materialize.log" >&2
@@ -4971,7 +4984,8 @@ while (( $# )); do
             printf 'usage: scripts/mutate [--check|--declares] [--shard I/N | --case <label|n>] <casefile>\n'
             printf '       scripts/mutate --declares <casefile> <casefile>...\n\n'
             printf '  (default)   full round — build, run, require every case CAUGHT\n'
-            printf '  --check     apply and restore only; no build, no test run\n'
+            printf '  --check     apply and restore only; no test run, and no build but\n'
+            printf '              the generator a tree target needs, on a build machine\n'
             printf '  --declares  print the declared runner, targets, services, case count and,\n'
             printf '              when the casefile gave them, its mutation_timeout and mutation_env;\n'
             printf '              given several casefiles it declares them all in this one process,\n'

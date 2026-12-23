@@ -56,6 +56,48 @@ sce_codegen_current() {
     printf '%s\n' "$path"
 }
 
+# Succeed where a build of the generator has been placed by something that
+# owns the machine's cores: inside a bx run (`BX_GRANT_CORES`, which bx sets
+# in the environment of every command it runs, docs/rfc/0042 of bx, and
+# which `scripts/gate` hands into an image), or on a hosted runner
+# (`GITHUB_ACTIONS`, which the runner sets, and which `scripts/gate` hands
+# in too). Anywhere else the machine is a developer's, where nothing placed
+# the build and nothing bounds it.
+sce_codegen_on_a_build_machine() {
+    [[ -n "${BX_GRANT_CORES:-}" || "${GITHUB_ACTIONS:-}" == "true" ]]
+}
+
+# Print the path of an sce-codegen binary built from these sources, building
+# one only on a build machine (`sce_codegen_on_a_build_machine`); anywhere
+# else, with none built, refuse and say how to run the command where it is
+# built. The arguments after the root are that command, as it would be given
+# to bx.
+#
+# For a caller that only reads what the generator writes, and so has no build
+# of its own to amortize the generator's over: `scripts/mutate --check`,
+# which materializes a tree to check the cases that name it. Measured
+# 2026-12-23: a `--check` on a laptop with no generator built went through
+# `sce_codegen_require`, built sce-codegen there with every core cargo saw,
+# and held the machine at load 150 for 30 minutes.
+sce_codegen_require_where_built() {
+    local root="$1"
+    shift
+    local path
+    if path="$(sce_codegen_current "$root")"; then
+        printf '%s\n' "$path"
+        return 0
+    fi
+    if sce_codegen_on_a_build_machine; then
+        sce_codegen_require "$root"
+        return
+    fi
+    echo "error: no sce-codegen built from the sources under $root, and this is" >&2
+    echo "  no build machine (neither BX_GRANT_CORES nor GITHUB_ACTIONS says one" >&2
+    echo "  placed this run), so it is not built here. Run it where it is built:" >&2
+    echo "  bx -- $*" >&2
+    return 1
+}
+
 # Print the path of the sce-codegen binary, building it when no profile
 # holds one *or when the one it holds was built from other sources*.
 # Build output goes to stderr so the path stays the only thing on stdout
