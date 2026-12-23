@@ -304,14 +304,15 @@ fn rendered(language: Language, label: &str, files: &[(String, String)]) -> BTre
             .collect()
     };
     // A C++ or C enum body: members separated by commas, `//` comments
-    // stripped.
+    // stripped, and with each the number C++ writes it with, which is its id in
+    // the engine's rows (docs/adr/0242).
     let enumerators = |body: String, prefix: &str| -> BTreeSet<String> {
         body.lines()
             .map(|l| l.split("//").next().unwrap_or(""))
             .collect::<Vec<_>>()
             .join(" ")
             .split(',')
-            .map(str::trim)
+            .map(|m| m.split('=').next().unwrap_or("").trim())
             .filter(|m| !m.is_empty())
             .map(|m| m.strip_prefix(prefix).unwrap_or(m).to_string())
             .collect()
