@@ -248,6 +248,8 @@ _RUST_MOD_DECL = re.compile(
     r'^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
 # A module no build compiles: a test's, and one only Verus reads.
 _RUST_NOT_BUILT = re.compile(r'^\s*#\[cfg\((?:test|verus_only)\)\]\s*$')
+# What a test leaves out of its own module tree: only what Verus reads.
+_RUST_NOT_IN_TEST = re.compile(r'^\s*#\[cfg\(verus_only\)\]\s*$')
 _RUST_ATTRIBUTE = re.compile(r'^\s*(?:#\[|///|//!)')
 _CARGO_TABLE = re.compile(r'^\[\[?\s*([A-Za-z0-9_.-]+)\s*\]\]?\s*$')
 _CARGO_STRING_VALUE = re.compile(r'^\s*(path|build)\s*=\s*"([^"]+)"')
@@ -411,6 +413,14 @@ def cargo_build_targets(repo_root: Path, crate: str):
 
 
 def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
+    """What a build that is not a test compiles from `roots`, by path: the
+    first two answers of `rust_module_walk`."""
+    named, trees, _ = rust_module_walk(repo_root, roots)
+    return named, trees
+
+
+def rust_module_walk(repo_root: Path, roots,
+                     test: bool = False) -> tuple[list[str], list[str], list[str]]:
     """What a build that is not a test compiles from `roots`, by path.
 
     Walks the module tree the way rustc resolves it (the Rust Reference,
@@ -426,8 +436,12 @@ def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
     the walk takes every source below the directory instead.
 
     Returns the files named by path (`#[path]` and include targets, which
-    may lie outside `src/`) and the directories a `#[path]` module owns.
+    may lie outside `src/`), the directories a `#[path]` module owns, and
+    every source the walk read, sorted. With `test` the roots are a test's,
+    which compiles its `#[cfg(test)]` modules, so only `verus_only` leaves
+    one out.
     """
+    not_built_by = _RUST_NOT_IN_TEST if test else _RUST_NOT_BUILT
     root = repo_root.resolve()
     named: list[str] = []
     trees: list[str] = []
@@ -468,7 +482,7 @@ def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
             indent, name = decl.groups()
             above, not_built, path_attr = i - 1, False, None
             while above >= 0 and _RUST_ATTRIBUTE.match(lines[above]):
-                not_built |= bool(_RUST_NOT_BUILT.match(lines[above]))
+                not_built |= bool(not_built_by.match(lines[above]))
                 if (attr := _RUST_PATH_ATTR.match(lines[above])):
                     path_attr = attr.group(1)
                 above -= 1
@@ -494,7 +508,7 @@ def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
                     pending.append((flat, [f"{folder}/{name}"]))
                 elif (repo_root / nested).is_file():
                     pending.append((nested, [f"{folder}/{name}"]))
-    return named, trees
+    return named, trees, sorted(seen)
 
 
 _CARGO_MEMBERS = re.compile(r"^\s*members\s*=\s*\[(.*?)\]", re.S | re.M)
@@ -1059,6 +1073,18 @@ def _declared_reads(repo_root: Path, program: str):
 #     directory (`concat!(env!("CARGO_MANIFEST_DIR"), "...")`, or
 #     `Path::new(env!("CARGO_MANIFEST_DIR")).join("...")`) reads that file; it
 #     builds the crate's path dev-dependencies as well;
+#   * `cargo test --test <target>` compiles the library and the binaries as a
+#     build that is not a test, and the named integration tests, and runs those
+#     alone: what it reads is what the library's and the binaries' module
+#     trees compile in (`rust_module_walk`, which leaves out a module behind
+#     `#[cfg(test)]`) and what each named target's module tree compiles in and
+#     opens. The crate's other test targets and its unit tests are not
+#     compiled, so what they name is not read (`crate_named_files` with
+#     `tests`). Measured 2026-12-23: for `forge_conformance` of sce-build the
+#     reading of every target named 4426 files, 1220 of them outside what the
+#     action `regen-forge-goldens` declares for the same test (the formal
+#     models of docs/formal, the W3C documents of resources/, which other
+#     tests and the library's unit tests open), and the reading by target 256;
 #   * a command that builds a crate outside this workspace (a probe that is a
 #     workspace of its own) resolves by that workspace's `Cargo.lock`
 #     (`_workspace_lock`).
@@ -1077,16 +1103,21 @@ def _declared_reads(repo_root: Path, program: str):
 
 # A cargo command where a command starts: at the start of a line, after an
 # operator or a keyword of the shell, after the `--` a wrapper hands its command
-# on with (`sce_gate_tested -- cargo ...`), or after assignments to its
-# environment. The same words inside a message (`echo "  cargo build ..."`)
-# are not a command.
+# on with (`sce_gate_tested -- cargo ...`), after the label the gate library's
+# suite runner takes before the command it runs (`sce_gate_run_suite "<label>"
+# cargo ...`, scripts/gates/lib.sh), or after assignments to its environment.
+# The same words inside a message (`echo "  cargo build ..."`) are not a
+# command.
 _CARGO_COMMAND = re.compile(
-    r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env))"
+    r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env)"
+    r"|\bsce_gate_run_suite\s+\"[^\"\n]*\")"
     r"(?:\s+[A-Za-z_][A-Za-z0-9_]*=\S*)*\s*"
     r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|test)\b"
     r"(?P<args>[^\n|;&()<>]*)", re.M)
 _CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
 _CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
+# An integration test target a command names (`--test forge_conformance`).
+_CARGO_TEST_ARG = re.compile(r"(?:^|\s)--test(?:\s+|=)([A-Za-z0-9_-]+)(?=\s|$)")
 _CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
 _CARGO_DEV_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?dev-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
@@ -1123,11 +1154,13 @@ def cargo_package_name(repo_root: Path, crate: str):
 
 def cargo_commands_in(repo_root: Path, text: str):
     """The cargo commands a shell script's `text` runs, one
-    `(kind, crate, in_workspace, all_targets)` each: `kind` is `build`,
-    `check`, `clippy` or `test`; `crate` the directory of the package the
-    command names, from the repository root, or `None` when the text does not
-    say it; `in_workspace` whether cargo loads this workspace for it; and
-    `all_targets` whether it asks for `--all-targets`.
+    `(kind, crate, in_workspace, all_targets, tests)` each: `kind` is
+    `build`, `check`, `clippy` or `test`; `crate` the directory of the
+    package the command names, from the repository root, or `None` when the
+    text does not say it; `in_workspace` whether cargo loads this workspace
+    for it; `all_targets` whether it asks for `--all-targets`; and `tests`
+    the integration test targets it names with `--test`, empty when it names
+    none, which is every target.
 
     The package is the one `-p` names among the packages cargo loads for this
     workspace (`cargo_loaded_packages`), or the one `--manifest-path` names,
@@ -1144,13 +1177,14 @@ def cargo_commands_in(repo_root: Path, text: str):
         packages = _CARGO_PACKAGE_ARG.findall(args)
         manifests = _CARGO_MANIFEST_ARG.findall(args)
         all_targets = re.search(r"(?:^|\s)--all-targets(?=\s|$)", args) is not None
+        tests = tuple(_CARGO_TEST_ARG.findall(args))
         words = packages + manifests
         crate = None
         if len(packages) <= 1 and len(manifests) <= 1 and words and not any(
                 "$" in w or '"' in w or "'" in w for w in words):
             crate = _commanded_crate(repo_root, packages[:1], manifests[:1])
         commands.append((found.group("kind"), crate,
-                         not manifests or crate in members, all_targets))
+                         not manifests or crate in members, all_targets, tests))
     return commands
 
 
@@ -1204,7 +1238,8 @@ def clippy_config(repo_root: Path, crate: str):
     return None
 
 
-def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+def crate_named_files(repo_root: Path, crate: str,
+                      tests=()) -> tuple[list[str], list[str]]:
     """`(compiled, opened)`: the tracked files the Rust sources of `crate` name
     by path, every target and test of it, the sources of a crate nested in its
     directory left out. `compiled` are the targets of `include_str!`,
@@ -1212,7 +1247,14 @@ def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]
     names it; `opened` the files a test opens by the crate's directory
     (`_MANIFEST_DIR_CONCAT`, `_MANIFEST_DIR_JOIN`). A path that names a
     directory stands for the tracked files under it, and one outside the
-    repository or not tracked for nothing."""
+    repository or not tracked for nothing.
+
+    `tests` names the integration test targets a `cargo test --test` runs
+    (`crate_test_sources`); then the library and the binaries are read as a
+    build that is not a test compiles them, for what they compile in alone,
+    and each named target as its own module tree, for what it compiles in and
+    opens. A name with no `tests/<name>.rs` or `tests/<name>/main.rs` reads
+    every target, as no name does."""
     tracked = tracked_paths(repo_root, crate)
     nested = [posixpath.dirname(p) for p in tracked
               if posixpath.basename(p) == "Cargo.toml"
@@ -1220,6 +1262,11 @@ def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]
     sources = [p for p in tracked if p.endswith(".rs") and not any(
         p.startswith(f"{n}/") for n in nested)]
     known = set(tracked_paths(repo_root))
+    read = [(source, True) for source in sources]
+    if tests:
+        chosen = crate_test_sources(repo_root, crate, tests, known)
+        if chosen is not None:
+            read = chosen
 
     def files_at(path):
         path = posixpath.normpath(path)
@@ -1231,11 +1278,13 @@ def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]
 
     compiled: list[str] = []
     opened: list[str] = []
-    for source in sources:
+    for source, in_test in read:
         try:
             text = (repo_root / source).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        if not in_test:
+            text = without_test_modules(text)
         here = posixpath.dirname(source)
         for rel in _RUST_INCLUDE.findall(text):
             compiled.extend(files_at(posixpath.join(here, rel)))
@@ -1244,13 +1293,150 @@ def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]
     return (sorted(dict.fromkeys(compiled)), sorted(dict.fromkeys(opened)))
 
 
+def crate_test_sources(repo_root: Path, crate: str, tests, known):
+    """What a `cargo test --test <name>...` of `crate` compiles, as
+    `crate_named_files` reads it: `(source, in_test)` for each file of the
+    library's and the binaries' module trees as a build that is not a test
+    walks them (`rust_module_walk`, from the roots `cargo_build_targets`
+    declares and the ones cargo finds by itself: `src/lib.rs`,
+    `src/main.rs`, `src/bin/`), `in_test` false, and for each file of the
+    module tree of a named target, `in_test` true. A file of the library is
+    compiled without `cfg(test)`, so what an inline `#[cfg(test)]` module of
+    it names is not read (`without_test_modules`); what the rest of it opens
+    by the crate's directory is, since the test may call any function of it.
+    `None` when a name has no root of its own here (`tests/<name>.rs` or
+    `tests/<name>/main.rs`), which a `[[test]]` table that names its `path`
+    would give: the caller then reads every target."""
+    _, declared = cargo_build_targets(repo_root, crate)
+    roots = list(declared)
+    for found in (f"{crate}/src/lib.rs", f"{crate}/src/main.rs"):
+        if found in known:
+            roots.append(found)
+    depth = crate.count("/") + 3
+    roots.extend(p for p in sorted(known) if p.startswith(f"{crate}/src/bin/")
+                 and ((p.count("/") == depth and p.endswith(".rs"))
+                      or (p.count("/") == depth + 1 and p.endswith("/main.rs"))))
+    targets = []
+    for name in tests:
+        for root in (f"{crate}/tests/{name}.rs", f"{crate}/tests/{name}/main.rs"):
+            if root in known:
+                targets.append(root)
+                break
+        else:
+            return None
+    _, _, built = rust_module_walk(repo_root, sorted(dict.fromkeys(roots)))
+    _, _, walked = rust_module_walk(repo_root, targets, test=True)
+    return ([(p, False) for p in built if p in known]
+            + [(p, True) for p in walked if p in known])
+
+
+def without_test_modules(text: str) -> str:
+    """`text`, a Rust source, with each inline module a build that is not a
+    test leaves out removed: one behind `#[cfg(test)]`, or behind an `all(..)`
+    that `test` is one term of (`_RUST_TEST_ONLY`), from the attribute to the
+    brace that closes the module (`_rust_block_end`). A build that is not a
+    test compiles none of it. Its line breaks are kept, so a line keeps its
+    number."""
+    out: list[str] = []
+    at = 0
+    for found in _RUST_TEST_ONLY.finditer(text):
+        if found.start() < at:
+            continue
+        rest = _RUST_ATTRIBUTES_AND_MOD.match(text, found.end())
+        if not rest:
+            continue
+        end = _rust_block_end(text, rest.end() - 1)
+        if end is None:
+            continue
+        out.append(text[at:found.start()])
+        out.append("\n" * text.count("\n", found.start(), end))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+# An attribute that keeps what follows it out of a build that is not a test:
+# `#[cfg(test)]`, or `#[cfg(all(...))]` with `test` one of its terms. On a
+# line of its own, as rustfmt writes an outer attribute.
+_RUST_TEST_ONLY = re.compile(
+    r"^[ \t]*#\[cfg\((?:test|all\((?:[^()\n]*,\s*)?test\s*(?:,[^()\n]*)?\))\)\][ \t]*$",
+    re.M)
+# The lines after it up to the brace that opens an inline module: other
+# attributes and doc comments, then `mod <name> {`.
+_RUST_ATTRIBUTES_AND_MOD = re.compile(
+    r"\n(?:[ \t]*(?:#\[[^\n]*|///[^\n]*|//![^\n]*)\n)*"
+    r"[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
+
+
+def _rust_block_end(text: str, open_at: int):
+    """The index just past the brace that closes the one at `open_at`, read
+    as rustc lexes (the Rust Reference, "Tokens"): a brace inside a comment,
+    a string, a raw string or a character literal is no brace, and a
+    lifetime is no character literal. `None` when nothing closes it."""
+    depth = 0
+    i = open_at
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                return None
+            continue
+        if c == "/" and text.startswith("/*", i):
+            nested, i = 1, i + 2
+            while i < n and nested:
+                if text.startswith("/*", i):
+                    nested, i = nested + 1, i + 2
+                elif text.startswith("*/", i):
+                    nested, i = nested - 1, i + 2
+                else:
+                    i += 1
+            continue
+        raw = _RUST_RAW_STRING.match(text, i)
+        if raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            close = '"' + raw.group(1)
+            j = text.find(close, raw.end())
+            if j < 0:
+                return None
+            i = j + len(close)
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            continue
+        if c == "'":
+            if text.startswith("\\", i + 1):
+                j = text.find("'", i + 3)
+                i = n if j < 0 else j + 1
+            elif i + 2 < n and text[i + 2] == "'":
+                i += 3
+            else:
+                i += 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+# The start of a raw string or raw byte string, `r#"` or `br"`: its hashes.
+_RUST_RAW_STRING = re.compile(r'b?r(#*)"')
+
+
 def cargo_command_reads_in(repo_root: Path, text: str):
     """What the cargo commands of a shell script's `text` read, as input
     patterns (see "What a gate's cargo commands read"); `None` when the crate
     of a command cannot be read from the text (`cargo_commands_in`). A script
     that runs no cargo command reads nothing here."""
     reads: list[str] = []
-    for kind, crate, in_workspace, all_targets in cargo_commands_in(repo_root, text):
+    for kind, crate, in_workspace, all_targets, tests in cargo_commands_in(repo_root, text):
         if crate is None:
             return None
         built = [crate] + (cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
@@ -1261,7 +1447,8 @@ def cargo_command_reads_in(repo_root: Path, text: str):
         if kind == "clippy" and (config := clippy_config(repo_root, crate)):
             reads.append(config)
         if kind == "test" or (kind == "clippy" and all_targets):
-            compiled, opened = crate_named_files(repo_root, crate)
+            compiled, opened = crate_named_files(
+                repo_root, crate, tests if kind == "test" else ())
             reads.extend(compiled + (opened if kind == "test" else []))
     return list(dict.fromkeys(reads))
 
