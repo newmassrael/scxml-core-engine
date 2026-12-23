@@ -1039,3 +1039,24 @@ fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
     assert!(read < at(&code, "= sceValue.sku"), "{code}");
     assert!(!code.contains("OrderLinePayload"), "{code}");
 }
+
+/// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a part inside a case of a union is
+/// stored though the component imports neither the union nor the enum its tag
+/// is of, since only the part crosses into the machine; and a send whose
+/// template replaces octets its argument may not hold runs the dynamic error
+/// in the send's place. Asking the machine for a type of the whole message, or
+/// having no spelling of the statement of a dynamic error, turns it red.
+#[test]
+fn a_part_in_a_union_is_stored_and_a_replacement_past_the_end_is_an_error() {
+    let code = text_at(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ttcn3_export/cookie_tester.scxml"),
+    );
+    for needle in [
+        "= sceValue.messages[1].provenInitiation().cookie",
+        ".dynamicError(\"the template 'EchoChanged' replaces octets past the end of its value",
+    ] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+    assert!(!code.contains("ChunkBatchPayload"), "{code}");
+}

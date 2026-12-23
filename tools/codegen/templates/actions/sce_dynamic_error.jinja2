@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/SCE_TEST_PROFILE.md §5.2 (P13), §12.3: the dynamic error a lowering
+   writes where a statement of the document fails at run time, a call on the
+   component's runtime context. Lowered ahead of the template by
+   `forge::static_lowering` and stored on `action.native_code`; no document
+   writes it. #}
+// docs/SCE_TEST_PROFILE.md §5.2: a dynamic error of the test component
+{% include 'actions/_native_statement.jinja2' %}
