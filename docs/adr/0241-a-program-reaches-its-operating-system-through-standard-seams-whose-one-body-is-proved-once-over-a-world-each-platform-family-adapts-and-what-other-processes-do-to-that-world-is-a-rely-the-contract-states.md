@@ -305,9 +305,9 @@ admits no hand-written code beside the declared bodies. The second is a premise 
 
 ### D11. One lane, Rust
 
-The seams are generated for Rust alone, by the owner's decision of 2026-12-21 ("구현은 rust only로", the
-implementation in Rust only). Every other lane refuses the documents by name, as ADR 0212 D10 refuses the lanes it
-does not generate; a lane is added by a record of its own when a consumer needs it.
+The seams are generated for Rust alone, by the owner's decision of 2026-12-21 (the implementation in Rust
+only). Every other lane refuses the documents by name, as ADR 0212 D10 refuses the lanes it does not generate; a lane
+is added by a record of its own when a consumer needs it.
 
 ### D12. Diagnostics
 
