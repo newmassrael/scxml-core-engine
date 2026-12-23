@@ -1437,7 +1437,7 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
     // The start for `lease / per`, then the one for `lease * 3 / 2`.
     for needle in [
         "sce_test_context_start_timer_seconds(&sm->test_context, \"keepalive\", ((int64_t)(",
-        ")) * INT64_C(3)), INT64_C(2));",
+        ")) * INT64_C(3), INT64_C(2));",
     ] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }

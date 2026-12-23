@@ -509,7 +509,7 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
     // The start for `lease / per`, then the one for `lease * 3 / 2`.
     for needle in [
         "this->testContext_->startTimerSeconds(\"keepalive\", static_cast<::std::int64_t>(",
-        ") * static_cast<::std::int64_t>(3LL)), static_cast<::std::int64_t>(2LL));",
+        ") * static_cast<::std::int64_t>(3LL), static_cast<::std::int64_t>(2LL));",
     ] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }
