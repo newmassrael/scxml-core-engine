@@ -11,6 +11,7 @@ import functools
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -45,11 +46,36 @@ def compiler() -> str | None:
 REPO = TARGETS.parent.parent
 # What a statechart library links beyond the machine the generator writes: the runtime sources the
 # standalone target names (one list, its own), staged here into the flat directory it copies from,
-# and the headers they and the machine include.
+# and the headers they and the machine include (tree_includes).
 RUNTIME_SOURCES = tuple(REPO / source for source in standalone.RUNTIME_SOURCES)
-# The last is where a machine told a typed event payload finds the algorithm header it includes.
-# The JSON library's is the tree the record names (third_party_dir), so it is not in this tree.
-TREE_INCLUDES = (REPO / "sce" / "include", REPO / "backends" / "cpp" / "forge-runtime" / "include")
+# Where the CMake targets a machine compiles against are declared, by name.
+INTERFACE_TARGETS = {
+    "sce_core": REPO / "sce",
+    "sce_forge_runtime": REPO / "backends" / "cpp" / "forge-runtime",
+}
+
+
+def tree_includes(target: str = "sce_core") -> tuple:
+    """The include directories of this tree that `target`'s interface names, and those of what it links.
+
+    A consumer links `SCE::sce_core` and is given them; a suite that runs the compiler itself reads
+    the same declaration here, since a list written beside it does not hold a directory the interface
+    gains. A linked target INTERFACE_TARGETS does not place is an error, never a directory left out.
+    The JSON library's directory is the tree the record names (third_party_dir), so it is none of these."""
+    home = INTERFACE_TARGETS.get(target)
+    if home is None:
+        raise AssertionError(f"sce_core's interface links {target}, whose directory INTERFACE_TARGETS "
+                             "does not name")
+    declared = re.sub(r"#.*", "", (home / "CMakeLists.txt").read_text(encoding="utf-8"))
+    directories = [(home / below).resolve()
+                   for block in re.findall(rf"target_include_directories\(\s*{target}\s([^)]*)\)", declared)
+                   for below in re.findall(r"\$<BUILD_INTERFACE:\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^>]+)>", block)]
+    if not directories:
+        raise AssertionError(f"no include directory of {target} was read from {home / 'CMakeLists.txt'}")
+    for block in re.findall(rf"target_link_libraries\(\s*{target}\s+INTERFACE\s([^)]*)\)", declared):
+        for linked in block.split():
+            directories.extend(tree_includes(linked))
+    return tuple(dict.fromkeys(directories))
 
 
 @functools.lru_cache(maxsize=None)
@@ -74,7 +100,7 @@ def third_party_dir(name: str) -> pathlib.Path:
 
 def runtime_includes() -> tuple:
     """The include directories the runtime sources and a statechart's machine compile against."""
-    return (TREE_INCLUDES[0], third_party_dir("nlohmann_json") / "single_include", *TREE_INCLUDES[1:])
+    return (*tree_includes(), third_party_dir("nlohmann_json") / "single_include")
 
 
 _runtime_objects: dict = {}

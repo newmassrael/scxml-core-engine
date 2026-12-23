@@ -20,6 +20,18 @@ on:
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/targets.sh'
+      # What a statechart library is compiled from beside the generated
+      # machine: the include directories of `sce_core`'s interface, read from
+      # its declaration (tools/targets/tests/support.py), and the runtime
+      # sources the library carries (RUNTIME_SOURCES of
+      # tools/targets/sce_targets/standalone.py).
+      - 'sce/CMakeLists.txt'
+      - 'sce/include/**'
+      - 'backends/c/runtime/include/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'sce/src/common/**'
+      - 'sce/src/runtime/JsonUtils.cpp'
+      - 'sce/src/backends/DefaultBackend.cpp'
       # What cargo reads of the generator crate to build it, and the fixtures
       # it is run on (tools/git-hooks/gate_registry.py, "What a build reads";
       # its self-test holds a narrowed list to the build's).
@@ -43,6 +55,18 @@ on:
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/targets.sh'
+      # What a statechart library is compiled from beside the generated
+      # machine: the include directories of `sce_core`'s interface, read from
+      # its declaration (tools/targets/tests/support.py), and the runtime
+      # sources the library carries (RUNTIME_SOURCES of
+      # tools/targets/sce_targets/standalone.py).
+      - 'sce/CMakeLists.txt'
+      - 'sce/include/**'
+      - 'backends/c/runtime/include/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'sce/src/common/**'
+      - 'sce/src/runtime/JsonUtils.cpp'
+      - 'sce/src/backends/DefaultBackend.cpp'
       # What cargo reads of the generator crate to build it, and the fixtures
       # it is run on (tools/git-hooks/gate_registry.py, "What a build reads";
       # its self-test holds a narrowed list to the build's).
