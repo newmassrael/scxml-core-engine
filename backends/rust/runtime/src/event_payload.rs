@@ -419,13 +419,26 @@ pub fn lift_value<T>(
 /// sender writes in it. `what` is what the text is read as.
 fn log_lift<T>(what: &str, schema: &str, lifted: &Result<T, PayloadRefusal>) {
     match lifted {
-        Ok(_) => crate::sce_log_info!("<sce:lift>: the text is a {what} of {schema}"),
-        Err(refusal) => crate::sce_log_info!(
-            "<sce:lift>: the text is no {what} of {schema}: {} at '{}', bound {:?} ({refusal})",
-            refusal.code().name(),
-            refusal.pointer(),
-            refusal.bound()
-        ),
+        Ok(_) => crate::log_seam::log_event!(LIFT_ACCEPTED, Str(what), Str(schema)),
+        Err(refusal) => match refusal.bound() {
+            Some(bound) => crate::log_seam::log_event!(
+                LIFT_REFUSED_PAST_BOUND,
+                Str(what),
+                Str(schema),
+                Str(refusal.code().name()),
+                Str(refusal.pointer()),
+                U32(bound),
+                Str(refusal.reason())
+            ),
+            None => crate::log_seam::log_event!(
+                LIFT_REFUSED,
+                Str(what),
+                Str(schema),
+                Str(refusal.code().name()),
+                Str(refusal.pointer()),
+                Str(refusal.reason())
+            ),
+        },
     }
 }
 

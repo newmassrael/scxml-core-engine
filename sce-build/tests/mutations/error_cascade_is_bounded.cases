@@ -39,16 +39,14 @@ mutation_oracles backends/rust/tests/tests/error_cascade_is_bounded.rs
 mutation_case "the refused link is queued anyway" <<'PY'
 edit("backends/rust/runtime/src/engine.rs",
      """                if self.core.error_cascade_events == 1 {
-                    sce_log_error!(""",
+                    log_event!(""",
      """                if false {
-                    sce_log_error!(""")
+                    log_event!(""")
 edit("backends/rust/runtime/src/engine.rs",
-     """                        MAX_ERROR_CASCADE_DEPTH
-                    );
+     """                    log_event!(ENGINE_ERROR_CASCADE, U32(MAX_ERROR_CASCADE_DEPTH));
                 }
                 return;""",
-     """                        MAX_ERROR_CASCADE_DEPTH
-                    );
+     """                    log_event!(ENGINE_ERROR_CASCADE, U32(MAX_ERROR_CASCADE_DEPTH));
                 }""")
 PY
 

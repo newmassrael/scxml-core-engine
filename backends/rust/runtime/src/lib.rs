@@ -90,6 +90,15 @@
 //!   accessors that read it (`truncated_macrosteps` and its siblings). The
 //!   bound it reports on is in every build; a bare-metal crate that reads the
 //!   report asks for this feature.
+//! - `log-sink`: the runtime's own records, each an event's number and its
+//!   typed values, handed to the sink a program installs with
+//!   `log_seam::set_sink` (docs/adr/0244). Without it each place that
+//!   records compiles to nothing, and the image holds no template.
+//! - `log` (default): the `log` facade, re-exported as
+//!   `sce_rust_runtime::log`, through which the `sce_log_*!` macros of
+//!   generated code write; and, with no sink installed, the runtime's own
+//!   records written to it in the text of their templates. Asks for
+//!   `log-sink`.
 //! - `transition-observer`: `EngineState::set_transition_observer`, which tells a
 //!   host each transition the engine takes by the row of its emitted
 //!   transition table (docs/adr/0089). Without it the engine holds no field
@@ -589,6 +598,10 @@ pub mod journal;
 // `std` only: a dial is a host-run invocation, and a table's records cross as JSON.
 #[cfg(feature = "std")]
 pub mod link_table;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+// In every build: without the `log-sink` feature each of its call sites compiles to
+// a branch never taken.
+pub mod log_seam;
 // The module's own `//!` documents it. A `///` here would be joined to that text and
 // resolved from the crate root, where `Engine` already resolves, so the explicit
 // `crate::Engine` target inside would be flagged by `redundant_explicit_links`.

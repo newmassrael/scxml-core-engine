@@ -102,8 +102,9 @@ use crate::scheduler_storage::sealed::SchedulerOps;
 // engine's HTTP callback is only ever reached with the feature on.
 #[cfg(feature = "http-send")]
 use crate::http::{HttpSendOutcome, HttpSendRequest};
+use crate::log_seam::log_event;
 use crate::policy::{CurrentEventData, StatePolicy};
-use crate::{sce_log_debug, sce_log_error, BoundedPush, SceString, MAX_SCHEDULED_EVENTS};
+use crate::{BoundedPush, SceString, MAX_SCHEDULED_EVENTS};
 
 /// Why a child's Mesh router lock is never poisoned: nothing a router does
 /// while the engine holds it panics, and a router that did would have left
@@ -2049,9 +2050,9 @@ impl<P: StatePolicy> Engine<P> {
         );
         // The entry and the main event loop after it are one turn of the loop,
         // over one workspace (`Turn::enter_initial_configuration`).
-        sce_log_debug!("Engine::initialize: entering the initial configuration");
+        log_event!(ENGINE_INITIALIZE_ENTERING);
         self.run_turn(true, None);
-        sce_log_debug!("Engine::initialize: main event loop settled");
+        log_event!(ENGINE_INITIALIZE_SETTLED);
 
         // §scxml-6.4: Fire completion callback if we reached a final state during init.
         // The main event loop has already run exitInterpreter, so the child's
@@ -2061,9 +2062,7 @@ impl<P: StatePolicy> Engine<P> {
         #[cfg(feature = "std")]
         if self.state.is_in_final_state() {
             if let Some(cb) = self.state.completion_callback.as_mut() {
-                sce_log_debug!(
-                    "Engine::initialize: reached final state during init, invoking completion callback"
-                );
+                log_event!(ENGINE_INITIALIZE_REACHED_FINAL);
                 cb();
             }
         }
@@ -2232,7 +2231,7 @@ impl<P: StatePolicy> Engine<P> {
 
         #[cfg(feature = "std")]
         if self.state.is_in_final_state() && self.state.completion_callback.is_some() {
-            sce_log_debug!("Engine::step: invoking completion callback");
+            log_event!(ENGINE_STEP_COMPLETION);
             if let Some(cb) = self.state.completion_callback.as_mut() {
                 cb();
             }
@@ -2273,9 +2272,7 @@ impl<P: StatePolicy> Engine<P> {
         if self.state.is_in_final_state() {
             #[cfg(feature = "std")]
             if let Some(cb) = self.state.completion_callback.as_mut() {
-                sce_log_debug!(
-                    "Engine::tick: final state already reached, invoking completion callback"
-                );
+                log_event!(ENGINE_TICK_FINAL);
                 cb();
             }
             return;
@@ -4686,11 +4683,7 @@ impl<P: StatePolicy> EngineState<P> {
                 self.core.error_cascade_events = self.core.error_cascade_events.saturating_add(1);
                 self.core.last_error_cascade_event = Some(P::event_id(event.event));
                 if self.core.error_cascade_events == 1 {
-                    sce_log_error!(
-                        "Engine::raise: an error handler has raised an error {} times over; \
-                         refusing to feed the chain — the document's error handling is failing",
-                        MAX_ERROR_CASCADE_DEPTH
-                    );
+                    log_event!(ENGINE_ERROR_CASCADE, U32(MAX_ERROR_CASCADE_DEPTH));
                 }
                 return;
             }
@@ -5036,10 +5029,7 @@ impl<P: StatePolicy> EngineState<P> {
                 Self::arrival_name_of(event, event_name),
             );
         } else {
-            sce_log_debug!(
-                "Engine::raise_external_by_name: event '{}' matches no event of the document, ignoring",
-                event_name
-            );
+            log_event!(ENGINE_UNKNOWN_EXTERNAL_NAME, Str(event_name));
         }
     }
 
@@ -5092,10 +5082,7 @@ impl<P: StatePolicy> EngineState<P> {
         person: P::Principal,
     ) {
         let Some(event) = P::resolve_event_by_name(event_name) else {
-            sce_log_debug!(
-                "Engine::raise_external_by_name_with_meta: event '{}' matches no event of the document, ignoring",
-                event_name
-            );
+            log_event!(ENGINE_UNKNOWN_EXTERNAL_NAME_WITH_META, Str(event_name));
             return;
         };
         // The copy is exact, but what this machine is told the event is called is
@@ -5110,7 +5097,7 @@ impl<P: StatePolicy> EngineState<P> {
         let metadata = metadata.clone();
         // `target` stays default: the copy is delivered to this machine, never
         // re-routed to the original event's target.
-        sce_log_debug!("Engine::raise_external_with_meta: enqueuing external event with metadata");
+        log_event!(ENGINE_EXTERNAL_WITH_META);
         self.enqueue_external_for(
             EventWithMetadata {
                 event,
@@ -5128,7 +5115,7 @@ impl<P: StatePolicy> EngineState<P> {
     /// Matches C++ `raiseExternal(const EventWithMetadata&)`. Preserves `invokeid`
     /// for parent finalize handlers.
     pub fn raise_external_with_meta(&mut self, event: EventWithMetadata<P::Event, P::Payload>) {
-        sce_log_debug!("Engine::raise_external_with_meta: enqueuing external event with metadata");
+        log_event!(ENGINE_EXTERNAL_WITH_META);
 
         self.enqueue_external(event);
     }
@@ -5764,9 +5751,7 @@ impl<P: StatePolicy> EngineState<P> {
         let processor = crate::helpers::scxml_constants::BASIC_HTTP_EVENT_PROCESSOR_TYPE;
         let message =
             format!("<send type='{processor}'> names a processor this platform does not support");
-        sce_log_error!(
-            "Engine::perform_http_send: {message} (this build has no `http-send` feature)"
-        );
+        log_event!(ENGINE_HTTP_SEND_UNSUPPORTED, Str(processor));
         if let Some(evt) = P::get_event_from_name("error.execution") {
             let mut err = EventWithMetadata::platform_error(
                 evt,
@@ -7339,10 +7324,7 @@ impl EngineCore {
         }
         self.unattended_scheduler_steps = self.unattended_scheduler_steps.saturating_add(1);
         if self.unattended_scheduler_steps == 1 {
-            sce_log_error!(
-                "Engine::step: this machine has delayed sends and no tick() has run; \
-                 delayed events will never fire — drive it with Engine::tick()"
-            );
+            log_event!(ENGINE_UNATTENDED_STEP);
         }
     }
 
@@ -7393,9 +7375,9 @@ impl EngineCore {
     pub(crate) fn record_truncated_macrostep(&mut self) {
         self.truncated_macrosteps = self.truncated_macrosteps.saturating_add(1);
         self.last_truncated_macrostep_state = Some(self.current_state);
-        sce_log_error!(
-            "Engine::complete_macrostep: macrostep still going after {} microsteps; stopped",
-            MAX_MACROSTEP_MICROSTEPS
+        log_event!(
+            ENGINE_MACROSTEP_TRUNCATED,
+            U32(crate::log_seam::count(MAX_MACROSTEP_MICROSTEPS))
         );
     }
 
@@ -8170,7 +8152,7 @@ impl Turn<'_> {
         if outcome == EventOutcome::Discarded && taken.is_error {
             core.unhandled_error_events = core.unhandled_error_events.saturating_add(1);
             core.last_unhandled_error = Some(taken.event);
-            sce_log_debug!("Engine: an error event matched no transition; unhandled");
+            log_event!(ENGINE_ERROR_UNHANDLED);
         }
         self.host.end_event();
     }
@@ -8237,7 +8219,7 @@ impl Turn<'_> {
                 // the hook every lane shares for an external event that moved
                 // nothing (docs/adr/0086, section 4.2).
                 self.record_discarded(delivered);
-                sce_log_debug!("Engine: an external delivery was refused at its door; discarded");
+                log_event!(ENGINE_EXTERNAL_REFUSED);
                 self.host.settle_link_claim(false);
                 return ExternalEvent::Refused;
             }
@@ -8281,7 +8263,7 @@ impl Turn<'_> {
         }
         if outcome == EventOutcome::Discarded {
             self.record_discarded(taken.event);
-            sce_log_debug!("Engine: no transition matched an external event; discarded");
+            log_event!(ENGINE_EXTERNAL_DISCARDED);
         }
         self.host.end_event();
     }
