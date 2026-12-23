@@ -4,7 +4,8 @@
   three questions it left open, 2026-11-25, when the `log` facade became a feature, and
   2026-12-07, when the crates stopped denying warnings and a lane began building the newest
   compatible releases, and when generated Rust stopped naming a feature of the crate that includes
-  it (see the amendments at the end)
+  it, and 2026-12-23, when the runtime's own records became numbers a sink is handed and `log` their
+  adapter (ADR 0244; see the amendments at the end)
 - Date: 2026-10-21
 - Scope: the `[features]` of `sce-rust-runtime` (`backends/rust/runtime/Cargo.toml`), the `cfg`
   that selects its two profiles in every file of `backends/rust/runtime/src`, the manifests of the
@@ -534,3 +535,26 @@ lock file past the runtimes its kind's contract allows, and every suite that com
 Rust with `rustc` (`sce-build/tests/common/rust_runtime.rs`, the conformance harness of
 `forge_conformance`) links `sce-forge-runtime` alone, so a unit that named another crate does not
 compile there.
+
+## Amendment, 2026-12-23: the runtime's records are numbers a sink is handed, and `log` is their adapter
+
+ADR 0244 makes each place the runtime reports on itself an event of a fixed number with typed values, handed to a
+sink a program installs, with the text in a catalog outside the image. The features become:
+
+```toml
+default = ["std", "http-send", "macrostep-diagnostics", "log"]
+log = ["dep:log", "log-sink"]
+log-sink = []
+```
+
+- **`log-sink`** adds the sink (`log_seam::LogSink`, `log_seam::set_sink`): each place hands its record to the
+  installed sink, or to nothing. It needs no `std` and no allocator, so a bare-metal crate may ask for it and keep
+  or send its records as numbers; its image holds no template and no formatting.
+- **`log`** asks for `log-sink` and adds the adapter that writes a record to the facade, with no sink installed,
+  in the text it always had. What the 2026-11-25 amendment says of it holds otherwise: the dependency, the
+  re-export and the exported `sce_log_*!` macros, which crates and generated code outside the runtime still call.
+- **A crate that asks for no feature** gets what it got: no record, no facade.
+
+It only adds, as before: a crate that installs a sink compiles in a build where another crate also asked for
+`log`, and its sink then takes every record of the runtime's places. The `nostd-mcu` gate weighs the bare-metal
+image with neither, with a sink and with `log` (ADR 0244, D7).

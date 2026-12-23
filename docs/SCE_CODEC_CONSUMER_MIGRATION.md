@@ -9009,3 +9009,27 @@ was, as the last read of its codec.
 - **A list read to the end may hold an element that reads to the end only as its last**, which the encode of a
   value holds. A value that places one elsewhere writes octets that decode to another value; the codec's encode is to
   refuse it, a refusal ADR 0102's amendment of 2026-12-22 names as owed. Every decoded frame holds the rule already.
+
+## The Rust runtime's records are numbers a sink is handed, and their text is a catalog (ADR 0244)
+
+Landing: the commit that adds this section. No byte a codec or a machine reads or writes changes, and a `log`
+logger receives the records it received, at the same level, under the target `sce`, in the same text.
+
+- **`helpers::entry_exit` takes the state, not its name.** `execute_entry_blocks`, `execute_exit_blocks`,
+  `execute_entry_closures` and `execute_exit_closures` are generic over the machine's policy and take
+  `Option<P::State>` where they took `state_id: &str`: call `execute_entry_closures::<MyPolicy>(&mut blocks,
+  Some(MyState::Running))` where it was `execute_entry_closures(&mut blocks, "running")`, and pass `None` for a
+  block of no state.
+- **A record's `module_path` and `line` are the adapter's.** A logger that filtered the runtime's records by
+  `module_path` (`sce_rust_runtime::invoke`, `sce_rust_runtime::engine`) sees `sce_rust_runtime::log_seam::facade` for
+  every one; filter by the target `sce` and the level, or install a sink and read the event's number.
+- **A device may keep its records without text.** A crate that asks for the runtime's `log-sink` feature, with or
+  without `std`, installs a `LogSink` once (`sce_rust_runtime::log_seam::set_sink`) and is handed each record as
+  its event's number, its level and its typed values; a `state` or an `event` value is the machine's `StateId`
+  or `EventId`. The text is read on a host from `backends/rust/runtime/sce-runtime.log-catalog.json` of the pin the
+  device was built at, and the names from the machine's name table. With a sink installed the `log` facade is
+  handed none of these records.
+- **Each generated Rust machine has a name table beside it.** `sce-codegen generate -l rust` writes
+  `<machine>.names.json` beside each machine it writes, a child machine's too. A consumer that commits its
+  generated tree commits it; one that lists the files a generation writes (a build rule's declared outputs) adds it.
+  A regeneration that no longer writes it removes it, as for every generated file.
