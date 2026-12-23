@@ -1,4 +1,5 @@
 # Generated fresh by the portability gate (CI + local). Never committed, so it
 # can never drift stale against the templates. See ../README.md.
 *_sm.rs
+*.names.json
 sce_sourcemap.json
