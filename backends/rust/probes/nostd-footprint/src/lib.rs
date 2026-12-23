@@ -153,6 +153,43 @@ pub extern "C" fn sce_footprint_diagnostics() -> u32 {
     engine.truncated_macrosteps()
 }
 
+/// A sink of the runtime's log records (docs/adr/0244), installed with the
+/// `log-sink` feature only. It hands each record on as the three numbers it
+/// is, so the image weighs what a device that keeps or sends its records as
+/// numbers pays for them: the gate holds that this is no template and no
+/// formatting.
+#[cfg(feature = "log-sink")]
+mod log_sink {
+    use sce_rust_runtime::log_seam::{set_sink, LogSink, Record};
+
+    extern "C" {
+        /// Where the probe's sink hands each record, left undefined as the host
+        /// call of the compiled documents is: the staticlib is weighed, never
+        /// linked into a program, and a call the optimiser cannot see is one it
+        /// can neither fold nor drop.
+        fn sce_footprint_log_record(event: u16, level: u8, values: usize);
+    }
+
+    struct ProbeSink;
+
+    impl LogSink for ProbeSink {
+        fn record(&self, record: &Record<'_>) {
+            // SAFETY: `sce_footprint_log_record` takes three numbers and
+            // returns nothing; the probe is weighed and never run.
+            unsafe { sce_footprint_log_record(record.event, record.level as u8, record.args.len()) }
+        }
+    }
+
+    static SINK: ProbeSink = ProbeSink;
+
+    /// Installs the probe's sink, as a device's start does before it drives
+    /// a machine; the engine's entry points above then hand it their records.
+    #[no_mangle]
+    pub extern "C" fn sce_footprint_install_log_sink() -> bool {
+        set_sink(&SINK).is_ok()
+    }
+}
+
 /// The machines of a program whose documents are of the compiled class
 /// (docs/adr/0159), with `compiled-documents`: each driven as `Engine` over
 /// its tables, or with `compiled-form` as its own transition body, by the same
