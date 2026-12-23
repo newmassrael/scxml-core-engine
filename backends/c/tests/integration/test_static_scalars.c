@@ -311,8 +311,8 @@
 #include "todo_peer_sm.h"
 
 #include <sce/c/forge/wire.h>
-// The code a refusal of a deployment's reader carries (`sce_payload_refusal_code`),
-// which the machine's header names and leaves to its host to include.
+// The names of the codes a deployment's reader writes into `*code` (`SCE_PAYLOAD_CODE_*`),
+// which the machine's header leaves to its host to include.
 #include <sce/event_payload.h>
 
 // The scenario driver, the readers of what a machine publishes and the Mesh router
