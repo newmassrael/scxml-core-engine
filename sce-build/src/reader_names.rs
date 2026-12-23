@@ -1480,6 +1480,16 @@ pub fn reserved(language: Language) -> &'static Reserved {
                     scan_template(language, template, &mut reserved);
                 }
                 scan_runtime(language, &mut reserved);
+                if language == Language::Cpp {
+                    // The rows a policy holds are written with the macros of the
+                    // C runtime's headers (`SCE_STATE_ROW`, `SCE_ENTRY_STEP`,
+                    // docs/adr/0242), which the generator spells in the rows it
+                    // hands the template. Every macro of those headers begins
+                    // `SCE_`, and the preprocessor rewrites a reader of such a
+                    // name wherever it is declared or called. C11's reader
+                    // begins with the machine's name, so it meets none.
+                    reserved.prefixes.insert("SCE_".to_string());
+                }
                 if language == Language::C11 {
                     // A local `<invoke>`'s child machine is
                     // `<parent>__sce_synth_invoke__<id>`, and C11 has one
@@ -2062,6 +2072,10 @@ mod tests {
         assert!(reserved(Language::Cpp).covers("sessionId_", m));
         assert!(reserved(Language::Cpp).covers("machine", m));
         assert!(reserved(Language::Cpp).covers("machinePolicy", m));
+        // A macro the policy's rows are written with, and no name beside it.
+        assert!(reserved(Language::Cpp).covers("SCE_STATE_ROW", m));
+        assert!(!reserved(Language::Cpp).covers("sce_state_row", m));
+        assert!(!reserved(Language::C11).covers("SCE_STATE_ROW", m));
         assert!(!reserved(Language::Rust).covers("slot", m));
         assert!(!reserved(Language::Go).covers("AiLoopStateRun", m));
     }
