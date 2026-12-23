@@ -276,12 +276,43 @@ fn eager_read<'c>(name: &str, code: &'c str) -> &'c str {
         .unwrap_or_else(|| panic!("{name} has an eager read_into"))
 }
 
-/// The view's read of `code`, the one that reads with a hook.
+/// The view's read of `code` with a hook, the body that reads the frame: its
+/// `read_into_with` where the view is read where its place stands, as one that
+/// keeps an entry of a chain is, and its `read_with` where it is read as a value
+/// (docs/adr/0227, amendments of 2026-12-13 and 2026-12-22). The other of the
+/// two is held to be that read and nothing beside it, so a read that both
+/// forwards and scans is refused here.
 fn view_read<'c>(name: &str, code: &'c str) -> &'c str {
-    bodies(code, "read_with")
-        .into_iter()
-        .find(|body| body.contains("_hook: &mut H) -> Self {"))
-        .unwrap_or_else(|| panic!("{name} has a view read_with"))
+    let hooked = |fun: &str, signed: &str| {
+        bodies(code, fun)
+            .into_iter()
+            .find(|body| body.contains(signed))
+            .unwrap_or_else(|| panic!("{name} has a view {fun}"))
+    };
+    let value = hooked("read_with", "_hook: &mut H) -> Self {");
+    let place = hooked("read_into_with", "_hook: &mut H) {");
+    let (read, forward, opens, closes) = if value.contains("Self::read_into_with(") {
+        (
+            place,
+            value,
+            "let mut _out = Self::default(); Self::read_into_with(cursor, &mut _out",
+            ", _hook); _out",
+        )
+    } else {
+        (value, place, "*_out = Self::read_with(cursor", ", _hook);")
+    };
+    let forwarded = flat(forward);
+    // What the forward hands on between the two is the view's inputs, which
+    // hold no statement of their own.
+    let inputs = forwarded
+        .split_once("{ ")
+        .and_then(|(_, said)| said.strip_prefix(opens))
+        .and_then(|rest| rest.strip_suffix(closes));
+    assert!(
+        inputs.is_some_and(|inputs| !inputs.contains([';', '{'])),
+        "{name}'s view has a read that is not its one body handed on:\n{forward}"
+    );
+    read
 }
 
 /// `body` with its whitespace read as one space, so a statement is found however
@@ -618,7 +649,9 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
 /// a group its kinds decide, the entry a bare membership places, the first
 /// entry of a list of one or more and an entry the view keeps, is what that
 /// scan noted. No constructor that walks the list again, and no read of the
-/// chain without the hook, is printed in the view's read.
+/// chain without the hook, is printed in the view's read, and an entry the view
+/// keeps is kept by the scan in the view's own field, with no copy after it
+/// (docs/adr/0227, amendment of 2026-12-22).
 #[test]
 fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
     // What the hooked scan of codec_chain_admit is handed to keep the entries
@@ -630,6 +663,15 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
          let _count = {RUNTIME}ChainHook::walk::<\
          super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, 0>(\
          _hook, cursor, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep);"
+    );
+    // The slots the scan keeps those entries in are the view's own fields, each
+    // made none before it (docs/adr/0227, amendment of 2026-12-22).
+    let admit_entry =
+        format!("{RUNTIME}Maybe<super::codec_chain_admit_entry::CodecChainAdmitEntryView>");
+    let admit_slots = format!(
+        "_out.ext_one = {RUNTIME}Maybe::none(); _out.ext_two = {RUNTIME}Maybe::none(); \
+         let mut _slots_extensions: [&mut {admit_entry}; 2] = \
+         [&mut _out.ext_one, &mut _out.ext_two];"
     );
     let prev_first =
         format!("{RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);");
@@ -657,10 +699,12 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
             None,
             &[
                 admit_scan.as_str(),
-                "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;",
-                "ext_one: _kept_ext_one,",
+                admit_slots.as_str(),
                 "NonEmptyListView::scanned(",
                 "_first, _first_end)",
+                "_out.kind = kind;",
+                "_out.extensions = extensions;",
+                "_out.trailer = trailer;",
             ],
         ),
         (
@@ -720,6 +764,17 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
                 body.contains(said),
                 "{name}'s read does not build `{said}` of its scan:\n{body}"
             );
+        }
+        // A kept field is named where it is made none and where the scan
+        // borrows it, and by no statement after the scan.
+        if name == "codec_chain_admit" {
+            for kept in ["_out.ext_one", "_out.ext_two"] {
+                assert_eq!(
+                    body.matches(kept).count(),
+                    2,
+                    "{name}'s read fills `{kept}` other than by its scan:\n{body}"
+                );
+            }
         }
     }
 }
