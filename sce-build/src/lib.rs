@@ -276,6 +276,11 @@ pub mod model;
 // snake_case, camelCase and PascalCase, whichever backend is generated
 // (docs/adr/0213, D9).
 pub mod name_folds;
+// The name table of a Rust machine: its states and events in the order its
+// `StateId` and `EventId` number them, which `generate` writes beside it so a
+// reader of the runtime's records turns a number back into a name
+// (docs/adr/0244).
+pub mod name_table;
 // How far a misspelling is from what the author meant — the one edit
 // distance every "did you mean" in this crate is measured with.
 pub mod near_miss;
@@ -2479,6 +2484,23 @@ fn compile_scxml_lang_typed_mutated(
     output.deps.sort();
     output.deps.dedup();
     Ok(output)
+}
+
+/// The name table of the Rust machine generated from `model` (docs/adr/0244),
+/// or the refusal of its tables, placed as a refusal of the machine is.
+pub fn rust_name_table(
+    model: &SCXMLModel,
+    source_name: &str,
+) -> Result<name_table::NameTable, CompileError> {
+    name_table::NameTable::of_rust(model).map_err(|refusal| {
+        locate_codegen_error(
+            forge::error::GenerateError::unsupported(format!(
+                "the Rust machine's name table: {refusal}"
+            )),
+            source_name,
+            model,
+        )
+    })
 }
 
 /// The backend knobs a caller sets when emitting one model's artifacts.

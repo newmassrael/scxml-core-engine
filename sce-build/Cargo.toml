@@ -1645,6 +1645,11 @@ name = "rust_derive_ssot"
 path = "tests/rust_derive_ssot.rs"
 required-features = ["cli"]
 
+[[test]]
+name = "a_rust_machine_names_its_states_and_events_in_their_id_order"
+path = "tests/a_rust_machine_names_its_states_and_events_in_their_id_order.rs"
+required-features = ["cli"]
+
 # docs/adr/0124: one hook signature for every Rust machine. Spawns sce-codegen,
 # so it declares the feature as the targets above do.
 [[test]]

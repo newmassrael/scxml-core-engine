@@ -10593,6 +10593,9 @@ fn cmd_generate(
     // The sidecar of the machines written into `out_path`, whose `source_hash`
     // is their header's.
     let mut sourcemap_symbols: Option<SymbolAccumulator> = None;
+    // The name table of each Rust machine written into `out_path`
+    // (docs/adr/0244), written with its files once their header is known.
+    let mut name_tables: Vec<crate::name_table::NameTable> = Vec::new();
 
     if !transport_only {
         // One set of emit options, for the document and every child it
@@ -10706,6 +10709,12 @@ fn cmd_generate(
         report.runtime_requires.extend(output.requires);
         // The name its files were written under, for a plan to state.
         report.machine = Some(model.name.clone());
+        if lang == Language::Rust {
+            name_tables.push(
+                crate::rust_name_table(&model, scxml_path)
+                    .unwrap_or_else(|e| error_format.emit_forge_and_exit(&e)),
+            );
+        }
 
         let formatting = crate::timings::phase("format");
         let files = maybe_format_files(output.files, &cpp_formatter);
@@ -10773,6 +10782,12 @@ fn cmd_generate(
                     .map(|(filename, code)| (out_path.join(filename), code)),
             );
             collect_sourcemap_symbols(&child.model, &mut sourcemap_acc);
+            if lang == Language::Rust {
+                name_tables.push(
+                    crate::rust_name_table(&child.model, scxml_path)
+                        .unwrap_or_else(|e| error_format.emit_forge_and_exit(&e)),
+                );
+            }
         }
 
         // Every machine this invocation emitted into `out_path` is now
@@ -10928,6 +10943,15 @@ fn cmd_generate(
     for (file_path, code) in pending {
         write_drift_aware(&file_path, &code, heads);
         report.wrote(file_path.clone(), &code);
+        output_paths.push(file_path);
+    }
+    // Beside each Rust machine, its name table, headed by the digest its
+    // machine's header carries, as the sourcemap is.
+    for table in &name_tables {
+        let file_path = out_path.join(table.file_name());
+        let text = table.to_json(&heads.header.source_hex());
+        write_drift_aware(&file_path, &text, heads);
+        report.wrote(file_path.clone(), &text);
         output_paths.push(file_path);
     }
     drop(writing);
