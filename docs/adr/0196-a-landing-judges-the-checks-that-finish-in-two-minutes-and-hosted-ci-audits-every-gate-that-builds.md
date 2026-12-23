@@ -81,3 +81,40 @@ whatever the file names. `tools/git-hooks/test-prepush-gates.sh` holds the ten c
 
 This is not a kept verdict (bx RFC 0020) and does not replace declaring a gate's inputs: a kept pass spares the
 judgment of an unchanged tree, and this spares only the second run of a judgment just made.
+
+## Amendment, 2026-12-23: the set a session runs before it lands, and the goldens the queue judges
+
+**The pre-land set.** A session that submits a change ran four or five bx jobs of its own first: a cargo check,
+a workspace clippy, a named test or two, a regeneration. Each was a command bx keys on nothing the queue reads, so
+the queue judged the change again from the start and none of them spared it a unit. The session now runs one check
+set, `bx --checks prepush -- bash scripts/gate --plan --pre-land origin/main..HEAD`: every gate the change
+reaches (from the merge base of the two ends to the tip), the `ci_only` ones among them, `clippy` above all,
+less what the fleet cannot run, which the plan names. Every unit is planned as a landing's (`--landing`, the argv
+a landing's judgment gives it), so a unit both run has one key and the queue keeps the pass the session's run made
+(bx RFC 0083). Hosted CI audits after landing as D2 says. The registry's
+`a-pre-land-plan-is-the-landing's-and-what-it-owes` holds it.
+
+**The goldens are judged by the queue.** The goldens of tests/forge/expected are the oracles `forge_conformance`
+judges the generator by. ADR 0097 (the amendment of 2026-12-17) took `regen-forge-goldens` out of the derive,
+rightly: a golden the queue wrote would be one no review read. But the test that reads them runs only inside
+`workspace-tests`, which is `ci_only`, so the queue neither wrote the goldens nor read them: a golden the
+generator no longer writes could land, and only hosted CI's audit after landing would find it. The gate
+`forge-goldens` runs that test without `UPDATE_GOLDEN`. Its trigger, and its key, is what bx.toml declares the action reads and writes
+(`oracles_written_by`, read from bx.toml on every call, so the action's list is the one list), the test file,
+the Gradle build of the Kotlin jar the test compiles against, and the trees `regen-trees` writes that it
+compiles. So it costs a landing only when the change reaches the generator or the goldens.
+
+It does not fit D1's ceiling: the action took 374 s of every landing that reached the generator, and the gate
+runs the same test. It is the one gate judged over the ceiling (`judged_over_ceiling`), by this decision: a
+golden the generator no longer writes is a red on main that every landing after it is judged on, and a
+follow-up commit repays it only after a round of landings has met it. The budget holds every other gate a push
+can select, and the self-test holds a gate judged over the ceiling to be judged by a landing, to keep its pass
+and to be keyed on what it reads. D4 stands for every other gate. Its `cost_s` is the action's figure until
+its first run reads its own.
+
+**A document is inert by rule.** `docs/**/*.md` is inert unless a trigger names it, in place of a list of
+documents named one by one. Two documents added since the list was written were unclassified, and an edit of
+either bought rule 1's answer, every gate a landing can run. A document a judged gate reads selects that gate
+through its trigger, and the registry's `a-document-a-judged-gate-reads-selects-it` derives what each judged
+gate reads (its script's values, its cargo commands' compiled and opened files) and refuses a document its
+trigger does not select. A file of another kind under `docs/` stays unknown and still buys rule 1.
