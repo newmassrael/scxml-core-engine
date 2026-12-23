@@ -657,11 +657,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/core/HistoryHelper.h",
-          "symbol": "SCE::Core::HistoryHelper",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/analyzer.rs",
           "kind": "references"
         },
@@ -23142,6 +23137,12 @@
       "target_kind": "section",
       "target_id": "scxml-D-selectTransitions",
       "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.11",
+      "reason": "0a39f69521 moved the reading of the active configuration out of this file; StaticExecutionEngine::getActiveStates holds it and is bound"
     }
   ],
   "frames": {},
