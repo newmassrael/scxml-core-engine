@@ -1076,7 +1076,9 @@ fn a_chains_memberships_are_a_group_whose_arms_hold_the_chain_by_its_kinds() {
 /// where the chain's memberships hold it to no law (docs/adr/0065 §6 R8b): the
 /// encode refuses an entry that says otherwise before the first byte, as it
 /// refuses one that says `tagged` otherwise than `head.T`, so the codec states
-/// that its encode may fail (docs/adr/0065 §3).
+/// that its encode may fail (docs/adr/0065 §3). The membership that leaves the
+/// chain to no law gates a field read after the chain, so the chain ends by a
+/// flag of its entries and not where the frame does.
 ///
 /// Turns red where `python_source::input_check` stops walking the chain with
 /// the entry before's kind, or `positional_forms` names such a check unlowered.
@@ -1101,7 +1103,8 @@ fn an_input_the_entry_before_decides_is_checked_where_no_law_holds_it() {
       <sce:flag name="T" bit="0"/>
     </sce:flags>
     <sce:tlv-chain id="entries" type="codec_chain_prev_entry" sce:byte="1"
-                   max-depth="4" entry-id="header.ext_id">
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header.ext_id">
       <sce:entry-flag-bind input="after_marker" previous-entry-id="0x4"/>
     </sce:tlv-chain>
     <sce:field id="marker_note" sce:type="uint8" sce:byte="2" sce:bit-size="8"
@@ -1700,8 +1703,9 @@ const REFUSED: &[(&str, &str)] = &[];
 /// order: the CBOR map of every constructor of the language, whose entries
 /// beyond docs/adr/0085 Landing order step 3a the Python printer does not
 /// lower yet (docs/adr/0101, Landing order step 4e), and the maps of one record
-/// a record signed by name is held to (docs/adr/0109, D9), whose record entry
-/// it does not lower either; and the text codecs a grammar reads
+/// a record signed by name is held to (docs/adr/0109, D9) and of the record whose
+/// byte string and record may be absent, whose record entry it does not lower
+/// either; and the text codecs a grammar reads
 /// ([`TEXT_CODEC`]), which only the lanes that print a grammar's reader serve.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
     (
@@ -1718,6 +1722,11 @@ const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml",
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
+    ),
+    (
+        "tests/fixtures/cbor_codec/codec_cbor_sealed.scxml",
+        "CBOR entry 'entry' holds `record:Sealed`, a type of the language whose record the \
+         printer does not lower in a CBOR codec yet",
     ),
     (
         "tests/fixtures/formal_properties/lift_release_text.scxml",
