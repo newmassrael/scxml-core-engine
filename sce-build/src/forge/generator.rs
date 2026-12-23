@@ -2213,10 +2213,12 @@ pub(crate) fn algorithm_optional_spelled(
 /// unit yet, and refuses the field by name where the unit is rendered.
 pub(crate) fn schema_optional_spelled(lang: crate::generator::Language, elem: &SceType) -> bool {
     use crate::generator::Language;
-    match (elem, lang) {
-        (SceType::Bytes, Language::Rust | Language::Cpp | Language::C11) => true,
-        _ => algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(elem.clone())),
-    }
+    let unit_alone_holds_bytes = match lang {
+        Language::Rust | Language::Cpp | Language::C11 => true,
+        Language::Kotlin | Language::Go | Language::Python | Language::Swift => false,
+    };
+    (unit_alone_holds_bytes && matches!(elem, SceType::Bytes))
+        || algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(elem.clone()))
 }
 
 /// The type C++ holds a byte string that may be absent in, wherever a value of
@@ -66688,17 +66690,14 @@ mod tests {
     fn a_schema_field_holds_an_optional_byte_string_where_no_algorithm_slot_does() {
         use crate::forge::model::AlgorithmValueType;
         use crate::generator::Language;
-        for lang in [
-            Language::Rust,
-            Language::Cpp,
-            Language::C11,
-            Language::Kotlin,
-            Language::Go,
-            Language::Python,
-        ] {
-            assert!(schema_optional_spelled(lang, &SceType::Bytes), "{lang:?}");
+        // Swift alone holds none in a unit yet: it refuses the field by name.
+        for &lang in Language::ALL {
+            assert_eq!(
+                schema_optional_spelled(lang, &SceType::Bytes),
+                lang != Language::Swift,
+                "{lang:?}"
+            );
         }
-        assert!(!schema_optional_spelled(Language::Swift, &SceType::Bytes));
         for lang in [Language::Rust, Language::Cpp, Language::C11] {
             assert!(
                 !algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(SceType::Bytes)),

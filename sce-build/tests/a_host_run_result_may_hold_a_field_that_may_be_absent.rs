@@ -21,6 +21,7 @@ use std::process::Command;
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 /// The record the host answers with. The text and the byte string declare their
@@ -51,13 +52,15 @@ const ANSWER_WITHOUT_BYTES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/sc
   </datamodel>
 </scxml>"#;
 
-/// The backends whose unit of an event schema holds a field of `optional<bytes>`:
-/// Go, Kotlin and Python, whose algorithm's record carries an optional byte
-/// string too, and Rust, C++ and C11, whose unit holds one in the type a call of
-/// a seam carries it in (docs/adr/0212, the order of work, step 6). Every other
-/// refuses the field by name where the schema's unit is generated.
-const HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA: [&str; 6] =
-    ["go", "kotlin", "python", "rust", "cpp", "c11"];
+/// Whether `language`'s unit of an event schema holds a field of
+/// `optional<bytes>`. Every backend's does but Swift's, which refuses the field by
+/// name where the schema's unit is generated (docs/adr/0055): Go, Kotlin and
+/// Python hold one as their algorithm's record carries it, and Rust, C++ and C11
+/// in the type a call of a seam carries it in (docs/adr/0212, the order of work,
+/// step 6).
+fn holds_an_optional_byte_string_in_a_schema(language: Language) -> bool {
+    language != Language::Swift
+}
 
 /// The same record with a text that declares no bound.
 const UNBOUNDED_ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -195,14 +198,15 @@ fn names(written: &[(String, String)]) -> Vec<&str> {
 #[test]
 fn every_backend_checks_a_result_whose_fields_may_be_absent() {
     for datamodel in ["ecmascript", "sce-static"] {
-        for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+        for backend in emitting(ForgeKind::Statechart) {
+            let language = backend.canonical_name();
             let (ok, said, _) = run("check", language, &machine(datamodel), ANSWER_WITHOUT_BYTES);
             assert!(
                 ok,
                 "{language} refused a result whose fields may be absent ({datamodel}): {said}"
             );
             let (ok, said, _) = run("check", language, &machine(datamodel), ANSWER);
-            if HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA.contains(&language) {
+            if holds_an_optional_byte_string_in_a_schema(backend) {
                 assert!(
                     ok,
                     "{language} refused a result whose byte string may be absent ({datamodel}): \
