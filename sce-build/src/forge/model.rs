@@ -12415,6 +12415,12 @@ pub struct TestPortTypeModel {
 }
 
 impl TestPortTypeModel {
+    /// The octets message of the port type, where it has one: a port type
+    /// lists a type once.
+    pub fn octets(&self) -> Option<&TestPortMessage> {
+        self.messages.iter().find(|m| m.octets().is_some())
+    }
+
     /// The aliases of the event schemas on the port type's `in` list.
     pub fn in_list(&self) -> impl Iterator<Item = &str> {
         self.messages
@@ -12436,12 +12442,40 @@ impl TestPortTypeModel {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestPortMessage {
-    /// The alias of the imported event schema or codec the message is a value of.
+    /// The alias of the imported event schema or codec the message is a value
+    /// of, or [`OCTETS_MESSAGE`] for the octets message type.
     pub schema: String,
     pub direction: TestMessageDirection,
+    /// `max-size`: the most octets a message of the octets message type
+    /// holds (docs/adr/0102, amendment of 2026-12-23); `None` for every other
+    /// message type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size: Option<u32>,
     /// Source line of the `<sce:message>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+}
+
+/// The `type` of the octets message type of a port type (docs/adr/0102,
+/// amendment of 2026-12-23): a message that is its octets, which the system
+/// adapter hands on as they are written and which no codec reads.
+pub const OCTETS_MESSAGE: &str = "octets";
+
+/// The name of the octets message type of at most `max` octets: its type in
+/// the test log and in the types module of the TTCN-3 export, and the event its
+/// messages travel under. A port type's message list names a type and no
+/// subtype of one (ES 201 873-1 §6.2.9), so the bound is a named type.
+pub fn octets_type_name(max: u32) -> String {
+    format!("{OCTETS_MESSAGE}_{max}")
+}
+
+impl TestPortMessage {
+    /// The bound of the message, where it is of the octets message type.
+    pub fn octets(&self) -> Option<u32> {
+        (self.schema == OCTETS_MESSAGE)
+            .then_some(self.max_size)
+            .flatten()
+    }
 }
 
 /// Test-template document — docs/SCE_TEST_PROFILE.md §11.4: one matcher over

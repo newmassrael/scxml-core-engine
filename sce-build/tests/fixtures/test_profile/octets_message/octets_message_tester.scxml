@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-23: a tester that sends the probe, a
+     message of the octets message type, on each of its two ports, and passes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="octets_message_tester"
+       datamodel="sce-static" initial="sending">
+  <sce:import kind="test-port-type" src="octets_message_port.scxml" as="OctetsPort"/>
+  <sce:import kind="test-port-type" src="octets_message_aux_port.scxml" as="AuxPort"/>
+  <sce:import kind="test-template" src="octets_message_probe.scxml" as="Probe"/>
+  <sce:test-port id="sut" type="OctetsPort"/>
+  <sce:test-port id="aux" type="AuxPort"/>
+  <state id="sending">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Probe"/>
+      <send type="http://sce.dev/ext/test-port" target="aux" sce:test-template="Probe"/>
+    </onentry>
+    <transition target="passed">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+</scxml>

@@ -1896,11 +1896,15 @@
 
   <!-- §11.3: one message of a `test-port-type`: `type` the alias of an
        imported event schema or codec (docs/adr/0102, section 1.1); a
-       codec's value is its record view. -->
+       codec's value is its record view. `type="octets"` is the octets
+       message type, a message that is its own octets, at most `max-size`
+       of them; `max-size` bounds it alone (docs/adr/0102, amendment of
+       2026-12-23). -->
   <xs:element name="message">
     <xs:complexType>
       <xs:attribute name="type" type="xs:string" use="required"/>
       <xs:attribute name="direction" type="sce:testMessageDirectionType" use="required"/>
+      <xs:attribute name="max-size" type="xs:positiveInteger"/>
     </xs:complexType>
   </xs:element>
 

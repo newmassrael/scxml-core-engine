@@ -15,10 +15,9 @@ use serde::Serialize;
 use super::behaviour::Source;
 use super::names::{Declared, Namespace};
 use super::reach::Reach;
-use super::types::{type_expr, Site, TypeExpr};
+use super::types::{message_type_expr, Site, TypeExpr};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::ForgeDocument;
-use crate::forge::value_type::TypeOf;
 
 /// A port type as the export writes it.
 #[derive(Debug, Clone, Serialize)]
@@ -30,7 +29,8 @@ pub struct PortTypeView {
 }
 
 /// One message of a port type: its direction (`in`, `out` or `inout`) and
-/// the record it is a value of.
+/// the record it is a value of, or the octets message type of its bound
+/// (docs/adr/0102, amendment of 2026-12-23).
 #[derive(Debug, Clone, Serialize)]
 pub struct MessageView {
     pub direction: &'static str,
@@ -65,13 +65,7 @@ pub(super) fn port_types(
             };
             messages.push(MessageView {
                 direction: message.direction.as_attr(),
-                ty: type_expr(
-                    &TypeOf::Record {
-                        alias: message.schema.clone(),
-                    },
-                    &document.scope,
-                    &site,
-                )?,
+                ty: message_type_expr(message, &document.scope, &site)?,
             });
         }
         views.push(PortTypeView {

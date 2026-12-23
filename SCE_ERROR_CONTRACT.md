@@ -1079,6 +1079,7 @@ references against a real document and drift silently.
 | `test-profile/module-parameter` | `validation` | no | SCE Test Profile §11.8 |
 | `test-profile/module-parameter-written` | `validation` | no | SCE Test Profile §11.5 |
 | `test-profile/native-code` | `validation` | no | ADR 0091 §3 |
+| `test-profile/octets-message` | `validation` | no | SCE Test Profile §11.3 |
 | `test-profile/port-connection` | `validation` | no | SCE Test Profile §11.6 |
 | `test-profile/port-direction` | `validation` | no | SCE Test Profile §11.5 |
 | `test-profile/port-lists` | `validation` | no | SCE Test Profile §11.6 |

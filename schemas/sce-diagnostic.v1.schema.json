@@ -155,6 +155,7 @@
         "test-profile/trace-type",
         "test-profile/trace-value",
         "test-profile/trace-octets",
+        "test-profile/octets-message",
         "validation/mesh-rpc-reserved-param",
         "validation/mesh-rpc-missing-target",
         "validation/mesh-rpc-duplicate-target",

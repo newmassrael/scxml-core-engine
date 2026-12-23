@@ -1060,7 +1060,10 @@ A port type, a configuration, a test case and a suite are then held to the rules
 imports decide (`docs/SCE_TEST_PROFILE.md` §11.3, §11.6 to §11.8), and a document a
 suite reaches through its test cases and their configurations is held with it, each
 refusal placed in the document that breaks the rule. Two message types of a port type
-with one event name are `test-profile/message-event-name`. A configuration's
+with one event name are `test-profile/message-event-name`; a `max-size` on a message other
+than the octets message type, and the octets message type on the `in` list of a port type
+beside a codec message type, are `test-profile/octets-message` (docs/adr/0102, amendment of
+2026-12-23). A configuration's
 `<sce:mtc>` and `<sce:ptc>` name test components and its system ports port types, and a
 document of another kind is `import/kind-mismatch`, as a test case's configuration and a
 suite's test case are; a test component is read by the statechart parser, so a
@@ -15084,7 +15087,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (765 codes)
+## Appendix — `DiagnosticCode` index (766 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15234,6 +15237,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `test-profile/trace-type` | Validation |
 | `test-profile/trace-value` | Validation |
 | `test-profile/trace-octets` | Validation |
+| `test-profile/octets-message` | Validation |
 | `validation/mesh-rpc-reserved-param` | Validation |
 | `validation/mesh-rpc-missing-target` | Validation |
 | `validation/mesh-rpc-duplicate-target` | Validation |

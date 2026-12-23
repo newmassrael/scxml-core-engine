@@ -166,11 +166,14 @@ pub(crate) struct TraceInputRow<'a> {
 /// A system port of a configuration (docs/SCE_TEST_PROFILE.md §11.6): its id,
 /// the records on the `in` list of its type, which a trace may carry on it as
 /// inputs, and the records on its `out` list, which a recorder's outputs of a
-/// trace may carry, each in document order.
+/// trace may carry, each in document order; and the octets message type on
+/// its `out` list, which a recorder's output carries as its octets
+/// (docs/adr/0102, amendment of 2026-12-23).
 pub(super) struct SystemPortRow<'a> {
     pub(super) id: &'a str,
     pub(super) inputs: Vec<TraceInputRow<'a>>,
     pub(super) outputs: Vec<&'a ScopedRecord>,
+    pub(super) octets: Option<String>,
 }
 
 /// Each system port of the test configuration `m` with the records a trace may
@@ -259,6 +262,9 @@ fn system_port_rows<'a>(
                 id: port.id.as_str(),
                 inputs,
                 outputs,
+                octets: port_type
+                    .octets_out()
+                    .map(crate::forge::model::octets_type_name),
             })
         })
         .collect()
@@ -281,10 +287,13 @@ pub(crate) struct TraceArm<'a> {
 }
 
 /// A system port and the name of a record its type's `out` list names: an
-/// output a recorder may write of it (docs/adr/0102, section 2.6).
+/// output a recorder may write of it (docs/adr/0102, section 2.6); or the name
+/// of the octets message type on that list, whose output is its octets
+/// (`octets`; amendment of 2026-12-23).
 pub(crate) struct TraceOutputArm<'a> {
     pub(crate) port: &'a str,
     pub(crate) type_name: String,
+    pub(crate) octets: bool,
 }
 
 /// What the unit of a configuration writes of the inputs a recorded trace may
@@ -371,10 +380,17 @@ pub(crate) fn trace_records_of<'a>(
     let outputs = ports
         .iter()
         .flat_map(|port| {
-            port.outputs.iter().map(|record| TraceOutputArm {
+            let records = port.outputs.iter().map(|record| TraceOutputArm {
                 port: port.id,
                 type_name: log_type_name(record),
-            })
+                octets: false,
+            });
+            let octets = port.octets.iter().map(|type_name| TraceOutputArm {
+                port: port.id,
+                type_name: type_name.clone(),
+                octets: true,
+            });
+            records.chain(octets)
         })
         .collect();
     Ok(TraceRecords {

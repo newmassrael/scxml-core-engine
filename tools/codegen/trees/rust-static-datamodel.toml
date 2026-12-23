@@ -229,7 +229,9 @@ keep = ["*.rs"]
 # configuration, component, port type and record each reaches; and the suite
 # tests/a_codec_message_crosses_its_door.rs runs, whose system port carries a
 # codec message type (docs/adr/0102, sections 1.1 and 2.2), with its codecs
-# and the units of their record views.
+# and the units of their record views; and the suite
+# tests/an_octets_message_crosses_as_written.rs runs, whose system ports carry
+# the octets message type (docs/adr/0102, amendment of 2026-12-23).
 [[generation]]
 arguments = [
     "generate", "--with-imports",
@@ -256,6 +258,7 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/trace_forms/replays_every_form.scxml",
     "sce-build/tests/fixtures/test_profile/boundary/boundary_suite.scxml",
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/octets_message/octets_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/job_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a send of a template of bytes[8] on a port whose type lists the
+     octets message type of the bound 16 alone: the octets message type of the
+     bound 8 is not on the port type's out list (docs/SCE_TEST_PROFILE.md
+     §11.5; docs/adr/0102, amendment of 2026-12-23). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_send_octets_of_another_bound"
+       datamodel="sce-static" initial="sending">
+  <sce:import kind="test-port-type" src="octets_message/octets_message_port.scxml" as="OctetsPort"/>
+  <sce:import kind="test-template" src="octets_message/octets_message_short.scxml" as="Short"/>
+  <sce:test-port id="sut" type="OctetsPort"/>
+  <state id="sending">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Short"/>
+    </onentry>
+    <transition target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

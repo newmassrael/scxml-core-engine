@@ -557,10 +557,19 @@ pub(super) struct DoorType<'a> {
     pub(super) options: &'a crate::ForgeCompileOptions,
 }
 
+/// The octets message type a system port carries out (docs/adr/0102,
+/// amendment of 2026-12-23): its name and its bound. Its message is its
+/// octets, which the door hands on as they are.
+pub(super) struct OctetsType {
+    pub(super) type_name: String,
+    pub(super) max: u32,
+}
+
 /// What a configuration's unit declares of its codec door: the conversions,
-/// the decode and the encode of each codec message type, and the door's
-/// `decode` and `encode`, each a dispatch on the type's name.
-pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
+/// the decode and the encode of each codec message type, the encode of each
+/// octets message type, and the door's `decode` and `encode`, each a dispatch
+/// on the type's name.
+pub(super) fn rust_door_items(types: &[DoorType<'_>], octets: &[OctetsType]) -> Vec<String> {
     let mut items = Vec::new();
     let mut viewed = BTreeSet::new();
     let mut encoded = BTreeSet::new();
@@ -626,6 +635,21 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
             codec_fn = codec_fn(door.door),
         ));
     }
+    for held in octets {
+        let type_name = &held.type_name;
+        items.push(format!(
+            "/// The value of a message of the octets message type `{type_name}` as its octets,\n\
+             /// as they are written: no codec encodes it (docs/adr/0102, amendment of\n\
+             /// 2026-12-23).\n\
+             fn encode_{type_name}(message: &{message}) -> Result<Vec<u8>, {refusal}> {{\n\
+             \x20   message\n\
+             \x20       .value_as::<::sce_forge_runtime::portable::SceBytes<{max}, SceStorage>>()\n\
+             \x20       .map(|value| value.as_slice().to_vec())\n\
+             \x20       .ok_or_else(|| \"a message of '{type_name}' holds no octets\".to_string())\n\
+             }}",
+            max = held.max,
+        ));
+    }
     items
 }
 
@@ -645,9 +669,12 @@ fn codec_with_turbofish(codec: &DoorCodec, options: &crate::ForgeCompileOptions)
 
 /// The door's `decode` and `encode`: a dispatch on the name of the type
 /// each is asked for, `None` for a type that is no codec type of the
-/// configuration. The decode is the runtime's where no port takes a codec type
-/// in.
-pub(super) fn rust_door_dispatch(types: &[DoorType<'_>]) -> (Option<String>, String) {
+/// configuration and no octets message type it carries out. The decode is the
+/// runtime's where no port takes a codec type in.
+pub(super) fn rust_door_dispatch(
+    types: &[DoorType<'_>],
+    octets: &[OctetsType],
+) -> (Option<String>, String) {
     let refusal = "::sce_rust_runtime::test::CodecRefusal";
     let message = "::sce_rust_runtime::test::Message";
     let decoded: Vec<String> = types
@@ -671,16 +698,18 @@ pub(super) fn rust_door_dispatch(types: &[DoorType<'_>]) -> (Option<String>, Str
     });
     let encoded: Vec<String> = types
         .iter()
-        .map(|door| {
+        .map(|door| &door.type_name)
+        .chain(octets.iter().map(|octets| &octets.type_name))
+        .map(|type_name| {
             format!(
-                "        {} => Some(encode_{}(message)),",
-                super::rust_test_template::rust_literal(&door.type_name),
-                door.type_name
+                "        {} => Some(encode_{type_name}(message)),",
+                super::rust_test_template::rust_literal(type_name),
             )
         })
         .collect();
     let encode = format!(
-        "/// The encode of each codec type the configuration's system ports carry.\n\
+        "/// The encode of each codec type and each octets message type the\n\
+         /// configuration's system ports carry.\n\
          fn encode_message(message: &{message}) -> Option<Result<Vec<u8>, {refusal}>> {{\n\
          \x20   match message.type_name() {{\n{}\n        _ => None,\n    }}\n}}",
         encoded.join("\n")

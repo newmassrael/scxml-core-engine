@@ -259,14 +259,15 @@ pub fn check_trace(
     }
     // docs/adr/0102, section 2.6: the outputs a recorder wrote are held to
     // the system ports and their `out` lists, and their octets to a codec
-    // type; the player does not read them, so the words are the check's.
+    // type or the octets message type (amendment of 2026-12-23); the player
+    // does not read them, so the words are the check's.
     for (index, output) in parsed.outputs.iter().flatten().enumerate() {
         let of_output = |why: &str| format!("output {index}, at {}: {why}", output.at);
-        if !traced
+        let Some(arm) = traced
             .outputs
             .iter()
-            .any(|arm| arm.port == output.port && arm.type_name == output.message_type)
-        {
+            .find(|arm| arm.port == output.port && arm.type_name == output.message_type)
+        else {
             let refusal = TraceRefusal::not_an_output(
                 &output.port,
                 &output.message_type,
@@ -284,8 +285,8 @@ pub fn check_trace(
                 of_output(refusal.reason()),
             ));
             continue;
-        }
-        if let TracePayload::Octets(octets) = &output.payload {
+        };
+        if let (TracePayload::Octets(octets), false) = (&output.payload, arm.octets) {
             refusals.push(placed(
                 TraceRule::Octets,
                 format!("/outputs/{index}/octets"),

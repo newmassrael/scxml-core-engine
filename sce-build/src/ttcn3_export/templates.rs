@@ -13,7 +13,9 @@
 //! `{ m, … }`, a union `{ v := m }` and a reference to a template with its
 //! arguments. A value parameter of an `optional<T>` type is a template
 //! parameter restricted to a value or `omit`, `template (omit) T` (-1 §15.8),
-//! which is what a value that may be absent is in TTCN-3.
+//! which is what a value that may be absent is in TTCN-3. A template of
+//! `bytes[N]` is of the octets message type of bound N where the suite
+//! declares one (docs/adr/0102, amendment of 2026-12-23).
 //!
 //! What is written is a model of the template ([`TemplateView`]); the
 //! template `ttcn3/template.ttcn.jinja2` spells it.
@@ -23,10 +25,11 @@ use serde::Serialize;
 use super::behaviour::Source;
 use super::names::{Declared, Namespace};
 use super::reach::{Reach, Reached};
-use super::types::{type_expr, Site, TypeExpr};
+use super::types::{octets_messages, type_expr, Site, TypeExpr};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::{
-    ForgeDocument, ForgeKind, SceType, TestMatcher, TestMatcherForm, TestTemplateModel, TestValue,
+    octets_type_name, ForgeDocument, ForgeKind, SceType, TestMatcher, TestMatcherForm,
+    TestTemplateModel, TestValue,
 };
 use crate::forge::test_profile::{decimal_integer, list_element, present};
 use crate::forge::value_type::{ScopedRecord, TypeOf, TypeScope, ValueType};
@@ -202,7 +205,17 @@ fn template_view(
         template,
     };
     let site = reading.site(None);
-    let ty = declared_type(present(&template.template_type), &document.scope, &site)?;
+    let ty = match present(&template.template_type) {
+        // docs/adr/0102, amendment of 2026-12-23: a template of `bytes[N]` is
+        // of the octets message type of bound N where the suite declares it,
+        // since a port sends and receives a value of a type its lists name.
+        TypeOf::Bytes { max } if octets_messages(reach).any(|(bound, ..)| bound == max.max) => {
+            TypeExpr::Ref {
+                name: octets_type_name(max.max),
+            }
+        }
+        ty => declared_type(ty, &document.scope, &site)?,
+    };
     let mut parameters = Vec::new();
     for parameter in &template.parameters {
         names.nested(

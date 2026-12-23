@@ -3505,7 +3505,8 @@ fn seam_contract_lines(out: &mut Out<'_>, requires: &[ContractClause], ensures: 
 // condition are the last thing on their line.
 
 /// A port type (§11.3): one line per message, its event schema and its
-/// direction.
+/// direction, and the bound of the octets message type (docs/adr/0102,
+/// amendment of 2026-12-23).
 fn render_test_port_type(m: &TestPortTypeModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3514,8 +3515,12 @@ fn render_test_port_type(m: &TestPortTypeModel) -> Vec<Node> {
     ]);
     out.nested(|out| {
         for message in &m.messages {
+            let bound = message
+                .max_size
+                .map(|max| format!(" max-size {max}"))
+                .unwrap_or_default();
             out.line(&format!(
-                "message {} {}",
+                "message {} {}{bound}",
                 text(&message.schema),
                 message.direction.as_attr()
             ));

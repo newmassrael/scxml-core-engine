@@ -87,6 +87,11 @@ pub struct TestTemplateUnit {
     /// past the end of its value is (ES 201 873-1 Annex C). Empty for a
     /// template that replaces nothing.
     pub least_octets: BTreeMap<usize, u32>,
+    /// The bound N of a template of `bytes[N]`, a message of the octets
+    /// message type `octets_<N>` (docs/adr/0102, amendment of 2026-12-23), on
+    /// a port whose type lists it (`test-profile/port-direction`); `None` for
+    /// every other template.
+    pub octets: Option<u32>,
 }
 
 /// The declarations and PTCs of a test component, in document order.

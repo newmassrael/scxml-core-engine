@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-23: a specific template of the octets
+     message type of at most 16 octets, an octets literal: what a sender hands
+     the system under test as written, a frame no codec writes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="octets_message_probe"
+       sce:type="bytes[16]">
+  <sce:specific value="00ff10A0"/>
+</scxml>

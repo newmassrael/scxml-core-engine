@@ -86,6 +86,7 @@ mod rust_source;
 mod rust_table;
 mod rust_test_tables;
 mod rust_test_template;
+pub(crate) use rust_test_template::rust_octets_canonical;
 mod rust_view;
 // A seam's harnesses, Kani's and CBMC's, a pure seam's Verus specification and
 // the names their readers read a body by are written only for the native
@@ -1917,6 +1918,10 @@ pub struct TestPortTypeImport {
     /// otherwise, where a system port of the type is refused by the codec's
     /// name.
     pub doors: crate::forge::codec_door::Doors,
+    /// Its message of the octets message type, where it lists one, which is on
+    /// neither `inputs` nor `outputs`: no document holds its record
+    /// (docs/adr/0102, amendment of 2026-12-23).
+    pub octets: Option<crate::forge::model::TestPortMessage>,
 }
 
 impl TestPortTypeImport {
@@ -1932,9 +1937,18 @@ impl TestPortTypeImport {
                 import.alias == alias && import.kind == crate::forge::model::ForgeKind::Codec
             })
         };
+        let record = |alias: &&str| *alias != crate::forge::model::OCTETS_MESSAGE;
         Self {
-            inputs: port_type.in_list().map(str::to_string).collect(),
-            outputs: port_type.out_list().map(str::to_string).collect(),
+            inputs: port_type
+                .in_list()
+                .filter(record)
+                .map(str::to_string)
+                .collect(),
+            outputs: port_type
+                .out_list()
+                .filter(record)
+                .map(str::to_string)
+                .collect(),
             codecs: port_type
                 .messages
                 .iter()
@@ -1944,7 +1958,18 @@ impl TestPortTypeImport {
                 .collect(),
             scope,
             doors: Vec::new(),
+            octets: port_type.octets().cloned(),
         }
+    }
+
+    /// The bound of its octets message type, where it lists one on its `out`
+    /// list: a message a component sends on a port of it, which crosses the
+    /// system adapter as its octets.
+    pub fn octets_out(&self) -> Option<u32> {
+        self.octets
+            .as_ref()
+            .filter(|m| m.direction.is_out())?
+            .octets()
     }
 
     /// The same port type with the door of each of its codec message types.

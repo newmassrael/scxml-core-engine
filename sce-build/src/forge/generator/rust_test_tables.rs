@@ -119,8 +119,9 @@ pub(super) fn render_test_configuration_rust(
         rows.module_parameters.iter().map(|id| owned(id)).collect();
     let (system_ports, inputs, readers) = trace_inputs(m, imports, options)?;
     let doors = door_types(m, imports, options);
-    let door_items = super::rust_codec_door::rust_door_items(&doors);
-    let (door_decode, door_encode) = super::rust_codec_door::rust_door_dispatch(&doors);
+    let octets = octets_types(m, imports);
+    let door_items = super::rust_codec_door::rust_door_items(&doors, &octets);
+    let (door_decode, door_encode) = super::rust_codec_door::rust_door_dispatch(&doors, &octets);
 
     let l = LangCtx::new(Language::Rust, imports);
     let mut ctx = l.base_context(&m.name);
@@ -132,7 +133,7 @@ pub(super) fn render_test_configuration_rust(
         "extern_checks".into(),
         serde_json::json!(options.extern_units.rust_checks()),
     );
-    if !doors.is_empty() {
+    if !doors.is_empty() || !octets.is_empty() {
         ctx.insert("door_decode".into(), serde_json::json!(door_decode));
         ctx.insert("door_encode".into(), door_encode.into());
     }
@@ -277,6 +278,31 @@ fn door_types<'a>(
                     options,
                 }),
             }
+        }
+    }
+    types
+}
+
+/// Each octets message type the system ports of the configuration `m` carry
+/// out, once, in document order (docs/adr/0102, amendment of 2026-12-23): the
+/// door hands its octets on as they are.
+fn octets_types(
+    m: &TestConfigurationModel,
+    imports: &[ImportContext],
+) -> Vec<super::rust_codec_door::OctetsType> {
+    let mut types: Vec<super::rust_codec_door::OctetsType> = Vec::new();
+    for port in &m.system_ports {
+        let Some(max) = imports
+            .iter()
+            .find(|import| import.alias == port.port_type)
+            .and_then(|import| import.test_port_type.as_ref())
+            .and_then(|port_type| port_type.octets_out())
+        else {
+            continue;
+        };
+        let type_name = crate::forge::model::octets_type_name(max);
+        if !types.iter().any(|held| held.type_name == type_name) {
+            types.push(super::rust_codec_door::OctetsType { type_name, max });
         }
     }
     types

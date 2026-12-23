@@ -10,9 +10,10 @@
 //! range under its own name; one definition for each enum, event schema and
 //! union the suite reaches, and for each record, union and enum the record
 //! view of a codec message type holds (docs/adr/0102, sections 1.4 and 4), in
-//! the order of their names; and, for each type a system port of the suite
-//! carries, the external functions that encode and decode it, which the
-//! export declares and does not implement.
+//! the order of their names, among them the octets message type of each bound
+//! a port type lists (docs/adr/0102, amendment of 2026-12-23); and, for each
+//! type a system port of the suite carries, the external functions that encode
+//! and decode it, which the export declares and does not implement.
 //!
 //! A codec message type the suite binds to a consumer's module
 //! (`<sce:codec-binding>`, docs/adr/0102, section 1.3), and every type its
@@ -30,8 +31,8 @@ use super::names::{unit_name, written, Declared, Namespace, Origin};
 use super::reach::{Reach, Reached};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation};
 use crate::forge::model::{
-    CodecEncoding, EnumModel, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType,
-    TestSuiteModel, UnionModel,
+    octets_type_name, CodecEncoding, EnumModel, EventSchemaModel, ForgeDocument, ForgeImport,
+    ForgeKind, SceType, TestPortMessage, TestSuiteModel, UnionModel,
 };
 use crate::forge::record_view::MessageView;
 use crate::forge::stdlib;
@@ -188,6 +189,19 @@ pub enum TypeDef {
         #[serde(skip)]
         source: Source,
     },
+    /// `type octetstring <name> length (0 .. <max_octets>)`: the octets
+    /// message type of a bound (docs/adr/0102, amendment of 2026-12-23), a
+    /// named type since a port type's message list names types, declared once
+    /// for every port type that lists one of its bound.
+    #[serde(rename = "octetstring")]
+    Octets {
+        name: String,
+        max_octets: u32,
+        /// The first port type, in the order of the documents, that lists it
+        /// (E1).
+        #[serde(skip)]
+        source: Source,
+    },
 }
 
 /// What a line record is the line of: the codec type, by its name, and the
@@ -205,7 +219,8 @@ impl TypeDef {
             TypeDef::Integer { name, .. }
             | TypeDef::Enumerated { name, .. }
             | TypeDef::Record { name, .. }
-            | TypeDef::Union { name, .. } => name,
+            | TypeDef::Union { name, .. }
+            | TypeDef::Octets { name, .. } => name,
         }
     }
 
@@ -213,7 +228,7 @@ impl TypeDef {
     /// module writes it then not at all.
     pub fn module(&self) -> Option<&str> {
         match self {
-            TypeDef::Integer { .. } => None,
+            TypeDef::Integer { .. } | TypeDef::Octets { .. } => None,
             TypeDef::Enumerated { module, .. }
             | TypeDef::Record { module, .. }
             | TypeDef::Union { module, .. } => module.as_deref(),
@@ -232,7 +247,8 @@ impl TypeDef {
             TypeDef::Integer { source, .. }
             | TypeDef::Enumerated { source, .. }
             | TypeDef::Record { source, .. }
-            | TypeDef::Union { source, .. } => source,
+            | TypeDef::Union { source, .. }
+            | TypeDef::Octets { source, .. } => source,
         }
     }
 }
@@ -342,6 +358,10 @@ pub enum Binding {
     /// functions, and whether its encode writes the one encoding the codec
     /// document writes.
     Consumer { module: String, canonical: bool },
+    /// The octets message type (docs/adr/0102, amendment of 2026-12-23),
+    /// whose message is its octets: the encode returns the message as it is,
+    /// and the decode takes every octet it is given as the message.
+    Octets,
 }
 
 /// Where a type is read, as a refusal of it says: the document, and what in
@@ -367,6 +387,43 @@ impl Site {
             .into(),
             self.origin.label.clone(),
         )
+    }
+}
+
+/// The octets message type each port type the suite reaches lists, in the
+/// order of the documents: its bound, the port type and the message
+/// (docs/adr/0102, amendment of 2026-12-23).
+pub(super) fn octets_messages(
+    reach: &Reach,
+) -> impl Iterator<Item = (u32, &Reached, &TestPortMessage)> {
+    reach.sorted().into_iter().filter_map(|document| {
+        let ForgeDocument::TestPortType(model) = &document.parsed.document else {
+            return None;
+        };
+        let message = model.octets()?;
+        Some((message.octets()?, document, message))
+    })
+}
+
+/// The TTCN-3 type of the message `message` of a port type, read in `scope`:
+/// the record of its event schema or the record view of its codec, or the
+/// octets message type of its bound, by its name.
+pub(super) fn message_type_expr(
+    message: &TestPortMessage,
+    scope: &TypeScope,
+    site: &Site,
+) -> Result<TypeExpr, Located<ForgeError>> {
+    match message.octets() {
+        Some(max) => Ok(TypeExpr::Ref {
+            name: octets_type_name(max),
+        }),
+        None => type_expr(
+            &TypeOf::Record {
+                alias: message.schema.clone(),
+            },
+            scope,
+            site,
+        ),
     }
 }
 
@@ -592,6 +649,30 @@ pub(super) fn types_module(
             _ => continue,
         };
         defined.push((document.identity.clone(), definition));
+    }
+    // docs/adr/0102, amendment of 2026-12-23: the octets message type of each
+    // bound, under the name that tells it from every other, so two port types
+    // that list one bound share its one declaration.
+    for (max, port_type, message) in octets_messages(reach) {
+        let name = octets_type_name(max);
+        if defined.iter().any(|(key, _)| *key == name) {
+            continue;
+        }
+        names.definition(
+            &name,
+            Declared::made(
+                "the octets message type",
+                port_type.origin().at(message.source_line),
+            ),
+        )?;
+        defined.push((
+            name.clone(),
+            TypeDef::Octets {
+                name,
+                max_octets: max,
+                source: port_type.source("E1"),
+            },
+        ));
     }
     let messages = message_types(reach)?;
     let mut encodes = BTreeMap::new();
@@ -1140,6 +1221,14 @@ fn alternative(
     })
 }
 
+/// What a type a system port carries is read from: the document of its
+/// message type, where the suite reaches it, or the bound of the octets
+/// message type it is.
+enum Carried<'r> {
+    Message(Option<&'r Reached>),
+    Octets(u32),
+}
+
 /// The codec functions of every type a system port of the suite carries, in
 /// the order of the types' names, and of no other: a connected port does not
 /// encode (docs/adr/0102, section 1.4). Each is placed at the type's document,
@@ -1160,9 +1249,8 @@ fn codec(
     for parameter in CODEC_PARAMETERS {
         names.nested(parameter, Declared::made("the codec parameter", at.clone()))?;
     }
-    // Each type a system port carries, by its name, with the document of the
-    // message type, where the suite reaches it.
-    let mut carried: BTreeMap<String, Option<&Reached>> = BTreeMap::new();
+    // Each type a system port carries, by its name, with what it is read from.
+    let mut carried: BTreeMap<String, Carried<'_>> = BTreeMap::new();
     for document in reach.sorted() {
         let ForgeDocument::TestConfiguration(configuration) = &document.parsed.document else {
             continue;
@@ -1188,16 +1276,14 @@ fn codec(
                         model.name, message.schema
                     ),
                 };
-                let ty = type_expr(
-                    &TypeOf::Record {
-                        alias: message.schema.clone(),
-                    },
-                    &port_type.scope,
-                    &site,
-                )?;
+                let ty = message_type_expr(message, &port_type.scope, &site)?;
                 let TypeExpr::Ref { name } = ty else {
                     continue;
                 };
+                if let Some(max) = message.octets() {
+                    carried.entry(name).or_insert(Carried::Octets(max));
+                    continue;
+                }
                 let of = port_type
                     .parsed
                     .imports
@@ -1207,14 +1293,25 @@ fn codec(
                             && matches!(i.kind, ForgeKind::EventSchema | ForgeKind::Codec)
                     })
                     .and_then(|import| reach.imported(&port_type.dir, import));
-                carried.entry(name).or_insert(of);
+                carried.entry(name).or_insert(Carried::Message(of));
             }
         }
     }
     let mut codec = Vec::new();
     for (ty, document) in carried {
         let (origin, source, binding) = match document {
-            Some(document) => {
+            // Placed where the types module declares the type: at the first
+            // port type that lists it.
+            Carried::Octets(max) => {
+                let (origin, source) = octets_messages(reach)
+                    .find(|(bound, ..)| *bound == max)
+                    .map_or_else(
+                        || (at.clone(), suite_source.clone()),
+                        |(_, port_type, _)| (port_type.origin(), port_type.source("E1")),
+                    );
+                (origin, source, Some(Binding::Octets))
+            }
+            Carried::Message(Some(document)) => {
                 let binding = match &document.parsed.document {
                     ForgeDocument::Codec(_) => Some(match bindings.of_codec(&document.identity) {
                         Some(bound) => Binding::Consumer {
@@ -1233,7 +1330,7 @@ fn codec(
                 };
                 (document.origin(), document.source("E1"), binding)
             }
-            None => (at.clone(), suite_source.clone(), None),
+            Carried::Message(None) => (at.clone(), suite_source.clone(), None),
         };
         let encode = format!("enc_{ty}");
         let decode = format!("dec_{ty}");

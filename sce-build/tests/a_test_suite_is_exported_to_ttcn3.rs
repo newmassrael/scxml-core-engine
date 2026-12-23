@@ -69,6 +69,10 @@ fn codec_message_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml")
 }
 
+fn octets_message_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml")
+}
+
 /// Every suite of the fixtures the export is held to.
 fn suites() -> Vec<PathBuf> {
     vec![
@@ -80,6 +84,7 @@ fn suites() -> Vec<PathBuf> {
         codec_message_suite(),
         cookie_suite(),
         keepalive_suite(),
+        octets_message_suite(),
     ]
 }
 
@@ -704,6 +709,70 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
   inout codec_message_batch;
   inout codec_message_bundle;
 }"
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: the suite of
+/// `fixtures/test_profile/octets_message` reaches two port types that list the
+/// octets message type of the bound 16. The types module declares it once, a
+/// named octetstring subtype, with its codec functions, whose binding encodes
+/// it as itself; each port type lists it by its name, and the template of
+/// `bytes[16]` the tester sends is of it.
+#[test]
+fn the_octets_message_type_of_one_bound_is_declared_once() {
+    let export = exported(&octets_message_suite());
+    let expected = format!(
+        "{}{INTEGER_TYPES}
+type octetstring octets_16 length (0 .. 16);
+
+type record octets_message_ack {{
+  uint8 count
+}}
+
+{CODEC_COMMENT}{}{}
+}}",
+        header("octets_message_suite"),
+        codec("octets_16"),
+        codec("octets_message_ack"),
+    );
+    assert_eq!(export.types_module, expected);
+    assert_eq!(
+        definition(&export.port_types, "octets_message_port"),
+        "type port octets_message_port message {
+  out octets_16;
+}"
+    );
+    assert_eq!(
+        definition(&export.port_types, "octets_message_aux_port"),
+        "type port octets_message_aux_port message {
+  out octets_16;
+  in octets_message_ack;
+}"
+    );
+    assert_eq!(
+        definition(&export.templates, "octets_message_probe"),
+        "template octets_16 octets_message_probe := '00FF10A0'O;"
+    );
+
+    let manifest = manifest_of(&export);
+    let octets: Vec<&serde_json::Value> = manifest["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .filter(|ty| ty["kind"] == "octetstring")
+        .collect();
+    assert_eq!(
+        octets,
+        [&serde_json::json!({"kind": "octetstring", "name": "octets_16", "max_octets": 16})]
+    );
+    assert_eq!(
+        manifest["codec"][0],
+        serde_json::json!({
+            "type": "octets_16",
+            "encode": "enc_octets_16",
+            "decode": "dec_octets_16",
+            "binding": {"kind": "octets"}
+        })
     );
 }
 
@@ -1696,6 +1765,7 @@ fn every_manifest_the_export_writes_validates_against_the_wire_schema() {
                 "enumerated" => format!("type enumerated {name} {{"),
                 "record" => format!("type record {name} {{"),
                 "union" => format!("type union {name} {{"),
+                "octetstring" => format!("type octetstring {name} length ("),
                 other => panic!("a kind {other}"),
             };
             assert_eq!(

@@ -12323,8 +12323,17 @@
         "direction": {
           "$ref": "#/definitions/TestMessageDirection"
         },
+        "max_size": {
+          "description": "`max-size`: the most octets a message of the octets message type holds (docs/adr/0102, amendment of 2026-12-23); `None` for every other message type.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "schema": {
-          "description": "The alias of the imported event schema or codec the message is a value of.",
+          "description": "The alias of the imported event schema or codec the message is a value of, or [`OCTETS_MESSAGE`] for the octets message type.",
           "type": "string"
         }
       },

@@ -84,7 +84,8 @@ fn grammar_positions(document: &ForgeDocument) -> Vec<TypedPosition<'_>> {
 }
 
 /// Every position of `document` that names an imported event schema by its
-/// alias alone: a union's case and a test port's message.
+/// alias alone: a union's case and a test port's message, but the octets
+/// message type, which names none.
 fn named_records(document: &ForgeDocument) -> Vec<NamedRecord<'_>> {
     match document {
         ForgeDocument::Union(union) => union
@@ -102,6 +103,7 @@ fn named_records(document: &ForgeDocument) -> Vec<NamedRecord<'_>> {
         ForgeDocument::TestPortType(port) => port
             .messages
             .iter()
+            .filter(|message| message.octets().is_none())
             .map(|message| {
                 (
                     format!("<sce:message type=\"{}\">", message.schema),

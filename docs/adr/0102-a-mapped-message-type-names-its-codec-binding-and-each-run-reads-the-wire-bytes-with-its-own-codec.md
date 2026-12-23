@@ -637,6 +637,9 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    which also replay the records to the same logs; the recorder's own cases in its module; and
    `a_codec_message_crosses_its_door.rs`, which records a frame handed as its octets and as its value, both as its
    octets, and replays the record to the same log.
+
+   Step 5b, **the octets message type** (amendment of 2026-12-23), on Rust and in the export: the send first, then
+   the receive side.
 6. **The other six backends, one at a time**, in the order S1 took (Kotlin, C++, Go, Swift, Python, C11), each lifting
    the refusal of step 2 for itself as it lands. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,
@@ -866,3 +869,49 @@ the codec's own decode into the view and the view encoded by its own encode to t
 shape, a catch-all arm of each tag shape among them, and the door's refusal of a tag and a flag past their bits, of a
 tag that sets a bit its field leaves out of it or names a declared arm, and of a body of an arm the tag does not name, by
 `backends/rust/tests/tests/a_codec_message_crosses_its_door.rs`.
+
+## Amendment, 2026-12-23: the octets message type, for a frame no codec writes
+
+A conformance suite injects frames a well-formed encode never writes: a header cut short, a length past its bound,
+octets where a field belongs. By section 2.2 a message of a codec type crosses encoded by its codec, which writes only
+well-formed frames, so such a frame had no type to be sent as. This amendment adds one, as step 5b of the landing
+order.
+
+**The type.** `<sce:message type="octets" max-size="N" direction="out"/>` names on a port type the octets message type
+of the bound N, beside the codec type of the port. `octets` is a reserved type name, read from no import; `max-size`
+is a positive integer, required on it and on no other message type, whose own document bounds it. The type's one name
+is `octets_<N>`: the type of a message of it in the test log, the event it travels under, and the type the types module
+of the export declares. A template of it is a template of `bytes[N]` of the same bound, an octets literal or a bytes
+expression, which a component sends on a port whose type lists the octets message type of that bound
+(`test-profile/port-direction` otherwise).
+
+**The native run.** The send writes `message-sent` with the type `octets_<N>` and the value its octets in upper-case
+hex, as every byte string of the log is written. The codec door of the configuration encodes a message of it as the
+octets it holds, with no codec, so it crosses the system adapter as `Crossing::Octets` and the runtime is unchanged.
+
+**The export.** The types module declares `type octetstring octets_<N> length (0 .. N);` once for each bound, however
+many port types list it, since a port's message list names types and no subtype of one (ES 201 873-1 §6.2.9); the
+port type lists `out octets_<N>;`; and a template of `bytes[N]` is of `octets_<N>` where the suite declares it, since
+a port sends a value of a type its list names. The codec functions `enc_octets_<N>` and `dec_octets_<N>` of a type a
+system port carries have the binding `octets`, which encodes a message as itself; the manifest's schema gains the
+definition kind `octetstring` and the binding kind `octets`.
+
+**Refused by name.** `test-profile/octets-message`: a `max-size` on a message other than the octets message type; and
+the octets message type on the `in` list of a port type a codec message type of which is on it too, since a frame the
+system adapter hands the run is read by one decoder, and section 2.3 keeps a port whose codec holds the frame as a
+byte string for judging a received malformed frame. The octets message type with no `max-size` is
+`validation/missing-attribute`, and one whose `max-size` is no positive integer `validation/attribute-rule-violated`.
+
+**Landing.** The send lands first, on Rust and in the export. A backend that generates no codec message type
+(`codegen_matrix::CODEC_MESSAGE_BACKENDS`) refuses a template of the octets message type by name, as it refuses one of
+a codec type, until step 6 brings the codec type there; and a receive branch that matches one is refused by name on
+every backend until the receive side lands second: the octets message type on an `in` list where no codec reads the
+port, the door's decode of it as the octets it is given with a refusal of a frame past its bound, and the trace's
+input arms of it.
+
+**Acceptance.** `sce-build/tests/fixtures/test_profile/octets_message/` holds two port types that list the octets
+message type of the bound 16, one beside an event schema it takes in, a template of `bytes[16]`, a tester that sends it
+on a port of each, and the suite that maps both to system ports. `a_test_suite_is_exported_to_ttcn3.rs` holds the one
+declaration, the port lists, the template's type and the binding; `backends/rust/tests/tests/an_octets_message_crosses_as_written.rs`
+runs the suite and holds the octets each system port was sent, the `message-sent` of each and the door's encode; the
+refusals are rows of `a_test_profile_document_is_held_to_what_it_states.rs`.

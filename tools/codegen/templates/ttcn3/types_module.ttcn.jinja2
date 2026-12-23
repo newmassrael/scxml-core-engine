@@ -1,6 +1,8 @@
 {#- The types module of a test suite (ADR 0091 C2; docs/SCE_TEST_PROFILE.md
     §6.3, §9.2 E1, §9.5): the integer types of the type grammar, each enum,
     record and union the suite reaches in the order of their names, the
+    octets message type of each bound a port type lists (docs/adr/0102,
+    amendment of 2026-12-23), the
     record view of a codec message type with its `encode` attribute
     (docs/adr/0102, section 1.4), and the codec functions of each type a
     system port carries, which the export declares and does not implement. A
@@ -40,6 +42,8 @@ type union {{ t.name }} {
 
 {% endfor %}
 }
+{% elif t.kind == "octetstring" %}
+type octetstring {{ t.name }} length (0 .. {{ t.max_octets }});
 {% endif %}
 {% endfor %}
 {% if module.written_codec %}

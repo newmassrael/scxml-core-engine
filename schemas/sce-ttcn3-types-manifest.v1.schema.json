@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-ttcn3-types-manifest.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE TTCN-3 types manifest (wire schema v1)",
-  "description": "The structural manifest of the types module the TTCN-3 export of a test suite writes, `<suite>_Types.manifest.json` beside `<suite>_Types.ttcn` (docs/adr/0091 C2; docs/SCE_TEST_PROFILE.md section 9.5). It states every definition of the module by its name, its kind and its structure, and the external codec functions the module declares and does not implement, so a consumer can hold a types module written apart from SCE, with a codec of its own, to the one the export writes. A codec message type is the record view of its codec (docs/adr/0102, section 1.1): the record that travels under the codec's name and the records, unions and enums the view holds, each with no event but the view itself; a type the suite binds to a consumer's module (`<sce:codec-binding>`) is stated here with the member `module` and is not written into the types module, which the behaviour module imports beside it (docs/adr/0102, sections 1.3 and 1.4). Every name is a name of the suite's documents, written as it is written, and a TTCN-3 identifier. Every value that may pass 2^53, a bound of an integer type and the number of a variant, is the text of its digits; a length and a bound in bytes are numbers. Definitions stand in the order the module holds them: the eight integer types of the type grammar, then the enumerated types, records and unions in the order of their names; the codec functions in the order of their types' names. The manifest names nothing of the run that wrote it, no generator stamp and no source hash: two exports of one suite by two builds that write the same module write the same manifest, and the module's own header names its inputs. Authoritative producer is sce-build/src/ttcn3_export/manifest.rs over the model of sce-build/src/ttcn3_export/types.rs, which the module is written from too. Consumers MUST ignore unknown fields. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "description": "The structural manifest of the types module the TTCN-3 export of a test suite writes, `<suite>_Types.manifest.json` beside `<suite>_Types.ttcn` (docs/adr/0091 C2; docs/SCE_TEST_PROFILE.md section 9.5). It states every definition of the module by its name, its kind and its structure, and the external codec functions the module declares and does not implement, so a consumer can hold a types module written apart from SCE, with a codec of its own, to the one the export writes. A codec message type is the record view of its codec (docs/adr/0102, section 1.1): the record that travels under the codec's name and the records, unions and enums the view holds, each with no event but the view itself; a type the suite binds to a consumer's module (`<sce:codec-binding>`) is stated here with the member `module` and is not written into the types module, which the behaviour module imports beside it (docs/adr/0102, sections 1.3 and 1.4). Every name is a name of the suite's documents, written as it is written, and a TTCN-3 identifier. Every value that may pass 2^53, a bound of an integer type and the number of a variant, is the text of its digits; a length and a bound in bytes are numbers. Definitions stand in the order the module holds them: the eight integer types of the type grammar, then the enumerated types, records, unions and the octets message types (docs/adr/0102, amendment of 2026-12-23) in the order of their names; the codec functions in the order of their types' names. The manifest names nothing of the run that wrote it, no generator stamp and no source hash: two exports of one suite by two builds that write the same module write the same manifest, and the module's own header names its inputs. Authoritative producer is sce-build/src/ttcn3_export/manifest.rs over the model of sce-build/src/ttcn3_export/types.rs, which the module is written from too. Consumers MUST ignore unknown fields. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
   "type": "object",
   "required": ["v", "suite", "module", "types", "codec"],
   "additionalProperties": false,
@@ -140,6 +140,17 @@
               }
             }
           }
+        },
+        {
+          "description": "`type octetstring <name> length (0 .. <max_octets>)`: the octets message type of a bound (docs/adr/0102, amendment of 2026-12-23), named `octets_<max_octets>`, declared once for every port type that lists one of its bound.",
+          "type": "object",
+          "required": ["kind", "name", "max_octets"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "octetstring" },
+            "name": { "type": "string", "pattern": "^octets_[1-9][0-9]*$" },
+            "max_octets": { "type": "integer", "minimum": 1 }
+          }
         }
       ]
     },
@@ -236,7 +247,7 @@
       }
     },
     "binding": {
-      "description": "Who implements a codec message type's functions: the reference binding of its encoding, which the types module declares them for, or a consumer's module, which defines them.",
+      "description": "Who implements a codec message type's functions: the reference binding of its encoding, which the types module declares them for, or a consumer's module, which defines them; and the octets message type's, which encode it as itself.",
       "oneOf": [
         {
           "description": "The reference binding: the encoding rules and their version, as the type's `encode` attribute writes them, and the codec document, named relative to the suite's directory.",
@@ -261,6 +272,15 @@
             "kind": { "const": "consumer" },
             "module": { "$ref": "#/definitions/identifier" },
             "canonical": { "type": "boolean" }
+          }
+        },
+        {
+          "description": "The octets message type (docs/adr/0102, amendment of 2026-12-23), whose message is its octets: the encode returns the message as it is, and the decode takes every octet it is given as the message.",
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "octets" }
           }
         }
       ]

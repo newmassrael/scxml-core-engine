@@ -405,17 +405,14 @@ fn check_port_type(
     };
     let mut by_event: BTreeMap<String, &str> = BTreeMap::new();
     for message in &port_type.messages {
-        let import = message_import(site, &message.schema, message.source_line)?;
-        let (event, identity) = if import.kind == ForgeKind::Codec {
-            let view = crate::forge::record_view::message_view(site.dir, import)
-                .map_err(|error| site.refuse(error, import.line))?;
-            (view.schema.event_name, site.identity_of(import))
+        // docs/adr/0102, amendment of 2026-12-23: the octets message type is
+        // read from no document; its name is its event and tells it from every
+        // other type, the octets types of one bound alike.
+        let (event, identity) = if let Some(max) = message.octets() {
+            let name = crate::forge::model::octets_type_name(max);
+            (name.clone(), name)
         } else {
-            let schema = site.open(import, |document| match document {
-                ForgeDocument::EventSchema(schema) => Some(schema),
-                _ => None,
-            })?;
-            (schema.document.event_name, schema.at.identity)
+            message_type(site, message)?
         };
         if let Some(first) = by_event.insert(event.clone(), message.schema.as_str()) {
             // The event name is the schema's, written in its document; what
@@ -445,6 +442,26 @@ fn check_port_type(
         }
     }
     Ok(lists)
+}
+
+/// The event name of the message type `message` of a port type, an event
+/// schema or a codec, and the document it is, which tells it from every other
+/// message type: a codec's event name is its record view's.
+fn message_type(
+    site: &Site<'_>,
+    message: &crate::forge::model::TestPortMessage,
+) -> Result<(String, String), Located<ForgeError>> {
+    let import = message_import(site, &message.schema, message.source_line)?;
+    if import.kind == ForgeKind::Codec {
+        let view = crate::forge::record_view::message_view(site.dir, import)
+            .map_err(|error| site.refuse(error, import.line))?;
+        return Ok((view.schema.event_name, site.identity_of(import)));
+    }
+    let schema = site.open(import, |document| match document {
+        ForgeDocument::EventSchema(schema) => Some(schema),
+        _ => None,
+    })?;
+    Ok((schema.document.event_name, schema.at.identity))
 }
 
 /// The import a `<sce:message>` of a port type names by `alias` on `line`: an

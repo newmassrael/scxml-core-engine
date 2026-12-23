@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-23: a second port type that lists the
+     octets message type of the same bound, beside a record it takes in: the
+     two port types name one type. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="octets_message_aux_port">
+  <sce:import kind="event-schema" src="octets_message_ack.scxml" as="Ack"/>
+  <sce:message type="octets" max-size="16" direction="out"/>
+  <sce:message type="Ack" direction="in"/>
+</scxml>

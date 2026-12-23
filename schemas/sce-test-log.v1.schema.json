@@ -145,7 +145,7 @@
       }
     },
     "message-type": {
-      "description": "The name of a message's record type as the types module of the suite's TTCN-3 export names it (docs/SCE_TEST_PROFILE.md section 9.5): the unit name of its event-schema document. A value in TCI always carries its type, so a message of the log does too.",
+      "description": "The name of a message's record type as the types module of the suite's TTCN-3 export names it (docs/SCE_TEST_PROFILE.md section 9.5): the unit name of its event-schema document, or `octets_<N>` for the octets message type of the bound N (docs/adr/0102, amendment of 2026-12-23). A value in TCI always carries its type, so a message of the log does too.",
       "type": "string",
       "minLength": 1
     },

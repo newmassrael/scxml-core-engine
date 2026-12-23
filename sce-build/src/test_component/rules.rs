@@ -1337,6 +1337,7 @@ pub(crate) fn read_imports(
                         scope.imports,
                         scope.dir,
                     ),
+                    octets: octets_bound(&template.model.template_type),
                 },
             ))
         })
@@ -1691,11 +1692,15 @@ pub(crate) struct ImportedProfile {
 /// The event name a message of `template`'s record travels under: the
 /// `sce:event-name` of the event schema the template's own document imports
 /// as its record, or the event of the record view of the codec it imports as
-/// its record (docs/adr/0102, section 1.1). `None` for a template of no
-/// record, and for a record whose document cannot be read as an event schema
-/// or whose view is refused, which generating the template itself refuses
-/// where it is read.
+/// its record (docs/adr/0102, section 1.1); for a template of `bytes[N]`, the
+/// name of the octets message type of bound N (amendment of 2026-12-23).
+/// `None` for a template of no record, and for a record whose document cannot
+/// be read as an event schema or whose view is refused, which generating the
+/// template itself refuses where it is read.
 fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
+    if let Some(max) = octets_bound(&template.model.template_type) {
+        return Some(crate::forge::model::octets_type_name(max));
+    }
     let TypeOf::Record { alias } = &template.model.template_type else {
         return None;
     };
@@ -1713,6 +1718,16 @@ fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
     {
         ForgeDocument::EventSchema(schema) => Some(schema.event_name),
         _ => None,
+    }
+}
+
+/// The bound N of `ty` where it is `bytes[N]`: the type of a message of the
+/// octets message type of that bound (docs/adr/0102, amendment of 2026-12-23).
+fn octets_bound(ty: &TypeOf) -> Option<u32> {
+    if let TypeOf::Bytes { max } = ty {
+        Some(max.max)
+    } else {
+        None
     }
 }
 
@@ -1806,7 +1821,8 @@ fn template_arguments(
 
 /// docs/SCE_TEST_PROFILE.md §11.3, §11.5: the record a template is of is on
 /// its port type's `out` list when it is sent, and on its `in` list when it
-/// is received.
+/// is received; a template of `bytes[N]` is a message of the octets message
+/// type of bound N (docs/adr/0102, amendment of 2026-12-23).
 fn port_direction(
     node: &roxmltree::Node,
     (alias, template): (&str, &Imported<TestTemplateModel>),
@@ -1838,14 +1854,36 @@ fn port_direction(
         listed
             .iter()
             .any(|message| ports_scope.document(message).as_deref() == Some(record))
+    }) || octets_bound(&template.model.template_type).is_some_and(|max| {
+        port_type.model.messages.iter().any(|message| {
+            message.octets() == Some(max)
+                && match direction {
+                    Direction::Out => message.direction.is_out(),
+                    Direction::In => message.direction.is_in(),
+                }
+        })
     });
     if on_the_list {
         return Ok(());
     }
+    // The octets message type by the name of its bound.
+    let octets = port_type
+        .model
+        .octets()
+        .and_then(crate::forge::model::TestPortMessage::octets);
     let names = if listed.is_empty() {
         "no message".to_string()
     } else {
-        listed.join(", ")
+        listed
+            .iter()
+            .map(|message| {
+                match octets.filter(|_| *message == crate::forge::model::OCTETS_MESSAGE) {
+                    Some(max) => crate::forge::model::octets_type_name(max),
+                    None => message.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     Err(c.refused(
         node,

@@ -103,6 +103,37 @@ fn a_port_type_reads_as_its_messages_and_their_directions() {
     );
 }
 
+/// docs/adr/0102, amendment of 2026-12-23: the octets message type reads as
+/// the reserved type `octets` with its bound, beside a message of an event
+/// schema, which states none; the port type answers it as its octets message.
+#[test]
+fn a_port_type_reads_its_octets_message_type_with_its_bound() {
+    let text = read(&fixture("octets_message/octets_message_aux_port.scxml"));
+    let parsed = parse_forge_with_imports(&text, label("octets_message_aux_port.scxml"))
+        .expect("the port type parses")
+        .expect("a forge document");
+    let ForgeDocument::TestPortType(port) = &parsed.document else {
+        panic!("a port type, got {:?}", parsed.document.kind());
+    };
+    let messages: Vec<(&str, TestMessageDirection, Option<u32>, Option<u32>)> = port
+        .messages
+        .iter()
+        .map(|m| (m.schema.as_str(), m.direction, m.max_size, m.octets()))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            ("octets", TestMessageDirection::Out, Some(16), Some(16)),
+            ("Ack", TestMessageDirection::In, None, None),
+        ]
+    );
+    assert_eq!(
+        port.octets().map(|m| m.schema.as_str()),
+        Some(sce_build::forge::model::OCTETS_MESSAGE)
+    );
+    assert_eq!(sce_build::forge::model::octets_type_name(16), "octets_16");
+}
+
 #[test]
 fn a_template_reads_as_its_type_its_parameters_and_its_matcher_tree() {
     let parsed = parse("every_matcher.scxml");
@@ -282,6 +313,27 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_port_type_datamodel.scxml",
         DiagnosticCode::TestProfileDatamodel,
         Some("ecmascript"),
+    ),
+    // docs/adr/0102, amendment of 2026-12-23: the octets message type.
+    (
+        "refused_port_type_octets_no_max_size.scxml",
+        DiagnosticCode::ValidationMissingAttribute,
+        None,
+    ),
+    (
+        "refused_port_type_octets_max_size_zero.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("0"),
+    ),
+    (
+        "refused_port_type_max_size_of_a_record.scxml",
+        DiagnosticCode::TestProfileOctetsMessage,
+        Some("8"),
+    ),
+    (
+        "refused_port_type_octets_in_beside_a_codec.scxml",
+        DiagnosticCode::TestProfileOctetsMessage,
+        Some("inout"),
     ),
     // §11.4: the template.
     (
@@ -1144,6 +1196,13 @@ const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_component_send_not_out.scxml",
         DiagnosticCode::TestProfilePortDirection,
         Some("JobReport"),
+    ),
+    // docs/adr/0102, amendment of 2026-12-23: a template of bytes[N] is a
+    // message of the octets message type of bound N alone.
+    (
+        "refused_component_send_octets_of_another_bound.scxml",
+        DiagnosticCode::TestProfilePortDirection,
+        Some("Short"),
     ),
     (
         "refused_component_send_not_specific.scxml",

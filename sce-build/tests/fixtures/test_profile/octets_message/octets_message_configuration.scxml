@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.6: each port of the tester mapped to a system
+     port of its type. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="octets_message_configuration">
+  <sce:import kind="test-component" src="octets_message_tester.scxml" as="Tester"/>
+  <sce:import kind="test-port-type" src="octets_message_port.scxml" as="OctetsPort"/>
+  <sce:import kind="test-port-type" src="octets_message_aux_port.scxml" as="AuxPort"/>
+  <sce:mtc type="Tester"/>
+  <sce:system-port id="sut" type="OctetsPort"/>
+  <sce:system-port id="aux" type="AuxPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut"/>
+  <sce:map component="mtc" port="aux" system-port="aux"/>
+</scxml>

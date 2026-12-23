@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a max-size on a message of an event schema, which its own
+     document bounds; max-size bounds the octets message type alone
+     (docs/adr/0102, amendment of 2026-12-23). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="refused_port_type_max_size_of_a_record">
+  <sce:import kind="event-schema" src="job_status.scxml" as="JobStatus"/>
+  <sce:message type="JobStatus" max-size="8" direction="in"/>
+</scxml>

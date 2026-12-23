@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: the record the second port type takes in. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="octets_message_ack"
+       sce:event-name="octets.ack">
+  <datamodel>
+    <data id="count" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

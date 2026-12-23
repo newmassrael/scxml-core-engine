@@ -10547,11 +10547,21 @@ impl StaticTarget for RustTarget<'_> {
     // (docs/SCE_TEST_PROFILE.md §12.5), which the send hands its processor as
     // the request's value (`HostSendRequest::value`, `rust/actions/send.rs.jinja2`).
     // A sent template is over the record of a message, so its unit writes both
-    // (`TYPE` and `canonical`, `forge/rust/test_template.rs.jinja2`).
+    // (`TYPE` and `canonical`, `forge/rust/test_template.rs.jinja2`); or over
+    // the `bytes[N]` of the octets message type, whose name the send writes and
+    // whose canonical form is a byte string's (docs/adr/0102, amendment of
+    // 2026-12-23).
     fn test_message(&self, message: &TemplateRef, args: &[String]) -> Option<String> {
         let unit = rust_test_template_module(&message.unit);
+        let (type_name, canonical) = match message.octets {
+            Some(max) => (
+                rust_text(&crate::forge::model::octets_type_name(max)),
+                crate::forge::generator::rust_octets_canonical(&unit),
+            ),
+            None => (format!("{unit}::TYPE"), format!("{unit}::canonical")),
+        };
         Some(format!(
-            "{RUST_TEST_RUNTIME}::message_value({unit}::value({}), {unit}::TYPE, {unit}::canonical)",
+            "{RUST_TEST_RUNTIME}::message_value({unit}::value({}), {type_name}, {canonical})",
             args.join(", ")
         ))
     }

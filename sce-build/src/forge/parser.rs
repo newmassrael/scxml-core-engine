@@ -2407,9 +2407,10 @@ fn message_type_alias(
         .to_string();
     let mut aliases = import_aliases_of(node, ForgeKind::EventSchema);
     aliases.extend(import_aliases_of(node, ForgeKind::Codec));
-    if aliases.contains(&alias) {
+    if alias == OCTETS_MESSAGE || aliases.contains(&alias) {
         return Ok(alias);
     }
+    aliases.push(OCTETS_MESSAGE.to_string());
     Err(located(
         node,
         doc_name,
@@ -2463,13 +2464,100 @@ fn read_profile_type(
         .map_err(|refusal| type_rule_refusal(node, doc_name, element, attr, text, &refusal))
 }
 
+/// The `max-size` of the `<sce:message>` `node`, whose `type` is `schema`:
+/// the bound of the octets message type (docs/adr/0102, amendment of
+/// 2026-12-23), which it requires, a positive integer; and none on any other
+/// message type, which its own document bounds.
+fn octets_max_size(
+    node: &roxmltree::Node,
+    schema: &str,
+    label: DocumentLabel<'_>,
+) -> Result<Option<u32>, Located<ForgeError>> {
+    let element = "<sce:message>";
+    if schema != OCTETS_MESSAGE {
+        let Some(written) = node.attribute("max-size") else {
+            return Ok(None);
+        };
+        return Err(test_profile_refusal(
+            node,
+            label,
+            ForgeKind::TestPortType,
+            TestProfileRule::OctetsMessage,
+            written,
+            format!(
+                "the message '{schema}' states max-size=\"{written}\", which bounds the \
+                 octets message type alone: a message of an event schema or a codec is \
+                 bounded by its own document (docs/adr/0102, amendment of 2026-12-23)"
+            ),
+        ));
+    }
+    let written = require_attr(node, "max-size", element, label.diagnostic_label)?;
+    match parse_int(&written).filter(|max| *max > 0) {
+        Some(max) => Ok(Some(max)),
+        None => Err(located(
+            node,
+            label.diagnostic_label,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: "max-size".to_string(),
+                value: written,
+                rule: "a positive integer: the most octets a message of the octets message type \
+                       holds"
+                    .to_string(),
+            },
+        )),
+    }
+}
+
+/// Refuse the octets message type, written at `octets`, on the `in` list of
+/// a port type a codec message type of which is on it too, among `messages`
+/// (`test-profile/octets-message`): a frame the system adapter hands the run
+/// is read by one decoder, and a test that judges a malformed frame maps a
+/// port whose codec holds the frame as a byte string (docs/adr/0102, section
+/// 2.3, amendment of 2026-12-23).
+fn refuse_octets_beside_a_decoded_codec(
+    octets: &roxmltree::Node,
+    messages: &[TestPortMessage],
+    label: DocumentLabel<'_>,
+) -> Result<(), Located<ForgeError>> {
+    let Some(message) = messages
+        .iter()
+        .find(|m| m.octets().is_some() && m.direction.is_in())
+    else {
+        return Ok(());
+    };
+    let codecs = import_aliases_of(octets, ForgeKind::Codec);
+    let Some(codec) = messages
+        .iter()
+        .find(|m| m.direction.is_in() && codecs.contains(&m.schema))
+    else {
+        return Ok(());
+    };
+    Err(test_profile_refusal(
+        octets,
+        label,
+        ForgeKind::TestPortType,
+        TestProfileRule::OctetsMessage,
+        message.direction.as_attr(),
+        format!(
+            "the octets message type is on the `in` list beside the codec message type \
+             '{}': a frame the system adapter hands the run is read by one decoder, so the \
+             octets message type of such a port type is `out`, and a test that judges a \
+             malformed frame maps a port whose codec holds the frame as a byte string \
+             (docs/adr/0102, section 2.3, amendment of 2026-12-23)",
+            codec.schema
+        ),
+    ))
+}
+
 /// Read a `sce:kind="test-port-type"` document (docs/SCE_TEST_PROFILE.md
 /// §11.3): one `<sce:message type direction>` per message, `type` an
-/// imported event schema or codec (docs/adr/0102, section 1.1) and
-/// `direction` one of `in`, `out`, `inout`. A port type of no message, and
-/// one type listed twice, are refused here; two types with one event name
-/// need the schemas and the record views, and are asked where the imports are
-/// read.
+/// imported event schema or codec (docs/adr/0102, section 1.1), or the octets
+/// message type with its `max-size` (amendment of 2026-12-23), and
+/// `direction` one of `in`, `out`, `inout`. A port type of no message, one
+/// type listed twice, and the octets message type on the `in` list beside a
+/// codec message type are refused here; two types with one event name need the
+/// schemas and the record views, and are asked where the imports are read.
 fn parse_test_port_type(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -2478,8 +2566,13 @@ fn parse_test_port_type(
     let doc = label.diagnostic_label;
     refuse_profile_datamodel(root, label, kind)?;
     let mut messages: Vec<TestPortMessage> = Vec::new();
+    let mut octets_node = None;
     for node in sce_children(root, "message") {
         let schema = message_type_alias(&node, doc)?;
+        let max_size = octets_max_size(&node, &schema, label)?;
+        if max_size.is_some() {
+            octets_node = Some(node);
+        }
         let written = require_attr(&node, "direction", "<sce:message>", doc)?;
         let direction = TestMessageDirection::from_attr(written.trim()).ok_or_else(|| {
             located(
@@ -2510,8 +2603,12 @@ fn parse_test_port_type(
         messages.push(TestPortMessage {
             schema,
             direction,
+            max_size,
             source_line: Some(row_of(&node)),
         });
+    }
+    if let Some(octets) = &octets_node {
+        refuse_octets_beside_a_decoded_codec(octets, &messages, label)?;
     }
     if messages.is_empty() {
         return Err(located(

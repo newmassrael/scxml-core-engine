@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: the octets message type on the in list beside a codec message
+     type that is on it too: a frame the system adapter hands the run is read
+     by one decoder (docs/adr/0102, section 2.3, amendment of 2026-12-23). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="refused_port_type_octets_in_beside_a_codec">
+  <sce:import kind="codec" src="codecs/voucher_payment_codec.scxml" as="Voucher"/>
+  <sce:message type="Voucher" direction="in"/>
+  <sce:message type="octets" max-size="16" direction="inout"/>
+</scxml>

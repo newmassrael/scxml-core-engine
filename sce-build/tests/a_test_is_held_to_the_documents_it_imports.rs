@@ -95,6 +95,28 @@ fn a_test_whose_documents_agree_is_accepted() {
     }
 }
 
+/// docs/adr/0102, amendment of 2026-12-23: the suite of the octets message
+/// type holds whole: two port types that list the octets message type of one
+/// bound carry one type, so a port of either maps to a system port of its
+/// own, and the tester's send of a template of `bytes[16]` is on the `out`
+/// list of each.
+#[test]
+fn the_octets_message_suite_is_accepted_whole() {
+    let octets =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/octets_message");
+    for name in [
+        "octets_message_port.scxml",
+        "octets_message_aux_port.scxml",
+        "octets_message_configuration.scxml",
+        "octets_message_case.scxml",
+        "octets_message_suite.scxml",
+    ] {
+        if let Err(err) = check_in(&octets, name) {
+            panic!("{name} is refused: {err:?}");
+        }
+    }
+}
+
 /// The suite every other test of the profile reads, `job_suite.scxml`, holds
 /// whole to the rules its imports decide: its port types, the configuration
 /// whose connect joins the tester's `ctl` port to the helper's, the test

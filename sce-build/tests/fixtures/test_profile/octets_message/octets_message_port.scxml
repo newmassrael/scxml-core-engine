@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-23: a port type whose one message is
+     the octets message type of at most 16 octets, sent: a message that is its
+     octets, which the system adapter is handed as they are written. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="octets_message_port">
+  <sce:message type="octets" max-size="16" direction="out"/>
+</scxml>

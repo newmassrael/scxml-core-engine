@@ -1268,6 +1268,11 @@ pub enum DiagnosticCode {
     /// codec type (docs/adr/0102, section 2.6).
     #[serde(rename = "test-profile/trace-octets")]
     TestProfileTraceOctets,
+    /// A `max-size` on a message other than the octets message type, or the
+    /// octets message type on the `in` list of a port type beside a codec
+    /// message type (docs/adr/0102, amendment of 2026-12-23).
+    #[serde(rename = "test-profile/octets-message")]
+    TestProfileOctetsMessage,
     #[serde(rename = "validation/mesh-rpc-reserved-param")]
     ValidationMeshRpcReservedParam,
     #[serde(rename = "validation/mesh-rpc-missing-target")]
@@ -5207,6 +5212,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TestProfileTraceType,
         TestProfileTraceValue,
         TestProfileTraceOctets,
+        TestProfileOctetsMessage,
         ValidationMeshRpcReservedParam,
         ValidationMeshRpcMissingTarget,
         ValidationMeshRpcDuplicateTarget,
@@ -6433,6 +6439,7 @@ impl DiagnosticCode {
             | TestProfileTraceType
             | TestProfileTraceValue
             | TestProfileTraceOctets => Some("SCE TTCN-3 Lane §10.2"),
+            TestProfileOctetsMessage => Some("SCE Test Profile §11.3"),
 
             // ── Mesh-RPC invoke reserved params (SCE_MESH.md §9.5) ──
             ValidationMeshRpcReservedParam
@@ -7519,6 +7526,7 @@ impl DiagnosticCode {
             | TestProfileTraceType
             | TestProfileTraceValue
             | TestProfileTraceOctets
+            | TestProfileOctetsMessage
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -8287,6 +8295,7 @@ impl DiagnosticCode {
             TestProfileTraceType => "test-profile/trace-type",
             TestProfileTraceValue => "test-profile/trace-value",
             TestProfileTraceOctets => "test-profile/trace-octets",
+            TestProfileOctetsMessage => "test-profile/octets-message",
             ValidationMeshRpcReservedParam => "validation/mesh-rpc-reserved-param",
             ValidationMeshRpcMissingTarget => "validation/mesh-rpc-missing-target",
             ValidationMeshRpcDuplicateTarget => "validation/mesh-rpc-duplicate-target",
@@ -12090,6 +12099,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 TestProfileRule::PortDirection => DiagnosticCode::TestProfilePortDirection,
                 TestProfileRule::SpecificTemplate => DiagnosticCode::TestProfileSpecificTemplate,
                 TestProfileRule::ExportName => DiagnosticCode::TestProfileExportName,
+                TestProfileRule::OctetsMessage => DiagnosticCode::TestProfileOctetsMessage,
             },
             stage: Stage::Validation,
             expected: None,
@@ -20006,6 +20016,27 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:a6b276729c62ac25","code":"test-profile/export-name","stage":"validation","spec":"SCE Test Profile §9.5","message":"enum 'result': the variant 'error' is a reserved word of TTCN-3 (ES 201 873-1 Annex A): the export writes every name as it is written (docs/SCE_TEST_PROFILE.md §9.5), so a name it cannot write is refused rather than renamed","actual":"error"}"#,
+            ),
+            (
+                // The octets message type on the `in` list beside a codec
+                // message type (docs/adr/0102, amendment of 2026-12-23): the
+                // direction written is `actual`.
+                "forge/test-profile-octets-message",
+                ValidationError::TestProfile {
+                    rule: TestProfileRule::OctetsMessage,
+                    kind: ForgeKind::TestPortType,
+                    document: "frame_port".into(),
+                    actual: "inout".into(),
+                    detail: "the octets message type is on the `in` list beside the codec \
+                             message type 'frame': a frame the system adapter hands the run is \
+                             read by one decoder, so the octets message type of such a port \
+                             type is `out`, and a test that judges a malformed frame maps a \
+                             port whose codec holds the frame as a byte string (docs/adr/0102, \
+                             section 2.3, amendment of 2026-12-23)"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:39429cfe2c0bf303","code":"test-profile/octets-message","stage":"validation","spec":"SCE Test Profile §11.3","message":"test-port-type 'frame_port': the octets message type is on the `in` list beside the codec message type 'frame': a frame the system adapter hands the run is read by one decoder, so the octets message type of such a port type is `out`, and a test that judges a malformed frame maps a port whose codec holds the frame as a byte string (docs/adr/0102, section 2.3, amendment of 2026-12-23)","actual":"inout"}"#,
             ),
             (
                 // A text that is no trace (docs/SCE_TTCN3_LANE.md §10.2): the
@@ -28206,6 +28237,7 @@ mod tests {
             | TestProfileTraceType
             | TestProfileTraceValue
             | TestProfileTraceOctets
+            | TestProfileOctetsMessage
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -29481,6 +29513,7 @@ mod tests {
                 | TestProfileTraceType
                 | TestProfileTraceValue
                 | TestProfileTraceOctets
+                | TestProfileOctetsMessage
                 | ValidationMeshRpcReservedParam
                 | ValidationMeshRpcMissingTarget
                 | ValidationMeshRpcDuplicateTarget
@@ -30089,9 +30122,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            765,
+            766,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 765 distinct variants to match the DiagnosticCode \
+             expected 766 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30802,6 +30835,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TestProfileTraceType
             | TestProfileTraceValue
             | TestProfileTraceOctets
+            | TestProfileOctetsMessage
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget

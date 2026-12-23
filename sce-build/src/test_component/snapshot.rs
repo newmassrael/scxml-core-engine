@@ -56,6 +56,10 @@ pub struct TemplateRef {
     pub event: String,
     /// `sce:template-args`: the variables, in order.
     pub args: Vec<String>,
+    /// The bound of the octets message type the template's value is a message
+    /// of ([`super::TestTemplateUnit::octets`]); `None` for a template over a
+    /// record.
+    pub octets: Option<u32>,
 }
 
 /// What a branch of a test component matches on the round's snapshot, and so
@@ -176,6 +180,16 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
                 language.canonical_name()
             )));
         }
+        if let Some(max) = unit.octets.filter(|_| !lowers_codec_messages) {
+            return Err(GenerateError::unsupported(format!(
+                "{site} of the test component '{}' names the template '{alias}', a message of \
+                 the octets message type '{}': it is not generated on {} yet (docs/adr/0102, \
+                 amendment of 2026-12-23)",
+                model.name,
+                crate::forge::model::octets_type_name(max),
+                language.canonical_name()
+            )));
+        }
         if let Some(union) = unit.union.as_deref().filter(|_| !lowers_union) {
             return Err(GenerateError::unsupported(format!(
                 "{site} of the test component '{}' names the template '{alias}', whose type \
@@ -193,7 +207,24 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
             unit: unit.unit.clone(),
             event,
             args: used.args.clone(),
+            octets: unit.octets,
         })
+    };
+
+    // A message of the octets message type is sent and not yet received: the
+    // receive reads the octets the system adapter hands the run with no codec
+    // (docs/adr/0102, amendment of 2026-12-23), which no backend generates.
+    let receivable = |template: TemplateRef| match template.octets {
+        Some(max) => Err(GenerateError::unsupported(format!(
+            "a receive branch of the test component '{}' matches the template '{}', a message \
+             of the octets message type '{}', whose receive is not generated on {} yet \
+             (docs/adr/0102, amendment of 2026-12-23)",
+            model.name,
+            template.alias,
+            crate::forge::model::octets_type_name(max),
+            language.canonical_name()
+        ))),
+        None => Ok(template),
     };
 
     // P2, P3: each branch a transition on the snapshot event, in its place.
@@ -208,7 +239,7 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
                 }) => SnapshotBranch::Receive {
                     port: port.clone(),
                     template: if template.template.is_some() {
-                        Some(template_ref(template, "a receive branch")?)
+                        Some(receivable(template_ref(template, "a receive branch")?)?)
                     } else {
                         None
                     },
@@ -520,6 +551,7 @@ mod tests {
                     unit: "job_done".to_string(),
                     event: "job.done".to_string(),
                     args: vec!["limit".to_string()],
+                    octets: None,
                 }),
             })
         );
@@ -678,6 +710,50 @@ mod tests {
                 let refused = lowered.expect_err("a codec message type is refused");
                 assert!(
                     format!("{refused:?}").contains("the record view of the codec 'Frame'"),
+                    "{language:?}: {refused:?}"
+                );
+            }
+        }
+    }
+
+    /// docs/adr/0102, amendment of 2026-12-23: a template of the octets message
+    /// type is sent where a backend generates a codec message type, carrying
+    /// its bound, and refused by its type's name on any other; its receive is
+    /// refused on every backend.
+    #[test]
+    fn a_template_of_the_octets_message_type_is_sent_where_codec_messages_are_generated() {
+        let mut model = component();
+        if let Some(unit) = model.test_templates.get_mut("Done") {
+            unit.octets = Some(8);
+        }
+        for &language in Language::ALL {
+            let refused = lower(&model, language).expect_err("its receive is refused");
+            assert!(
+                format!("{refused:?}").contains("the octets message type 'octets_8'"),
+                "{language:?}: {refused:?}"
+            );
+        }
+        model
+            .states
+            .get_mut("waiting")
+            .expect("the component has the state")
+            .transitions
+            .remove(0);
+        for &language in Language::ALL {
+            let lowered = lower(&model, language);
+            if crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language) {
+                let lowered =
+                    lowered.unwrap_or_else(|why| panic!("{language:?} sends octets: {why:?}"));
+                let entry = &lowered.states["waiting"].on_entry_blocks[0];
+                assert_eq!(
+                    entry[0].test_message.as_ref().and_then(|m| m.octets),
+                    Some(8),
+                    "{language:?}"
+                );
+            } else {
+                let refused = lowered.expect_err("an octets message is refused");
+                assert!(
+                    format!("{refused:?}").contains("is not generated on"),
                     "{language:?}: {refused:?}"
                 );
             }

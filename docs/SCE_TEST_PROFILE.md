@@ -404,6 +404,7 @@ entry (`generate/unsupported-feature`). The exporter writes them into the types 
 | `union:X` | `union` with one alternative per case of `X`, named by its variant; a case that holds no record is an empty `record {}` | the tag is the alternative chosen, as ADR 0092 §1 makes it |
 | `float32`, `float64` | none | not in the profile (§8.1) |
 | an `event-schema` | `record` with one field per declared field, in declared order | |
+| the octets message type of the bound N (§11.3) | `type octetstring octets_<N> length (0 .. N)`, declared once for each bound | a template of `bytes[N]` is of it where the suite declares it; its codec functions encode a message as itself (the manifest's binding `octets`) |
 | a `codec` | the `record` of its record view | written since ADR 0102's step 3 for a CBOR or a content-line codec; a positional or a grammar codec that no binding binds to a consumer's module is refused by name until its step 8 (§11.9) |
 
 ## 7. The change to §scxml-D
@@ -993,10 +994,20 @@ A port of `job_port` sends and receives a job's status, `job_status.scxml`, and 
   the component that owns a port of this type (-1 §6.2.9). A codec's message is its record view (§6.3), and its event
   name is the codec's unit name, the stem of its file; a codec that has no record view is refused here, in the words
   of the view (ADR 0102 §1.1).
+- `<sce:message type="octets" max-size="N">` names the octets message type of the bound N (ADR 0102, amendment of
+  2026-12-23): a message that is its octets, at most N of them, which the system adapter is handed as they are
+  written and no codec encodes, for a test that sends a frame no codec writes. `octets` is a reserved type name, read
+  from no import, and `max-size`, a positive integer, is required on it and bounds it alone. Its name is
+  `octets_<N>`: the type of a message of it in the test log, the event it travels under, and the type the types
+  module declares. A template of it is a template of `bytes[N]`, an octets literal or a bytes expression, sent on a
+  port whose type lists the octets message type of that bound (§11.5).
 - The `in` list of a port type is the set of messages with direction `in` or `inout`, and the `out` list is the set
   with `out` or `inout`. §11.6 checks ports against each other by these lists.
 - Refused: a port type with no message; one type listed twice; two types with the same event name, because a message
-  delivered to a port is told apart from the others by its event name.
+  delivered to a port is told apart from the others by its event name; a `max-size` on a message other than the
+  octets message type, and the octets message type on the `in` list beside a codec message type that is on it too,
+  since a frame the system adapter hands the run is read by one decoder (`test-profile/octets-message`); the octets
+  message type with no `max-size` (`validation/missing-attribute`).
 - Export (E3, §9.5): each message in document order with its direction, its type named as the types module names
   it, by the unit name of its `event-schema` document, the stem of its file in lower snake case:
 
@@ -1006,6 +1017,9 @@ A port of `job_port` sends and receives a job's status, `job_status.scxml`, and 
     out event_schema;
   }
   ```
+
+  The octets message type is named `octets_<N>` on the list, a type the types module declares once for each bound
+  however many port types list it (§6.3), since a port's message list names types (-1 §6.2.9).
 
 ### 11.4 `test-template`
 

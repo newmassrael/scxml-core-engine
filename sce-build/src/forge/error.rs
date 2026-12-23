@@ -754,6 +754,11 @@ pub enum TestProfileRule {
     /// with another name the export writes in the same scope. Wire code
     /// `test-profile/export-name`.
     ExportName,
+    /// docs/adr/0102, amendment of 2026-12-23, and §11.3: a `max-size` on a
+    /// message other than the octets message type, and the octets message
+    /// type on the `in` list of a port type a codec message type of which is
+    /// on it too. Wire code `test-profile/octets-message`.
+    OctetsMessage,
 }
 
 /// Why a recorded input trace does not fit the suite it is checked against

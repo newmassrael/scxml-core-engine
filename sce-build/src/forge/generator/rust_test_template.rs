@@ -305,6 +305,20 @@ impl CanonicalSpelling for RustCanonical<'_> {
     }
 }
 
+/// The writer of the canonical form of a message of the octets message type
+/// (docs/adr/0102, amendment of 2026-12-23) whose value the template unit
+/// `unit` builds: a closure over the unit's `Value`, a byte string, written as
+/// every byte string is (`CanonicalSpelling::bytes`). It names no type another
+/// document declares, so no option of the build changes it.
+pub(crate) fn rust_octets_canonical(unit: &str) -> String {
+    let options = crate::ForgeCompileOptions::default();
+    let canonical = RustCanonical { options: &options };
+    format!(
+        "|value: &{unit}::Value| {}",
+        canonical.bytes(&canonical.root())
+    )
+}
+
 /// The readers of the canonical form of a value, in the profile's Rust runtime
 /// (`backends/rust/runtime/src/test/from_canonical.rs`).
 const FROM_CANONICAL: &str = "::sce_rust_runtime::test::from_canonical";
