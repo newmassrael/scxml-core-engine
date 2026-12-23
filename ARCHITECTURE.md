@@ -1676,7 +1676,7 @@ Helpers distributed across `sce/include/core/` and `sce/include/common/`:
 | `EntrySetHelper` (`EntrySetAlgorithms`) | D.2, 3.3, 3.6, 3.10 | `computeEntrySet` and its callees: target sets, default entry, history dereference, entry order |
 | `ParallelCompletionHelper` (`CompletionAlgorithms`) | D.2, 3.4 | `isInFinalState`, recursive over a `<parallel>` nested as a region |
 | `ParallelStateHelper` | 3.4 | Parallel region orchestration |
-| `HistoryHelper` | 3.11 | History state recording/restoration |
+| `HistoryHelper` | 3.10 | History state recording/restoration |
 | `EntryExitHelper` | 3.7, 3.8 | State entry/exit action execution |
 | `EventMatchingHelper` | 5.9.3 | Event descriptor prefix matching |
 | `ExternalEventBudget` | 3.13 | The external-event budget of one main-loop invocation: default, comparison, cut count and head, host-set limit (see "External-Event Budget") |
