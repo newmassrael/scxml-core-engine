@@ -1723,7 +1723,7 @@ fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
 
 /// The bound N of `ty` where it is `bytes[N]`: the type of a message of the
 /// octets message type of that bound (docs/adr/0102, amendment of 2026-12-23).
-fn octets_bound(ty: &TypeOf) -> Option<u32> {
+fn octets_bound(ty: &ValueType) -> Option<u32> {
     if let TypeOf::Bytes { max } = ty {
         Some(max.max)
     } else {
