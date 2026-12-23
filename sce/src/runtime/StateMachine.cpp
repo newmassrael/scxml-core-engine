@@ -1622,7 +1622,9 @@ std::vector<StateMachine::Transition> StateMachine::selectTransitions(const std:
     enabled.count = 0U;
     enabled.capacity = static_cast<uint16_t>(selected.size());
     // The number the engine is asked with says only whether the selection is
-    // eventless: the null event's, or any other for a named event.
+    // eventless: the null event's, or any other for a named event. For the null
+    // event the walk is §scxml-D-selectEventlessTransitions: the same one over
+    // the transitions that have no event.
     const sce_event_id_t nullEvent = document_->tables().null_event;
     const sce_event_id_t event = eventName.empty() ? nullEvent : static_cast<sce_event_id_t>(nullEvent + 1U);
     ::SCE::Engine::sce_engine_select_transitions(&document_->tables(), &behaviour, event, &enabled, &workspace);

@@ -18130,6 +18130,11 @@
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "drainEventlessAndInternal",
           "kind": "references"
+        },
+        {
+          "file": "sce/src/runtime/StateMachine.cpp",
+          "symbol": "StateMachine::selectTransitions",
+          "kind": "implements"
         }
       ],
       "verification_expectation": "by_construction",
