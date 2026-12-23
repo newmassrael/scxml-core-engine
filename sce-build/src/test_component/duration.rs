@@ -89,8 +89,10 @@ impl Term {
     }
 
     /// The term with each integer written by `integer` and each parameter by
-    /// `parameter`, and each operation in parentheses, so no reader's
-    /// precedence decides its grouping.
+    /// `parameter`, and each operation that is an operand of another in
+    /// parentheses, so no reader's precedence decides its grouping. The whole
+    /// term has none: it is written where a whole expression stands, an
+    /// argument of a call, and rustc refuses parentheses there as unused.
     pub fn write<E>(
         &self,
         integer: &dyn Fn(u64) -> String,
@@ -100,11 +102,25 @@ impl Term {
             Self::Integer(value) => integer(*value),
             Self::Parameter(name) => parameter(name)?,
             Self::Operation(left, operator, right) => format!(
-                "({} {} {})",
-                left.write(integer, parameter)?,
+                "{} {} {}",
+                left.write_operand(integer, parameter)?,
                 operator.symbol(),
-                right.write(integer, parameter)?
+                right.write_operand(integer, parameter)?
             ),
+        })
+    }
+
+    /// The term as [`Self::write`] writes it, as an operand of an operation:
+    /// an operation in parentheses.
+    fn write_operand<E>(
+        &self,
+        integer: &dyn Fn(u64) -> String,
+        parameter: &mut dyn FnMut(&str) -> Result<String, E>,
+    ) -> Result<String, E> {
+        let written = self.write(integer, parameter)?;
+        Ok(match self {
+            Self::Operation(..) => format!("({written})"),
+            Self::Integer(_) | Self::Parameter(_) => written,
         })
     }
 }
@@ -527,6 +543,29 @@ mod tests {
             Err("(lease * 100000) seconds in microseconds".to_string())
         );
         assert_eq!(check("lease / unknown"), Err("unknown".to_string()));
+    }
+
+    /// A term is written whole with no parentheses around it, and each
+    /// operation inside another in its own: with none there, the operator
+    /// beside it would take its operand.
+    #[test]
+    fn an_operation_is_in_parentheses_only_inside_another() {
+        let written = |text: &str| {
+            parse(text)
+                .unwrap()
+                .write(&|value| format!("{value}L"), &mut |name| -> Result<
+                    String,
+                    String,
+                > {
+                    Ok(name.to_uppercase())
+                })
+        };
+        assert_eq!(written("lease"), Ok("LEASE".to_string()));
+        assert_eq!(written("lease * 3"), Ok("LEASE * 3L".to_string()));
+        assert_eq!(
+            written("(per - lease) * 3 - (1 + per)"),
+            Ok("((PER - LEASE) * 3L) - (1L + PER)".to_string())
+        );
     }
 
     /// The export writes the numerator's microseconds over the denominator in

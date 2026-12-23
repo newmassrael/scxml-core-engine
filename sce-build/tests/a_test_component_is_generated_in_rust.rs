@@ -1059,7 +1059,7 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
     // The start for `lease / per`, then the one for `lease * 3 / 2`.
     for needle in [
         "self.test_context().start_timer_seconds(\"keepalive\", i64::from(",
-        ") * 3_i64), 2_i64);",
+        ") * 3_i64, 2_i64);",
     ] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }

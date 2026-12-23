@@ -1060,7 +1060,7 @@ fn a_duration_of_module_parameters_is_handed_over_as_its_fraction() {
     // The start for `lease / per`, then the one for `lease * 3 / 2`.
     for needle in [
         "p.sceTestContext.StartTimerSeconds(\"keepalive\", int64(",
-        ") * int64(3)), int64(2))",
+        ") * int64(3), int64(2))",
     ] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }
