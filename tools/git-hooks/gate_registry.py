@@ -12071,15 +12071,18 @@ def self_test(repo_root: Path) -> int:
                    "cargo test -p sce-rust-runtime --features std --all-targets\n"
                    "cargo build -p \"$CRATE\"\n"
                    "echo \"  cargo build -p sce-build\" >&2\n"
-                   "(cd \"$ROOT\" && RUSTFLAGS=-Dwarnings cargo check --workspace)\n")
+                   "(cd \"$ROOT\" && RUSTFLAGS=-Dwarnings cargo check --workspace)\n"
+                   "sce_gate_run_suite \"the goldens\" \\\n"
+                   "    cargo test -p sce-build --features cli --test forge_conformance\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
     want_commands = [
-        ("clippy", "backends/rust/json-text", True, False),
-        ("build", "backends/rust/probes/nostd-build", False, False),
-        ("build", "backends/rust/probes/feature-unification/mcu", False, False),
-        ("test", "backends/rust/runtime", True, True),
-        ("build", None, True, False),
-        ("check", None, True, False)]
+        ("clippy", "backends/rust/json-text", True, False, ()),
+        ("build", "backends/rust/probes/nostd-build", False, False, ()),
+        ("build", "backends/rust/probes/feature-unification/mcu", False, False, ()),
+        ("test", "backends/rust/runtime", True, True, ()),
+        ("build", None, True, False, ()),
+        ("check", None, True, False, ()),
+        ("test", "sce-build", True, False, ("forge_conformance",))]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
                         f"answered {read_commands}, not {want_commands}")
