@@ -28,6 +28,11 @@
     # them), the integration sources and fixtures, and the planner the label
     # is built through.
     "extra": ["tests/CMakeLists.txt", "tests/cmake/**",
+              # The renderer the test tree's default `generate_test_list`
+              # target runs (tests/w3c/W3CPrograms.cmake), which a build of
+              # the native tree runs whenever it or the registry is newer than
+              # its output.
+              "tools/generate_test_list.py",
               "tests/w3c/**", "tests/integration/**", "tests/mocks/**",
               "resources/**", "integration_resources/**",
               "tools/codegen/templates/**",
