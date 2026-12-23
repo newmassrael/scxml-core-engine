@@ -780,8 +780,8 @@ fn rust_files_under(dir: &Path) -> io::Result<Vec<String>> {
 /// Whether the file at `path` is generator output, by what it says of itself
 /// (the rules of `sce_generated_file` in scripts/lib/sce_generated_tree.sh):
 /// the drift header's banner or `GENERATED -- DO NOT EDIT` on its first line,
-/// a sourcemap holding `"source_hash"`, or the stub document of a hybrid
-/// invoke's child.
+/// a sourcemap holding `"source_hash"`, a machine's name table that names its
+/// format (docs/adr/0244), or the stub document of a hybrid invoke's child.
 pub fn is_generated_file(path: &Path) -> io::Result<bool> {
     let bytes = fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
@@ -797,6 +797,9 @@ pub fn is_generated_file(path: &Path) -> io::Result<bool> {
         .unwrap_or_default();
     if name == "sce_sourcemap.json" {
         return Ok(text.contains("\"source_hash\""));
+    }
+    if name.ends_with(crate::name_table::FILE_SUFFIX) {
+        return Ok(text.contains(&format!("\"format\": \"{}\"", crate::name_table::FORMAT)));
     }
     if let Some(stem) = name.strip_suffix(".scxml") {
         // The stub as the generator writes it, compared as the shell rule reads
@@ -931,6 +934,10 @@ mod tests {
             is_generated_file(&write("sce_sourcemap.json", "{\"source_hash\":\"x\"}")).unwrap()
         );
         assert!(!is_generated_file(&write("other.json", "{\"source_hash\":\"x\"}")).unwrap());
+        let table = "{\n  \"format\": \"sce-name-table\",\n  \"v\": 1\n}\n";
+        assert!(is_generated_file(&write("lamp.names.json", table)).unwrap());
+        assert!(!is_generated_file(&write("lamp.names.json", "{\"v\": 1}")).unwrap());
+        assert!(!is_generated_file(&write("lamp.json", table)).unwrap());
         // The stub as the generator writes it, ending in a newline, and as the
         // text reads with that newline left off: both are the generator's.
         let stub = "<?xml version=\"1.0\"?>\n<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \

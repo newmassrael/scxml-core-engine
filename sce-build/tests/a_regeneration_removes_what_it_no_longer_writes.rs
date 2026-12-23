@@ -112,6 +112,16 @@ fn sourcemap() -> String {
     "{\n  \"version\": 1,\n  \"source_hash\": \"00\",\n  \"symbols\": {}\n}\n".to_string()
 }
 
+/// The name table the generator writes beside a Rust machine, as it writes it.
+fn name_table() -> String {
+    sce_build::name_table::NameTable {
+        machine: "machine".to_string(),
+        states: vec!["s".to_string()],
+        events: vec![String::new()],
+    }
+    .to_json("00")
+}
+
 /// The stub the generator writes for a hybrid invoke's child, and the name it
 /// writes it under, asked of the generator for a document of the W3C corpus.
 fn hybrid_stub() -> (String, String) {
@@ -345,7 +355,7 @@ fn a_failed_run_puts_every_file_back() {
 ///
 /// Turns red if any rule of `sce_generated_file` stops recognising what the
 /// generator writes (the drift banner, the module index banner, the sourcemap,
-/// the hybrid stub), or starts taking a hand-written file.
+/// the name table, the hybrid stub), or starts taking a hand-written file.
 #[test]
 fn clearing_a_directory_takes_only_what_the_generator_wrote() {
     let dir = tempdir().expect("temp directory");
@@ -359,6 +369,7 @@ fn clearing_a_directory_takes_only_what_the_generator_wrote() {
     );
     write(root, "d/mod.rs", &module_index("mod machine_sm;\n"));
     write(root, "d/sce_sourcemap.json", &sourcemap());
+    write(root, "d/machine.names.json", &name_table());
     write(root, &format!("d/{stub_name}"), &stub);
     // Hand-written, under names a pattern would have taken or that resemble
     // generated output.
@@ -373,6 +384,7 @@ fn clearing_a_directory_takes_only_what_the_generator_wrote() {
         "# SPDX-License-Identifier: AGPL-3.0-only\nimport unittest\n",
     );
     write(root, "d/notes.json", &sourcemap());
+    write(root, "d/settings.names.json", "{\"v\": 1}\n");
     write(
         root,
         "d/other_hybrid0.scxml",
@@ -395,6 +407,7 @@ fn clearing_a_directory_takes_only_what_the_generator_wrote() {
         "d/machine_sm.py".to_string(),
         "d/mod.rs".to_string(),
         "d/sce_sourcemap.json".to_string(),
+        "d/machine.names.json".to_string(),
         format!("d/{stub_name}"),
     ];
     for gone in &generated_names {
@@ -407,6 +420,7 @@ fn clearing_a_directory_takes_only_what_the_generator_wrote() {
         "d/machine_test_sm.rs",
         "d/test_machine.py",
         "d/notes.json",
+        "d/settings.names.json",
         "d/other_hybrid0.scxml",
     ] {
         assert!(

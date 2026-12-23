@@ -48,6 +48,9 @@
 #   * `sce_sourcemap.json` holding a `"source_hash"` member: the sidecar the
 #     generator writes beside every machine directory, which as JSON cannot
 #     carry a comment header and states its provenance in that member instead;
+#   * a `<machine>.names.json` naming its format `"sce-name-table"`: the name
+#     table the generator writes beside each Rust machine (docs/adr/0244), JSON
+#     for the reason the sourcemap is;
 #   * a `.scxml` that is exactly the stub the generator writes for a hybrid
 #     invoke's child under its own name (`HybridInvokeInfo::stub_document` in
 #     sce-build/src/model.rs). The stub is a document the generator reads back,
@@ -71,6 +74,10 @@ sce_generated_file() {
     case "$name" in
         sce_sourcemap.json)
             grep -q '"source_hash"' -- "$file"
+            return
+            ;;
+        *.names.json)
+            grep -qF '"format": "sce-name-table"' -- "$file"
             return
             ;;
         *.scxml)
