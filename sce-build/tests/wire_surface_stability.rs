@@ -93,6 +93,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-executors.v1.schema.json",
     "schemas/sce-diagram.v1.schema.json",
     "schemas/sce-annotation-overlay.v2.schema.json",
+    "schemas/sce-log-decoding.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -452,6 +453,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
     ),
     (
+        "schemas/sce-log-decoding.v1.schema.json",
+        "the_log_catalog_and_a_name_table_validate_against_the_wire_schema",
+        "sce-build/tests/the_log_decoding_documents_are_held_to_their_wire_schema.rs",
+    ),
+    (
         "schemas/sce-formal-paths.v1.schema.json",
         "a_suite_validates_against_the_wire_schema",
         "sce-build/src/formal/paths.rs",
@@ -732,6 +738,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-sim-schedule.v1.schema.json",
         "the_schedule_schema_rejects_what_no_host_writes",
         "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
+    ),
+    (
+        "schemas/sce-log-decoding.v1.schema.json",
+        "the_log_decoding_schema_rejects_what_no_writer_writes",
+        "sce-build/tests/the_log_decoding_documents_are_held_to_their_wire_schema.rs",
     ),
     (
         "schemas/sce-formal-paths.v1.schema.json",
@@ -1147,6 +1158,16 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          names, never by a run of SCE, so there is no SCE run to stamp; the \
          judge that reads it is named by the revision the repository pins.",
         "executors file deliberately does",
+    ),
+    (
+        "schemas/sce-log-decoding.v1.schema.json",
+        "the catalog is a committed file of the runtime and the name table a \
+         file of every committed generated Rust tree: a generator stamp would \
+         move each whenever a generator source moved though no event and no \
+         name did. The catalog names its `provider` and `v`, and a name \
+         table its machine and the `source_hash` of the files it is read \
+         with.",
+        "log decoding documents deliberately do",
     ),
 ];
 

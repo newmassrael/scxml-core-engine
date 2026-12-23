@@ -1,0 +1,250 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-log-decoding.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE log decoding documents (wire schema v1)",
+  "description": "The two documents a reader decodes a record of the SCE Rust runtime with (docs/adr/0244). A record is the number of an event, of the catalog's provider, with its level and its values, each of a kind the catalog names; no record carries text, a provider or a name. The catalog (format sce-log-catalog, backends/rust/runtime/sce-runtime.log-catalog.json, written by log_seam::catalog_json) lists every event with its number, its name, its level, the kinds of its values and the template a reader writes it with: each {} of a template is the next value, and {{ and }} are one brace. A number is never given to a second event; one whose event is gone is listed in retired. The name table (format sce-name-table, <machine>.names.json beside each Rust machine sce-codegen generate writes) lists the machine's states in the order of their StateId and its events in the order of their EventId, the null event last as the empty name: a value of kind state or event is a row of it. A field is added without a v bump, and a reader ignores a field it does not know. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy across SCE wire surfaces.",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/catalog"
+    },
+    {
+      "$ref": "#/definitions/nameTable"
+    }
+  ],
+  "definitions": {
+    "catalog": {
+      "description": "The catalog of the runtime's events.",
+      "type": "object",
+      "required": [
+        "format",
+        "v",
+        "status",
+        "provider",
+        "kinds",
+        "levels",
+        "retired",
+        "events"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "sce-log-catalog"
+        },
+        "v": {
+          "description": "The version of the format.",
+          "const": 1
+        },
+        "status": {
+          "description": "The stability of the format, as x-sce-schema-status states it.",
+          "enum": [
+            "pre-release",
+            "stable"
+          ]
+        },
+        "provider": {
+          "description": "The provider of every event: with an event's number, what identifies it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "kinds": {
+          "description": "Every kind a value of a record may be of.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/kind"
+          }
+        },
+        "levels": {
+          "description": "Every level, by the number a record carries.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/level"
+          }
+        },
+        "retired": {
+          "description": "The numbers of events that are gone, never given again.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/eventNumber"
+          }
+        },
+        "events": {
+          "description": "Every event, in the order of its number.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/event"
+          }
+        }
+      }
+    },
+    "kindName": {
+      "enum": [
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "str",
+        "state",
+        "event"
+      ]
+    },
+    "levelName": {
+      "enum": [
+        "error",
+        "warn",
+        "info",
+        "debug"
+      ]
+    },
+    "eventNumber": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "kind": {
+      "type": "object",
+      "required": [
+        "name",
+        "width",
+        "signed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/kindName"
+        },
+        "width": {
+          "description": "The width of a value in bytes; null for a text, UTF-8 of any length.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "table": {
+          "description": "The member of the machine's name table a value of the kind is a row of.",
+          "enum": [
+            "states",
+            "events"
+          ]
+        }
+      }
+    },
+    "level": {
+      "type": "object",
+      "required": [
+        "name",
+        "number"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/levelName"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "number",
+        "name",
+        "level",
+        "args",
+        "template"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "$ref": "#/definitions/eventNumber"
+        },
+        "name": {
+          "description": "The name the event is declared by.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "level": {
+          "$ref": "#/definitions/levelName"
+        },
+        "args": {
+          "description": "The kinds of the values of each record of the event, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/kindName"
+          }
+        },
+        "template": {
+          "description": "The text of a record: each {} the next value.",
+          "type": "string"
+        }
+      }
+    },
+    "nameTable": {
+      "description": "The names of one Rust machine's states and events, in the order of their numbers.",
+      "type": "object",
+      "required": [
+        "format",
+        "v",
+        "machine",
+        "source_hash",
+        "states",
+        "events"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "sce-name-table"
+        },
+        "v": {
+          "description": "The version of the format.",
+          "const": 1
+        },
+        "machine": {
+          "description": "The machine's name, the stem of its files.",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_hash": {
+          "description": "The source-hash of the files of the machine the table is written with, as their drift header and the sourcemap of their directory carry it.",
+          "type": "string"
+        },
+        "states": {
+          "description": "The name of each state, by StateId.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "events": {
+          "description": "The name of each event, by EventId; the null event, last, is the empty name.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
