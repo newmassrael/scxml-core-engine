@@ -1012,6 +1012,29 @@ PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
 # unit whose result is already known.
 NOTHING_TO_VERIFY = "no-gate-applies"
 
+# ── The set a session runs before it lands: `--pre-land` ──────────────
+#
+# Before a session submits a change to the landing queue it checks the change
+# once, through bx, as one check set: `bx --checks prepush -- bash scripts/gate
+# --plan --pre-land <base>..<tip>`. Until 2026-12-23 it ran four or five bx
+# jobs of its own instead (a cargo check, a clippy of the workspace, a named
+# test or two, a regeneration), each a command bx keys on nothing the queue
+# reads, so the queue judged the change again from the start and none of those
+# runs saved it a unit.
+#
+# The set is what the change reaches (`matched`), the `ci_only` gates among it
+# included, since a session owes those before it lands (`clippy` above all,
+# which is `ci_only`, so no landing runs it), less what
+# the fleet cannot run: a gate whose platform it lacks, and one whose cost the
+# change sets (`drop_hosted_only`), which the plan names as a landing names
+# what it leaves to hosted CI. Every unit is planned as a landing's
+# (`--landing`), with the same argv a landing's judgment gives it, so the key
+# of a unit both run is one key, and the queue keeps the pass the session's
+# run made (bx RFC 0083). Hosted CI audits after landing as before.
+# `a-pre-land-plan-is-the-landing's-and-what-it-owes` in the self-test holds
+# it.
+
+
 # ── A landing's dry plan: the plan parameters ────────────────────────
 #
 # Before it judges anything, the landing queue asks which items a landing can
@@ -7868,6 +7891,64 @@ def self_test(repo_root: Path) -> int:
             f"given bx's plan parameters and {len(full_names)} without them; a "
             f"command that names its selection is planned as it says")
 
+    # a-pre-land-plan-is-the-landing's-and-what-it-owes ("The set a session
+    # runs before it lands"). For a change to the generator's library the plan
+    # covers what the change reaches, the `ci_only` gates among it (`clippy`
+    # and `workspace-tests`), less what the fleet cannot run, which it names;
+    # every unit is a landing's, and a unit the landing's own plan of the same
+    # change holds is planned with the same argv, so the queue keeps its pass.
+    # The selections that are no change are refused.
+    cases += 1
+    pre_change = ["sce-build/src/lib.rs"]
+    pre_status, pre_text, pre_err = cli("--plan", "--rust", "1.0.0",
+                                        "--pre-land", "--changed", *pre_change)
+    _, land_text, _ = cli("--plan", "--rust", "1.0.0", "--landing",
+                          "--changed", *pre_change)
+    pre_units = [json.loads(ln) for ln in pre_text.splitlines() if ln.strip()]
+    pre_reached = matched(repo_root, pre_change)[0]
+    pre_wanted = drop_hosted_only(pre_reached, fleet_platforms(repo_root))
+    pre_covered: set[str] = set()
+    for unit in pre_units:
+        gate = unit_gate(unit["name"])
+        pre_covered |= {gate} | transitive_deps(gate)
+        if "--landing" not in unit.get("argv", []):
+            failures.append(f"pre-land: {unit['name']} is planned as "
+                            f"{unit.get('argv')}, without --landing")
+    if pre_status != 0 or pre_covered != pre_wanted:
+        failures.append(
+            f"pre-land: the plan of {pre_change} ended {pre_status} covering "
+            f"{len(pre_covered)} gate(s); missing="
+            f"{sorted(pre_wanted - pre_covered)} "
+            f"extra={sorted(pre_covered - pre_wanted)} ({pre_err.strip()})")
+    for slug in ("clippy", "workspace-tests"):
+        if slug not in pre_covered:
+            failures.append(f"pre-land: a change to the generator's library "
+                            f"does not plan {slug}, a ci_only gate it reaches")
+    for slug in hosted_only(repo_root, pre_reached):
+        if f"after landing: {slug} " not in pre_err:
+            failures.append(f"pre-land: the plan leaves out {slug} without "
+                            f"naming it: {pre_err.strip()}")
+    land_argv = {json.loads(ln)["name"]: json.loads(ln).get("argv")
+                 for ln in land_text.splitlines() if ln.strip()}
+    shared = [u for u in pre_units if u["name"] in land_argv]
+    if not shared:
+        failures.append("pre-land: no unit of the plan is one the landing's "
+                        "plan of the same change holds")
+    for unit in shared:
+        if unit.get("argv") != land_argv[unit["name"]]:
+            failures.append(
+                f"pre-land: {unit['name']} is planned as {unit.get('argv')} "
+                f"before landing and {land_argv[unit['name']]} by the "
+                f"landing, two keys for one unit")
+    for refused in (("--all",), ("--named", "clippy"),
+                    ("--landing", "--changed", *pre_change)):
+        status, text, _ = cli("--plan", "--rust", "1.0.0", "--pre-land",
+                              *refused)
+        if status != 2 or text.strip():
+            failures.append(f"pre-land: --pre-land {' '.join(refused)} ended "
+                            f"{status} and planned {len(text.splitlines())} "
+                            f"unit(s), not refused")
+
     # The filter itself, on a fixture, so it keeps measuring when the live
     # table has no gate off the fleet.
     cases += 1
@@ -13761,6 +13842,12 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
               "named gates are not a selection; pass --all or a change",
               file=sys.stderr)
         return 2
+    if args.pre_land and (args.all or args.named or args.landing):
+        print("gate_registry: --pre-land is the set a session runs before it "
+              "submits a change, selected by that change and planned as a "
+              "landing's; it takes a change and neither --all, --named nor "
+              "--landing", file=sys.stderr)
+        return 2
     try:
         params = land_plan_params(os.environ if environ is None else environ)
     except ValueError as exc:
@@ -13801,8 +13888,12 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
             text = sys.stdin.read() if str(args.changed_from) == "-" \
                 else args.changed_from.read_text(encoding="utf-8")
             changed = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        keys, reason = select(repo_root, changed)
-        selected = set(keys)
+        if args.pre_land:
+            selected, reason, audited = pre_land_selection(repo_root, changed)
+            landing = True
+        else:
+            keys, reason = select(repo_root, changed)
+            selected = set(keys)
         if args.landing:
             audited = ci_owed(repo_root, changed)
             reason += ", as a landing's (--landing)"
@@ -13830,6 +13921,26 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     for unit in units:
         print(json.dumps(unit, sort_keys=True))
     return 0
+
+
+def pre_land_selection(repo_root: Path, changed: list[str]):
+    """`(selected, reason, audited)`: what `--plan --pre-land` plans for
+    `changed` ("The set a session runs before it lands" above).
+
+    Every gate the change reaches with what each depends on (`matched`),
+    `ci_only` ones included, less the ones a run on the fleet cannot take:
+    those whose platform the fleet lacks and those whose cost the change sets
+    (`drop_hosted_only`), which `audited` names, as a landing names what it
+    leaves to hosted CI."""
+    reached, reason = matched(repo_root, changed)
+    selected = drop_hosted_only(reached, fleet_platforms(repo_root))
+    audited = hosted_only(repo_root, reached)
+    beyond = sorted(s for s in selected if GATES[s].get("ci_only"))
+    reason += (", before landing (--pre-land): what a landing judges and "
+               + (f"the ci_only gate(s) it reaches, {' '.join(beyond)}"
+                  if beyond else "no ci_only gate, as it reaches none")
+               + ", each planned as a landing's")
+    return selected, reason, audited
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -13877,6 +13988,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "counts no skip as a pass, and the gates left to "
                          "hosted CI's audit are named; with --plan --all, "
                          "every gate the fleet can run")
+    ap.add_argument("--pre-land", action="store_true",
+                    help="with --plan and a change: the set a session runs "
+                         "before it submits the change to the landing queue, "
+                         "every gate the change reaches, ci_only included, "
+                         "that the fleet can run, each unit planned as a "
+                         "landing's so the queue keeps what passed")
     ap.add_argument("--all", action="store_true",
                     help="with --plan: every gate, ci_only included")
     ap.add_argument("--named", nargs="+", metavar="SLUG",
@@ -13949,8 +14066,10 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
 
     if args.plan:
         return print_plan(args, repo_root)
-    if args.all or args.named or args.rust is not None or args.changed_in:
-        ap.error("--all, --named, --rust and --changed-in belong to --plan")
+    if args.all or args.named or args.rust is not None or args.changed_in \
+            or args.pre_land:
+        ap.error("--all, --named, --rust, --changed-in and --pre-land belong "
+                 "to --plan")
         return 2
 
     if args.changed is not None:
