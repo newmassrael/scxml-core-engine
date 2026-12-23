@@ -1696,3 +1696,80 @@ fn a_tree_pattern_the_tree_does_not_match_is_refused() {
         "refused, but not for the reason under test:\n{output}"
     );
 }
+
+/// Run `function` of scripts/lib/sce_codegen.sh with `args`, the variables
+/// that say a build machine placed the run removed and `env` set; return
+/// (success, stdout, stderr).
+fn codegen_locator(function: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
+    let mut command = Command::new("bash");
+    command
+        .arg("-c")
+        .arg("source \"$1\"; shift; \"$@\"")
+        .arg("locator")
+        .arg(repo_root().join("scripts/lib/sce_codegen.sh"))
+        .arg(function)
+        .args(args)
+        .env_remove("BX_GRANT_CORES")
+        .env_remove("GITHUB_ACTIONS")
+        .current_dir(repo_root());
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let out = command.output().expect("run the generator's locator");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A build machine is what bx or a hosted runner says it is: a run bx placed
+/// carries its grant of cores, a hosted runner says `GITHUB_ACTIONS=true`, and
+/// a shell with neither is a developer's machine.
+#[test]
+fn a_build_machine_is_said_by_bx_or_a_hosted_runner() {
+    for (env, want) in [
+        (&[][..], false),
+        (&[("BX_GRANT_CORES", "4")][..], true),
+        (&[("GITHUB_ACTIONS", "true")][..], true),
+        (&[("GITHUB_ACTIONS", "false")][..], false),
+    ] {
+        let (on_one, _, stderr) = codegen_locator("sce_codegen_on_a_build_machine", &[], env);
+        assert_eq!(
+            on_one, want,
+            "with {env:?} the locator answered that this is a build machine: {on_one}\n{stderr}"
+        );
+    }
+}
+
+/// Off a build machine, with no generator built from the sources, the check of
+/// a tree target builds nothing and is refused with the command that runs it
+/// where the build is placed. The root is an empty directory, which holds no
+/// generator; a build attempted there would fail with cargo's words and not
+/// these.
+#[test]
+fn a_check_with_no_generator_off_a_build_machine_is_refused_with_its_bx_command() {
+    let root = tempdir().expect("temp dir");
+    let root_text = root.path().display().to_string();
+    let (ok, stdout, stderr) = codegen_locator(
+        "sce_codegen_require_where_built",
+        &[&root_text, "scripts/mutate", "--check", "the.cases"],
+        &[],
+    );
+    assert!(
+        !ok,
+        "a locator with no generator to give gave one: {stdout}"
+    );
+    assert!(
+        stdout.is_empty(),
+        "the refusal printed a path where it built nothing: {stdout}"
+    );
+    assert!(
+        stderr.contains("bx -- scripts/mutate --check the.cases"),
+        "the refusal does not name the bx command that runs the check:\n{stderr}"
+    );
+    assert!(
+        !root.path().join("target").exists(),
+        "the refusal built in the root it refused:\n{stderr}"
+    );
+}

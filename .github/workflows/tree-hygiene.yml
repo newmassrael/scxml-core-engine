@@ -238,7 +238,10 @@ jobs:
   # workflow's missing filter is for.
   #
   # Seconds per case, not a mutation round: it applies each case and restores
-  # it without building or running anything. The full round stays a
+  # it without building the tree under study or running a test; the one build
+  # it may make is the generator a case on a generated tree needs, which a
+  # hosted runner is a build machine for (`sce_codegen_require_where_built`
+  # in scripts/lib/sce_codegen.sh). The full round stays a
   # deliberate `scripts/mutate <casefile>`. A job of its own since the suite
   # above was split: it is a gate of its own, needs none of that build, and
   # took 301 s at the end of the unsplit job (job 138916754622). The checkout
