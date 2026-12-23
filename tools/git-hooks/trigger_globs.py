@@ -1461,10 +1461,82 @@ def image_context(containerfile: str) -> str:
     return f"{posixpath.dirname(containerfile)}/**"
 
 
+# ── The oracles an action writes, judged by a gate ────────────────
+#
+# A bx action of bx.toml that writes the oracles a test judges by (the goldens of
+# tests/forge/expected, which `forge_conformance` compares the generator's output
+# with) is no step of the landing queue's derive: an oracle is written by the
+# author of the change that moves it and read in review (docs/adr/0097, the
+# amendment of 2026-12-17). The test that writes it under `UPDATE_GOLDEN` judges
+# it without, and a gate that runs it judges the landing. Such a gate names the
+# action in `oracles_written_by`, and its trigger is what the action declares it
+# reads and writes, read from bx.toml on every call (`bx_action_tables`): the
+# one list says what the test reads, for the action that writes the oracles and
+# for the gate that judges them, and a pattern added to the action selects the
+# gate on the same commit. An action bx.toml does not declare, or declares with
+# no inputs, is the whole tree, the direction that runs the gate rather than
+# losing it. `a-gate-judges-the-oracles-an-action-writes` in the registry's
+# self-test holds the pairing (`oracle_gate_failures`).
+
+
+def bx_action_tables(repo_root: Path) -> dict[str, dict]:
+    """Each `[actions.<name>]` table of bx.toml, by name: its `run` and its
+    `inputs` and `outputs` patterns.
+
+    Read by its lines, as `bx_action_runs` in gate_registry.py reads the
+    run: a run is one quoted string on one line, and a list of patterns is
+    on its line or one double-quoted pattern a line up to the line that
+    closes it, with comment lines between them skipped. Here and not in the
+    registry because a gate's trigger reads it (`oracle_globs`).
+    """
+    tables: dict[str, dict] = {}
+    current = None
+    open_list = None
+    for raw in (repo_root / "bx.toml").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if open_list is not None:
+            tables[current][open_list].extend(re.findall(r'"([^"]*)"', line))
+            if line.endswith("]"):
+                open_list = None
+            continue
+        if line.startswith("["):
+            header = re.fullmatch(r"\[actions\.([A-Za-z0-9_.-]+)\]", line)
+            current = header.group(1) if header else None
+            if current is not None:
+                tables[current] = {"run": "", "inputs": [], "outputs": []}
+            continue
+        if current is None:
+            continue
+        pair = re.fullmatch(r"run\s*=\s*(['\"])(.*)\1", line)
+        if pair:
+            tables[current]["run"] = pair.group(2)
+            continue
+        listed = re.fullmatch(r"(inputs|outputs)\s*=\s*(.*)", line)
+        if listed:
+            key, value = listed.groups()
+            tables[current][key].extend(re.findall(r'"([^"]*)"', value))
+            if not value.endswith("]"):
+                open_list = key
+    return tables
+
+
+def oracle_globs(repo_root: Path, action: str) -> list[str]:
+    """The trigger of a gate that judges what `action` writes: the inputs and
+    the outputs `[actions.<action>]` of bx.toml declares, or the whole tree
+    when bx.toml declares no such action or one that reads nothing."""
+    table = bx_action_tables(repo_root).get(action)
+    if not table or not table["inputs"]:
+        return ["**"]
+    return list(dict.fromkeys(table["inputs"] + table["outputs"]))
+
+
 def triggers_of(repo_root: Path, spec: dict) -> list[str]:
     """One gate's trigger globs, derived from its entry `spec`: its
     workflows' `paths:`, its own lists, the build context of the image it
-    runs in, what it builds and what the ledgers it names enrol.
+    runs in, what it builds, what the ledgers it names enrol and what the
+    action that writes the oracles it judges by reads and writes.
 
     `narrows` is the one case where a gate does not inherit its workflow's
     trigger. A workflow with no `paths:` filter is telling CI "run this on
@@ -1509,6 +1581,10 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # a tree enrolled tomorrow selects the gate on the same commit.
         globs.extend(enrolled_globs(repo_root, spec["enrolled_by"])
                      or ["**"])
+    if spec.get("oracles_written_by"):
+        # What the action that writes the oracles the gate judges by reads
+        # and writes ("The oracles an action writes, judged by a gate").
+        globs.extend(oracle_globs(repo_root, spec["oracles_written_by"]))
     return list(dict.fromkeys(globs))
 
 

@@ -867,7 +867,7 @@ check = "go version go{version} linux"
 prefix_link = "~/.local/share/go/{version}"
 install = "GO_ROOT={prefix} bash scripts/install_go.sh {version}"
 install_inputs = ["scripts/install_go.sh"]
-needed_by = ["forge-go", "w3c-go", "workspace-tests", "mutation-rounds", "regen-reproduces", "scripts/capture_cbor_pin.sh", "scripts/regen_all_committed_trees.sh forge-goldens", "sce_go_select"]
+needed_by = ["forge-go", "w3c-go", "workspace-tests", "forge-goldens", "mutation-rounds", "regen-reproduces", "scripts/capture_cbor_pin.sh", "scripts/regen_all_committed_trees.sh forge-goldens", "sce_go_select"]
 
 # THE ARM CROSS COMPILER `c11-mcu` BUILDS ITS IMAGES WITH (docs/adr/0110, D4). The gate compiles each
 # C11 machine of its set for a Cortex-M4, links it with no C library, weighs it against
@@ -1864,8 +1864,27 @@ inputs = [
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
     "backends/rust/contract-observer/**",
+    # What `cargo test -p sce-build --features cli --test forge_conformance`
+    # reads beside the list above, as the registry derives it ("What a gate's
+    # cargo commands read" in tools/git-hooks/trigger_globs.py): the manifests
+    # of the workspace members deeper than the patterns above, which cargo
+    # reads to load the workspace, the dev-dependency the test compiles, the
+    # files sce-build's build script and library read (its generator witness),
+    # and the Go projects the test writes into. The gate `forge-goldens` is
+    # keyed on this list (`oracles_written_by`), and its self-test refuses the
+    # key when the derivation finds a read the list leaves out.
+    "backends/rust/browser-node/kit/machine/Cargo.toml",
+    "tests/server/Cargo.toml",
+    "sce-ttcn3-validator/src/**",
+    "backends/go/forge-runtime/conformance/**",
+    "backends/go/forge-runtime/round_trip/generate.sh",
+    "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
+    "docs/formal/executors.json",
+    "docs/formal/grandfathered.json",
 ]
-outputs = ["tests/forge/expected/*"]
+# Every golden, at any depth: the Rust views sit in tests/forge/expected/views/,
+# which `*` alone, stopping at a `/`, left out of what the action writes.
+outputs = ["tests/forge/expected/**"]
 
 # It writes the C++ engines' standard engine tree (tools/codegen/trees/runtime-cpp.toml) with the
 # generator first, so it reads the generator's block: the tree is a public header directory, which
@@ -2248,6 +2267,11 @@ cache = true
 # the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test -p
 # sce-build --features cli --test forge_conformance`, or through a build
 # machine with `bx --action regen-forge-goldens`, which runs the same test.
+# The queue judges them all the same: the gate `forge-goldens` runs that test
+# without `UPDATE_GOLDEN` on every candidate the action's inputs or outputs
+# reach, keyed on them (docs/adr/0196, the amendment of 2026-12-23). Without
+# it the queue neither wrote the goldens nor read them, and a golden the
+# generator no longer writes would be found only by hosted CI after landing.
 #
 # The two other oracles an action writes are left out for the same reason (the
 # same record, the amendment "the cases and the corpora are oracles too").

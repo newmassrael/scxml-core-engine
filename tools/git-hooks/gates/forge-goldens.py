@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The registry entry of the gate `forge-goldens`, read by that slug alone
+# ("One file per gate" in tools/git-hooks/gate_table.py).
+#
+# The goldens of tests/forge/expected, the oracles `forge_conformance` judges
+# the generator by, still are what the generator writes: the test run as the
+# bx action `regen-forge-goldens` runs it, without `UPDATE_GOLDEN`, so a golden
+# the generator no longer writes fails it instead of being written again.
+# The action is no step of the landing queue's derive, since a golden the
+# queue wrote would be one no review read (bx.toml `[land]`, docs/adr/0097),
+# and before this gate nothing the queue ran read them either: the workspace
+# suite that holds the same test is `ci_only`, so a golden the generator no
+# longer writes could land and only hosted CI would find it, after. The queue
+# judges them here (docs/adr/0196, the amendment of 2026-12-23).
+{
+    # Its trigger is what the action declares it reads and writes, read from
+    # bx.toml on every call ("The oracles an action writes, judged by a gate"
+    # in tools/git-hooks/trigger_globs.py): the one list of what the test
+    # reads, so a pattern the action gains selects this gate on the same
+    # commit. `a-gate-judges-the-oracles-an-action-writes` in the self-test
+    # holds the pairing.
+    "oracles_written_by": "regen-forge-goldens",
+    "local": ["sce-build/tests/forge_conformance.rs"],
+    "extra": [
+        # The Gradle build of the Kotlin forge runtime's jar, which the
+        # script makes first, since the test puts it on `kotlinc -cp` and a
+        # landing counts a case that skips without it as could not run: the
+        # build's settings and the files of every project it configures.
+        "settings.gradle.kts", "build.gradle.kts", "gradle.properties",
+        "gradlew", "gradle/**", "backends/kotlin/*/build.gradle.kts",
+        # The trees `regen-trees` writes that the test compiles: the Rust
+        # runtime's, which sce-build depends on, and the C runtime's and its
+        # seams', which the C11 drivers include. The action leaves them out
+        # of its inputs so that it is not in that action's chain (bx.toml,
+        # "WHAT LOOKS LIKE A READ-AFTER-WRITE AND IS NOT ONE"); a gate is in
+        # no chain, and its unit runs in a copy of its inputs, where the
+        # compile needs them.
+        "backends/rust/runtime/generated/**",
+        "backends/c/runtime/include/sce/generated/**",
+        "backends/c/runtime/seams/generated/**",
+    ],
+    "no_ci_reason": "hosted CI runs the same test inside the workspace "
+                    "suite, rust-workspace-tests.yml, which gate "
+                    "`workspace-tests` mirrors; this gate is that test "
+                    "alone, which the landing queue judges",
+    # Not measured as a gate. The action's run in the landing queue's derive,
+    # 374 s of every landing that reached the generator (bx.toml `[land]`),
+    # is the same test with `UPDATE_GOLDEN` set; the build of the Kotlin jar
+    # before it is not in the figure. Its first run reads it.
+    "cost_s": 374,
+    "judged_over_ceiling": "the owner has the landing judge the goldens "
+                           "(docs/adr/0196, the amendment of 2026-12-23): a "
+                           "golden the generator no longer writes lands red "
+                           "on main, and no follow-up commit repays it before "
+                           "every landing after it is judged on a red base",
+    "summary": "the forge goldens are what the generator writes",
+    "cache": True,
+    # It reads only tracked files and the toolchains bx.toml's platform
+    # declares (cargo, g++, gcc, go, python3, java, kotlinc), and a landing
+    # runs it with SCE_REQUIRE_TOOLS, where a case missing a tool or the jar
+    # ends the gate as could not run.
+    "kept_only_from_a_landing": "outside a landing a case of the test whose "
+                                "compiler or the Kotlin jar is missing warns "
+                                "and passes, so the pass rests on the "
+                                "machine's toolchains",
+    "inputs": INPUTS_ARE_TRIGGERS,
+    "commits": [],
+    # An estimate: the generator's build and the test's, as
+    # PEAK_GENERATOR_BUILD says of a gate that builds the generator; not read
+    # off a run.
+    "peak_gb": PEAK_GENERATOR_BUILD,
+    "parallelism": PARALLELISM_COMPILE,
+}

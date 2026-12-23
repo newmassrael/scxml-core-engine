@@ -100,6 +100,7 @@ from trigger_globs import (  # noqa: E402
     READS_DERIVED_FROM,
     built_inputs,
     built_reads,
+    bx_action_tables,
     cargo_build_closure,
     cargo_build_targets,
     cargo_command_reads_in,
@@ -137,7 +138,11 @@ from trigger_globs import (  # noqa: E402
 # whose text says what the gate reads of the tracked tree ("What a gate's
 # own script reads" there), and `reads_declared_by` the program that says
 # what a run of it reads ("What a gate's program says it reads"); either
-# joins the gate's key and never its trigger. `ignored_tests` names, by the
+# joins the gate's key and never its trigger. `oracles_written_by` names the
+# bx action that writes the oracles the gate's test judges by, and what that
+# action reads and writes, as bx.toml declares it, joins the gate's trigger
+# ("The oracles an action writes, judged by a gate" in trigger_globs.py, and
+# `oracle_gate_failures` below). `ignored_tests` names, by the
 # file each is in, the tests marked `#[ignore]` that the gate's script runs
 # by name with `--ignored`, since they need what only that gate has; the
 # self-test (`ignored-tests-are-run`) holds each to its file and the script
@@ -251,6 +256,36 @@ IGNORED_TESTS_RUNNER = "sce_gate_ignored_tests"
 # generator `formal-isolation` needs, whose verdict a follow-up commit cannot
 # repay because it judges how the commits are cut.
 PUSH_BUDGET_S = 120
+
+# ── A gate the landing judges over the ceiling: `judged_over_ceiling` ──
+#
+# The greedy rule above moves the most expensive gate to `ci_only` until the
+# rest fit, and it is the rule for every gate but one kind: a gate the owner
+# has the landing judge whatever it costs, because what it finds is a red no
+# follow-up commit repays cheaply. Its entry says `judged_over_ceiling`, with
+# the reason as its value, and the budget holds the rest (`held_to_ceiling`):
+# its cost is said where it is paid, in the plan and the queue's own timings,
+# and not folded into a ceiling it does not fit. It is no way out of the
+# budget for a gate that is merely slow: such a gate is not `ci_only`, keeps
+# its verdict (`cache: True`) and is keyed on what it reads, so it costs a
+# landing only when the change reaches its key, and docs/adr/0196 names it
+# with the owner's reason; `a-gate-judged-over-the-ceiling-says-why` in the
+# self-test holds the first three.
+#
+# One gate today. `forge-goldens` judges the goldens of tests/forge/expected,
+# the oracles of `forge_conformance`, which the landing queue neither writes
+# (bx.toml `[land]`) nor, until this gate, read: a golden the generator no
+# longer writes could land, and only hosted CI's run of the workspace suite
+# after landing would find it (docs/adr/0196, the amendment of 2026-12-23).
+
+
+def held_to_ceiling(table=None) -> set[str]:
+    """The gates `PUSH_BUDGET_S` bounds: every gate a push can select (not
+    `ci_only`) but the ones the landing judges over the ceiling
+    (`judged_over_ceiling`)."""
+    table = GATES if table is None else table
+    return {slug for slug, spec in table.items()
+            if not spec.get("ci_only") and not spec.get("judged_over_ceiling")}
 
 # What the ceiling is held against: how long the judgment takes, not how many
 # seconds of gates it adds up to (docs/adr/0160). The landing queue's judgment
@@ -634,7 +669,11 @@ COST_MEASURED: dict[str, str] = {
 # 50 -> 51 on 2026-12-21, the same direction: `bazel-trees` arrived when the
 # criterion of docs/adr/0237 step (b) became a gate, with a guess for its cost;
 # it has not run. Its first run reads it.
-UNMEASURED_COST_CEILING = 51
+# 51 -> 52 on 2026-12-23, the same direction: `forge-goldens` arrived when the
+# landing came to judge the goldens of tests/forge/expected, with the run of
+# the action `regen-forge-goldens` in the landing queue's derive for its cost
+# and no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 52
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -3425,7 +3464,7 @@ def budget_breach(measured: dict, table=None):
     case and the gates whose measurement put it over.
     """
     table = GATES if table is None else table
-    local = {s for s in table if not table[s].get("ci_only")}
+    local = held_to_ceiling(table)
     seen = [s for s in measured if s in local]
 
     # Pace needs several gates with a non-trivial declared cost: one gate
@@ -5918,6 +5957,8 @@ GO_GATES = {
     "w3c-go": "runs `go test` over the generated W3C suite and the Go modules",
     "workspace-tests": "runs the sce-build tests and the C ABI suites that "
                        "build, vet and run Go (`forge_conformance` among them)",
+    "forge-goldens": "runs `forge_conformance`, which builds and vets the Go "
+                     "it writes",
     "mutation-rounds": "scripts/mutate builds a Go casefile's tests with "
                        "`go test -c`",
     "regen-reproduces": "runs every regeneration step, `forge-goldens` "
@@ -5993,48 +6034,6 @@ _CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)"
 _CARGO_DEV_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?dev-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 _CARGO_PACKAGE_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
-
-
-def bx_action_tables(repo_root: Path) -> dict[str, dict]:
-    """Each `[actions.<name>]` table of bx.toml, by name: its `run` and its
-    `inputs` and `outputs` patterns.
-
-    Read by its lines, as `bx_action_runs` reads the run: a run is one quoted
-    string on one line, and a list of patterns is on its line or one
-    double-quoted pattern a line up to the line that closes it, with comment
-    lines between them skipped.
-    """
-    tables: dict[str, dict] = {}
-    current = None
-    open_list = None
-    for raw in (repo_root / "bx.toml").read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if open_list is not None:
-            tables[current][open_list].extend(re.findall(r'"([^"]*)"', line))
-            if line.endswith("]"):
-                open_list = None
-            continue
-        if line.startswith("["):
-            header = re.fullmatch(r"\[actions\.([A-Za-z0-9_.-]+)\]", line)
-            current = header.group(1) if header else None
-            if current is not None:
-                tables[current] = {"run": "", "inputs": [], "outputs": []}
-            continue
-        if current is None:
-            continue
-        pair = re.fullmatch(r"run\s*=\s*(['\"])(.*)\1", line)
-        if pair:
-            tables[current]["run"] = pair.group(2)
-            continue
-        listed = re.fullmatch(r"(inputs|outputs)\s*=\s*(.*)", line)
-        if listed:
-            key, value = listed.groups()
-            tables[current][key].extend(re.findall(r'"([^"]*)"', value))
-            if not value.endswith("]"):
-                open_list = key
-    return tables
 
 
 # ── An action that checks: judged by a gate, never derived ────────────
@@ -6135,6 +6134,95 @@ def check_action_failures(repo_root: Path, pairs=None, tables=None,
                                 f"on {missed}, input(s) of [actions.{action}]: "
                                 f"a change there moves what the action checks "
                                 f"and starts no lane that checks it")
+    return failures
+
+
+# ── The oracles an action writes, judged by a gate ────────────────
+#
+# A gate that names an action in `oracles_written_by` judges what the action
+# writes, the oracles a test reads ("The oracles an action writes, judged by a
+# gate" in trigger_globs.py). The pairing holds when the action is declared and
+# reads and writes something, the landing queue's derive does not run it (the
+# queue would write the oracles the gate then judges), the gate is one a
+# landing judges, keeps its pass and is keyed, its trigger holds every pattern
+# the action declares, and its script runs, without `UPDATE_GOLDEN`, a test
+# the action's run runs. `a-gate-judges-the-oracles-an-action-writes` in the
+# self-test holds it of the tree and of tables of its own.
+
+
+def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
+                         script_of=None, run_text_of=None,
+                         triggers=None) -> list[str]:
+    """What breaks a gate's `oracles_written_by` pairing, each failure one
+    sentence. `gates` (`GATES`), `tables` (`bx_action_tables`), `derive`
+    (`bx_land_derive`), `script_of` (a slug's script code), `run_text_of`
+    (the text an action's run runs: the script it names, or the run itself)
+    and `triggers` (a slug's trigger globs, `triggers_of`) default to the
+    tree's, and the self-test hands its own."""
+    gates = GATES if gates is None else gates
+    tables = bx_action_tables(repo_root) if tables is None else tables
+    derive = bx_land_derive(repo_root) if derive is None else derive
+    if script_of is None:
+        def script_of(slug):
+            path = gate_script(repo_root, slug)
+            return script_code(path) if path.is_file() else ""
+    if run_text_of is None:
+        def run_text_of(run):
+            words = run.split()
+            path = repo_root / words[0] if words else None
+            if path is not None and path.is_file():
+                return path.read_text(encoding="utf-8")
+            return run + "\n"
+    if triggers is None:
+        def triggers(slug):
+            return trigger_globs.triggers_of(repo_root, gates[slug])
+
+    def named_tests(text):
+        return {(crate, tests) for kind, crate, _, _, tests
+                in cargo_commands_in(repo_root, text)
+                if kind == "test" and crate and tests}
+
+    failures = []
+    for slug, spec in sorted(gates.items()):
+        action = spec.get("oracles_written_by")
+        if not action:
+            continue
+        table = tables.get(action)
+        if table is None:
+            failures.append(f"{slug} judges the oracles of {action} and bx.toml "
+                            f"declares no [actions.{action}]")
+            continue
+        if not table["inputs"] or not table["outputs"]:
+            failures.append(f"[actions.{action}] declares no inputs or no "
+                            f"outputs, so nothing says what {slug} is keyed on "
+                            f"or what it judges")
+        if action in derive:
+            failures.append(f"[land] derive names {action}, whose outputs are "
+                            f"the oracles {slug} judges: the queue would write "
+                            f"them and then judge what it wrote")
+        if spec.get("ci_only"):
+            failures.append(f"{slug} judges the oracles of {action} and is "
+                            f"`ci_only`, so no landing judges them")
+        if spec.get("cache") is not True or spec.get("inputs") is None:
+            failures.append(f"{slug} judges the oracles of {action} and keeps "
+                            f"no pass keyed on what the action reads, so every "
+                            f"landing runs it whatever it changes")
+        own = set(triggers(slug))
+        missed = [p for p in table["inputs"] + table["outputs"] if p not in own]
+        if missed:
+            failures.append(f"the trigger of {slug} misses {missed}, declared "
+                            f"by [actions.{action}]: a change there moves what "
+                            f"{slug} judges and selects no run of it")
+        script = script_of(slug)
+        if "UPDATE_GOLDEN" in script:
+            failures.append(f"the script of {slug} names UPDATE_GOLDEN, so it "
+                            f"writes the oracles it is there to judge")
+        gate_tests = named_tests(script)
+        action_tests = named_tests(run_text_of(table["run"]))
+        if not gate_tests or not gate_tests <= action_tests:
+            failures.append(f"the script of {slug} runs no test of those "
+                            f"`{table['run']}` runs ({sorted(gate_tests)} "
+                            f"against {sorted(action_tests)})")
     return failures
 
 
@@ -9687,7 +9775,7 @@ def self_test(repo_root: Path) -> int:
     # longest pushes unbounded, and those are the ones that decide whether
     # the hook gets bypassed.
     cases += 1
-    local = drop_ci_only(set(GATES))
+    local = held_to_ceiling()
     worst = sum(GATES[slug].get("cost_s") or 0 for slug in local)
     judged = judgment_seconds(GATES[slug].get("cost_s") or 0 for slug in local)
     if judged > PUSH_BUDGET_S:
@@ -9747,7 +9835,7 @@ def self_test(repo_root: Path) -> int:
     # already paid for twice.
     cases += 1
     local_costs = {s: (GATES[s].get("cost_s") or 0)
-                   for s in GATES if not GATES[s].get("ci_only")}
+                   for s in held_to_ceiling()}
     if budget_breach(dict(local_costs)) is not None:
         failures.append(
             "budget-breach: a run that matches the declared costs exactly was "
@@ -10721,8 +10809,7 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "conditional cost: no gate declares cost_s_no_op, so this case "
             "is measuring nothing — drop it or restore the declaration")
-    baseline = {s: (GATES[s].get("cost_s") or 0)
-                for s in GATES if not GATES[s].get("ci_only")}
+    baseline = {s: (GATES[s].get("cost_s") or 0) for s in held_to_ceiling()}
     for slug in conditional:
         spec = GATES[slug]
         # `order_drift` cannot answer for a gate other gates depend on — the
@@ -13486,6 +13573,103 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"a-check-is-judged-by-a-gate-and-not-derived: the "
                             f"pairing {label} gave {found}, not one refusal "
                             f"naming {wanted!r}")
+
+    # a-gate-judges-the-oracles-an-action-writes ("The oracles an action
+    # writes, judged by a gate" above). Over the tree, after the trigger is shown
+    # to be what bx.toml declares for the action and the whole tree for one it
+    # does not, and then over tables of its own: the pairing as declared passes,
+    # and each way it can break is refused for that alone.
+    cases += 1
+    goldens = bx_action_tables(repo_root).get("regen-forge-goldens")
+    goldens_trigger = trigger_globs.triggers_of(
+        repo_root, {"oracles_written_by": "regen-forge-goldens"})
+    if not goldens or goldens_trigger != list(dict.fromkeys(
+            goldens["inputs"] + goldens["outputs"])):
+        failures.append(
+            f"a-gate-judges-the-oracles-an-action-writes: the trigger of a gate "
+            f"that judges regen-forge-goldens read as {goldens_trigger[:4]}..., "
+            f"not the action's inputs and outputs")
+    if trigger_globs.triggers_of(
+            repo_root, {"oracles_written_by": "no-such-action"}) != ["**"]:
+        failures.append(
+            "a-gate-judges-the-oracles-an-action-writes: a gate that judges an "
+            "action bx.toml does not declare was not given the whole tree")
+    if GATES.get("forge-goldens", {}).get("oracles_written_by") \
+            != "regen-forge-goldens":
+        failures.append(
+            "a-gate-judges-the-oracles-an-action-writes: no gate judges the "
+            "goldens regen-forge-goldens writes")
+    failures.extend(f"a-gate-judges-the-oracles-an-action-writes: {f}"
+                    for f in oracle_gate_failures(repo_root))
+    oracle_tables = {"probe-oracles": {"run": "scripts/probe.sh",
+                                       "inputs": ["probe/**"],
+                                       "outputs": ["probe/expected/**"]}}
+    oracle_gates = {"probe-gate": {"oracles_written_by": "probe-oracles",
+                                   "cache": True, "inputs": "triggers"}}
+    for label, overrides, wanted in (
+            ("as declared", {}, None),
+            ("derived", {"derive": ["probe-oracles"]}, "[land] derive names"),
+            ("ci_only", {"gates": {"probe-gate": dict(
+                oracle_gates["probe-gate"], ci_only="slow")}}, "`ci_only`"),
+            ("unkept", {"gates": {"probe-gate": dict(
+                oracle_gates["probe-gate"], cache=False)}}, "keeps no pass"),
+            ("a trigger that misses an output",
+             {"triggers": lambda slug: ["probe/**"]}, "'probe/expected/**'"),
+            ("a script that writes the oracles",
+             {"script_of": lambda slug: "env UPDATE_GOLDEN=1 cargo test -p "
+                                        "sce-build --test probe_test\n"},
+             "names UPDATE_GOLDEN"),
+            ("a script that runs another test",
+             {"script_of": lambda slug: "cargo test -p sce-build --test "
+                                        "other_test\n"}, "runs no test"),
+            ("an action with no outputs", {"tables": {"probe-oracles": dict(
+                oracle_tables["probe-oracles"], outputs=[])}},
+             "declares no inputs or no outputs"),
+            ("an action that is not declared", {"tables": {}},
+             "declares no [actions.probe-oracles]")):
+        given = {"gates": oracle_gates, "tables": oracle_tables, "derive": [],
+                 "script_of": lambda slug: "cargo test -p sce-build --test "
+                                           "probe_test\n",
+                 "run_text_of": lambda run: "    UPDATE_GOLDEN=1 cargo test "
+                                            "-p sce-build --test probe_test\n",
+                 "triggers": lambda slug: ["probe/**", "probe/expected/**", "x"]}
+        given.update(overrides)
+        found = oracle_gate_failures(repo_root, **given)
+        if wanted is None and found:
+            failures.append(f"a-gate-judges-the-oracles-an-action-writes: the "
+                            f"pairing {label} was refused: {found}")
+        elif wanted is not None and (len(found) != 1 or wanted not in found[0]):
+            failures.append(f"a-gate-judges-the-oracles-an-action-writes: the "
+                            f"pairing {label} gave {found}, not one refusal "
+                            f"naming {wanted!r}")
+
+    # a-gate-judged-over-the-ceiling-says-why ("A gate the landing judges over
+    # the ceiling" above). Every such gate is one a landing judges, keeps its
+    # pass, is keyed, and says the owner's reason; the budget holds every other
+    # gate a push can select, and none of these.
+    cases += 1
+    for slug, spec in sorted(GATES.items()):
+        why = spec.get("judged_over_ceiling")
+        if why is None:
+            continue
+        if not isinstance(why, str) or len(why.strip()) < 30:
+            failures.append(f"over-ceiling: {slug} declares judged_over_ceiling="
+                            f"{why!r}; it says the owner's reason")
+        if spec.get("ci_only"):
+            failures.append(f"over-ceiling: {slug} is judged over the ceiling "
+                            f"and `ci_only`, which no landing judges")
+        if spec.get("cache") is not True or gate_inputs(
+                slug, triggers=triggers_of_inputs,
+                reads=reads_of_inputs) is None:
+            failures.append(f"over-ceiling: {slug} is judged over the ceiling "
+                            f"and keeps no pass keyed on what it reads, so "
+                            f"every landing pays it")
+    ceiling_fixture = {"a": {}, "b": {"ci_only": "x"},
+                       "c": {"judged_over_ceiling": "y"}}
+    if held_to_ceiling(ceiling_fixture) != {"a"}:
+        failures.append(f"over-ceiling: the budget was read as holding "
+                        f"{sorted(held_to_ceiling(ceiling_fixture))} of a table "
+                        f"where it holds a alone")
 
     # the-derive-compiles-the-generator-once ("The derive compiles the
     # generator once" above). Over the tree, and then over tables of its own:
