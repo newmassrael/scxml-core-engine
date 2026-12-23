@@ -56,6 +56,7 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml"),
         manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
         keepalive_suite(),
+        octets_message_suite(),
     ]
 }
 
@@ -63,6 +64,10 @@ fn suites() -> Vec<PathBuf> {
 /// module parameters (docs/SCE_TEST_PROFILE.md §4.7).
 fn keepalive_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/keepalive_suite.scxml")
+}
+
+fn octets_message_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml")
 }
 
 /// The function of the job suite's tester, and the place of the `alt` of its
@@ -540,6 +545,28 @@ fn a_line_record_that_drops_a_parameter_is_found() {
         ("", ""),
     );
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// docs/adr/0102, amendment of 2026-12-23: the types module declares the
+/// octets message type of a bound with the length of the bound, which the
+/// validator reads from the port type on its own; another length is found.
+#[test]
+fn an_octets_message_type_of_another_length_is_found() {
+    let suite = octets_message_suite();
+    let export = exported(&suite);
+    let types = export.types_module.replacen(
+        "type octetstring octets_16 length (0 .. 16);",
+        "type octetstring octets_16 length (0 .. 17);",
+        1,
+    );
+    assert_ne!(types, export.types_module);
+    let found = violations(&suite, &types, &export.behaviour_module, &export.witness);
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    assert!(
+        lines(&found).contains("its length is (0 .. 17)"),
+        "{}",
+        lines(&found)
+    );
 }
 
 /// docs/adr/0102, section 1.4: a codec function is declared for a type a

@@ -494,6 +494,7 @@ type union payment {
 }
 type enumerated color { red(0), green(1) }
 type record nothing {}
+type octetstring octets_16 length (0 .. 16);
 external function enc_status(in status msg) return octetstring;
 external function dec_status(inout octetstring octets, out status msg) return integer;
 }",
@@ -507,6 +508,7 @@ external function dec_status(inout octetstring octets, out status msg) return in
                 r#"[{"type":"payment"}]"#,
                 r#"[{"type":"color"}]"#,
                 r#"[{"type":"nothing"}]"#,
+                r#"[{"type":"octets_16"}]"#,
                 r#"[{"external-function":"enc_status"}]"#,
                 r#"[{"external-function":"dec_status"}]"#,
             ]

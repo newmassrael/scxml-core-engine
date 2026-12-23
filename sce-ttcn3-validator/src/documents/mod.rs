@@ -284,14 +284,34 @@ pub enum Form {
     },
     /// A template: its type and its formal parameters, in declared order.
     Template { ty: String, parameters: Vec<Typed> },
-    /// A port type: each message's direction and the alias of its event
-    /// schema, in document order.
-    PortType(Vec<(String, String)>),
+    /// A port type: each message, in document order.
+    PortType(Vec<PortMessage>),
     /// A configuration: the alias of its MTC's component, and each map.
     Configuration { mtc: String, maps: Vec<Map> },
     /// A codec a document names as a message type, as its record view reads
     /// it (docs/adr/0102, section 1.1).
     Codec(CodecView),
+}
+
+/// An `<sce:message>` of a port type: its direction, and its type as written:
+/// the alias of its event schema or its codec, or `octets` with the bound of
+/// its `max-size` (docs/adr/0102, amendment of 2026-12-23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortMessage {
+    pub direction: String,
+    pub ty: String,
+    pub max_size: Option<String>,
+}
+
+impl PortMessage {
+    /// The name of the octets message type the message is of, where it is of
+    /// one.
+    pub fn octets(&self) -> Option<String> {
+        if self.ty != "octets" {
+            return None;
+        }
+        crate::types::octets_name(self.max_size.as_deref()?)
+    }
 }
 
 /// A codec as its record view reads it (docs/adr/0102, sections 4.1 and
@@ -421,6 +441,15 @@ impl Document {
         self.links.invokes
     }
 
+    /// The name of the octets message type the port type lists, where it is
+    /// one and lists one: a port type lists a type once.
+    pub fn octets(&self) -> Option<String> {
+        match &self.form {
+            Form::PortType(messages) => messages.iter().find_map(PortMessage::octets),
+            _ => None,
+        }
+    }
+
     /// The document this one imports as `alias`, of `kind`, once read.
     fn target(&self, alias: &str, kind: DocumentKind) -> Option<usize> {
         self.imports
@@ -519,8 +548,9 @@ impl Documents {
     }
 
     /// The facts one document fixes about another: which test cases the
-    /// suite executes and the configurations they run in, and which
-    /// components a configuration holds.
+    /// suite executes and the configurations they run in, which components a
+    /// configuration holds, and which port type declares each octets message
+    /// type.
     fn settle(&mut self) {
         let suite = &self.documents[0];
         let cases: BTreeSet<usize> = suite
@@ -549,6 +579,13 @@ impl Documents {
             }
         }
         let binds = !suite.links.bindings.is_empty();
+        let declares: BTreeSet<usize> = self
+            .documents
+            .iter()
+            .enumerate()
+            .filter(|(_, document)| self.declared_octets(document).is_some())
+            .map(|(index, _)| index)
+            .collect();
         for (index, document) in self.documents.iter_mut().enumerate() {
             let executed = cases.contains(&index) || configurations.contains(&index);
             let component_held = !document.links.invokes || held.contains(&index);
@@ -556,6 +593,7 @@ impl Documents {
                 node.facts.executed = executed;
                 node.facts.held = component_held;
                 node.facts.binds = index == 0 && binds;
+                node.facts.declares_octets = declares.contains(&index);
             }
         }
     }
@@ -603,14 +641,59 @@ impl Documents {
         }
     }
 
+    /// The name of the octets message type the types module declares for
+    /// `document` (docs/adr/0102, amendment of 2026-12-23): the one it lists,
+    /// where it is the first port type, by its unit name, that lists it.
+    /// `None` for every other document.
+    pub fn declared_octets(&self, document: &Document) -> Option<String> {
+        let name = document.octets()?;
+        let first = self
+            .documents
+            .iter()
+            .filter(|listing| listing.octets().as_ref() == Some(&name))
+            .min_by_key(|listing| (crate::form::unit(listing), listing.name.as_str()))?;
+        (first.name == document.name).then_some(name)
+    }
+
+    /// Whether a port type the suite reaches lists the octets message type
+    /// `name`.
+    pub fn lists_octets(&self, name: &str) -> bool {
+        self.documents
+            .iter()
+            .any(|document| document.octets().as_deref() == Some(name))
+    }
+
+    /// Whether a system port of a configuration the suite reaches carries
+    /// the octets message type `name`.
+    pub fn octets_carried_by_a_system_port(&self, name: &str) -> bool {
+        self.system_port_types()
+            .any(|port_type| port_type.octets().as_deref() == Some(name))
+    }
+
     /// Whether a system port of a configuration the suite reaches carries
     /// the message type whose record is `document`'s: the types whose codec
     /// functions the types module declares (docs/adr/0102, section 1.4).
     pub fn carried_by_a_system_port(&self, document: &Document) -> bool {
+        self.system_port_types().any(|port_type| {
+            let Form::PortType(messages) = &port_type.form else {
+                return false;
+            };
+            messages.iter().any(|message| {
+                [DocumentKind::EventSchema, DocumentKind::Codec]
+                    .into_iter()
+                    .filter_map(|kind| self.imported(port_type, &message.ty, kind))
+                    .any(|carried| carried.name == document.name)
+            })
+        })
+    }
+
+    /// The port type of each system port of each configuration the suite
+    /// reaches.
+    fn system_port_types(&self) -> impl Iterator<Item = &Document> {
         self.documents
             .iter()
             .filter(|configuration| configuration.kind == DocumentKind::TestConfiguration)
-            .flat_map(|configuration| {
+            .flat_map(move |configuration| {
                 configuration
                     .nodes
                     .iter()
@@ -620,17 +703,6 @@ impl Documents {
                         }
                         _ => None,
                     })
-            })
-            .any(|port_type| {
-                let Form::PortType(messages) = &port_type.form else {
-                    return false;
-                };
-                messages.iter().any(|(_, alias)| {
-                    [DocumentKind::EventSchema, DocumentKind::Codec]
-                        .into_iter()
-                        .filter_map(|kind| self.imported(port_type, alias, kind))
-                        .any(|carried| carried.name == document.name)
-                })
             })
     }
 
@@ -1010,11 +1082,10 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
         DocumentKind::TestPortType => Form::PortType(
             children(root, SCE_NAMESPACE, "message")
                 .iter()
-                .map(|message| {
-                    (
-                        attribute(message, "direction").unwrap_or_default(),
-                        attribute(message, "type").unwrap_or_default(),
-                    )
+                .map(|message| PortMessage {
+                    direction: attribute(message, "direction").unwrap_or_default(),
+                    ty: attribute(message, "type").unwrap_or_default(),
+                    max_size: attribute(message, "max-size"),
                 })
                 .collect(),
         ),

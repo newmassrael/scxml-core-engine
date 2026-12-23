@@ -18,8 +18,8 @@ pub struct Module {
 /// A definition of a module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Definition {
-    /// `type integer`, `type enumerated`, `type record`, `type union`; a
-    /// record with the text of its `with { encode "…" }` attribute, where it
+    /// `type integer`, `type enumerated`, `type record`, `type union`,
+    /// `type octetstring`; a record with the text of its `with { encode "…" }` attribute, where it
     /// writes one (docs/adr/0102, section 1.4).
     Type {
         name: String,
@@ -77,6 +77,12 @@ pub enum TypeBody {
     Enumerated(Vec<(String, String)>),
     Record(Vec<Field>),
     Union(Vec<Field>),
+    /// The octets message type of a bound, by its length (docs/adr/0102,
+    /// amendment of 2026-12-23).
+    Octetstring {
+        min: String,
+        max: String,
+    },
 }
 
 /// A field of a record, or an alternative of a union.

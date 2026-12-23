@@ -210,6 +210,10 @@ pub enum When {
     /// A suite that binds a codec message type to a consumer's module
     /// (docs/adr/0102, section 1.3).
     Binds,
+    /// The first port type, by its unit name, that lists the octets message
+    /// type of its bound, which the types module declares once (docs/adr/0102,
+    /// amendment of 2026-12-23).
+    DeclaresOctets,
 }
 
 /// What the documents fix about a construct, which [`When`] reads.
@@ -223,6 +227,7 @@ pub struct Facts {
     pub branch: bool,
     pub written: bool,
     pub binds: bool,
+    pub declares_octets: bool,
 }
 
 impl When {
@@ -241,6 +246,7 @@ impl When {
             When::Written => facts.written,
             When::Taken => false,
             When::Binds => facts.binds,
+            When::DeclaresOctets => facts.declares_octets,
         }
     }
 }
@@ -262,7 +268,7 @@ pub fn translations(kind: Kind) -> &'static [(Rule, When)] {
         ],
         Kind::Types => &[(Rule::E1, When::Always)],
         Kind::Template => &[(Rule::E2, When::Always)],
-        Kind::PortType => &[(Rule::E3, When::Always)],
+        Kind::PortType => &[(Rule::E3, When::Always), (Rule::E1, When::DeclaresOctets)],
         Kind::TestCase | Kind::Configuration | Kind::SystemPort => &[(Rule::E14, When::Executed)],
         Kind::FeatureModel | Kind::CompoundState => &[],
         Kind::Component => &[
@@ -321,7 +327,8 @@ mod tests {
     }
 
     /// The suite is translated twice and always, and a third time where it
-    /// binds a codec message type to a consumer's module; a test case only
+    /// binds a codec message type to a consumer's module; a port type twice
+    /// where it declares an octets message type; a test case only
     /// where the suite executes it; a variable only where it is no module
     /// parameter.
     #[test]
@@ -336,6 +343,12 @@ mod tests {
             required(Kind::Suite, &binds),
             [Rule::E1, Rule::E15, Rule::E16]
         );
+        assert_eq!(required(Kind::PortType, &none), [Rule::E3]);
+        let declares = Facts {
+            declares_octets: true,
+            ..Facts::default()
+        };
+        assert_eq!(required(Kind::PortType, &declares), [Rule::E3, Rule::E1]);
         assert!(required(Kind::TestCase, &none).is_empty());
         let executed = Facts {
             executed: true,

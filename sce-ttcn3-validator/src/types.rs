@@ -96,6 +96,32 @@ fn value(text: &str, named: Named<'_>) -> Result<TypeExpr, String> {
     Err(format!("'{text}' is no type of the profile"))
 }
 
+/// The name of the octets message type whose `max-size` is written `max`
+/// (docs/adr/0102, amendment of 2026-12-23): `octets_<N>`, N in decimal
+/// digits with no leading zero. `None` where `max` is no positive integer.
+pub fn octets_name(max: &str) -> Option<String> {
+    let max = max.trim();
+    let max: u32 = match max.strip_prefix("0x").or_else(|| max.strip_prefix("0X")) {
+        Some(digits) => u32::from_str_radix(digits, 16).ok()?,
+        None => max.parse().ok()?,
+    };
+    (max > 0).then(|| format!("octets_{max}"))
+}
+
+/// The octets message type a template of the written type `text` is of where
+/// a port type lists it: the one of the bound N of `bytes[N]`. `None` for
+/// every other type.
+pub fn octets_of(text: &str) -> Option<String> {
+    let text = text.trim();
+    let text = text
+        .strip_prefix("optional<")
+        .and_then(|inner| inner.strip_suffix('>'))
+        .map_or(text, str::trim);
+    let bound = text.strip_prefix("bytes[")?.strip_suffix(']')?;
+    // A named bound, `name=N`, is its value where no build moves it.
+    octets_name(bound.rsplit_once('=').map_or(bound, |(_, value)| value))
+}
+
 /// The list type `text`, `rest` what follows its `list<`.
 fn list(text: &str, rest: &str, named: Named<'_>) -> Result<TypeExpr, String> {
     let malformed = || format!("'{text}' is no list type of the profile");
@@ -228,6 +254,22 @@ mod tests {
                 }),
             })
         );
+    }
+
+    /// The octets message type is named by its bound, however the bound is
+    /// written, and a template is of it where its type is `bytes[N]` alone.
+    #[test]
+    fn the_octets_message_type_is_named_by_its_bound() {
+        let named = Some("octets_16".to_string());
+        assert_eq!(octets_name("16"), named);
+        assert_eq!(octets_name(" 016 "), named);
+        assert_eq!(octets_name("0x10"), named);
+        assert_eq!(octets_name("0"), None);
+        assert_eq!(octets_name("many"), None);
+        assert_eq!(octets_of("bytes[16]"), named);
+        assert_eq!(octets_of("bytes[frame=16]"), named);
+        assert_eq!(octets_of("string[16]"), None);
+        assert_eq!(octets_of("list<bytes[16]>[2]"), None);
     }
 
     /// What has no TTCN-3 form, and an alias the document does not import,

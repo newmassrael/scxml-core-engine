@@ -15,7 +15,9 @@
 //! codec a document names as a message type its record view, derived here
 //! from the codec's entries, with the `encode` attribute of its encoding,
 //! and the line records of a content-line codec (E1, docs/adr/0102, sections
-//! 1.4 and 4); a codec function is declared for a type a system port carries
+//! 1.4 and 4); the octets message type of a bound its named octetstring, once,
+//! for the first port type that lists it (E1, amendment of 2026-12-23); a codec
+//! function is declared for a type a system port carries
 //! alone; an import of the behaviour module names a consumer's module the
 //! suite binds a codec message type to, and every such module is imported
 //! (E16); a
@@ -430,6 +432,7 @@ impl<'d> Forms<'d> {
             (Kind::Types, Rule::E1) => self.types(found),
             (Kind::Template, Rule::E2) => self.template(found),
             (Kind::PortType, Rule::E3) => self.port_type(found),
+            (Kind::PortType, Rule::E1) => self.octets_type(found),
             (Kind::Component, Rule::E4) | (Kind::Configuration, Rule::E14) => match found {
                 Found::Definition(Definition::ComponentType { name, .. }) => {
                     named("the component type", name, &unit(self.document))
@@ -836,11 +839,16 @@ impl<'d> Forms<'d> {
         else {
             return Ok(());
         };
-        let declared = self.written(self.document, declared)?;
-        if *ty != declared.ty {
+        // docs/adr/0102, amendment of 2026-12-23: a template of `bytes[N]` is
+        // of the octets message type of its bound where a port type lists it.
+        let declared =
+            match types::octets_of(declared).filter(|octets| self.documents.lists_octets(octets)) {
+                Some(octets) => TypeExpr::Named(octets),
+                None => self.written(self.document, declared)?.ty,
+            };
+        if *ty != declared {
             return Err(format!(
-                "its type is {ty:?}, and the template is of {:?}",
-                declared.ty
+                "its type is {ty:?}, and the template is of {declared:?}"
             ));
         }
         let mut owed = Vec::new();
@@ -864,6 +872,49 @@ impl<'d> Forms<'d> {
         }
     }
 
+    /// The octets message type a port type declares, a named octetstring of
+    /// at most its bound, or a codec function of it, which a system port
+    /// carries (E1, docs/adr/0102, amendment of 2026-12-23).
+    fn octets_type(&self, found: Found<'_>) -> Held {
+        let Some(owed) = self.documents.declared_octets(self.document) else {
+            return Err(format!(
+                "{} lists no octets message type, or a port type before it lists the same one, \
+                 which the types module declares once",
+                self.document.name
+            ));
+        };
+        match found {
+            Found::Definition(Definition::Type {
+                name,
+                body: TypeBody::Octetstring { min, max },
+                encode: None,
+            }) => {
+                named("the type", name, &owed)?;
+                if min == "0" && types::octets_name(max).as_ref() == Some(&owed) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "its length is ({min} .. {max}), and the bound of {owed} is its name's"
+                    ))
+                }
+            }
+            Found::Definition(Definition::ExternalFunction {
+                name,
+                parameters,
+                returns,
+            }) => {
+                if !self.documents.octets_carried_by_a_system_port(&owed) {
+                    return Err(format!(
+                        "no system port carries {owed}, and the types module declares the codec \
+                         functions of a type a system port carries alone"
+                    ));
+                }
+                codec(name, parameters, returns, &owed)
+            }
+            _ => wrong(found, &format!("the octetstring type {owed}")),
+        }
+    }
+
     /// A message port type and its messages (E3).
     fn port_type(&self, found: Found<'_>) -> Held {
         let Found::Definition(Definition::PortType { name, messages }) = found else {
@@ -874,19 +925,19 @@ impl<'d> Forms<'d> {
             return Ok(());
         };
         let mut owed = Vec::new();
-        for (direction, alias) in declared {
-            let record = self
-                .documents
-                .record_name(self.document, alias)
+        for message in declared {
+            let name = message
+                .octets()
+                .or_else(|| self.documents.record_name(self.document, &message.ty))
                 .ok_or_else(|| {
                     format!(
-                        "'{alias}' names no event schema or codec {} imports",
-                        self.document.name
+                        "'{}' names no event schema or codec {} imports",
+                        message.ty, self.document.name
                     )
                 })?;
             owed.push(Message {
-                direction: direction.clone(),
-                ty: TypeExpr::Named(record),
+                direction: message.direction.clone(),
+                ty: TypeExpr::Named(name),
             });
         }
         if *messages == owed {

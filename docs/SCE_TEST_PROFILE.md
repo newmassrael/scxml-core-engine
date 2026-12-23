@@ -483,7 +483,7 @@ and each rule names the construct of the semantics above that it preserves.
 
 | # | Profile | TTCN-3 | Rule of the semantics |
 |---|---|---|---|
-| E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
+| E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type; the first `test-port-type`, by its unit name, that lists the octets message type of a bound | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
 | E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it, and a `<sce:replace param="p" index="i" value="h"/>` as `replace(p, i, n, 'h'O)`, `n` the octets `h` writes (-1 Annex C) | §6 |
 | E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly | §2.2 |
 | E4 | `test-component` (its declarations) | a component type with its ports, timers and variables | §2.1 |
@@ -611,7 +611,9 @@ three checks:
 2. **Rule and form** (`form.rs`): each entry's rule translates a construct of its construct's kind (`rule-kind`),
    and every place the entry names has the TTCN-3 form that rule writes for the construct, read from the documents
    (`form`): E1 a type of the document's kind, name, fields, variants or alternatives (a union's in its tag enum's
-   order) and its codec functions, declared only for a type a system port carries; a codec's record view and its
+   order) and its codec functions, declared only for a type a system port carries; of a port type that lists the
+   octets message type of a bound first, by its unit name, that type, an `octetstring` of the bound's length, and
+   its codec functions (docs/adr/0102, amendment of 2026-12-23); a codec's record view and its
    line records with the fields the validator derives on its own from the codec's entries (the tables of
    docs/adr/0102, sections 4.1 and 4.3), the view with the `encode` attribute of the codec's encoding and format; E2 a template of its name, type and formal parameters; E3 a port type of its
    messages and their directions; E4 a component type and its ports, timers and variables by name and type; E5 a

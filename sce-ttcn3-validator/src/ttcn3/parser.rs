@@ -286,9 +286,24 @@ impl Parser {
                     encode: None,
                 })
             }
+            "octetstring" => {
+                let name = self.name()?;
+                self.word("length")?;
+                self.punct("(")?;
+                let min = self.integer()?;
+                self.punct("..")?;
+                let max = self.integer()?;
+                self.punct(")")?;
+                self.punct(";")?;
+                Ok(Definition::Type {
+                    name,
+                    body: TypeBody::Octetstring { min, max },
+                    encode: None,
+                })
+            }
             other => self.fail(format!(
                 "'type {other}' is no type the export writes: port, component, integer, \
-                 enumerated, record or union"
+                 enumerated, record, union or octetstring"
             )),
         }
     }
