@@ -660,10 +660,7 @@ impl<P: StatePolicy, W: sealed::WaitingSends> CompiledClock<P, W> {
         }
         self.unattended_scheduler_steps = self.unattended_scheduler_steps.saturating_add(1);
         if self.unattended_scheduler_steps == 1 {
-            crate::sce_log_error!(
-                "process_event: this machine has delayed sends and no tick() has run; \
-                 delayed events will never fire: drive it with tick()"
-            );
+            crate::log_seam::log_event!(COMPILED_UNATTENDED_STEP);
         }
     }
 
@@ -1201,9 +1198,9 @@ where
             self.macrostep.truncated_macrosteps =
                 self.macrostep.truncated_macrosteps.saturating_add(1);
             self.macrostep.last_truncated_macrostep_state = Some(self.current);
-            crate::sce_log_error!(
-                "CompiledRun: macrostep still going after {} microsteps; stopped",
-                MAX_MACROSTEP_MICROSTEPS
+            crate::log_seam::log_event!(
+                COMPILED_MACROSTEP_TRUNCATED,
+                U32(crate::log_seam::count(MAX_MACROSTEP_MICROSTEPS))
             );
         }
         true
@@ -1360,11 +1357,7 @@ impl<P: StatePolicy> RunInvokes for CompiledInvokes<P> {
         self.cascade_events = self.cascade_events.saturating_add(1);
         self.last_cascade_event = Some(event);
         if self.cascade_events == 1 {
-            crate::sce_log_error!(
-                "CompiledRun::raise: an error handler has raised an error {} times over; \
-                 refusing to feed the chain: the document's error handling is failing",
-                MAX_ERROR_CASCADE_DEPTH
-            );
+            crate::log_seam::log_event!(COMPILED_ERROR_CASCADE, U32(MAX_ERROR_CASCADE_DEPTH));
         }
         true
     }

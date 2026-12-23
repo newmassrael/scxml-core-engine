@@ -118,7 +118,28 @@ regexp = ["sce-forge-runtime/regexp"]
 # It only adds (docs/adr/0053, amendment of 2026-11-25): a crate that names
 # `sce_rust_runtime::log` asks for it, and still compiles in a build where
 # another crate asked for nothing.
-log = ["dep:log"]
+#
+# The runtime's own records are events of `log-sink` below (docs/adr/0244), and
+# this feature is the sink a build gets when it installs none: each record
+# written to the facade in the text of its event's template, the text it had
+# when it was a format string. So it asks for `log-sink`, and it is the one
+# feature that puts the templates and a machine's names in the image.
+log = ["dep:log", "log-sink"]
+
+# The runtime's own records, deferred (docs/adr/0244): each place the runtime
+# reports on itself hands a sink the number of its event and its typed values
+# (an integer, a text, a state or an event by its id), and the text is the
+# event's template in the catalog SCE writes outside the image
+# (`sce-runtime.log-catalog.json`), with the machine's name table
+# (`<stem>.names.json`) for the ids. A program installs the sink once,
+# `log_seam::set_sink`.
+#
+# Without it each place compiles to a branch never taken: the image holds no
+# template, no name and no formatting from those places. With it and no `log`,
+# it holds the values and a call through the installed sink, and still no
+# template. It only adds (docs/adr/0053), and needs neither `std` nor an
+# allocator.
+log-sink = []
 
 # §scxml-3.13: the macrostep ceiling REPORTS itself, and this feature is the
 # report — never the ceiling.

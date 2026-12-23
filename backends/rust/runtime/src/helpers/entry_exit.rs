@@ -19,7 +19,12 @@
 //! `--no-default-features`. The generated AOT code under no_std prefers the
 //! closure form per the same lock-in.
 
-use crate::sce_log_debug;
+//! The state a block runs for is the machine's own state, `P::State`, and a
+//! record of it carries the state's `StateId` (docs/adr/0244); `None` is a
+//! block of no named state.
+
+use crate::log_seam::{log_event, Named};
+use crate::policy::StatePolicy;
 
 /// §scxml-3.8: Execute onentry action blocks with error isolation.
 ///
@@ -33,31 +38,30 @@ use crate::sce_log_debug;
 /// requires `alloc`. The closure-slice variant
 /// [`execute_entry_closures`] is the no_std-compatible alternative.
 #[cfg(feature = "std")]
-pub fn execute_entry_blocks(blocks: &mut [Box<dyn FnMut()>], state_id: &str) {
-    let count = blocks.len();
+pub fn execute_entry_blocks<P: StatePolicy>(
+    blocks: &mut [Box<dyn FnMut()>],
+    state: Option<P::State>,
+) {
+    let count = crate::log_seam::count(blocks.len());
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.8: Executing {} onentry blocks for state: {}",
-            count,
-            state_id
-        );
-    } else {
-        sce_log_debug!("W3C SCXML 3.8: Executing {} onentry blocks", count);
+    match state {
+        Some(state) => log_event!(
+            ENTRY_BLOCKS_FOR_STATE,
+            U32(count),
+            State(Named::state::<P>(state))
+        ),
+        None => log_event!(ENTRY_BLOCKS, U32(count)),
     }
 
-    for (i, block) in blocks.iter_mut().enumerate() {
-        sce_log_debug!("W3C SCXML 3.8: Executing onentry block {}/{}", i + 1, count);
+    for (place, block) in (1u32..).zip(blocks.iter_mut()) {
+        log_event!(ENTRY_BLOCK, U32(place), U32(count));
         // §scxml-3.8: Each block runs independently; error in one
         // does not prevent execution of subsequent blocks.
         block();
     }
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.8: Completed onentry blocks for state: {}",
-            state_id
-        );
+    if let Some(state) = state {
+        log_event!(ENTRY_BLOCKS_COMPLETED, State(Named::state::<P>(state)));
     }
 }
 
@@ -71,74 +75,71 @@ pub fn execute_entry_blocks(blocks: &mut [Box<dyn FnMut()>], state_id: &str) {
 /// requires `alloc`. The closure-slice variant
 /// [`execute_exit_closures`] is the no_std-compatible alternative.
 #[cfg(feature = "std")]
-pub fn execute_exit_blocks(blocks: &mut [Box<dyn FnMut()>], state_id: &str) {
-    let count = blocks.len();
+pub fn execute_exit_blocks<P: StatePolicy>(
+    blocks: &mut [Box<dyn FnMut()>],
+    state: Option<P::State>,
+) {
+    let count = crate::log_seam::count(blocks.len());
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.9: Executing {} onexit blocks for state: {}",
-            count,
-            state_id
-        );
-    } else {
-        sce_log_debug!("W3C SCXML 3.9: Executing {} onexit blocks", count);
+    match state {
+        Some(state) => log_event!(
+            EXIT_BLOCKS_FOR_STATE,
+            U32(count),
+            State(Named::state::<P>(state))
+        ),
+        None => log_event!(EXIT_BLOCKS, U32(count)),
     }
 
-    for (i, block) in blocks.iter_mut().enumerate() {
-        sce_log_debug!("W3C SCXML 3.9: Executing onexit block {}/{}", i + 1, count);
+    for (place, block) in (1u32..).zip(blocks.iter_mut()) {
+        log_event!(EXIT_BLOCK, U32(place), U32(count));
         block();
     }
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.9: Completed onexit blocks for state: {}",
-            state_id
-        );
+    if let Some(state) = state {
+        log_event!(EXIT_BLOCKS_COMPLETED, State(Named::state::<P>(state)));
     }
 }
 
 /// Convenience variant: execute entry blocks from closures (no allocation needed).
 ///
 /// Accepts an iterator of closures instead of boxed trait objects.
-pub fn execute_entry_closures(closures: &mut [&mut dyn FnMut()], state_id: &str) {
-    let count = closures.len();
+pub fn execute_entry_closures<P: StatePolicy>(
+    closures: &mut [&mut dyn FnMut()],
+    state: Option<P::State>,
+) {
+    let count = crate::log_seam::count(closures.len());
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.8: Executing {} onentry closures for state: {}",
-            count,
-            state_id
+    if let Some(state) = state {
+        log_event!(
+            ENTRY_CLOSURES_FOR_STATE,
+            U32(count),
+            State(Named::state::<P>(state))
         );
     }
 
-    for (i, closure) in closures.iter_mut().enumerate() {
-        sce_log_debug!(
-            "W3C SCXML 3.8: Executing onentry closure {}/{}",
-            i + 1,
-            count
-        );
+    for (place, closure) in (1u32..).zip(closures.iter_mut()) {
+        log_event!(ENTRY_CLOSURE, U32(place), U32(count));
         closure();
     }
 }
 
 /// Convenience variant: execute exit blocks from closures.
-pub fn execute_exit_closures(closures: &mut [&mut dyn FnMut()], state_id: &str) {
-    let count = closures.len();
+pub fn execute_exit_closures<P: StatePolicy>(
+    closures: &mut [&mut dyn FnMut()],
+    state: Option<P::State>,
+) {
+    let count = crate::log_seam::count(closures.len());
 
-    if !state_id.is_empty() {
-        sce_log_debug!(
-            "W3C SCXML 3.9: Executing {} onexit closures for state: {}",
-            count,
-            state_id
+    if let Some(state) = state {
+        log_event!(
+            EXIT_CLOSURES_FOR_STATE,
+            U32(count),
+            State(Named::state::<P>(state))
         );
     }
 
-    for (i, closure) in closures.iter_mut().enumerate() {
-        sce_log_debug!(
-            "W3C SCXML 3.9: Executing onexit closure {}/{}",
-            i + 1,
-            count
-        );
+    for (place, closure) in (1u32..).zip(closures.iter_mut()) {
+        log_event!(EXIT_CLOSURE, U32(place), U32(count));
         closure();
     }
 }

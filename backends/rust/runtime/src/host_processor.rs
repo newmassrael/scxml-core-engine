@@ -1331,12 +1331,11 @@ fn request_field_text<'a>(request: &'a HostInvokeRequest, name: &str) -> &'a str
 /// its poster was answered when the inbox took it, so the log is where the
 /// refusal is told. Of no machine's types, so it is compiled once.
 pub(crate) fn note_refused_posted_ending(ending: &HostInvokeEnding<'_>) {
-    crate::sce_log_debug!(
-        "Engine: a posted ending of start {} of the '{}' invocation '{}' was refused: \
-         it was cancelled, has ended, or was started again since",
-        ending.token,
-        ending.processor_type,
-        ending.invoke_id
+    crate::log_seam::log_event!(
+        HOST_POSTED_ENDING_REFUSED,
+        U64(ending.token),
+        Str(ending.processor_type),
+        Str(ending.invoke_id)
     );
 }
 

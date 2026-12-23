@@ -616,3 +616,173 @@ mod transition_observer {
         assert_eq!(engine.terminal_state(), plain.terminal_state());
     }
 }
+
+// ──────────────────────────────────────────────
+// The runtime's own records, handed to a sink (docs/adr/0244)
+//
+// A sink installed for the program is handed each record as the number of its
+// event and its typed values: a count as an integer, an invoke id as a text,
+// a state as its `StateId`. Nothing of it is text a template wrote.
+// ──────────────────────────────────────────────
+
+#[cfg(feature = "log-sink")]
+mod log_sink {
+    use std::cell::RefCell;
+    use std::sync::Once;
+
+    use super::{HwPolicy, HwState};
+    use sce_rust_runtime::helpers::entry_exit::execute_entry_closures;
+    use sce_rust_runtime::invoke::{cancel_invokes_for_state, defer_invoke, PendingInvoke};
+    use sce_rust_runtime::log_seam::{events, set_sink, Level, LogArg, LogSink, Record};
+    use sce_rust_runtime::Engine;
+
+    /// One value of a record, kept past the call that lent it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Kept {
+        U32(u32),
+        Text(String),
+        State(u16),
+        Other,
+    }
+
+    /// One record as the sink was handed it: its event's number, its level
+    /// and its values.
+    type Seen = (u16, Level, Vec<Kept>);
+
+    thread_local! {
+        /// The records this thread made: the tests of this binary run at once,
+        /// and the one sink of the program is handed the records of all.
+        static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Recording;
+
+    impl LogSink for Recording {
+        fn record(&self, record: &Record<'_>) {
+            let values = record
+                .args
+                .iter()
+                .map(|arg| match arg {
+                    LogArg::U32(value) => Kept::U32(*value),
+                    LogArg::Str(text) => Kept::Text((*text).to_owned()),
+                    LogArg::State(state) => Kept::State(state.id),
+                    _ => Kept::Other,
+                })
+                .collect();
+            SEEN.with(|seen| {
+                seen.borrow_mut().push((record.event, record.level, values));
+            });
+        }
+    }
+
+    static RECORDING: Recording = Recording;
+    static INSTALL: Once = Once::new();
+
+    /// Install the sink, once for the binary, and forget what this thread
+    /// recorded before.
+    fn recording() {
+        INSTALL.call_once(|| {
+            set_sink(&RECORDING).expect("nothing else in this binary installs a sink");
+        });
+        SEEN.with(|seen| seen.borrow_mut().clear());
+    }
+
+    fn seen() -> Vec<Seen> {
+        SEEN.with(|seen| seen.borrow().clone())
+    }
+
+    #[test]
+    fn a_second_sink_is_refused() {
+        recording();
+        assert!(set_sink(&RECORDING).is_err());
+    }
+
+    #[test]
+    fn an_engine_hands_its_events_by_number_with_no_text() {
+        recording();
+        let mut engine = Engine::<HwPolicy>::new(HwPolicy::new());
+        let Ok(()) = engine.initialize();
+        assert_eq!(
+            seen(),
+            [
+                (
+                    events::ENGINE_INITIALIZE_ENTERING.number,
+                    Level::Debug,
+                    vec![]
+                ),
+                (
+                    events::ENGINE_INITIALIZE_SETTLED.number,
+                    Level::Debug,
+                    vec![]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_invoke_is_handed_by_its_id_and_a_count_as_an_integer() {
+        recording();
+        let mut pending = Vec::new();
+        defer_invoke(
+            &mut pending,
+            PendingInvoke {
+                invoke_id: "running.probe.0".to_owned(),
+                state: HwState::Running,
+                document_id: "probe",
+            },
+        );
+        cancel_invokes_for_state(&mut pending, HwState::Running);
+        let id = || Kept::Text("running.probe.0".to_owned());
+        assert_eq!(
+            seen(),
+            [
+                (events::INVOKE_DEFERRED.number, Level::Debug, vec![id()]),
+                (events::INVOKE_CANCELLED.number, Level::Debug, vec![id()]),
+                (
+                    events::INVOKES_CANCELLED_FOR_STATE.number,
+                    Level::Debug,
+                    vec![Kept::U32(1)]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_state_is_handed_as_its_state_id() {
+        recording();
+        let mut ran = 0;
+        let mut block = || ran += 1;
+        execute_entry_closures::<HwPolicy>(&mut [&mut block], Some(HwState::Running));
+        assert_eq!(ran, 1);
+        assert_eq!(
+            seen(),
+            [
+                (
+                    events::ENTRY_CLOSURES_FOR_STATE.number,
+                    Level::Debug,
+                    vec![Kept::U32(1), Kept::State(1)]
+                ),
+                (
+                    events::ENTRY_CLOSURE.number,
+                    Level::Debug,
+                    vec![Kept::U32(1), Kept::U32(1)]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_of_no_named_state_hands_no_state() {
+        recording();
+        let mut block = || {};
+        execute_entry_closures::<HwPolicy>(&mut [&mut block], None);
+        assert_eq!(
+            seen(),
+            [(
+                events::ENTRY_CLOSURE.number,
+                Level::Debug,
+                vec![Kept::U32(1), Kept::U32(1)]
+            )]
+        );
+    }
+}

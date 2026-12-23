@@ -58,7 +58,7 @@ pub fn defer_invoke<S: Copy + PartialEq + Debug>(
     pending: &mut Vec<PendingInvoke<S>>,
     invoke: PendingInvoke<S>,
 ) {
-    crate::sce_log_debug!("InvokeHelper: Deferred invoke {}", invoke.invoke_id);
+    crate::log_seam::log_event!(INVOKE_DEFERRED, Str(&invoke.invoke_id));
     pending.push(invoke);
 }
 
@@ -73,16 +73,16 @@ pub fn cancel_invokes_for_state<S: Copy + PartialEq + Debug>(
     let before = pending.len();
     pending.retain(|p| {
         if p.state == state {
-            crate::sce_log_debug!("InvokeHelper: Cancelled pending invoke {}", p.invoke_id);
+            crate::log_seam::log_event!(INVOKE_CANCELLED, Str(&p.invoke_id));
             false
         } else {
             true
         }
     });
     if pending.len() < before {
-        crate::sce_log_debug!(
-            "InvokeHelper: Cancelled {} pending invokes for state",
-            before - pending.len()
+        crate::log_seam::log_event!(
+            INVOKES_CANCELLED_FOR_STATE,
+            U32(crate::log_seam::count(before - pending.len()))
         );
     }
 }
@@ -102,13 +102,16 @@ pub fn execute_pending_invokes<S: Copy + PartialEq + Debug, F>(
         return;
     }
 
-    crate::sce_log_debug!("InvokeHelper: Executing {} pending invokes", pending.len());
+    crate::log_seam::log_event!(
+        INVOKES_EXECUTING,
+        U32(crate::log_seam::count(pending.len()))
+    );
 
     // §scxml-6.4: Take pending list to prevent iterator invalidation
     let invokes_to_execute = std::mem::take(pending);
 
     for invoke_info in &invokes_to_execute {
-        crate::sce_log_debug!("InvokeHelper: Starting invoke {}", invoke_info.invoke_id);
+        crate::log_seam::log_event!(INVOKE_STARTING, Str(&invoke_info.invoke_id));
         executor(invoke_info);
     }
 }
