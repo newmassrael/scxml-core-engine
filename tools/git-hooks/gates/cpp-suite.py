@@ -35,6 +35,11 @@
               "scripts/lib/ctest_shards.py",
               "scripts/lib/ctest_registered_commands.cmake",
               "scripts/lib/build_time_report.py",
+              # The renderer the test tree's default `generate_test_list`
+              # target runs (tests/w3c/W3CPrograms.cmake), which a build of
+              # the native tree runs whenever it or the registry is newer than
+              # its output.
+              "tools/generate_test_list.py",
               "sce/**", "tests/**", "cmake/**", "CMakeLists.txt",
               # The list of the Mesh documents sce/CMakeLists.txt generates.
               "tools/codegen/trees/mesh-cpp.toml",

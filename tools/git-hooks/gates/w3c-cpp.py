@@ -35,6 +35,11 @@
               # classes its test programs turn off from.
               "cmake/SCEW3CRegistry.cmake", "cmake/SCEStaticW3CTest.cmake",
               "cmake/SCECodegenPlan.cmake", "cmake/SCETestWarnings.cmake",
+              # The renderer the test tree's default `generate_test_list`
+              # target runs (tests/w3c/W3CPrograms.cmake), which a build of
+              # the native tree runs whenever it or the registry is newer than
+              # its output.
+              "tools/generate_test_list.py",
               # What spreads the suite over the lane's shards and the
               # reading of the tree it plans from, which the gate script
               # runs, and the mock the runner core compiles.

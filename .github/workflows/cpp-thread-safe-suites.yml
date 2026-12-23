@@ -29,6 +29,7 @@ on:
       # (`extra` of tools/git-hooks/gates/cpp-thread-safe-suites.py).
       - 'tests/CMakeLists.txt'
       - 'tests/cmake/**'
+      - 'tools/generate_test_list.py'
       - 'tests/w3c/**'
       - 'tests/integration/**'
       - 'tests/mocks/**'
@@ -151,6 +152,7 @@ on:
       # (`extra` of tools/git-hooks/gates/cpp-thread-safe-suites.py).
       - 'tests/CMakeLists.txt'
       - 'tests/cmake/**'
+      - 'tools/generate_test_list.py'
       - 'tests/w3c/**'
       - 'tests/integration/**'
       - 'tests/mocks/**'

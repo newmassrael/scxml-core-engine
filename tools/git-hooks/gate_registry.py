@@ -2747,120 +2747,35 @@ INERT = [
     ".gitattributes",
     "*.md",
     "docs/adr/**",
-    # `*.md` above is fnmatch, whose `*` does not cross `/`, so a document
-    # one directory down falls through to FULL. This one is read by a gate —
-    # `integration_stem_registration` requires every stem to appear in it —
-    # and is inert anyway for the reason at the top of this list: that test
-    # lives in `tree-hygiene`, whose workflow declares no `paths:` filter and
-    # therefore runs for every change. Listed by name rather than as
-    # `docs/**`, because a document under `docs/` that IS a path-scoped
-    # gate's input and has no trigger would then be skipped in silence.
+    # Every document under `docs/`, at any depth, by one rule rather than by
+    # name. The list is consulted after every trigger (`matched`), so a
+    # document a path-scoped gate reads selects that gate through the trigger
+    # that names it (`docs/SCE_ACCEPTED_SUBSET.md` selects `workspace-tests`,
+    # `docs/SCE_LUA_TRANSLATION_SEAM.md` and `docs/SCE_TTCN3_LANE.md` the same
+    # suite, what `docs/formal/` and the ledgers' `docs/spec/` hold the formal
+    # gates and `spec-snapshot`), and only a document no trigger names falls
+    # through to here. Until 2026-12-23 each such document was named one by
+    # one, each a claim somebody checked by hand with `git grep`, and the
+    # `docs/**` this entry now is was refused for fear of the document a gate
+    # reads and no trigger names, which it would pass over in silence. That
+    # fear is answered by a derivation instead of a list:
+    # `a-document-a-judged-gate-reads-selects-it` in the self-test reads, for
+    # every gate a landing judges, the documents its script names and its
+    # cargo commands compile in or open (`document_read_failures`), and
+    # refuses one its trigger does not select. A document named nowhere in a
+    # way the registry reads stays inert, as the list held it to be.
     #
-    # ⚠ What that choice COSTS, measured 2026-08-29 and previously unpriced:
-    # every other document under `docs/` is unclassified, so editing one
-    # takes the Rule 1 branch and reaches ALL 34 gates. For the SSOT this
-    # axis edits every round that is 10 local gates plus 24 handed to CI, of
-    # which CI actually starts 8 — the rest now print under `--ci-unowed`.
-    # Re-derive before acting on it, since both counts move with the table:
-    #   printf 'docs/SCE_LUA_TRANSLATION_SEAM.md\n' > /tmp/c
-    #   python3 tools/git-hooks/gate_registry.py --changed-from /tmp/c --explain
-    # The fix is NOT to add `docs/**` here — that is the silence the comment
-    # above refuses. It is to give the documents that drive no gate their own
-    # named entries, one at a time, each a claim somebody checked.
-    "docs/SCE_INTEGRATION_FIXTURE_LAYOUT.md",
-    # The script-engine census ledger, and the same shape as the entry above:
-    # read by a gate, and inert because that gate runs for every change. Both
-    # halves were checked on 2026-09-16 rather than assumed:
-    #   `scripts/gates/tree-hygiene.sh` names `--test script_engine_census`,
-    #     and `workflow_trigger_coverage` holds it to that.
-    #   `.github/workflows/tree-hygiene.yml` declares no `paths:` filter,
-    #     so CI offers it every push.
-    # Editing the ledger therefore cannot escape the test that enforces it.
-    # Without this entry the path is one directory below the `*.md` fnmatch
-    # above, so editing the ledger alone took the Rule 1 branch and bought
-    # the full run.
-    "docs/SCE_SCRIPT_ENGINE_CENSUS.md",
-    # The programme the census above orders. Inert on the strongest reading
-    # of that claim: NOTHING reads this one. It is deliberately ungated —
-    # the census test ratchets the counts through the ledger above, and no
-    # gate reads the programme document itself — so "drives no path-scoped
-    # gate" is literally true here rather than true-by-Rule-3. Same fnmatch
-    # reason as the entry above: one directory below the `*.md` pattern, so
-    # without a named entry editing it alone buys the full run.
-    "docs/SCE_SCRIPT_ENGINE_PROGRAMME.md",
-    # The NL->IR closure ledger, and the same shape as the entry above: read
-    # by a gate, and inert for the reason at the top of this list. Both
-    # halves were checked on 2026-09-14 rather than assumed, because the
-    # claim is only true while both hold:
-    #   python3 tools/git-hooks/gate_registry.py --changed README.md --explain
-    #     -> `nl-ir-closure` is selected for a path that is already INERT,
-    #        so it is a Rule 3 gate and runs for every change.
-    #   .github/workflows/nl-ir-closure.yml declares no `paths:` filter,
-    #        so CI offers it every push.
-    # Editing the ledger therefore cannot escape the gate that measures it.
+    # What the list cost while it was one, measured 2026-12-23: two documents
+    # added since it was written (`docs/SCE_SEAMS.md`, `docs/SCE_SIM_HOST.md`)
+    # were unclassified, and rule 1 answered an edit of either with every gate
+    # a landing can run, `formal-parse` alone 1140 s of it. A document's path
+    # is the one kind a new file of the tree takes every week; what it costs to
+    # leave unclassified is paid by whoever lands it next.
     #
-    # ⚠ What this entry does NOT do is narrow `nl-ir-closure` itself. That
-    # gate must stay Rule 3: it measures fourteen rows against source spread
-    # over `sce-build/src/`, the C templates, `tests/`, `resources/` and the
-    # visualizer, so a change that CLOSES a row without touching the ledger
-    # is exactly the case that makes the ledger a stale denominator. A
-    # `local` selector naming the ledger would miss every one of them.
-    #
-    # Before this entry the path was unclassified, so editing it took the
-    # Rule 1 branch: 12 local gates and 15 lanes printed under `--ci-unowed`,
-    # none of which any change to a markdown ledger can affect. That is the
-    # cost the comment above prices for the other `docs/` documents, paid on
-    # the one file this repository's closure work edits every round.
-    "docs/SCE_NL_IR_CLOSURE.md",
-    # The other documents directly under `docs/`, by the same claim and one
-    # line each. Checked 2026-11-22: `git grep` for each name over
-    # `sce-build/`, `scripts/`, `tools/`, `.github/`, `backends/`, `tests/` and
-    # `cmake/`, every hit that is not a comment or a docstring read by hand.
-    # What names one is prose in a message, a Cargo description, a schema's
-    # description, the list of an evaluation tool no gate runs
-    # (`tools/authoring/eval/divide_draft.py`), or a path its own test writes
-    # into a temporary repository (`a_consumer_visible_change_carries_its_
-    # migration_section` for the migration guide, whose content is judged by
-    # `consumer-guide-gate.sh` in the hook, before any gate is chosen). What
-    # sweeps every tracked file (`tree-hygiene`) runs for every change, and the
-    # citation sweep of `ledger-citations` is the one it already is for
-    # `docs/adr/**`. Two documents of this kind have a reader that does not run
-    # for every change and are not here: `SCE_LUA_TRANSLATION_SEAM.md`
-    # (`kotlin_lowering_dividend`) and `SCE_TTCN3_LANE.md`
-    # (`the_corpus_covers_every_row_and_refusal_of_adr_0091`), both of which
-    # `rust-workspace-tests.yml` names, so editing one selects
-    # `workspace-tests`.
-    #
-    # ⚠ What leaving them unclassified costs: rule 1 hands back every gate a
-    # push can run. While a landing also ran the `ci_only` gates (2026-11-08
-    # to 2026-11-25) every one of them bought the whole table: the migration
-    # guide alone was edited by 198 commits of main in the month before
-    # 2026-11-22, and each landing of one would have held the queue for all of
-    # it. What is under `docs/formal/` is not here: `formal-models` and
-    # `formal-proofs` read it.
-    "docs/EMBED_MANIFEST.md",
-    "docs/MESH_SCXML_COMPATIBILITY.md",
-    "docs/SCE_AUDIT_LOG.md",
-    "docs/SCE_AXIS_6_PATTERNS.md",
-    "docs/SCE_CODEC_CONSUMER_MIGRATION.md",
-    "docs/SCE_CODEGEN_DETERMINISM.md",
-    "docs/SCE_FORGE_AST.md",
-    "docs/SCE_HOST_FEATURES.md",
-    "docs/SCE_MESH_CONFORMANCE_MATRIX.md",
-    "docs/SCE_MESH_KEYING_AUDIT.md",
-    "docs/SCE_RELAY_DEPLOY.md",
-    "docs/SCE_SEALED_RECORD.md",
-    "docs/SCE_SERVER_DEPLOY.md",
-    "docs/SCE_SHARED_LIST_MLS.md",
-    "docs/SCE_SHARED_LIST_PEER_ABI.md",
-    "docs/SCE_SHARED_LIST_RELAY.md",
-    "docs/SCE_SHARED_LIST_REVIEW_BRIEF.md",
-    "docs/SCE_SHARED_LIST_TRUST.md",
-    "docs/SCE_TEST_PROFILE.md",
-    "docs/SCE_TEST_PROFILE_MIGRATION.md",
-    "docs/SCE_TRANSITION_FUNCTION.md",
-    "docs/SCE_TRANSITION_TABLE.md",
-    "docs/SCE_W3C_TEST_REGISTRATION.md",
+    # Only documents: a file of another kind under `docs/` (a model, a
+    # manifest, a ledger's store) is read by the gate whose trigger names it,
+    # or is unclassified and buys rule 1's answer, as any unknown path does.
+    "docs/**/*.md",
     "LICENSE*",
     # Local tooling. The one gate that reads these, `roadmap_marker_gate`,
     # reaches every change through `tree-hygiene`, and this file's own
@@ -2907,6 +2822,38 @@ INERT = [
     # Its Rust crate is detached from the workspace (its own `[workspace]`), so
     # no workspace build or lint reaches it either.
     "tests/formal/seam_tools/**",
+    # The rest of what was unclassified on 2026-12-23, each checked that day
+    # with a search of the tracked tree for its name, every hit read:
+    #
+    # bx's trust of the fleet's signing key (`trust` of bx.toml, bx RFC 0058
+    # 4.7): bx reads it to verify a signed send, and no gate, workflow or test
+    # opens it. An edit changes which machines bx accepts, which bx refuses
+    # or allows on the next send, and no gate's verdict can say.
+    ".bx/trust/**",
+    # The problem matchers four workflows add (`w3c-tests.yml`,
+    # `cpp-suite.yml`, `cpp-thread-safe-suites.yml`,
+    # `ecma262-lowered-cpp.yml`): they turn a compiler's lines into
+    # annotations of the job's log, and a step's status does not read them.
+    ".github/problem-matchers/**",
+    # The default seccomp profile the two profiles a gate's image starts with
+    # are derived from (SECCOMP_BASE above). This file's self-test reads it, on
+    # every push before a gate is chosen, as it reads the rest of
+    # `tools/git-hooks/`; a gate reads the derived profiles, whose own paths
+    # select the gates that start with them (`SECCOMP_PROFILES` in
+    # gate_table.py).
+    SECCOMP_BASE,
+    # The reference runs of other projects' code (sabre/dav, DAVx5, the
+    # Signal server) whose answers tests/forge/conformance/numerical_reference.json
+    # records, each run by hand against a checkout of that project: no gate,
+    # workflow or test runs them. The one reader is the scan of
+    # `no_file_keeps_a_copy_of_the_w3c_registry`, which reads every tracked
+    # file, and whose suite is audited after landing as the scan of every
+    # other inert path is.
+    "tools/reference-oracles/**",
+    # A one-off converter of the W3C `.txml` documents, run by hand: nothing
+    # in the tree names it (`tools/txml_converter/` is the converter the
+    # build runs).
+    "tools/scripts/convert_all_txml.sh",
 ]
 
 # Entries here list only TRACKED paths, because a changed path comes from
@@ -4297,6 +4244,50 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
                 f"copy bx runs the unit in the command reads without it, and an "
                 f"edit of it changes what the command answers; add it to the "
                 f"gate's trigger (its workflow's `paths:`, or `extra`)")
+    return failures
+
+
+def document_read_failures(repo_root: Path, table=None, triggers=None,
+                           texts=None) -> list[str]:
+    """What `a-document-a-judged-gate-reads-selects-it` refuses: a tracked
+    document under `docs/` (`docs/**/*.md`, which INERT holds inert when no
+    trigger names it) that a gate a landing judges reads, and that the gate's
+    trigger does not select. Read are the documents its script names as a
+    value (`script_read_paths`, over the code of the script and of what it
+    sources, its whole-line comments left out, as `script_code` leaves them) and the
+    ones its cargo commands compile in or open (`cargo_command_reads_in`).
+    `table` (`GATES`), `triggers` (each slug's trigger globs,
+    `gate_triggers`) and `texts` (a script's text by slug, in place of
+    `scripts/gates/<slug>.sh`) default to the tree's."""
+    table = GATES if table is None else table
+    tracked = set(tracked_paths(repo_root))
+    documents = {p for p in tracked if p.startswith("docs/") and p.endswith(".md")}
+    judged = sorted(s for s in table if not table[s].get("ci_only"))
+    triggers = gate_triggers(repo_root, judged) if triggers is None else triggers
+    failures = []
+    for slug in judged:
+        text = (texts or {}).get(slug)
+        if text is None:
+            text = script_with_sources(repo_root, f"scripts/gates/{slug}.sh",
+                                       tracked)
+        if text is None:
+            continue
+        code = "\n".join(line for line in text.splitlines()
+                         if not line.lstrip().startswith("#"))
+        quoted, bare = script_read_paths(code, tracked)
+        read = (quoted | bare) & documents
+        for pattern in cargo_command_reads_in(repo_root, text) or []:
+            wanted = glob_to_regex(pattern)
+            read |= {p for p in documents if wanted.match(p)}
+        selects = [glob_to_regex(g) for g in triggers.get(slug, [])]
+        unselected = sorted(p for p in read
+                            if not any(r.match(p) for r in selects))
+        if unselected:
+            failures.append(
+                f"{slug} reads {', '.join(unselected)}, which its trigger does "
+                f"not select: an edit of it is inert (`docs/**/*.md` in INERT) "
+                f"and changes what {slug} answers; add it to the gate's "
+                f"trigger")
     return failures
 
 
@@ -7610,6 +7601,35 @@ def self_test(repo_root: Path) -> int:
                           "drift-suites", "c11-mcu", "example-codegen",
                           "targets", "doc-content", "generated-deterministic"],
           want_owed=["workspace-tests", "clippy"])
+    # a-document-a-judged-gate-reads-selects-it (INERT, `docs/**/*.md`). A
+    # document under `docs/` that no trigger names is inert, so one a gate a
+    # landing judges reads must be named by that gate's trigger. Held over the
+    # tree, then over a fixture: a gate whose script hands a document to a
+    # command is refused while its trigger leaves the document out, and passes
+    # once it names it.
+    cases += 1
+    failures.extend(f"a-document-a-judged-gate-reads-selects-it: {f}"
+                    for f in document_read_failures(repo_root))
+    doc_probe = "docs/SCE_SEAMS.md"
+    doc_text = f'python3 tools/probe.py "{doc_probe}"\n'
+    for doc_triggers, want_refused in (({"doc-probe": ["tools/probe.py"]}, True),
+                                       ({"doc-probe": [doc_probe]}, False)):
+        said = document_read_failures(repo_root, {"doc-probe": {}},
+                                      doc_triggers, {"doc-probe": doc_text})
+        if want_refused != bool(said) or (said and doc_probe not in said[0]):
+            failures.append(
+                f"a-document-a-judged-gate-reads-selects-it: a gate whose "
+                f"script reads {doc_probe} with triggers {doc_triggers} was "
+                f"answered {said}")
+    # Each document classified by the rule rather than by name, and a file
+    # of another kind under `docs/` still unknown.
+    for doc in ("docs/SCE_SEAMS.md", "docs/SCE_SIM_HOST.md",
+                "docs/a_new_directory/A_NEW_NOTE.md"):
+        check("document-by-rule", [doc], want_full=False,
+              want_lacks=["formal-parse"])
+    check("not-a-document-under-docs", ["docs/a_new_directory/model.json"],
+          want_full=True)
+
     # Rule 1 on an update to main: every gate a push can run, which is the
     # set `PUSH_BUDGET_S` bounds, and no `ci_only` gate.
     check("unclassified-landing", ["some_new_top_level_dir/thing.txt"],
