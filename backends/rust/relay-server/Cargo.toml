@@ -34,6 +34,8 @@ log = { workspace = true, features = ["kv"] }
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["log"] }
 # The configuration file, read as a document so that a key nobody reads is refused by name.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+# The files a secret is kept in, read only when their owner alone may read them.
+sce-rust-crypto = { path = "../crypto" }
 # A certificate chain and a private key from the PEM files a certificate authority hands out.
 rustls-pki-types = "1"
 clap = { version = "4", features = ["derive"] }

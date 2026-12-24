@@ -8,7 +8,7 @@
 //! * [`config`] - the configuration: one TOML file, the command line over it, and every value
 //!   checked before anything is opened.
 //! * [`secret`] - the files only the relay may read (the authority's key, the TLS private key),
-//!   refused when anyone else may.
+//!   refused when anyone else may: every server's of SCE, `sce_rust_crypto::secret_file`.
 //! * [`slots`] - the store directory: a file store for each slot of the relay, and the check that
 //!   each list's file is in the slot its name belongs to.
 //! * [`notify`] - the service manager's readiness message (`sd_notify`), with no library.
@@ -25,5 +25,6 @@ pub mod exit;
 pub mod logline;
 pub mod notify;
 pub mod probe;
-pub mod secret;
 pub mod slots;
+
+pub use sce_rust_crypto::secret_file as secret;

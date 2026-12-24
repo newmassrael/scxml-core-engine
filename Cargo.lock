@@ -4373,6 +4373,7 @@ dependencies = [
  "log",
  "rcgen",
  "rustls-pki-types",
+ "sce-rust-crypto",
  "sce-rust-relay",
  "sce-rust-runtime",
  "sce-rust-tls",

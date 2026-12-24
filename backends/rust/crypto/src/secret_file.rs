@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The files a relay keeps a secret in: its authority's key, which issues every token it takes, and
-//! the private key of its certificate. Each is read only when its owner alone may read it (as
-//! `ssh` reads a private key), and is made that way: a key another user of the machine could read
-//! is a key that has leaked, and a relay that started anyway would hide it.
+//! The files a server process keeps a secret in: a relay's authority key, which issues every token
+//! it takes, the private key of a certificate, a key-encryption key. Each is read only when its
+//! owner alone may read it (as `ssh` reads a private key), and is made that way: a key another user
+//! of the machine could read is a key that has leaked, and a server that started anyway would hide
+//! it.
 //!
-//! A key the service manager hands the relay as a credential is the exception: systemd copies it
+//! A key the service manager hands the process as a credential is the exception: systemd copies it
 //! into a directory only the service can enter (`$CREDENTIALS_DIRECTORY`) and may grant the
 //! service's user its read by an access-control entry, which shows in the file's mode as a group
 //! that may read. The directory is what keeps it, and its mode is not judged; the file it was
@@ -155,7 +156,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "sce-relay-secret-{name}-{}-{}",
+            "sce-secret-file-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

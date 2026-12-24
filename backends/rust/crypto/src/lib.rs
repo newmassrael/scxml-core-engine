@@ -27,7 +27,8 @@
 //! - [`sealed`]: every store a server keeps sealed at rest, each key it finds a row by kept as a
 //!   keyed digest (ADR 0109, D8);
 //! - [`audit`]: a durable audit log's chain, its checkpoints signed under the host's audit key, a
-//!   reader that verifies a stream, and retention by whole segments (ADR 0109, D14).
+//!   reader that verifies a stream, and retention by whole segments (ADR 0109, D14);
+//! - [`secret_file`]: a secret kept in a file its owner alone may read.
 //!
 //! Key material is held in [`zeroize::Zeroizing`] wherever this crate holds it, and no type here
 //! prints a key through `Debug`.
@@ -45,6 +46,7 @@ pub mod mac;
 pub mod password;
 pub mod random;
 pub mod sealed;
+pub mod secret_file;
 pub mod wrap;
 
 pub use zeroize::Zeroizing;
