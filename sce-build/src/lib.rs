@@ -7592,6 +7592,11 @@ pub struct SetDeployment<'a> {
     /// refusal. A statechart the caller named is a machine of the deployment,
     /// as the one document `generate --deploy` is handed is.
     pub reached: &'a [PathBuf],
+    /// The server program of the deployment whose composition root the set is
+    /// generated with (`--server`, docs/adr/0238, D1): the set holds the
+    /// documents of its machines, and its last output is the root, which
+    /// names every file of the others, and the schema of its configuration.
+    pub server: Option<mesh::server_program::Declared<'a>>,
 }
 
 impl SetDeployment<'_> {
@@ -7815,6 +7820,16 @@ fn compile_document_set(
     let placement = scope.placement();
     let mut notices: Vec<String> = Vec::new();
     let mut reads: Vec<PathBuf> = Vec::new();
+    // What the machines of the server whose root the set is generated with ask
+    // of it, each read from the model its machine is rendered from.
+    let mut served: Vec<mesh::server_program::MachinePart> = Vec::new();
+    if let Some((deployment, server)) =
+        placement.and_then(|deployment| Some((deployment, deployment.server?)))
+    {
+        server.refuse_language(language).map_err(|refused| {
+            set_machine_refusal(refused.into(), deployment.file, deployment.file)
+        })?;
+    }
 
     // Pass 1: parse forge docs, populate cross-doc + pool registries.
     // Worker docs are also captured for the worker-outbox
@@ -8903,6 +8918,25 @@ fn compile_document_set(
                 output.files.extend(transport.output.files);
                 output.deps.extend(transport.output.deps);
                 output.requires.extend(transport.output.requires);
+                if let Some(server) = deployment.server {
+                    let machine = deployment.config.machine_key_for(&model.name);
+                    if server.serves(&machine) {
+                        let stem = scxml_path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or(&model.name);
+                        let part = mesh::server_program::MachinePart::of(
+                            server.name(),
+                            &machine,
+                            stem,
+                            model,
+                        )
+                        .map_err(|refused| {
+                            set_machine_refusal(refused.into(), deployment.file, path_str)
+                        })?;
+                        served.push(part);
+                    }
+                }
                 Ok(())
             },
         )?;
@@ -9054,6 +9088,37 @@ fn compile_document_set(
                 }
             }
         }
+    }
+
+    // docs/adr/0238, D1: the composition root of the server the set is
+    // generated for, last, since it names every file the others write.
+    if let Some((deployment, server)) =
+        placement.and_then(|deployment| Some((deployment, deployment.server?)))
+    {
+        let refused = |err: mesh::error::MeshError| {
+            set_machine_refusal(err, deployment.file, deployment.file)
+        };
+        let template_base = locate_template_base().map_err(|missing| {
+            Located::in_file(
+                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                deployment.file.to_string(),
+            )
+        })?;
+        let files: Vec<&str> = outputs
+            .outputs
+            .iter()
+            .flat_map(|produced| produced.output.files.iter())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let root = server
+            .generate(&served, &files, deployment.file, &template_base)
+            .map_err(refused)?;
+        let documents = scxml_files
+            .iter()
+            .chain(forge_files)
+            .map(|document| document.to_path_buf())
+            .collect();
+        outputs.add(server.name(), deployment.file, root, documents)?;
     }
 
     // docs/adr/0213, step 8d: the set is one C unit, held to one file-scope

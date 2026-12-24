@@ -5268,6 +5268,16 @@ struct OrchestrateArgs {
     /// deploy-unaware.
     #[arg(long)]
     deploy: Option<String>,
+    /// The server program of `--deploy` to generate (a device's `servers:`,
+    /// docs/adr/0238, D1; docs/SCE_SERVER_DEPLOY.md): the set is the documents
+    /// of the machines it serves, each by its `source:`, with every document
+    /// they reach (`--with-imports`), so no document is named beside it.
+    /// Written with the set are its composition root, `main.rs`, which names
+    /// every other file as a module and calls `sce_rust_server`, and
+    /// `<NAME>.config.schema.json`, the JSON Schema of the one file the
+    /// program reads at its start. Rust alone has a server's host core.
+    #[arg(long, value_name = "NAME", requires = "deploy", conflicts_with_all = ["scxml", "forge", "document"])]
+    server: Option<String>,
     /// The machine of `--deploy` the documents are generated for: every
     /// `sce:kind="queue"` document in the set resolves its deploy keys and
     /// what the deploy says of the target's atomics against that machine (SCE
@@ -6204,6 +6214,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         language: language_arg,
         output_dir: output_dir_arg,
         deploy,
+        server,
         target_machine,
         emit_ast_dir: emit_ast_dir_arg,
         go_module_prefix,
@@ -6226,6 +6237,10 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     let profile = load_profile(profile_path.as_deref());
     let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
     file_documents(document, &mut scxml, &mut forge, error_format);
+    if let Some((name, deploy)) = server.as_deref().zip(deploy.as_deref()) {
+        scxml = server_documents(name, deploy, error_format);
+    }
+    let with_imports = with_imports || server.is_some();
     let _identifiers = identifiers_of(deploy.as_deref());
     // The set grown by what it reaches before anything judges it, so every
     // judgement, the compile, the AST emit and the depfile below take each
@@ -6336,7 +6351,12 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         &template_dir,
         lang,
         &options,
-        set_deployment(deploy_cfg.as_ref(), deploy_path, &reached),
+        set_deployment(
+            deploy_cfg.as_ref(),
+            deploy_path,
+            &reached,
+            server.as_deref(),
+        ),
     ) {
         Ok(compiled) => compiled,
         Err(e) => {
@@ -6969,18 +6989,55 @@ fn requested_backends(language: &[String], error_format: ErrorFormat) -> (bool, 
 
 /// The deployment a document set is generated for (`--deploy`): what it
 /// states, read by [`load_deploy_config`], the path it was read from, which
-/// places the set's machines, and the statecharts the set only reached
+/// places the set's machines, the statecharts the set only reached, and the
+/// server program whose root is generated with it (`--server`)
 /// ([`crate::SetDeployment`]).
 fn set_deployment<'a>(
     config: Option<&'a crate::mesh::deploy::DeployConfig>,
     file: Option<&'a str>,
     reached: &'a [PathBuf],
+    server: Option<&str>,
 ) -> Option<crate::SetDeployment<'a>> {
     config.zip(file).map(|(config, file)| crate::SetDeployment {
         config,
         file,
         reached,
+        server: server.map(|name| declared_server(config, file, name)),
     })
+}
+
+/// The server program `name` of the deployment read from `file` (`--server`),
+/// or the refusal (`cli/usage`) that names those it declares.
+fn declared_server<'a>(
+    config: &'a crate::mesh::deploy::DeployConfig,
+    file: &str,
+    name: &str,
+) -> crate::mesh::server_program::Declared<'a> {
+    crate::mesh::server_program::declared(config, name).unwrap_or_else(|| {
+        let declared: Vec<&str> = crate::mesh::server_program::names(config)
+            .into_iter()
+            .collect();
+        let servers = if declared.is_empty() {
+            "no device of it declares one (`servers:`)".to_string()
+        } else {
+            format!("its servers are {}", declared.join(", "))
+        };
+        cli_exit(CliError::Usage {
+            detail: format!("--server {name}: {file} declares no server of that name; {servers}"),
+        })
+    })
+}
+
+/// The documents of the machines the server program `name` of the deployment at
+/// `deploy` serves, each beside the deployment as its `source:` is written.
+fn server_documents(name: &str, deploy: &str, error_format: ErrorFormat) -> Vec<String> {
+    let config = load_deploy_config(deploy, error_format);
+    let beside = Path::new(deploy).parent().unwrap_or(Path::new(""));
+    declared_server(&config, deploy, name)
+        .sources()
+        .into_iter()
+        .map(|source| beside.join(source).to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Read and parse a `deploy.yaml`, or terminate.
@@ -7776,7 +7833,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
             &template_dir,
             *lang,
             &options,
-            set_deployment(deploy_cfg.as_ref(), deploy.as_deref(), &reached),
+            set_deployment(deploy_cfg.as_ref(), deploy.as_deref(), &reached, None),
         )
         .map(|_| ());
         // A refusal in a reached document carries the route to it, as the

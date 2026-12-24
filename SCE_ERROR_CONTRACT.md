@@ -1391,6 +1391,7 @@ references against a real document and drift silently.
 | `mesh/codegen-persistence-without-saved-state` | `mesh-codegen` | no | SCE Mesh §10.11 |
 | `mesh/codegen-pool-with-rpc-client-unsupported` | `mesh-codegen` | no |  |
 | `mesh/codegen-principal-unproved` | `mesh-codegen` | no | ADR 0116 D10 |
+| `mesh/codegen-server-unsupported` | `mesh-codegen` | no | ADR 0238 D1 |
 | `mesh/codegen-subscribable-cursors-exceed-body` | `mesh-codegen` | no | ADR 0152 D4 |
 | `mesh/codegen-subscribable-mismatch` | `mesh-codegen` | no | ADR 0152 D1 |
 | `mesh/codegen-subscriptions-unsupported` | `mesh-codegen` | no | ADR 0152 D9 |
@@ -1427,6 +1428,7 @@ references against a real document and drift silently.
 | `mesh/deploy-invalid-receipt` | `mesh-deploy` | no | SCE Mesh §10.11 |
 | `mesh/deploy-invalid-reply-from` | `mesh-deploy` | no | SCE Mesh §14.6 |
 | `mesh/deploy-invalid-retry-policy` | `mesh-deploy` | no | SCE Mesh §16.7 |
+| `mesh/deploy-invalid-server` | `mesh-deploy` | no | ADR 0238 D1 |
 | `mesh/deploy-invalid-server-response-deadline` | `mesh-deploy` | no | SCE Mesh §9.5 |
 | `mesh/deploy-invalid-sessions` | `mesh-deploy` | no | SCE Mesh §14.4 |
 | `mesh/deploy-invalid-store-binding` | `mesh-deploy` | no | ADR 0182 D1 |

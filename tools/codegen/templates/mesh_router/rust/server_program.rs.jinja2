@@ -1,0 +1,177 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{#- A text or none, as the declaration's type writes it. -#}
+{%- macro number(value) -%}
+{%- if value is none %}None{% else %}Some({{ value }}){% endif %}
+{%- endmacro %}
+{#- The composition root of one server program of a deployment (docs/adr/0238, D1), written by
+    `mesh::server_program`: a `main` that states what deploy.yaml declares of the server and names
+    the generated machines, the bodies of their seams and the worlds below them. It holds no part
+    of what a server does: that is `sce_rust_server`, which every call below is of. -#}
+{{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+//! The server program `{{ server }}` of the deployment (docs/adr/0238, D1).
+//!
+//! GENERATED -- DO NOT EDIT. `sce-codegen orchestrate --deploy <deploy.yaml> --server {{ server }} --language rust`.
+//! Its one argument is the path of its configuration, whose JSON Schema is
+//! `{{ server }}.config.schema.json` beside this file.
+{% for module in modules %}
+{%- if module.path %}
+#[path = "{{ module.path | escape_rust }}"]
+{%- endif %}
+pub mod {{ module.name }};
+{%- endfor %}
+
+use sce_rust_server::declaration::Declaration;
+use sce_rust_server::{Assembly, Refusal};
+
+/// What the deployment declares of the server.
+static DECLARED: Declaration = Declaration {
+    name: "{{ server | escape_rust }}",
+    lease_ttl_ms: {{ lease_ttl_ms }},
+    renew_every_ms: {{ renew_every_ms }},
+    sealed: {{ sealed }},
+    keyring: {{ keyring }},
+    stop_within_ms: {{ stop_within_ms }},
+    read_every_ms: {{ number(read_every_ms) }},
+    listeners: &[
+{%- for listener in listeners %}
+        sce_rust_server::declaration::Listener {
+            listen: "{{ listener.listen | escape_rust }}",
+            authenticator: sce_rust_server::declaration::HttpsAuthenticator::
+{%- if listener.authenticator == "bearer" %}Bearer
+{%- elif listener.authenticator == "install" %}Install
+{%- elif listener.authenticator == "key" %}Key
+{%- else %}Mtls
+{%- endif %},
+            key_pins: {% if listener.key_pins %}Some(sce_rust_server::declaration::KeyPinning::{{ listener.key_pins }}){% else %}None{% endif %},
+        },
+{%- endfor %}
+    ],
+{%- if public_internet %}
+    destinations: Some(sce_rust_server::declaration::Destinations::PublicInternet),
+{%- elif destinations is none %}
+    destinations: None,
+{%- else %}
+    destinations: Some(sce_rust_server::declaration::Destinations::Only(&[
+{%- for destination in destinations %}
+        sce_rust_server::declaration::Destination {
+            scheme: sce_rust_server::declaration::Scheme::{{ destination.scheme }},
+            host: "{{ destination.host | escape_rust }}",
+            port: {{ destination.port }},
+            reaching: &[{% for block in destination.reaching %}"{{ block | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+        },
+{%- endfor %}
+    ])),
+{%- endif %}
+{%- if exchanges is none %}
+    exchanges: None,
+{%- else %}
+    exchanges: Some(sce_rust_server::declaration::Exchanges {
+        idempotency_window_ms: {{ exchanges.idempotency_window_ms }},
+        jitter_pct: {{ exchanges.jitter_pct }},
+    }),
+{%- endif %}
+    audit: &[
+{%- for stream in audit %}
+        sce_rust_server::declaration::AuditStream {
+            name: "{{ stream.name | escape_rust }}",
+            checkpoint_every: {{ stream.checkpoint_every }},
+            retain_days: {{ stream.retain_days }},
+            personal: sce_rust_server::declaration::Personal::{{ stream.personal }},
+        },
+{%- endfor %}
+    ],
+    keys: {{ keys }},
+    seams: &[{% for seam in seams %}"{{ seam.name | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+    seam_threads: {{ number(seam_threads) }},
+};
+
+/// The numbers this build serves the named bounds of the standard operations at: the build's where
+/// it gave one, and otherwise the library's.
+const BOUNDS: sce_rust_server::NamedBounds = sce_rust_server::NamedBounds {
+{%- for bound in bounds %}
+    {{ bound.field }}: {% if bound.given is none %}sce_rust_server::NamedBounds::LIBRARY.{{ bound.field }}{% else %}{{ bound.given }}{% endif %},
+{%- endfor %}
+};
+{% for machine in machines %}
+{%- if machine.seams %}
+
+/// What `{{ machine.machine }}` calls its seams through: of each, the body the deployment names over
+/// the world the server opened.
+pub struct {{ machine.pascal }}Host {
+{%- for seam in machine.seams %}
+    {{ seam.accessor }}: {{ seam.unit }}::{{ seam.caller }}<{{ seam.body_type }}, {{ seam.world_type }}, fn() -> u64>,
+{%- endfor %}
+}
+
+impl {{ machine.module }}::{{ machine.pascal }}Seams for {{ machine.pascal }}Host {
+{%- for seam in machine.seams %}
+    fn {{ seam.accessor }}(&mut self) -> &mut dyn {{ seam.unit }}::{{ seam.calls }} {
+        &mut self.{{ seam.accessor }}
+    }
+{%- endfor %}
+}
+
+impl {{ machine.module }}::{{ machine.pascal }}Actions for {{ machine.pascal }}Host {}
+{%- endif %}
+{% endfor %}
+/// Put the machines of the server together.
+fn assemble(site: &mut Assembly) -> Result<(), Refusal> {
+{%- for seam in seams %}
+    let {{ seam.world }} = site.world::<{{ seam.world_type }}>("{{ seam.name | escape_rust }}")?;
+{%- endfor %}
+{%- for machine in machines %}
+{%- set configured = machine.embedded or machine.read_from %}
+    {
+{%- for seam in machine.seams %}
+        let {{ seam.world }} = {{ seam.world }}.clone();
+{%- endfor %}
+{%- if machine.embedded %}
+        let deployment = site.deployment(
+            "{{ machine.machine | escape_rust }}",
+            include_str!("{{ machine.embedded | escape_rust }}"),
+            {{ machine.module }}::{{ machine.pascal }}Deployment::read,
+        )?;
+{%- elif machine.read_from %}
+        let deployment = site.deployment_file(
+            "{{ machine.machine | escape_rust }}",
+            "{{ machine.read_from | escape_rust }}",
+            {{ machine.module }}::{{ machine.pascal }}Deployment::read,
+        )?;
+{%- endif %}
+        site.serve::<{{ machine.module }}::{{ machine.pascal }}Policy{% if machine.seams %}<{{ machine.pascal }}Host>{% endif %}, _>(
+            sce_rust_server::Part {
+                machine: {{ machine.peers }}::MACHINE,
+                operations: {{ machine.operations }},
+                bounds: BOUNDS,
+                waits: {{ machine.waits }},
+            },
+            move |slot| {
+                Ok({{ machine.module }}::{{ machine.pascal }}Policy::new_in_place(
+                    slot,
+{%- if machine.seams %}
+                    {{ machine.pascal }}Host {
+{%- for seam in machine.seams %}
+                        {{ seam.accessor }}: {{ seam.unit }}::{{ seam.caller }}::new(
+                            <{{ seam.body_type }}>::default(),
+                            {{ seam.world }}.clone(),
+                            sce_rust_server::call_clock_us,
+                        ),
+{%- endfor %}
+                    },
+{%- endif %}
+{%- if configured %}
+                    deployment.clone(),
+{%- endif %}
+                ))
+            },
+        )?;
+    }
+{%- endfor %}
+    Ok(())
+}
+
+pub fn main() -> std::process::ExitCode {
+    sce_rust_server::run(&DECLARED, assemble)
+}

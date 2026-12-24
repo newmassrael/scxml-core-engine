@@ -24,6 +24,7 @@ pub mod pattern;
 pub mod principal;
 pub mod queryable;
 pub mod review;
+pub mod server_program;
 pub mod someip_format;
 pub mod subscribable;
 pub mod target;

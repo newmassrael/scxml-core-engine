@@ -798,6 +798,13 @@ pub(crate) fn seam_caller_names(name: &str) -> (String, String) {
     (names.calls_trait(), names.fault_type())
 }
 
+/// The checked caller of the seam whose document is named `name`, as its unit
+/// declares it: `<Seam>Caller`, which a program that builds the host of a
+/// machine makes of the body and the world it is given (docs/adr/0238, D1).
+pub(crate) fn seam_caller_type(name: &str) -> String {
+    RustNames::named(name).caller_type()
+}
+
 /// The type a statechart that imports the seam whose document is named `name`,
 /// through its unit `unit`, holds a byte string or a text of `ty` in to pass
 /// it to the seam (the amendment of docs/adr/0170 for a call that carries a

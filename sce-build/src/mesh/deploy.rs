@@ -1764,6 +1764,11 @@ pub struct DeviceConfig {
     pub transports: TransportConfigs,
     /// State machines deployed on this device.
     pub machines: HashMap<String, MachineConfig>,
+    /// The server programs of this device, each by its name: what serves its
+    /// keyed pools, whose composition root `orchestrate --server` writes
+    /// (docs/adr/0238, D1).
+    #[serde(default)]
+    pub servers: BTreeMap<String, crate::mesh::server_program::ServerProgramConfig>,
 }
 
 /// Device-level transport config block.
@@ -4378,6 +4383,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_store_bindings(&cfg)?;
     validate_journal(&cfg)?;
     crate::mesh::subscribable::validate(&cfg)?;
+    crate::mesh::server_program::validate(&cfg)?;
     validate_machine_config_sources(&cfg)?;
     validate_receipt(&cfg)?;
     validate_retry_policy(&cfg)?;

@@ -15170,7 +15170,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (767 codes)
+## Appendix — `DiagnosticCode` index (769 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15720,6 +15720,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-invalid-members` | Mesh Deploy |
 | `mesh/deploy-invalid-journal` | Mesh Deploy |
 | `mesh/deploy-invalid-subscribable` | Mesh Deploy |
+| `mesh/deploy-invalid-server` | Mesh Deploy |
 | `mesh/deploy-subscribable-audience-not-open` | Mesh Deploy |
 | `mesh/deploy-subscribable-not-durable` | Mesh Deploy |
 | `mesh/deploy-subscribable-unsigned` | Mesh Deploy |
@@ -15856,6 +15857,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/codegen-subscriptions-unsupported` | Mesh Codegen |
 | `mesh/codegen-subscribable-mismatch` | Mesh Codegen |
 | `mesh/codegen-subscribable-cursors-exceed-body` | Mesh Codegen |
+| `mesh/codegen-server-unsupported` | Mesh Codegen |
 | `formal/no-translation` | Formal |
 | `formal/property-refused` | Formal |
 | `type-param/kind-not-parametric` | Validation |

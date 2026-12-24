@@ -4077,6 +4077,12 @@ pub enum DiagnosticCode {
     /// joins to the machine.
     #[serde(rename = "mesh/deploy-invalid-subscribable")]
     MeshDeployInvalidSubscribable,
+    /// A server program of a device (`servers:`, docs/adr/0238, D1) that
+    /// cannot be generated as written: a number out of its range, a machine no
+    /// one program of the device serves, or a key its machines need left out,
+    /// or written though none reads it.
+    #[serde(rename = "mesh/deploy-invalid-server")]
+    MeshDeployInvalidServer,
     /// An audience of a machine's `subscribable:` names a machine that is not
     /// open (docs/adr/0152, D1).
     #[serde(rename = "mesh/deploy-subscribable-audience-not-open")]
@@ -4745,6 +4751,10 @@ pub enum DiagnosticCode {
     /// Mesh core serves no subscription: every backend but Rust (D9).
     #[serde(rename = "mesh/codegen-subscriptions-unsupported")]
     MeshCodegenSubscriptionsUnsupported,
+    /// A machine of a server program (docs/adr/0238, D1) whose document asks
+    /// its host for what no generated server gives.
+    #[serde(rename = "mesh/codegen-server-unsupported")]
+    MeshCodegenServerUnsupported,
     /// A value of a machine's `subscribable:` that its document does not hold
     /// as the entry says (docs/adr/0152, D1).
     #[serde(rename = "mesh/codegen-subscribable-mismatch")]
@@ -5780,6 +5790,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployInvalidJournal,
         // ADR 0152, D1 and D9: what may be subscribed, to whom, and on what machine
         MeshDeployInvalidSubscribable,
+        // ADR 0238, D1: a server program that cannot be generated as declared
+        MeshDeployInvalidServer,
         MeshDeploySubscribableAudienceNotOpen,
         MeshDeploySubscribableNotDurable,
         MeshDeploySubscribableUnsigned,
@@ -5947,6 +5959,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0152, D1 and D4: a value the document does not hold as written, cursors past a body
         MeshCodegenSubscribableMismatch,
         MeshCodegenSubscribableCursorsExceedBody,
+        // ADR 0238, D1: a machine that asks for what no generated server gives
+        MeshCodegenServerUnsupported,
         // Mesh Io
         MeshIo,
         // Forge generated-source drift detection (SCE Protocol-Synthesis RFC §synth-6.2.6)
@@ -6898,6 +6912,9 @@ impl DiagnosticCode {
                 Some("ADR 0152 D9")
             }
             MeshCodegenJournalMismatch | GenerateJournalFactsInChild => Some("ADR 0114 D1"),
+
+            // ── A server program a deployment declares (docs/adr/0238, D1) ──
+            MeshDeployInvalidServer | MeshCodegenServerUnsupported => Some("ADR 0238 D1"),
 
             // ── A machine that reads a person (docs/adr/0116, D10) ──
             MeshCodegenPrincipalUnproved => Some("ADR 0116 D10"),
@@ -7923,6 +7940,7 @@ impl DiagnosticCode {
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
             | MeshDeploySubscribableUnsigned
+            | MeshDeployInvalidServer
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -8061,6 +8079,7 @@ impl DiagnosticCode {
             | MeshCodegenSubscriptionsUnsupported
             | MeshCodegenSubscribableMismatch
             | MeshCodegenSubscribableCursorsExceedBody
+            | MeshCodegenServerUnsupported
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered
@@ -8807,6 +8826,7 @@ impl DiagnosticCode {
             MeshDeploySubscribableAudienceNotOpen => "mesh/deploy-subscribable-audience-not-open",
             MeshDeploySubscribableNotDurable => "mesh/deploy-subscribable-not-durable",
             MeshDeploySubscribableUnsigned => "mesh/deploy-subscribable-unsigned",
+            MeshDeployInvalidServer => "mesh/deploy-invalid-server",
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
             MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
@@ -9023,6 +9043,7 @@ impl DiagnosticCode {
             MeshCodegenSubscribableCursorsExceedBody => {
                 "mesh/codegen-subscribable-cursors-exceed-body"
             }
+            MeshCodegenServerUnsupported => "mesh/codegen-server-unsupported",
             MeshIo => "mesh/io",
             ForgeSourceHashMismatch => "forge/source-hash-mismatch",
             ForgeSourceHashInputUncovered => "forge/source-hash-input-uncovered",
@@ -25006,6 +25027,30 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:2184ad5f8a8d433c","code":"mesh/deploy-invalid-subscribable","stage":"mesh-deploy","spec":"ADR 0152 D1","message":"machine 'rooms': the machine 'tablet' in the audience of `subscribable:` entry 'board' in deploy.yaml cannot be kept — no binding of each side joins the two machines: an instance subscribes on the binding it dials, and the server answers on its own.","actual":"tablet"}"#,
             ),
             (
+                "mesh/deploy-invalid-server",
+                DeployError::InvalidServer(Box::new(crate::mesh::error::InvalidServerPayload {
+                    device: "host".into(),
+                    server: "desk".into(),
+                    keys: vec!["lease".into(), "renew_every_ms".into()],
+                    value: None,
+                    reason: "it is 5000, and a lease that lasts 5000 ms is over before it is renewed".into(),
+                }))
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b8fe1f38f11011a0","code":"mesh/deploy-invalid-server","stage":"mesh-deploy","spec":"ADR 0238 D1","message":"server 'desk' of device 'host': its `lease.renew_every_ms:` in deploy.yaml cannot be kept — it is 5000, and a lease that lasts 5000 ms is over before it is renewed."}"#,
+            ),
+            (
+                "mesh/deploy-invalid-server",
+                DeployError::InvalidServer(Box::new(crate::mesh::error::InvalidServerPayload {
+                    device: "host".into(),
+                    server: "desk".into(),
+                    keys: vec!["machines".into()],
+                    value: Some("clock".into()),
+                    reason: "'clock' is no keyed pool (`sessions:`), which is what a server serves; a machine that is one session declares `sessions: { key_from: none }`".into(),
+                }))
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c08f1290f67de855","code":"mesh/deploy-invalid-server","stage":"mesh-deploy","spec":"ADR 0238 D1","message":"server 'desk' of device 'host': 'clock' of its `machines:` in deploy.yaml cannot be kept — 'clock' is no keyed pool (`sessions:`), which is what a server serves; a machine that is one session declares `sessions: { key_from: none }`.","actual":"clock"}"#,
+            ),
+            (
                 "mesh/deploy-subscribable-audience-not-open",
                 DeployError::SubscribableAudienceNotOpen {
                     machine: "rooms".into(),
@@ -26617,6 +26662,16 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:fffdedf8427da70a","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms': `subscribable:` entry 'my_tasks' in deploy.yaml names a variable that holds the view 'Tasks': the Rust host core serves a published variable of a record's type, kept as one row (docs/adr/0152, D9).","actual":"my_tasks"}"#,
+            ),
+            (
+                "mesh/codegen-server-unsupported",
+                CodegenError::ServerUnsupported {
+                    server: "desk".into(),
+                    machine: "orders".into(),
+                    reason: "calls a function of its host (`<sce:action>` in 'orders'), and a server is given functions only as the body of a seam".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:9c9f6262feff9cf1","code":"mesh/codegen-server-unsupported","stage":"mesh-codegen","spec":"ADR 0238 D1","message":"server 'desk' cannot be generated: its machine 'orders' calls a function of its host (`<sce:action>` in 'orders'), and a server is given functions only as the body of a seam (docs/adr/0238, D1).","actual":"orders"}"#,
             ),
             (
                 "mesh/codegen-subscribable-mismatch",
@@ -28760,6 +28815,7 @@ mod tests {
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
             | MeshDeploySubscribableUnsigned
+            | MeshDeployInvalidServer
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigInvalid
@@ -28911,6 +28967,7 @@ mod tests {
             | MeshCodegenSubscriptionsUnsupported
             | MeshCodegenSubscribableMismatch
             | MeshCodegenSubscribableCursorsExceedBody
+            | MeshCodegenServerUnsupported
             | MeshIo
             // ── §synth-6.2.6 generated-source drift (B9). Repair is the
             //    deterministic `sce-codegen <regen-command>` — no
@@ -29857,6 +29914,7 @@ mod tests {
                 | MeshDeploySubscribableAudienceNotOpen
                 | MeshDeploySubscribableNotDurable
                 | MeshDeploySubscribableUnsigned
+                | MeshDeployInvalidServer
                 | MeshDeploySessionsKeyNotInRequest
                 | MeshDeployConfigMissing
                 | MeshDeployConfigUnknown
@@ -29985,6 +30043,7 @@ mod tests {
                 | MeshCodegenSubscriptionsUnsupported
                 | MeshCodegenSubscribableMismatch
                 | MeshCodegenSubscribableCursorsExceedBody
+                | MeshCodegenServerUnsupported
                 | MeshIo
                 // B9 §synth-6.2.6 generated-source drift detection
                 | ForgeSourceHashMismatch
@@ -30126,9 +30185,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            767,
+            769,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 767 distinct variants to match the DiagnosticCode \
+             expected 769 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -31251,6 +31310,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
             | MeshDeploySubscribableUnsigned
+            | MeshDeployInvalidServer
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -31389,6 +31449,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshCodegenSubscriptionsUnsupported
             | MeshCodegenSubscribableMismatch
             | MeshCodegenSubscribableCursorsExceedBody
+            | MeshCodegenServerUnsupported
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered

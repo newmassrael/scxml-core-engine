@@ -1606,6 +1606,42 @@ pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
     )
 }
 
+/// A seam a Rust machine imports, by the names its host answers it with
+/// ([`rust_seams_trait`]): what a program that builds the host of its own
+/// names (docs/adr/0238, D1).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HostSeam {
+    /// The name of the seam's document.
+    pub name: String,
+    /// The method of the host that answers it.
+    pub accessor: String,
+    /// The generated module of the seam, a sibling of the machine's.
+    pub unit: String,
+    /// The trait of its operations as the machine calls them.
+    pub calls: String,
+    /// Its checked caller, which a body and a world make.
+    pub caller: String,
+}
+
+/// The seams `model` imports, each once per import, in the order of their
+/// aliases.
+pub(crate) fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
+    model
+        .imported_seams
+        .values()
+        .map(|imported| {
+            let (calls, _) = crate::forge::generator::seam_caller_names(&imported.seam.name);
+            HostSeam {
+                name: imported.seam.name.clone(),
+                accessor: accessor(&imported.alias),
+                unit: crate::filters::to_snake_case(imported.seam.name.clone()),
+                calls,
+                caller: crate::forge::generator::seam_caller_type(&imported.seam.name),
+            }
+        })
+        .collect()
+}
+
 /// Whether a call of an operation that waits is made by an `<invoke>` of
 /// `model` (docs/adr/0243, D1).
 pub(crate) fn makes_waiting_calls(model: &SCXMLModel) -> bool {

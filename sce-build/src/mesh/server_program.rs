@@ -1,0 +1,1980 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A server program a deployment declares (docs/adr/0238, D1): a device's `servers:`, each a
+//! process that serves keyed pools of the device, and the composition root
+//! `orchestrate --deploy <deploy.yaml> --server <name>` writes for one.
+//!
+//! ```yaml
+//! topology:
+//!   host:
+//!     machines: { orders: { ... }, stock: { ... } }
+//!     servers:
+//!       desk:
+//!         machines: [orders, stock]                   # each a keyed pool of the device
+//!         lease: { ttl_ms: 15000, renew_every_ms: 5000 }
+//!         store: sealed                               # or `clear`
+//!         stop_within_ms: 20000
+//!         read_every_ms: 250                          # a machine follows a journal, or is bound
+//!                                                     # over the store
+//!         key_pins: first_use                         # a binding is under the `key` authenticator
+//!         destinations: [{ url: "https://api.example" }]        # or `public_internet`
+//!         exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+//!         audit: { access: { checkpoint_every: 100, retain_days: 365, personal: pseudonymised } }
+//!         seams: { tracker: { body: "my_parts::Pull", world: "my_parts::Source" } }
+//!         seam_threads: 4                             # a call of a seam waits
+//! ```
+//!
+//! A value is a key of the declaration when every run of the deployment shares it, when the
+//! processes of one store must agree on it, or when the build reads it. A value that belongs to
+//! the one place a process runs in (the store's file, a certificate, where a secret is kept) is
+//! none: the program reads it once at start from a configuration file, whose JSON Schema is
+//! written beside the root ([`config_schema`]).
+//!
+//! Nothing here has a default. A key that is needed only beside another part of the deployment is
+//! refused where that part is absent, so what is written is what the program does. What the
+//! deployment alone decides is judged where it is read ([`validate`]); what a machine's document
+//! asks of its server is judged where the root is generated ([`generate`]): a key the declaration
+//! must write for it by `mesh/deploy-invalid-server`, and what no generated server does by
+//! `mesh/codegen-server-unsupported`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::forge::seam_call::HostSeam;
+use crate::forge::standard_host;
+use crate::generator::{GeneratedOutput, Language};
+use crate::mesh::deploy::{
+    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, MAX_MESH_MILLIS,
+};
+use crate::mesh::error::{CodegenError, DeployError, InvalidServerPayload, MeshError};
+use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
+use crate::model::{Invoke, SCXMLModel};
+
+/// The word of `destinations:` that admits every host of the public internet.
+const PUBLIC_INTERNET: &str = "public_internet";
+
+/// The authenticators that prove a name by the pin the server's credential store keeps of it
+/// (SCE_MESH.md section 22.5): an installation digest, or a key.
+const PINNING_AUTHENTICATORS: [&str; 2] = ["install", "key"];
+
+/// One entry of a device's `servers:`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerProgramConfig {
+    /// The machines the program serves, each a keyed pool (`sessions:`) of the device.
+    pub machines: Vec<String>,
+    /// How a process holds a session (docs/adr/0107, D4).
+    pub lease: LeaseConfig,
+    /// Whether the store seals what it keeps (docs/adr/0109, D6).
+    pub store: StoreForm,
+    /// How long an orderly stop may take.
+    pub stop_within_ms: u64,
+    /// How long a followed journal or a queue of the store may go unread: another process of the
+    /// store that writes to one tells this one nothing. Written exactly when a machine follows a
+    /// journal or is bound over the store.
+    #[serde(default)]
+    pub read_every_ms: Option<u64>,
+    /// How the `key` authenticator learns a client's key. Written exactly when an address the
+    /// machines accept is under it.
+    #[serde(default)]
+    pub key_pins: Option<KeyPins>,
+    /// Where the HTTP requests of the machines may go (docs/adr/0109, D4). Written exactly when a
+    /// machine makes one.
+    #[serde(default)]
+    pub destinations: Option<Destinations>,
+    /// What the servers the machines' exchanges reach keep (docs/adr/0150, D6). Written exactly
+    /// when a machine starts `sce-host-http-exchange`.
+    #[serde(default)]
+    pub exchanges: Option<ExchangesConfig>,
+    /// The streams of the audit log (docs/adr/0109, D14). Written exactly when a machine appends.
+    #[serde(default)]
+    pub audit: Option<BTreeMap<String, AuditStreamConfig>>,
+    /// The body and the world of each seam the machines import, by the name of the seam's
+    /// document.
+    #[serde(default)]
+    pub seams: BTreeMap<String, SeamPartsConfig>,
+    /// How many calls of seams that wait run at once. Written exactly when a machine makes one.
+    #[serde(default)]
+    pub seam_threads: Option<u32>,
+}
+
+/// `lease:` of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseConfig {
+    /// How long a lease lasts unless it is renewed: how long a session of a process that died
+    /// waits for another.
+    pub ttl_ms: u64,
+    /// How long after its last renewal a lease is renewed, below `ttl_ms`.
+    pub renew_every_ms: u64,
+}
+
+/// `store:` of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreForm {
+    /// What the sessions hold is written as it is.
+    Clear,
+    /// Every value is sealed under a key of the store's own ring.
+    Sealed,
+}
+
+/// `key_pins:` of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyPins {
+    /// A name is pinned to the key that signed its first exchange.
+    FirstUse,
+    /// A name is taken only under the key the configuration registers for it.
+    Registered,
+}
+
+/// `exchanges:` of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExchangesConfig {
+    pub idempotency_window_ms: u64,
+    pub jitter_pct: u8,
+}
+
+/// One stream of `audit:`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditStreamConfig {
+    /// A signed checkpoint every this many rows; 0 signs only at a stop.
+    pub checkpoint_every: u64,
+    pub retain_days: u32,
+    pub personal: PersonalForm,
+}
+
+/// How a stream of the audit log writes a value marked personal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonalForm {
+    Pseudonymised,
+    Clear,
+}
+
+/// What a server calls a seam with: two Rust types, each by its path from the generated root.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamPartsConfig {
+    /// The body, which starts at its `Default`: a body holds no value of the deployment.
+    pub body: String,
+    /// The world below it, opened from the configuration (`sce_rust_server::SeamWorld`).
+    pub world: String,
+}
+
+/// `destinations:` of a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destinations {
+    PublicInternet,
+    Only(Vec<DestinationConfig>),
+}
+
+/// One destination a machine's requests may go to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestinationConfig {
+    /// `https://<host>[:<port>]`, or `http://`; the host a name, `*.` before a name for every
+    /// name below it, or an address.
+    pub url: String,
+    /// The special-purpose networks it may reach, each a CIDR block.
+    #[serde(default)]
+    pub reaching: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for Destinations {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Reading;
+        impl<'de> serde::de::Visitor<'de> for Reading {
+            type Value = Destinations;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("`public_internet`, or a list of the destinations a request may go to")
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Destinations, E> {
+                if text == PUBLIC_INTERNET {
+                    Ok(Destinations::PublicInternet)
+                } else {
+                    Err(E::invalid_value(serde::de::Unexpected::Str(text), &self))
+                }
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Destinations, A::Error> {
+                let mut listed = Vec::new();
+                while let Some(destination) = seq.next_element()? {
+                    listed.push(destination);
+                }
+                Ok(Destinations::Only(listed))
+            }
+        }
+        deserializer.deserialize_any(Reading)
+    }
+}
+
+impl DestinationConfig {
+    /// The scheme, the host and the port `url` names, or why it names none.
+    fn origin(&self) -> Result<(&'static str, &str, u16), String> {
+        let (scheme, rest, default_port) = if let Some(rest) = self.url.strip_prefix("https://") {
+            ("https", rest, 443)
+        } else if let Some(rest) = self.url.strip_prefix("http://") {
+            ("http", rest, 80)
+        } else {
+            return Err(format!(
+                "'{}' begins with neither https:// nor http://",
+                self.url
+            ));
+        };
+        // An address of IPv6 is written in brackets (RFC 3986, section 3.2.2), and a colon after
+        // them, or the one colon of any other host, begins the port.
+        let (host, port) = match rest.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+            Some((address, after)) => (address, after),
+            None => rest.split_at(rest.find(':').unwrap_or(rest.len())),
+        };
+        let port = match port.strip_prefix(':') {
+            Some(port) => port.parse().ok().filter(|port| *port > 0),
+            None => port.is_empty().then_some(default_port),
+        };
+        match port {
+            Some(port)
+                if !host.is_empty()
+                    && !host.contains(['/', '?', '#', '@'])
+                    && !host.contains(char::is_whitespace) =>
+            {
+                Ok((scheme, host, port))
+            }
+            _ => Err(format!(
+                "'{}' is not a scheme, a host and a port: a path, a query or a user is no part of \
+                 a destination",
+                self.url
+            )),
+        }
+    }
+}
+
+/// Whether `block` is a CIDR block.
+fn is_network(block: &str) -> bool {
+    block.split_once('/').is_some_and(|(address, prefix)| {
+        let widest = match address.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(_)) => 32,
+            Ok(std::net::IpAddr::V6(_)) => 128,
+            Err(_) => return false,
+        };
+        prefix.parse::<u8>().is_ok_and(|prefix| prefix <= widest)
+    })
+}
+
+/// Whether `path` is the path of a Rust type: identifiers joined by `::`.
+fn is_rust_path(path: &str) -> bool {
+    let path = path.strip_prefix("::").unwrap_or(path);
+    path.split("::").all(|segment| {
+        let mut chars = segment.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The `listen` of a binding the machine accepts its peer on, if it does.
+fn accepted_on(binding: &BindingConfig) -> Option<&str> {
+    (binding.transport == "https")
+        .then(|| binding.extra.get("listen")?.as_str())
+        .flatten()
+}
+
+fn word<'a>(binding: &'a BindingConfig, key: &str) -> Option<&'a str> {
+    binding.extra.get(key)?.as_str()
+}
+
+/// What an address a server takes is held to by every binding declared on it.
+#[derive(Debug, Clone, PartialEq)]
+struct Door<'a> {
+    machine: &'a str,
+    authenticator: &'a str,
+    sign: Option<&'a str>,
+    fresh: Option<&'a serde_yaml_ng::Value>,
+}
+
+/// A machine's bindings in target order.
+fn bindings(machine: &MachineConfig) -> BTreeMap<&str, &BindingConfig> {
+    machine
+        .bindings
+        .iter()
+        .map(|(target, binding)| (target.as_str(), binding))
+        .collect()
+}
+
+/// The addresses `server` accepts its machines' peers on, by their `listen`.
+fn doors<'a>(
+    device: &'a DeviceConfig,
+    server: &'a ServerProgramConfig,
+) -> BTreeMap<&'a str, Door<'a>> {
+    let mut doors = BTreeMap::new();
+    for name in &server.machines {
+        let Some(machine) = device.machines.get(name) else {
+            continue;
+        };
+        for binding in bindings(machine).into_values() {
+            if let Some(listen) = accepted_on(binding) {
+                doors
+                    .entry(listen)
+                    .or_insert_with(|| door_of(name, binding));
+            }
+        }
+    }
+    doors
+}
+
+fn door_of<'a>(machine: &'a str, binding: &'a BindingConfig) -> Door<'a> {
+    Door {
+        machine,
+        authenticator: word(binding, "authenticator").unwrap_or(DEFAULT_AUTHENTICATOR),
+        sign: word(binding, "sign"),
+        fresh: binding.extra.get("fresh_ms"),
+    }
+}
+
+/// Refuse what a deployment's `servers:` says that cannot be generated, as the module's
+/// documentation lists it. Walks devices, servers and machines in name order, so the refusal
+/// reported first is the same on every run.
+pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
+    let devices: BTreeMap<&String, &DeviceConfig> = cfg.topology.iter().collect();
+    // `--server` names a server of the deployment and no device, so a name is one server's.
+    let mut named: BTreeMap<&str, &str> = BTreeMap::new();
+    for (device_name, device) in devices {
+        let mut served: BTreeMap<&str, &str> = BTreeMap::new();
+        for (name, server) in &device.servers {
+            let at = Place {
+                device: device_name,
+                server: name,
+            };
+            if !crate::limits::is_name(name) {
+                return Err(at.refuse(
+                    &[],
+                    "a server's name is a lower-case letter, then lower-case letters, digits and \
+                     underscores, since it names the files the program is generated as",
+                ));
+            }
+            if let Some(other) = named.insert(name, device_name) {
+                return Err(at.refuse(
+                    &[],
+                    format!(
+                        "device '{other}' declares a server of the same name, and `--server` \
+                         names one by its name alone"
+                    ),
+                ));
+            }
+            validate_numbers(&at, server)?;
+            validate_machines(&at, cfg, device, server, &mut served)?;
+            validate_parts(&at, server)?;
+        }
+    }
+    Ok(())
+}
+
+/// The server a refusal is of.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    device: &'a str,
+    server: &'a str,
+}
+
+impl Place<'_> {
+    fn refuse(&self, keys: &[&str], reason: impl Into<String>) -> DeployError {
+        self.refuse_value(keys, None, reason)
+    }
+
+    /// A refusal of the item `value` of the list at `keys`.
+    fn refuse_value(
+        &self,
+        keys: &[&str],
+        value: Option<&str>,
+        reason: impl Into<String>,
+    ) -> DeployError {
+        DeployError::InvalidServer(Box::new(InvalidServerPayload {
+            device: self.device.to_string(),
+            server: self.server.to_string(),
+            keys: keys.iter().map(|key| (*key).to_string()).collect(),
+            value: value.map(str::to_string),
+            reason: reason.into(),
+        }))
+    }
+}
+
+fn validate_numbers(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), DeployError> {
+    let lease = server.lease;
+    let seams = server.seam_threads.map(u64::from);
+    let window = server
+        .exchanges
+        .map(|exchanges| exchanges.idempotency_window_ms);
+    let bounded: [(&[&str], Option<u64>, u64); 6] = [
+        (&["lease", "ttl_ms"], Some(lease.ttl_ms), MAX_MESH_MILLIS),
+        (
+            &["lease", "renew_every_ms"],
+            Some(lease.renew_every_ms),
+            MAX_MESH_MILLIS,
+        ),
+        (
+            &["stop_within_ms"],
+            Some(server.stop_within_ms),
+            MAX_MESH_MILLIS,
+        ),
+        (&["read_every_ms"], server.read_every_ms, MAX_MESH_MILLIS),
+        (&["seam_threads"], seams, u64::from(u32::MAX)),
+        (
+            &["exchanges", "idempotency_window_ms"],
+            window,
+            MAX_MESH_MILLIS,
+        ),
+    ];
+    for (keys, number, most) in bounded {
+        if let Some(number) = number.filter(|number| !(1..=most).contains(number)) {
+            return Err(at.refuse(keys, format!("it is {number}, and it holds 1 to {most}")));
+        }
+    }
+    if lease.renew_every_ms >= lease.ttl_ms {
+        return Err(at.refuse(
+            &["lease", "renew_every_ms"],
+            format!(
+                "it is {}, and a lease that lasts {} ms is over before it is renewed",
+                lease.renew_every_ms, lease.ttl_ms
+            ),
+        ));
+    }
+    if let Some(jitter) = server
+        .exchanges
+        .map(|exchanges| exchanges.jitter_pct)
+        .filter(|jitter| *jitter > 100)
+    {
+        return Err(at.refuse(
+            &["exchanges", "jitter_pct"],
+            format!("it is {jitter}, and a wait is spread by at most the whole of itself, 100"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_machines<'a>(
+    at: &Place<'a>,
+    cfg: &DeployConfig,
+    device: &'a DeviceConfig,
+    server: &'a ServerProgramConfig,
+    served: &mut BTreeMap<&'a str, &'a str>,
+) -> Result<(), DeployError> {
+    if server.machines.is_empty() {
+        return Err(at.refuse(
+            &["machines"],
+            "it names no machine, and a server serves one",
+        ));
+    }
+    let mut doors: BTreeMap<&str, Door<'_>> = BTreeMap::new();
+    // The peers whose names a pin proves, each with the authenticator it is of and the machine
+    // that binds the peer under it.
+    let mut pinned: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut sources: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut reads = None;
+    for name in &server.machines {
+        let refuse = |reason: String| at.refuse_value(&["machines"], Some(name), reason);
+        let Some(machine) = device.machines.get(name) else {
+            return Err(refuse(format!(
+                "'{name}' is no machine of the device, whose machines one program serves"
+            )));
+        };
+        if let Some(other) = served.insert(name, at.server) {
+            return Err(refuse(if other == at.server {
+                format!("it names '{name}' twice")
+            } else {
+                format!(
+                    "'{name}' is served by '{other}' as well: a machine's sessions are taken by the \
+                     processes of one server"
+                )
+            }));
+        }
+        let Some(source) = machine.source_path() else {
+            return Err(refuse(format!(
+                "'{name}' names no `source:`, and the program is generated from the documents of its \
+                 machines"
+            )));
+        };
+        if let Some(other) = sources.insert(source, name) {
+            return Err(refuse(format!(
+                "'{name}' and '{other}' are the one document {source}, whose generated files are \
+                 one machine's"
+            )));
+        }
+        if machine.sessions.is_none() {
+            return Err(refuse(format!(
+                "'{name}' is no keyed pool (`sessions:`), which is what a server serves; a machine \
+                 that is one session declares `sessions: {{ key_from: none }}`"
+            )));
+        }
+        let mut over_store = false;
+        for (target, binding) in bindings(machine) {
+            if binding.transport == "store" {
+                over_store = true;
+                continue;
+            }
+            let Some(listen) = accepted_on(binding) else {
+                return Err(refuse(format!(
+                    "'{name}' is bound to '{target}' over `{}`{}, and a generated server takes \
+                     `https` bindings it accepts (`listen:`) and `store` bindings",
+                    binding.transport,
+                    if binding.transport == "https" {
+                        " as the side that dials"
+                    } else {
+                        ""
+                    }
+                )));
+            };
+            let door = door_of(name, binding);
+            if PINNING_AUTHENTICATORS.contains(&door.authenticator) {
+                let (proof, other) = *pinned
+                    .entry(target)
+                    .or_insert((door.authenticator, name.as_str()));
+                if proof != door.authenticator {
+                    return Err(refuse(format!(
+                        "'{name}' has '{target}' prove its name by `{}` and '{other}' by `{proof}`, \
+                         and a server keeps one pin of a name, so the one it took first would refuse \
+                         the other",
+                        door.authenticator
+                    )));
+                }
+            }
+            match doors.get(listen) {
+                None => {
+                    doors.insert(listen, door);
+                }
+                Some(held) if held.machine != door.machine => {
+                    return Err(refuse(format!(
+                        "'{name}' and '{}' are both bound on `listen: {listen}`, and one address \
+                         leads to one machine",
+                        held.machine
+                    )));
+                }
+                Some(held) if *held != door => {
+                    return Err(refuse(format!(
+                        "the bindings of '{name}' on `listen: {listen}` name different \
+                         `authenticator:`, `sign:` or `fresh_ms:`, and one address keeps one of each"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        let publishes = machine
+            .subscribable
+            .as_ref()
+            .is_some_and(|values| !values.is_empty());
+        let open = machine
+            .bindings
+            .keys()
+            .any(|target| cfg.is_open_machine(target.name()));
+        if over_store && (publishes || open) {
+            return Err(refuse(format!(
+                "'{name}' is bound over the store and {}, and the Rust host core serves the two \
+                 as two kinds of pool",
+                if publishes {
+                    "publishes values (`subscribable:`)"
+                } else {
+                    "accepts an open machine"
+                }
+            )));
+        }
+        if publishes && server.store == StoreForm::Sealed {
+            return Err(refuse(format!(
+                "'{name}' publishes values (`subscribable:`), which a sealed store does not keep"
+            )));
+        }
+        if reads.is_none() && over_store {
+            reads = Some(format!("'{name}' is bound over the store"));
+        }
+        if reads.is_none() && !machine.follows.is_empty() {
+            reads = Some(format!("'{name}' follows a journal"));
+        }
+    }
+    let keyed = doors
+        .iter()
+        .find(|(_, door)| door.authenticator == "key")
+        .map(|(listen, _)| format!("`listen: {listen}` is under the `key` authenticator"));
+    written_exactly_when(
+        at,
+        "read_every_ms",
+        server.read_every_ms.is_some(),
+        reads.as_deref(),
+        "no machine of the server follows a journal or is bound over the store",
+    )?;
+    written_exactly_when(
+        at,
+        "key_pins",
+        server.key_pins.is_some(),
+        keyed.as_deref(),
+        "no address of the server is under the `key` authenticator",
+    )
+}
+
+/// Refuse the key `key` left out though `needed` says why it is not, or written though nothing
+/// needs it, as `idle` says.
+fn written_exactly_when(
+    at: &Place<'_>,
+    key: &str,
+    written: bool,
+    needed: Option<&str>,
+    idle: &str,
+) -> Result<(), DeployError> {
+    match (needed, written) {
+        (Some(why), false) => Err(at.refuse(
+            &[key],
+            format!("{why}, so the server writes `{key}:`, which has no default"),
+        )),
+        (None, true) => Err(at.refuse(&[key], format!("{idle}, so nothing reads `{key}:`"))),
+        _ => Ok(()),
+    }
+}
+
+fn validate_parts(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), DeployError> {
+    if let Some(Destinations::Only(listed)) = &server.destinations {
+        if listed.is_empty() {
+            return Err(at.refuse(
+                &["destinations"],
+                "it lists no destination, and a machine whose requests may go nowhere makes none",
+            ));
+        }
+        for destination in listed {
+            let refuse = |reason: String| at.refuse(&["destinations"], reason);
+            destination.origin().map_err(refuse)?;
+            if let Some(block) = destination.reaching.iter().find(|block| !is_network(block)) {
+                return Err(refuse(format!(
+                    "'{block}', which '{}' reaches, is no network of an address and a prefix \
+                     (10.0.0.0/8)",
+                    destination.url
+                )));
+            }
+        }
+    }
+    if let Some(streams) = &server.audit {
+        if streams.is_empty() {
+            return Err(at.refuse(&["audit"], "it names no stream, and an entry is of one"));
+        }
+        for (stream, kept) in streams {
+            if kept.retain_days == 0 {
+                return Err(at.refuse(
+                    &["audit", stream, "retain_days"],
+                    "it is 0, and an entry kept no day is written for no one",
+                ));
+            }
+        }
+    }
+    for (seam, parts) in &server.seams {
+        for (key, path) in [("body", &parts.body), ("world", &parts.world)] {
+            if !is_rust_path(path) {
+                return Err(at.refuse(
+                    &["seams", seam, key],
+                    format!("'{path}' is not the path of a Rust type (`my_parts::Pull`)"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What one machine of a server asks of it, read from the machine's document as the build reads
+/// it.
+#[derive(Debug, Clone)]
+pub struct MachinePart {
+    /// The machine, as deploy.yaml names it.
+    pub machine: String,
+    /// The name of its document, by which its types and its peer table are named.
+    pub document: String,
+    /// The generated module of its machine.
+    pub module: String,
+    /// The standard host operations it starts, or a machine it carries does.
+    pub operations: BTreeSet<String>,
+    pub seams: Vec<HostSeam>,
+    /// Whether a call it makes of a seam waits.
+    pub waits: bool,
+    /// Whether its deployment supplies it values.
+    pub configured: bool,
+}
+
+impl MachinePart {
+    /// What the machine `machine`, whose document is `model` in the file of stem `stem`, asks of
+    /// the server `server`.
+    ///
+    /// # Errors
+    ///
+    /// [`CodegenError::ServerUnsupported`] for a document that asks for what no generated server
+    /// gives.
+    pub fn of(
+        server: &str,
+        machine: &str,
+        stem: &str,
+        model: &SCXMLModel,
+    ) -> Result<Self, CodegenError> {
+        let refuse = |reason: String| CodegenError::ServerUnsupported {
+            server: server.to_string(),
+            machine: machine.to_string(),
+            reason,
+        };
+        let carried = model.with_carried_descendants();
+        if model.needs_script_engine {
+            return Err(refuse(
+                "runs a script engine, whose state no checkpoint of a session holds".to_string(),
+            ));
+        }
+        if model.principal.is_some() {
+            return Err(refuse(
+                "reads the person an instance acts for (`sce:principal`), whose proof a generated \
+                 server does not verify"
+                    .to_string(),
+            ));
+        }
+        if let Some(input) = crate::forge::turn_sample::inputs(model).next() {
+            return Err(refuse(format!(
+                "samples '{}' from its host as each turn opens (`sce:direction=\"in\"`), and no key \
+                 of a deployment says where a server reads it",
+                input.id
+            )));
+        }
+        if let Some(open) = model.variables.iter().find(|variable| variable.from_open) {
+            return Err(refuse(format!(
+                "is opened with a value of '{}' (`sce:from=\"open\"`), and a server opens a session \
+                 for whoever names its key",
+                open.id
+            )));
+        }
+        if crate::forge::native_action::document_has_duties(model) {
+            return Err(refuse(
+                "states a duty (`<sce:action sce:effect=\"duty\">`), whose performance no key of a \
+                 deployment names"
+                    .to_string(),
+            ));
+        }
+        for held in &carried {
+            let acts = crate::forge::native_action::document_has_native_actions(held);
+            // An act of a machine that imports a seam is a call of an operation of one; any other
+            // is a function of the host's.
+            if acts && held.imported_seams.is_empty() {
+                return Err(refuse(format!(
+                    "calls a function of its host (`<sce:action>` in '{}'), and a server is given \
+                     functions only as the body of a seam",
+                    held.name
+                )));
+            }
+            if let Some(child) =
+                held.states
+                    .values()
+                    .flat_map(|state| &state.invokes)
+                    .find(|invoke| match invoke {
+                        Invoke::Scxml(started) => started.inline_child.is_none(),
+                        Invoke::Hybrid(_) => true,
+                        Invoke::MeshRpc(_) | Invoke::Unsupported(_) => false,
+                    })
+            {
+                return Err(refuse(format!(
+                    "starts at `<invoke id=\"{}\">` a machine its document does not carry, which \
+                     the root holds no module of",
+                    child.base().invoke_id
+                )));
+            }
+        }
+        if let Some(child) = carried
+            .iter()
+            .skip(1)
+            .find(|child| !child.imported_seams.is_empty())
+        {
+            return Err(refuse(format!(
+                "carries '{}', which calls a seam through a host of its own, and a server gives \
+                 the machines it serves theirs",
+                child.name
+            )));
+        }
+        let operations: BTreeSet<String> = carried
+            .iter()
+            .flat_map(|held| standard_host::types_used_by(held))
+            .collect();
+        if let Some(operation) = operations.iter().find(|operation| {
+            operation.starts_with("sce-host-notify-")
+                || operation.as_str() == crate::forge::model_answer::MODEL_GENERATE
+        }) {
+            return Err(refuse(format!(
+                "starts `{operation}`, which the reference host of a server has no adapter for \
+                 (docs/SCE_SERVER_DEPLOY.md, section 4)"
+            )));
+        }
+        Ok(Self {
+            machine: machine.to_string(),
+            document: model.name.clone(),
+            module: format!("{stem}_sm"),
+            operations,
+            seams: crate::forge::seam_call::rust_host_seams(model),
+            waits: crate::forge::seam_call::makes_waiting_calls(model),
+            configured: model
+                .variables
+                .iter()
+                .any(|variable| variable.from_deployment),
+        })
+    }
+
+    fn starts(&self, operation: &str) -> bool {
+        self.operations.contains(operation)
+    }
+}
+
+/// The operations that send a request to another server.
+const REQUESTS: [&str; 2] = ["sce-host-http-fetch", "sce-host-http-exchange"];
+/// The operations over a key the configuration may give (`keys`).
+const KEYED: [&str; 7] = [
+    "sce-host-cose-sign1",
+    "sce-host-cose-verify1",
+    "sce-host-cose-encrypt0",
+    "sce-host-cose-decrypt0",
+    "sce-host-key-derive",
+    "sce-host-mac",
+    "sce-host-mac-verify",
+];
+/// The operations over the key ring the store keeps.
+const RINGED: [&str; 6] = [
+    "sce-host-key-derive",
+    "sce-host-key-generate",
+    "sce-host-key-import",
+    "sce-host-key-public",
+    "sce-host-key-retire",
+    crate::forge::audit_entry::AUDIT_APPEND,
+];
+
+/// A server of a deployment, found by its name.
+#[derive(Debug, Clone, Copy)]
+pub struct Declared<'a> {
+    cfg: &'a DeployConfig,
+    device_name: &'a str,
+    device: &'a DeviceConfig,
+    name: &'a str,
+    server: &'a ServerProgramConfig,
+}
+
+/// The names of the servers `cfg` declares, in order.
+pub fn names(cfg: &DeployConfig) -> BTreeSet<&str> {
+    cfg.topology
+        .values()
+        .flat_map(|device| device.servers.keys().map(String::as_str))
+        .collect()
+}
+
+/// The server `cfg` declares under `name`, which is one device's ([`validate`]).
+pub fn declared<'a>(cfg: &'a DeployConfig, name: &str) -> Option<Declared<'a>> {
+    cfg.topology.iter().find_map(|(device_name, device)| {
+        let (name, server) = device.servers.get_key_value(name)?;
+        Some(Declared {
+            cfg,
+            device_name,
+            device,
+            name,
+            server,
+        })
+    })
+}
+
+/// An address, as the root states it.
+#[derive(Debug, Serialize)]
+struct ListenerContext<'a> {
+    listen: &'a str,
+    authenticator: &'a str,
+    key_pins: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+struct DestinationContext<'a> {
+    scheme: &'static str,
+    host: &'a str,
+    port: u16,
+    reaching: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
+struct SeamContext<'a> {
+    name: &'a str,
+    /// The binding of the root its world is held in.
+    world: String,
+    world_type: &'a str,
+}
+
+/// One seam of a machine's host.
+#[derive(Debug, Serialize)]
+struct HostSeamContext<'a> {
+    #[serde(flatten)]
+    seam: &'a HostSeam,
+    body_type: &'a str,
+    world_type: &'a str,
+    world: String,
+}
+
+#[derive(Debug, Serialize)]
+struct MachineContext<'a> {
+    machine: &'a str,
+    /// Its generated module, of which `<module>` without the suffix names what the root writes for
+    /// it.
+    module: String,
+    peers: String,
+    pascal: String,
+    seams: Vec<HostSeamContext<'a>>,
+    /// The file of the checked `config:`, beside the root.
+    embedded: Option<String>,
+    /// The path `config_file:` names.
+    read_from: Option<&'a str>,
+    operations: bool,
+    waits: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct BoundContext {
+    field: &'static str,
+    given: Option<u32>,
+}
+
+/// A module of the root: a file the set wrote beside it.
+#[derive(Debug, Serialize)]
+struct ModuleContext {
+    name: String,
+    /// The file, where the module's name does not lead to it.
+    path: Option<String>,
+}
+
+/// The named bounds a reference host serves its operations at, in the order of
+/// `sce_rust_host_features::NamedBounds`, whose fields the root writes each of: a bound added there
+/// and not here is a root that does not compile.
+const BOUNDS: [&str; 15] = [
+    "cose_payload",
+    "cose_signed",
+    "cose_plaintext",
+    "cose_sealed",
+    "mac_message",
+    "random_bytes",
+    "journal_page",
+    "journal_page_bytes",
+    "journal_origin",
+    "http_url",
+    "http_request_headers",
+    "http_request_body",
+    "http_response_headers",
+    "http_response_body",
+    "http_response_head",
+];
+
+/// The template of the root.
+const ROOT_TEMPLATE: &str = "mesh_router/rust/server_program.rs.jinja2";
+
+/// The file the root is written to: a Rust program's own.
+const ROOT_FILE: &str = "main.rs";
+
+/// `text` as an identifier of Rust: every other character an underscore.
+fn identifier(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// The file the JSON Schema of the configuration of the server `name` is written to.
+pub fn schema_file_name(name: &str) -> String {
+    format!("{name}.config.schema.json")
+}
+
+impl<'a> Declared<'a> {
+    /// The documents of its machines, each as deploy.yaml spells its `source:`.
+    pub fn sources(&self) -> Vec<&'a str> {
+        self.server
+            .machines
+            .iter()
+            .filter_map(|name| self.device.machines.get(name)?.source_path())
+            .collect()
+    }
+
+    /// Whether `machine` is one it serves.
+    pub fn serves(&self, machine: &str) -> bool {
+        self.server.machines.iter().any(|served| served == machine)
+    }
+
+    pub fn name(&self) -> &'a str {
+        self.name
+    }
+
+    /// Refuse a program in a language no server is written in, before a machine of it is
+    /// generated: a server's machines are keyed pools, which the Mesh core of any other language
+    /// refuses by a code of its own, and that refusal says nothing of the server.
+    ///
+    /// # Errors
+    ///
+    /// [`CodegenError::ServerUnsupported`], of the first machine the server lists.
+    pub fn refuse_language(&self, language: Language) -> Result<(), CodegenError> {
+        if language == Language::Rust {
+            return Ok(());
+        }
+        Err(CodegenError::ServerUnsupported {
+            server: self.name.to_string(),
+            machine: self.server.machines.first().cloned().unwrap_or_default(),
+            reason: format!(
+                "is generated for {}, and Rust alone has the host core a server is written over",
+                crate::forge::codegen_matrix::language_wire_name(language)
+            ),
+        })
+    }
+
+    /// Refuse a declaration that writes not what its machines' documents ask of it, or writes what
+    /// none asks.
+    fn judge(&self, parts: &[&MachinePart]) -> Result<(), DeployError> {
+        let at = Place {
+            device: self.device_name,
+            server: self.name,
+        };
+        // The first machine that starts one of `operations`, as the reason a key is needed.
+        let started = |operations: &[&str]| {
+            parts.iter().find_map(|part| {
+                let operation = operations.iter().find(|operation| part.starts(operation))?;
+                Some(format!("'{}' starts `{operation}`", part.machine))
+            })
+        };
+        let waiting = parts
+            .iter()
+            .find(|part| part.waits)
+            .map(|part| format!("'{}' makes a call of a seam that waits", part.machine));
+        let audited = crate::forge::audit_entry::AUDIT_APPEND;
+        for (key, written, needed, idle) in [
+            (
+                "destinations",
+                self.server.destinations.is_some(),
+                started(&REQUESTS),
+                "no machine of the server sends a request",
+            ),
+            (
+                "exchanges",
+                self.server.exchanges.is_some(),
+                started(&REQUESTS[1..]),
+                "no machine of the server starts `sce-host-http-exchange`",
+            ),
+            (
+                "audit",
+                self.server.audit.is_some(),
+                started(&[audited]),
+                "no machine of the server appends to an audit log",
+            ),
+            (
+                "seam_threads",
+                self.server.seam_threads.is_some(),
+                waiting,
+                "no machine of the server makes a call of a seam that waits",
+            ),
+        ] {
+            written_exactly_when(&at, key, written, needed.as_deref(), idle)?;
+        }
+        for part in parts {
+            for seam in &part.seams {
+                if !self.server.seams.contains_key(&seam.name) {
+                    return Err(at.refuse(
+                        &["seams", &seam.name],
+                        format!(
+                            "'{}' imports the seam '{}', and the server gives it no `body:` and no \
+                             `world:`",
+                            part.machine, seam.name
+                        ),
+                    ));
+                }
+            }
+        }
+        for name in self.server.seams.keys() {
+            if !parts
+                .iter()
+                .any(|part| part.seams.iter().any(|seam| seam.name == *name))
+            {
+                return Err(at.refuse(
+                    &["seams", name],
+                    "no machine of the server imports a seam of this name",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The root of the server and the JSON Schema of its configuration, `parts` what each of its
+    /// machines asks of it and `files` every file the set wrote beside the root. `deployment` is
+    /// the file deploy.yaml was read from, which the root's marker names.
+    ///
+    /// # Errors
+    ///
+    /// `mesh/deploy-invalid-server` for a declaration its machines' documents do not agree with,
+    /// and the refusals of a template.
+    pub fn generate(
+        &self,
+        parts: &[MachinePart],
+        files: &[&str],
+        deployment: &str,
+        template_base: &Path,
+    ) -> Result<GeneratedOutput, MeshError> {
+        // In the order the server lists its machines, whatever order the set was generated in.
+        let parts: Vec<&MachinePart> = self
+            .server
+            .machines
+            .iter()
+            .map(|machine| {
+                parts
+                    .iter()
+                    .find(|part| part.machine == *machine)
+                    .ok_or_else(|| CodegenError::ServerUnsupported {
+                        server: self.name.to_string(),
+                        machine: machine.clone(),
+                        reason: "is no machine of the documents its root is generated with"
+                            .to_string(),
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        self.judge(&parts)?;
+        let doors = doors(self.device, self.server);
+        let uses = |operations: &[&str]| {
+            parts
+                .iter()
+                .any(|part| operations.iter().any(|operation| part.starts(operation)))
+        };
+        let signed = doors.values().any(|door| door.sign.is_some());
+        let asked = Asked {
+            keyring: self.server.store == StoreForm::Sealed || signed || uses(&RINGED),
+            keys: signed || uses(&KEYED),
+        };
+        let listeners: Vec<ListenerContext<'_>> = doors
+            .iter()
+            .map(|(listen, door)| ListenerContext {
+                listen,
+                authenticator: door.authenticator,
+                key_pins: self
+                    .server
+                    .key_pins
+                    .filter(|_| door.authenticator == "key")
+                    .map(|pins| match pins {
+                        KeyPins::FirstUse => "FirstUse",
+                        KeyPins::Registered => "Registered",
+                    }),
+            })
+            .collect();
+        let destinations = match &self.server.destinations {
+            Some(Destinations::Only(listed)) => Some(
+                listed
+                    .iter()
+                    .map(|destination| {
+                        let (scheme, host, port) = destination
+                            .origin()
+                            .expect("validated where the deployment was read");
+                        DestinationContext {
+                            scheme: if scheme == "https" { "Https" } else { "Http" },
+                            host,
+                            port,
+                            reaching: &destination.reaching,
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let audit: Vec<_> = self
+            .server
+            .audit
+            .iter()
+            .flatten()
+            .map(|(name, kept)| {
+                serde_json::json!({
+                    "name": name,
+                    "checkpoint_every": kept.checkpoint_every,
+                    "retain_days": kept.retain_days,
+                    "personal": match kept.personal {
+                        PersonalForm::Pseudonymised => "Pseudonymised",
+                        PersonalForm::Clear => "Clear",
+                    },
+                })
+            })
+            .collect();
+        let seams: Vec<SeamContext<'_>> = self
+            .server
+            .seams
+            .iter()
+            .map(|(name, given)| SeamContext {
+                name,
+                world: world_binding(name),
+                world_type: &given.world,
+            })
+            .collect();
+        let machines: Vec<MachineContext<'_>> = parts
+            .iter()
+            .map(|part| self.machine_context(part))
+            .collect();
+        let limits = crate::limits::current();
+        let given: BTreeSet<&str> = limits.names().collect();
+        let bounds: Vec<BoundContext> = BOUNDS
+            .iter()
+            .map(|field| BoundContext {
+                field,
+                // Read as the build's records read it, so a name only a server serves by counts as
+                // read; what no element wrote stands for none, which a given name never takes.
+                given: given
+                    .contains(field)
+                    .then(|| crate::limits::resolve(field, 0)),
+            })
+            .collect();
+        let modules: Vec<ModuleContext> = files
+            .iter()
+            .filter_map(|file| file.strip_suffix(".rs"))
+            .map(|stem| {
+                let name = identifier(stem);
+                ModuleContext {
+                    path: (name != stem).then(|| format!("{stem}.rs")),
+                    name,
+                }
+            })
+            .collect();
+        let place = Place {
+            device: self.device_name,
+            server: self.name,
+        };
+        let line = self
+            .cfg
+            .mark_of(&MeshError::from(place.refuse(&[], String::new())))
+            .map_or(1, |mark| mark.line);
+
+        let env =
+            crate::mesh::codegen::host_template_env(template_base, ROOT_TEMPLATE, Language::Rust)?;
+        let template = env
+            .get_template(ROOT_TEMPLATE)
+            .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
+        let root = template
+            .render(minijinja::context! {
+                server => self.name,
+                source_location => serde_json::json!({ "file": deployment, "line": line }),
+                modules => modules,
+                lease_ttl_ms => self.server.lease.ttl_ms,
+                renew_every_ms => self.server.lease.renew_every_ms,
+                sealed => self.server.store == StoreForm::Sealed,
+                keyring => asked.keyring,
+                keys => asked.keys,
+                stop_within_ms => self.server.stop_within_ms,
+                read_every_ms => self.server.read_every_ms,
+                listeners => listeners,
+                public_internet =>
+                    self.server.destinations == Some(Destinations::PublicInternet),
+                destinations => destinations,
+                exchanges => self.server.exchanges.map(|exchanges| serde_json::json!({
+                    "idempotency_window_ms": exchanges.idempotency_window_ms,
+                    "jitter_pct": exchanges.jitter_pct,
+                })),
+                audit => audit,
+                seams => seams,
+                seam_threads => self.server.seam_threads,
+                machines => machines,
+                bounds => bounds,
+            })
+            .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
+        let schema = config_schema(self.name, self.server, &doors, asked);
+        let schema = serde_json::to_string_pretty(&schema)
+            .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
+        Ok(GeneratedOutput {
+            files: vec![
+                (ROOT_FILE.to_string(), root),
+                (schema_file_name(self.name), format!("{schema}\n")),
+            ],
+            ..Default::default()
+        })
+    }
+
+    fn machine_context<'p>(&'p self, part: &'p MachinePart) -> MachineContext<'p> {
+        let declared = &self.device.machines[&part.machine];
+        MachineContext {
+            machine: &part.machine,
+            module: identifier(&part.module),
+            peers: identifier(&format!("{}_mesh_peers", part.document)),
+            pascal: crate::filters::to_pascal_case(part.document.clone()),
+            seams: part
+                .seams
+                .iter()
+                .map(|seam| {
+                    let given = &self.server.seams[&seam.name];
+                    HostSeamContext {
+                        seam,
+                        body_type: &given.body,
+                        world_type: &given.world,
+                        world: world_binding(&seam.name),
+                    }
+                })
+                .collect(),
+            embedded: (part.configured && declared.config.is_some())
+                .then(|| crate::mesh::deploy_config::config_file_name(&part.machine)),
+            read_from: declared.config_file.as_deref().filter(|_| part.configured),
+            operations: !part.operations.is_empty(),
+            waits: part.waits,
+        }
+    }
+}
+
+/// The binding the root holds the world of the seam `seam` in.
+fn world_binding(seam: &str) -> String {
+    format!("{}_world", crate::filters::to_snake_case(seam.to_string()))
+}
+
+/// What a server's declaration and its machines together ask of its configuration.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    /// Whether the program holds a key ring, wrapped under a key the configuration places.
+    keyring: bool,
+    /// Whether the configuration may give keys the machines' documents name.
+    keys: bool,
+}
+
+/// A JSON Schema of an object of `properties` and no other, of which `required` are given.
+fn object(properties: serde_json::Value, required: &[&str]) -> serde_json::Value {
+    let mut schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": properties,
+    });
+    if !required.is_empty() {
+        schema["required"] = serde_json::json!(required);
+    }
+    schema
+}
+
+/// The JSON Schema of the configuration the server `name` reads once at its start: closed to what
+/// its declaration asks for. The reader is `sce_rust_server::configuration`, which reads by the
+/// same declaration.
+fn config_schema(
+    name: &str,
+    server: &ServerProgramConfig,
+    doors: &BTreeMap<&str, Door<'_>>,
+    asked: Asked,
+) -> serde_json::Value {
+    use serde_json::json;
+    let reference = |definition: &str| json!({ "$ref": format!("#/$defs/{definition}") });
+    let mut properties = json!({
+        "owner": {
+            "description": "The name this process holds its leases under: one no other process of \
+                            the store uses.",
+            "$ref": "#/$defs/text",
+        },
+        "store": {
+            "description": "The store's file.",
+            "$ref": "#/$defs/path",
+        },
+        "metrics": object(json!({ "address": reference("text") }), &["address"]),
+    });
+    let mut required = vec!["owner", "store"];
+    if asked.keyring {
+        properties["key_encryption_key"] = reference("secret");
+        required.push("key_encryption_key");
+    }
+    if !doors.is_empty() {
+        let listens: Vec<&str> = doors.keys().copied().collect();
+        let each: serde_json::Map<String, serde_json::Value> = doors
+            .iter()
+            .map(|(listen, door)| {
+                let pins = server.key_pins.filter(|_| door.authenticator == "key");
+                ((*listen).to_string(), listener_schema(door, pins))
+            })
+            .collect();
+        properties["listeners"] = object(each.into(), &listens);
+        required.push("listeners");
+    }
+    if asked.keys {
+        let named = |of: serde_json::Value| json!({ "type": "object", "additionalProperties": of });
+        let signer = object(
+            json!({ "id": reference("text"), "public_key": reference("key") }),
+            &["id", "public_key"],
+        );
+        properties["keys"] = object(
+            json!({
+                "trust": named(json!({ "type": "array", "items": signer })),
+                "signing": named(reference("secret")),
+                "symmetric": named(reference("secret")),
+                "mac": named(reference("secret")),
+            }),
+            &[],
+        );
+    }
+    if !server.seams.is_empty() {
+        let each: serde_json::Map<String, serde_json::Value> = server
+            .seams
+            .keys()
+            .map(|seam| (seam.clone(), json!(true)))
+            .collect();
+        properties["seams"] = object(each.into(), &[]);
+    }
+    let mut schema = object(properties, &required);
+    schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+    schema["title"] = json!(format!("The configuration of the server {name}"));
+    schema["$defs"] = json!({
+        "text": { "type": "string", "minLength": 1 },
+        "path": {
+            "description": "A path; one that is not absolute is taken from the directory of the \
+                            configuration file.",
+            "type": "string",
+            "minLength": 1,
+        },
+        "count": { "type": "integer", "minimum": 1 },
+        "key": {
+            "description": "32 bytes, as hexadecimal digits.",
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{64}$",
+        },
+        "secret": {
+            "description": "Where a secret is kept: a file its owner alone may read, or an \
+                            environment variable.",
+            "oneOf": [
+                object(json!({ "file": reference("path") }), &["file"]),
+                object(json!({ "variable": reference("text") }), &["variable"]),
+            ],
+        },
+    });
+    schema
+}
+
+/// The configuration of one address.
+fn listener_schema(door: &Door<'_>, pins: Option<KeyPins>) -> serde_json::Value {
+    use serde_json::json;
+    let reference = |definition: &str| json!({ "$ref": format!("#/$defs/{definition}") });
+    let keyed = || json!({ "type": "object", "additionalProperties": reference("key") });
+    let mut properties = json!({
+        "address": {
+            "description": "The address taken in place of the declared one.",
+            "$ref": "#/$defs/text",
+        },
+        "certificate": object(
+            json!({ "chain": reference("path"), "key": reference("path") }),
+            &["chain", "key"],
+        ),
+        "base_path": reference("text"),
+    });
+    for bound in [
+        "max_exchanges",
+        "max_exchanges_per_client",
+        "max_connections",
+        "max_connections_per_address",
+        "retry_after_ms",
+        "handshake_timeout_ms",
+        "header_timeout_ms",
+        "body_timeout_ms",
+    ] {
+        properties[bound] = reference("count");
+    }
+    let mut required = Vec::new();
+    if door.authenticator == "mtls" {
+        properties["client_authorities"] = reference("path");
+        properties["certificates"] = keyed();
+        required.extend(["certificate", "client_authorities", "certificates"]);
+    }
+    if pins == Some(KeyPins::Registered) {
+        properties["registered_keys"] = keyed();
+        required.push("registered_keys");
+    }
+    object(properties, &required)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::deploy::parse_deploy_str;
+
+    /// A device of two keyed pools, `orders` behind an address and `stock`, a machine that is no
+    /// pool, `clock`, and the server `desk` whose entry is `server`.
+    fn deployment(server: &str) -> String {
+        format!(
+            r##"version: "1.0"
+topology:
+  host:
+    machines:
+      orders:
+        source: orders.scxml
+        sessions: {{ key_from: data.order, idle_ms: 60000 }}
+        journal: true
+        bindings:
+          "#shop": {{ transport: https, listen: "127.0.0.1:9443", authenticator: install }}
+      stock:
+        source: stock.scxml
+        sessions: {{ key_from: client, idle_ms: 60000 }}
+      tally:
+        source: tally.scxml
+        sessions: {{ key_from: none, idle_ms: 60000 }}
+        follows: [orders]
+      clock:
+        source: clock.scxml
+    servers:
+      desk:
+{server}  shop:
+    machines:
+      shop:
+        source: shop.scxml
+        bindings:
+          "#orders": {{ transport: https, url: "https://orders.example", authenticator: install }}
+"##
+        )
+    }
+
+    /// The entry of a server of `orders` and `stock`, a line for each key.
+    const SERVER: &str = "        machines: [orders, stock]
+        lease: { ttl_ms: 15000, renew_every_ms: 5000 }
+        store: clear
+        stop_within_ms: 20000
+";
+
+    fn refusal(yaml: &str) -> InvalidServerPayload {
+        match parse_deploy_str(yaml) {
+            Err(DeployError::InvalidServer(refusal)) => *refusal,
+            other => panic!("{yaml}: expected InvalidServer, got {other:?}"),
+        }
+    }
+
+    /// What the deployment alone decides of a server is refused on the key it breaks, and on the
+    /// machine of the list it is of. Red if one of them is taken, or refused on another key.
+    #[test]
+    fn a_server_is_refused_on_the_key_it_breaks() {
+        parse_deploy_str(&deployment(SERVER)).expect("a server as it is written");
+        let with = |line: &str| format!("{SERVER}        {line}\n");
+        let instead = |from: &str, to: &str| {
+            assert!(SERVER.contains(from), "{from}");
+            SERVER.replace(from, to)
+        };
+        for (server, keys, value, says) in [
+            (
+                instead("renew_every_ms: 5000", "renew_every_ms: 15000"),
+                "lease.renew_every_ms",
+                None,
+                "over before it is renewed",
+            ),
+            (
+                instead("ttl_ms: 15000", "ttl_ms: 0"),
+                "lease.ttl_ms",
+                None,
+                "it holds 1 to",
+            ),
+            (
+                instead("stop_within_ms: 20000", "stop_within_ms: 0"),
+                "stop_within_ms",
+                None,
+                "it holds 1 to",
+            ),
+            (
+                instead("[orders, stock]", "[]"),
+                "machines",
+                None,
+                "names no machine",
+            ),
+            (
+                instead("[orders, stock]", "[orders, shop]"),
+                "machines",
+                Some("shop"),
+                "no machine of the device",
+            ),
+            (
+                instead("[orders, stock]", "[orders, orders]"),
+                "machines",
+                Some("orders"),
+                "twice",
+            ),
+            (
+                instead("[orders, stock]", "[clock]"),
+                "machines",
+                Some("clock"),
+                "no keyed pool",
+            ),
+            (
+                instead("[orders, stock]", "[orders, tally]"),
+                "read_every_ms",
+                None,
+                "'tally' follows a journal",
+            ),
+            (
+                with("read_every_ms: 20"),
+                "read_every_ms",
+                None,
+                "nothing reads",
+            ),
+            (
+                with("key_pins: first_use"),
+                "key_pins",
+                None,
+                "nothing reads",
+            ),
+            (
+                with("destinations: []"),
+                "destinations",
+                None,
+                "lists no destination",
+            ),
+            (
+                with(r#"destinations: [{ url: "ftp://a.example" }]"#),
+                "destinations",
+                None,
+                "neither https:// nor http://",
+            ),
+            (
+                with(r#"destinations: [{ url: "https://a.example/path" }]"#),
+                "destinations",
+                None,
+                "no part of a destination",
+            ),
+            (
+                with(r#"destinations: [{ url: "https://a.example", reaching: [10.0.0.0/33] }]"#),
+                "destinations",
+                None,
+                "'10.0.0.0/33'",
+            ),
+            (
+                with("exchanges: { idempotency_window_ms: 1000, jitter_pct: 101 }"),
+                "exchanges.jitter_pct",
+                None,
+                "it is 101",
+            ),
+            (with("audit: {}"), "audit", None, "names no stream"),
+            (
+                with("audit: { access: { checkpoint_every: 1, retain_days: 0, personal: clear } }"),
+                "audit.access.retain_days",
+                None,
+                "it is 0",
+            ),
+            (
+                with(r#"seams: { tracker: { body: "a b", world: "parts::Source" } }"#),
+                "seams.tracker.body",
+                None,
+                "'a b'",
+            ),
+            (
+                with("seam_threads: 0"),
+                "seam_threads",
+                None,
+                "it holds 1 to",
+            ),
+        ] {
+            let refused = refusal(&deployment(&server));
+            assert_eq!(
+                (refused.keys.join("."), refused.value.as_deref()),
+                (keys.to_string(), value),
+                "{server}{refused:?}"
+            );
+            assert!(refused.reason.contains(says), "{says}: {}", refused.reason);
+        }
+    }
+
+    /// A refusal stands on the line of the key it is of. Red if its path leads elsewhere, or
+    /// nowhere.
+    #[test]
+    fn a_refusal_stands_where_the_deployment_wrote_the_key() {
+        let yaml = deployment(&SERVER.replace("[orders, stock]", "[orders, clock]"));
+        let refused = DeployError::InvalidServer(Box::new(refusal(&yaml)));
+        let mark = refused.mark_in(&yaml).expect("the key is written");
+        let line = yaml
+            .lines()
+            .position(|line| line.contains("machines: [orders, clock]"))
+            .expect("written");
+        assert_eq!(usize::try_from(mark.line).expect("a line"), line + 1);
+    }
+
+    /// One machine's sessions are one server's, one address leads to one machine and keeps one
+    /// authenticator, and a name is one server's. Red if one of the four is taken.
+    #[test]
+    fn a_machine_an_address_and_a_name_are_one_servers() {
+        let second = |name: &str, machines: &str| {
+            format!(
+                "{SERVER}      {name}:\n{}",
+                SERVER.replace("[orders, stock]", machines)
+            )
+        };
+        parse_deploy_str(&deployment(&second("back", "[tally]").replace(
+            "machines: [tally]\n",
+            "machines: [tally]\n        read_every_ms: 20\n",
+        )))
+        .expect("two servers of three machines");
+        let refused = refusal(&deployment(&second("back", "[stock]")));
+        assert!(
+            refused.reason.contains("is served by"),
+            "{}",
+            refused.reason
+        );
+
+        let bound = |machine: &str, terms: &str| {
+            deployment(SERVER).replace(
+                &format!("        source: {machine}.scxml\n        sessions: {{ key_from: client, idle_ms: 60000 }}\n"),
+                &format!(
+                    "        source: {machine}.scxml\n        sessions: {{ key_from: client, idle_ms: 60000 }}\n        bindings:\n          \"#clock\": {{ transport: https, listen: \"127.0.0.1:9443\", {terms} }}\n"
+                ),
+            )
+        };
+        let refused = refusal(&bound("stock", "authenticator: install"));
+        assert_eq!(refused.value.as_deref(), Some("stock"));
+        assert!(refused.reason.contains("one address"), "{}", refused.reason);
+
+        let named = deployment(SERVER).replace(
+            "  shop:\n    machines:\n      shop:\n",
+            &format!("  shop:\n    servers:\n      desk:\n{SERVER}    machines:\n      shop:\n"),
+        );
+        let refused = refusal(&named);
+        assert!(refused.keys.is_empty(), "{refused:?}");
+        assert!(
+            refused.reason.contains("the same name"),
+            "{}",
+            refused.reason
+        );
+    }
+
+    /// A server keeps one pin of a name, so a peer proves its name to all its machines by one of
+    /// the two authenticators that pin. Red if a peer that proves it by both is taken, whose second
+    /// exchange every run would answer `401`, or if one that proves it to two machines by one of
+    /// them is refused.
+    #[test]
+    fn a_peer_is_pinned_by_one_authenticator() {
+        let bound = |orders: &str, stock: &str, server: &str| {
+            deployment(server)
+                .replace("authenticator: install", &format!("authenticator: {orders}"))
+                .replace(
+                    "        sessions: { key_from: client, idle_ms: 60000 }\n",
+                    &format!(
+                        "        sessions: {{ key_from: client, idle_ms: 60000 }}\n        bindings:\n          \"#shop\": {{ transport: https, listen: \"127.0.0.1:9444\", authenticator: {stock} }}\n"
+                    ),
+                )
+                + &format!(
+                    "          \"#stock\": {{ transport: https, url: \"https://stock.example\", authenticator: {stock} }}\n"
+                )
+        };
+        let keyed = format!("{SERVER}        key_pins: first_use\n");
+        parse_deploy_str(&bound("install", "install", SERVER)).expect("one secret of the shop");
+        parse_deploy_str(&bound("key", "key", &keyed)).expect("one key of the shop");
+        parse_deploy_str(&bound("bearer", "key", &keyed)).expect("a token is no pin");
+        let refused = refusal(&bound("install", "key", &keyed));
+        assert_eq!(
+            (refused.keys.join("."), refused.value.as_deref()),
+            ("machines".to_string(), Some("stock"))
+        );
+        assert!(
+            refused.reason.contains("'#shop'") && refused.reason.contains("one pin of a name"),
+            "{}",
+            refused.reason
+        );
+    }
+
+    /// A destination is read as its origin, the port its scheme's where none is written and an
+    /// address of IPv6 without its brackets. Red if a part of it is read otherwise.
+    #[test]
+    fn a_destination_is_an_origin() {
+        let origin = |url: &str| {
+            DestinationConfig {
+                url: url.to_string(),
+                reaching: Vec::new(),
+            }
+            .origin()
+            .map(|(scheme, host, port)| (scheme, host.to_string(), port))
+        };
+        for (url, read) in [
+            ("https://api.example", ("https", "api.example", 443)),
+            ("http://127.0.0.1:8080", ("http", "127.0.0.1", 8080)),
+            ("https://*.example:8443", ("https", "*.example", 8443)),
+            ("https://[2001:db8::1]:8443", ("https", "2001:db8::1", 8443)),
+            ("http://[::1]", ("http", "::1", 80)),
+        ] {
+            assert_eq!(
+                origin(url),
+                Ok((read.0, read.1.to_string(), read.2)),
+                "{url}"
+            );
+        }
+        for url in [
+            "api.example",
+            "https://",
+            "https://api.example:0",
+            "https://api.example:port",
+            "https://api.example?q",
+            "https://user@api.example",
+        ] {
+            assert!(origin(url).is_err(), "{url}");
+        }
+    }
+
+    fn part(machine: &str, operations: &[&str]) -> MachinePart {
+        MachinePart {
+            machine: machine.to_string(),
+            document: machine.to_string(),
+            module: format!("{machine}_sm"),
+            operations: operations.iter().map(|name| (*name).to_string()).collect(),
+            seams: Vec::new(),
+            waits: false,
+            configured: false,
+        }
+    }
+
+    fn generated(server: &str, parts: &[MachinePart]) -> Result<GeneratedOutput, MeshError> {
+        let cfg = parse_deploy_str(&deployment(server)).expect("a deployment");
+        let templates = crate::locate_template_base().expect("the templates");
+        declared(&cfg, "desk").expect("declared").generate(
+            parts,
+            &["orders_sm.rs", "a-b.rs", "orders.json"],
+            "deploy.yaml",
+            &templates,
+        )
+    }
+
+    /// What a machine's document asks of its server is a key the server writes, and a key no
+    /// machine asks for is refused, so what is written is what the program does. Red if a key is
+    /// left out or written unread and the root is generated.
+    #[test]
+    fn a_key_is_written_exactly_when_a_machine_asks_for_it() {
+        let refused = |server: &str, parts: &[MachinePart]| match generated(server, parts) {
+            Err(MeshError::Deploy(refusal)) => match *refusal {
+                DeployError::InvalidServer(refusal) => *refusal,
+                other => panic!("{server}: expected InvalidServer, got {other:?}"),
+            },
+            other => panic!("{server}: expected InvalidServer, got {other:?}"),
+        };
+        let quiet = [part("orders", &[]), part("stock", &[])];
+        generated(SERVER, &quiet).expect("a server whose machines start no operation");
+        for (key, line, asking) in [
+            (
+                "destinations",
+                "destinations: public_internet",
+                part("stock", &["sce-host-http-fetch"]),
+            ),
+            (
+                "audit",
+                "audit: { access: { checkpoint_every: 0, retain_days: 1, personal: clear } }",
+                part("stock", &[crate::forge::audit_entry::AUDIT_APPEND]),
+            ),
+            (
+                "seam_threads",
+                "seam_threads: 2",
+                MachinePart {
+                    waits: true,
+                    ..part("stock", &[])
+                },
+            ),
+        ] {
+            let asked = [part("orders", &[]), asking];
+            let written = format!("{SERVER}        {line}\n");
+            let refusal = refused(SERVER, &asked);
+            assert_eq!(refusal.keys, [key]);
+            assert!(refusal.reason.contains("'stock'"), "{}", refusal.reason);
+            generated(&written, &asked).expect("the key a machine asks for");
+            assert_eq!(refused(&written, &quiet).keys, [key]);
+        }
+        // An exchange is a request, so it needs where it may go as well as what it is held to.
+        let exchange = [
+            part("orders", &[]),
+            part("stock", &["sce-host-http-exchange"]),
+        ];
+        let destined = format!("{SERVER}        destinations: public_internet\n");
+        assert_eq!(refused(&destined, &exchange).keys, ["exchanges"]);
+
+        let seam = MachinePart {
+            seams: vec![HostSeam {
+                name: "tracker".into(),
+                accessor: "source".into(),
+                unit: "tracker".into(),
+                calls: "TrackerCalls".into(),
+                caller: "TrackerCaller".into(),
+            }],
+            ..part("stock", &[])
+        };
+        let given = format!(
+            "{SERVER}        seams: {{ tracker: {{ body: \"parts::Pull\", world: \"parts::Source\" }} }}\n"
+        );
+        let calling = [part("orders", &[]), seam];
+        assert_eq!(refused(SERVER, &calling).keys, ["seams", "tracker"]);
+        assert_eq!(refused(&given, &quiet).keys, ["seams", "tracker"]);
+        let output = generated(&given, &calling).expect("a seam with its parts");
+        let root = &output.files[0].1;
+        assert!(
+            root.contains(
+                "source: tracker::TrackerCaller<parts::Pull, parts::Source, fn() -> u64>"
+            ),
+            "{root}"
+        );
+        assert!(
+            root.contains("site.world::<parts::Source>(\"tracker\")?"),
+            "{root}"
+        );
+    }
+
+    /// The root names every Rust file of the set as a module, by a path where the file's stem is
+    /// no name of one, states what the deployment declares, and is written with the schema of its
+    /// configuration. Red if a file is left out, or a number is stated otherwise.
+    #[test]
+    fn the_root_names_the_set_and_states_the_declaration() {
+        let output = generated(SERVER, &[part("stock", &[]), part("orders", &[])])
+            .expect("a server as it is written");
+        let names: Vec<&str> = output.files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["main.rs", "desk.config.schema.json"]);
+        let root = &output.files[0].1;
+        for said in [
+            "pub mod orders_sm;",
+            "#[path = \"a-b.rs\"]\npub mod a_b;",
+            "name: \"desk\"",
+            "lease_ttl_ms: 15000",
+            "renew_every_ms: 5000",
+            "sealed: false",
+            "keyring: false",
+            "read_every_ms: None",
+            "listen: \"127.0.0.1:9443\"",
+            "HttpsAuthenticator::Install",
+            "http_response_head: sce_rust_server::NamedBounds::LIBRARY.http_response_head",
+            "sce_rust_server::run(&DECLARED, assemble)",
+        ] {
+            assert!(root.contains(said), "{said}:\n{root}");
+        }
+        assert!(!root.contains("orders.json"), "{root}");
+        // The server's order, whatever order the set was generated in.
+        let at = |machine: &str| root.find(&format!("{machine}_mesh_peers::MACHINE"));
+        assert!(at("orders") < at("stock"), "{root}");
+        // Its marker names the server's key.
+        let line = deployment(SERVER)
+            .lines()
+            .position(|line| line.trim() == "desk:")
+            .expect("written")
+            + 1;
+        assert!(
+            root.contains(&format!("SCE-MAP: deploy.yaml:{line} ")),
+            "{root}"
+        );
+    }
+
+    /// A limit the build gives moves the bound the root serves the operations at. Red if the root
+    /// states the library's number for one the build gave.
+    #[test]
+    fn a_named_bound_is_the_builds() {
+        let limits = crate::limits::Limits::none()
+            .with("mac_message", 512)
+            .expect("a limit");
+        let _scope = crate::limits::scope(&limits);
+        let output = generated(SERVER, &[part("orders", &[]), part("stock", &[])])
+            .expect("a server as it is written");
+        let root = &output.files[0].1;
+        assert!(root.contains("mac_message: 512,"), "{root}");
+    }
+
+    /// The schema asks for what the declaration asks for and is closed to the rest. Red if a
+    /// member the program needs is optional, or one it reads nothing of is admitted.
+    #[test]
+    fn the_schema_is_closed_to_what_the_declaration_asks_for() {
+        let schema = |server: &str| -> serde_json::Value {
+            let output = generated(server, &[part("orders", &[]), part("stock", &[])])
+                .expect("a server as it is written");
+            serde_json::from_str(&output.files[1].1).expect("JSON")
+        };
+        let clear = schema(SERVER);
+        assert_eq!(
+            clear["required"],
+            serde_json::json!(["owner", "store", "listeners"])
+        );
+        assert_eq!(clear["additionalProperties"], false);
+        assert_eq!(clear["properties"]["keys"], serde_json::Value::Null);
+        assert_eq!(
+            clear["properties"]["listeners"]["required"],
+            serde_json::json!(["127.0.0.1:9443"])
+        );
+        let sealed = schema(&SERVER.replace("store: clear", "store: sealed"));
+        assert_eq!(
+            sealed["required"],
+            serde_json::json!(["owner", "store", "key_encryption_key", "listeners"])
+        );
+    }
+}

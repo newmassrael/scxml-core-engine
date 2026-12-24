@@ -257,6 +257,44 @@ pub struct LinkDriverClassMismatchPayload {
     pub driver_candidates: Vec<String>,
 }
 
+/// Payload for [`DeployError::InvalidServer`], boxed for the same
+/// `clippy::result_large_err` threshold reason as [`KeyExprMismatchPayload`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidServerPayload {
+    pub device: String,
+    /// The server, by its name under the device's `servers:`.
+    pub server: String,
+    /// The key the refusal is of, under the server's entry; none for the
+    /// entry itself.
+    pub keys: Vec<String>,
+    /// The item of the list at `keys` the refusal is of, when it is of one.
+    pub value: Option<String>,
+    pub reason: String,
+}
+
+impl InvalidServerPayload {
+    /// The key of the deployment the refusal stands on.
+    fn key_path(&self) -> DeployKeyPath {
+        let server = DeployKeyPath::device(&self.device)
+            .key("servers")
+            .key(&self.server);
+        let path = self.keys.iter().fold(server, |path, key| path.key(key));
+        match &self.value {
+            Some(value) => path.value(value),
+            None => path,
+        }
+    }
+
+    /// What the refusal is of, as its message names it.
+    fn place(&self) -> String {
+        match (self.keys.join("."), &self.value) {
+            (keys, _) if keys.is_empty() => "its entry".to_string(),
+            (keys, Some(value)) => format!("'{value}' of its `{keys}:`"),
+            (keys, None) => format!("its `{keys}:`"),
+        }
+    }
+}
+
 /// Payload for [`DeployError::SubscribableUnsigned`], boxed for the same
 /// reason as [`ScxmlInvokeCrossDeviceTransportPayload`]: the inline form was
 /// 136 B (five `String`s and a `&'static str`) and made
@@ -1335,6 +1373,16 @@ pub enum DeployError {
         at: SubscribableAt,
         reason: String,
     },
+
+    /// A server program of a device (`servers:`, docs/adr/0238, D1) cannot be
+    /// generated as written: a name that is none, a number out of its range, a
+    /// machine that is no keyed pool of the device or that two servers serve,
+    /// a binding no generated server accepts, two machines behind one address,
+    /// or a key left out that a machine needs, or written that none reads.
+    /// What the deployment alone decides is read at parse time, and what a
+    /// machine's document asks of its server where the program is generated.
+    #[error("server '{}' of device '{}': {} in deploy.yaml cannot be kept — {}.", .0.server, .0.device, .0.place(), .0.reason)]
+    InvalidServer(Box<InvalidServerPayload>),
 
     /// An audience of a machine's `subscribable:` names a machine that is not
     /// open (docs/adr/0152, D1): a subscriber is an instance of an open machine
@@ -3411,6 +3459,7 @@ impl DeployError {
                 JournalDeclaration::Stream { stream } => P::root("streams").key(stream),
             },
             Self::InvalidSubscribable { machine, at, .. } => at.key_path(machine),
+            Self::InvalidServer(payload) => payload.key_path(),
             Self::SubscribableAudienceNotOpen {
                 machine,
                 value,
@@ -4504,6 +4553,20 @@ pub enum CodegenError {
         reason: String,
     },
 
+    /// A machine a server program serves (`servers:`, docs/adr/0238, D1) whose
+    /// document asks its host for what no generated server gives: a function
+    /// that is no body of a seam, a duty, an input, a person's proof, a value
+    /// its opener gives, a script engine, a machine its document does not
+    /// carry, or an operation the reference host has no adapter for. The
+    /// server is refused rather than written with a part its author would
+    /// have to fill in.
+    #[error("server '{server}' cannot be generated: its machine '{machine}' {reason} (docs/adr/0238, D1).")]
+    ServerUnsupported {
+        server: String,
+        machine: String,
+        reason: String,
+    },
+
     /// A value of a machine's `subscribable:` (docs/adr/0152, D1) that its
     /// document does not hold as the entry says: no variable of the document
     /// by the name, one that is neither published (`sce:direction="out"`) nor
@@ -5336,6 +5399,34 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![machine.clone(), at.tag(), reason.clone()],
         },
+        DeployError::InvalidServer(payload) => {
+            let InvalidServerPayload {
+                device,
+                server,
+                keys,
+                value,
+                reason,
+            } = payload.as_ref();
+            DiagnosticPayload {
+                code: DiagnosticCode::MeshDeployInvalidServer,
+                stage: Stage::MeshDeploy,
+                // The item refused, or the server's name where its entry is;
+                // a key stands by its path.
+                actual: value
+                    .clone()
+                    .or_else(|| keys.is_empty().then(|| server.clone())),
+                // What the server is to do is the author's to say.
+                expected: None,
+                fix: None,
+                key_fragments: vec![
+                    device.clone(),
+                    server.clone(),
+                    keys.join("."),
+                    value.clone().unwrap_or_default(),
+                    reason.clone(),
+                ],
+            }
+        }
         DeployError::SubscribableAudienceNotOpen {
             machine,
             value,
@@ -7710,6 +7801,21 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), value.clone(), reason.clone()],
+        },
+        CodegenError::ServerUnsupported {
+            server,
+            machine,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshCodegenServerUnsupported,
+            stage: Stage::MeshCodegen,
+            // The machine as the server names it.
+            actual: Some(machine.clone()),
+            // The document written otherwise, or the machine served by a
+            // program of the author's own: the author's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![server.clone(), machine.clone(), reason.clone()],
         },
         CodegenError::SubscribableMismatch {
             machine,
