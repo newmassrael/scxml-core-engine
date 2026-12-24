@@ -18,7 +18,7 @@
 //!   the tags the default arm is admitted with, and the bits a dispatched use
 //!   inside the tag takes ([`TagPartition`]);
 //! - the tag domain of any variant, and whether its arms and its refusals
-//!   cover it, with a tag they leave where they do not ([`TagDomain`],
+//!   cover it, with a tag they leave where they do not ([`tag_domain`],
 //!   [`unclaimed_tag`]);
 //! - every use of an imported codec as a body, an embed, an arm or the default
 //!   arm, with the flag a `<sce:variant-dispatch>` on its import names there

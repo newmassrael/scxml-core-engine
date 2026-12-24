@@ -503,7 +503,7 @@ fn declaration_listed(
     )
 }
 
-/// [`line`] of a unit that reads `read`, each a text under the name its key
+/// [`line()`] of a unit that reads `read`, each a text under the name its key
 /// gives it.
 fn line_of(
     kind: Kind,
