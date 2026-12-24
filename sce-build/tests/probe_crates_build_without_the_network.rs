@@ -3,10 +3,10 @@
 //
 //! A push must not depend on a service being reachable.
 //!
-//! Four suites here compile a generated probe crate by writing a throwaway
-//! Cargo project and running cargo inside it. That project carries no
-//! `Cargo.lock`, so cargo resolves from scratch and reaches for the registry
-//! index — even when every version it needs is already in the local cache.
+//! Suites here compile a generated probe crate by writing a throwaway Cargo
+//! project and running cargo inside it. Resolved from scratch, such a project
+//! reaches for the registry index, even when every version it needs is already
+//! in the local cache.
 //!
 //! That is not a hypothetical cost. On 2026-08-19 a push carrying two commits
 //! was refused after ten minutes of gates because `index.crates.io` was
@@ -17,11 +17,14 @@
 //! `common::run_cargo_offline_first` is the repair, and these tests are what
 //! hold it: the offline attempt comes FIRST, a real compile error is NOT
 //! retried online (which would double every failure's wall-clock and hide
-//! which attempt produced the diagnostic), and every call site goes through
-//! the shared helper rather than spelling `Command::new("cargo")` again.
+//! which attempt produced the diagnostic), every call site goes through
+//! the shared helper rather than spelling `Command::new("cargo")` again, and
+//! the project resolves to the versions this workspace locks, which its own
+//! build has fetched.
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// A cargo invocation that succeeds offline must never reach the network.
@@ -31,7 +34,8 @@ use std::path::Path;
 /// for it unconditionally.
 #[test]
 fn a_run_the_cache_can_answer_stays_offline() {
-    let run = common::run_cargo_offline_first(|| {
+    let project = tempfile::tempdir().expect("tempdir");
+    let run = common::run_cargo_offline_first(project.path(), || {
         let mut cmd = std::process::Command::new("cargo");
         cmd.arg("--version");
         cmd
@@ -65,7 +69,8 @@ fn a_run_the_cache_can_answer_stays_offline() {
 /// the reader unsure which attempt produced the diagnostic they are reading.
 #[test]
 fn a_real_failure_is_not_retried_online() {
-    let run = common::run_cargo_offline_first(|| {
+    let project = tempfile::tempdir().expect("tempdir");
+    let run = common::run_cargo_offline_first(project.path(), || {
         let mut cmd = std::process::Command::new("cargo");
         // A subcommand that does not exist: cargo fails, and not for want of
         // the network.
@@ -105,6 +110,86 @@ fn a_cache_that_cannot_answer_is_retried_online_and_says_so() {
         common::attempts_for(false),
         vec!["offline"],
         "an offline attempt that answered must not be followed by an online one"
+    );
+}
+
+/// The registry packages a lock file names, each by its name, its version and
+/// the checksum of its bytes.
+fn locked_packages(lock: &Path) -> BTreeSet<(String, String, String)> {
+    let text = std::fs::read_to_string(lock).expect("read a lock file");
+    let value_of = |package: &str, key: &str| {
+        package.lines().find_map(|line| {
+            let value = line.strip_prefix(key)?.strip_prefix(" = \"")?;
+            value.strip_suffix('"').map(str::to_string)
+        })
+    };
+    text.split("[[package]]")
+        .filter_map(|package| {
+            Some((
+                value_of(package, "name")?,
+                value_of(package, "version")?,
+                value_of(package, "checksum")?,
+            ))
+        })
+        .collect()
+}
+
+/// A probe crate is resolved to the versions this workspace locks, and offline.
+///
+/// The packages of the lock file are the ones the workspace's build has fetched
+/// before any test runs, so a project resolved to them needs no registry. One
+/// resolved from scratch takes the newest versions the machine's cache holds:
+/// on 2026-12-25 those were 22 packages of 39 the workspace does not use on one
+/// machine, and no answer at all from a cache of the locked packages alone, since
+/// the locked `pin-project-lite` 0.2.17 had been yanked.
+#[test]
+fn a_probe_crate_resolves_to_the_versions_the_workspace_locks() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent");
+    let project = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(project.path().join("src")).expect("create src/");
+    std::fs::write(project.path().join("src/lib.rs"), "").expect("write lib.rs");
+    let manifest = project.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nsce-forge-runtime = {{ path = {:?} }}\n\n[workspace]\n",
+            workspace.join("backends/rust/forge-runtime")
+        ),
+    )
+    .expect("write Cargo.toml");
+
+    // Resolves the project and writes its lock file, and fetches no package.
+    let run = common::run_cargo_offline_first(project.path(), || {
+        let mut cmd = std::process::Command::new("cargo");
+        cmd.args(["update", "--workspace", "--manifest-path"])
+            .arg(&manifest);
+        cmd
+    });
+    assert!(
+        run.output.status.success(),
+        "a probe crate over the forge runtime does not resolve:\n{}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+    assert_eq!(
+        run.attempts,
+        vec!["offline"],
+        "the versions the workspace locks did not answer for the probe crate, so it asked \
+         the registry"
+    );
+
+    let locked = locked_packages(&workspace.join("Cargo.lock"));
+    let probe = locked_packages(&project.path().join("Cargo.lock"));
+    assert!(
+        probe.iter().any(|(name, ..)| name == "heapless"),
+        "the probe crate's lock file names no package the forge runtime depends on: {probe:?}"
+    );
+    let others: Vec<_> = probe.difference(&locked).collect();
+    assert!(
+        others.is_empty(),
+        "the probe crate is built with packages this workspace is not: {others:?}"
     );
 }
 

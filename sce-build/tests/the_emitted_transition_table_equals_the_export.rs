@@ -1504,11 +1504,6 @@ fn the_rust_table_compiles_and_holds_the_export() {
     )
     .expect("write manifest");
     std::fs::write(project.join("src/main.rs"), program).expect("write program");
-    // The repo's own lock, so the runtime's dependencies resolve to the versions
-    // already fetched and the build needs no network.
-    std::fs::copy(repo_root().join("Cargo.lock"), project.join("Cargo.lock"))
-        .expect("copy the lock file");
-
     // Offline first, through the helper every probe-crate build shares
     // (`common::run_cargo_offline_first`): a cache that answers keeps the build
     // off the network, and one that cannot, on a cold runner, reaches it rather
@@ -1516,7 +1511,7 @@ fn the_rust_table_compiles_and_holds_the_export() {
     let manifest = project.join("Cargo.toml");
     let target_dir =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("emitted_transition_table_rust_target");
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&project, || {
         let mut build = Command::new(&cargo);
         build
             .args(["run", "--quiet", "--manifest-path"])

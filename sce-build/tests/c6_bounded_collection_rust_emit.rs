@@ -1037,7 +1037,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     .expect("write Cargo.toml");
 
     let target_dir = dir.path().join("target");
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = std::process::Command::new("cargo");
         cmd.arg("test")
             .arg("--manifest-path")
@@ -1388,11 +1388,8 @@ fn composite_element_bounded_collection_builds_without_an_allocator() {
     )
     .expect("write Cargo.toml");
 
-    // Offline first — see `common::run_cargo_offline_first`: this probe crate
-    // has no lock file, so cargo would reach the registry index on every run
-    // even when the local cache already answers.
     let target_dir = dir.path().join("target");
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = std::process::Command::new("cargo");
         cmd.arg("build")
             .arg("--manifest-path")

@@ -355,11 +355,8 @@ fn a_consumer_declaring_only_the_runtime_compiles_a_datamodel_machine() {
     // dir so the two cargo processes never contend for the same lock.
     let target_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lone-dep-consumer-target");
 
-    // Offline first — see `common::run_cargo_offline_first`: this probe crate
-    // has no lock file, so cargo would reach the registry index on every run
-    // even when the local cache already answers.
     let manifest = crate_dir.join("Cargo.toml");
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = std::process::Command::new("cargo");
         cmd.arg("build")
             .arg("--manifest-path")

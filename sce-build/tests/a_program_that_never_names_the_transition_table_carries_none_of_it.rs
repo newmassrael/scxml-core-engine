@@ -403,15 +403,10 @@ fn a_rust_program_that_never_names_the_table_builds_none_of_it() {
         ),
     )
     .expect("write the control");
-    // The repo's own lock, so the runtime's dependencies resolve to the versions
-    // already fetched and the build needs no network.
-    std::fs::copy(repo_root().join("Cargo.lock"), project.join("Cargo.lock"))
-        .expect("copy the lock file");
-
     let manifest = project.join("Cargo.toml");
     let target_dir =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("transition_table_image_rust_target");
-    let build = common::run_cargo_offline_first(|| {
+    let build = common::run_cargo_offline_first(&project, || {
         let mut build = Command::new(&cargo);
         build
             .args(["build", "--release", "--quiet", "--manifest-path"])

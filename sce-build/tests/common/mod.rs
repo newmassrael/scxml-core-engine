@@ -3,11 +3,10 @@
 //
 //! Shared support for the tests that compile a generated probe crate.
 //!
-//! Four of them build a throwaway Cargo project against the runtime crates
-//! and run `cargo build` / `cargo test` inside it. That project has no
-//! `Cargo.lock`, so cargo resolves its dependency graph from scratch — and
-//! resolution reaches for the registry index even when every version it needs
-//! is already in the local cache.
+//! They build a throwaway Cargo project against the runtime crates and run
+//! `cargo build` / `cargo test` inside it. A project with no `Cargo.lock` is
+//! resolved from scratch, to whatever versions the machine's cache or the
+//! registry offers that day and not to the ones this workspace is built with.
 //!
 //! The cost of that is not hypothetical. On 2026-08-19 a push carrying two
 //! commits was refused after ten minutes of gates because
@@ -15,13 +14,22 @@
 //! 26 seconds with `CARGO_NET_OFFLINE=true` — the cache had the package all
 //! along. Two further gates never ran, so nothing was claimed about them.
 //!
-//! So these runs try offline first and reach the network only when the cache
-//! genuinely cannot answer.
+//! Offline first was not enough while the project had no lock file. On
+//! 2026-12-25 three such crates failed a landing's gate: the offline attempt
+//! had not answered, and the retry met a name server that did not either. With
+//! a cache of exactly the workspace's packages the offline attempt fails every
+//! time: the workspace locks `pin-project-lite` 0.2.17, which has since been
+//! yanked, and a resolution from scratch takes no yanked version.
+//!
+//! So each project is given the workspace's lock file, which names what the
+//! workspace's own build has already fetched, and these runs try offline first
+//! and reach the network only when the cache genuinely cannot answer.
 //!
 //! The probe-crate helpers are this file's own subject; `workflow` is a
 //! sibling with a different one, published here because two suites parse the
 //! same workflow structure and a second parser would be a second answer.
 
+use std::path::Path;
 use std::process::{Command, Output};
 
 pub mod c_engine;
@@ -128,7 +136,13 @@ fn failed_for_want_of_network(output: &Output) -> bool {
         || stderr.contains("net.offline")
 }
 
-/// Run a cargo command against a probe crate, offline first.
+/// Run a cargo command against the probe crate in `project`, offline first.
+///
+/// The project is given a copy of the workspace's lock file before its first
+/// run, so its dependencies are the versions the workspace is built with, on
+/// every machine; cargo takes out of the copy what the project does not reach.
+/// A project that has a lock file keeps it: it is the one cargo made of that
+/// copy on the run before.
 ///
 /// `build` is called once per attempt and must produce the same command each
 /// time; this adds `--offline` to the first one. A cache that can answer
@@ -139,7 +153,16 @@ fn failed_for_want_of_network(output: &Output) -> bool {
 /// declare this module for `workflow` alone compile this function and never
 /// call it.
 #[allow(dead_code)]
-pub fn run_cargo_offline_first(build: impl Fn() -> Command) -> ProbeRun {
+pub fn run_cargo_offline_first(project: &Path, build: impl Fn() -> Command) -> ProbeRun {
+    let lock = project.join("Cargo.lock");
+    if !lock.exists() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("sce-build has a parent")
+            .join("Cargo.lock");
+        std::fs::copy(&workspace, &lock).expect("give the probe crate the workspace's lock file");
+    }
+
     let mut offline_cmd = build();
     offline_cmd.arg("--offline");
     let first_attempt_args = args_of(&offline_cmd);
@@ -159,7 +182,15 @@ pub fn run_cargo_offline_first(build: impl Fn() -> Command) -> ProbeRun {
     // The cache could not answer — a dependency this tree has never fetched,
     // or a cold CI runner. Reaching the network here is the fallback, not the
     // default.
-    let online = build().output().expect("cargo invocation (online retry)");
+    let mut online = build().output().expect("cargo invocation (online retry)");
+    if !online.status.success() {
+        // A retry that fails too says only that the network did not answer. Why
+        // the cache could not is what the first attempt said.
+        online
+            .stderr
+            .extend_from_slice(b"\nthe offline attempt before it said:\n");
+        online.stderr.extend_from_slice(&offline.stderr);
+    }
     ProbeRun {
         output: online,
         attempts,

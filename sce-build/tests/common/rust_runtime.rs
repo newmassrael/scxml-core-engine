@@ -78,12 +78,9 @@ pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
         ),
     )
     .expect("write Cargo.toml");
-    std::fs::copy(root.join("Cargo.lock"), crate_dir.join("Cargo.lock"))
-        .expect("copy the workspace lock file");
-
     let target = scratch.join("target");
     let manifest = crate_dir.join("Cargo.toml");
-    let built = super::run_cargo_offline_first(|| {
+    let built = super::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = Command::new("cargo");
         cmd.arg("build")
             .arg("--message-format=json")

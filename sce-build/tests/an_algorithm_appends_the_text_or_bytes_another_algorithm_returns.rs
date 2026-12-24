@@ -689,11 +689,9 @@ fn the_rust_of_the_call_compiles_with_no_allocator() {
         ),
     )
     .expect("write Cargo.toml");
-    std::fs::copy(root.join("Cargo.lock"), scratch.path().join("Cargo.lock"))
-        .expect("copy the workspace lock file");
     let manifest = scratch.path().join("Cargo.toml");
     let target = scratch.path().join("target");
-    let built = common::run_cargo_offline_first(|| {
+    let built = common::run_cargo_offline_first(scratch.path(), || {
         let mut cmd = Command::new("cargo");
         cmd.arg("build")
             .arg("--manifest-path")

@@ -1562,15 +1562,10 @@ fn the_generated_machine_and_the_generated_function_agree_on_every_pair() {
             ),
         )
         .expect("write program");
-        // The repo's own lock, so the runtime's dependencies resolve to the
-        // versions already fetched.
-        std::fs::copy(repo_root().join("Cargo.lock"), project.join("Cargo.lock"))
-            .expect("copy the lock file");
-
         let manifest = project.join("Cargo.toml");
         let target_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("emitted_transition_function_rust_target");
-        let run = common::run_cargo_offline_first(|| {
+        let run = common::run_cargo_offline_first(&project, || {
             let mut build = Command::new(&cargo);
             build
                 .args(["run", "--quiet", "--manifest-path"])

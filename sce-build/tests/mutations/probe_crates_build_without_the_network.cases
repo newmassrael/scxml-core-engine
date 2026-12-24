@@ -2,10 +2,10 @@
 #
 # Run with `scripts/mutate sce-build/tests/mutations/probe_crates_build_without_the_network.cases`.
 #
-# Four suites compile a generated probe crate by writing a throwaway Cargo
-# project and running cargo inside it. That project carries no `Cargo.lock`,
-# so cargo resolves from scratch and reaches for the registry index even when
-# the local cache already holds every version it needs.
+# Suites compile a generated probe crate by writing a throwaway Cargo project
+# and running cargo inside it. Resolved from scratch, such a project reaches for
+# the registry index even when the local cache already holds every version it
+# needs.
 #
 # Measured 2026-08-19: a push carrying two commits was refused after ten
 # minutes of gates because `index.crates.io` was briefly unreachable inside
@@ -13,8 +13,8 @@
 # `CARGO_NET_OFFLINE=true`, from the cache it already had. Two further gates
 # never ran, so nothing was claimed about them.
 #
-# The repair is one shared helper that tries offline first. These cases are
-# what keeps it — including the two halves that are easy to get backwards: a
+# The repair is one shared helper that gives the project the workspace's lock
+# file and tries offline first. These cases are what keeps it — including the two halves that are easy to get backwards: a
 # real compile error must NOT be retried online, and a fifth call site must
 # not be able to appear unrouted.
 #
@@ -35,6 +35,19 @@ mutation_case "the offline attempt is dropped and every run reaches the network"
 edit("sce-build/tests/common/mod.rs",
      """    offline_cmd.arg("--offline");""",
      """    let _ = &mut offline_cmd;""")
+PY
+
+# ── The project resolves to what the workspace fetched ──────────────
+#
+# Measured 2026-12-25: with no lock file the project took 22 of its 39 packages
+# in other versions than the workspace's on one machine, and could not be
+# resolved offline from a cache of the workspace's packages alone, one of which
+# had been yanked.
+
+mutation_case "a probe crate is resolved from scratch" <<'PY'
+edit("sce-build/tests/common/mod.rs",
+     """        std::fs::copy(&workspace, &lock).expect("give the probe crate the workspace's lock file");""",
+     """        let _ = &workspace;""")
 PY
 
 # ── A real failure is not a network failure ────────────────────────

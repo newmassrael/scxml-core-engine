@@ -165,14 +165,10 @@ fn the_relay_compiles_where_every_warning_is_denied() {
         ),
     )
     .expect("write the manifest");
-    // The repository's own lock, so the runtime's dependencies resolve to the
-    // versions already fetched and the check needs no network.
-    std::fs::copy(repo_root().join("Cargo.lock"), project.join("Cargo.lock"))
-        .expect("copy the lock file");
     let manifest = project.join("Cargo.toml");
     // Kept between runs, so the runtime is checked once.
     let target_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("refused_relay_target");
-    let check = common::run_cargo_offline_first(|| {
+    let check = common::run_cargo_offline_first(&project, || {
         let mut check = Command::new(&cargo);
         check
             .args(["check", "--manifest-path"])

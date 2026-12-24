@@ -846,11 +846,7 @@ fn rust_field_match_multi_file_compiles() {
 
     // Isolated target dir so this build never contends with the parent
     // `cargo test` invocation's target lock. DEFAULT features → no `alloc`.
-    // The crate carries no `Cargo.lock`, so a bare `cargo build` resolves
-    // from scratch and asks the registry index even when `heapless` is
-    // already in the local cache; offline first keeps this gate from
-    // depending on a service being up.
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = Command::new(&cargo);
         cmd.arg("build")
             .arg("--manifest-path")

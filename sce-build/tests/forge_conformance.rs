@@ -22154,11 +22154,7 @@ warnings = "deny"
         .join("target")
         .join(toolchain.map_or("sce_rustc_check", |t| t.target_dir));
 
-    // Offline first: this project has no lock file, so cargo would otherwise
-    // reach for the registry index on every run even though the local cache
-    // already holds every version — which is how a brief `index.crates.io`
-    // outage refused a push on 2026-08-19. See `common::run_cargo_offline_first`.
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&proj_dir, || {
         let mut cmd = match toolchain {
             Some(t) => {
                 // Its own compiler, whatever a rustup proxy on the path or a

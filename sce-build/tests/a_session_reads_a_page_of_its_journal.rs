@@ -750,14 +750,9 @@ fn both_machines_compile_and_a_page_of_both_facts_is_read() {
             .replace("@VIEW@", view_machine.to_str().unwrap()),
     )
     .expect("write the program");
-    // The repo's own lock, so the runtime's dependencies resolve to the
-    // versions already fetched.
-    std::fs::copy(repo_root().join("Cargo.lock"), project.join("Cargo.lock"))
-        .expect("copy the lock file");
-
     let manifest = project.join("Cargo.toml");
     let target_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("journal_page_rust_target");
-    let run = common::run_cargo_offline_first(|| {
+    let run = common::run_cargo_offline_first(&project, || {
         let mut build = Command::new(&cargo);
         build
             .args(["run", "--quiet", "--manifest-path"])
