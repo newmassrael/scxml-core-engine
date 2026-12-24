@@ -45,7 +45,7 @@ FAILED=()
 # toolchain <label> <C++ compiler> <C compiler> <C++ flags, empty for the test's own>
 toolchain() {
     local label="$1" cxx="$2" cc="$3" flags="$4"
-    sce_gate_step "$label: $("$cxx" --version | head -n 1)"
+    sce_gate_step "$label: $("$cxx" --version | sed -n 1p)"
     sce_gate_tested -- env SCE_TOOL_GXX="$cxx" SCE_TOOL_GCC="$cc" SCE_CXXFLAGS="$flags" \
         cargo test -p sce-build --features cli --test "$TEST" \
         || FAILED+=("$label")
