@@ -169,8 +169,9 @@ mod tests {
         assert!(matches!(read(&other), Err(InputError::Witness(why)) if why.contains("v2")));
         let unknown = WITNESS.replace("\"rule\": \"E5\"", "\"rule\": \"E5\", \"why\": 1");
         assert!(read(&unknown).is_err());
-        let rule = WITNESS.replace("\"E5\"", "\"E16\"");
-        assert!(read(&rule).is_err());
+        // §9.2 numbers its rules from E1, so no rule it gains is ever E0.
+        let rule = WITNESS.replace("\"E5\"", "\"E0\"");
+        assert!(matches!(read(&rule), Err(InputError::Witness(why)) if why.contains("`E0`")));
         assert!(read("[]").is_err());
     }
 }
