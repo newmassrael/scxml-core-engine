@@ -374,6 +374,21 @@ pub struct Input {
     pub sha256: String,
 }
 
+/// A package of a registry the body of an implementation is built from, as the
+/// lock of its workspace holds it (`super::seams::inputs`): no file of the tree,
+/// and held by the lock, which is one of the unit's inputs.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    /// Where cargo takes it from, as the lock spells it.
+    pub source: String,
+    /// The lowercase hex sha256 of its archive, the lock's `checksum`; None for a
+    /// source that has none, a repository of Git's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
 /// One line of a list of units (`schemas/sce-formal-unit-list.v1.schema.json`): a
 /// unit by its name, what it is and weighs, what the judge reads when it
 /// judges it, and the key of that under the definition [`UNIT_KEY_SCHEME`]
@@ -384,6 +399,10 @@ pub struct Listed {
     pub kind: &'static str,
     pub weight: u64,
     pub inputs: Vec<Input>,
+    /// The packages of a registry the unit is built from, of a seams manifest's
+    /// Rust implementation alone. The key holds the lock that holds each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<Package>,
     pub key: String,
     pub scheme: &'static str,
     /// The digest of the sources of the generator that listed it, which
@@ -551,6 +570,7 @@ pub(super) fn line(
         kind: kind.name(),
         weight,
         inputs,
+        packages: Vec::new(),
         key: key.key().as_str().to_string(),
         scheme: UNIT_KEY_SCHEME,
         generator: crate::GENERATOR_SOURCE_DIGEST,
@@ -1280,24 +1300,50 @@ mod tests {
                     .all(|line| line.kind == Kind::Implementation.name()),
             "each other unit is an implementation"
         );
+        assert!(
+            units.iter().any(|line| !line.packages.is_empty()),
+            "a Rust body is built from packages of a registry"
+        );
     }
 
     /// One field of a valid line of a list changed at a time, each refused by
     /// the schema. Turns red if the schema takes a key of another definition,
     /// a line without its key or its stamp, a key or a digest that is no
-    /// lowercase sha256, a kind the judge has not, a unit with no module, or
-    /// a field the judge does not write.
+    /// lowercase sha256, a kind the judge has not, a unit with no module, a
+    /// package of no source or of a short digest, a list of no packages, or a
+    /// field the judge does not write.
     #[test]
     fn the_unit_list_schema_rejects_what_the_judge_does_not_write() {
         let (_, validator) = list_schema();
         let list = list_of(&fixtures().join("formal_consumer/formal/models.json"));
-        let valid = serde_json::to_value(&list[1]).expect("a line is JSON");
+        let valid = serde_json::to_value(Listed {
+            packages: vec![Package {
+                name: "itoa".to_string(),
+                version: "1.0.18".to_string(),
+                source: "registry+https://github.com/rust-lang/crates.io-index".to_string(),
+                sha256: Some("0".repeat(64)),
+            }],
+            ..list[1].clone()
+        })
+        .expect("a line is JSON");
         assert!(
             schema_errors(&validator, &valid).is_empty(),
             "the control line must be valid, or a refusal below shows nothing"
         );
         type Mutation = (&'static str, fn(&mut Value));
-        let cases: [Mutation; 8] = [
+        let cases: [Mutation; 11] = [
+            ("a package of no source", |line| {
+                line["packages"][0]
+                    .as_object_mut()
+                    .expect("an object")
+                    .remove("source");
+            }),
+            ("a package of a short digest", |line| {
+                line["packages"][0]["sha256"] = Value::from("00");
+            }),
+            ("a list of no packages", |line| {
+                line["packages"] = Value::Array(Vec::new());
+            }),
             ("a key of another definition", |line| {
                 line["scheme"] = Value::from("sce-formal-unit-key.0");
             }),

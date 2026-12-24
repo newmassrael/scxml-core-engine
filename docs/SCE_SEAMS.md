@@ -1332,8 +1332,13 @@ header found elsewhere is declared by naming its directory in `include`.
 
 Each implementation is judged in a directory that holds the files of its unit and nothing else, so a file the list lacks
 is not there and the body does not build; a document the generator reads outside the unit refuses the judgement. A copy
-of the listed files alone, with no repository, is therefore judged as the tree is. A registry's package is held by its
-checksum in `Cargo.lock`, and cargo must still find it.
+of the listed files alone, with no repository, is therefore judged as the tree is.
+
+A package of a registry is no file of the tree. The unit names each in `packages`, by its name, its version, its source
+and the sha256 of its archive as the workspace's `Cargo.lock` holds them: every one the lock resolves for the body, for
+every platform, since cargo reads the manifest of each. The lock is one of the unit's files, so the key holds them. A
+body that takes one in a tree with no lock is `formal/declaration`, since nothing says what it is built from; one that
+cargo's configuration takes from a directory of the tree is among the unit's files instead.
 
 For each implementation the judge reaches these verdicts, printing each as it is reached ("Amended in order step 3",
 item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):

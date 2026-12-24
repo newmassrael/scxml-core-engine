@@ -20,7 +20,8 @@
 //!   (`#[path]`, `include!`, `include_str!`, `include_bytes!`). The files of a package
 //!   are those cargo takes where no repository says which they are: all under its
 //!   directory but a nested package, a hidden directory and what a build wrote. A
-//!   package of a registry is held by its checksum in the lock.
+//!   package of a registry is no file of the tree: the account names each the
+//!   lock resolves for the body, with its checksum there ([`Account::packages`]).
 //! - A C11 body's account is the body, the C files compiled with it, the seam's
 //!   header, and every file of the body's directory and of each directory its
 //!   headers are searched in.
@@ -38,6 +39,7 @@ use regex::Regex;
 use toml::{Table, Value};
 
 use super::{Implementation, Lane, SEAM_KIND};
+use crate::formal::units::Package;
 use crate::query::{Read, Reads};
 
 /// The manifest of a package or of a workspace, by its file's name.
@@ -55,6 +57,8 @@ const DEPENDENCY_TABLES: &[&str] = &[
 /// The names cargo reads its configuration under in each directory above the
 /// one it runs in.
 const CONFIGURATIONS: &[&str] = &[".cargo/config.toml", ".cargo/config"];
+/// The name cargo's configuration gives the registry of crates.io.
+const CRATES_IO: &str = "crates-io";
 /// The directories of a package whose sources its library is not built from.
 const NOT_OF_THE_LIBRARY: &[&str] = &["tests", "benches", "examples"];
 
@@ -244,9 +248,19 @@ pub struct Account {
     /// The manifest of the workspace the body's package is built in, and its
     /// text as the copy holds it ([`Workspace::of_the_copy`]).
     workspace: Option<(String, String)>,
+    /// The packages of a registry the body is built from.
+    packages: Vec<Package>,
 }
 
 impl Account {
+    /// The packages of a registry the body is built from, none of them a file of
+    /// the tree: each the workspace's lock resolves for a package of the account,
+    /// for whatever platform, in the order of their names. The lock is a file of
+    /// the account, so its key holds each by its checksum.
+    pub fn packages(&self) -> &[Package] {
+        &self.packages
+    }
+
     /// The files, each by its path from the root, in the order of the paths.
     pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
         self.files
@@ -324,12 +338,14 @@ impl<'a> Tree<'a> {
     ) -> Result<Account, String> {
         let mut names: BTreeSet<String> = documents.into_iter().collect();
         let mut workspace = None;
+        let mut packages = Vec::new();
         let file = inside(&implementation.file)?;
         match &implementation.lane {
             Lane::Rust { krate, .. } => {
                 let built = self.built(&inside(krate)?)?;
                 names.extend(built.files.iter().cloned());
                 workspace = built.workspace.clone();
+                packages = built.taken.clone();
             }
             Lane::C11 {
                 sources, include, ..
@@ -354,7 +370,11 @@ impl<'a> Tree<'a> {
                 .ok_or_else(|| format!("{name} cannot be read"))?;
             files.insert(name, bytes);
         }
-        Ok(Account { files, workspace })
+        Ok(Account {
+            files,
+            workspace,
+            packages,
+        })
     }
 
     /// What cargo reads of the tree to build the package at `krate`.
@@ -469,18 +489,25 @@ struct Built {
     files: BTreeSet<String>,
     /// The manifest of its workspace, and its text as a copy holds it.
     workspace: Option<(String, String)>,
+    /// The packages of a registry it is built from.
+    taken: Vec<Package>,
 }
 
 impl Built {
     fn of(tree: &Tree<'_>, krate: &str) -> Result<Self, String> {
         let mut files = BTreeSet::new();
         let mut packages: BTreeSet<String> = BTreeSet::new();
+        // The names of those packages, the sources cargo's configuration gives, the
+        // nearest one's first, and the first dependency taken by no path.
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        let mut sources = Table::new();
+        let mut from_elsewhere: Option<String> = None;
         let mut waiting = vec![krate.to_string()];
         let workspace = workspace_of(tree, krate, &mut files)?;
         let lock_dir = workspace.as_ref().map_or(krate, |found| found.dir.as_str());
         let lock = beside(lock_dir, LOCK);
         if tree.file(&lock).is_some() {
-            files.insert(lock);
+            files.insert(lock.clone());
         }
         if let Some(found) = &workspace {
             // A package at the root of the workspace is a member of it, and
@@ -504,6 +531,16 @@ impl Built {
                 replaced(&table, &mut named);
                 named.extend(texts(table.get("paths")).map(str::to_string));
                 push_paths(&mut waiting, at, configuration, named)?;
+                for (name, source) in table
+                    .get("source")
+                    .and_then(Value::as_table)
+                    .into_iter()
+                    .flatten()
+                {
+                    sources
+                        .entry(name.clone())
+                        .or_insert_with(|| source.clone());
+                }
                 for source in tables_of(table.get("source")) {
                     for kind in ["directory", "local-registry"] {
                         let Some(vendored) = source.get(kind).and_then(Value::as_str) else {
@@ -531,8 +568,15 @@ impl Built {
                 continue;
             };
             let inherited = workspace_of(tree, &package, &mut files)?;
-            let named = paths_of(&package, &manifest, inherited.as_ref())?;
-            waiting.extend(named);
+            let named = dependencies_of(&package, &manifest, inherited.as_ref())?;
+            waiting.extend(named.paths);
+            if let Some(dependency) = named.elsewhere {
+                from_elsewhere.get_or_insert(format!(
+                    "{} takes {dependency} from a registry",
+                    beside(&package, MANIFEST)
+                ));
+            }
+            names.extend(name_of_package(&manifest).map(str::to_string));
             files_under(
                 tree.root,
                 &package,
@@ -549,8 +593,153 @@ impl Built {
             Some(found) => Some((beside(&found.dir, MANIFEST), found.of_the_copy(&packages)?)),
             None => None,
         };
-        Ok(Self { files, workspace })
+        let taken = match from_elsewhere {
+            Some(why) if !vendored(&sources) => {
+                let Some(held) = tree.table(&lock)? else {
+                    return Err(format!(
+                        "{why}, and no {lock} holds which, so no unit can name what the body is built from"
+                    ));
+                };
+                let body = tree
+                    .table(&beside(krate, MANIFEST))?
+                    .as_ref()
+                    .and_then(name_of_package)
+                    .unwrap_or_default()
+                    .to_string();
+                if !holds_package_of_the_tree(&held, &body) {
+                    return Err(format!(
+                        "{why}, and {lock} holds no package {body}, so no unit can name what the body is built from: write the lock again"
+                    ));
+                }
+                resolved(&lock, &held, &names)?
+            }
+            _ => Vec::new(),
+        };
+        Ok(Self {
+            files,
+            workspace,
+            taken,
+        })
     }
+}
+
+/// The name of the package `manifest` is of; None for a workspace's alone.
+fn name_of_package(manifest: &Table) -> Option<&str> {
+    text_at(manifest.get("package")?.as_table()?, "name")
+}
+
+/// The text `table` holds under `key`.
+fn text_at<'t>(table: &'t Table, key: &str) -> Option<&'t str> {
+    table.get(key).and_then(Value::as_str)
+}
+
+/// Whether the sources of cargo's configuration put a directory of the tree in the
+/// place of crates.io, so that a package of it is one of the tree's files: the
+/// source it is replaced with, or the one that is replaced with in turn, is a
+/// directory.
+fn vendored(sources: &Table) -> bool {
+    let mut name = CRATES_IO;
+    // As many steps as there are sources: one more is a circle, which cargo refuses.
+    for _ in 0..=sources.len() {
+        let Some(source) = sources.get(name).and_then(Value::as_table) else {
+            return false;
+        };
+        if ["directory", "local-registry"]
+            .iter()
+            .any(|kind| source.contains_key(*kind))
+        {
+            return true;
+        }
+        let Some(next) = text_at(source, "replace-with") else {
+            return false;
+        };
+        name = next;
+    }
+    false
+}
+
+/// The packages the lock `lock` holds.
+fn locked(lock: &Table) -> impl Iterator<Item = &Table> {
+    lock.get("package")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_table)
+}
+
+/// Whether `lock` holds the package `name` as one of the tree's: one of no source.
+fn holds_package_of_the_tree(lock: &Table, name: &str) -> bool {
+    locked(lock)
+        .any(|package| text_at(package, "name") == Some(name) && !package.contains_key("source"))
+}
+
+/// The packages of a registry the lock at `at` resolves for the packages of the
+/// tree `names` names, and for what those take in turn: of every kind and for every
+/// platform, since cargo reads the manifest of each to resolve any, in the order of
+/// their names. A name the lock does not hold is of a package cargo needs for none
+/// of them.
+fn resolved(at: &str, lock: &Table, names: &BTreeSet<String>) -> Result<Vec<Package>, String> {
+    let packages: Vec<&Table> = locked(lock).collect();
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, package) in packages.iter().enumerate() {
+        if let Some(name) = text_at(package, "name") {
+            by_name.entry(name).or_default().push(index);
+        }
+    }
+    let mut waiting: Vec<usize> = names
+        .iter()
+        .filter_map(|name| by_name.get(name.as_str()))
+        .flatten()
+        .copied()
+        .filter(|index| !packages[*index].contains_key("source"))
+        .collect();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    while let Some(index) = waiting.pop() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let package = packages[index];
+        if let (Some(name), Some(version), Some(source)) = (
+            text_at(package, "name"),
+            text_at(package, "version"),
+            text_at(package, "source"),
+        ) {
+            found.insert(Package {
+                name: name.to_string(),
+                version: version.to_string(),
+                source: source.to_string(),
+                sha256: text_at(package, "checksum").map(str::to_string),
+            });
+        }
+        // `<name>`, with the version where the lock holds two of the name, and the
+        // source where it holds one version from two.
+        for dependency in texts(package.get("dependencies")) {
+            let mut words = dependency.split(' ');
+            let name = words.next().unwrap_or_default();
+            let version = words.next();
+            let source = words.next().map(|source| source.trim_matches(['(', ')']));
+            let before = waiting.len();
+            waiting.extend(
+                by_name
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|candidate| {
+                        let held = packages[*candidate];
+                        version.is_none_or(|version| text_at(held, "version") == Some(version))
+                            && source.is_none_or(|source| text_at(held, "source") == Some(source))
+                    }),
+            );
+            if waiting.len() == before {
+                return Err(format!(
+                    "{at} names the package {dependency}, which it does not hold: write the lock again"
+                ));
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// The workspace cargo builds the package at `dir` in, looked for as cargo looks:
@@ -642,17 +831,26 @@ fn replaced(table: &Table, into: &mut Vec<String>) {
     );
 }
 
-/// The packages the one at `dir` takes by a path, each its directory from the
-/// root: of every kind and every target, one that is optional too, since cargo
-/// reads the manifest of each to resolve any; one taken from `workspace` by the
-/// path the workspace names.
-fn paths_of(
+/// What a package takes.
+#[derive(Default)]
+struct Dependencies {
+    /// The packages it takes by a path, each its directory from the root.
+    paths: Vec<String>,
+    /// The first it takes by none, by its name: one of a registry, or of a
+    /// repository of Git's.
+    elsewhere: Option<String>,
+}
+
+/// What the package at `dir` takes: of every kind and every target, one that is
+/// optional too, since cargo reads the manifest of each to resolve any; one taken
+/// from `workspace` by the path the workspace names.
+fn dependencies_of(
     dir: &str,
     manifest: &Table,
     workspace: Option<&Workspace>,
-) -> Result<Vec<String>, String> {
+) -> Result<Dependencies, String> {
     let targets = tables_of(manifest.get("target"));
-    let mut found = Vec::new();
+    let mut found = Dependencies::default();
     for holder in std::iter::once(manifest).chain(targets) {
         for table in DEPENDENCY_TABLES {
             let Some(dependencies) = holder.get(*table).and_then(Value::as_table) else {
@@ -660,18 +858,29 @@ fn paths_of(
             };
             for (name, dependency) in dependencies {
                 if let Some(path) = dependency.get("path").and_then(Value::as_str) {
-                    found.push(named_from(dir, MANIFEST, path)?);
+                    found.paths.push(named_from(dir, MANIFEST, path)?);
                     continue;
                 }
                 let inherits = dependency.get("workspace").and_then(Value::as_bool);
-                let (Some(true), Some(workspace)) = (inherits, workspace) else {
-                    continue;
-                };
-                let path = workspace
-                    .get("dependencies")
-                    .and_then(|shared| shared.get(name)?.get("path")?.as_str());
-                if let Some(path) = path {
-                    found.push(named_from(&workspace.dir, MANIFEST, path)?);
+                let shared = workspace
+                    .filter(|_| inherits == Some(true))
+                    .and_then(|workspace| {
+                        let path = workspace
+                            .get("dependencies")?
+                            .get(name)?
+                            .get("path")?
+                            .as_str()?;
+                        Some((workspace, path))
+                    });
+                match shared {
+                    Some((workspace, path)) => {
+                        found
+                            .paths
+                            .push(named_from(&workspace.dir, MANIFEST, path)?);
+                    }
+                    None => {
+                        found.elsewhere.get_or_insert_with(|| name.clone());
+                    }
                 }
             }
         }
@@ -986,6 +1195,14 @@ mod tests {
             ),
             ("vendor/heap/Cargo.toml", package),
             (
+                "Cargo.lock",
+                "version = 4\n\
+                 [[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\"serde\"]\n\
+                 [[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"00\"\n",
+            ),
+            (
                 "a/Cargo.toml",
                 "[package]\nname = \"a\"\n\
                  [dependencies]\nplain = { path = \"../plain\" }\nserde = \"1\"\n\
@@ -1018,6 +1235,7 @@ mod tests {
             held.expect("an account"),
             [
                 ".cargo/config.toml",
+                "Cargo.lock",
                 "Cargo.toml",
                 "a/Cargo.toml",
                 "a/src/lib.rs",

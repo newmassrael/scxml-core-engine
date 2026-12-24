@@ -1190,14 +1190,17 @@ impl Opened {
                     bytes,
                 })
                 .collect();
-            listed.push(units::line(
-                Kind::Implementation,
-                implementation.unit(),
-                1 + implementation.mutants.len() as u64,
-                &entry,
-                &held,
-                &judge_digest(checkers(&implementation.lane, judged.pure)),
-            ));
+            listed.push(Listed {
+                packages: judged.account.packages().to_vec(),
+                ..units::line(
+                    Kind::Implementation,
+                    implementation.unit(),
+                    1 + implementation.mutants.len() as u64,
+                    &entry,
+                    &held,
+                    &judge_digest(checkers(&implementation.lane, judged.pure)),
+                )
+            });
         }
         Ok(listed)
     }
@@ -4080,6 +4083,155 @@ mod tests {
         );
     }
 
+    /// The lock of [`deployed`]'s tree where the package a body takes by a path
+    /// takes two of a registry, one of which another member takes at another
+    /// version.
+    const LOCK: &str = r#"version = 3
+
+[[package]]
+name = "bodies"
+version = "0.1.0"
+dependencies = [
+ "bytes_of",
+]
+
+[[package]]
+name = "bytes_of"
+version = "0.1.0"
+dependencies = [
+ "itoa",
+ "ryu 1.0.2",
+]
+
+[[package]]
+name = "itoa"
+version = "1.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+dependencies = [
+ "of_another_platform",
+]
+
+[[package]]
+name = "of_another_platform"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0000000000000000000000000000000000000000000000000000000000000002"
+
+[[package]]
+name = "other"
+version = "0.1.0"
+dependencies = [
+ "ryu 1.0.9",
+]
+
+[[package]]
+name = "ryu"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0000000000000000000000000000000000000000000000000000000000000003"
+
+[[package]]
+name = "ryu"
+version = "1.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0000000000000000000000000000000000000000000000000000000000000004"
+"#;
+
+    /// [`deployed`], its tree taking packages of a registry as [`LOCK`] holds
+    /// them.
+    fn deployed_of_a_registry() -> (Fixture, PathBuf) {
+        let (fixture, manifest) = deployed();
+        fixture.put(
+            "libs/bytes/Cargo.toml",
+            "[package]\nname = \"bytes_of\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nitoa = \"1\"\nryu = \"=1.0.2\"\n",
+        );
+        fixture.put("Cargo.lock", LOCK);
+        (fixture, manifest)
+    }
+
+    /// docs/adr/0238, order step 3: a package of a registry is no file of the
+    /// tree, and a unit names each its lock resolves for the body, by its
+    /// checksum. Turns red if one a package takes in turn leaves the unit (for
+    /// another platform, too), if another version than the lock's or one only
+    /// another member takes enters it, or if a unit of no Rust body has any.
+    #[test]
+    fn a_unit_names_each_package_of_a_registry_its_lock_resolves_for_the_body() {
+        let (fixture, manifest) = deployed_of_a_registry();
+        let units = listed(&manifest, fixture.root());
+        let named: Vec<(&str, &str)> = units[1]
+            .packages
+            .iter()
+            .map(|package| (package.name.as_str(), package.version.as_str()))
+            .collect();
+        assert_eq!(units[1].unit, RUST_UNIT);
+        assert_eq!(
+            named,
+            [
+                ("itoa", "1.0.18"),
+                ("of_another_platform", "0.2.0"),
+                ("ryu", "1.0.2"),
+            ]
+        );
+        assert_eq!(
+            units[1].packages[0].sha256.as_deref(),
+            Some("8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682")
+        );
+        assert!(units[0].packages.is_empty() && units[2].packages.is_empty());
+    }
+
+    /// Turns red if a unit is listed whose packages nothing holds: a body that
+    /// takes one of a registry in a tree with no lock, or with a lock that does not
+    /// hold the body's own package or one it names, has no key of what it is built
+    /// from.
+    #[test]
+    fn a_body_whose_packages_no_lock_holds_is_refused() {
+        let (fixture, manifest) = deployed_of_a_registry();
+        let refused = || match units(&manifest, fixture.root(), &[]) {
+            Err(FormalError::Declaration { problems, .. }) => problems.join("; "),
+            other => panic!("the declaration is refused, not {other:?}"),
+        };
+        fixture.put(
+            "Cargo.lock",
+            &LOCK.replace("name = \"itoa\"", "name = \"itoo\""),
+        );
+        assert!(
+            refused().contains("Cargo.lock names the package itoa, which it does not hold"),
+            "{}",
+            refused()
+        );
+        fixture.put("Cargo.lock", "version = 3\n");
+        assert!(
+            refused().contains("Cargo.lock holds no package bodies"),
+            "{}",
+            refused()
+        );
+        std::fs::remove_file(fixture.root().join("Cargo.lock")).expect("removed");
+        assert!(
+            refused()
+                .contains("libs/bytes/Cargo.toml takes itoa from a registry, and no Cargo.lock"),
+            "{}",
+            refused()
+        );
+    }
+
+    /// Turns red if a package cargo's configuration takes from a directory of the
+    /// tree is named as one of a registry: it is among the unit's files.
+    #[test]
+    fn a_package_the_tree_carries_is_one_of_its_files() {
+        let (fixture, manifest) = deployed_of_a_registry();
+        fixture.put(
+            ".cargo/config.toml",
+            "[source.crates-io]\nreplace-with = \"carried\"\n\n\
+             [source.carried]\ndirectory = \"carried\"\n",
+        );
+        fixture.put("carried/itoa/src/lib.rs", "");
+        let units = listed(&manifest, fixture.root());
+        assert!(units[1].packages.is_empty(), "{:?}", units[1].packages);
+        assert!(paths(&units[1]).contains(&"carried/itoa/src/lib.rs"));
+    }
+
     /// docs/adr/0238, D3: a unit's key moves when one of its files moves, and
     /// only then. Every file of the tree is written otherwise in turn, those no
     /// unit names among them, and the keys that move are those of the units
@@ -4349,10 +4501,11 @@ mod tests {
     /// docs/adr/0238, D3: the unit of each Rust implementation of
     /// docs/formal/seams.json names every file its judgement reads, held by the
     /// compiler's own record: each crate is built over the whole tree and every
-    /// file of the tree rustc says it read is one the unit names; and it
-    /// builds in the unit's copy, where cargo finds each file it reads or
-    /// fails. Turns red if a crate of the manifest reads a file its account
-    /// does not hold.
+    /// file of the tree rustc says it read is one the unit names, and every
+    /// package of a registry cargo says it built is one too, by its version; and
+    /// it builds in the unit's copy, where cargo finds each file it reads or
+    /// fails. Turns red if a crate of the manifest reads a file, or takes a
+    /// package, its account does not hold.
     #[test]
     fn rustc_reads_no_file_the_units_of_this_repository_leave_out() {
         let (root, manifest) = repository();
@@ -4366,12 +4519,31 @@ mod tests {
                 continue;
             }
             let into = target.path().join(krate);
-            let built = cargo(&root.join(krate), &into, &["check", "--lib", "--locked"]);
+            let built = cargo(
+                &root.join(krate),
+                &into,
+                &["check", "--lib", "--locked", "--message-format=json"],
+            );
             assert!(
                 built.status.success(),
                 "{krate}: {}",
                 String::from_utf8_lossy(&built.stderr)
             );
+            let packages: BTreeSet<String> = String::from_utf8_lossy(&built.stdout)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter_map(|said| said["package_id"].as_str().map(str::to_string))
+                .filter(|package| package.starts_with("registry+"))
+                .collect();
+            let held: BTreeSet<String> = judged
+                .account
+                .packages()
+                .iter()
+                .map(|p| format!("{}#{}@{}", p.source, p.name, p.version))
+                .collect();
+            assert!(!packages.is_empty(), "{krate} takes packages of a registry");
+            let unheld: Vec<&String> = packages.difference(&held).collect();
+            assert!(unheld.is_empty(), "{krate} is built from {unheld:?}");
             let mut read = BTreeSet::new();
             let mut records = BTreeMap::new();
             held_under(&into, &into, &mut records);
