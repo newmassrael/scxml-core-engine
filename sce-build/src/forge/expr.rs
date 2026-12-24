@@ -1062,26 +1062,16 @@ const BUILD_LIMITS: (&str, &str) = ("_x", "limits");
 /// writes. The whole path, as the scope declares it and a lowering renames it.
 pub const TURN_INSTANT: &str = "_x.now_ms";
 
-/// [`TURN_INSTANT`] as the two names its read is made of: a reader of
-/// another tree of the expression (the model's, `crate::formal`) tells the
-/// read by them.
-pub(crate) const TURN_INSTANT_PARTS: (&str, &str) = ("_x", "now_ms");
-
-/// Whether `raw_expr` reads the turn's instant, [`TURN_INSTANT`], anywhere in
-/// it. `false` for a text that does not parse, which the judge of the place
-/// it stands in refuses in its own words.
-pub fn reads_turn_instant(raw_expr: &str) -> bool {
-    fn walk(node: &TypedExpr) -> bool {
-        if let ExprKind::Member { object, property } = &node.kind {
-            if matches!(&object.kind, ExprKind::Ident(x) if x == TURN_INSTANT_PARTS.0)
-                && property == TURN_INSTANT_PARTS.1
-            {
-                return true;
-            }
-        }
-        node.children().into_iter().any(walk)
+/// Whether `raw_expr` reads `path`, a variable the platform holds under `_x`
+/// ([`TURN_INSTANT`]), anywhere in it. `false` for a text
+/// that does not parse, which the judge of the place it stands in refuses in
+/// its own words.
+pub fn reads_platform_variable(raw_expr: &str, path: &str) -> bool {
+    fn walk(node: &TypedExpr, path: &str) -> bool {
+        dotted_path(node).as_deref() == Some(path)
+            || node.children().into_iter().any(|child| walk(child, path))
     }
-    parse_to_ast(raw_expr.trim()).is_ok_and(|ast| walk(&ast))
+    parse_to_ast(raw_expr.trim()).is_ok_and(|ast| walk(&ast, path))
 }
 
 /// The name `expr` reads a build's bound by, when it is `_x.limits.<name>`.

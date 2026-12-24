@@ -5149,8 +5149,9 @@ impl<'a> Judge<'a> {
                 continue;
             }
             let names = crate::forge::expr::read_identifiers(written).unwrap_or_default();
-            let read = if crate::forge::expr::reads_turn_instant(written) {
-                Some(crate::forge::expr::TURN_INSTANT.to_string())
+            let instant = crate::forge::expr::TURN_INSTANT;
+            let read = if crate::forge::expr::reads_platform_variable(written, instant) {
+                Some(instant.to_string())
             } else {
                 names.into_iter().find(|name| {
                     self.scope

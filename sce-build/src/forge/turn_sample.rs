@@ -14,7 +14,7 @@
 //! a lowered model answers as the document does.
 
 use crate::forge::error::SourceLocation;
-use crate::model::{Action, Datamodel, SCXMLModel, Variable};
+use crate::model::{Action, Datamodel, Invoke, MeshRpcTarget, SCXMLModel, Variable};
 
 /// Whether `model` samples anything when a turn opens: it is a `sce-static`
 /// statechart that declares an input or reads `_x.now_ms`.
@@ -391,15 +391,15 @@ pub fn swift_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> 
 
 /// Whether an expression of `model` reads `_x.now_ms`.
 pub fn reads_instant(model: &SCXMLModel) -> bool {
-    first_instant_read(model).is_some()
+    first_read(model, crate::forge::expr::TURN_INSTANT).is_some()
 }
 
-/// Where the first expression of `model` that reads `_x.now_ms` stands, in
-/// document order of its states, as the element that holds it records its
-/// place: `Some(None)` for a read on an element that records none, `None` for a
-/// document that reads no instant.
-pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> {
-    let reads = crate::forge::expr::reads_turn_instant;
+/// Where the first expression of `model` that reads `path`, a variable the
+/// platform holds under `_x`, stands, in document order of its states, as the
+/// element that holds it records its place: `Some(None)` for a read on an
+/// element that records none, `None` for a document that reads it nowhere.
+fn first_read(model: &SCXMLModel, path: &str) -> Option<Option<SourceLocation>> {
+    let reads = |written: &str| crate::forge::expr::reads_platform_variable(written, path);
     let blocks = model.content_blocks();
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
@@ -412,7 +412,7 @@ pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> 
             return Some(var.source_location.clone());
         }
     }
-    if let Some(at) = first_in_actions(&model.global_scripts) {
+    if let Some(at) = first_in_actions(&model.global_scripts, path) {
         return Some(at);
     }
     for state in states {
@@ -420,7 +420,7 @@ pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> 
             if reads(&transition.cond) {
                 return Some(transition.source_location.clone());
             }
-            if let Some(at) = first_in_actions(&transition.actions) {
+            if let Some(at) = first_in_actions(&transition.actions, path) {
                 return Some(at);
             }
         }
@@ -430,18 +430,22 @@ pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> 
             .iter()
             .filter(|block| block.state == state.id && block.site.is_eventless())
         {
-            if let Some(at) = first_in_actions(block.actions()) {
+            if let Some(at) = first_in_actions(block.actions(), path) {
                 return Some(at);
             }
         }
         for invoke in &state.invokes {
             let base = invoke.base();
-            if base
-                .params
-                .iter()
-                .any(|param| reads(&param.expr) || reads(&param.location))
+            if invoke_expressions(invoke).into_iter().any(reads)
+                || base
+                    .params
+                    .iter()
+                    .any(|param| reads(&param.expr) || reads(&param.location))
             {
                 return Some(base.source_location.clone());
+            }
+            if let Some(at) = first_in_actions(finalize_actions(invoke), path) {
+                return Some(at);
             }
         }
         if let Some(done) = &state.donedata {
@@ -464,11 +468,35 @@ pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> 
     None
 }
 
-/// Where the first action of `actions`, at any depth, that reads `_x.now_ms`
-/// stands: in an expression it carries, a `<param>` of it, or the condition of
-/// an `<elseif>` it holds.
-fn first_in_actions(actions: &[Action]) -> Option<Option<SourceLocation>> {
-    let reads = crate::forge::expr::reads_turn_instant;
+/// The expressions `invoke` carries beside its `<param>`s: the source it
+/// computes and the content it hands.
+fn invoke_expressions(invoke: &Invoke) -> Vec<&str> {
+    match invoke {
+        Invoke::Scxml(_) => Vec::new(),
+        Invoke::Hybrid(info) => vec![info.srcexpr.as_str(), info.contentexpr.as_str()],
+        Invoke::MeshRpc(info) => match &info.target {
+            MeshRpcTarget::SrcExpr { srcexpr } => vec![srcexpr.as_str()],
+            MeshRpcTarget::Src { .. } => Vec::new(),
+        },
+        Invoke::Unsupported(info) => vec![info.srcexpr.as_str(), info.contentexpr.as_str()],
+    }
+}
+
+/// The actions of `invoke`'s `<finalize>`, empty for one that has none.
+fn finalize_actions(invoke: &Invoke) -> &[Action] {
+    match invoke {
+        Invoke::Scxml(info) => &info.finalize_actions,
+        Invoke::Hybrid(info) => &info.finalize_actions,
+        Invoke::MeshRpc(_) | Invoke::Unsupported(_) => &[],
+    }
+}
+
+/// Where the first action of `actions`, at any depth, that reads `path`
+/// stands: in an expression it carries, the index of a place it writes, a
+/// `<param>` or an `<sce:set>` of it, or the condition of an `<elseif>` it
+/// holds.
+fn first_in_actions(actions: &[Action], path: &str) -> Option<Option<SourceLocation>> {
+    let reads = |written: &str| crate::forge::expr::reads_platform_variable(written, path);
     let mut found = None;
     for action in actions {
         action.walk(&mut |action: &Action| {
@@ -477,6 +505,7 @@ fn first_in_actions(actions: &[Action]) -> Option<Option<SourceLocation>> {
             }
             let expressions = [
                 action.expr.as_str(),
+                action.location.as_str(),
                 action.cond.as_str(),
                 action.delayexpr.as_str(),
                 action.eventexpr.as_str(),
@@ -487,9 +516,15 @@ fn first_in_actions(actions: &[Action]) -> Option<Option<SourceLocation>> {
                 action.answers.as_str(),
                 action.array.as_str(),
                 action.key.as_str(),
+                action.limit.as_str(),
                 action.lift_text.as_str(),
             ];
             let read = expressions.into_iter().any(reads)
+                || action.render_sets.iter().any(|set| reads(&set.expr))
+                || action
+                    .graph_statement
+                    .as_ref()
+                    .is_some_and(|statement| reads(&statement.roots))
                 || action
                     .params
                     .iter()
@@ -561,6 +596,84 @@ mod tests {
             let model = parse(body);
             assert!(reads_instant(&model), "{body}");
             assert!(samples(&model), "{body}");
+        }
+    }
+
+    /// And in each other expression a statement or an `<invoke>` carries: the
+    /// index of a place a statement writes, the limit of an `<sce:append>`, an
+    /// `<sce:set>` of an `<sce:render>`, the roots of a statement over a graph,
+    /// the source and the content an `<invoke>` computes, and what its
+    /// `<finalize>` runs. Red if one of them is left out, whose machine would
+    /// read an instant it does not hold.
+    #[test]
+    fn a_read_of_the_instant_is_found_in_every_expression_carried() {
+        let read = || crate::forge::expr::TURN_INSTANT.to_string();
+        let assign = Action {
+            expr: read(),
+            ..Action::default()
+        };
+        for action in [
+            assign.clone(),
+            Action {
+                location: format!("ns[{}]", read()),
+                ..Action::default()
+            },
+            Action {
+                limit: read(),
+                ..Action::default()
+            },
+            Action {
+                render_sets: vec![crate::model::RenderSet {
+                    name: "at".to_string(),
+                    expr: read(),
+                    expr_spelling: None,
+                }],
+                ..Action::default()
+            },
+            Action {
+                graph_statement: Some(crate::model::GraphStatement {
+                    roots: read(),
+                    ..Default::default()
+                }),
+                ..Action::default()
+            },
+        ] {
+            assert!(
+                first_in_actions(&[action], crate::forge::expr::TURN_INSTANT).is_some(),
+                "a statement's expression is read"
+            );
+        }
+        for invoke in [
+            Invoke::Unsupported(crate::model::UnsupportedInvokeInfo {
+                srcexpr: read(),
+                ..Default::default()
+            }),
+            Invoke::Unsupported(crate::model::UnsupportedInvokeInfo {
+                contentexpr: read(),
+                ..Default::default()
+            }),
+            Invoke::MeshRpc(crate::model::MeshRpcInvokeInfo {
+                target: MeshRpcTarget::SrcExpr { srcexpr: read() },
+                ..Default::default()
+            }),
+            Invoke::Hybrid(crate::model::HybridInvokeInfo {
+                srcexpr: read(),
+                ..Default::default()
+            }),
+            Invoke::Scxml(crate::model::ScxmlInvokeInfo {
+                finalize_actions: vec![assign],
+                ..Default::default()
+            }),
+        ] {
+            let mut model = parse(r#"<transition event="go" cond="t &gt; 0"/>"#);
+            assert!(!reads_instant(&model));
+            model
+                .states
+                .get_mut("a")
+                .expect("the state")
+                .invokes
+                .push(invoke);
+            assert!(reads_instant(&model), "an invocation's expression is read");
         }
     }
 
