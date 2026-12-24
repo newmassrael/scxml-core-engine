@@ -92,7 +92,11 @@ endif()
 list(LENGTH all_headers header_count)
 list(SORT all_headers)
 
-set(failures "")
+# The headers that do not compile, counted, and what the compiler said of each
+# as one text: a list of messages would be split at every `;` a message quotes,
+# and count one header as several.
+set(failure_count 0)
+set(failure_report "")
 set(index 0)
 foreach(header IN LISTS all_headers)
     math(EXPR index "${index} + 1")
@@ -114,18 +118,17 @@ foreach(header IN LISTS all_headers)
         ERROR_VARIABLE err
     )
     if(NOT rc EQUAL 0)
-        list(APPEND failures "${header}\n${err}")
+        math(EXPR failure_count "${failure_count} + 1")
+        string(APPEND failure_report "---\n${header}\n${err}\n")
     endif()
 endforeach()
 
-list(LENGTH failures failure_count)
 if(failure_count GREATER 0)
-    string(REPLACE ";" "\n---\n" failure_report "${failures}")
     message(FATAL_ERROR
         "cxx-consumption: ${failure_count} of ${header_count} header(s) do not "
         "compile as C++${SCE_CXX_STANDARD} ${SCE_CXX_OPTIONS}.\n"
         "Each opens `extern \"C\"` and therefore claims to be consumable from "
-        "C++.\n---\n${failure_report}")
+        "C++.\n${failure_report}")
 endif()
 
 message(STATUS
