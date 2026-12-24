@@ -82,6 +82,9 @@ pub enum Kind {
     Guarantee,
     /// One invariant of the machine's own state (docs/adr/0115, D16).
     Invariant,
+    /// One implementation of a seam, of a seams manifest (docs/adr/0238, D3):
+    /// its body held to its seam's contracts, and each of its mutants refused.
+    Implementation,
 }
 
 impl Kind {
@@ -96,6 +99,7 @@ impl Kind {
             Kind::Machine => MACHINE,
             Kind::Guarantee => "guarantee",
             Kind::Invariant => "invariant",
+            Kind::Implementation => "implementation",
         }
     }
 }
@@ -435,7 +439,7 @@ pub fn list(
 }
 
 /// Write each of `listed` to `report`, one JSON line each.
-fn write_lines(listed: &[Listed], report: &mut Report<'_>) -> Result<(), FormalError> {
+pub(super) fn write_lines(listed: &[Listed], report: &mut Report<'_>) -> Result<(), FormalError> {
     for listed in listed {
         let line = serde_json::to_string(listed).map_err(|e| FormalError::ToolUnavailable {
             tool: "the list of units".to_string(),
@@ -480,17 +484,8 @@ fn declaration_listed(
     )
 }
 
-/// The line of the unit `unit` of kind `kind`, weighing `weight`, whose
-/// entry in the manifest is `entry`, which reads `read`, each file under
-/// the name its key gives it, by the judge whose digest is `judge`
-/// ([`verdicts::tool_digest`]). Its key is the sha256 of, in order: the
-/// tag of the discharge store's keys and the field `unit` holding
-/// [`UNIT_KEY_SCHEME`] (`KeyInputs::unit`), then the fields `kind`,
-/// `unit`, `judge`, `entry` (the entry as JSON with the keys of each
-/// object in their order and no space) and, for each file read, its name
-/// holding the lowercase hex sha256 of its bytes; each field its name's
-/// length, its name, its value's length and its value, each length as eight
-/// bytes, big end first.
+/// [`line`] of a unit that reads `read`, each a text under the name its key
+/// gives it.
 fn line_of(
     kind: Kind,
     unit: String,
@@ -499,17 +494,55 @@ fn line_of(
     read: &[(String, &Source)],
     judge: &str,
 ) -> Listed {
+    let read: Vec<Held<'_>> = read
+        .iter()
+        .map(|(name, source)| Held {
+            name: name.clone(),
+            path: source.path.to_string_lossy().into_owned(),
+            bytes: source.text.as_bytes(),
+        })
+        .collect();
+    line(kind, unit, weight, entry, &read, judge)
+}
+
+/// One file a unit reads: the name its key gives it, where it was read, and
+/// its bytes.
+pub(super) struct Held<'a> {
+    pub name: String,
+    pub path: String,
+    pub bytes: &'a [u8],
+}
+
+/// The line of the unit `unit` of kind `kind`, weighing `weight`, whose
+/// entry in the manifest is `entry`, which reads `read`, by the judge whose
+/// digest is `judge` ([`verdicts::tool_digest`], and of a seams manifest
+/// `super::seams::judge_digest`). Its key is the sha256 of, in order: the
+/// tag of the discharge store's keys and the field `unit` holding
+/// [`UNIT_KEY_SCHEME`] (`KeyInputs::unit`), then the fields `kind`,
+/// `unit`, `judge`, `entry` (the entry as JSON with the keys of each
+/// object in their order and no space) and, for each file read, its name
+/// holding the lowercase hex sha256 of its bytes; each field its name's
+/// length, its name, its value's length and its value, each length as eight
+/// bytes, big end first.
+pub(super) fn line(
+    kind: Kind,
+    unit: String,
+    weight: u64,
+    entry: &Value,
+    read: &[Held<'_>],
+    judge: &str,
+) -> Listed {
     let mut key = KeyInputs::unit(UNIT_KEY_SCHEME)
         .field("kind", kind.name().as_bytes())
         .field("unit", unit.as_bytes())
         .field("judge", judge.as_bytes())
         .field("entry", imports::canonical(entry).as_bytes());
     let mut inputs = Vec::new();
-    for (name, source) in read {
-        let sha256 = sha256_hex(source.text.as_bytes());
-        key = key.field(name, sha256.as_bytes());
+    for file in read {
+        let sha256 = sha256_hex(file.bytes);
+        key = key.field(&file.name, sha256.as_bytes());
         inputs.push(Input {
-            path: source.path.to_string_lossy().into_owned(),
+            path: file.path.clone(),
             sha256,
         });
     }
@@ -1222,6 +1255,31 @@ mod tests {
                 assert!(found.is_empty(), "{manifest} {}: {found:?}", line.unit);
             }
         }
+    }
+
+    /// The same of the units of docs/formal/seams.json, whose lines the judge
+    /// of seams writes by the same writer (docs/adr/0238, D3): a line for the
+    /// declaration and one for each implementation it declares. Turns red if
+    /// the schema takes no unit of the kind `implementation`.
+    #[test]
+    fn every_unit_of_the_seams_of_this_repository_validates_against_the_wire_schema() {
+        let (_, validator) = list_schema();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let units = crate::formal::seams::units(&root.join("docs/formal/seams.json"), &root, &[])
+            .expect("a list");
+        for line in &units {
+            let value = serde_json::to_value(line).expect("a line is JSON");
+            let found = schema_errors(&validator, &value);
+            assert!(found.is_empty(), "{}: {found:?}", line.unit);
+        }
+        assert_eq!(units[0].kind, Kind::Declaration.name());
+        assert!(
+            units.len() > 1
+                && units[1..]
+                    .iter()
+                    .all(|line| line.kind == Kind::Implementation.name()),
+            "each other unit is an implementation"
+        );
     }
 
     /// One field of a valid line of a list changed at a time, each refused by

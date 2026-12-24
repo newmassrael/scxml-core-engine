@@ -1202,9 +1202,9 @@ repository runs on its own manifest at the SCE revision it pins (D6; ADR 0146).
 ### 6.1 Registering the body
 
 The seams manifest (`docs/formal/seams.json` here; `schemas/sce-formal-seams.v1.schema.json`, `pre-release`) is
-`{"v": 1, "implementations": [...], "statecharts": [...]}`, every path from the root of the Git work tree that holds
-it ("Amended in order step 3", item 2; "Amended in order step 4", item 9; "Amended in order step 6", item 10). The
-badge's two entries:
+`{"v": 1, "implementations": [...], "statecharts": [...]}`, every path from the root the judge is given (`--root`, the
+current directory when absent; no Git is asked, docs/adr/0238, D3), and none leading out of it ("Amended in order
+step 3", item 2; "Amended in order step 4", item 9; "Amended in order step 6", item 10). The badge's two entries:
 
 ```json
 [
@@ -1309,14 +1309,30 @@ order step 7", item 10; "Amended in order step 4", item 14).
 
 ```sh
 sce-codegen formal seams --manifest docs/formal/seams.json --list
+sce-codegen formal seams --manifest docs/formal/seams.json --list-units
 sce-codegen formal seams --manifest docs/formal/seams.json
 ```
 
 `--list` judges nothing: it writes every seam document of the work tree with each implementation the manifest names of
 it, `<document> rust <crate> <type> <checkers>` or `<document> c11 <file> <prefix> <checkers>`, the checkers `kani`,
 `kani,verus` or `cbmc`, and a document no implementation names alone on its line. It is the list of declared seams
-ADR 0169 D14's checker is to read. `--memory` bounds what Kani or CBMC and each process it starts may use (`auto` by
+ADR 0169 D14's checker is to read. A hidden directory, a build's output and another repository's checkout hold no
+document of the tree. `--memory` bounds what Kani or CBMC and each process it starts may use (`auto` by
 default).
+
+`--list-units` judges nothing and needs no tool: it prints one JSON line per unit of the judgement
+(`schemas/sce-formal-unit-list.v1.schema.json`, the list of `formal models` too), the declaration of the manifest first
+and then each implementation, with every file a judgement of it reads by path and sha256 and the key of those, which
+moves when one of them moves and only then (docs/adr/0238, D3; ADR 0226). A Rust body's files are its seam's documents,
+each package it is built from by a path, whole, the workspace's manifest and lock, cargo's configuration, and each file
+a source names outside its package (`#[path]`, `include!`, `include_str!`, `include_bytes!`); a C11 body's are its
+seam's documents, the files compiled with it, and every file of its own directory and of each `include` directory. A
+header found elsewhere is declared by naming its directory in `include`.
+
+Each implementation is judged in a directory that holds the files of its unit and nothing else, so a file the list lacks
+is not there and the body does not build; a document the generator reads outside the unit refuses the judgement. A copy
+of the listed files alone, with no repository, is therefore judged as the tree is. A registry's package is held by its
+checksum in `Cargo.lock`, and cargo must still find it.
 
 For each implementation the judge reaches these verdicts, printing each as it is reached ("Amended in order step 3",
 item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):
@@ -1324,7 +1340,7 @@ item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):
 - `complete`: the condition of section 5 admits the body; a body it refuses is `formal/seam-harness-incomplete` and no
   harness of it runs;
 - `init` and `step <op>`: the harness of the init and of each operation holds; Kani's harness is a module the judge
-  appends to a copy of the body's file in a copy of the work tree, CBMC's a translation unit beside a copy of the C11
+  appends to a copy of the body's file in the copy of the unit's files, CBMC's a translation unit beside a copy of the C11
   body, and the tree is never written;
 - `covered`: every cover is satisfied: the init reached and its success, each operation reached with its precondition
   true, and each variant of an enumerated result (or of each enumerated field of a record) reached. A cover no execution
@@ -1342,7 +1358,7 @@ given, `formal/tool-out-of-memory` (exit 16), neither a verdict about the bodies
 `formal/cbmc` and `formal/verus` of the build's target directory.
 
 **The discharge cache.** A body whose every verdict held is kept under the digests of everything it read (the seam
-document and every document it imports, the body's sources, `Cargo.lock`, the generated harness, the limits, the pins
+document and every document it imports, every other file of its unit, the generated harness, the limits, the pins
 and the reader of the tool's output), in the cache at `$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`,
 and a later run reports it while none of them moved. A refused mutant is a refutation, which is never kept, so every
 mutant is judged on every run (D6; "Amended in order step 3", item 10; "Amended in order step 4", item 8).
@@ -1358,7 +1374,7 @@ step 6", item 10; "Amended in order step 4", item 6).
 A premise the manifest takes on trust is named in its `assumed`, by what it is and with the reason it gives
 (docs/adr/0238, D3): `{"statechart": "<chart>", "act": "<name>", "reason": "..."}` names every `<sce:action>` of the
 name in the statechart, `"invocation": "<type>"` every host-run `<invoke>` of the type, `"seam": "<document>"` (from
-the work tree's root) a seam it imports, and `{"body": "<file>", "reason": "..."}` a C11 body the manifest declares.
+the root) a seam it imports, and `{"body": "<file>", "reason": "..."}` a C11 body the manifest declares.
 The judge lists a premise an entry names as `--   an assumed premise: ...; assumed: <reason>` and one no entry names as
 `--   an unjudged premise: ...`. An entry of a statechart the manifest does not name, of a file that is no C11 body it
 declares, named twice, or with no reason, and an entry that names no premise the judge finds, are `formal/declaration`:

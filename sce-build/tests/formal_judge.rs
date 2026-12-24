@@ -3534,16 +3534,19 @@ fn a_manifest_whose_limits_are_not_its_interface_s_is_refused_with_exit_1() {
         "{refused:?}"
     );
 
-    let git = Command::new("git")
-        .args(["init", "-q"])
-        .arg(root)
-        .status()
-        .expect("git runs");
-    assert!(git.success(), "the fixture is a Git work tree");
     let manifest = root.join("seams.json");
     std::fs::write(&manifest, framed_manifest(None).to_string()).expect("written");
     let missing = repo_root().join("target/no-such-tla2tools.jar");
-    let (status, stdout, record) = formal(&["seams", "--manifest", shown(&manifest)], &missing);
+    let (status, stdout, record) = formal(
+        &[
+            "seams",
+            "--manifest",
+            shown(&manifest),
+            "--root",
+            shown(root),
+        ],
+        &missing,
+    );
     assert_eq!(
         status,
         Some(1),
@@ -3672,12 +3675,6 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
     let chart = root.join("charts/acting.scxml");
     std::fs::create_dir_all(chart.parent().expect("a directory")).expect("made");
     std::fs::write(&chart, HOST_ACTING).expect("written");
-    let git = Command::new("git")
-        .args(["init", "-q"])
-        .arg(root)
-        .status()
-        .expect("git runs");
-    assert!(git.success(), "the fixture is a Git work tree");
     let manifest = root.join("seams.json");
     let missing = repo_root().join("target/no-such-tla2tools.jar");
     let judged = |assumed: serde_json::Value, refuse: bool| {
@@ -3690,7 +3687,13 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
             declared["assumed"] = assumed;
         }
         std::fs::write(&manifest, declared.to_string()).expect("written");
-        let mut args = vec!["seams", "--manifest", shown(&manifest)];
+        let mut args = vec![
+            "seams",
+            "--manifest",
+            shown(&manifest),
+            "--root",
+            shown(root),
+        ];
         if refuse {
             args.push("--refuse-premises");
         }
@@ -3782,6 +3785,88 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
         )),
         "an assumption that waives nothing is refused, with the option or without: {record}"
     );
+}
+
+/// Run `sce-codegen --error-format=json formal seams` on docs/formal/seams.json
+/// of the tree at `root` as a lane does, in that directory and naming no other
+/// root, with `more` arguments; `home` is where the pinned tools are looked for.
+fn seams_in(root: &Path, home: &Path, more: &[&str]) -> (Option<i32>, String, String) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["--error-format=json", "formal", "seams"])
+        .args(["--manifest", "docs/formal/seams.json"])
+        .args(more)
+        .current_dir(root)
+        .env("HOME", home)
+        .output()
+        .expect("sce-codegen runs");
+    (
+        ran.status.code(),
+        String::from_utf8_lossy(&ran.stdout).into_owned(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+    )
+}
+
+/// docs/adr/0238, D3: the judge of docs/formal/seams.json reads the files its
+/// units name and no other of this tree. A directory that holds those files
+/// alone, with no repository, gives the same list, and the judgement goes the
+/// same way in it as in the tree up to the first tool it needs: every premise
+/// is found, and the judge then says the tool is not there, whose directory
+/// here is empty. What the tools say of a body is the gate's to compare. The
+/// control takes one file away, and the judge refuses the declaration. Turns
+/// red if the judge asks Git, or reads a file of this repository its list
+/// leaves out.
+#[test]
+fn a_copy_of_the_files_the_units_of_the_seams_name_is_judged_as_this_tree_is() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().expect("a directory");
+    let (copy, home) = (dir.path().join("tree"), dir.path().join("home"));
+    std::fs::create_dir_all(&home).expect("made");
+    let (status, listed, said) = seams_in(&root, &home, &["--list-units"]);
+    assert_eq!(status, Some(0), "{said}");
+    let units: Vec<serde_json::Value> = listed
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of the list is JSON"))
+        .collect();
+    let declared: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("docs/formal/seams.json")).expect("the manifest"),
+    )
+    .expect("JSON");
+    let implementations = declared["implementations"].as_array().expect("an array");
+    assert_eq!(units[0]["unit"], "seams.json/declaration");
+    assert_eq!(units.len(), 1 + implementations.len());
+    for (unit, implementation) in units[1..].iter().zip(implementations) {
+        let name = unit["unit"].as_str().expect("a unit's name");
+        let file = implementation["file"].as_str().expect("a body's file");
+        assert_eq!(unit["kind"], "implementation", "{name}");
+        assert!(name.contains(file), "{name} is the unit of {file}");
+    }
+    for unit in &units {
+        for input in unit["inputs"].as_array().expect("the files of a unit") {
+            let path = input["path"].as_str().expect("a path");
+            let to = copy.join(path);
+            std::fs::create_dir_all(to.parent().expect("a directory")).expect("made");
+            std::fs::copy(root.join(path), to).expect("copied");
+        }
+    }
+    assert!(!copy.join(".git").exists() && !copy.join("CLAUDE.md").exists());
+
+    let (status, of_the_copy, said) = seams_in(&copy, &home, &["--list-units"]);
+    assert_eq!(status, Some(0), "{said}");
+    assert_eq!(of_the_copy, listed);
+
+    let of_the_tree = seams_in(&root, &home, &[]);
+    assert_eq!(of_the_tree.0, Some(15), "no tool is there: {of_the_tree:?}");
+    assert!(
+        of_the_tree.2.contains("formal/tool-unavailable"),
+        "{of_the_tree:?}"
+    );
+    assert_eq!(seams_in(&copy, &home, &[]), of_the_tree);
+
+    let seam = implementations[0]["seam"].as_str().expect("a seam");
+    std::fs::remove_file(copy.join(seam)).expect("removed");
+    let (status, _, said) = seams_in(&copy, &home, &[]);
+    assert_eq!(status, Some(1), "{said}");
+    assert!(said.contains("formal/declaration"), "{said}");
 }
 
 /// A document of the fixture the properties judge is run on, as the text

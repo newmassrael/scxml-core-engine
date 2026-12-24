@@ -21,7 +21,6 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
 
 use super::toolchain::{self, KaniPin};
 use super::{run_bounded, FormalError, MemoryLimit, Ran};
@@ -295,22 +294,6 @@ impl Kani {
         Ok(Expansion {
             expanded: (ran.status == Some(0)).then_some(ran.stdout),
             messages: ran.stderr,
-        })
-    }
-
-    /// What cargo reads of the crate at `dir` and of every package it is built
-    /// from (`cargo metadata`), resolved into `target`.
-    pub fn metadata(&self, dir: &Path, target: &Path) -> Result<Value, FormalError> {
-        let ran = self.cargo_run(dir, target, &["metadata", "--format-version", "1"])?;
-        if ran.status != Some(0) {
-            return Err(FormalError::ToolUnavailable {
-                tool: "cargo metadata".to_string(),
-                detail: format!("in {}: {}", dir.display(), ran.stderr.trim()),
-            });
-        }
-        serde_json::from_str(&ran.stdout).map_err(|e| FormalError::ToolUnavailable {
-            tool: "cargo metadata".to_string(),
-            detail: format!("printed no metadata of {}: {e}", dir.display()),
         })
     }
 

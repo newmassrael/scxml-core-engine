@@ -382,36 +382,25 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("tracked", 1),
         ],
     ),
-    // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
-    // operator's work tree: the statecharts and seam documents it names, the seam document read
-    // again where a mutant made in it is judged.
-    (
-        "src/formal/seams.rs",
-        Why::Operator,
-        &[("read_manifest", 1), ("declared", 2), ("judge", 1)],
-    ),
-    // The work tree a seams manifest is read in: the seam documents among the files git tracks
-    // (`--list`), the entries linked into the copy an implementation is judged in, the files
-    // cargo says a crate is built from with the work tree's lock, hashed into the key its
-    // discharge is kept under, and the generated interface a body compiles against, whose
-    // header is held to the seam it was generated from. A body is read there too, of either
-    // lane: its file, and for a C11 body the header of the seam, the other C files compiled with
-    // it and the files under the directories its headers are searched in.
+    // The root a seams manifest is read from (docs/adr/0238, D3), walked for what a unit of the
+    // judgement holds: the seam documents of the tree, and the files a tool the judge runs reads
+    // of it, those of each package a body is built from and of each directory a C11 body's
+    // headers are searched in. Each of those is then read through `confine`, as every document
+    // of the manifest is, so the trace of a judgement holds it.
     (
         "src/formal/seams.rs",
         Why::Repository,
+        // Whether a directory a C11 implementation declares is there.
+        &[("c11", 1)],
+    ),
+    (
+        "src/formal/seams/inputs.rs",
+        Why::Repository,
         &[
-            ("seam_documents", 1),
-            ("stage", 1),
-            ("link", 1),
-            ("built_from", 2),
-            ("interface_file", 1),
-            ("header_problem", 1),
-            ("rust", 2),
-            ("c11", 3),
+            ("is_no_source", 4),
             ("files_under", 3),
-            ("discharge_key", 1),
-            ("inputs", 1),
+            ("recorded", 1),
+            ("of", 1),
         ],
     ),
     // The `cargo-kani` beside the pinned Kani the toolchain admitted.

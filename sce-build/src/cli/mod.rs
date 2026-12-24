@@ -18779,12 +18779,18 @@ enum FormalCommand {
     /// seam, one of no state and no world, must also meet the Verus
     /// specification written from the seam's contracts, with the pinned Verus,
     /// and each mutant the condition admits must be refused by it too (the
-    /// amendment in order step 7); Verus judges no C11 body. Paths are read from
-    /// the root of the Git work tree that holds the manifest.
+    /// amendment in order step 7); Verus judges no C11 body. Every path of the
+    /// manifest is read from the root `--root` names, a tree of files, of Git or
+    /// not (docs/adr/0238, D3), and each implementation is judged in a directory
+    /// that holds the files `--list-units` names for it and nothing else.
     Seams {
         /// The seams manifest (`schemas/sce-formal-seams.v1.schema.json`).
         #[arg(long)]
         manifest: PathBuf,
+        /// The directory every path of the manifest is read from; the one the
+        /// judge is run in where it is not given.
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        root: PathBuf,
         /// Directories searched, in the order given, to resolve the
         /// `<xi:include href="...">` and `<sce:use template="...">` fragments
         /// of a statechart the manifest names, after the statechart's own
@@ -18794,12 +18800,19 @@ enum FormalCommand {
         /// than `sce:seam` is a premise whether the build declares it or not.
         #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
         include_dir: Vec<PathBuf>,
-        /// Write every seam document of the work tree, one line each, with each
+        /// Write every seam document under the root, one line each, with each
         /// implementation the manifest names of it (`<document> rust <crate>
         /// <type> <checkers>` or `<document> c11 <file> <prefix> <checkers>`, the
         /// checkers `kani`, `kani,verus` or `cbmc`), and judge nothing.
         #[arg(long)]
         list: bool,
+        /// Write the units of the judgement, one JSON object per line
+        /// (`schemas/sce-formal-unit-list.v1.schema.json`), and judge nothing:
+        /// the declaration, then each implementation, each with every file the
+        /// judge reads when it judges it and the key of those (docs/adr/0238,
+        /// D3). No tool is admitted.
+        #[arg(long, conflicts_with = "list")]
+        list_units: bool,
         /// The megabytes of data Kani or CBMC and each process it starts may
         /// use, or `auto` (what this process may use).
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::memory_spec)]
@@ -18809,7 +18822,7 @@ enum FormalCommand {
         /// `formal/premise-unjudged` (exit 1). The build of a deployment runs
         /// the judge with it (docs/adr/0238, D3); without it each such premise
         /// is listed and judges nothing.
-        #[arg(long, conflicts_with = "list")]
+        #[arg(long, conflicts_with_all = ["list", "list_units"])]
         refuse_premises: bool,
     },
     /// Judge every recorded run of the code a traces manifest declares a
@@ -19838,14 +19851,16 @@ fn cmd_formal(judge: FormalCommand) {
         }
         FormalCommand::Seams {
             manifest,
+            root,
             include_dir,
             list,
+            list_units,
             memory,
             refuse_premises,
         } => {
             use crate::formal::{seams, tlaps};
             if list {
-                match seams::list(&manifest) {
+                match seams::list(&manifest, &root) {
                     Ok(lines) => {
                         for line in &lines {
                             out_line(line);
@@ -19853,8 +19868,15 @@ fn cmd_formal(judge: FormalCommand) {
                     }
                     Err(err) => leave(err),
                 }
+            } else if list_units {
+                if let Err(err) =
+                    judged(|report| seams::list_units(&manifest, &root, &include_dir, report))
+                {
+                    leave(err);
+                }
             } else {
                 let options = seams::Options {
+                    root: &root,
                     megabytes: tlaps::Budget::of(
                         tlaps::Jobs::Count(std::num::NonZeroUsize::MIN),
                         memory,

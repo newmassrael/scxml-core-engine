@@ -145,9 +145,11 @@ pub struct Assumption {
 
 /// The premise each C11 body of `implementations` is admitted under, in their
 /// order.
-pub fn of_bodies(implementations: &[Implementation]) -> Vec<Premise> {
+pub fn of_bodies<'a>(
+    implementations: impl IntoIterator<Item = &'a Implementation>,
+) -> Vec<Premise> {
     implementations
-        .iter()
+        .into_iter()
         .filter(|implementation| matches!(implementation.lane, Lane::C11 { .. }))
         .map(|implementation| Premise::Body {
             file: implementation.file.clone(),

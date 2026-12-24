@@ -1042,7 +1042,8 @@ beside it (the amendment in order step 7). An implementation names its seam docu
 its crate, its type, the file of its body and the module of the seam's generated interface; a `c11` body names the
 prefix of the seam's C names, the file of its body, the seam's generated header and the include directories it
 compiles with, and is judged by the pinned CBMC from the same contracts written in C11 (the amendment of order step 4).
-The judge judges each in a copy of the work tree of its own, whose copy of the body's file holds the harness written
+The judge judges each in a directory of its own that holds the files its unit names and no other
+(docs/adr/0238, D3; `--list-units` prints them with their key), whose copy of the body's file holds the harness written
 from the seam's contracts as its child module (for a C11 body, one translation unit that includes the seam's header
 and the copy of the body): it reads the body against the condition that makes the bounded proof a proof of the body
 (D5) as the pinned toolchain expands it (for a C11 body, the goto program `goto-cc` compiles), refusing a body it does not

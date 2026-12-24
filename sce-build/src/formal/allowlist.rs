@@ -435,8 +435,8 @@ impl Judging<'_> {
     /// Read every body the seams manifest at `seams` declares; the count of
     /// the files read.
     fn bodies(&mut self, seams: &str, report: &mut Report<'_>) -> Result<usize, FormalError> {
-        let (manifest, seams_root) = seams::read_manifest(&self.root.join(seams))?;
-        let problems = seams::declared(&manifest, &seams_root);
+        let manifest = seams::read_manifest(&self.root.join(seams))?;
+        let problems = seams::declared(&manifest, self.root);
         if !problems.is_empty() {
             return Err(FormalError::Declaration {
                 manifest: seams.to_string(),
@@ -466,7 +466,7 @@ impl Judging<'_> {
             }
             let mut declared = Vec::new();
             for implementation in &implementations {
-                let reading = seams::reading(&seams_root, implementation).map_err(|problem| {
+                let reading = seams::reading(self.root, implementation).map_err(|problem| {
                     FormalError::Declaration {
                         manifest: seams.to_string(),
                         problems: vec![problem],

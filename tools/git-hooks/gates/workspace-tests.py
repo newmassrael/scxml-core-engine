@@ -102,6 +102,12 @@
         # The policy documents `forge_conformance` compiles into its
         # per-language run tests.
         "tests/forge/resources/**",
+        # The view codecs `backends/rust/forge-runtime` compiles by a
+        # `#[path]`, and cargo's configuration of the workspace: the tests of
+        # `formal::seams` read every file a judgement of docs/formal/seams.json
+        # reads, as its units name them (docs/adr/0238, D3).
+        "tests/forge/expected/views/**",
+        ".cargo/config.toml",
         # The forge conformance catalog and the document sets beside it,
         # which `generation_can_be_planned` and
         # `configure_plans_are_kept_and_asked_together` plan and generate a

@@ -34,10 +34,15 @@
 //! pure seam, of a Rust body; CBMC of a C11 one. The judge reads every verdict
 //! and every mutant of each through it, in one vocabulary.
 //!
-//! Each implementation is judged in a copy of the work tree of its own (item
-//! 1): every entry linked, the directories above the body's file made and the
-//! body's file and the lock files written, so the harness is the child module
-//! of the copy of the body's file and the tree is never written.
+//! Every path of a manifest is read from the root the judge is given, and no
+//! repository is asked which files are there (docs/adr/0238, D3). What a
+//! judgement of each implementation reads of the tree is one account
+//! ([`inputs`]): `--list-units` prints it with its key ([`units()`]), a discharge
+//! of the body is kept under it, and the body is judged in a directory of its
+//! own that holds the account's files and nothing else (docs/adr/0170, the
+//! amendment of order step 3, item 1), so the harness is the child module of
+//! the copy of the body's file, the tree is never written, and a file the
+//! account lacks is not there for a checker to read.
 //!
 //! An implementation whose every verdict held is kept in the discharge cache
 //! under [`Discharger::Kani`] (item 10), and a later run whose every input is
@@ -62,14 +67,14 @@
 //! interface of another digest is the manifest not as the tree, a problem of
 //! the declaration.
 //!
-//! `--list` writes every seam document the work tree holds and each
+//! `--list` writes every seam document under the root and each
 //! implementation the manifest names of it, with the checkers that judge it
 //! (item 11, the amendment in order step 7 and the amendment of order step 4).
 //!
 //! A C11 implementation (the amendment of order step 4) is judged alike, by
-//! the pinned CBMC: its body is copied beside the harness the generator writes
-//! of the seam, one translation unit that includes the seam's header and the
-//! copy, which `goto-cc` compiles with the other files the implementation
+//! the pinned CBMC: the harness the generator writes of the seam stands beside
+//! its copy of the tree, one translation unit that includes the seam's header
+//! and the copy of the body, which `goto-cc` compiles with the other files the implementation
 //! names; the rule of D5 reads the goto program
 //! ([`super::seam_rule_c11`]), CBMC checks each function of the harness
 //! ([`super::cbmc`]), and a discharge is kept under [`Discharger::Cbmc`]. Its
@@ -92,7 +97,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -108,6 +112,7 @@ use super::seam_rule;
 use super::seam_rule_c11;
 use super::seam_verus::{self, Verus};
 use super::toolchain::{self, CbmcPin, KaniPin};
+use super::units::{self, Held, Kind, Listed};
 use super::{FormalError, WorkDir};
 use crate::forge::drift;
 use crate::forge::generator::{
@@ -115,8 +120,10 @@ use crate::forge::generator::{
 };
 use crate::limits::{LimitError, Limits};
 
+pub mod inputs;
 pub mod premises;
 
+use inputs::{Account, Tree};
 use premises::Premise;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -184,8 +191,8 @@ pub struct Manifest {
     pub v: Option<Value>,
     #[serde(default)]
     pub implementations: Vec<BTreeMap<String, Value>>,
-    /// The statecharts the repository runs, each a path from the work tree's
-    /// root, whose premises no seam covers the judge lists (docs/adr/0170, the
+    /// The statecharts the repository runs, each a path from the root the
+    /// judge is given, whose premises no seam covers the judge lists (docs/adr/0170, the
     /// amendment of order step 6, item 10).
     #[serde(default)]
     pub statecharts: Option<Value>,
@@ -202,15 +209,15 @@ pub struct Manifest {
 /// holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Implementation {
-    /// The seam document, from the work tree's root.
+    /// The seam document, from the root.
     pub seam: String,
     /// The lane of the body, with what it names of it.
     pub lane: Lane,
-    /// The file of its body, from the work tree's root.
+    /// The file of its body, from the root.
     pub file: String,
     /// What the body compiles against: of a Rust body, the path of the module
-    /// the seam's Rust unit is; of a C11 body, the seam's header, from the work
-    /// tree's root.
+    /// the seam's Rust unit is; of a C11 body, the seam's header, from the
+    /// root.
     pub interface: String,
     pub mutants: Vec<Mutant>,
     /// The numbers its deployment builds the seam's units with, by the name of
@@ -225,7 +232,7 @@ pub struct Implementation {
 pub enum Lane {
     /// A Rust body, proved by Kani.
     Rust {
-        /// The package's directory, from the work tree's root.
+        /// The package's directory, from the root.
         krate: String,
         /// The implementing type as the body's module writes it.
         ty: String,
@@ -234,8 +241,7 @@ pub enum Lane {
     C11 {
         /// The prefix of every name of the seam's header, `<seam>`.
         prefix: String,
-        /// The other C files the body is compiled with, from the work tree's
-        /// root.
+        /// The other C files the body is compiled with, from the root.
         sources: Vec<String>,
         /// The directories the body's headers are searched in, from the work
         /// tree's root.
@@ -263,6 +269,13 @@ impl Lane {
 }
 
 impl Implementation {
+    /// The name of its unit in a list of units: its lane and the file of its
+    /// body, with the type or the prefix it is implemented by, which name one
+    /// implementation of a manifest.
+    pub fn unit(&self) -> String {
+        format!("{}/{} [{}]", self.lane.name(), self.file, self.lane.named())
+    }
+
     /// What a report names it by: the implementing type of a Rust body, or the
     /// file of a C11 one, and the seam, with the limits beside the seam where
     /// it is built with any, so a verdict is never reported for another number.
@@ -290,7 +303,7 @@ pub struct Mutant {
     pub breaks: String,
     pub from: String,
     pub to: String,
-    /// The seam's document, from the work tree's root, where the change is
+    /// The seam's document, from the root, where the change is
     /// made in it (a mutant `in` the seam): the harness is then written from
     /// the changed contracts over the body as the tree holds it, as a world
     /// that changes a field its call's frame does not list is (docs/adr/0170,
@@ -301,6 +314,8 @@ pub struct Mutant {
 /// How to judge a manifest's implementations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options<'a> {
+    /// The directory every path of the manifest is read from.
+    pub root: &'a Path,
     /// The megabytes of data a checker and each process it starts may use.
     pub megabytes: u64,
     /// Where a statechart the manifest names finds a fragment it splices by
@@ -345,7 +360,7 @@ fn limits_of(entry: &BTreeMap<String, Value>) -> Result<Limits, Vec<String>> {
 }
 
 /// The file of the module `module` of the library of the crate at `krate`, a
-/// path from the crate's root with `crate` left out, from the work tree's root:
+/// path from the crate's root with `crate` left out, from the root:
 /// `<krate>/src/a/b.rs` or `<krate>/src/a/b/mod.rs`, the files
 /// [`module_path()`] reads as `a::b`; or why there is none.
 pub fn interface_file(root: &Path, krate: &str, module: &[String]) -> Result<String, String> {
@@ -353,7 +368,7 @@ pub fn interface_file(root: &Path, krate: &str, module: &[String]) -> Result<Str
     let candidates = [format!("{base}.rs"), format!("{base}/mod.rs")];
     candidates
         .iter()
-        .find(|file| root.join(file).is_file())
+        .find(|file| crate::confine::exists(&root.join(file)))
         .cloned()
         .ok_or_else(|| {
             format!(
@@ -401,12 +416,12 @@ fn interface_problem(
     }
 }
 
-/// Why the generated unit at `file`, from the work tree's root, is not the seam
+/// Why the generated unit at `file`, from the root, is not the seam
 /// at `seam` generated under `limits`, or None where it is: its header states
 /// the digest `generate` heads the seam's units with under them. A Rust unit and
 /// a C11 header are held to it alike.
 fn header_problem(root: &Path, seam: &str, file: &str, limits: &Limits) -> Option<String> {
-    let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+    let Ok(text) = crate::confine::read_to_string(&root.join(file)) else {
         return Some(format!("{file}: cannot be read"));
     };
     let Some(header) = drift::parse_embedded_header(&text) else {
@@ -493,7 +508,7 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
                 if !charts.insert(chart) {
                     problems.push(format!("the statechart {chart} is named twice"));
                 }
-                match std::fs::read_to_string(root.join(chart)) {
+                match crate::confine::read_to_string(&root.join(chart)) {
                     Err(_) => problems.push(format!("the statechart {chart}: no such file")),
                     Ok(text) if SEAM_KIND.is_match(&text) => problems.push(format!(
                         "the statechart {chart} is a seam document, which an implementation names"
@@ -503,7 +518,7 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             }
         }
         Some(other) => problems.push(format!(
-            "the manifest's statecharts is {other}, and what it names is a list of paths from the work tree's root"
+            "the manifest's statecharts is {other}, and what it names is a list of paths from the root"
         )),
     }
     problems.extend(premises::problems(manifest));
@@ -566,7 +581,7 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
         let mut seam_held = false;
         let mut seam_text = None;
         if !seam.is_empty() {
-            match std::fs::read_to_string(root.join(&seam)) {
+            match crate::confine::read_to_string(&root.join(&seam)) {
                 Err(_) => problems.push(format!("{name}: {seam}: no such file")),
                 Ok(text) if !SEAM_KIND.is_match(&text) => problems.push(format!(
                     "{name}: {seam} is no seam document (sce:kind=\"seam\")"
@@ -685,7 +700,8 @@ impl Declaration<'_> {
     fn rust(&self, problems: &mut Vec<String>) -> Option<String> {
         let (entry, root, name) = (self.entry, self.root, self.name);
         let krate = text_of(entry, "crate").unwrap_or_default();
-        let crate_held = !krate.is_empty() && root.join(&krate).join("Cargo.toml").is_file();
+        let crate_held =
+            !krate.is_empty() && crate::confine::exists(&root.join(&krate).join("Cargo.toml"));
         if !krate.is_empty() && !crate_held {
             problems.push(format!("{name}: {krate} holds no Cargo.toml"));
         }
@@ -697,7 +713,7 @@ impl Declaration<'_> {
                     "{name}: {file} is no module of the library of {krate}: a Rust file under {krate}/src, but its main.rs and its bin"
                 ));
             } else {
-                match std::fs::read_to_string(root.join(&file)) {
+                match crate::confine::read_to_string(&root.join(&file)) {
                     Ok(text) => body = Some(text),
                     Err(_) => problems.push(format!("{name}: {file}: no such file")),
                 }
@@ -754,7 +770,7 @@ impl Declaration<'_> {
             if !file.ends_with(".c") {
                 problems.push(format!("{name}: {file} is no C file (.c)"));
             } else {
-                match std::fs::read_to_string(root.join(&file)) {
+                match crate::confine::read_to_string(&root.join(&file)) {
                     Ok(text) => body = Some(text),
                     Err(_) => problems.push(format!("{name}: {file}: no such file")),
                 }
@@ -789,12 +805,16 @@ impl Declaration<'_> {
                             continue;
                         };
                         let held = if key == "sources" {
-                            path.ends_with(".c") && root.join(path).is_file()
+                            path.ends_with(".c") && crate::confine::exists(&root.join(path))
                         } else {
                             root.join(path).is_dir()
                         };
                         if !held {
                             problems.push(format!("{name}: {path} of {key}: no such {what}"));
+                        } else if key == "include" && !inputs::holds_a_file(root, path) {
+                            problems.push(format!(
+                                "{name}: {path} of include: holds no file, so no header is found there"
+                            ));
                         }
                         if !named.insert(path.to_string()) {
                             problems.push(format!("{name}: {path} is named twice"));
@@ -802,7 +822,7 @@ impl Declaration<'_> {
                     }
                 }
                 Some(other) => problems.push(format!(
-                    "{name}: {key} is {other}, and what it holds is a list of paths from the work tree's root"
+                    "{name}: {key} is {other}, and what it holds is a list of paths from the root"
                 )),
             }
         }
@@ -871,7 +891,7 @@ fn statecharts_of(manifest: &Manifest) -> Vec<String> {
         .collect()
 }
 
-/// `path`, a path from the work tree's root, with each `.` dropped and each
+/// `path`, a path from the root, with each `.` dropped and each
 /// `..` taking the name before it, its names joined by `/`: two spellings of
 /// one file of the tree are one.
 fn lexical(path: &Path) -> String {
@@ -889,7 +909,7 @@ fn lexical(path: &Path) -> String {
 }
 
 /// The premises no seam covers in the statecharts `statecharts` name, each
-/// read from the work tree at `root` as a build reads it (docs/adr/0170, the
+/// read from the tree at `root` as a build reads it (docs/adr/0170, the
 /// amendment of order step 6, item 10), in the order the statecharts are
 /// named: by the parser a build reads its own statechart with, which
 /// resolves a fragment the statechart splices by name on `include_dirs`
@@ -982,20 +1002,265 @@ fn premises_of(
     found.into_values().collect()
 }
 
-/// The manifest at `manifest_path`, read and held to its declaration, and
-/// the root of the work tree its paths are read from.
-pub(crate) fn read_manifest(manifest_path: &Path) -> Result<(Manifest, PathBuf), FormalError> {
-    let shown = manifest_path.display().to_string();
-    let text = std::fs::read_to_string(manifest_path).map_err(|e| FormalError::Declaration {
-        manifest: shown.clone(),
-        problems: vec![format!("cannot be read: {e}")],
-    })?;
-    let manifest = parse(&text).map_err(|problem| FormalError::Declaration {
-        manifest: shown.clone(),
-        problems: vec![problem],
-    })?;
-    let root = super::work_tree_root(manifest_path, "a seams manifest")?;
-    Ok((manifest, root))
+/// The refusal of the manifest at `manifest_path` for `problems`.
+fn undeclarable(manifest_path: &Path, problems: Vec<String>) -> FormalError {
+    FormalError::Declaration {
+        manifest: manifest_path.display().to_string(),
+        problems,
+    }
+}
+
+/// The text of the manifest at `manifest_path`, and the manifest.
+fn manifest_at(manifest_path: &Path) -> Result<(String, Manifest), FormalError> {
+    let text = crate::confine::read_to_string(manifest_path)
+        .map_err(|e| undeclarable(manifest_path, vec![format!("cannot be read: {e}")]))?;
+    let manifest = parse(&text).map_err(|problem| undeclarable(manifest_path, vec![problem]))?;
+    Ok((text, manifest))
+}
+
+/// The manifest at `manifest_path`, read.
+pub(crate) fn read_manifest(manifest_path: &Path) -> Result<Manifest, FormalError> {
+    manifest_at(manifest_path).map(|(_, manifest)| manifest)
+}
+
+/// The directory `root` names, as the file system spells it: what every path
+/// of the manifest at `manifest_path` is read from.
+fn rooted(manifest_path: &Path, root: &Path) -> Result<PathBuf, FormalError> {
+    dunce::canonicalize(root).map_err(|e| {
+        undeclarable(
+            manifest_path,
+            vec![format!(
+                "the root {} its paths are read from cannot be read: {e}",
+                root.display()
+            )],
+        )
+    })
+}
+
+/// One implementation as the judge reads it before it admits any tool: what
+/// the manifest says of it, whether its seam is pure, and what a judgement of
+/// it reads of the tree.
+struct Judged {
+    implementation: Implementation,
+    /// The limits the run gives it beside its entry, where the entry names
+    /// none.
+    of_the_run: bool,
+    pure: bool,
+    account: Account,
+}
+
+/// A manifest whose declaration holds, with what was read to hold it.
+struct Opened {
+    /// The manifest as JSON.
+    value: Value,
+    manifest: Manifest,
+    /// Its implementations, in their order.
+    judged: Vec<Judged>,
+    /// The premises no seam covers in the statecharts it names.
+    premises: Vec<Premise>,
+    /// Every file its declaration was judged over, by the name a list gives
+    /// it, with where it was read: what every judgement of the manifest reads
+    /// before it judges any implementation.
+    files: BTreeMap<String, PathBuf>,
+}
+
+/// What a declaration is judged to, before what each implementation reads is
+/// said: the manifest as JSON and read, each implementation with whether its
+/// seam is pure and the names of the files the seam is read from, and the
+/// premises.
+type Declared = (
+    Value,
+    Manifest,
+    Vec<(Implementation, bool, Vec<String>)>,
+    Vec<Premise>,
+);
+
+impl Opened {
+    /// The manifest at `manifest_path`, held to its declaration over the tree
+    /// at `root`, a statechart's fragment found on `include_dirs`. No tool is
+    /// admitted.
+    fn read(
+        manifest_path: &Path,
+        root: &Path,
+        include_dirs: &[PathBuf],
+    ) -> Result<Self, FormalError> {
+        let (read, reads) = crate::query::reads_of(|| -> Result<Declared, FormalError> {
+            let (text, manifest) = manifest_at(manifest_path)?;
+            let value: Value = serde_json::from_str(&text)
+                .map_err(|e| undeclarable(manifest_path, vec![e.to_string()]))?;
+            let problems = declared(&manifest, root);
+            if !problems.is_empty() {
+                return Err(undeclarable(manifest_path, problems));
+            }
+            let mut implementations = Vec::new();
+            let mut problems = Vec::new();
+            for implementation in implementations_of(&manifest) {
+                let (pure, reads) =
+                    crate::query::reads_of(|| read_as_judged(root, &implementation));
+                match pure {
+                    Ok(pure) => {
+                        let documents = inputs::recorded(root, &reads).into_keys().collect();
+                        implementations.push((implementation, pure, documents));
+                    }
+                    Err(problem) => problems.push(problem),
+                }
+            }
+            if !problems.is_empty() {
+                return Err(undeclarable(manifest_path, problems));
+            }
+            let named: Vec<Implementation> = implementations
+                .iter()
+                .map(|(implementation, _, _)| implementation.clone())
+                .collect();
+            let premises =
+                unjudged_premises(root, &statecharts_of(&manifest), &named, include_dirs)
+                    .map_err(|problems| undeclarable(manifest_path, problems))?;
+            Ok((value, manifest, implementations, premises))
+        });
+        let (value, manifest, implementations, premises) = read?;
+        let tree = Tree::new(root);
+        let mut judged = Vec::new();
+        let mut problems = Vec::new();
+        for (at, (implementation, pure, documents)) in implementations.into_iter().enumerate() {
+            match tree.account(&implementation, documents) {
+                Ok(account) => judged.push(Judged {
+                    of_the_run: value["implementations"][at].get("limits").is_none(),
+                    implementation,
+                    pure,
+                    account,
+                }),
+                Err(problem) => {
+                    problems.push(format!("{}: {problem}", implementation.label()));
+                }
+            }
+        }
+        if !problems.is_empty() {
+            return Err(undeclarable(manifest_path, problems));
+        }
+        Ok(Self {
+            value,
+            manifest,
+            judged,
+            premises,
+            files: inputs::recorded(root, &reads),
+        })
+    }
+
+    /// The units of a judgement of the manifest at `manifest_path`
+    /// (docs/adr/0238, D3): its declaration, then each implementation in its
+    /// order.
+    fn units(&self, manifest_path: &Path) -> Result<Vec<Listed>, FormalError> {
+        let mut read: Vec<(String, String, Vec<u8>)> = Vec::new();
+        for (name, path) in &self.files {
+            let bytes = crate::confine::read(path).map_err(|e| {
+                undeclarable(manifest_path, vec![format!("{name}: cannot be read: {e}")])
+            })?;
+            read.push((format!("file {name}"), name.clone(), bytes));
+        }
+        let held: Vec<Held<'_>> = read
+            .iter()
+            .map(|(name, path, bytes)| Held {
+                name: name.clone(),
+                path: path.clone(),
+                bytes,
+            })
+            .collect();
+        let mut listed = vec![units::line(
+            Kind::Declaration,
+            units::shown(&units::declaration_name(manifest_path)),
+            1,
+            &at_the_limits(&self.value, &crate::limits::current()),
+            &held,
+            &judge_digest(""),
+        )];
+        for (at, judged) in self.judged.iter().enumerate() {
+            let implementation = &judged.implementation;
+            let entry = &self.value["implementations"][at];
+            let entry = if judged.of_the_run {
+                at_the_limits(entry, &implementation.limits)
+            } else {
+                entry.clone()
+            };
+            let held: Vec<Held<'_>> = judged
+                .account
+                .files()
+                .map(|(path, bytes)| Held {
+                    name: format!("file {path}"),
+                    path: path.to_string(),
+                    bytes,
+                })
+                .collect();
+            listed.push(units::line(
+                Kind::Implementation,
+                implementation.unit(),
+                1 + implementation.mutants.len() as u64,
+                &entry,
+                &held,
+                &judge_digest(checkers(&implementation.lane, judged.pure)),
+            ));
+        }
+        Ok(listed)
+    }
+}
+
+/// `entry`, a part of a manifest, as a key holds it where the run that reads
+/// it gives `limits` (`--limits`): the two together, and the entry alone where
+/// the run gives none.
+fn at_the_limits(entry: &Value, limits: &Limits) -> Value {
+    if limits.is_empty() {
+        entry.clone()
+    } else {
+        serde_json::json!({"entry": entry, "limits": limits.words()})
+    }
+}
+
+/// The digest of the judge of a unit whose checkers are `judged_by`
+/// ([`checkers`]; none for the declaration): the sources of this generator,
+/// which holds the rules and the readers and writes every harness, and each of
+/// those checkers as it is pinned.
+fn judge_digest(judged_by: &str) -> String {
+    let pins = toolchain::pinned();
+    let mut parts: Vec<&[u8]> = vec![b"sce-codegen", crate::GENERATOR_SOURCE_DIGEST.as_bytes()];
+    for checker in judged_by.split(',').filter(|checker| !checker.is_empty()) {
+        parts.push(checker.as_bytes());
+        match checker {
+            "kani" => {
+                parts.push(pins.kani.sha256.as_bytes());
+                parts.push(pins.kani.toolchain.as_bytes());
+            }
+            "verus" => {
+                parts.push(pins.verus.sha256.as_bytes());
+                parts.push(pins.verus.toolchain.as_bytes());
+            }
+            _ => parts.push(pins.cbmc.sha256.as_bytes()),
+        }
+    }
+    super::verdicts::digest(&parts)
+}
+
+/// The units of a judgement of the manifest at `manifest_path` over the tree
+/// at `root` (`--list-units`; docs/adr/0238, D3): the unit of its declaration,
+/// then each implementation in the order the judge judges them, each with
+/// every file the judge reads when it judges it and the key of those, in the
+/// shape of the list of a models manifest (docs/adr/0226). Nothing is judged
+/// and no tool is admitted.
+pub fn units(
+    manifest_path: &Path,
+    root: &Path,
+    include_dirs: &[PathBuf],
+) -> Result<Vec<Listed>, FormalError> {
+    let root = rooted(manifest_path, root)?;
+    Opened::read(manifest_path, &root, include_dirs)?.units(manifest_path)
+}
+
+/// Write the list of [`units()`] to `report`, one JSON line each.
+pub fn list_units(
+    manifest_path: &Path,
+    root: &Path,
+    include_dirs: &[PathBuf],
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    units::write_lines(&units(manifest_path, root, include_dirs)?, report)
 }
 
 /// The checkers that judge an implementation in `lane`, as `--list` names
@@ -1049,61 +1314,20 @@ pub fn listing(
         .collect()
 }
 
-/// Every seam document of the work tree at `root`: each file Git tracks, or
-/// would track, whose start tag names the seam kind.
-pub fn seam_documents(root: &Path) -> Result<BTreeSet<String>, FormalError> {
-    let ran = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "*.scxml",
-        ])
-        .output()
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: "git".to_string(),
-            detail: format!("cannot run git ls-files in {}: {e}", root.display()),
-        })?;
-    if !ran.status.success() {
-        return Err(FormalError::ToolUnavailable {
-            tool: "git".to_string(),
-            detail: format!(
-                "git ls-files: {}",
-                String::from_utf8_lossy(&ran.stderr).trim()
-            ),
-        });
-    }
-    Ok(String::from_utf8_lossy(&ran.stdout)
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .filter(|path| {
-            std::fs::read_to_string(root.join(path)).is_ok_and(|text| SEAM_KIND.is_match(&text))
-        })
-        .map(str::to_string)
-        .collect())
-}
-
-/// The list of `--list` of the manifest at `manifest_path`, once its
-/// declaration holds.
-pub fn list(manifest_path: &Path) -> Result<Vec<String>, FormalError> {
-    let (manifest, root) = read_manifest(manifest_path)?;
+/// The list of `--list` of the manifest at `manifest_path` over the tree at
+/// `root`, once its declaration holds.
+pub fn list(manifest_path: &Path, root: &Path) -> Result<Vec<String>, FormalError> {
+    let root = rooted(manifest_path, root)?;
+    let manifest = read_manifest(manifest_path)?;
     let problems = declared(&manifest, &root);
     if !problems.is_empty() {
-        return Err(FormalError::Declaration {
-            manifest: manifest_path.display().to_string(),
-            problems,
-        });
+        return Err(undeclarable(manifest_path, problems));
     }
     let implementations = implementations_of(&manifest);
     let mut pure = BTreeSet::new();
     let mut problems = Vec::new();
     for implementation in &implementations {
-        match is_pure(&root, implementation) {
+        match read_as_judged(&root, implementation) {
             Ok(true) => {
                 pure.insert(implementation.seam.clone());
             }
@@ -1112,25 +1336,42 @@ pub fn list(manifest_path: &Path) -> Result<Vec<String>, FormalError> {
         }
     }
     if !problems.is_empty() {
-        return Err(FormalError::Declaration {
-            manifest: manifest_path.display().to_string(),
-            problems,
-        });
+        return Err(undeclarable(manifest_path, problems));
     }
-    let mut documents = seam_documents(&root)?;
+    let mut documents = inputs::seam_documents(&root)
+        .map_err(|problem| undeclarable(manifest_path, vec![problem]))?;
     documents.extend(implementations.iter().map(|i| i.seam.clone()));
     Ok(listing(&documents, &implementations, &pure))
 }
 
-/// Whether Verus judges a body of `implementation` beside its harness: its
-/// lane is Rust and its seam is pure (the amendment in order step 7), read
-/// under the limits it is built with; or why the seam cannot be read. Verus
-/// judges no C11 body.
-fn is_pure(root: &Path, implementation: &Implementation) -> Result<bool, String> {
-    if !matches!(implementation.lane, Lane::Rust { .. }) {
-        return Ok(false);
+/// Read the seam of `implementation` as its lane's judgement reads it, under the
+/// limits it is built with, and answer whether Verus judges the body beside its
+/// harness: its lane is Rust and its seam is pure (the amendment in order step
+/// 7). Verus judges no C11 body. An error says why the seam cannot be read.
+fn read_as_judged(root: &Path, implementation: &Implementation) -> Result<bool, String> {
+    if matches!(implementation.lane, Lane::Rust { .. }) {
+        return reading(root, implementation).map(|reading| reading.pure);
     }
-    reading(root, implementation).map(|reading| reading.pure)
+    let _limits = crate::limits::scope(&implementation.limits);
+    seam_of(
+        implementation,
+        crate::seam_c11_reading_file(
+            &root.join(&implementation.seam),
+            &[],
+            &crate::ForgeCompileOptions::default(),
+        ),
+    )
+    .map(|_| false)
+}
+
+/// What was read of the seam of `implementation`, or why nothing was.
+fn seam_of<R>(implementation: &Implementation, read: SeamOf<R>) -> Result<R, String> {
+    let label = implementation.label();
+    match read {
+        Ok(Some(reading)) => Ok(reading),
+        Ok(None) => Err(format!("{label}: {} is no seam", implementation.seam)),
+        Err(err) => Err(format!("{label}: {}: {err}", implementation.seam)),
+    }
 }
 
 /// The seam of `implementation` as a body of it is read, under the limits the
@@ -1141,65 +1382,59 @@ pub(crate) fn reading(
     implementation: &Implementation,
 ) -> Result<crate::SeamReading, String> {
     let _limits = crate::limits::scope(&implementation.limits);
-    let label = implementation.label();
-    match crate::seam_reading_file(
-        &root.join(&implementation.seam),
-        &[],
-        &crate::ForgeCompileOptions::default(),
-    ) {
-        Ok(Some(reading)) => Ok(reading),
-        Ok(None) => Err(format!("{label}: {} is no seam", implementation.seam)),
-        Err(err) => Err(format!("{label}: {}: {err}", implementation.seam)),
-    }
+    seam_of(
+        implementation,
+        crate::seam_reading_file(
+            &root.join(&implementation.seam),
+            &[],
+            &crate::ForgeCompileOptions::default(),
+        ),
+    )
 }
 
-/// Lay the work tree at `root` out in `into` for the body at `file` (the
-/// amendment of order step 3, item 1): each entry linked, but the directories
-/// above the body's file, which are made, and the body's file and each lock
-/// file of those directories, which are copied, since cargo writes a lock file
-/// and the work tree is never written. The work tree's `.git` and `target` are
-/// left out.
-pub fn stage(root: &Path, into: &Path, file: &str) -> std::io::Result<()> {
-    let above: Vec<PathBuf> = Path::new(file)
-        .ancestors()
-        .skip(1)
-        .map(Path::to_path_buf)
-        .collect();
-    for dir in &above {
-        let made = into.join(dir);
-        std::fs::create_dir_all(&made)?;
-        for entry in std::fs::read_dir(root.join(dir))? {
-            let name = entry?.file_name();
-            let relative = dir.join(&name);
-            let at_root = dir.as_os_str().is_empty();
-            if at_root && (name == ".git" || name == "target") {
-                continue;
-            }
-            if above.contains(&relative) {
-                continue;
-            }
-            if relative == Path::new(file) || name == "Cargo.lock" {
-                std::fs::copy(root.join(&relative), made.join(&name))?;
-                continue;
-            }
-            link(&root.join(&relative), &made.join(&name))?;
-        }
-    }
-    Ok(())
+/// Lay the files of `account`, what a judgement of `implementation` reads, out in
+/// a directory of its own, named for `purpose` (the amendment of order step 3,
+/// item 1): the directory, which ends with what is answered, and the tree
+/// within it, each file at its path from the root.
+fn copied(
+    purpose: &str,
+    implementation: &Implementation,
+    account: &Account,
+) -> Result<(WorkDir, PathBuf), FormalError> {
+    let dir = WorkDir::new(purpose)?;
+    let tree = dir.path().join("tree");
+    account
+        .stage(&tree)
+        .map_err(|e| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!(
+                "cannot lay what {} reads out in {}: {e}",
+                implementation.label(),
+                tree.display()
+            ),
+        })?;
+    Ok((dir, tree))
 }
 
-#[cfg(unix)]
-fn link(original: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(original, link)
+/// `text`, written of files in `places`, with none of those places in it: a key
+/// holds what a harness says and not the directory it was run in, so one
+/// judgement has one key wherever its tree stands.
+fn placeless(text: &str, places: &[&Path]) -> String {
+    places.iter().fold(text.to_string(), |text, place| {
+        text.replace(&*place.to_string_lossy(), "")
+    })
 }
 
-#[cfg(windows)]
-fn link(original: &Path, link: &Path) -> std::io::Result<()> {
-    if original.is_dir() {
-        std::os::windows::fs::symlink_dir(original, link)
-    } else {
-        std::os::windows::fs::symlink_file(original, link)
-    }
+/// The documents a seam is a function of, one read by a whole path named by
+/// its path from `root`.
+fn from_root(documents: Vec<(String, String)>, root: &Path) -> Vec<(String, String)> {
+    documents
+        .into_iter()
+        .map(|(name, text)| match Path::new(&name) {
+            path if path.is_absolute() => (inputs::name_of(root, path), text),
+            _ => (name, text),
+        })
+        .collect()
 }
 
 /// The line appended to the copy of the body's file (item 1).
@@ -1333,41 +1568,29 @@ impl Outcome {
     }
 }
 
-/// One Rust implementation's copy of the work tree, and where its runs are
-/// kept.
+/// One Rust implementation's copy of the tree, and where its runs are kept.
 struct Staged {
-    _dir: WorkDir,
-    tree: PathBuf,
+    dir: WorkDir,
     crate_dir: PathBuf,
     body: PathBuf,
     harness: PathBuf,
     target: PathBuf,
 }
 
-/// Stage the work tree at `root` for `implementation`, a Rust body of the
-/// crate at `krate`.
+/// The copy of `account` for `implementation`, a Rust body of the crate at
+/// `krate`.
 fn staged(
-    root: &Path,
     implementation: &Implementation,
+    account: &Account,
     krate: &str,
 ) -> Result<Staged, FormalError> {
-    let dir = WorkDir::new("kani-seam")?;
-    let tree = dir.path().join("tree");
-    stage(root, &tree, &implementation.file).map_err(|e| FormalError::ToolUnavailable {
-        tool: "a working directory".to_string(),
-        detail: format!(
-            "cannot lay the work tree out for {} in {}: {e}",
-            implementation.file,
-            tree.display()
-        ),
-    })?;
+    let (dir, tree) = copied("kani-seam", implementation, account)?;
     Ok(Staged {
         crate_dir: tree.join(krate),
         body: tree.join(&implementation.file),
         harness: dir.path().join(format!("{HARNESS_MODULE}.rs")),
         target: dir.path().join("target"),
-        tree,
-        _dir: dir,
+        dir,
     })
 }
 
@@ -1435,8 +1658,8 @@ trait Prover {
     /// where nothing was built; with the whole of it.
     fn prove(&self) -> Result<(Option<kani::Reading>, String), FormalError>;
     /// The key of a discharge of the body the tree holds, whose harness is
-    /// `harness`; or why no key covers it.
-    fn discharge_key(&self, harness: &str) -> Result<Result<Key, String>, FormalError>;
+    /// `harness`.
+    fn discharge_key(&self, harness: &str) -> Key;
     /// The verdict `specified` of the body as the tree holds it, `source`,
     /// where a second checker judges it beside the harness: Verus, of a Rust
     /// body of a pure seam (the amendment in order step 7). No lane's other
@@ -1463,7 +1686,7 @@ trait Prover {
     }
 }
 
-/// A Rust implementation, judged by Kani in its copy of the work tree, and
+/// A Rust implementation, judged by Kani in its copy of the tree, and
 /// by Verus beside it where its seam is pure (the amendment in order step 7).
 struct RustProver<'a> {
     root: &'a Path,
@@ -1480,77 +1703,12 @@ struct RustProver<'a> {
     krate: &'a str,
     ty: &'a str,
     reading: crate::SeamReading,
+    account: &'a Account,
     staged: Staged,
     harnesses: Vec<(String, String)>,
 }
 
 impl RustProver<'_> {
-    /// What a discharge of the implementation is a function of in the work
-    /// tree: every file of the packages its crate is built from, by its path
-    /// from the root, and the lock file of its workspace. None where a package
-    /// it is built from lies outside the work tree, which no key covers.
-    fn built_from(&self) -> Result<Option<BuiltFrom>, FormalError> {
-        let staged = &self.staged;
-        let metadata = self.kani.metadata(&staged.crate_dir, &staged.target)?;
-        let Some(dirs) = local_packages(&metadata, &staged.crate_dir, &staged.tree) else {
-            return Ok(None);
-        };
-        let mut args: Vec<String> = [
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-        ]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect();
-        args.extend(dirs.iter().map(|dir| {
-            if dir.as_os_str().is_empty() {
-                ".".to_string()
-            } else {
-                dir.to_string_lossy().into_owned()
-            }
-        }));
-        let ran = Command::new("git")
-            .arg("-C")
-            .arg(self.root)
-            .args(&args)
-            .output()
-            .map_err(|e| FormalError::ToolUnavailable {
-                tool: "git".to_string(),
-                detail: format!("cannot run git ls-files in {}: {e}", self.root.display()),
-            })?;
-        if !ran.status.success() {
-            return Err(FormalError::ToolUnavailable {
-                tool: "git".to_string(),
-                detail: format!(
-                    "git ls-files: {}",
-                    String::from_utf8_lossy(&ran.stderr).trim()
-                ),
-            });
-        }
-        let paths: BTreeSet<String> = String::from_utf8_lossy(&ran.stdout)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_string)
-            .collect();
-        let files = paths
-            .into_iter()
-            .map(|path| {
-                let bytes = std::fs::read(self.root.join(&path)).unwrap_or_default();
-                (path, bytes)
-            })
-            .collect();
-        let lock = metadata
-            .get("workspace_root")
-            .and_then(Value::as_str)
-            .and_then(|workspace| std::fs::read(Path::new(workspace).join("Cargo.lock")).ok())
-            .unwrap_or_default();
-        Ok(Some(BuiltFrom { files, lock }))
-    }
-
     /// The Verus specification of `text`, a text of the body's file, as the
     /// generator writes it of the seam (the amendment in order step 7), the
     /// seam's document read as `seam` where it is given; or why none is
@@ -1713,20 +1871,14 @@ impl Prover for RustProver<'_> {
         Ok((proved.built().then_some(proved), output))
     }
 
-    fn discharge_key(&self, harness: &str) -> Result<Result<Key, String>, FormalError> {
-        Ok(match self.built_from()? {
-            Some(built) => Ok(key_of(
-                self.pin,
-                self.implementation,
-                &self.reading,
-                harness,
-                &built,
-            )),
-            None => Err(
-                "a package it is built from lies outside the work tree, so the discharge cache is not used"
-                    .to_string(),
-            ),
-        })
+    fn discharge_key(&self, harness: &str) -> Key {
+        key_of(
+            self.pin,
+            self.implementation,
+            &self.reading,
+            &placeless(harness, &[self.staged.dir.path(), self.root]),
+            self.account,
+        )
     }
 
     fn specify(
@@ -1852,9 +2004,8 @@ impl Prover for RustProver<'_> {
     }
 }
 
-/// A C11 implementation, judged by CBMC (the amendment of order step 4): its
-/// body copied into a directory of its own beside the harness, which includes
-/// the copy, so the work tree is never written.
+/// A C11 implementation, judged by CBMC (the amendment of order step 4) in its
+/// copy of the tree, the harness beside the copy and including the body's.
 struct C11Prover<'a> {
     root: &'a Path,
     cbmc: &'a Cbmc,
@@ -1865,7 +2016,10 @@ struct C11Prover<'a> {
     sources: &'a [String],
     include: &'a [String],
     reading: crate::SeamC11Reading,
+    account: &'a Account,
     dir: WorkDir,
+    /// The copy of the tree.
+    tree: PathBuf,
     /// The copy of the body's file.
     body: PathBuf,
     /// The harness of the seam's document as the tree holds it, or why it
@@ -1885,49 +2039,19 @@ impl C11Prover<'_> {
     /// the other files the implementation names.
     fn sources(&self) -> Vec<PathBuf> {
         std::iter::once(self.harness_file.clone())
-            .chain(self.sources.iter().map(|source| self.root.join(source)))
+            .chain(self.sources.iter().map(|source| self.tree.join(source)))
             .collect()
     }
 
-    /// The directories a header is searched in: the body's own, where its
-    /// file in the work tree finds the headers beside it, then each the
+    /// The directories a header is searched in: the body's own, then each the
     /// implementation names.
     fn include(&self) -> Vec<PathBuf> {
         Path::new(&self.implementation.file)
             .parent()
-            .map(|dir| self.root.join(dir))
+            .map(|dir| self.tree.join(dir))
             .into_iter()
-            .chain(self.include.iter().map(|dir| self.root.join(dir)))
+            .chain(self.include.iter().map(|dir| self.tree.join(dir)))
             .collect()
-    }
-
-    /// The directories whose every file a discharge is a function of: the
-    /// body's own and each the implementation names, from the work tree's
-    /// root.
-    fn key_dirs(&self) -> Vec<PathBuf> {
-        Path::new(&self.implementation.file)
-            .parent()
-            .map(Path::to_path_buf)
-            .into_iter()
-            .chain(self.include.iter().map(PathBuf::from))
-            .collect()
-    }
-}
-
-/// Every file under `dir`, a directory from `root`, by its path from `root`,
-/// into `into` with its bytes.
-fn files_under(root: &Path, dir: &Path, into: &mut BTreeMap<String, Vec<u8>>) {
-    let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let relative = dir.join(entry.file_name());
-        let path = root.join(&relative);
-        if path.is_dir() {
-            files_under(root, &relative, into);
-        } else if let Ok(bytes) = std::fs::read(&path) {
-            into.insert(relative.to_string_lossy().into_owned(), bytes);
-        }
     }
 }
 
@@ -1969,7 +2093,7 @@ impl Prover for C11Prover<'_> {
                 &[],
                 &crate::ForgeCompileOptions::default(),
                 &C11HarnessTarget {
-                    interface: self.root.join(&self.implementation.interface),
+                    interface: self.tree.join(&self.implementation.interface),
                     body: self.body.clone(),
                 },
             ) {
@@ -2013,7 +2137,7 @@ impl Prover for C11Prover<'_> {
                 .chain(
                     self.sources
                         .iter()
-                        .map(|source| (self.root.join(source), source.clone())),
+                        .map(|source| (self.tree.join(source), source.clone())),
                 )
                 .collect();
         let refusals = seam_rule_c11::judge(&printed, &files, &self.reading.names);
@@ -2060,24 +2184,11 @@ impl Prover for C11Prover<'_> {
     /// The key of a discharge of a C11 body (the amendment of order step 4):
     /// the pinned CBMC, this reader and the rule, the implementation as
     /// declared, the limits it is built with where it names any, the seam's
-    /// documents, its harness, and every file the body is compiled from in the
-    /// work tree: its own, the others it names, the seam's header, and every
-    /// file of its directory and of each it names for headers.
-    fn discharge_key(&self, harness: &str) -> Result<Result<Key, String>, FormalError> {
+    /// documents, its harness, and every file a judgement of it reads of the
+    /// tree, the ones the body is compiled from among them.
+    fn discharge_key(&self, harness: &str) -> Key {
         let implementation = self.implementation;
-        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for path in std::iter::once(&implementation.file)
-            .chain(self.sources)
-            .chain(std::iter::once(&implementation.interface))
-        {
-            files.insert(
-                path.clone(),
-                std::fs::read(self.root.join(path)).unwrap_or_default(),
-            );
-        }
-        for dir in self.key_dirs() {
-            files_under(self.root, &dir, &mut files);
-        }
+        let harness = placeless(harness, &[self.dir.path(), self.root]);
         let mut inputs = KeyInputs::of(Discharger::Cbmc)
             .field("tool.version", self.pin.version.as_bytes())
             .field("tool.sha256", self.pin.sha256.as_bytes())
@@ -2096,10 +2207,10 @@ impl Prover for C11Prover<'_> {
         for (name, text) in &self.reading.documents {
             inputs = inputs.field(&format!("document {name}"), text.as_bytes());
         }
-        for (path, bytes) in &files {
+        for (path, bytes) in self.account.files() {
             inputs = inputs.field(&format!("built from {path}"), bytes);
         }
-        Ok(Ok(inputs.key()))
+        inputs.key()
     }
 }
 
@@ -2186,7 +2297,7 @@ impl Judge<'_> {
                 return None;
             }
         };
-        match std::fs::read_to_string(self.root.join(&implementation.file)) {
+        match crate::confine::read_to_string(&self.root.join(&implementation.file)) {
             Ok(source) => Some((reading, source)),
             Err(e) => {
                 outcome.refuse(
@@ -2201,10 +2312,12 @@ impl Judge<'_> {
     /// Judge one implementation in its lane.
     fn implementation(
         &self,
-        implementation: &Implementation,
+        judged: &Judged,
         outcome: &mut Outcome,
         report: &mut Report<'_>,
     ) -> Result<(), FormalError> {
+        let implementation = &judged.implementation;
+        let account = &judged.account;
         // The seam, its harness and every mutant's are read under the limits
         // the deployment builds it with, for the whole of its judgement.
         let _limits = crate::limits::scope(&implementation.limits);
@@ -2214,13 +2327,14 @@ impl Judge<'_> {
                 let Some((kani, pin)) = self.kani else {
                     return Err(unadmitted(KANI));
                 };
-                let Some((reading, source)) =
+                let Some((mut reading, source)) =
                     self.inputs(implementation, outcome, report, |seam| {
                         crate::seam_reading_file(seam, &[], &options)
                     })
                 else {
                     return Ok(());
                 };
+                reading.documents = from_root(reading.documents, self.root);
                 let prover = RustProver {
                     root: self.root,
                     kani,
@@ -2234,7 +2348,8 @@ impl Judge<'_> {
                     ty,
                     harnesses: harnesses_of(&reading.names),
                     reading,
-                    staged: staged(self.root, implementation, krate)?,
+                    account,
+                    staged: staged(implementation, account, krate)?,
                 };
                 self.judge(implementation, &prover, &source, outcome, report)
             }
@@ -2246,7 +2361,7 @@ impl Judge<'_> {
                 let Some((cbmc, pin)) = self.cbmc else {
                     return Err(unadmitted(CBMC));
                 };
-                let Some((reading, source)) =
+                let Some((mut reading, source)) =
                     self.inputs(implementation, outcome, report, |seam| {
                         crate::seam_c11_reading_file(seam, &[], &options)
                     })
@@ -2264,19 +2379,16 @@ impl Judge<'_> {
                     );
                     return Ok(());
                 }
-                let dir = WorkDir::new("cbmc-seam")?;
-                let body = dir.path().join(
-                    Path::new(&implementation.file)
-                        .file_name()
-                        .unwrap_or_else(|| std::ffi::OsStr::new("body.c")),
-                );
+                reading.documents = from_root(reading.documents, self.root);
+                let (dir, tree) = copied("cbmc-seam", implementation, account)?;
+                let body = tree.join(&implementation.file);
                 let harness_file = dir.path().join("sce_seam_proof.c");
                 let harness = match crate::seam_c11_harness_file(
                     &self.root.join(&implementation.seam),
                     &[],
                     &options,
                     &C11HarnessTarget {
-                        interface: self.root.join(&implementation.interface),
+                        interface: tree.join(&implementation.interface),
                         body: body.clone(),
                     },
                 ) {
@@ -2306,7 +2418,9 @@ impl Judge<'_> {
                     reading,
                     properties: dir.path().join("properties.goto"),
                     covers: dir.path().join("covers.goto"),
+                    account,
                     dir,
+                    tree,
                     body,
                     harness,
                     written: RefCell::new(None),
@@ -2377,17 +2491,10 @@ impl Judge<'_> {
         };
         (report.out)(&format!("ok   {label}: complete"));
 
-        let key = match prover.discharge_key(&harness)? {
-            Ok(key) => Some(key),
-            Err(why) => {
-                (report.detail)(&format!("     {label}: {why}"));
-                None
-            }
-        };
-        let cached = key
-            .as_ref()
-            .zip(self.store)
-            .and_then(|(key, store)| store.get(key, checker.discharger));
+        let key = prover.discharge_key(&harness);
+        let cached = self
+            .store
+            .and_then(|store| store.get(&key, checker.discharger));
         if cached.is_some() {
             for (what, _) in harnesses {
                 (report.out)(&format!("ok   {label}: {what} (cached)"));
@@ -2428,9 +2535,8 @@ impl Judge<'_> {
                     tail(&output)
                 ));
             }
-            if let (true, Some(key), Some(store), Some(proved)) = (held, &key, self.store, &proved)
-            {
-                let record = record_of(key, checker, &label, proved, harnesses, &output);
+            if let (true, Some(store), Some(proved)) = (held, self.store, &proved) {
+                let record = record_of(&key, checker, &label, proved, harnesses, &output);
                 if let Err(problem) = store.put(&record) {
                     (report.detail)(&format!("the discharge cache was not written: {problem}"));
                 }
@@ -2454,7 +2560,7 @@ impl Judge<'_> {
                     None => (source.replacen(&mutant.from, &mutant.to, 1), None),
                     Some(_) => {
                         let path = self.root.join(&implementation.seam);
-                        match std::fs::read_to_string(&path) {
+                        match crate::confine::read_to_string(&path) {
                             Ok(held) => (
                                 source.to_string(),
                                 Some(held.replacen(&mutant.from, &mutant.to, 1)),
@@ -2601,99 +2707,18 @@ fn tail(output: &str) -> String {
     lines[lines.len().saturating_sub(30)..].join("\n")
 }
 
-/// The files of the work tree a discharge is a function of.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BuiltFrom {
-    /// Every file of the packages the crate is built from, by its path from
-    /// the work tree's root, with its bytes.
-    pub files: Vec<(String, Vec<u8>)>,
-    /// The lock file of the crate's workspace.
-    pub lock: Vec<u8>,
-}
-
-/// The directories of the packages the crate at `crate_dir` is built from
-/// that are no package of a registry, each from `tree`, the root of the copy
-/// of the work tree, as `cargo metadata` describes them. None where one lies
-/// outside the copy, or the crate is not found.
-pub fn local_packages(
-    metadata: &Value,
-    crate_dir: &Path,
-    tree: &Path,
-) -> Option<BTreeSet<PathBuf>> {
-    let roots: Vec<PathBuf> = [tree.to_path_buf(), tree.canonicalize().unwrap_or_default()]
-        .into_iter()
-        .filter(|root| !root.as_os_str().is_empty())
-        .collect();
-    let within = |path: &Path| -> Option<PathBuf> {
-        roots
-            .iter()
-            .find_map(|root| path.strip_prefix(root).ok().map(Path::to_path_buf))
-    };
-    let wanted = within(&crate_dir.join("Cargo.toml"))?;
-    let packages = metadata.get("packages")?.as_array()?;
-    // Each local package's directory from the tree, by its id; None for one
-    // outside it.
-    let mut local: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
-    let mut start = None;
-    for package in packages {
-        let id = package.get("id")?.as_str()?.to_string();
-        let manifest = Path::new(package.get("manifest_path")?.as_str()?);
-        let inside = within(manifest);
-        if inside.as_deref() == Some(wanted.as_path()) {
-            start = Some(id.clone());
-        }
-        if package.get("source").is_none_or(Value::is_null) {
-            local.insert(
-                id,
-                inside.map(|manifest| manifest.parent().map(Path::to_path_buf).unwrap_or_default()),
-            );
-        }
-    }
-    let nodes: BTreeMap<String, Vec<String>> = metadata
-        .get("resolve")?
-        .get("nodes")?
-        .as_array()?
-        .iter()
-        .filter_map(|node| {
-            let id = node.get("id")?.as_str()?.to_string();
-            let deps = node
-                .get("deps")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|dep| dep.get("pkg").and_then(Value::as_str).map(str::to_string))
-                .collect();
-            Some((id, deps))
-        })
-        .collect();
-    let mut dirs = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut next = vec![start?];
-    while let Some(id) = next.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if let Some(dir) = local.get(&id) {
-            dirs.insert(dir.clone()?);
-            next.extend(nodes.get(&id).into_iter().flatten().cloned());
-        }
-    }
-    Some(dirs)
-}
-
 /// The key of a discharge of `implementation` (the amendment of order step 3,
 /// item 10): the pinned Kani and the Rust release it runs on, this reader and
 /// the rule, the implementation as declared, the limits it is built with
 /// where it names any (the amendment for the first seam written above another,
-/// item 4), the seam's documents, its harness, and the files of the work tree
-/// it is built from. An implementation of no limits has the key it had before
-/// an implementation could name them.
+/// item 4), the seam's documents, its harness, and every file a judgement of
+/// it reads of the tree, the ones it is built from among them.
 fn key_of(
     pin: &KaniPin,
     implementation: &Implementation,
     reading: &crate::SeamReading,
     harness: &str,
-    built: &BuiltFrom,
+    account: &Account,
 ) -> Key {
     let (krate, ty) = match &implementation.lane {
         Lane::Rust { krate, ty } => (krate.as_str(), ty.as_str()),
@@ -2710,15 +2735,14 @@ fn key_of(
         .field("type", ty.as_bytes())
         .field("file", implementation.file.as_bytes())
         .field("interface", implementation.interface.as_bytes())
-        .field("harness", harness.as_bytes())
-        .field("lock", &built.lock);
+        .field("harness", harness.as_bytes());
     if !implementation.limits.is_empty() {
         inputs = inputs.field("limits", implementation.limits.canonical().as_bytes());
     }
     for (name, text) in &reading.documents {
         inputs = inputs.field(&format!("document {name}"), text.as_bytes());
     }
-    for (path, bytes) in &built.files {
+    for (path, bytes) in account.files() {
         inputs = inputs.field(&format!("built from {path}"), bytes);
     }
     inputs.key()
@@ -2766,41 +2790,36 @@ fn record_of(
     )
 }
 
-/// Judge every implementation `manifest_path` declares. Each verdict's line
-/// goes to `report` as it is reached. A checker is admitted for each lane the
-/// manifest holds an implementation in, and only for it: a manifest of Rust
-/// bodies alone needs no CBMC, one of C11 bodies alone no Kani, and Verus is
-/// admitted only where a Rust body is of a pure seam.
+/// Judge every implementation `manifest_path` declares, over the tree at the
+/// root `options` names. Each verdict's line goes to `report` as it is reached.
+/// A checker is admitted for each lane the manifest holds an implementation in,
+/// and only for it: a manifest of Rust bodies alone needs no CBMC, one of C11
+/// bodies alone no Kani, and Verus is admitted only where a Rust body is of a
+/// pure seam.
 pub fn check(
     manifest_path: &Path,
     options: &Options<'_>,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let shown = manifest_path.display().to_string();
-    let (manifest, root) = read_manifest(manifest_path)?;
-    let problems = declared(&manifest, &root);
-    if !problems.is_empty() {
-        for problem in &problems {
-            (report.out)(&format!("FAIL {problem}"));
+    let root = rooted(manifest_path, options.root)?;
+    let opened = match Opened::read(manifest_path, &root, options.include_dirs) {
+        Ok(opened) => opened,
+        Err(err) => {
+            if let FormalError::Declaration { problems, .. } = &err {
+                for problem in problems {
+                    (report.out)(&format!("FAIL {problem}"));
+                }
+            }
+            return Err(err);
         }
-        return Err(FormalError::Declaration {
-            manifest: shown,
-            problems,
-        });
-    }
-    let implementations = implementations_of(&manifest);
-    let mut found = unjudged_premises(
-        &root,
-        &statecharts_of(&manifest),
-        &implementations,
-        options.include_dirs,
-    )
-    .map_err(|problems| FormalError::Declaration {
-        manifest: shown.clone(),
-        problems,
-    })?;
-    found.extend(premises::of_bodies(&implementations));
-    let assumptions = premises::assumptions(&manifest);
+    };
+    let implementations = &opened.judged;
+    let mut found = opened.premises.clone();
+    found.extend(premises::of_bodies(
+        implementations.iter().map(|judged| &judged.implementation),
+    ));
+    let assumptions = premises::assumptions(&opened.manifest);
     let held = premises::held(&found, &assumptions);
     if !held.stale.is_empty() {
         let problems: Vec<String> = held.stale.iter().copied().map(premises::stale).collect();
@@ -2838,7 +2857,7 @@ pub fn check(
     let in_lane = |rust: bool| {
         implementations
             .iter()
-            .any(|implementation| matches!(implementation.lane, Lane::Rust { .. }) == rust)
+            .any(|judged| matches!(judged.implementation.lane, Lane::Rust { .. }) == rust)
     };
     let kani = if in_lane(true) {
         let kani = Kani::admitted(&pins.kani, options.megabytes)?;
@@ -2861,12 +2880,8 @@ pub fn check(
         None
     };
     // Verus is admitted where a Rust implementation is of a pure seam (the
-    // amendment in order step 7); a seam that cannot be read is refused when
-    // its implementation is judged.
-    let verus = if implementations
-        .iter()
-        .any(|implementation| is_pure(&root, implementation) == Ok(true))
-    {
+    // amendment in order step 7).
+    let verus = if implementations.iter().any(|judged| judged.pure) {
         let verus = Verus::admitted()?;
         (report.out)(&format!(
             "verus {} on Rust {}",
@@ -2900,8 +2915,19 @@ pub fn check(
         },
     };
     let mut outcome = Outcome::default();
-    for implementation in &implementations {
-        judge.implementation(implementation, &mut outcome, report)?;
+    for judged in implementations {
+        let (ended, reads) =
+            crate::query::reads_of(|| judge.implementation(judged, &mut outcome, report));
+        ended?;
+        for path in inputs::undeclared(&root, &reads, &judged.account) {
+            outcome.refuse(
+                report,
+                format!(
+                    "{}: its judgement read {path}, which its unit does not name",
+                    judged.implementation.label()
+                ),
+            );
+        }
     }
     if !outcome.declaration.is_empty() {
         return Err(FormalError::Declaration {
@@ -3077,8 +3103,14 @@ mod tests {
         /// Write `text` at `name` headed as `generate` heads a unit of the
         /// seam under `limits`.
         fn generate(&self, name: &str, text: &str, limits: &Limits) {
+            self.generate_of("seams/link_tx.scxml", name, text, limits);
+        }
+
+        /// Write `text` at `name` headed as `generate` heads a unit of the
+        /// seam at `seam` under `limits`.
+        fn generate_of(&self, seam: &str, name: &str, text: &str, limits: &Limits) {
             let _limits = crate::limits::scope(limits);
-            let seam = self.root().join("seams/link_tx.scxml");
+            let seam = self.root().join(seam);
             let closure =
                 drift::InputClosure::of(&[seam.as_path()], drift::ClosureOptions::default())
                     .expect("the seam's input closure");
@@ -3752,7 +3784,7 @@ mod tests {
                 implementation,
                 &reading,
                 "the harness",
-                &BuiltFrom::default(),
+                &Account::default(),
             )
         };
         assert_ne!(
@@ -3824,94 +3856,645 @@ mod tests {
         assert_eq!(module_path("c", "c/src/link-tx.rs"), None);
     }
 
-    /// Turns red if the copy of the work tree writes through to the tree, or
-    /// holds the work tree's build directories, or a lock file cargo would
-    /// write through a link.
-    #[cfg(unix)]
-    #[test]
-    fn the_copy_links_the_tree_and_writes_only_the_body_and_the_locks() {
-        let fixture = Fixture::new();
-        fixture.put("Cargo.lock", "# a lock\n");
-        fixture.put("bodies/src/other.rs", "pub fn other() {}\n");
-        fixture.put("target/debug/built", "built\n");
-        fixture.put(".git/HEAD", "ref: refs/heads/main\n");
-        let into = WorkDir::new("test-seams-stage").expect("a working directory");
-        stage(fixture.root(), into.path(), "bodies/src/link_tx_bodies.rs").expect("staged");
-        let kind = |name: &str| {
-            std::fs::symlink_metadata(into.path().join(name)).map(|found| found.file_type())
+    /// A seam of a world, whose operation answers an enumeration of a
+    /// document beside it.
+    const RELEASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stock">
+  <sce:import kind="enum" src="outcome.scxml" as="tx_result"/>
+  <sce:world>
+    <sce:call name="take" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="release" result="enum:tx_result">
+    <sce:param name="count" type="uint16"/>
+  </sce:operation>
+</scxml>
+"#;
+    /// The enumeration [`RELEASE`] imports.
+    const OUTCOME: &str = include_str!("../../../stdlib/link/tx_result.scxml");
+
+    /// The files of [`deployed`]'s tree, each with its text, but the seam's units.
+    const DEPLOYED: &[(&str, &str)] = &[
+        ("README.md", "a tree\n"),
+        (
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"bodies\", \"libs/*\", \"other\"]\n\
+             default-members = [\"other\"]\n\n\
+             [workspace.dependencies]\nbytes_of = { path = \"libs/bytes\" }\n",
+        ),
+        ("Cargo.lock", "# a lock\n"),
+        (".cargo/config.toml", "[term]\nquiet = false\n"),
+        (
+            "bodies/Cargo.toml",
+            "[package]\nname = \"bodies\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nbytes_of = { workspace = true }\n",
+        ),
+        (
+            "bodies/src/lib.rs",
+            "pub mod stock_bodies;\npub const TABLE: &str = bytes_of::TABLE;\n",
+        ),
+        ("bodies/src/stock_bodies.rs", "pub struct Stock;\n"),
+        ("bodies/.held/notes.txt", "hidden\n"),
+        ("bodies/target/debug/built", "built\n"),
+        (
+            "libs/bytes/Cargo.toml",
+            "[package]\nname = \"bytes_of\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "libs/bytes/src/lib.rs",
+            "pub const TABLE: &str = include_str!(\"../../../shared/table.txt\");\n",
+        ),
+        ("shared/table.txt", "a table\n"),
+        ("shared/unnamed.txt", "no table\n"),
+        (
+            "other/Cargo.toml",
+            "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("other/src/lib.rs", "pub fn other() {}\n"),
+        (
+            "cbody/stock.c",
+            "#include \"stock_body.h\"\n\nvoid stock_release(void) { take(count); }\n",
+        ),
+        ("cbody/stock_body.h", "#include \"generated/stock.h\"\n"),
+        ("cbody/generated/unused.h", "/* beside the header */\n"),
+        ("charts/acting.scxml", ACTING),
+        ("charts/stock.scxml", RELEASE),
+        ("charts/outcome.scxml", OUTCOME),
+        ("charts/unnamed.scxml", STOCK),
+    ];
+
+    /// The units `generate` writes of [`RELEASE`] in [`deployed`]'s tree.
+    const DEPLOYED_UNITS: &[&str] = &["bodies/src/generated/stock.rs", "cbody/generated/stock.h"];
+
+    /// A work tree of no repository that holds a body of [`RELEASE`] in each lane,
+    /// a workspace, a statechart, and files no judgement reads; and its
+    /// manifest.
+    fn deployed() -> (Fixture, PathBuf) {
+        let fixture = Fixture {
+            dir: WorkDir::new("test-seams").expect("a working directory"),
         };
-        assert!(
-            kind("seams").expect("seams").is_symlink(),
-            "a directory beside is linked"
-        );
-        assert!(
-            kind("bodies").expect("bodies").is_dir(),
-            "a directory above is made"
-        );
-        assert!(kind("bodies/src").expect("src").is_dir());
-        assert!(kind("bodies/Cargo.toml")
-            .expect("the manifest")
-            .is_symlink());
-        assert!(kind("bodies/src/other.rs")
-            .expect("another file")
-            .is_symlink());
-        assert!(kind("bodies/src/link_tx_bodies.rs")
-            .expect("the body")
-            .is_file());
-        assert!(kind("Cargo.lock").expect("the lock").is_file());
-        assert!(
-            kind("target").is_err(),
-            "the work tree's target is left out"
-        );
-        assert!(kind(".git").is_err(), "the work tree's .git is left out");
-        std::fs::write(into.path().join("bodies/src/link_tx_bodies.rs"), "changed")
-            .expect("written");
+        for (name, text) in DEPLOYED {
+            fixture.put(name, text);
+        }
+        for unit in DEPLOYED_UNITS {
+            fixture.generate_of(
+                "charts/stock.scxml",
+                unit,
+                "/* a unit */\n",
+                &Limits::none(),
+            );
+        }
+        let manifest = json!({
+            "v": 1,
+            "implementations": [
+                {
+                    "seam": "charts/stock.scxml",
+                    "lane": "rust",
+                    "crate": "bodies",
+                    "type": "Stock",
+                    "file": "bodies/src/stock_bodies.rs",
+                    "interface": "crate::generated::stock",
+                    "mutants": [{"breaks": "a name", "from": "Stock", "to": "Other"}]
+                },
+                {
+                    "seam": "charts/stock.scxml",
+                    "lane": "c11",
+                    "prefix": "stock",
+                    "file": "cbody/stock.c",
+                    "interface": "cbody/generated/stock.h",
+                    "mutants": [
+                        {"breaks": "a count", "from": "count", "to": "0"},
+                        {"breaks": "a call", "from": "take(", "to": "give("}
+                    ]
+                }
+            ],
+            "statecharts": ["charts/acting.scxml"]
+        });
+        fixture.put("seams.json", &manifest.to_string());
+        let path = fixture.root().join("seams.json");
+        (fixture, path)
+    }
+
+    /// The names of the units of [`deployed`]'s manifest.
+    const DECLARATION_UNIT: &str = "seams.json/declaration";
+    const RUST_UNIT: &str = "rust/bodies/src/stock_bodies.rs [Stock]";
+    const C11_UNIT: &str = "c11/cbody/stock.c [stock]";
+
+    /// The units of the manifest at `manifest` over the tree at `root`.
+    fn listed(manifest: &Path, root: &Path) -> Vec<Listed> {
+        units(manifest, root, &[]).expect("the units are listed")
+    }
+
+    /// The paths of the files `unit` reads.
+    fn paths(unit: &Listed) -> Vec<&str> {
+        unit.inputs
+            .iter()
+            .map(|input| input.path.as_str())
+            .collect()
+    }
+
+    /// Every file under `dir`, by its path from `root`, with its bytes.
+    fn held_under(root: &Path, dir: &Path, into: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).expect("a directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                held_under(root, &path, into);
+            } else {
+                let name = path.strip_prefix(root).expect("under the root");
+                into.insert(
+                    name.to_string_lossy().into_owned(),
+                    std::fs::read(&path).expect("read"),
+                );
+            }
+        }
+    }
+
+    /// docs/adr/0238, D3: the units of a seams manifest are its declaration and
+    /// each implementation, each with every file a judgement of it reads, of a
+    /// tree that is no repository. Turns red if a file a judgement reads leaves
+    /// a unit (a package taken by a path, the workspace's manifest, the lock,
+    /// cargo's configuration, a file a source includes from outside its
+    /// package, a header beside a C11 body, a document a seam imports), if one
+    /// it does not read enters one (another member of the workspace, what a
+    /// build wrote, a hidden directory, a seam no implementation names), or if
+    /// the list asks Git, which holds nothing here.
+    #[test]
+    fn each_unit_names_the_files_a_judgement_of_it_reads() {
+        let (fixture, manifest) = deployed();
+        let units = listed(&manifest, fixture.root());
         assert_eq!(
-            std::fs::read_to_string(fixture.root().join("bodies/src/link_tx_bodies.rs"))
-                .expect("read"),
-            BODY,
-            "the work tree is never written"
+            units
+                .iter()
+                .map(|unit| (unit.unit.as_str(), unit.kind, unit.weight))
+                .collect::<Vec<_>>(),
+            [
+                (DECLARATION_UNIT, "declaration", 1),
+                (RUST_UNIT, "implementation", 2),
+                (C11_UNIT, "implementation", 3),
+            ]
+        );
+        assert_eq!(
+            paths(&units[0]),
+            [
+                "bodies/Cargo.toml",
+                "bodies/src/generated/stock.rs",
+                "bodies/src/stock_bodies.rs",
+                "cbody/generated/stock.h",
+                "cbody/stock.c",
+                "charts/acting.scxml",
+                "charts/outcome.scxml",
+                "charts/stock.scxml",
+                "seams.json",
+            ]
+        );
+        assert_eq!(
+            paths(&units[1]),
+            [
+                ".cargo/config.toml",
+                "Cargo.lock",
+                "Cargo.toml",
+                "bodies/Cargo.toml",
+                "bodies/src/generated/stock.rs",
+                "bodies/src/lib.rs",
+                "bodies/src/stock_bodies.rs",
+                "charts/outcome.scxml",
+                "charts/stock.scxml",
+                "libs/bytes/Cargo.toml",
+                "libs/bytes/src/lib.rs",
+                "shared/table.txt",
+            ]
+        );
+        assert_eq!(
+            paths(&units[2]),
+            [
+                "cbody/generated/stock.h",
+                "cbody/generated/unused.h",
+                "cbody/stock.c",
+                "cbody/stock_body.h",
+                "charts/outcome.scxml",
+                "charts/stock.scxml",
+            ]
         );
     }
 
-    /// Turns red if a package of the tree the crate is built from leaves the
-    /// key, a package of a registry or one the crate is not built from enters
-    /// it, or a package outside the copy is keyed as if the copy held it.
+    /// docs/adr/0238, D3: a unit's key moves when one of its files moves, and
+    /// only then. Every file of the tree is written otherwise in turn, those no
+    /// unit names among them, and the keys that move are those of the units
+    /// that name a file that moved, no more and no fewer. Turns red if a file
+    /// is listed and left out of the key, or moves a key and is not listed.
     #[test]
-    fn the_key_covers_every_package_of_the_tree_the_crate_is_built_from() {
-        let tree = Path::new("/stage/tree");
-        let metadata = json!({
-            "packages": [
-                {"id": "bodies", "manifest_path": "/stage/tree/bodies/Cargo.toml", "source": null},
-                {"id": "bytes", "manifest_path": "/stage/tree/libs/bytes/Cargo.toml", "source": null},
-                {"id": "other", "manifest_path": "/stage/tree/other/Cargo.toml", "source": null},
-                {
-                    "id": "serde",
-                    "manifest_path": "/home/someone/.cargo/registry/serde/Cargo.toml",
-                    "source": "registry+https://github.com/rust-lang/crates.io-index"
+    fn a_unit_s_key_moves_when_one_of_its_files_moves_and_only_then() {
+        let (fixture, manifest) = deployed();
+        let root = fixture.root();
+        let snapshot = || {
+            let mut held = BTreeMap::new();
+            held_under(root, root, &mut held);
+            held
+        };
+        let before = listed(&manifest, root);
+        assert_eq!(
+            listed(&manifest, root),
+            before,
+            "the control: nothing moved, so no key does"
+        );
+        let whole = snapshot();
+        let mut moved_nothing = 0;
+        let mut moved_something = 0;
+        for name in whole.keys() {
+            let mut bytes = whole[name].clone();
+            bytes.push(b'\n');
+            std::fs::write(root.join(name), bytes).expect("written otherwise");
+            if ["charts/stock.scxml", "charts/outcome.scxml"].contains(&name.as_str()) {
+                // The seam's units state the digest of its documents.
+                for unit in DEPLOYED_UNITS {
+                    fixture.generate_of(
+                        "charts/stock.scxml",
+                        unit,
+                        "/* a unit */\n",
+                        &Limits::none(),
+                    );
                 }
-            ],
-            "resolve": {"nodes": [
-                {"id": "bodies", "deps": [{"pkg": "bytes"}, {"pkg": "serde"}]},
-                {"id": "bytes", "deps": []},
-                {"id": "other", "deps": []},
-                {"id": "serde", "deps": []}
-            ]}
-        });
+            }
+            let now = snapshot();
+            let changed: BTreeSet<&str> = whole
+                .iter()
+                .filter(|(name, bytes)| now[*name] != **bytes)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(
+                changed.contains(name.as_str()),
+                "{name} is written otherwise"
+            );
+            let expected: BTreeSet<&str> = before
+                .iter()
+                .filter(|unit| paths(unit).iter().any(|path| changed.contains(path)))
+                .map(|unit| unit.unit.as_str())
+                .collect();
+            let after = listed(&manifest, root);
+            let moved: BTreeSet<&str> = before
+                .iter()
+                .zip(&after)
+                .filter(|(was, is)| was.key != is.key)
+                .map(|(was, _)| was.unit.as_str())
+                .collect();
+            assert_eq!(moved, expected, "{name} is written otherwise");
+            if moved.is_empty() {
+                moved_nothing += 1;
+            } else {
+                moved_something += 1;
+            }
+            for (name, bytes) in &whole {
+                std::fs::write(root.join(name), bytes).expect("restored");
+            }
+        }
+        assert_eq!(listed(&manifest, root), before, "restored, unmoved");
         assert_eq!(
-            local_packages(&metadata, &tree.join("bodies"), tree),
-            Some(BTreeSet::from([
-                PathBuf::from("bodies"),
-                PathBuf::from("libs/bytes")
-            ]))
+            (moved_nothing, moved_something),
+            (7, 18),
+            "files of both kinds are written otherwise"
         );
-        let mut outside = metadata.clone();
-        outside["packages"][1]["manifest_path"] = json!("/elsewhere/bytes/Cargo.toml");
-        assert_eq!(
-            local_packages(&outside, &tree.join("bodies"), tree),
-            None,
-            "a package outside the copy is in no key"
+    }
+
+    /// The limits a run gives an implementation that names none are part of
+    /// what it is judged at, so they move its key; one that names its own is
+    /// judged at those. Turns red if the limits of the run leave the key.
+    #[test]
+    fn the_limits_of_the_run_are_part_of_a_unit_s_entry() {
+        let entry = json!({"seam": "s"});
+        assert_eq!(at_the_limits(&entry, &Limits::none()), entry);
+        let at = |words: &[&str]| at_the_limits(&entry, &Limits::parse(words).expect("limits"));
+        assert_ne!(at(&["frame_max=64"]), entry);
+        assert_ne!(at(&["frame_max=64"]), at(&["frame_max=2048"]));
+    }
+
+    /// docs/adr/0238, D3: the declared inputs are the tree. A directory that
+    /// holds the files the units name and nothing else, with no repository,
+    /// gives the same units under the same keys, and the same premises. Turns
+    /// red if the judge reads a file of the tree its units leave out, or keys
+    /// where the tree stands.
+    #[test]
+    fn a_copy_of_the_declared_files_alone_is_judged_as_the_tree_is() {
+        let (fixture, manifest) = deployed();
+        let units = listed(&manifest, fixture.root());
+        let copy = WorkDir::new("test-seams-copy").expect("a working directory");
+        for path in units.iter().flat_map(paths) {
+            let to = copy.path().join(path);
+            std::fs::create_dir_all(to.parent().expect("a directory")).expect("made");
+            std::fs::copy(fixture.root().join(path), to).expect("copied");
+        }
+        assert!(!copy.path().join("README.md").exists());
+        assert_eq!(listed(&copy.path().join("seams.json"), copy.path()), units);
+        let premises = |root: &Path| {
+            let root = dunce::canonicalize(root).expect("a root");
+            Opened::read(&root.join("seams.json"), &root, &[])
+                .map(|opened| texts(opened.premises))
+                .expect("the declaration holds")
+        };
+        assert_eq!(premises(copy.path()), premises(fixture.root()));
+        assert_eq!(premises(copy.path()).len(), 2);
+        std::fs::remove_file(copy.path().join("cbody/stock_body.h")).expect("removed");
+        assert_ne!(
+            listed(&copy.path().join("seams.json"), copy.path()),
+            units,
+            "a file that is not there is in no list"
         );
+        std::fs::remove_file(copy.path().join("charts/outcome.scxml")).expect("removed");
+        assert!(
+            super::units(&copy.path().join("seams.json"), copy.path(), &[]).is_err(),
+            "a document that is not there refuses the declaration"
+        );
+    }
+
+    /// The accounts of the manifest at `manifest`, with the implementation each
+    /// is of.
+    fn opened(manifest: &Path, root: &Path) -> Vec<Judged> {
+        Opened::read(manifest, root, &[])
+            .expect("the declaration holds")
+            .judged
+    }
+
+    /// An implementation is judged in a directory that holds its unit's files
+    /// and nothing else. Turns red if the copy holds a file the unit does not
+    /// name, leaves one out, holds another text than the tree but in the
+    /// workspace's manifest, whose members are the packages the body is built
+    /// from, or writes through to the tree.
+    #[test]
+    fn the_copy_holds_the_files_of_the_unit_and_nothing_else() {
+        let (fixture, manifest) = deployed();
+        let root = dunce::canonicalize(fixture.root()).expect("a root");
+        for judged in opened(&manifest, &root) {
+            let (_dir, tree) = copied("test-seams-stage", &judged.implementation, &judged.account)
+                .expect("staged");
+            let mut staged = BTreeMap::new();
+            held_under(&tree, &tree, &mut staged);
+            let named: Vec<&str> = judged.account.files().map(|(path, _)| path).collect();
+            assert_eq!(staged.keys().collect::<Vec<_>>(), named);
+            for (path, bytes) in judged.account.files() {
+                if path == "Cargo.toml" {
+                    let text = String::from_utf8(staged[path].clone()).expect("text");
+                    let table: toml::Table = text.parse().expect("a manifest");
+                    let workspace = &table["workspace"];
+                    assert_eq!(
+                        workspace["members"],
+                        toml::Value::from(vec!["bodies", "libs/bytes"])
+                    );
+                    assert!(workspace.get("default-members").is_none());
+                    assert_eq!(
+                        workspace["dependencies"]["bytes_of"]["path"].as_str(),
+                        Some("libs/bytes")
+                    );
+                } else {
+                    assert_eq!(staged[path], bytes, "{path}");
+                }
+            }
+            let body = &judged.implementation.file;
+            std::fs::write(tree.join(body), "changed").expect("written");
+            assert_ne!(
+                std::fs::read_to_string(root.join(body)).expect("read"),
+                "changed",
+                "the tree is never written"
+            );
+        }
+    }
+
+    /// The program `cargo` that built this test, run in `dir` with `args`,
+    /// building into `target` with that release's compiler.
+    fn cargo(dir: &Path, target: &Path, args: &[&str]) -> std::process::Output {
+        let cargo = Path::new(env!("CARGO"));
+        let rustc = cargo.with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+        std::process::Command::new(cargo)
+            .args(args)
+            .current_dir(dir)
+            .env("CARGO_TARGET_DIR", target)
+            .env("RUSTC", rustc)
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .output()
+            .expect("cargo runs")
+    }
+
+    /// docs/adr/0238, D3: a file a body needs and its unit lacks is not there for
+    /// a checker to read, so the body does not build, rather than being judged
+    /// over a file no key holds. The control builds in its copy, which no
+    /// other member of the workspace is in. Turns red if a copy lacks what
+    /// cargo reads of the tree, or holds more than its unit names (the tree
+    /// linked into it).
+    #[test]
+    fn a_body_that_reads_a_file_its_unit_lacks_does_not_build_in_its_copy() {
+        let (fixture, manifest) = deployed();
+        let root = dunce::canonicalize(fixture.root()).expect("a root");
+        let target = WorkDir::new("test-seams-target").expect("a working directory");
+        let check = |dir: &Path| cargo(dir, target.path(), &["check", "--lib", "--offline"]);
+        let staged = || {
+            let judged = opened(&manifest, &root).remove(0);
+            staged(&judged.implementation, &judged.account, "bodies").expect("staged")
+        };
+        let whole = staged();
+        let built = check(&whole.crate_dir);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        // A path a macro of the source spells is one no reading of its tokens
+        // finds.
+        fixture.put(
+            "bodies/src/lib.rs",
+            "pub mod stock_bodies;\n\
+             macro_rules! place { () => { \"../../shared/unnamed.txt\" } }\n\
+             pub const TABLE: &str = include_str!(place!());\n",
+        );
+        let in_the_tree = check(&root.join("bodies"));
+        assert!(
+            in_the_tree.status.success(),
+            "the control: the body builds over the whole tree: {}",
+            String::from_utf8_lossy(&in_the_tree.stderr)
+        );
+        let refused = check(&staged().crate_dir);
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{said}");
+        assert!(said.contains("shared/unnamed.txt"), "{said}");
+    }
+
+    /// This repository's root and its seams manifest.
+    fn repository() -> (PathBuf, PathBuf) {
+        let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+            .expect("the repository");
+        let manifest = root.join("docs/formal/seams.json");
+        (root, manifest)
+    }
+
+    /// The files a rule of `make` at `text` says its target is made of, as a
+    /// compiler writes one: each name with its spaces escaped.
+    fn made_of(text: &str) -> Vec<PathBuf> {
+        text.replace("\\\n", " ")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once(": "))
+            .flat_map(|(_, files)| {
+                files
+                    .replace("\\ ", "\u{0}")
+                    .split_whitespace()
+                    .map(|file| PathBuf::from(file.replace('\u{0}', " ")))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// docs/adr/0238, D3: the unit of each Rust implementation of
+    /// docs/formal/seams.json names every file its judgement reads, held by the
+    /// compiler's own record: each crate is built over the whole tree and every
+    /// file of the tree rustc says it read is one the unit names; and it
+    /// builds in the unit's copy, where cargo finds each file it reads or
+    /// fails. Turns red if a crate of the manifest reads a file its account
+    /// does not hold.
+    #[test]
+    fn rustc_reads_no_file_the_units_of_this_repository_leave_out() {
+        let (root, manifest) = repository();
+        let target = WorkDir::new("test-seams-target").expect("a working directory");
+        let mut crates = BTreeSet::new();
+        for judged in opened(&manifest, &root) {
+            let Lane::Rust { krate, .. } = &judged.implementation.lane else {
+                continue;
+            };
+            if !crates.insert(krate.clone()) {
+                continue;
+            }
+            let into = target.path().join(krate);
+            let built = cargo(&root.join(krate), &into, &["check", "--lib", "--locked"]);
+            assert!(
+                built.status.success(),
+                "{krate}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let mut read = BTreeSet::new();
+            let mut records = BTreeMap::new();
+            held_under(&into, &into, &mut records);
+            for (name, bytes) in &records {
+                if name.ends_with(".d") {
+                    read.extend(made_of(&String::from_utf8_lossy(bytes)));
+                }
+            }
+            let of_the_tree: BTreeSet<String> = read
+                .iter()
+                .map(|path| root.join(path))
+                .filter(|path| path.starts_with(&root))
+                .map(|path| inputs::name_of(&root, &path))
+                .collect();
+            let named: BTreeSet<&str> = judged.account.files().map(|(path, _)| path).collect();
+            assert!(
+                of_the_tree.contains(&judged.implementation.file),
+                "the record of the build holds the body: {of_the_tree:?}"
+            );
+            let left_out: Vec<&String> = of_the_tree
+                .iter()
+                .filter(|path| !named.contains(path.as_str()))
+                .collect();
+            assert!(left_out.is_empty(), "{krate} is built from {left_out:?}");
+            let copy = staged(&judged.implementation, &judged.account, krate).expect("staged");
+            let built = cargo(&copy.crate_dir, &into, &["check", "--lib"]);
+            assert!(
+                built.status.success(),
+                "{krate} in its copy: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+        }
+        assert!(!crates.is_empty(), "a Rust implementation is declared");
+    }
+
+    /// The same of each C11 implementation of docs/formal/seams.json: every
+    /// file of the tree the preprocessor reads of the body and of the files
+    /// compiled with it is one the unit names, and so is every file the
+    /// generator reads to write its harness, whose text names no place it was
+    /// written in once it is keyed. Turns red if a header leaves an account, or
+    /// a key holds where the tree or the copy stands.
+    #[test]
+    fn a_c_compiler_reads_no_file_the_units_of_this_repository_leave_out() {
+        let Some(gcc) = crate::toolchain::locate_any(&["gcc", "cc"]) else {
+            crate::toolchain::skipped("the files a C11 body is compiled from: no gcc or cc");
+            return;
+        };
+        let (root, manifest) = repository();
+        let mut judged_bodies = 0;
+        for judged in opened(&manifest, &root) {
+            let implementation = &judged.implementation;
+            let Lane::C11 {
+                sources, include, ..
+            } = &implementation.lane
+            else {
+                continue;
+            };
+            judged_bodies += 1;
+            let mut args = vec!["-std=c11".to_string(), "-M".to_string()];
+            args.extend(
+                include
+                    .iter()
+                    .map(|dir| format!("-I{}", root.join(dir).display())),
+            );
+            args.push(root.join(&implementation.file).display().to_string());
+            args.extend(
+                sources
+                    .iter()
+                    .map(|source| root.join(source).display().to_string()),
+            );
+            let ran = std::process::Command::new(&gcc)
+                .args(&args)
+                .output()
+                .expect("the C compiler runs");
+            assert!(
+                ran.status.success(),
+                "{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            let of_the_tree: BTreeSet<String> = made_of(&String::from_utf8_lossy(&ran.stdout))
+                .iter()
+                .filter(|path| path.starts_with(&root))
+                .map(|path| inputs::name_of(&root, path))
+                .collect();
+            let named: BTreeSet<&str> = judged.account.files().map(|(path, _)| path).collect();
+            assert!(of_the_tree.contains(&implementation.file));
+            let left_out: Vec<&String> = of_the_tree
+                .iter()
+                .filter(|path| !named.contains(path.as_str()))
+                .collect();
+            assert!(left_out.is_empty(), "{}: {left_out:?}", implementation.file);
+
+            let _limits = crate::limits::scope(&implementation.limits);
+            let place = Path::new("/a/copy");
+            let (harness, reads) = crate::query::reads_of(|| {
+                crate::seam_c11_harness_file(
+                    &root.join(&implementation.seam),
+                    &[],
+                    &crate::ForgeCompileOptions::default(),
+                    &C11HarnessTarget {
+                        interface: place.join(&implementation.interface),
+                        body: place.join(&implementation.file),
+                    },
+                )
+            });
+            let harness = harness.expect("written").expect("a seam");
+            assert_eq!(
+                inputs::undeclared(&root, &reads, &judged.account),
+                Vec::<String>::new()
+            );
+            assert!(
+                !inputs::undeclared(&root, &reads, &Account::default()).is_empty(),
+                "the control: the generator reads the seam's document"
+            );
+            assert!(
+                harness.text.contains("/a/copy"),
+                "the harness names the copy"
+            );
+            let keyed = placeless(&harness.text, &[place, &root]);
+            assert!(!keyed.contains("/a/copy"), "{keyed}");
+            assert!(!keyed.contains(&*root.to_string_lossy()), "{keyed}");
+        }
+        assert!(judged_bodies > 0, "a C11 implementation is declared");
     }
 
     /// Turns red if a document no implementation names leaves the list, an
