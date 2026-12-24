@@ -3433,6 +3433,7 @@ where
                     notes_through: session.notes_through,
                     now_ms: now,
                     sessions: &[],
+                    left: &[],
                     under: &under,
                     values: &changelogs,
                     queue: &enqueues,

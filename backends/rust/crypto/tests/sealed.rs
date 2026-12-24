@@ -736,10 +736,12 @@ mod exchanges_in_memory {
         in_memory,
         [
             a_request_is_kept_once_under_its_identity,
+            a_call_made_for_an_entry_keeps_one_request,
             the_requests_are_listed_a_page_at_a_time,
             a_request_is_replaced_only_from_the_bytes_it_holds,
             handles_share_the_requests,
             a_removal_of_a_session_deletes_its_identities_requests,
+            a_write_that_leaves_an_entry_deletes_its_requests,
         ]
     );
 }
@@ -751,10 +753,12 @@ mod exchanges_on_sqlite {
         on_sqlite,
         [
             a_request_is_kept_once_under_its_identity,
+            a_call_made_for_an_entry_keeps_one_request,
             the_requests_are_listed_a_page_at_a_time,
             a_request_is_replaced_only_from_the_bytes_it_holds,
             handles_share_the_requests,
             a_removal_of_a_session_deletes_its_identities_requests,
+            a_write_that_leaves_an_entry_deletes_its_requests,
         ]
     );
 }
@@ -765,21 +769,38 @@ mod exchanges_on_sqlite {
 mod exchanges_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Sealed};
     use sce_rust_session_store::{
-        ExchangeStore, Identity, Keeping, KeptIdentity, KeptRequest, SqliteStore,
+        ExchangeStore, FactIdentity, Identity, Keeping, KeptIdentity, KeptRequest,
+        OperationIdentity, SqliteStore,
     };
 
     use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
 
-    /// The first start of an exchange of alice's in the session of alice.
-    const FIRST: Identity<'static> = Identity {
-        session: "session-of-alice",
-        incarnation: None,
-        invoke: "exchange-of-alice",
-        start: 1,
-    };
+    /// Start `start` of an exchange of alice's in the session of alice.
+    const fn of_alice(start: u64) -> OperationIdentity<'static> {
+        OperationIdentity::Invocation(Identity {
+            session: "session-of-alice",
+            incarnation: None,
+            invoke: "exchange-of-alice",
+            start,
+        })
+    }
+
+    /// The first start of the exchange.
+    const FIRST: OperationIdentity<'static> = of_alice(1);
 
     /// The second start of the same exchange.
-    const SECOND: Identity<'static> = Identity { start: 2, ..FIRST };
+    const SECOND: OperationIdentity<'static> = of_alice(2);
+
+    /// The call the machine `order_out` makes for the entry at `position`.
+    const fn carried(position: u64) -> OperationIdentity<'static> {
+        OperationIdentity::Fact(FactIdentity {
+            store: "store-1",
+            position,
+            machine: "order_out",
+            seam: "tracker",
+            operation: "create",
+        })
+    }
 
     /// A request of `text` kept at `kept_ms`.
     fn request(text: &[u8], kept_ms: u64) -> KeptRequest {
@@ -831,10 +852,13 @@ mod exchanges_sealed {
             .requests_after(None, 1)
             .expect("the wrapped listing")
             .remove(0);
-        let second_entry = Identity {
-            start: 2,
-            ..indexed_first.0.identity()
+        let OperationIdentity::Invocation(indexed) = indexed_first.0.identity() else {
+            panic!("an invocation's identity: {:?}", indexed_first.0)
         };
+        let second_entry = OperationIdentity::Invocation(Identity {
+            start: 2,
+            ..indexed
+        });
         assert_eq!(
             inner
                 .keep_request(&second_entry, &indexed_first.1)
@@ -851,6 +875,56 @@ mod exchanges_sealed {
         );
     }
 
+    /// ADR 0243, D6: a request a call made for an entry of a journal kept is sealed and bound to
+    /// the entry, the follower and the call as an invocation's is to the invocation. Red if it is
+    /// kept in the clear, or if the bytes it is sealed for leave a member of the identity out.
+    #[test]
+    fn a_request_kept_for_an_entry_is_sealed_and_bound_to_the_entry() {
+        let harness = on_sqlite("exchange-entry");
+        let store = harness.sealed();
+        store
+            .keep_request(&carried(7), &request(b"POST a pizza for alice", 1_000))
+            .expect("a keep for an entry");
+        let medium = harness.0.every_byte();
+        assert!(
+            !medium
+                .windows(b"pizza for alice".len())
+                .any(|window| window == b"pizza for alice"),
+            "the request is in the clear on the medium"
+        );
+        assert_eq!(
+            store.kept_request(&carried(7)).expect("read back"),
+            Some(request(b"POST a pizza for alice", 1_000))
+        );
+        let record = store
+            .inner()
+            .kept_request(&carried(7))
+            .expect("the wrapped read")
+            .expect("a record");
+        for moved in [
+            carried(8),
+            OperationIdentity::Fact(FactIdentity {
+                store: "store-1",
+                position: 7,
+                machine: "order_out",
+                seam: "tracker",
+                operation: "post",
+            }),
+        ] {
+            assert_eq!(
+                store
+                    .inner()
+                    .keep_request(&moved, &record)
+                    .expect("the record copied under another identity"),
+                Keeping::Kept
+            );
+            assert!(
+                store.kept_request(&moved).is_err(),
+                "a record moved to {moved:?} is refused"
+            );
+        }
+    }
+
     #[test]
     fn a_reseal_pass_moves_every_request_to_the_active_key() {
         let harness = on_sqlite("exchange-reseal");
@@ -861,6 +935,9 @@ mod exchanges_sealed {
         first
             .keep_request(&SECOND, &request(b"2", 20))
             .expect("another");
+        first
+            .keep_request(&carried(7), &request(b"3", 30))
+            .expect("one for an entry");
         drop(first);
         let rotated = Sealed::new(
             SqliteStore::open(harness.0.database()).expect("the store"),
@@ -869,7 +946,7 @@ mod exchanges_sealed {
         let resealed = rotated.reseal_requests().expect("a pass");
         assert_eq!(
             (resealed.resealed, resealed.left, resealed.refused),
-            (2, 0, 0)
+            (3, 0, 0)
         );
         for (_, row) in rotated
             .inner()
@@ -890,7 +967,7 @@ mod exchanges_sealed {
                 .into_iter()
                 .map(|(identity, _)| identity)
                 .collect::<Vec<_>>(),
-            vec![KeptIdentity::of(&SECOND)],
+            vec![KeptIdentity::of(&SECOND), KeptIdentity::of(&carried(7))],
             "the sealing store lists the identities, not their entries"
         );
         assert_eq!(
@@ -1167,6 +1244,7 @@ mod journal_in_memory {
             data_is_replaced_only_from_what_it_holds,
             handles_share_the_journal,
             a_reader_keeps_how_far_it_read,
+            every_handle_answers_the_stores_identity,
         ]
     );
 }
@@ -1197,6 +1275,7 @@ mod journal_on_sqlite {
             data_is_replaced_only_from_what_it_holds,
             handles_share_the_journal,
             a_reader_keeps_how_far_it_read,
+            every_handle_answers_the_stores_identity,
         ]
     );
 }

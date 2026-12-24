@@ -102,6 +102,8 @@ struct HeldWrite {
     notes_through: u64,
     now_ms: u64,
     sessions: Vec<String>,
+    /// The entries of the journal the session left (docs/adr/0243, D6), by their positions.
+    left: Vec<u64>,
     /// The incarnations the write was made under (docs/adr/0113, D5), each with its member's name.
     under: Vec<(String, u64)>,
     /// What it does to the changelogs of the session's values (docs/adr/0152, D2).
@@ -358,6 +360,7 @@ impl HeldWrite {
             notes_through: write.notes_through,
             now_ms: write.now_ms,
             sessions: write.sessions.iter().map(|id| id.to_string()).collect(),
+            left: write.left.to_vec(),
             under: write
                 .under
                 .iter()
@@ -503,6 +506,7 @@ impl HeldWrite {
             notes_through: self.notes_through,
             now_ms: self.now_ms,
             sessions: given.ended,
+            left: &self.left,
             under: given.under,
             values: given.values,
             queue: given.queue,
@@ -1133,6 +1137,54 @@ mod tests {
             entries[0].read, read,
             "the committer dropped what the fact was decided having read"
         );
+    }
+
+    /// docs/adr/0243, D6: the entries of the journal a write left reach the store through the batch
+    /// that commits it, which deletes the requests its machine's calls for them kept. Red if the
+    /// committer drops them, which keeps a request no start asks for again until the store is gone.
+    #[test]
+    fn a_write_handed_to_the_committer_leaves_the_entries_it_left() {
+        use sce_rust_session_store::{
+            ExchangeStore, FactIdentity, KeptRequest, OperationIdentity, QueueStore,
+        };
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let own = QueueStore::identity(&store).expect("the store's identity");
+        let carried = |position| {
+            OperationIdentity::Fact(FactIdentity {
+                store: &own,
+                position,
+                machine: "",
+                seam: "tracker",
+                operation: "create",
+            })
+        };
+        for position in [7, 8] {
+            store
+                .keep_request(
+                    &carried(position),
+                    &KeptRequest {
+                        request: b"POST".to_vec(),
+                        kept_ms: 1,
+                    },
+                )
+                .expect("a keep");
+        }
+        committer
+            .write(
+                "k",
+                &Write {
+                    left: &[7],
+                    ..Write::put(b"k", None, 0, k.fence)
+                },
+            )
+            .expect("a write that takes the next entry");
+        assert_eq!(store.kept_request(&carried(7)).expect("a read"), None);
+        assert!(store.kept_request(&carried(8)).expect("a read").is_some());
     }
 
     /// docs/adr/0243, D2: the observations a write gives the committer are appended with it, as it

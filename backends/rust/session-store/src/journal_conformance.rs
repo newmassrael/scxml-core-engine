@@ -56,6 +56,8 @@
 //! * [`handles_share_the_journal`]: what one handle appended, another reads.
 //! * [`a_reader_keeps_how_far_it_read`] (`NonePassed`, D4): a reader's mark is kept by its name,
 //!   only rises, and is refused above the horizon, for a position still open as well.
+//! * [`every_handle_answers_the_stores_identity`] (ADR 0182, D1; ADR 0243, D6): the store's identity
+//!   is one, whichever handle is asked and whatever was written in between.
 //!
 //! Each function needs a harness whose store holds nothing when it starts. The clock is the one
 //! the functions give; nothing here waits on time. A failed expectation panics, as a test's does.
@@ -1958,6 +1960,27 @@ pub fn handles_share_the_journal(harness: &impl JournalHarness) {
     assert_eq!(all(&harness.handle()), entries);
 }
 
+/// The store's identity (ADR 0182, D1), by which an entry is named outside the store beside its
+/// position (ADR 0243, D6): every handle answers one, before and after a write. Red if a store
+/// draws one for each handle, or moves it.
+pub fn every_handle_answers_the_stores_identity(harness: &impl JournalHarness) {
+    let store = harness.handle();
+    let drawn = store.store_identity().expect("the store's identity");
+    assert!(!drawn.is_empty(), "an identity names the store");
+    let held = lease(&store, "k");
+    store
+        .write("k", &keeps(b"s", 0, held.fence, &[fact(b"one")], 1_000))
+        .expect("a write that appends");
+    assert_eq!(store.store_identity().expect("asked again"), drawn);
+    assert_eq!(
+        harness
+            .handle()
+            .store_identity()
+            .expect("asked through another handle"),
+        drawn
+    );
+}
+
 /// A reader's mark (D4): `0` for a reader that kept none, kept by its name and read through any
 /// handle, never lower than one kept before, and refused above the horizon, where an entry can
 /// still appear: past the last position, and, for a store that can be made to hold one open
@@ -2440,6 +2463,10 @@ mod tests {
     }
 
     impl JournalStore for NumbersAtBegin {
+        fn store_identity(&self) -> Result<String, Failure> {
+            Ok("numbers-at-begin".to_string())
+        }
+
         fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
             Ok(self.page(None, position, limit))
         }
@@ -2622,6 +2649,7 @@ mod tests {
         data_is_replaced_only_from_what_it_holds,
         handles_share_the_journal,
         a_reader_keeps_how_far_it_read,
+        every_handle_answers_the_stores_identity,
     );
 
     #[test]

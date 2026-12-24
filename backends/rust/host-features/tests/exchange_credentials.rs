@@ -366,7 +366,7 @@ fn a_credential_is_sent_only_to_its_origins() {
         assert_eq!(answered["attempts"], 0);
         assert_eq!(
             exchanges
-                .kept_request(&invocation(n).identity())
+                .kept_request(&invocation(n).identity().into())
                 .expect("a read"),
             None,
             "a refused exchange keeps no request, the mark that it may have been sent"

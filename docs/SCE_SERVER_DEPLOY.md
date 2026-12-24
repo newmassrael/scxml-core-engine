@@ -450,8 +450,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
-- **Its layout.** The database's `user_version` names the layout, `21` today. A file of layout `1` to `20` is brought to
-  `21` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `22` today. A file of layout `1` to `21` is brought to
+  `22` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -465,9 +465,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   by the identity of an invocation with the incarnation of its session's root (ADR 0150, D6), and a row of an earlier
   file by the identity with none; layout 20 keeps the request each outbound exchange sent under the identity of its
   invocation (ADR 0150, D6), and an earlier file keeps none; layout 21 keeps the credentials outbound exchanges present,
-  each by its name with its generation (ADR 0150, D5), and an earlier file holds none. A file of a layout this build
-  does not know, or one that holds tables the store did not make, is refused. A later build that changes the
-  layout makes a rollback to an earlier build refuse the file: a build before layout 21 refuses a file this one opened.
+  each by its name with its generation (ADR 0150, D5), and an earlier file holds none; layout 22 keeps the request each
+  call a follower made for the entry of a journal sent, under that entry (ADR 0243, D6), and an earlier file keeps none.
+  A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 22 refuses
+  a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than
@@ -554,6 +556,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 19, the incarnation of an invocation's identity (ADR 0150, D6) | `kv_first_results` and `audit_identities` keyed by `session`, `incarnation`, `invoke` and `start`: `incarnation` the 16 bytes of the session's root, empty for a session that holds none and for a row of an earlier file | `incarnation` in the clear, random bytes that name no one |
 | 20, the request each outbound exchange keeps (ADR 0150, D6) | `exchange_requests` (`session`, `incarnation`, `invoke`, `start`, `request`, `kept_ms`), the request an invocation's first attempt was about to send and the moment of the host's clock it was kept at, under the invocation's identity; deleted where its session is removed; none for an earlier file | `session` and `invoke` entries, `request` a record bound to the identity; `incarnation`, `start` and `kept_ms` in the clear |
 | 21, the credentials outbound exchanges present (ADR 0150, D5) | `outbound_credentials` (`name`, `secrets`, `expires_ms`, `claimed_until_ms`, `generation`), a credential's secrets by its name, when the access token they hold expires, until when a refresh of it is claimed, and the generation a conditional write is made over; none for an earlier file | `name` an entry, `secrets` a record bound to it; `expires_ms`, `claimed_until_ms` and `generation` in the clear, as a conditional write compares them |
+| 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
 
 Every moment is milliseconds since the Unix epoch.
 

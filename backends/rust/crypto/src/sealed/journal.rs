@@ -525,6 +525,11 @@ impl<S: JournalStore> Sealed<S> {
 }
 
 impl<S: JournalStore> JournalStore for Sealed<S> {
+    /// The wrapped store's identity, which says nothing of what the store holds.
+    fn store_identity(&self) -> Result<String, Failure> {
+        self.inner.store_identity()
+    }
+
     fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
         self.opened_page(self.inner.after(position, limit)?)
     }

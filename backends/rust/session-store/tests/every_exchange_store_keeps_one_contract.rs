@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! Both stores of the crate run the conformance kit of the requests outbound exchanges keep (ADR
-//! 0150, D6), function by function, each on a store that holds nothing when it starts: the store in
+//! 0150, D6; ADR 0243, D6), function by function, each on a store that holds nothing when it starts: the store in
 //! memory a host keeps when it is given no durable one, and the SQLite store's file, whose every
 //! handle is a connection of its own, as a second process's would be.
 
@@ -13,10 +13,12 @@ macro_rules! kit {
             $made,
             [
                 a_request_is_kept_once_under_its_identity,
+                a_call_made_for_an_entry_keeps_one_request,
                 the_requests_are_listed_a_page_at_a_time,
                 a_request_is_replaced_only_from_the_bytes_it_holds,
                 handles_share_the_requests,
                 a_removal_of_a_session_deletes_its_identities_requests,
+                a_write_that_leaves_an_entry_deletes_its_requests,
             ]
         );
     };

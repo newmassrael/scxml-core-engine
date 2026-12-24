@@ -158,6 +158,13 @@ pub struct Write<'a> {
     /// and one that keeps an audit log (module [`crate::audit`]) the identities its appends were
     /// kept under, never a row. A keep takes none.
     pub sessions: &'a [&'a str],
+    /// The positions of the entries of the journal the session has left (ADR 0243, D6): one it
+    /// took a later entry of the same journal after, and, for a write that removes the session, the
+    /// last it took of each. A store that keeps the requests of outbound exchanges too (module
+    /// [`crate::exchanges`]) deletes in the write's transaction every one kept for a call the
+    /// write's machine made for such an entry, of this store's journal: no start of one is made
+    /// again. A session whose machine makes no such call names none.
+    pub left: &'a [u64],
     /// The incarnations the run this write keeps was made under (ADR 0113, D5; module
     /// [`crate::membership`]): the write is refused whole, writing nothing, unless the store holds
     /// each at [`Self::now_ms`]. A run of no open machine's instance names none.
@@ -196,6 +203,7 @@ impl<'a> Write<'a> {
             notes_through: 0,
             now_ms: 0,
             sessions: &[],
+            left: &[],
             under: &[],
             values: &[],
             queue: &[],
@@ -214,6 +222,7 @@ impl<'a> Write<'a> {
             notes_through: 0,
             now_ms: 0,
             sessions: &[],
+            left: &[],
             under: &[],
             values: &[],
             queue: &[],

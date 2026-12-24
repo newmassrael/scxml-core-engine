@@ -32,6 +32,7 @@ macro_rules! kit {
                 data_is_replaced_only_from_what_it_holds,
                 handles_share_the_journal,
                 a_reader_keeps_how_far_it_read,
+                every_handle_answers_the_stores_identity,
             ]
         );
 

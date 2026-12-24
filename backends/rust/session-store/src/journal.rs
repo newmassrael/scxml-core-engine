@@ -700,6 +700,13 @@ impl Error for NoJournal {}
 /// answers. Reading on from the last entry of a page misses no entry and repeats none, whatever was
 /// appended in between.
 pub trait JournalStore: SessionStore {
+    /// The identity the store drew when it was first made (ADR 0182, D1), the one a store that
+    /// keeps the queues of store bindings answers ([`QueueStore::identity`](crate::QueueStore)):
+    /// the same through every handle on the store, after a restart either, and another for another
+    /// store. A position is an entry of this store alone, so what a follower does for an entry
+    /// outside the store is named by the two (ADR 0243, D6; [`crate::exchanges::FactIdentity`]).
+    fn store_identity(&self) -> Result<String, Failure>;
+
     /// The entries past `position` and at or below the horizon, in the order of their positions:
     /// how a follower reads the journal, its cursor the position of the last entry it took in.
     fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure>;

@@ -14,7 +14,7 @@ use crate::audit::{
     NoCheckpointAt,
 };
 use crate::batch::{Batched, Committed, Decided};
-use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest};
+use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
     JournalStore, Observation, Observed, ObservedStream, PastHorizon, SessionsStream, Stream,
@@ -148,8 +148,9 @@ struct Records {
     values_last: u64,
     /// The first result of each put-if, by its identity: session, incarnation, invoke, start.
     first_results: BTreeMap<IdentityKey, PutIf>,
-    /// The request each outbound exchange kept, by its identity (module [`crate::exchanges`]).
-    exchange_requests: BTreeMap<IdentityKey, KeptRequest>,
+    /// The request each outbound exchange kept, by its identity (module [`crate::exchanges`]), whose
+    /// order is the listing's.
+    exchange_requests: BTreeMap<KeptIdentity, KeptRequest>,
     /// The credentials of outbound exchanges, by name (module [`crate::outbound_credentials`]).
     outbound: BTreeMap<String, OutboundCredentialRow>,
     /// The audit log (module [`crate::audit`]): each stream's head, its rows and its
@@ -381,13 +382,26 @@ impl Records {
                 self.drop_values_of(&named);
                 self.first_results
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
-                self.exchange_requests
-                    .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
+                self.exchange_requests.retain(|kept, _| {
+                    !matches!(kept, KeptIdentity::Invocation { session, .. }
+                        if write.sessions.contains(&session.as_str()))
+                });
                 self.audit_identities
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 0
             }
         };
+        if !write.left.is_empty() {
+            // ADR 0243, D6: the calls the machine made for the entries the session left, of this
+            // store's journal. A store that drew no identity gave none a request could name.
+            let own = self.identity.clone();
+            self.exchange_requests.retain(|kept, _| {
+                !matches!(kept, KeptIdentity::Fact { store, position, machine: carrier, .. }
+                    if Some(store) == own.as_ref()
+                        && carrier == machine
+                        && write.left.contains(position))
+            });
+        }
         let appended = self.append(machine, write.outbox, write.now_ms);
         for entry in observed_entries.into_iter().chain(journaled) {
             self.keep_journaled(entry);
@@ -1609,12 +1623,12 @@ impl KvStore for MemoryStore {
 impl ExchangeStore for MemoryStore {
     fn keep_request(
         &self,
-        identity: &Identity<'_>,
+        identity: &OperationIdentity<'_>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
         let mut records = self.records();
         Ok(
-            match records.exchange_requests.entry(identity_key(identity)) {
+            match records.exchange_requests.entry(KeptIdentity::of(identity)) {
                 Entry::Occupied(held) => Keeping::Held(held.get().clone()),
                 Entry::Vacant(place) => {
                     place.insert(request.clone());
@@ -1624,11 +1638,14 @@ impl ExchangeStore for MemoryStore {
         )
     }
 
-    fn kept_request(&self, identity: &Identity<'_>) -> Result<Option<KeptRequest>, Failure> {
+    fn kept_request(
+        &self,
+        identity: &OperationIdentity<'_>,
+    ) -> Result<Option<KeptRequest>, Failure> {
         Ok(self
             .records()
             .exchange_requests
-            .get(&identity_key(identity))
+            .get(&KeptIdentity::of(identity))
             .cloned())
     }
 
@@ -1637,36 +1654,28 @@ impl ExchangeStore for MemoryStore {
         after: Option<&KeptIdentity>,
         limit: usize,
     ) -> Result<Vec<(KeptIdentity, KeptRequest)>, Failure> {
-        let from = after.map_or(Bound::Unbounded, |after| {
-            Bound::Excluded(identity_key(&after.identity()))
-        });
-        self.records()
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        Ok(self
+            .records()
             .exchange_requests
-            .range((from, Bound::Unbounded))
+            .range::<KeptIdentity, _>((from, Bound::Unbounded))
             .take(limit)
-            .map(|((session, incarnation, invoke, start), request)| {
-                Ok((
-                    KeptIdentity {
-                        session: session.clone(),
-                        incarnation: kept_incarnation_of(incarnation)?,
-                        invoke: invoke.clone(),
-                        start: *start,
-                    },
-                    request.clone(),
-                ))
-            })
-            .collect()
+            .map(|(kept, request)| (kept.clone(), request.clone()))
+            .collect())
     }
 
     fn reseal_request(
         &self,
-        identity: &Identity<'_>,
+        identity: &OperationIdentity<'_>,
         held: &[u8],
         request: &[u8],
     ) -> Result<bool, Failure> {
         let mut records = self.records();
         Ok(
-            match records.exchange_requests.get_mut(&identity_key(identity)) {
+            match records
+                .exchange_requests
+                .get_mut(&KeptIdentity::of(identity))
+            {
                 Some(kept) if kept.request == held => {
                     kept.request = request.to_vec();
                     true
@@ -1756,17 +1765,6 @@ impl OutboundCredentialStore for MemoryStore {
             _ => false,
         })
     }
-}
-
-/// The incarnation an identity's key holds as a store keeps it: no bytes for none, its 16 bytes
-/// for one ([`Identity::kept_incarnation`]).
-fn kept_incarnation_of(bytes: &[u8]) -> Result<Option<[u8; 16]>, Failure> {
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    <[u8; 16]>::try_from(bytes)
-        .map(Some)
-        .map_err(|_| Failure::new("an identity is kept with an incarnation that is not 16 bytes"))
 }
 
 /// The audit log, kept beside the sessions so that a removal of a session deletes its
@@ -1953,6 +1951,10 @@ impl AuditStore for MemoryStore {
 /// The journal, kept beside the sessions so that a write keeps its state and its entries under the
 /// one lock that is its transaction.
 impl JournalStore for MemoryStore {
+    fn store_identity(&self) -> Result<String, Failure> {
+        QueueStore::identity(self)
+    }
+
     fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
         let records = self.records();
         let horizon = records.journal_horizon();

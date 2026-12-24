@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 use sce_rust_crypto::idempotency::{idempotency_key, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
 use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
-use sce_rust_session_store::{Keeping, KeptRequest};
+use sce_rust_session_store::{Keeping, KeptRequest, OperationIdentity};
 use serde_json::json;
 use zeroize::Zeroize;
 
@@ -287,7 +287,7 @@ pub(crate) fn perform<T: Transport>(
     let Ok(now_ms) = u64::try_from(began.utc_ms) else {
         return failed(UNAVAILABLE, 0);
     };
-    let identity = invocation.identity();
+    let identity = OperationIdentity::Invocation(invocation.identity());
     let kept = match host.exchanges.kept_request(&identity) {
         Ok(kept) => kept,
         Err(why) => {

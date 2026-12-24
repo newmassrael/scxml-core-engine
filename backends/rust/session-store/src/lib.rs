@@ -65,10 +65,12 @@
 //! session deletes the first results of the sessions it ends ([`Write::sessions`]).
 //!
 //! The request each outbound HTTP exchange keeps before its first attempt is sent is kept behind
-//! [`ExchangeStore`] (ADR 0150, D6; module [`exchanges`]), by the identity of its invocation, so
-//! a repeat of the invocation sends the bytes the first sent: [`MemoryStore`] in memory, beside its
-//! sessions, and `SqliteStore` in the same file (layout 20), held to [`exchange_conformance`]. A
-//! removal of a session deletes the requests of the sessions it ends ([`Write::sessions`]).
+//! [`ExchangeStore`] (ADR 0150, D6; module [`exchanges`]), by the identity of its invocation, or
+//! of the entry of a journal a follower's call carries out (ADR 0243, D6), so a repeat sends the
+//! bytes the first sent: [`MemoryStore`] in memory, beside its sessions, and `SqliteStore` in the
+//! same file (layouts 20 and 22), held to [`exchange_conformance`]. A removal of a session deletes
+//! the requests of the sessions it ends ([`Write::sessions`]), and the write that keeps a session
+//! past an entry, or removes it, the ones kept for that entry ([`Write::left`]).
 //!
 //! The credentials a host presents to the servers its outbound exchanges reach are kept behind
 //! [`OutboundCredentialStore`] (ADR 0150, D5; module [`outbound_credentials`]), by name, each
@@ -183,7 +185,9 @@ pub use batch::{Batched, Committed, Decided};
 pub use credentials::{
     CredentialStore, Digest, MemoryCredentials, PinRow, PinStore, Revoked, TokenRow, TokenStore,
 };
-pub use exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest};
+pub use exchanges::{
+    ExchangeStore, FactIdentity, Keeping, KeptIdentity, KeptRequest, OperationIdentity,
+};
 pub use journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,
     JournalEntry, JournalPage, JournalStore, NoJournal, NoPositionLeft, Observation, Observed,

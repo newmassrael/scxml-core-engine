@@ -3,21 +3,28 @@
 
 //! The requests an outbound HTTP exchange keeps (ADR 0150, D6; docs/SCE_HOST_FEATURES.md, section
 //! 5): before its first attempt is sent, a host keeps the request it is about to send, with the
-//! time of its clock, under the identity of the invocation, in the store that keeps the session's
-//! checkpoints. A start under an identity that has a kept request is a repeat of that invocation
+//! time of its clock, under the identity of the operation, in the store that keeps the session's
+//! checkpoints. A start under an identity that has a kept request is a repeat of that operation
 //! (a restore started it again, or the document started it again from a checkpoint older than the
 //! first start), and the host sends the kept request, the same bytes, not the one the repeat hands
 //! it; a start under an identity with none was never sent, since the keeping precedes the send.
 //!
+//! - **An operation is an invocation or a fact's** ([`OperationIdentity`]): an exchange a document
+//!   starts is named by its invocation, and one a follower's call of a seam makes for the entry of a
+//!   journal it carries out is named by the entry (ADR 0243, D6), which every start of the call for
+//!   that entry shares, a session made again's as well.
 //! - **A request is kept once** ([`ExchangeStore::keep_request`]): a keep under an identity that
 //!   holds one answers that one and writes nothing, so of two starts the first is kept, and a
 //!   repeat learns that it is one in the transaction that decides it.
-//! - **It is kept until its session is removed** ([`crate::Write::sessions`]), as a put-if's first
-//!   result is: the host cannot tell when the end of an invocation (its result taken in, its
-//!   cancellation) is durable, since a restore from a checkpoint saved before that end starts it
-//!   again under its number, and a request it no longer found would be sent a second time. An
+//! - **An invocation's is kept until its session is removed** ([`crate::Write::sessions`]), as a
+//!   put-if's first result is: the host cannot tell when the end of an invocation (its result taken
+//!   in, its cancellation) is durable, since a restore from a checkpoint saved before that end starts
+//!   it again under its number, and a request it no longer found would be sent a second time. An
 //!   identity is never reused: a session made again under its id holds another incarnation, and a
 //!   start the document makes takes the next number.
+//! - **A fact's is kept until its session leaves the fact** ([`crate::Write::left`]): the write that
+//!   keeps the session past the entry, or removes it, is the one after which no start of a call for
+//!   the entry is made again, so the request is deleted in its transaction.
 //! - **The store never reads it**: the request is the host's bytes, which a sealing store seals
 //!   (`sce_rust_crypto::sealed`). It holds no secret, since a credential is named and its header
 //!   written at each attempt (ADR 0150, D5).
@@ -25,10 +32,50 @@
 use crate::kv::Identity;
 use crate::Failure;
 
+/// The identity of a call a follower makes for the entry of a journal it took last (ADR 0243, D6):
+/// what makes every start of the call for that entry one operation. It holds no session, no
+/// incarnation and no start, since the fact outlives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FactIdentity<'a> {
+    /// The identity of the store whose journal the entry is of ([`crate::QueueStore::identity`]):
+    /// a position of another store is another entry.
+    pub store: &'a str,
+    /// The entry's position in the journal, which none other of the store has.
+    pub position: u64,
+    /// The follower's machine, by its name in the deployment: two machines may carry one entry out.
+    pub machine: &'a str,
+    /// The seam the call is of, by its document's name.
+    pub seam: &'a str,
+    /// The operation called: two operations made for one entry are two.
+    pub operation: &'a str,
+}
+
+/// What an exchange is made for, by which its request is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OperationIdentity<'a> {
+    /// A host-run invocation (ADR 0150, D6): an exchange its document starts, or one the call of a
+    /// seam makes for no entry of a journal.
+    Invocation(Identity<'a>),
+    /// A call made for the entry of a journal (ADR 0243, D6).
+    Fact(FactIdentity<'a>),
+}
+
+impl<'a> From<Identity<'a>> for OperationIdentity<'a> {
+    fn from(identity: Identity<'a>) -> Self {
+        Self::Invocation(identity)
+    }
+}
+
+impl<'a> From<FactIdentity<'a>> for OperationIdentity<'a> {
+    fn from(identity: FactIdentity<'a>) -> Self {
+        Self::Fact(identity)
+    }
+}
+
 /// A request an exchange kept before its first attempt was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptRequest {
-    /// The request as the host wrote it: what every attempt of the invocation sends.
+    /// The request as the host wrote it: what every attempt of the operation sends.
     pub request: Vec<u8>,
     /// When the host kept it, in milliseconds since the Unix epoch by its clock: what the window
     /// a server keeps a key for is measured from.
@@ -47,38 +94,79 @@ pub enum Keeping {
 }
 
 /// An identity as a listing of kept requests names it, owning what it holds
-/// ([`ExchangeStore::requests_after`]). Its order is the order of the listing: by session, then
-/// incarnation (none before any), then invoke, then start, each text by its UTF-8 bytes.
+/// ([`ExchangeStore::requests_after`]). Its order is the order of the listing: the invocations by
+/// session, then incarnation (none before any), then invoke, then start, and after them the facts'
+/// by store, then position, then machine, then seam, then operation, each text by its UTF-8 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct KeptIdentity {
-    /// The id of the session that started the invocation.
-    pub session: String,
-    /// The incarnation of the session's root, `None` for a session that holds none.
-    pub incarnation: Option<[u8; 16]>,
-    /// The `<invoke>`'s id.
-    pub invoke: String,
-    /// Which start of the `<invoke>` in the session it is, counted from 1.
-    pub start: u64,
+pub enum KeptIdentity {
+    /// [`OperationIdentity::Invocation`].
+    Invocation {
+        /// The id of the session that started the invocation.
+        session: String,
+        /// The incarnation of the session's root, `None` for a session that holds none.
+        incarnation: Option<[u8; 16]>,
+        /// The `<invoke>`'s id.
+        invoke: String,
+        /// Which start of the `<invoke>` in the session it is, counted from 1.
+        start: u64,
+    },
+    /// [`OperationIdentity::Fact`], its members in the order [`FactIdentity`] declares them.
+    Fact {
+        store: String,
+        position: u64,
+        machine: String,
+        seam: String,
+        operation: String,
+    },
 }
 
 impl KeptIdentity {
     /// `identity`, owned.
-    pub fn of(identity: &Identity<'_>) -> Self {
-        Self {
-            session: identity.session.to_string(),
-            incarnation: identity.incarnation.copied(),
-            invoke: identity.invoke.to_string(),
-            start: identity.start,
+    pub fn of(identity: &OperationIdentity<'_>) -> Self {
+        match *identity {
+            OperationIdentity::Invocation(identity) => Self::Invocation {
+                session: identity.session.to_string(),
+                incarnation: identity.incarnation.copied(),
+                invoke: identity.invoke.to_string(),
+                start: identity.start,
+            },
+            OperationIdentity::Fact(fact) => Self::Fact {
+                store: fact.store.to_string(),
+                position: fact.position,
+                machine: fact.machine.to_string(),
+                seam: fact.seam.to_string(),
+                operation: fact.operation.to_string(),
+            },
         }
     }
 
     /// The identity this names.
-    pub fn identity(&self) -> Identity<'_> {
-        Identity {
-            session: &self.session,
-            incarnation: self.incarnation.as_ref(),
-            invoke: &self.invoke,
-            start: self.start,
+    pub fn identity(&self) -> OperationIdentity<'_> {
+        match self {
+            Self::Invocation {
+                session,
+                incarnation,
+                invoke,
+                start,
+            } => OperationIdentity::Invocation(Identity {
+                session,
+                incarnation: incarnation.as_ref(),
+                invoke,
+                start: *start,
+            }),
+            Self::Fact {
+                store,
+                position,
+                machine,
+                seam,
+                operation,
+            } => OperationIdentity::Fact(FactIdentity {
+                store,
+                position: *position,
+                machine,
+                seam,
+                operation,
+            }),
         }
     }
 }
@@ -90,12 +178,15 @@ pub trait ExchangeStore: Send + Sync {
     /// which.
     fn keep_request(
         &self,
-        identity: &Identity<'_>,
+        identity: &OperationIdentity<'_>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure>;
 
     /// The request kept under `identity`, or `None` for an identity under which none is.
-    fn kept_request(&self, identity: &Identity<'_>) -> Result<Option<KeptRequest>, Failure>;
+    fn kept_request(
+        &self,
+        identity: &OperationIdentity<'_>,
+    ) -> Result<Option<KeptRequest>, Failure>;
 
     /// At most `limit` of the requests the store keeps, with their identities, in the order of
     /// [`KeptIdentity`], each after `after` when it is given: how a pass over every kept request
@@ -111,7 +202,7 @@ pub trait ExchangeStore: Send + Sync {
     /// holds other bytes. A re-seal pass writes a request sealed under another key again by it.
     fn reseal_request(
         &self,
-        identity: &Identity<'_>,
+        identity: &OperationIdentity<'_>,
         held: &[u8],
         request: &[u8],
     ) -> Result<bool, Failure>;
