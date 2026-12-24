@@ -39,7 +39,9 @@ jobs:
   diff:
     name: generated diff of the change
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    # Raised from 80 on 2026-12-24: eight of the last nine runs of main were cut
+    # there, a verdict lost rather than a red, and the one that ended took 69.
+    timeout-minutes: 150
 
     # `actions: read` lists this workflow's earlier runs to find the last one
     # that published; `contents: read` is what checkout needs; `packages:

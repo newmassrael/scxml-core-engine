@@ -249,7 +249,10 @@ jobs:
   mutation-cases:
     name: Mutation casefiles still apply
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 on 2026-12-24: the last five runs of main were cut there, a verdict
+    # lost rather than a red, and no run says what the job takes.
+    # The first run that ends sets the figure.
+    timeout-minutes: 90
 
     steps:
     - name: Checkout Repository

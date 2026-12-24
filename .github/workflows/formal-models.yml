@@ -92,7 +92,9 @@ jobs:
   formal-parse:
     name: Formal Parse
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 on 2026-12-24: the last 12 runs of main that passed took 12
+    # to 29, one was cut at 30, and no landing judges this gate (docs/adr/0196).
+    timeout-minutes: 60
     # As the job below: `packages: read` pulls the gate's image,
     # `contents: read` is for checkout.
     permissions:
@@ -141,7 +143,10 @@ jobs:
   formal-models:
     name: Formal Models (part ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # Raised from 75 on 2026-12-24: 22 of the last 42 parts run on main were cut
+    # there, a verdict lost rather than a red, and part 3 took 67 and 73 the two
+    # times it ended.
+    timeout-minutes: 150
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:

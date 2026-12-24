@@ -103,7 +103,10 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 80
+    # Raised from 80 on 2026-12-24: the last 42 parts run on main were cut there, a verdict
+    # lost rather than a red, and no run says what the job takes.
+    # The first run that ends sets the figure.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       max-parallel: 3

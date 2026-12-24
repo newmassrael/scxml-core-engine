@@ -54,7 +54,9 @@ jobs:
   clippy-check:
     name: cargo clippy --workspace --all-targets --features cli
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Raised from 15 on 2026-12-24: nine of the last ten runs of main were cut
+    # there, a verdict lost rather than a red, and the one that ended took 14.
+    timeout-minutes: 60
 
     steps:
     - name: Checkout Repository
@@ -87,7 +89,10 @@ jobs:
   rust-version:
     name: Every package builds with the Rust it declares
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 on 2026-12-24: the last ten runs of main were cut there, a verdict
+    # lost rather than a red, and no run says what the job takes.
+    # The first run that ends sets the figure.
+    timeout-minutes: 90
 
     steps:
     - name: Checkout Repository

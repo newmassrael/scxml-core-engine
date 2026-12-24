@@ -116,7 +116,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Three times the judge's 1400 s on a build machine, for a hosted runner's
     # slower core and the builds ahead of it, until the lane has runs to measure.
-    timeout-minutes: 90
+    # Raised from 90 on 2026-12-24: the last 14 runs of main were cut there, a verdict
+    # lost rather than a red, and no run says what the job takes.
+    # The first run that ends sets the figure.
+    timeout-minutes: 240
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
