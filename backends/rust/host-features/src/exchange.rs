@@ -11,6 +11,15 @@
 //!   A start under an identity that has a kept request is a repeat, with
 //!   `restarted` set or not, and sends the kept request, not the one the start
 //!   hands the host; a start under one with none was never sent.
+//! - **A call of a seam makes the same exchange under its own identity**
+//!   (docs/adr/0243, D1 and D6; [`ReferenceHost::exchange_for`]): the engine
+//!   hands the seam's world the identity of the call, and the world hands it
+//!   here with the request. A call made for no entry of a journal is named by
+//!   its invocation, as an exchange a document starts is; one a follower makes
+//!   for the entry it took last is named by the entry, so the document's next
+//!   start after a transient outcome, a restore's and a session made again's
+//!   each send the request the first kept, under the key the first carried,
+//!   until the session leaves the entry.
 //! - **A request with `idempotent` true carries the invocation's key** in
 //!   every attempt (`sce_rust_crypto::idempotency`), and no attempt of it
 //!   starts later than the deployment's `idempotency_window_ms` after its
@@ -37,10 +46,10 @@
 
 use std::collections::BTreeMap;
 
-use sce_rust_crypto::idempotency::{idempotency_key, IDEMPOTENCY_KEY_FIELD};
+use sce_rust_crypto::idempotency::{idempotency_key, operation_of, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
 use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
-use sce_rust_session_store::{Keeping, KeptRequest, OperationIdentity};
+use sce_rust_session_store::{Keeping, KeptIdentity, KeptRequest, OperationIdentity};
 use serde_json::json;
 use zeroize::Zeroize;
 
@@ -50,7 +59,7 @@ use crate::http::{
 use crate::outbound::{
     self, OutboundCredential, Secret, CREDENTIAL_NAME_MAX, FIELDS_LEFT_OUT, FIELDS_THE_HOST_WRITES,
 };
-use crate::{record, Invocation, NamedBounds, Outcome, Params, ReferenceHost, Transport};
+use crate::{record, NamedBounds, Outcome, Params, ReferenceHost, Transport};
 
 /// The type of an exchange retried under its invocation's key.
 pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
@@ -265,15 +274,50 @@ fn transient(status: u16, keyed: bool) -> bool {
     matches!(status, 408 | 429 | 502 | 503 | 504) || (keyed && status == 409)
 }
 
-/// Perform an exchange of `invocation`, whose arguments were accepted, within
-/// `deadline_ms` of its start when its document gave one.
+/// The identity of a call of a seam that waits, as the engine hands it to the
+/// seam's world (`sce_rust_runtime::seam_call_identity`; docs/adr/0243, D1):
+/// what a world makes its handle of the call of, and hands to
+/// [`ReferenceHost::exchange_for`] with the exchange the call makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallIdentity(KeptIdentity);
+
+impl CallIdentity {
+    /// The identity `bytes` write, `None` for bytes the engine writes for no
+    /// call.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        operation_of(bytes).map(Self)
+    }
+
+    /// The operation the call's exchange is kept and keyed under.
+    pub(crate) fn operation(&self) -> OperationIdentity<'_> {
+        self.0.identity()
+    }
+
+    /// The call, as the host's log names it.
+    pub(crate) fn named(&self) -> String {
+        match &self.0 {
+            KeptIdentity::Invocation { invoke, .. } => invoke.clone(),
+            KeptIdentity::Fact {
+                position,
+                machine,
+                seam,
+                operation,
+                ..
+            } => format!("{seam}.{operation} of {machine} for the entry at {position}"),
+        }
+    }
+}
+
+/// Perform an exchange of `identity`, an operation the host's log names `id`,
+/// whose arguments were accepted, within `deadline_ms` of its start when its
+/// document gave one.
 pub(crate) fn perform<T: Transport>(
     host: &mut ReferenceHost<T>,
-    invocation: &Invocation,
+    identity: &OperationIdentity<'_>,
+    id: &str,
     params: &Params,
     deadline_ms: Option<u64>,
 ) -> Outcome {
-    let id = invocation.id.as_str();
     let policy = host
         .exchange_policy
         .expect("a host that serves the exchange holds its policy");
@@ -287,8 +331,7 @@ pub(crate) fn perform<T: Transport>(
     let Ok(now_ms) = u64::try_from(began.utc_ms) else {
         return failed(UNAVAILABLE, 0);
     };
-    let identity = OperationIdentity::Invocation(invocation.identity());
-    let kept = match host.exchanges.kept_request(&identity) {
+    let kept = match host.exchanges.kept_request(identity) {
         Ok(kept) => kept,
         Err(why) => {
             sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: no kept request read, {why}");
@@ -308,7 +351,7 @@ pub(crate) fn perform<T: Transport>(
                 return failed(code, 0);
             }
             if given.keyed {
-                match key_of(host, invocation, now_ms) {
+                match key_of(host, identity, id, now_ms) {
                     Some(made) => key = Some(made),
                     None => return failed(UNAVAILABLE, 0),
                 }
@@ -317,7 +360,7 @@ pub(crate) fn perform<T: Transport>(
                 request: given.kept(),
                 kept_ms: now_ms,
             };
-            match host.exchanges.keep_request(&identity, &keeping) {
+            match host.exchanges.keep_request(identity, &keeping) {
                 Ok(Keeping::Kept) => (Some(given), now_ms, false),
                 // Another start of the invocation kept its request first.
                 Ok(Keeping::Held(other)) => (Request::of_kept(&other.request), other.kept_ms, true),
@@ -346,7 +389,7 @@ pub(crate) fn perform<T: Transport>(
     }
     let credential = host.outbound_credentials.get(&request.credential).cloned();
     if request.keyed && key.is_none() {
-        match key_of(host, invocation, now_ms) {
+        match key_of(host, identity, id, now_ms) {
             Some(made) => key = Some(made),
             None => return failed(UNAVAILABLE, 0),
         }
@@ -464,23 +507,22 @@ pub(crate) fn perform<T: Transport>(
     }
 }
 
-/// The value of the key every attempt of `invocation` carries, made at
-/// `now_ms`; `None` when the key ring makes none.
+/// The value of the key every attempt of `identity` carries, an operation the
+/// host's log names `id`, made at `now_ms`; `None` when the key ring makes
+/// none.
 fn key_of<T: Transport>(
     host: &mut ReferenceHost<T>,
-    invocation: &Invocation,
+    identity: &OperationIdentity<'_>,
+    id: &str,
     now_ms: u64,
 ) -> Option<String> {
     let ReferenceHost {
         keyring, random, ..
     } = host;
-    match idempotency_key(keyring, &invocation.identity(), now_ms, random) {
+    match idempotency_key(keyring, identity, now_ms, random) {
         Ok(key) => Some(key),
         Err(why) => {
-            sce_rust_runtime::sce_log_info!(
-                "{HTTP_EXCHANGE} {}: no idempotency key, {why}",
-                invocation.id
-            );
+            sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: no idempotency key, {why}");
             None
         }
     }

@@ -510,6 +510,17 @@ transient outcome is sent again. It is served on Rust (section 7).
   operation. No attempt of a keyed request starts later than that after its
   request was kept: a retry or a restore past it completes `outcome_unknown`
   and sends nothing.
+- **An exchange a seam's call makes** (docs/adr/0243, D1 and D6). The world of
+  a seam whose operation waits hands the host the identity its engine handed it
+  (Rust `CallIdentity`, `ReferenceHost::exchange_for`), and the exchange is
+  refused, kept, keyed, sent again and answered as above under that identity. A
+  call made for no entry of a journal is named by its invocation. One a
+  follower makes for the entry it took last (`sce:for`) is named by the entry,
+  the array `["fact", store identity, position, machine, seam, operation]`, so
+  every start of the call for the entry, the document's next after a transient
+  outcome and a session made again's among them, sends the request the first
+  kept under one key; the write that takes the session past the entry, or
+  removes it, deletes the request (docs/SCE_SERVER_DEPLOY.md, section 3).
 
 - **The credential** (docs/adr/0150, D5). `credential` names one the
   deployment configured, empty for none; a document holds the name, never a

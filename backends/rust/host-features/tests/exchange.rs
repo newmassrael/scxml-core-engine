@@ -14,9 +14,11 @@ use std::sync::{Arc, Mutex};
 use sce_rust_crypto::keyring::{Keyring, MemoryKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_host_features::{
-    ExchangePolicy, ExchangeStore, HttpRequest, HttpResponse, Invocation, MemoryStore, Outcome,
-    Params, Reading, ReferenceHost, ScriptedClock, Transport, TransportFailure, HTTP_EXCHANGE,
+    CallIdentity, ExchangePolicy, ExchangeStore, HttpRequest, HttpResponse, Invocation,
+    MemoryStore, Outcome, Params, Reading, ReferenceHost, ScriptedClock, Transport,
+    TransportFailure, HTTP_EXCHANGE,
 };
+use sce_rust_runtime::{seam_call_identity, CarriedEntry, HostInvokeRequest};
 use serde_json::Value;
 
 /// 2026-01-01T00:00:00Z, the time the scripted clock starts at.
@@ -570,4 +572,111 @@ fn a_host_without_a_policy_does_not_serve_the_exchange() {
     assert_eq!(ExchangePolicy::new(1, 101), None);
     host.set_exchange_policy(ExchangePolicy::new(1, 100).expect("a policy"));
     assert!(host.serves(HTTP_EXCHANGE));
+}
+
+/// The call the engine hands the world of a seam for start `start` of the
+/// `<invoke>` `create` in the session `session`, made for the entry at
+/// `position` of the journal it follows.
+fn carrying(session: &str, start: u64, position: u64) -> CallIdentity {
+    let identity = seam_call_identity(&HostInvokeRequest {
+        session_id: session.to_string(),
+        incarnation: Some([0x11; 16]),
+        invoke_id: "create".to_string(),
+        start,
+        carried: Some(Box::new(CarriedEntry {
+            store: "store-1".to_string(),
+            position,
+            machine: "order_out".to_string(),
+            seam: "tracker".to_string(),
+            operation: "create".to_string(),
+        })),
+        ..HostInvokeRequest::default()
+    });
+    CallIdentity::read(&identity).expect("the engine names a call")
+}
+
+/// docs/adr/0243, D6: every start of a call made for one entry is one
+/// operation. After the host's retries are spent the document's next start, and
+/// the start of a session made again, send the request the first kept under the
+/// key it carried, whatever they are given now, so the server applies it once;
+/// the next entry's call is another. Red if the exchange of a call is kept or
+/// keyed by the invocation (`ReferenceHost::exchange_for`), or if a repeat sends
+/// the request it is handed.
+#[test]
+fn a_call_made_for_an_entry_is_one_operation_whatever_start_makes_it() {
+    let world = World::new();
+    let once = |body: &str| request("POST", body, 0, true);
+    world.script(vec![Step::Answer(503, Vec::new()), Step::LoseResponse]);
+    let mut host = world.host();
+    let busy = done(host.exchange_for(&carrying("s-1", 1, 7), &once("item 7"), None));
+    assert_eq!(busy["status"], 503, "the host's retries are spent");
+    let lost = done(host.exchange_for(&carrying("s-1", 2, 7), &once("evaluated again"), None));
+    assert_eq!(lost["error"], "network");
+    drop(host);
+    let mut host = world.host();
+    let answered = done(host.exchange_for(&carrying("s-2", 1, 7), &once("made again"), None));
+    assert_eq!(answered["error"], "");
+    assert_eq!(answered["status"], CREATED);
+    let seen = world.seen();
+    assert_eq!(seen.len(), 3);
+    assert!(
+        seen.iter().all(|sent| sent.body == "item 7"),
+        "the bytes the first start kept: {seen:?}"
+    );
+    let keys: Vec<Option<String>> = seen.iter().map(key_of).collect();
+    assert!(keys[0].is_some());
+    assert!(keys.iter().all(|key| *key == keys[0]), "one key: {keys:?}");
+    assert_eq!(world.writes(), 1, "applied once");
+
+    let next = done(host.exchange_for(&carrying("s-1", 3, 8), &once("item 8"), None));
+    assert_eq!(next["status"], CREATED);
+    let seen = world.seen();
+    assert_eq!(seen[3].body, "item 8");
+    assert_ne!(key_of(&seen[3]), keys[0], "another entry, another key");
+    assert_eq!(world.writes(), 2);
+}
+
+/// docs/adr/0243, D6; docs/adr/0150, D6: a start of a call for an entry later
+/// than the window after its request was kept sends nothing and completes
+/// `outcome_unknown`, which the document decides on. Red if the window is
+/// measured from the start and not from the kept request.
+#[test]
+fn a_call_for_an_entry_past_the_window_sends_nothing() {
+    let world = World::new();
+    world.script(vec![Step::LoseResponse]);
+    let mut host = world.host();
+    let item = request("POST", "item 7", 0, true);
+    host.exchange_for(&carrying("s-1", 1, 7), &item, None);
+    world.advance(WINDOW_MS + 1);
+    let late = done(host.exchange_for(&carrying("s-1", 2, 7), &item, None));
+    assert_eq!(late["error"], "outcome_unknown");
+    assert_eq!(late["attempts"], 0);
+    assert_eq!(world.seen().len(), 1, "nothing sent");
+}
+
+/// docs/adr/0243, D1: a call made for no entry is named by its invocation, so
+/// its exchange is the one an exchange a document starts under that invocation
+/// is. Red if the two are kept or keyed apart.
+#[test]
+fn a_call_made_for_no_entry_is_an_exchange_of_its_invocation() {
+    let world = World::new();
+    world.script(vec![Step::LoseResponse]);
+    let mut host = world.host();
+    let once = |body: &str| request("POST", body, 0, true);
+    host.start(HTTP_EXCHANGE, &order(), &once("one pizza"));
+    let identity = seam_call_identity(&HostInvokeRequest {
+        session_id: "session-1".to_string(),
+        incarnation: Some([0x11; 16]),
+        invoke_id: "order".to_string(),
+        start: 1,
+        ..HostInvokeRequest::default()
+    });
+    let call = CallIdentity::read(&identity).expect("the engine names a call");
+    let answered = done(host.exchange_for(&call, &once("another"), None));
+    assert_eq!(answered["status"], CREATED);
+    let seen = world.seen();
+    assert_eq!(seen[1].body, "one pizza");
+    assert_eq!(key_of(&seen[1]), key_of(&seen[0]));
+    assert_eq!(world.writes(), 1);
+    assert_eq!(CallIdentity::read(b"not an identity"), None);
 }

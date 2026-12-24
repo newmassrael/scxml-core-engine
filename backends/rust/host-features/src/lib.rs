@@ -65,7 +65,7 @@ pub use audit::{AuditStreams, Personal, StreamPolicy};
 pub use bounds::NamedBounds;
 pub use clock::{ClockSource, Reading, ScriptedClock, SystemClock, Zone};
 pub use cose::{CoseKeys, NonceSource, ReservedKeyId, SystemNonces, TrustedKey};
-pub use exchange::{ExchangePolicy, HTTP_EXCHANGE, RETRY_MAX};
+pub use exchange::{CallIdentity, ExchangePolicy, HTTP_EXCHANGE, RETRY_MAX};
 pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure};
 pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
@@ -773,6 +773,44 @@ impl<T: Transport> ReferenceHost<T> {
         )
     }
 
+    /// The exchange of `params`, the fields of a request of
+    /// `sce-host-http-exchange`, that the world of a seam makes for `call`, the
+    /// call its engine handed it (docs/adr/0243, D1): refused, kept, keyed,
+    /// sent again and answered as one a document starts
+    /// (docs/SCE_HOST_FEATURES.md, section 5), under the identity of the call.
+    /// For a call made for the entry of a journal (D6) every start of the call
+    /// for the entry is one operation: it sends the request the first kept,
+    /// whatever `params` states now, under one key, until the session leaves the
+    /// entry. `deadline_ms` is what the call may wait within, the exchange
+    /// making no wait that would end past it.
+    ///
+    /// `None` for a host given no policy ([`Self::set_exchange_policy`]), which
+    /// serves no exchange. A transport that has not answered is
+    /// [`Outcome::Hold`], which leaves a world nothing to answer its body with:
+    /// one that serves worlds answers every exchange.
+    pub fn exchange_for(
+        &mut self,
+        call: &CallIdentity,
+        params: &Params,
+        deadline_ms: Option<u64>,
+    ) -> Option<Outcome> {
+        if !self.serves(HTTP_EXCHANGE) {
+            return None;
+        }
+        let began = Instant::now();
+        let id = call.named();
+        let outcome = if exchange::refuses(params, &self.bounds, &self.outbound_credentials) {
+            Outcome::Refuse(INVALID_ARGUMENT)
+        } else if let Some(code) = self.faults.get(HTTP_EXCHANGE) {
+            sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: fails {code}, injected");
+            failure(HTTP_EXCHANGE, code)
+        } else {
+            exchange::perform(self, &call.operation(), &id, params, deadline_ms)
+        };
+        report_to(self.metrics.as_ref(), HTTP_EXCHANGE, &outcome, began);
+        Some(outcome)
+    }
+
     /// [`Self::start`] for an invocation started in a run made for `acting`, the
     /// person the engine lends its invoker as it starts it
     /// (`EngineState::register_invoker_for`, docs/adr/0116, D7), or for nobody:
@@ -967,7 +1005,10 @@ impl<T: Transport> ReferenceHost<T> {
                 argument("body"),
                 ask.asked,
             ),
-            exchange::HTTP_EXCHANGE => exchange::perform(self, invocation, params, ask.deadline_ms),
+            exchange::HTTP_EXCHANGE => {
+                let identity = invocation.identity().into();
+                exchange::perform(self, &identity, id, params, ask.deadline_ms)
+            }
             MODEL_GENERATE => model::generate(self, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
                 cose::perform(self, signing_or_sealing, params)
