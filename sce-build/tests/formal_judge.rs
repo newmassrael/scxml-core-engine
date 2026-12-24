@@ -4301,8 +4301,9 @@ fn an_input_a_run_does_not_declare_is_named_and_nothing_is_judged() {
 }
 
 /// docs/adr/0238, order step 3, by the tools themselves: Kani, Verus and CBMC,
-/// where `formal install` puts them, declared by the directory they are in and
-/// found nowhere else, reach the verdicts of a Rust body whose crate takes a
+/// declared by the directory they are in, the one `SCE_SEAM_TOOLS` names (the gate
+/// gives the one Bazel's repository rule makes) or the account's, and found nowhere
+/// else, reach the verdicts of a Rust body whose crate takes a
 /// package of a registry and of a C11 body of this repository, with every tool of
 /// the caller a decoy. Turns red if a tool needs of the machine what
 /// `Surroundings` does not give it.
@@ -4316,6 +4317,8 @@ fn the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare() {
     let tree = dir.join("tree");
     let root = repo_root();
     let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let tools =
+        std::env::var_os("SCE_SEAM_TOOLS").map_or_else(|| home.join(".local"), PathBuf::from);
     // The files the unit of the C11 body names, at their paths, and its entry with
     // the first of its mutants.
     let (status, listed, said) = seams_in(&root, &home, &["--list-units"]);
@@ -4354,7 +4357,7 @@ fn the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare() {
     declare(&tree, &[entry]);
 
     let (status, stdout, stderr, reached) =
-        judged_with_declared_inputs(dir, &home.join(".local"), &["--crates", "crates"]);
+        judged_with_declared_inputs(dir, &tools, &["--crates", "crates"]);
     assert_eq!(reached, "", "no tool of the caller's is run: {stderr}");
     assert_eq!(status, Some(0), "{stdout}{stderr}");
     assert!(

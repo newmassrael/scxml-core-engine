@@ -70,7 +70,13 @@
               # The suite of the test named in `ignored_tests` below, and what
               # runs it by name.
               "sce-build/tests/formal_judge.rs",
-              "scripts/lib/ignored_tests.sh"],
+              "scripts/lib/ignored_tests.sh",
+              # What the repository of the tools that test is given is made from:
+              # the module and its settings, its rule and the installers it runs
+              # (the one of Rust is below), and the pinned Bazel.
+              "MODULE.bazel", ".bazelversion", ".bazelrc", ".bazelignore",
+              "BUILD.bazel", "sce-build/BUILD.bazel", "tools/bazel/**",
+              "scripts/lib/bazel_pins.sh"],
     # The test marked `#[ignore]` that this gate runs by name with `--ignored`: it
     # needs Kani, Verus, CBMC and the Rust releases they run on, which no Rust lane
     # has and this gate installs. The registry's self-test

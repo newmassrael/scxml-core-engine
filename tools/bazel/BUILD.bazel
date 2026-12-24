@@ -2,4 +2,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # The rules that declare the generated trees as targets (sce_tree.bzl,
-# docs/adr/0237, step b). A package so that its files can be loaded.
+# docs/adr/0237, step b), and those that make the repositories the judge of seams
+# runs its tools from (seam_tools.bzl, docs/adr/0238, order step 3). A package so
+# that its files can be loaded and named.

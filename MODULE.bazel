@@ -124,3 +124,18 @@ crate.from_cargo(
     ],
 )
 use_repo(crate, "crates")
+
+# What the judge of seams runs and reads beside the tree (docs/adr/0238, order step
+# 3): the pinned Kani, Verus and CBMC with the Rust releases they run on, and the
+# archives of the packages the bodies are built from. Each is fetched where a target
+# names it, and no other build of this module does.
+sce_seam_tools = use_repo_rule("//tools/bazel:seam_tools.bzl", "sce_seam_tools")
+
+sce_seam_tools(name = "sce_seam_tools")
+
+sce_seam_packages = use_repo_rule("//tools/bazel:seam_tools.bzl", "sce_seam_packages")
+
+sce_seam_packages(
+    name = "sce_seam_packages",
+    lock = "//:Cargo.lock",
+)

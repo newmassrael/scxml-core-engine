@@ -318,6 +318,10 @@
         # trigger names: `the_bazel_crates_are_the_crates_cargo_builds`
         # reads its BUILD.bazel and Cargo.toml, and the suite runs its tests.
         "sce-codegen-build/**",
+        # The installer of Rust the repository of the seams' tools is made by,
+        # which `the_seam_tools_repository_is_made_by_the_one_installer` finds by
+        # the label the rule names it by (docs/adr/0238, order step 3).
+        "scripts/install_rust.sh",
     ],
     # The crate whose test suite this gate runs. `include-str-coverage`
     # in the self-test reads it: every file the sources under this root
