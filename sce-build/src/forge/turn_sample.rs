@@ -3,9 +3,11 @@
 
 //! What a `sce-static` statechart samples when a turn opens (docs/adr/0172): each
 //! input its host provides (`<data sce:direction="in">`, D1 and D2) and the
-//! instant the turn opened at, `_x.now_ms` (D3).
+//! instant the turn opened at, `_x.now_ms` (D3). And the position its session has
+//! taken in, `_x.position` (docs/adr/0116, "Amendment of 2026-12-25", item 9),
+//! which moves between turns alone, so a turn reads one value of it as well.
 //!
-//! The one reading of a document for both, which the lowering asks where it
+//! The one reading of a document for each, which the lowering asks where it
 //! decides what a machine holds of a turn's sample and whether its target lowers
 //! one ([`crate::forge::static_lowering`]), and the compiled class asks where it
 //! decides whether a machine is of it ([`crate::effect_plan`]). Each expression
@@ -392,6 +394,63 @@ pub fn swift_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> 
 /// Whether an expression of `model` reads `_x.now_ms`.
 pub fn reads_instant(model: &SCXMLModel) -> bool {
     first_read(model, crate::forge::expr::TURN_INSTANT).is_some()
+}
+
+/// Where the first expression of the `sce-static` statechart `model` that reads
+/// `_x.position` stands, as [`first_read`] answers it; `None` for a document of
+/// another data model, whose `_x` holds no such variable.
+pub fn position_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> {
+    (model.datamodel == Datamodel::SceStatic)
+        .then(|| first_read(model, crate::forge::expr::SESSION_POSITION))
+        .flatten()
+}
+
+/// Whether `model`, or a child it can start locally, at any depth, reads
+/// `_x.position` ([`position_read`]).
+pub fn position_read_in_tree(model: &SCXMLModel) -> bool {
+    position_read(model).is_some() || child_reading_position(model).is_some()
+}
+
+/// A child a machine starts locally that reads `_x.position`, or starts one
+/// that does: its name, and where the `<invoke>` that starts it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildReadingPosition {
+    /// The child's name, a candidate's file stem for a hybrid `<invoke>`.
+    pub child: String,
+    /// Where the `<invoke>` stands, `None` for one that records no place.
+    pub at: Option<SourceLocation>,
+}
+
+/// The first child `model` can start locally (`<invoke type="scxml">`, a
+/// candidate of a hybrid one among them), in document order of its states,
+/// that reads `_x.position` at any depth, as the parse recorded it of each
+/// child document it read.
+pub fn child_reading_position(model: &SCXMLModel) -> Option<ChildReadingPosition> {
+    let mut states: Vec<_> = model.states.values().collect();
+    states.sort_by_key(|state| state.document_order);
+    states
+        .into_iter()
+        .flat_map(|state| &state.invokes)
+        .find_map(|invoke| {
+            let (common, candidates) = match invoke {
+                Invoke::Scxml(info) => (&info.common, None),
+                Invoke::Hybrid(info) => (&info.common, Some(&info.candidates)),
+                Invoke::MeshRpc(_) | Invoke::Unsupported(_) => return None,
+            };
+            let child = if common.child_reads_position {
+                common.child_name.clone()
+            } else {
+                candidates?
+                    .iter()
+                    .find(|candidate| candidate.child_reads_position)?
+                    .stem
+                    .clone()
+            };
+            Some(ChildReadingPosition {
+                child,
+                at: common.base.source_location.clone(),
+            })
+        })
 }
 
 /// Where the first expression of `model` that reads `path`, a variable the
@@ -906,6 +965,95 @@ mod tests {
         let plain = inputs(&model).next().expect("the input");
         assert_eq!(kotlin_ranged(plain, "M"), None);
         assert_eq!(swift_ranged(plain, "M"), None);
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25", item 9: the first read of the
+    /// position is found where it stands, on the element that holds it, and is no
+    /// read of the turn's sample; a document of another data model reads none.
+    /// Red if the walk is asked for another path, or answers a later read.
+    #[test]
+    fn the_first_read_of_the_position_is_found_where_it_stands() {
+        let model = parse(
+            "\n<transition event=\"go\" cond=\"_x.position &gt; t\">\n\
+             <assign location=\"t\" expr=\"_x.position\"/>\n</transition>\n",
+        );
+        let at = position_read(&model)
+            .expect("the guard reads it")
+            .expect("a transition records its place");
+        let guard = model.states["a"].transitions[0].source_location.clone();
+        assert_eq!(Some(at), guard);
+        assert!(!reads_instant(&model));
+        assert!(position_read_in_tree(&model));
+
+        let assigned = parse(
+            r#"<transition event="go"><assign location="t" expr="_x.position + 1"/></transition>"#,
+        );
+        assert_eq!(
+            position_read(&assigned),
+            Some(
+                assigned.states["a"].transitions[0].actions[0]
+                    .source_location
+                    .clone()
+            )
+        );
+
+        assert_eq!(
+            position_read(&parse(
+                r#"<transition event="go" cond="_x.now_ms &gt; t"/>"#
+            )),
+            None
+        );
+        let mut scripted = model;
+        scripted.datamodel = Datamodel::EcmaScript;
+        assert_eq!(position_read(&scripted), None);
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25", item 10: a child that reads the
+    /// position, as the parse recorded it on its `<invoke>` or on a candidate of a
+    /// hybrid one, is found and named. Red if either record is not asked, or the
+    /// wrong candidate is named.
+    #[test]
+    fn a_child_that_reads_the_position_is_named() {
+        use crate::model::{
+            HybridInvokeInfo, InvokeCandidate, InvokeSessionCommon, ScxmlInvokeInfo,
+        };
+        let starting = |invoke: Invoke| {
+            let mut model = parse("");
+            model
+                .states
+                .get_mut("a")
+                .expect("the state a")
+                .invokes
+                .push(invoke);
+            model
+        };
+        let named = |model: &SCXMLModel| child_reading_position(model).map(|read| read.child);
+        let kid = |reads: bool| {
+            starting(Invoke::Scxml(ScxmlInvokeInfo {
+                common: InvokeSessionCommon {
+                    child_name: "kid".to_string(),
+                    child_reads_position: reads,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+        };
+        assert_eq!(named(&kid(true)).as_deref(), Some("kid"));
+        assert!(position_read_in_tree(&kid(true)));
+        assert_eq!(named(&kid(false)), None);
+        assert!(!position_read_in_tree(&kid(false)));
+        let hybrid = starting(Invoke::Hybrid(HybridInvokeInfo {
+            candidates: [("first", false), ("second", true)]
+                .into_iter()
+                .map(|(stem, reads)| InvokeCandidate {
+                    stem: stem.to_string(),
+                    child_reads_position: reads,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }));
+        assert_eq!(named(&hybrid).as_deref(), Some("second"));
     }
 
     /// A document that reads no instant reads none, and samples only for its

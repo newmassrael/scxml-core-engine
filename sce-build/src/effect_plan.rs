@@ -297,6 +297,14 @@ pub enum OutsideClass {
     /// The document answers samples of a link.
     #[error("it answers the samples of a link")]
     Samples,
+    /// An expression reads the position its session has taken in, which a host
+    /// that follows journals for it tells the engine and no printed body
+    /// (docs/adr/0116, "Amendment of 2026-12-25", item 10).
+    #[error(
+        "it reads the position its session has taken in (_x.position), which the engine alone \
+         is told"
+    )]
+    Position,
     /// Its content or a guard reads what the engine binds for the event being
     /// processed (its name, its metadata, the person it was said for), the
     /// guard of an eventless transition reads an event's payload, or its
@@ -776,6 +784,9 @@ fn judge_model(model: &SCXMLModel, one_path: bool) -> Result<usize, OutsideClass
     // which no content of the printed body is handed, and is refused below.
     if !model.on_sample_links.is_empty() {
         return Err(OutsideClass::Samples);
+    }
+    if crate::forge::turn_sample::position_read(model).is_some() {
+        return Err(OutsideClass::Position);
     }
     // docs/adr/0172, D5: an input and `_x.now_ms` keep no document out. The
     // printed body opens each turn where the engine does, from one reading of
@@ -1904,6 +1915,26 @@ mod tests {
         assert_eq!(
             refused(r#"<parallel id="idle"><state id="a"/><state id="b"/></parallel>"#),
             OutsideClass::NotRowWalk
+        );
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25", item 10: the position a session has taken in is
+    /// told to the machine the engine runs, so a document that reads it is outside the class, by
+    /// that reason. Red if `judge_model` stops asking for the read: a printed body would then
+    /// read a position nobody tells it.
+    #[test]
+    fn a_document_that_reads_its_sessions_position_is_outside_the_class() {
+        let mut model = model_of(NESTED);
+        model.datamodel = Datamodel::SceStatic;
+        let guard = |model: &mut SCXMLModel, cond: &str| {
+            model.states.get_mut("idle").expect("idle").transitions[0].cond = cond.to_string();
+        };
+        guard(&mut model, "held");
+        plan_of(&model).expect("a guard over the machine's own is of the class");
+        guard(&mut model, "_x.position > 0");
+        assert_eq!(
+            plan_of(&model).expect_err("a read of the position"),
+            OutsideClass::Position
         );
     }
 

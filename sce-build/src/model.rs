@@ -3195,6 +3195,15 @@ pub struct InvokeSessionCommon {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_says_facts: Option<String>,
+    /// Codegen-internal: whether the child reads `_x.position`, its own
+    /// children's reads included (docs/adr/0116, "Amendment of 2026-12-25");
+    /// `false` for one the build could not read. The entries a session takes in
+    /// are its root's, so a machine a deployment names is refused with such a
+    /// child ([`crate::mesh::topology::check_position`]). Derived beside
+    /// [`Self::child_says_facts`]; not part of the IR.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_reads_position: bool,
     /// Codegen-internal: what the child reads of each event it is sent, when it
     /// is a `datamodel="sce-static"` document this build read ([`ChildReceives`]).
     /// A static parent holds a `<param>` of a `<send>` to the child to the field
@@ -4062,6 +4071,12 @@ pub struct InvokeCandidate {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_says_facts: Option<String>,
+    /// Codegen-internal: whether this candidate reads `_x.position` —
+    /// [`InvokeSessionCommon::child_reads_position`], per candidate. Outside the
+    /// IR contract.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_reads_position: bool,
     /// Codegen-internal: what the candidate reads of each event it is sent —
     /// [`InvokeSessionCommon::child_receives`], per candidate. Outside the IR
     /// contract.

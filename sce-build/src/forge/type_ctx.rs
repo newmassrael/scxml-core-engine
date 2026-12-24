@@ -2657,10 +2657,22 @@ impl StaticScope {
                 bits: 64,
             },
         );
+        // What `_x.position` reads (docs/adr/0116, "Amendment of 2026-12-25",
+        // item 9): the greatest position of the entries the session has taken
+        // in, a `uint64` as every position is. A target whose machine is told
+        // none refuses the document that reads it
+        // (`crate::forge::static_lowering::refuse_position`).
+        ctx.insert_var(
+            crate::forge::expr::SESSION_POSITION,
+            InferredType::Int {
+                signed: false,
+                bits: 64,
+            },
+        );
         // What `_x.principal` and `_x.quoted` read (docs/adr/0116, D3 and D4): an
         // optional record of the declared schema each, read as an optional record
-        // variable is, and the two the only members of `_x` an expression reads by
-        // name (`_x.limits.<name>` is a number by then).
+        // variable is, beside the numbers `_x` holds by name (`_x.limits.<name>`
+        // is a number by then).
         if let Some(place) = self
             .principal
             .as_deref()

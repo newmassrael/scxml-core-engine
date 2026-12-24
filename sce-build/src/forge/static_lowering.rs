@@ -457,6 +457,9 @@ pub struct StaticLowering {
     /// What the machine samples when a turn opens, `None` for a machine that declares
     /// no input and reads no `_x.now_ms` (docs/adr/0172, D2 and D3).
     pub turn_sample: Option<TurnSample>,
+    /// Whether an expression reads `_x.position`, so the machine holds the greatest
+    /// position its session has taken in (docs/adr/0116, "Amendment of 2026-12-25").
+    pub reads_position: bool,
     /// The person behind an instance the machine reads, `None` for a machine of a
     /// document that reads none ([`StaticPrincipal`]).
     pub principal: Option<StaticPrincipal>,
@@ -3642,6 +3645,13 @@ pub trait StaticTarget {
     /// `None` for a target whose machine holds no person, which refuses a document that
     /// declares one by its name ([`refuse_principal`]).
     fn event_principal(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
+    /// What `_x.position` reads on this target (docs/adr/0116, "Amendment of 2026-12-25",
+    /// item 9): the greatest position of the entries of the journals its machine follows that
+    /// the session has taken in; or `None` for a target whose machine is told none, which
+    /// refuses a document that reads it by its name ([`refuse_position`]).
+    fn session_position(&self) -> Option<&'static str> {
         None
     }
     /// Where the machine holds the sample a turn takes as it opens (docs/adr/0172, D2 and
@@ -8460,6 +8470,11 @@ impl StaticTarget for RustTarget<'_> {
     fn event_principal(&self) -> Option<(&'static str, &'static str)> {
         Some(("self.pending_event_principal", "self.pending_event_quoted"))
     }
+    // The policy holds the greatest position it was told, which `StatePolicy::took_position`
+    // takes as the host hands the session an entry and as it restores the session.
+    fn session_position(&self) -> Option<&'static str> {
+        Some("self.sce_position")
+    }
     // The policy holds the turn's sample, which `StatePolicy::open_turn` takes as the
     // engine opens the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms`
     // and each input in the field of its name of `sce_inputs`.
@@ -13164,6 +13179,7 @@ pub fn lower(
     refuse_event_origin(model, target)?;
     refuse_event_invokeid(model, target)?;
     refuse_principal(model, target)?;
+    refuse_position(model, target)?;
     // docs/adr/0206, D7: a machine with an open value is opened by a
     // constructor that takes the value and, with no heap, the storage the
     // bounds that name it hold: a target that generates none refuses it by
@@ -13209,6 +13225,7 @@ pub fn lower(
     // docs/adr/0172, D3: read off the document as written, before the walk
     // rewrites any of it.
     let reads_instant = crate::forge::turn_sample::reads_instant(model);
+    let reads_position = crate::forge::turn_sample::position_read(model).is_some();
     // A host action inside an `<if>` or a `<foreach>` (docs/adr/0167, D3) is
     // called once per pass where the backend lowers it there (D4). A backend
     // that renders each call into its host interface does not yet, and refuses
@@ -15575,6 +15592,7 @@ pub fn lower(
     header_imports.extend(declarations.unit_imports);
     Ok(StaticLowering {
         turn_sample,
+        reads_position,
         principal,
         fields,
         deployment,
@@ -33521,6 +33539,9 @@ fn renames<'a>(
         crate::forge::expr::TURN_INSTANT,
         target.turn_sample().instant,
     );
+    if let Some(position) = target.session_position() {
+        map.insert(crate::forge::expr::SESSION_POSITION, position);
+    }
     map
 }
 
@@ -33536,6 +33557,33 @@ pub(crate) fn refuse_principal(
         return Ok(());
     }
     crate::forge::principal::refuse_backend(model, target.name())
+}
+
+/// Refuse, on a target whose machine is told no position ([`StaticTarget::session_position`]),
+/// a `sce-static` document that reads `_x.position` (docs/adr/0116, "Amendment of 2026-12-25",
+/// item 10): the Rust host core is the one whose sessions follow journals. Refused by the
+/// target's name, at the first element that reads it, before anything is lowered.
+pub(crate) fn refuse_position(
+    model: &SCXMLModel,
+    target: &dyn StaticTarget,
+) -> Result<(), GenerateError> {
+    if target.session_position().is_some() {
+        return Ok(());
+    }
+    let Some(at) = crate::forge::turn_sample::position_read(model) else {
+        return Ok(());
+    };
+    Err(GenerateError::unsupported_at(
+        format!(
+            "`{}` in '{}' has no {} lowering: its machine is told no position of a journal, \
+             whose entries the sessions of the Rust host core alone take in (docs/adr/0116, \
+             \"Amendment of 2026-12-25\"); generate it with `--lang rust`",
+            crate::forge::expr::SESSION_POSITION,
+            model.name,
+            target.name()
+        ),
+        at,
+    ))
 }
 
 /// Refuse, on a target whose machine holds no origin ([`StaticTarget::event_origin`]), a

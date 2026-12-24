@@ -1062,8 +1062,15 @@ const BUILD_LIMITS: (&str, &str) = ("_x", "limits");
 /// writes. The whole path, as the scope declares it and a lowering renames it.
 pub const TURN_INSTANT: &str = "_x.now_ms";
 
+/// The position the session has taken in, `_x.position` (docs/adr/0116,
+/// "Amendment of 2026-12-25", item 9): the platform's variable under `_x`, a
+/// `uint64`, the greatest position of the entries of the journals its machine
+/// follows that the session took in, `0` before the first. Read as
+/// [`TURN_INSTANT`] is, by the whole path.
+pub const SESSION_POSITION: &str = "_x.position";
+
 /// Whether `raw_expr` reads `path`, a variable the platform holds under `_x`
-/// ([`TURN_INSTANT`]), anywhere in it. `false` for a text
+/// ([`TURN_INSTANT`], [`SESSION_POSITION`]), anywhere in it. `false` for a text
 /// that does not parse, which the judge of the place it stands in refuses in
 /// its own words.
 pub fn reads_platform_variable(raw_expr: &str, path: &str) -> bool {

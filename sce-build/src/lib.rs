@@ -15451,6 +15451,13 @@ pub fn compile_mesh_transport(
         device.and_then(|d| d.machines.get(&effective_machine_name)),
         model,
     )?;
+    // docs/adr/0116, "Amendment of 2026-12-25": a document that reads the position its session
+    // has taken in is of a machine that follows a journal, and is no child's.
+    mesh::topology::check_position(
+        &effective_machine_name,
+        device.and_then(|d| d.machines.get(&effective_machine_name)),
+        model,
+    )?;
     // docs/adr/0116, D10: a document that reads the person an instance acts for
     // is bound where a person is proved.
     mesh::principal::check_bound(&effective_machine_name, model, &deploy_cfg)?;

@@ -9304,3 +9304,6 @@ Landing: the commit that adds this section, Rust alone.
 - A pool hands a session a journal entry in a run of its own: what was posted to the machine, what came due and what its
   endpoint held for it run first, and the entry then waits where they left the state that takes its journal (ADR 0243,
   D5). A hand-written `SessionMachine` sees one more `run` with no calls before an entry.
+- A `sce-static` document of the Rust lane may read `_x.position`, the greatest position of the entries its session has
+  taken in, a `uint64` (docs/SCE_ACCEPTED_SUBSET.md section 2.15). A machine whose document reads none is generated as
+  before.

@@ -2689,6 +2689,11 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
     /// docs/adr/0172, D3: the instant the turn opened at, which `_x.now_ms` reads.
     sce_now_ms: u64,
 {% endif %}
+{% if reads_position %}
+    /// docs/adr/0116, "Amendment of 2026-12-25": the greatest position of the
+    /// entries the session has taken in, which `_x.position` reads.
+    sce_position: u64,
+{% endif %}
 {% if turn_sample and turn_sample.inputs %}
     /// docs/adr/0172, D2: what the host provided for each input as the turn
     /// opened.
@@ -3120,9 +3125,14 @@ Default::default()
 {% endfor %}
 {% endif %}
 {# docs/adr/0172, D2 and D3: no turn has opened yet, and nothing reads the
-   sample before one does (no initial value reads it). #}
+   sample before one does (no initial value reads it). Nor has the session taken
+   in an entry of a journal (docs/adr/0116, "Amendment of 2026-12-25"); a restored
+   one is told its position before it runs. #}
 {% if turn_sample and turn_sample.reads_instant %}
 {{ policy_field(form, "sce_now_ms", "0") }}
+{% endif %}
+{% if reads_position %}
+{{ policy_field(form, "sce_position", "0") }}
 {% endif %}
 {% if turn_sample and turn_sample.inputs %}
 {% set inputs_start %}{{ machine_name }}Inputs { {% for input in turn_sample.inputs %}{{ input.name }}: {{ input.unsampled }}, {% endfor %}}{% endset %}
@@ -5175,6 +5185,15 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% endif %}
     }
 {% endif %}
+{% endif %}
+{% if reads_position %}
+
+    // docs/adr/0116, "Amendment of 2026-12-25": the session has taken in an entry
+    // at `position`, which `_x.position` reads from the next turn on, unless it
+    // took a later one in before.
+    fn took_position(&mut self, position: u64) {
+        self.sce_position = self.sce_position.max(position);
+    }
 {% endif %}
 {% if model.invokes | scxml or model.invokes | hybrid %}
 

@@ -5396,6 +5396,10 @@ refuses none.
   turn opens and replay the lease's scenario, so every lane lowers an input and
   `_x.now_ms` and no lane refuses either ("An input the host provides" and "The
   turn's instant", below).
+- Amended by: ADR 0116 (its amendment of 2026-12-25, items 9 and 10):
+  `_x.position`, the greatest position of the journals its machine follows that
+  the session has taken in, is the platform's variable under `_x` beside
+  `_x.now_ms`, on the Rust lane ("The position a session has taken in", below).
 - Amended by: ADR 0165 (D1 to D3, D6 and D7, steps 5 and 6 of its order of work):
   `<sce:graph>` declares a graph over two of a statechart's tables, and
   `<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`,
@@ -9232,6 +9236,31 @@ reads it from its policy, which the engine's `beginTurn` hands the reading
 hands it (`open_turn`); a Kotlin machine from the reading `StateMachineEngine.startTurn`
 hands its `openTurn`; and a Swift machine from its policy, which `Engine.beginTurn`
 hands it (`StatePolicy.openTurn`). No lane refuses a document that reads it.
+
+**The position a session has taken in: `_x.position`** (docs/adr/0116, "Amendment of
+2026-12-25", items 9 and 10).
+
+`_x.position` is a `uint64`: the greatest position of the entries the session has taken
+in, of all the journals its machine follows (`follows:`, SCE_MESH.md section 14.4), whose
+positions are one sequence, and `0` before the first, which is no entry's. It is the
+platform's variable under `_x`, beside `_x.now_ms`, and is read where that one is: it is
+the same in every read of one turn, never lower in a later one, and in the turn an entry
+begins no lower than that entry's own. A document tells it in an answer, so that the next
+request that carries it (`sessions.position_from`) is decided on all the answer was. It is
+in no saved state: the host keeps the positions beside it, in the checkpoint, and tells a
+restored machine, so a restored session reads what it read before.
+
+A statement that writes it and a variable's initial value that reads it are refused as those
+of `_x.now_ms` are (`scxml/static-datamodel-rule`). A Rust machine reads it from its
+policy, which the host tells between two turns (`Engine::took_entry`,
+`Engine::restore_position`, `StatePolicy::took_position`). No other core follows a
+journal, so every other lane, and the Interpreter's lowering, refuses the document at the
+read, by its own name (`generate/unsupported-feature`), and so does a formal model of it
+(`formal/no-translation`). A Rust machine generated with a deployment that gives it no
+journal to follow is refused at the read, and one that starts a child locally that reads it,
+at any depth, at the `<invoke>` (`mesh/codegen-journal-mismatch`): each would read `0` for
+ever. A parent hands a child the position by a `<param>`. A machine that reads it is outside
+the compiled class (docs/adr/0159) and runs on the engine.
 
 **A value the deployment supplies: `sce:from="deployment"`** (docs/adr/0109, D12).
 `<data id="limits" sce:type="record:ServerLimits" sce:from="deployment"/>` declares a

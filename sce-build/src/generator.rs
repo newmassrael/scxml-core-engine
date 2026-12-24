@@ -6590,6 +6590,9 @@ fn render_rust(
         // docs/adr/0172, D2 and D3: what the policy samples as each turn opens;
         // none for a machine with no input that reads no `_x.now_ms`.
         turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
+        // docs/adr/0116, "Amendment of 2026-12-25": the policy holds the position
+        // its session has taken in, which `_x.position` reads.
+        reads_position => static_lowering.reads_position,
         // docs/adr/0108, D8: the machine keeps a seed for the algorithms it
         // calls that build a map local with no map to draw one from.
         static_seeds_algorithms => static_lowering.seeds_algorithms,

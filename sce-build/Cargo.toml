@@ -2652,6 +2652,13 @@ name = "a_state_takes_a_journal_its_machine_follows"
 path = "tests/a_state_takes_a_journal_its_machine_follows.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to generate a follower that reads the position its
+# session has taken in, so it carries the `cli` gate.
+[[test]]
+name = "a_statechart_reads_the_position_its_session_took_in"
+path = "tests/a_statechart_reads_the_position_its_session_took_in.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to generate a follower whose call is made for the entry
 # it took last, so it carries the `cli` gate.
 [[test]]

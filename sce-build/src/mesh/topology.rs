@@ -5337,6 +5337,50 @@ pub fn check_carried(
     Ok(())
 }
 
+/// Refuse a machine whose document reads the position its session has taken in, `_x.position`
+/// (docs/adr/0116, "Amendment of 2026-12-25", item 10), and whose sessions take in none, as
+/// [`crate::mesh::error::CodegenError::JournalMismatch`]: a machine that follows no journal
+/// (`entry` is its entry of the deployment), placed on the first read, and a child it starts
+/// locally, at any depth, placed on the `<invoke>` that starts it, since the entries a session
+/// takes in are handed to its own machine and no child of it. Either would read `0` for ever.
+pub fn check_position(
+    machine: &str,
+    entry: Option<&crate::mesh::deploy::MachineConfig>,
+    model: &SCXMLModel,
+) -> Result<(), crate::mesh::error::MeshError> {
+    let read = crate::forge::expr::SESSION_POSITION;
+    if entry.is_none_or(|m| m.follows.is_empty()) {
+        if let Some(at) = crate::forge::turn_sample::position_read(model) {
+            return Err(crate::mesh::error::CodegenError::JournalMismatch {
+                machine: machine.to_string(),
+                reason: format!(
+                    "its document reads `{read}`, the greatest position of the entries its \
+                     session has taken in, and the machine follows no journal (`follows:`), so its \
+                     session takes in none and the read is `0` for ever (docs/adr/0116, \
+                     \"Amendment of 2026-12-25\")"
+                ),
+                at,
+            }
+            .into());
+        }
+    }
+    if let Some(reading) = crate::forge::turn_sample::child_reading_position(model) {
+        return Err(crate::mesh::error::CodegenError::JournalMismatch {
+            machine: machine.to_string(),
+            reason: format!(
+                "the child '{}' it starts reads `{read}`, and the entries a session takes in are \
+                 handed to its own machine and to no child of it, so the read is `0` for ever: \
+                 hand the child the position by a `<param>` (docs/adr/0116, \"Amendment of \
+                 2026-12-25\")",
+                reading.child
+            ),
+            at: reading.at,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Strict event coverage check for a single sender: every `<send event="Y"/>`
 /// to a static target must have a matching `<transition event="Y"/>` in the
 /// receiver — with the §mesh-9.5 exemption that RpcReply events targeting a

@@ -1522,6 +1522,15 @@ fn member(
                 Err(Untranslated::Instant)
             };
         }
+        // docs/adr/0116, "Amendment of 2026-12-25", item 10: the model holds no
+        // position of a journal, so a document that reads the one its session
+        // has taken in is refused by it, by its name.
+        if path == crate::forge::expr::SESSION_POSITION {
+            return Err(why(format!(
+                "`{path}` reads the position a session has taken in of the journals its machine \
+                 follows, and the model holds no position of a journal"
+            )));
+        }
         // docs/adr/0240, D2: the invokeid a document reads is the id of the
         // request the event is, which no event of the model carries: a model
         // of the document is refused by it, by its name.
@@ -2819,6 +2828,25 @@ mod tests {
             Err(why(
                 "`_event.invokeid` reads the invokeid of an event, which the events of the \
                  model carry none of"
+            ))
+        );
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25", item 10: `_x.position` is read by no model,
+    /// which names it where a document reads it. Turns red if the path is read as anything
+    /// else, or taken.
+    #[test]
+    fn the_position_a_session_took_in_is_refused_by_its_name() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let reading = bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types);
+        let read = crate::forge::expr::parse_to_ast("_x.position").expect("a path");
+        assert_eq!(
+            computation(&read, &reading),
+            Err(why(
+                "`_x.position` reads the position a session has taken in of the journals its \
+                 machine follows, and the model holds no position of a journal"
             ))
         );
     }

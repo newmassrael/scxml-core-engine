@@ -5097,9 +5097,9 @@ impl<'a> Judge<'a> {
         if root == crate::forge::principal::SYSTEM_VARIABLE {
             return Some(self.rule_at(
                 format!("{element} {attr}=\"{location}\""),
-                "`_x` holds the platform's variables (`_x.now_ms`, `_x.limits`, \
-                 `_x.principal`), which an expression reads and no statement writes \
-                 (docs/adr/0172, D3)",
+                "`_x` holds the platform's variables (`_x.now_ms`, `_x.position`, \
+                 `_x.limits`, `_x.principal`), which an expression reads and no statement \
+                 writes (docs/adr/0172, D3)",
                 line,
                 col,
                 "",
@@ -5137,7 +5137,9 @@ impl<'a> Judge<'a> {
     /// docs/adr/0172, D2 and D3: refuse an initial value of `var` that reads
     /// an input or the turn's instant, `_x.now_ms`. The machine computes its
     /// variables' initial values while it is being built, before any turn
-    /// opens, so there is no sample for such a read to see.
+    /// opens, so there is no sample for such a read to see. Nor has the session
+    /// taken in an entry yet, so one that reads `_x.position` is refused as well
+    /// (docs/adr/0116, "Amendment of 2026-12-25", item 10).
     fn start_reads_no_turn_sample(&self, var: &Variable) -> Result<(), Located<ForgeError>> {
         let starts = std::iter::once((var.expr.as_str(), var.expr_spelling.as_ref())).chain(
             var.record_fields
@@ -5150,6 +5152,26 @@ impl<'a> Judge<'a> {
             }
             let names = crate::forge::expr::read_identifiers(written).unwrap_or_default();
             let instant = crate::forge::expr::TURN_INSTANT;
+            if crate::forge::expr::reads_platform_variable(
+                written,
+                crate::forge::expr::SESSION_POSITION,
+            ) {
+                return Err(self.rule_at(
+                    format!("<data id=\"{}\">", var.id),
+                    &format!(
+                        "a variable's initial value is computed while the machine is built, \
+                         before its session has taken in an entry of a journal, and `{}` is the \
+                         greatest position it has taken in (docs/adr/0116, \"Amendment of \
+                         2026-12-25\"): start the variable at `0` and assign it on the entry's \
+                         event",
+                        crate::forge::expr::SESSION_POSITION
+                    ),
+                    spelling.map(|s| s.row()),
+                    spelling.map(|s| s.col()),
+                    "",
+                    written.trim(),
+                ));
+            }
             let read = if crate::forge::expr::reads_platform_variable(written, instant) {
                 Some(instant.to_string())
             } else {

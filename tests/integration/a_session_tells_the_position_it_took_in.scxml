@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0116, "Amendment of 2026-12-25": `_x.position` is the greatest
+  position of the entries of the journals its machine follows that a session has
+  taken in. The host tells it before the turn an entry begins
+  (StatePolicy::took_position), so every read of that turn sees the entry in,
+  and it is told again to a restored session.
+
+  `order.placed` keeps the position its own transition reads in `taken`, adds
+  it to `sum`, and raises `noted`, whose transition keeps the position a later
+  microstep of the same turn reads in `told`. `ask`, an event no journal holds,
+  keeps in `asked` the position of the turn it begins, where it is past the one
+  kept there before.
+
+  It sits beside its driver rather than under integration_resources/: only the
+  Rust lane serves a follower (docs/adr/0114, Scope), so no channel contract
+  holds it. backends/rust/tests/tests/a_session_tells_the_position_it_took_in.rs
+  drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="following" datamodel="sce-static"
+       name="a_session_tells_the_position_it_took_in">
+  <datamodel>
+    <data id="taken" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="told" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="sum" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="asked" sce:type="uint64" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="following">
+    <transition event="order.placed" type="internal">
+      <assign location="taken" expr="_x.position"/>
+      <assign location="sum" expr="sum + _x.position"/>
+      <raise event="noted"/>
+    </transition>
+    <transition event="noted" type="internal">
+      <assign location="told" expr="_x.position"/>
+    </transition>
+    <transition event="ask" cond="_x.position &gt; asked" type="internal">
+      <assign location="asked" expr="_x.position"/>
+    </transition>
+  </state>
+</scxml>

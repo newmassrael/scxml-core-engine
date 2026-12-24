@@ -2190,6 +2190,7 @@ mod tests {
             "pending_invokes",
             "sce_inputs",
             "sce_now_ms",
+            "sce_position",
             "test_context",
         ] {
             assert!(
