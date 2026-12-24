@@ -109,6 +109,22 @@ mod tests {
         }
     }
 
+    /// The wall clock a pool is given is never ahead of the operating system's, not by the part of a
+    /// millisecond it does not count: a delayed send is due by it (docs/adr/0107, D5), and would
+    /// leave before its moment. Red if the clock counts a millisecond that has begun as one that has
+    /// passed.
+    #[test]
+    fn the_wall_clock_is_never_ahead_of_the_systems() {
+        let mut clock = ServerClock::new();
+        for _ in 0..1_000 {
+            let told = Duration::from_millis(clock.now_unix_ms());
+            let passed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("a wall clock set");
+            assert!(told <= passed, "told {told:?} when {passed:?} had passed");
+        }
+    }
+
     /// Two ids of one moment differ, a jitter is never negative, and the clocks move forward.
     #[test]
     fn what_a_server_draws_is_fresh() {

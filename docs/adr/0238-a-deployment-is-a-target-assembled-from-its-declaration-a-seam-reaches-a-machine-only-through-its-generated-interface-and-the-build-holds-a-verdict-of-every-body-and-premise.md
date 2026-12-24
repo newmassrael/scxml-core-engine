@@ -264,7 +264,8 @@ Each step lands with the test that is red without it.
    that document's "builds no server program" is amended.
    Tests: the suite of `tests/server`, whose every server process is a program generated from
    `tests/server/deployments`, with `a_server_of_every_part_opens_again_on_what_it_sealed` and
-   `the_configuration_schema_and_its_reader_agree` beside what it held before;
+   `the_configuration_schema_and_its_reader_agree` beside what it held before and the kit of ADR 0112 D4 grown by
+   `a_delayed_send_is_made_at_its_due_and_never_before`;
    `sce-build/tests/a_server_program_is_generated_for_its_deployment.rs`; and the unit tests of
    `sce-build/src/mesh/server_program.rs` and of `backends/rust/server`.
 8. **The inbound binding** (D4). *Accepted when*: create, replace, patch, delete and the `ETag` precondition of RFC
@@ -425,12 +426,18 @@ Each step lands with the test that is red without it.
     text with it and without. A stalled server says each write that waits for the stall to end, and goes on at the
     test's word: the write a fence is to refuse is then the first the server makes, by no clock and on any machine.
 11. **What the suite judges by the client's side.** A document cannot say when a send left, so the scenario of delayed
-    sends holds the moment the client read each and no longer the moment the program sent it. The
-    program written by hand read which row of SCE_MESH.md section 16.7 an `error.communication` was of; a document in
-    `sce-static` form cannot. Killed servers showed what that costs: an order restored while it waited for its stock was
-    told that something its client sent may be lost (row 17), and read it as its own send to the stock refused. The row
-    was wrong there: a client over `https` whose exchange was not answered knows it and sends again, so a restore no
-    longer tells a session of a loss from such a client (ADR 0107, D5, amended 2026-12-25).
+    sends holds the moment the client read each, by the client's own clock, and no longer the moment the program sent
+    it. A send made early that arrives late would pass there, so the moment it is made is held where it can be read.
+    The kit every session machine is held to (ADR 0112, D4) runs a machine a millisecond before a due and at it, on a
+    clock the kit moves: `a_delayed_send_is_made_at_its_due_and_never_before`, for the generated machines of the suite
+    and its hand-written one, in memory and restored. The unit tests of `backends/rust/server` hold the clock and the
+    threads a server drives them by: `the_wall_clock_is_never_ahead_of_the_systems` and
+    `a_delayed_send_never_leaves_before_it_is_due`, which reads the operating system's clock as each send is made.
+    The program written by hand read which row of SCE_MESH.md section 16.7 an `error.communication` was of; a document
+    in `sce-static` form cannot. Killed servers showed what that costs: an order restored while it waited for its stock
+    was told that something its client sent may be lost (row 17), and read it as its own send to the stock refused. The
+    row was wrong there: a client over `https` whose exchange was not answered knows it and sends again, so a restore
+    no longer tells a session of a loss from such a client (ADR 0107, D5, amended 2026-12-25).
 12. **What stays with step 5.** The program is generated and compiled by cargo, in this repository by the suite's build
     script. The target of the build graph, its dependencies derived and its verdicts carried, is the Rust lane's.
 13. **A pool reached by the sends of its store alone is generated.** The stock of `tests/server/deployments/saga` takes

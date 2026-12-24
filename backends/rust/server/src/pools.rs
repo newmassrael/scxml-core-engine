@@ -445,13 +445,292 @@ pub(crate) fn report_stop(name: &str, report: &StopReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sce_rust_mesh::endpoint::{EngineCall, MESH_PROCESSOR_TYPE};
+    use sce_rust_mesh::generated::envelope::Envelope;
+    use sce_rust_mesh::generated::pattern_kind::PatternKind;
+    use sce_rust_mesh::generated::payload_codec::PayloadCodec;
+    use sce_rust_mesh::inbound::Delivery;
+    use sce_rust_mesh::peers::{Follows, Instances, KeyFrom, Machine, Peer, PeerLink, Sessions};
+    use sce_rust_mesh::pool::{PoolConfig, SessionEndpoint, SessionMachine};
+    use sce_rust_mesh::router::{PeerConfig, Responders};
+    use sce_rust_runtime::json::{self, Value};
+    use sce_rust_runtime::saved_state::{
+        SavedAct, SavedHostSend, SavedInvokes, SavedSend, SavedState,
+    };
+    use sce_rust_session_store::MemoryStore;
     use std::sync::{Condvar, Mutex, PoisonError};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// The one peer of the sessions these tests keep.
+    const CLIENT: &str = "client";
 
     /// How the machines of these tests have their time kept.
     const TIMING: Timing = Timing {
         read_every: None,
         renew_every: Duration::from_millis(100),
     };
+
+    /// Sessions that make a delayed send at each moment a request asks for, keyed by the `key` of
+    /// what the client sends, and in memory for as long as a test lasts.
+    const REMINDERS: Machine = Machine {
+        name: "reminders",
+        dedup_window: 64,
+        gap_timeout_ms: 50,
+        peers: &[Peer {
+            name: CLIENT,
+            config: PeerConfig {
+                transport: "https",
+                buffer: None,
+                retry: None,
+                stamp_sequence: false,
+                delivery: Delivery {
+                    dedup: true,
+                    ordered: false,
+                },
+                responders: Responders::Named(&[CLIENT]),
+                deadline_ms: None,
+                reply_events: &[],
+                causal: None,
+            },
+            link: PeerLink::WssAccept { keepalive_ms: None },
+        }],
+        open_peers: &[],
+        instances: Instances::One,
+        sessions: Some(Sessions {
+            key_from: KeyFrom::Field("key"),
+            max_key_bytes: 16,
+            idle_ms: 600_000,
+            max_live: 16,
+            max_inbox: 16,
+            commit_delay_us: 0,
+            follows: Follows::NONE,
+            position_from: None,
+            subscribable: &[],
+        }),
+    };
+
+    /// Every send the sessions of a test made: its session, when it was due, and the operating
+    /// system's wall clock as it was made, read apart from the clock the pool is given.
+    type Made = Arc<Mutex<Vec<(String, u64, u64)>>>;
+
+    fn made(made: &Made) -> Vec<(String, u64, u64)> {
+        made.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn system_ms() -> u64 {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("a wall clock set");
+        u64::try_from(since.as_millis()).expect("a moment 64 bits count")
+    }
+
+    /// A session of [`REMINDERS`], as a generated machine is one to the pool: it makes what is due
+    /// at the moment it is run at, and saves what is not with the moment it comes due.
+    struct Reminding {
+        key: String,
+        waiting: Vec<u64>,
+        made: Made,
+    }
+
+    impl SessionMachine for Reminding {
+        fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
+            let mut stepped = !calls.is_empty();
+            for call in calls {
+                let EngineCall::Raise(event) = call else {
+                    continue;
+                };
+                let data = json::parse(&event.metadata.data).unwrap_or(Value::Null);
+                if let Some(Value::Array(after)) = data.member("after_ms") {
+                    self.waiting
+                        .extend(after.iter().filter_map(|after| match after {
+                            Value::Number(digits) => {
+                                digits.parse::<u64>().ok().map(|after| wall_now_ms + after)
+                            }
+                            _ => None,
+                        }));
+                }
+            }
+            let (due, waiting): (Vec<u64>, Vec<u64>) = std::mem::take(&mut self.waiting)
+                .into_iter()
+                .partition(|due| *due <= wall_now_ms);
+            self.waiting = waiting;
+            stepped |= !due.is_empty();
+            let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+            made.extend(
+                due.into_iter()
+                    .map(|due| (self.key.clone(), due, system_ms())),
+            );
+            stepped
+        }
+
+        fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
+            let mut dues = self.waiting.clone();
+            dues.sort_unstable();
+            Ok(SavedState {
+                shape: "reminders".to_string(),
+                configuration: vec!["open".to_string()],
+                current: "open".to_string(),
+                variables: Vec::new(),
+                history: Vec::new(),
+                pending: dues
+                    .into_iter()
+                    .map(|due| SavedSend {
+                        due,
+                        act: SavedAct::Host(SavedHostSend {
+                            processor_type: MESH_PROCESSOR_TYPE.to_string(),
+                            event: "reminded".to_string(),
+                            target: format!("#{CLIENT}"),
+                            send_id: format!("reminder-{due}"),
+                            ..SavedHostSend::default()
+                        }),
+                    })
+                    .collect(),
+                invokes: SavedInvokes::Resumed(Vec::new()),
+                session_id: format!("reminders-{}", self.key),
+                incarnation: None,
+                invoke_starts: Vec::new(),
+                host_invokes: Vec::new(),
+                host_invoke_starts: Vec::new(),
+                host_invoke_token: 0,
+                auto_send_seq: 0,
+                external: Vec::new(),
+                links: Vec::new(),
+                revisions: Vec::new(),
+                features: None,
+            })
+        }
+
+        fn finished(&self) -> bool {
+            false
+        }
+    }
+
+    struct Reminders(Made);
+
+    impl SessionFactory<Outgoing, ServerClock> for Reminders {
+        type Machine = Reminding;
+
+        fn start(
+            &self,
+            key: &str,
+            _endpoint: &SessionEndpoint<Outgoing, ServerClock>,
+            _wall_now_ms: u64,
+        ) -> Result<Reminding, String> {
+            Ok(Reminding {
+                key: key.to_string(),
+                waiting: Vec::new(),
+                made: Arc::clone(&self.0),
+            })
+        }
+
+        fn restore(
+            &self,
+            key: &str,
+            state: &SavedState,
+            _endpoint: &SessionEndpoint<Outgoing, ServerClock>,
+            _wall_now_ms: u64,
+        ) -> Result<Reminding, String> {
+            Ok(Reminding {
+                key: key.to_string(),
+                waiting: state.pending.iter().map(|send| send.due).collect(),
+                made: Arc::clone(&self.0),
+            })
+        }
+    }
+
+    /// The pool of [`REMINDERS`] a server keeps in `store`, on the clock a server gives it.
+    fn kept(store: &MemoryStore, made: &Made) -> Kept<Reminders> {
+        let pool = Pool::new(
+            REMINDERS,
+            PoolConfig {
+                owner: "a".to_string(),
+                lease_ttl_ms: 60_000,
+                renew_every_ms: 20_000,
+            },
+            Reminders(Arc::clone(made)),
+            Arc::new(store.clone()),
+            Outgoing {
+                ways: Vec::new(),
+                #[cfg(feature = "failpoints")]
+                watched: None,
+            },
+            ServerClock::new(),
+        )
+        .expect("a pooled machine");
+        Kept {
+            name: REMINDERS.name,
+            pool,
+            pace: Arc::default(),
+            runs: Arc::default(),
+            #[cfg(feature = "failpoints")]
+            watched: None,
+        }
+    }
+
+    /// The exchange in which the client asks the session `key` for a send in each of `after_ms`.
+    fn asked(key: &str, after_ms: &[u64], n: u8) -> Vec<LinkEvent> {
+        let after: Vec<String> = after_ms.iter().map(u64::to_string).collect();
+        let data = format!(r#"{{"key":"{key}","after_ms":[{}]}}"#, after.join(","));
+        let bytes = Envelope {
+            id: (&[n; 16]).into(),
+            source: CLIENT.try_into().expect("a peer name within its bound"),
+            event_type: "remind".try_into().expect("an event within its bound"),
+            pattern: PatternKind::FireForget,
+            datacontenttype: PayloadCodec::Json,
+            data: data.as_bytes().try_into().expect("data within its bound"),
+            ..Envelope::new()
+        }
+        .encode_to_vec();
+        vec![
+            LinkEvent::Ready(CLIENT.to_string()),
+            LinkEvent::Received(CLIENT.to_string(), bytes),
+        ]
+    }
+
+    /// A send leaves its session no earlier than the wall clock reaches its due: by the clock and
+    /// the threads a server keeps its sessions with, for a session in memory and for one the store
+    /// alone holds, saved by a server that stopped while the send waited. The moment is read of the
+    /// operating system as the send is made, so what is held is the time that passed and not the
+    /// time the session was told. Red if the clock a pool is given runs ahead of the system's, or
+    /// counts from another origin.
+    #[test]
+    fn a_delayed_send_never_leaves_before_it_is_due() {
+        let (store, sends) = (MemoryStore::new(), Made::default());
+
+        // Nothing keeps this pool's time: what waits is left to the next one.
+        let first = kept(&store, &sends);
+        let across = first.take(asked("across", &[40], 1), None);
+        let stopped = first.stop(Instant::now() + Duration::from_secs(30));
+
+        let second = kept(&store, &sends);
+        let live = std::thread::scope(|scope| {
+            for keeper in Keeper::EVERY {
+                let second = &second;
+                scope.spawn(move || {
+                    keeper.keep(second, &second.pace, ServerClock::new(), TIMING);
+                });
+            }
+            scope.spawn(|| keep_running(&second, &second.runs));
+            let live = second.take(asked("live", &[0, 1, 30, 31, 90, 250], 2), None);
+            // Judged once the threads have ended: a panic here would wait for them for ever.
+            let until = Instant::now() + Duration::from_secs(60);
+            while made(&sends).len() < 7 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            second.pace.stop();
+            second.runs.close();
+            live
+        });
+
+        assert_eq!((across, live), (Durability::Now, Durability::Now));
+        assert_eq!(stopped.saved, ["across"], "{:?}", stopped.not_saved);
+        let sends = made(&sends);
+        for (key, due, at) in &sends {
+            assert!(at >= due, "{key} made at {at} a send due at {due}");
+        }
+        let of = |key: &str| sends.iter().filter(|(of, ..)| of == key).count();
+        assert_eq!((of("across"), of("live")), (1, 6), "{sends:?}");
+    }
 
     /// A machine one of whose keepers finds work it does not come back from until it is let go, as
     /// with a store that takes its time, or many sessions to write to it for.
