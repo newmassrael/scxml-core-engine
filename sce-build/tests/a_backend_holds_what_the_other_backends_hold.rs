@@ -21,6 +21,12 @@
 // both directions: a gap with no entry is refused, and an entry for a gap that
 // has closed is refused as stale, so the record cannot drift from the tree.
 //
+// A capability a registry names and no backend holds is no gap between two
+// backends, so the comparison leaves it out, and `HELD_BY_NONE` records each,
+// checked both ways too. Without it a reading that found no backend would drop
+// a capability every backend holds from the union with nothing turning red: no
+// entry of `ACCEPTED` names such a capability.
+//
 // Two registries answer "not applicable" themselves, with the reason in the
 // answer, and those answers are taken as they stand rather than copied into
 // `ACCEPTED`: the kind matrix's MCU class (a link, a buffer pool or a worker
@@ -256,9 +262,15 @@ fn derived_facts() -> Vec<Fact> {
         }));
     }
 
-    // A capability no backend holds is not one any backend is behind on.
-    facts.retain(|f| f.holdings.iter().any(|(_, h)| *h == Holding::Holds));
     facts
+}
+
+/// The facts some backend holds, which [`judge`] compares, and those none does,
+/// which no backend is behind on and [`HELD_BY_NONE`] records.
+fn by_holder(facts: Vec<Fact>) -> (Vec<Fact>, Vec<Fact>) {
+    facts
+        .into_iter()
+        .partition(|f| f.holdings.iter().any(|(_, h)| *h == Holding::Holds))
 }
 
 /// Every gate slug, asked of the registry rather than scraped from it: its
@@ -502,6 +514,27 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     // The gates, which run what an emitter writes.
 ];
 
+/// Every capability a registry names and no backend holds, with the reason:
+/// the other hand-written table, checked both ways against the derived rows.
+const HELD_BY_NONE: &[(&str, &str)] = &[
+    (
+        "forge kind `inductive`",
+        "an inductive document is read and checked on every backend, and none lowers one yet \
+         (`codegen_matrix::INDUCTIVE_BACKENDS`, docs/adr/0164, D13)",
+    ),
+    ("host Mesh core over `local`", ROUTER_TRANSPORT),
+    ("host Mesh core over `shm`", ROUTER_TRANSPORT),
+    ("host Mesh core over `someip`", ROUTER_TRANSPORT),
+    ("host Mesh core over `zenoh_keyexpr`", ROUTER_TRANSPORT),
+    ("host Mesh core over `custom_tcp`", ROUTER_TRANSPORT),
+    ("host Mesh core over `dds`", ROUTER_TRANSPORT),
+    ("host Mesh core over `can`", ROUTER_TRANSPORT),
+];
+
+/// A transport only the C++ router serves (`mesh::transport::host_core_languages`).
+const ROUTER_TRANSPORT: &str =
+    "the generated C++ TransportRouter serves this transport, and no host core carries it";
+
 /// Swift writes a statechart in part, so what reads a whole one does not exist for it.
 const SWIFT_NO_EMITTER: &str =
     "Swift writes a statechart in part, a datamodel null one, a sce-static one or an ecmascript \
@@ -615,7 +648,7 @@ fn the_comparison_refuses_an_undeclared_gap_and_a_stale_entry() {
 /// Every capability a backend lacks is one `ACCEPTED` records, with a reason.
 #[test]
 fn every_capability_a_backend_lacks_is_recorded_with_its_reason() {
-    let facts = derived_facts();
+    let (facts, _) = by_holder(derived_facts());
     assert!(
         facts.len() >= MIN_FACTS,
         "only {} capabilities were derived, so a registry has stopped being read",
@@ -649,7 +682,8 @@ fn every_recorded_gap_says_why() {
 /// No entry in `ACCEPTED` outlives its gap.
 #[test]
 fn no_recorded_gap_has_closed() {
-    let verdict = judge(&derived_facts(), ACCEPTED);
+    let (facts, _) = by_holder(derived_facts());
+    let verdict = judge(&facts, ACCEPTED);
     assert!(
         verdict.stale.is_empty(),
         "{} entr(y/ies) in ACCEPTED no longer describe the tree. A NotYet entry whose backend \
@@ -657,4 +691,34 @@ fn no_recorded_gap_has_closed() {
         verdict.stale.len(),
         verdict.stale.join("\n  ")
     );
+}
+
+/// Every capability a registry names and no backend holds is one `HELD_BY_NONE`
+/// records, with a reason, and each it records is one no backend holds. A
+/// reading that finds no backend where every backend holds the capability is
+/// seen here and nowhere else.
+#[test]
+fn every_capability_no_backend_holds_is_recorded_with_its_reason() {
+    let (_, unheld) = by_holder(derived_facts());
+    let found: BTreeSet<&str> = unheld.iter().map(|f| f.name.as_str()).collect();
+    let recorded: BTreeSet<&str> = HELD_BY_NONE.iter().map(|(name, _)| *name).collect();
+    let unrecorded: Vec<&&str> = found.difference(&recorded).collect();
+    assert!(
+        unrecorded.is_empty(),
+        "no backend holds {unrecorded:?}. Either the reading of the registry that decides it \
+         finds no backend any more (mend the reading), or none is meant to hold it yet: add an \
+         entry to HELD_BY_NONE saying why"
+    );
+    let gained: Vec<&&str> = recorded.difference(&found).collect();
+    assert!(
+        gained.is_empty(),
+        "HELD_BY_NONE records {gained:?}, which a backend holds or no registry derives: remove \
+         each, and record in ACCEPTED the backends that lack it"
+    );
+    for (name, why) in HELD_BY_NONE {
+        assert!(
+            why.split_whitespace().count() >= 4,
+            "{name} is held by no backend for no reason a reader can act on: {why:?}"
+        );
+    }
 }

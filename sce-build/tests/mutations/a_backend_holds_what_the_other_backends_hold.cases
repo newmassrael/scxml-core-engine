@@ -13,7 +13,9 @@
 #
 #   - a backend leaving a roster opens a gap nobody recorded;
 #   - a reading that finds no backend at all drops the capability from the
-#     union, and the gaps ACCEPTED records for it become stale.
+#     union. Where backends lack it, the gaps ACCEPTED records for it become
+#     stale; where every backend holds it, no gap is recorded, and what turns
+#     red is HELD_BY_NONE, the record of what no backend holds.
 #
 # Each is refused by a test in `a_backend_holds_what_the_other_backends_hold.rs`.
 
