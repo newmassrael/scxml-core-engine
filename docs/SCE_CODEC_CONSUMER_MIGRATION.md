@@ -9288,3 +9288,6 @@ Landing: the commit that adds this section. `stdlib/engine/error_reason.scxml` g
   `sendRefused` (SCE_MESH.md section 16.7, row 21), `_event.sendid` the send's id. A document that treats every
   `error.communication` alike needs no change.
 - On a binding that is not over the store, an envelope of pattern 24 is dropped.
+- A Rust pool with `sessions.position_from` judges what a machine bound over the store sends it by the same field as a
+  request: it holds the envelope until its reader has passed the position, and refuses one that will not come. An
+  envelope whose data hold that field for another meaning is now read for a position.

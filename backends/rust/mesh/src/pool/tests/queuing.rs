@@ -31,7 +31,7 @@ const OVER_STORE: PeerConfig = PeerConfig {
 
 /// The other end of a binding over the store whose queue holds at most `window` envelopes,
 /// keyed by its `room` field as [`ROOMS`] is.
-const fn over_store_to(name: &'static str, window: u32) -> Peer {
+pub(super) const fn over_store_to(name: &'static str, window: u32) -> Peer {
     Peer {
         name,
         config: OVER_STORE,
@@ -109,7 +109,7 @@ fn over_store(
 }
 
 /// The queue from `sender` to `receiver`.
-fn queue<'a>(sender: &'a str, receiver: &'a str) -> Queue<'a> {
+pub(super) fn queue<'a>(sender: &'a str, receiver: &'a str) -> Queue<'a> {
     Queue { sender, receiver }
 }
 

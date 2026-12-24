@@ -13,7 +13,8 @@ a generated machine is served by SCE's adapter (section 1), and the upgrade in p
 Amended by ADR 0116 (`docs/adr/0116-a-person-stands-behind-an-instance-by-a-delegation-the-server-holds-and-what-a-document-reads-of-them-no-sender-can-write.md`):
 the store keeps who each fact of the journal was said for (layout 13, section 3), and the audit log who each entry a
 run appended was made for (D7); and what each fact was decided having read (layout 14, section 3; D5), and a follower
-holds a request until it has read as far as the request asks (`sessions.position_from`, section 2.2; D5).
+holds a request until it has read as far as the request asks (`sessions.position_from`, section 2.2; D5), and an
+envelope a machine bound over the store sent it (section 2.2; amendment of 2026-12-25).
 
 Amended by ADR 0109 (`docs/adr/0109-a-server-on-the-public-network-keeps-what-it-owes-bounds-what-its-clients-cost-and-is-upgraded-in-place.md`),
 and brought to every step of it that landed by its step 15:
@@ -340,6 +341,14 @@ that process has taken it in) holds every request past that entry with it. A pos
 answers what still waits `Unavailable`. A `position_from` that is no `data.<field>`, that names the key's field, or that
 stands on a machine that follows nothing is refused as `mesh/deploy-invalid-sessions`, and so is a field no request
 declares as a position.
+
+An envelope a machine bound over the store sent (`transport: store`) is held in the same way, for the position its field
+`position_from` names carries, the later envelopes of the same queue behind it (ADR 0116, "Amendment of 2026-12-25").
+One whose position is above the journal's horizon, or is no position, is refused by the session it was sent to: the
+session that sent it is raised `error.communication` with the reason `sendRefused` and its own send's id (SCE_MESH.md
+section 16.7, row 21), and its place in the window comes back. A pool given no journal (`Pool::follow_from`) refuses
+every position so, with the status `internalError`. While the store does not answer the horizon the envelope is neither
+handed nor refused, the program is told (`PoolError::Store`), and the next `Pool::read_queues` judges it.
 
 `idle_ms` is how long a session stays in memory after its last event. A session is dropped only when it also holds
 nothing pending (section 9), so `idle_ms` bounds the memory of quiet sessions and nothing else.
@@ -1085,7 +1094,8 @@ the same names, and chooses its own buckets.
 - **A process that lost its keys**: `sce_pool_lease_renewals_refused_total` above zero (section 6).
 - **Clients that do not come back**: `sce_pool_outbox_depth` rising and `sce_pool_outbox_expiries_total`.
 - **A pool over the store that does not keep up**: `sce_pool_queue_depth` near the windows of its queues, and
-  `sce_pool_queue_refusals_total` rising as the senders' sends are refused at admit.
+  `sce_pool_queue_refusals_total` rising as the senders' sends are refused at admit. The notices of refused
+  envelopes (ADR 0116, "Amendment of 2026-12-25") may take a queue above its window, to twice it.
 - **A follower that does not return to a state that takes its journal**: `sce_pool_held_entries` above zero and not
   falling; the reader's mark stays below the entry it holds.
 - **Guessing**: `sce_server_authentication_failures_total` with `sce_server_sheds_total{reason="rate"}`.

@@ -100,7 +100,9 @@
 //! it follows, and a request that carries a position of them, in the field
 //! deploy.yaml's `sessions.position_from` names, waits in its session's inbox
 //! until the reader's mark has passed the position; a position above the
-//! journal's horizon is refused where it is received.
+//! journal's horizon is refused where it is received. An envelope read from a
+//! queue of a store binding waits so too, and is refused by the session it was
+//! sent to, which tells the session that sent it (module `queue`).
 //!
 //! A machine bound to an open machine (docs/adr/0113), whose instances no
 //! deployment lists, is pooled with the store that keeps their members
@@ -714,10 +716,21 @@ impl Input {
         }
     }
 
+    /// The position of the journals the machine follows that the input, an envelope received or
+    /// read from a queue, waits for the pool's reader to pass (docs/adr/0116, D5 and its
+    /// "Amendment of 2026-12-25"); `None` for one that waits for none.
+    fn awaited(&self) -> Option<u64> {
+        match self {
+            Input::Envelope { after, .. } => *after,
+            Input::Queued(queued) => queued.judged.after,
+            _ => None,
+        }
+    }
+
     /// Whether the input is an envelope that waits for the pool's reader to pass a position above
     /// `mark` (docs/adr/0116, D5).
     fn waits_on_reader(&self, mark: u64) -> bool {
-        matches!(self, Input::Envelope { after: Some(after), .. } if *after > mark)
+        self.awaited().is_some_and(|after| after > mark)
     }
 }
 
@@ -781,7 +794,9 @@ impl Inbox {
     /// Take the oldest input the session's owner may apply while the pool's reader has passed
     /// `mark` (docs/adr/0116, D5) and the session's configuration takes the journals `takes`
     /// says it takes (docs/adr/0243, D5): an envelope waits while it, or an envelope before it,
-    /// carries a position above `mark`, so that a client's envelopes keep their order; an entry of
+    /// carries a position above `mark`, so that a client's envelopes keep their order; an envelope
+    /// of a queue waits while it, or one of the same queue before it, does, since the session keeps
+    /// one position of the queue, at or below which an envelope is a repeat; an entry of
     /// a followed journal waits while the configuration does not take its journal, and each later
     /// entry of that journal behind it, so that its entries keep theirs; every other input, an
     /// entry of a journal taken among them, is taken past what waits, so that the session takes in
@@ -797,10 +812,23 @@ impl Inbox {
     /// takes the journals `takes` says, is in the queue.
     fn takeable(&self, mark: u64, takes: impl Fn(&str) -> bool) -> Option<usize> {
         let mut waiting = false;
+        // The sending machines of the queues an envelope of which waits.
+        let mut queues: Vec<&str> = Vec::new();
         self.queue.iter().position(|input| match input {
             Input::Envelope { .. } => {
                 waiting |= input.waits_on_reader(mark);
                 !waiting
+            }
+            Input::Queued(queued) => {
+                let from = queued.from.as_str();
+                if queues.contains(&from) {
+                    return false;
+                }
+                let waits = input.waits_on_reader(mark);
+                if waits {
+                    queues.push(from);
+                }
+                !waits
             }
             Input::Followed(entry) => takes(&entry.journal),
             _ => true,
@@ -3270,7 +3298,9 @@ where
                     // session took in of it is taken in as one from its sending machine's link,
                     // told as sent by the session that sent it, and the position written with what
                     // it did; one at or below it is a repeat, settled once what holds its position
-                    // is durable.
+                    // is durable. One refused for its position of the journals (docs/adr/0116,
+                    // "Amendment of 2026-12-25") is taken in as well, the machine told nothing: the
+                    // write that keeps the position appends the notice of the refusal.
                     Input::Queued(queued) => {
                         let taken = session.queues.get(&queued.from).copied();
                         if taken.is_some_and(|taken| queued.position <= taken) {
@@ -3281,9 +3311,30 @@ where
                             }
                         } else {
                             event = true;
-                            endpoint.receive_stored(&queued.from, &queued.sender, queued.envelope);
-                            session.queues.insert(queued.from, queued.position);
-                            session.unsaved.push(queued.receipt);
+                            let queue::Queued {
+                                from,
+                                sender,
+                                position,
+                                envelope,
+                                receipt,
+                                judged,
+                                ..
+                            } = *queued;
+                            match judged.refused {
+                                Some(refused) => {
+                                    if endpoint.refuse_stored(
+                                        &from,
+                                        &sender,
+                                        &envelope,
+                                        &refused.why,
+                                    ) {
+                                        refused.place.hand_over();
+                                    }
+                                }
+                                None => endpoint.receive_stored(&from, &sender, envelope),
+                            }
+                            session.queues.insert(from, position);
+                            session.unsaved.push(receipt);
                         }
                     }
                 }
@@ -4091,6 +4142,9 @@ fn remove_slot<M, T, E>(table: &mut Table<M, T, E>, slot: &Slot<M, T, E>) {
     }
 }
 
+/// The most characters of a number a refusal quotes it in: twice those of the last position.
+const QUOTED_DIGITS: usize = 40;
+
 /// The position of a journal the field `field` of `text`, a JSON object, holds
 /// (docs/adr/0116, D5): `None` when it has no such field or holds `null` in it; refused when it
 /// holds anything but an unsigned integer that fits a position.
@@ -4098,8 +4152,18 @@ fn position_in(text: &str, field: &str) -> Result<Option<u64>, String> {
     let data = json::parse(text).map_err(|error| alloc::format!("its data is {error}"))?;
     match data.member(field) {
         None | Some(Value::Null) => Ok(None),
+        // Quoted only while it is short: a number is as long as its sender wrote it, and the
+        // refusal goes back to the sender in a text of its own bound.
         Some(Value::Number(digits)) => digits.parse::<u64>().map(Some).map_err(|_| {
-            alloc::format!("its field '{field}' is {digits}, which is no position of a journal")
+            if digits.len() <= QUOTED_DIGITS {
+                alloc::format!("its field '{field}' is {digits}, which is no position of a journal")
+            } else {
+                alloc::format!(
+                    "its field '{field}' is a number of {} characters, which is no position of a \
+                     journal",
+                    digits.len()
+                )
+            }
         }),
         Some(_) => Err(alloc::format!(
             "its field '{field}' is no position of a journal"
@@ -4221,6 +4285,7 @@ mod tests {
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
 
+    mod asking;
     mod carrying;
     mod following;
     mod journal;
@@ -4358,6 +4423,9 @@ mod tests {
         unhandled: Mutex<Vec<String>>,
         /// Whom each of those came from: its `_event.origin` past `mesh://`.
         unhandled_from: Mutex<Vec<String>>,
+        /// The `error.communication` events a room was told, each its room, its
+        /// `_event.sendid` and its data.
+        failed: Mutex<Vec<(String, String, String)>>,
     }
 
     impl Probe {
@@ -4444,6 +4512,33 @@ mod tests {
             self.send(&field("to"), "service.request.join", &join, "");
         }
 
+        /// docs/adr/0116, "Amendment of 2026-12-25": ask the decider of the room the field `join`
+        /// of `data` names, at the peer of its field `to`, what its field `at` carries as the
+        /// position, by a send whose id is the text of its field `id`. The request carries it in
+        /// `after`, a name of its own: a pool that reads `after` of what it is asked reads none in
+        /// `data`.
+        fn ask_after(&self, data: &str) {
+            let data = json::parse(data).expect("the client's data");
+            let text = |name: &str| match data.member(name) {
+                Some(Value::Text(text)) => text.clone(),
+                other => panic!("'{name}' is {other:?}"),
+            };
+            let after = data
+                .member("at")
+                .map_or_else(|| "null".to_string(), json::write);
+            lock(&self.endpoint).send(&HostSendRequest {
+                processor_type: MESH_PROCESSOR_TYPE.to_string(),
+                event_name: "ask".to_string(),
+                target: alloc::format!("#{}", text("to")),
+                send_id: text("id"),
+                event_data: alloc::format!(
+                    r#"{{"room":{},"after":{after}}}"#,
+                    json::quote(&text("join"))
+                ),
+                ..HostSendRequest::default()
+            });
+        }
+
         fn ask_other(&self) {
             let mut params = std::collections::HashMap::new();
             params.insert(
@@ -4514,6 +4609,7 @@ mod tests {
                     }
                     "ask" => self.ask_other(),
                     "forward" => self.ask_to_join(&event.metadata.data),
+                    "ask.after" => self.ask_after(&event.metadata.data),
                     // A request answered in a later macrostep (SCE_MESH.md section 10.7): the
                     // room keeps whom it answers and the request's invokeid in its state, and
                     // asks the peer for what the answer needs.
@@ -4534,6 +4630,13 @@ mod tests {
                     }
                     "close" => self.closed = true,
                     other => {
+                        if other == "error.communication" {
+                            lock(&self.probe.failed).push((
+                                self.key.clone(),
+                                event.metadata.send_id.clone(),
+                                event.metadata.data.clone(),
+                            ));
+                        }
                         lock(&self.probe.unhandled).push(other.to_string());
                         lock(&self.probe.unhandled_from).push(peer);
                     }

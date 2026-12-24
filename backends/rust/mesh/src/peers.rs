@@ -289,11 +289,12 @@ pub struct Sessions {
     /// ([`crate::pool::Pool::follow`]).
     pub follows: Follows,
     /// deploy.yaml's `sessions.position_from` (docs/adr/0116, D5): the
-    /// top-level field of a request's data that may carry a position of the
-    /// journals the pool follows, which an earlier answer told. The pool holds
-    /// a request that carries one in its session's inbox until its reader has
-    /// taken in every entry at or below it ([`crate::pool::Pool::follow`]).
-    /// `None` for a pool whose requests carry none.
+    /// top-level field of the data of what the pool is asked, by a client or
+    /// over a store binding, that may carry a position of the journals the
+    /// pool follows, which an earlier answer told. The pool holds an envelope
+    /// that carries one in its session's inbox until its reader has taken in
+    /// every entry at or below it ([`crate::pool::Pool::follow`]). `None` for
+    /// a pool that is asked at no position.
     pub position_from: Option<&'static str>,
     /// deploy.yaml's `subscribable:` (docs/adr/0152, D1): the values each session publishes to
     /// the instances of the open machines an audience admits, each with the changelog's bounds

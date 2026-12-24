@@ -129,8 +129,20 @@ impl Item for Entry {
         checkpoint.followed.get(&self.journal).copied().unwrap_or(0)
     }
 
-    fn input(&self, position: u64, receipt: Receipt) -> Input {
-        Input::Followed(Box::new(Followed {
+    /// An entry is handed whenever its session has room for it.
+    fn input<F, T, E>(
+        &self,
+        _pool: &Pool<F, T, E>,
+        position: u64,
+        receipt: Receipt,
+        _placeless: &mut bool,
+    ) -> Option<Input>
+    where
+        F: SessionFactory<T, E>,
+        T: Transport + 'static,
+        E: Environment + Clone + 'static,
+    {
+        Some(Input::Followed(Box::new(Followed {
             journal: self.journal.clone(),
             position,
             event: self.event.clone(),
@@ -138,7 +150,7 @@ impl Item for Entry {
             origin: self.origin.clone(),
             receipt,
             counted: true,
-        }))
+        })))
     }
 }
 

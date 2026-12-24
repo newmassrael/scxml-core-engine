@@ -575,12 +575,23 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
 
     /// Tell the session `key` of the machine `peer`, bound over the store, that this session
     /// refused the envelope `bytes` it sent, read from the queue of the two, for `why` (see
-    /// [`Router::refuse_stored`]). The machine is told nothing of it.
-    pub fn refuse_stored(&mut self, peer: &str, key: &str, bytes: &[u8], why: &StoredRefusal) {
+    /// [`Router::refuse_stored`]), and answer whether the notice is held for that session. The
+    /// machine is told nothing of the envelope. No notice is held when none can be written: the
+    /// envelope cannot be read, which the machine is told as of any other, or the router refuses
+    /// the notice, which the host is told.
+    pub fn refuse_stored(
+        &mut self,
+        peer: &str,
+        key: &str,
+        bytes: &[u8],
+        why: &StoredRefusal,
+    ) -> bool {
         let id = self.environment.envelope_id();
         let now = self.environment.now_ms();
         let effects = self.router.refuse_stored(peer, key, bytes, why, id, now);
+        let held = matches!(&effects, Ok(effects) if effects.is_empty());
         self.apply(effects);
+        held
     }
 
     /// Envelope `bytes` of a link frame from `peer` that names `member` (SCE_MESH.md sections

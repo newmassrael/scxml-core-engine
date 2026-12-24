@@ -2653,7 +2653,7 @@ pub use sce_rust_runtime::helpers::send::mesh_peer;
 /// (SCE_MESH.md section 10.9, invariants 10 and 11): the machine `peer` and
 /// no instance, or, on the link of an instance of an open machine, that
 /// machine and that instance (docs/adr/0113, D1).
-fn names_link(envelope: &Envelope<'_>, peer: &str) -> bool {
+pub(crate) fn names_link(envelope: &Envelope<'_>, peer: &str) -> bool {
     let instance = envelope.instance.map(|instance| instance.as_str());
     match instance_of(peer) {
         Some((machine, of)) => envelope.source == machine && instance == Some(of),

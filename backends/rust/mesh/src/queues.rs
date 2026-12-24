@@ -19,6 +19,11 @@
 //!   process or another; a place taken for an envelope whose session was dropped before a write
 //!   appended it is given back then. What another process reserved and has not appended is not
 //!   seen, so the bound is per process.
+//! - **The places of the notices** (D6, as docs/adr/0116, "Amendment of 2026-12-25", amends it). A
+//!   session that refuses an envelope tells the session that sent it by a notice, which goes back
+//!   through the queue the other way. It is admitted while that queue counts fewer than twice its
+//!   window, so that two machines whose windows are full of what the other refuses still tell each
+//!   other: past its window a queue holds notices alone, and taking a notice in needs no place.
 //! - **The wake** (D7). Once a write that appended to a queue is durable, the receiving machine's
 //!   watcher ([`Queues::watch`]) is told the sending machine's name, so a hop within one process
 //!   waits for no poll.
@@ -33,7 +38,7 @@ use alloc::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use sce_rust_metrics::{Counter, Gauge, Metrics};
-use sce_rust_session_store::{Queue, QueueStore};
+use sce_rust_session_store::{Failure, Queue, QueueStore};
 
 use crate::router::Window;
 
@@ -64,6 +69,14 @@ struct Counted {
     /// The places taken by envelopes the sessions produced for the queue that no write appended
     /// yet.
     reserved: usize,
+}
+
+/// Why a queue's window gives no place.
+enum NoPlace {
+    /// It counts this many envelopes, its most or past it.
+    Full(usize),
+    /// The store did not answer its depth, so the bound cannot be kept.
+    Unread(Failure),
 }
 
 impl core::fmt::Debug for Queues {
@@ -138,32 +151,54 @@ impl Queues {
         })
     }
 
-    /// Take a place in `queue`'s window of `window` places, or answer how many envelopes it
-    /// counts when it holds its most. The depth is read when it was never read and when the
-    /// window looks full, so that what a reader passed since counts no more; a depth that cannot
-    /// be read is answered as a full window, so that no envelope is accepted that the bound
-    /// cannot be kept for.
+    /// Take a place in `queue`'s window of `window` places for an envelope a session sends, or
+    /// answer how many envelopes it counts when it holds its most. A depth that cannot be read is
+    /// answered as a full window, so that no envelope is accepted that the bound cannot be kept
+    /// for.
     fn reserve(&self, store: &dyn QueueStore, queue: Queue<'_>, window: usize) -> Result<(), u32> {
-        let full = |depth: usize| u32::try_from(depth).unwrap_or(u32::MAX);
+        self.take(store, queue, window).map_err(|none| {
+            self.metrics.count(Counter::QueueRefusals, 1);
+            let depth = match none {
+                NoPlace::Full(depth) => depth,
+                NoPlace::Unread(_) => window,
+            };
+            u32::try_from(depth).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// Take a place in `queue`, whose window is of `window` places, for the notice of a refusal,
+    /// and answer whether it had one: it has while it counts fewer than twice its window
+    /// (docs/adr/0116, "Amendment of 2026-12-25"). The place is given back as an envelope's is
+    /// ([`Self::committed`], [`Self::unreserve`]).
+    pub(crate) fn reserve_notice(
+        &self,
+        store: &dyn QueueStore,
+        queue: Queue<'_>,
+        window: usize,
+    ) -> Result<bool, Failure> {
+        match self.take(store, queue, window.saturating_mul(2)) {
+            Ok(()) => Ok(true),
+            Err(NoPlace::Full(_)) => Ok(false),
+            Err(NoPlace::Unread(failure)) => Err(failure),
+        }
+    }
+
+    /// Take one of the `places` of `queue`. The depth is read when it was never read and when
+    /// they look taken, so that what a reader passed since counts no more.
+    fn take(&self, store: &dyn QueueStore, queue: Queue<'_>, places: usize) -> Result<(), NoPlace> {
         let mut counted = lock(&self.counted);
         let held = counted.entry(key(queue)).or_default();
         let reserved = held.reserved;
         if held
             .depth
-            .is_none_or(|depth| depth.saturating_add(reserved) >= window)
+            .is_none_or(|depth| depth.saturating_add(reserved) >= places)
         {
-            match store.queue_depth(queue) {
-                Ok(depth) => self.count(held, usize::try_from(depth).unwrap_or(usize::MAX)),
-                Err(_) => {
-                    self.metrics.count(Counter::QueueRefusals, 1);
-                    return Err(full(window));
-                }
-            }
+            let depth = store.queue_depth(queue).map_err(NoPlace::Unread)?;
+            self.count(held, usize::try_from(depth).unwrap_or(usize::MAX));
         }
         let depth = held.depth.unwrap_or(0).saturating_add(reserved);
-        if depth >= window {
-            self.metrics.count(Counter::QueueRefusals, 1);
-            return Err(full(depth));
+        if depth >= places {
+            return Err(NoPlace::Full(depth));
         }
         held.reserved += 1;
         Ok(())
@@ -299,6 +334,30 @@ mod tests {
         assert_eq!(window.reserve(), Ok(()), "a place given back");
         assert_eq!(window.reserve(), Err(2));
         assert_eq!(metrics.counted(Counter::QueueRefusals), 2);
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25": a queue whose window is full of what its sessions
+    /// send has a place for the notice of a refusal still, until it counts twice its window, and
+    /// each place a notice takes is one a send does not find. Red if a notice is admitted as a
+    /// send is, past twice the window, or beside the sends' count.
+    #[test]
+    fn a_notice_has_a_place_where_a_send_has_none() {
+        let queues = Queues::new();
+        let store = MemoryStore::new();
+        let window = queues.window(Arc::new(store.of_machine("lobby")), "lobby", "rooms", 2);
+        let notice = || {
+            queues
+                .reserve_notice(&store.of_machine("lobby"), LOBBY_TO_ROOMS, 2)
+                .expect("the depth read")
+        };
+        assert!(notice(), "in an empty queue");
+        assert_eq!(window.reserve(), Ok(()));
+        assert_eq!(window.reserve(), Err(2), "the notice took a place");
+        assert!(notice(), "past the window");
+        assert!(notice());
+        assert!(!notice(), "twice the window");
+        queues.unreserve(LOBBY_TO_ROOMS, 1);
+        assert!(notice(), "a place given back");
     }
 
     /// docs/adr/0182, D6 and D7: a durable append gives back the places its envelopes took, counts

@@ -24,6 +24,16 @@
 //!   queue's depth, and wakes the receiving machine's watcher (D7); a session dropped before a
 //!   write appended what it sent gives its places back. The windows are the process's
 //!   ([`Queues`]).
+//! * **An envelope waits for the position it carries, or is refused by the session it was sent to**
+//!   (docs/adr/0116, D5, and its "Amendment of 2026-12-25"), where the machine names the field a
+//!   position is read from (`sessions.position_from`). The position is judged as the envelope is
+//!   handed to its session ([`Pool::judge_stored`]). One the reader of the journals will pass is
+//!   waited for in the session's inbox, the later envelopes of the same queue behind it, since the
+//!   session keeps one position of the queue; one that will not come is handed as a refusal
+//!   ([`Refused`]): the session takes it in and tells the session that sent it by a notice, and
+//!   its machine nothing. A notice needs a place in the queue the other way, taken as the refusal
+//!   is handed out and in the order of the rows; without one, and while the store does not answer
+//!   the journal's horizon, the row stays and is judged again at the next reading.
 //! * **The sender is the row's** (D4). The store wrote the sending session, the key of the write
 //!   that appended the row, beside the envelope; the session is told the envelope as sent by that
 //!   session, whose origin `mesh://<machine>/<key>` a document answers.
@@ -36,14 +46,19 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::sync::Arc;
 
+use sce_forge_runtime::codec::SceCursor;
 use sce_rust_session_store::{Failure, Queue, QueueEntry, QueueStore};
 
 use super::reader::{Item, Open, Reader, Stream};
-use super::{hold, sync, Input, Pool, Receipt, SessionFactory};
+use super::{hold, sync, Input, Pool, PoolError, Receipt, Refusal, SessionFactory};
 use crate::checkpoint::{Append, Checkpoint, EndpointSection};
 use crate::endpoint::{Environment, Transport};
+use crate::generated::envelope::Envelope;
+use crate::generated::pattern_kind::PatternKind;
+use crate::generated::rpc_status::RpcStatus;
 use crate::peers::PeerLink;
 use crate::queues::Queues;
+use crate::router::{names_link, StoredRefusal};
 
 /// The most envelopes one call of [`Pool::read_queues`] reads from each queue.
 pub const QUEUE_PAGE: usize = 256;
@@ -76,6 +91,57 @@ pub(super) struct Queued {
     /// Whether the inbox's bound counts it: not when it was handed past the bound to a session
     /// whose envelopes wait for the reader of the journals (docs/adr/0116, D5).
     pub(super) counted: bool,
+    /// What its position of the journals made of it.
+    pub(super) judged: Judged,
+}
+
+/// What the position of the journals an envelope of a queue carries makes of it, as
+/// [`Pool::judge_stored`] judged it when it was handed out: nothing for one that carries none.
+#[derive(Default)]
+pub(super) struct Judged {
+    /// The position the session waits for the reader of the journals to pass before it takes the
+    /// envelope in.
+    pub(super) after: Option<u64>,
+    /// The refusal the session sends back in place of taking it in.
+    pub(super) refused: Option<Refused>,
+}
+
+/// An envelope of a queue whose position will not come: why it is refused, and the place its
+/// notice holds in the queue back.
+pub(super) struct Refused {
+    pub(super) why: StoredRefusal,
+    pub(super) place: Place,
+}
+
+/// A place a notice of a refusal holds in the window of the queue it goes back through, given
+/// back when it is dropped: the envelope was not handed, its session was dropped before it took
+/// it, or it was a repeat.
+pub(super) struct Place {
+    queues: Arc<Queues>,
+    sender: &'static str,
+    receiver: String,
+    /// Whether the place is this one's to give back.
+    held: bool,
+}
+
+impl Place {
+    /// The session's endpoint holds the notice: its place is given back as that of any envelope
+    /// the session sent is, by the write that appends it or by the session's drop.
+    pub(super) fn hand_over(mut self) {
+        self.held = false;
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if self.held {
+            let queue = Queue {
+                sender: self.sender,
+                receiver: &self.receiver,
+            };
+            self.queues.unreserve(queue, 1);
+        }
+    }
 }
 
 /// What an envelope of a queue hands the session its row names, as the reader holds it until it
@@ -92,15 +158,30 @@ impl Item for Entry {
         checkpoint.queues.get(&self.from).copied().unwrap_or(0)
     }
 
-    fn input(&self, position: u64, receipt: Receipt) -> Input {
-        Input::Queued(Box::new(Queued {
+    /// `None` for an envelope whose position cannot be judged now, or that is refused and whose
+    /// notice finds no place (docs/adr/0116, "Amendment of 2026-12-25").
+    fn input<F, T, E>(
+        &self,
+        pool: &Pool<F, T, E>,
+        position: u64,
+        receipt: Receipt,
+        placeless: &mut bool,
+    ) -> Option<Input>
+    where
+        F: SessionFactory<T, E>,
+        T: Transport + 'static,
+        E: Environment + Clone + 'static,
+    {
+        let judged = pool.judge_stored(&self.from, &self.envelope, placeless)?;
+        Some(Input::Queued(Box::new(Queued {
             from: self.from.clone(),
             sender: self.sender.clone(),
             position,
             envelope: self.envelope.clone(),
             receipt,
             counted: true,
-        }))
+            judged,
+        })))
     }
 }
 
@@ -190,6 +271,95 @@ where
             );
         }
         run.into_iter().collect()
+    }
+
+    /// Judge `bytes`, an envelope a session of the machine `from` sent, by the position of the
+    /// journals it carries (docs/adr/0116, D5 and its "Amendment of 2026-12-25"), as it is handed
+    /// to its session. `None` keeps it in its queue, to be judged at the next reading: the store
+    /// did not answer the journal's horizon, which the host is told, or it is to be refused and
+    /// its notice finds no place in the queue back. `placeless` is whether an earlier row of this
+    /// reading found none: the places go to the notices in the order of the rows, so a later one
+    /// is not given the place an earlier one waits for.
+    ///
+    /// Not judged is an envelope that carries nothing to judge or that the router refuses by its
+    /// own rules: a notice of a refusal, which no notice answers, one that cannot be read, and one
+    /// that names another machine as its sender.
+    fn judge_stored(&self, from: &str, bytes: &[u8], placeless: &mut bool) -> Option<Judged> {
+        if self.sessions.position_from.is_none() {
+            return Some(Judged::default());
+        }
+        let Some(envelope) = Envelope::decode(&mut SceCursor::new(bytes))
+            .ok()
+            .filter(|envelope| {
+                envelope.pattern != PatternKind::SendRefused && names_link(envelope, from)
+            })
+        else {
+            return Some(Judged::default());
+        };
+        let refusal = match self
+            .position_of(&envelope)
+            .map_err(|reason| Refusal {
+                status: RpcStatus::InvalidArgument,
+                reason,
+            })
+            .and_then(|position| self.waits_for(position))
+        {
+            Ok(after) => {
+                return Some(Judged {
+                    after,
+                    refused: None,
+                })
+            }
+            Err(refusal) if refusal.status == RpcStatus::Unavailable => return None,
+            Err(refusal) => refusal,
+        };
+        let place = if *placeless {
+            None
+        } else {
+            self.notice_place(from)
+        };
+        let Some(place) = place else {
+            *placeless = true;
+            return None;
+        };
+        Some(Judged {
+            after: None,
+            refused: Some(Refused {
+                why: StoredRefusal {
+                    status: refusal.status,
+                    reason: refusal.reason,
+                },
+                place,
+            }),
+        })
+    }
+
+    /// A place for the notice of a refusal in the queue from this machine to `receiver`, a peer
+    /// bound over the store ([`Queues::reserve_notice`]); `None` when it has none, or when the
+    /// store did not answer its depth, which the host is told.
+    fn notice_place(&self, receiver: &str) -> Option<Place> {
+        let side = self.queue_side.as_ref()?;
+        let window = self.machine.peers.iter().find_map(|peer| match peer.link {
+            PeerLink::Store { window, .. } if peer.name == receiver => Some(window as usize),
+            _ => None,
+        })?;
+        let queue = Queue {
+            sender: self.machine.name,
+            receiver,
+        };
+        match side.queues.reserve_notice(&*side.store, queue, window) {
+            Ok(true) => Some(Place {
+                queues: Arc::clone(&side.queues),
+                sender: self.machine.name,
+                receiver: receiver.to_string(),
+                held: true,
+            }),
+            Ok(false) => None,
+            Err(failure) => {
+                self.error(PoolError::Store { key: None, failure });
+                None
+            }
+        }
     }
 
     /// Take out of `sections`, the endpoint sections of a checkpoint about to be written, what

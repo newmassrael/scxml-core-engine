@@ -70,9 +70,22 @@ pub(super) trait Item {
     /// session, took its rows in; `0` when it took none.
     fn taken_in(&self, checkpoint: &Checkpoint) -> u64;
 
-    /// The input the session is handed for the row at `position`, which settles `receipt` once
-    /// the session took it in or dropped it as a repeat, and counts toward the inbox's bound.
-    fn input(&self, position: u64, receipt: Receipt) -> Input;
+    /// The input the session of `pool` is handed for the row at `position`, which settles
+    /// `receipt` once the session took it in or dropped it as a repeat, and counts toward the
+    /// inbox's bound; `None` when it cannot be handed now, and is asked for again at the next
+    /// call. `placeless` is kept for the rows of one call: what a row could not be given is not
+    /// given to a later one (docs/adr/0116, "Amendment of 2026-12-25").
+    fn input<F, T, E>(
+        &self,
+        pool: &Pool<F, T, E>,
+        position: u64,
+        receipt: Receipt,
+        placeless: &mut bool,
+    ) -> Option<Input>
+    where
+        F: SessionFactory<T, E>,
+        T: Transport + 'static,
+        E: Environment + Clone + 'static;
 }
 
 /// A row the reader read and has not seen taken in.
@@ -151,6 +164,8 @@ struct Pass {
     out: BTreeMap<String, u64>,
     /// The pool holds its most sessions, and none can be dropped to make room.
     full: bool,
+    /// Whether a row of this call was refused a place its hand-out needs ([`Item::input`]).
+    placeless: bool,
 }
 
 impl Pass {
@@ -160,6 +175,7 @@ impl Pass {
             held: BTreeSet::new(),
             out: BTreeMap::new(),
             full: false,
+            placeless: false,
         }
     }
 }
@@ -259,8 +275,9 @@ where
     }
 
     /// Hand the row at `position` to the session of its key, unless an earlier row of the key
-    /// waits, it is out already, its key is held by another process, or there is no room: in
-    /// the order of the positions of each key, as the module says.
+    /// waits, it is out already, its key is held by another process, its item cannot be handed
+    /// now ([`Item::input`]), or there is no room: in the order of the positions of each key, as
+    /// the module says.
     fn hand<I: Item>(&self, reader: &mut Reader<I>, position: u64, pass: &mut Pass) {
         let Some(open) = reader.open.get(&position) else {
             return;
@@ -286,9 +303,21 @@ where
             return;
         }
         let receipt = Receipt::new(Fate::Pending);
-        let input = open.item.input(position, receipt.clone());
+        let Some(input) = open
+            .item
+            .input(self, position, receipt.clone(), &mut pass.placeless)
+        else {
+            pass.held.insert(key);
+            return;
+        };
+        let after = input.awaited();
         match self.post_read(&key, input, pass.out.get(&key).copied()) {
             Ok(slot) => {
+                // Noted once it waits in its inbox, before the host runs its session, as an
+                // envelope received is (docs/adr/0116, D5).
+                if let Some(after) = after {
+                    hold(&self.awaiting).insert((after, key.clone()));
+                }
                 if let Some(open) = reader.open.get_mut(&position) {
                     open.handed = Some(Handed { receipt, slot });
                 }

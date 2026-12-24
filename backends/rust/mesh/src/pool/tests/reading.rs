@@ -213,7 +213,7 @@ pub(super) fn say(store: &MemoryStore, clock: &Clock, first: u32, said: &[(&str,
 }
 
 /// Follow until the reader hands nothing more, running each session it names.
-fn follow_all(pool: &Pool<Deciders, Wire, Clock>) {
+pub(super) fn follow_all(pool: &Pool<Deciders, Wire, Clock>) {
     for _ in 0..64 {
         let keys = pool.follow();
         if keys.is_empty() {
@@ -251,7 +251,7 @@ pub(super) fn decisions(store: &MemoryStore, room: &str) -> Vec<(String, Vec<Rea
 }
 
 /// How far a decision had read the tellers' journal.
-fn tellers_through(through: u64) -> Vec<Read> {
+pub(super) fn tellers_through(through: u64) -> Vec<Read> {
     vec![Read {
         journal: "tellers".to_string(),
         through,
@@ -298,7 +298,7 @@ fn a_fact_a_follower_says_records_how_far_it_had_read() {
 
 /// What the decider of `room` decided, as its durable checkpoint holds it: the count of the
 /// tellers' facts each decision had taken in.
-fn decided(store: &MemoryStore, room: &str) -> Vec<u32> {
+pub(super) fn decided(store: &MemoryStore, room: &str) -> Vec<u32> {
     let loaded = checkpoint::load(&store.of_machine("deciders"), room)
         .expect("read")
         .expect("a decider saved");
