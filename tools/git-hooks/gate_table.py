@@ -50,6 +50,16 @@
 #                                        what every gate's is, one argument of
 #                                        `docker run` a line
 #
+# A gate's own script asks (`sce_gate_requires_subject` in scripts/gates/lib.sh):
+#   gate_table.py nothing-to-judge <slug>
+#                                        why the gate has nothing to judge in
+#                                        this environment, or nothing
+#
+# The push hook asks (`run_gates` in prepush-gates.sh):
+#   gate_table.py given                  the variables of this environment that
+#                                        name what some gate judges and that its
+#                                        unit is given, one a line
+#
 # Run with `python3 -I`: no directory goes on `sys.path`, so the
 # interpreter lists neither this directory nor the working one to import the
 # standard library, and the run reads the files named above and no others.
@@ -58,6 +68,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 import re
 import sys
 import types
@@ -364,6 +375,61 @@ def closure_order(slugs, table) -> list[str]:
     return run_order(want, table)
 
 
+# ── What a gate has nothing to judge without ──────────────────────
+#
+# Some gates judge more than a tree: the commits a push publishes, the cache of
+# a fleet. A run that is given none has nothing the gate could be right or wrong
+# about, so the gate is no unit of a plan and no pass of a run. Until 2026-12-24
+# only its script knew: `generated-deterministic`, which compares with a fleet
+# cache no machine has yet, was planned in every landing with the memory of a
+# generator build, waited 55 minutes for it once, and ended 0 after 0.34 s.
+#
+# So the entry says it as data. `nothing_to_judge_without` maps each variable
+# that names something the gate judges to the words that end the sentence "it
+# was given no <variable>, ...": what it names, and how a run comes by one. What
+# selects gates leaves out one whose variable is not given and names it with
+# those words (`split_lacking` in gate_registry.py), and the script of a gate
+# named by hand skips with them (`sce_gate_requires_subject`), so the reason is
+# written once. A tool or a host that is missing is no such thing: the gate has
+# its subject and cannot read it here, which bx answers with another machine
+# (`needs`, `packages`, a status 3).
+#
+# `caller_env` names the variables of its caller a unit of the gate is given
+# (`env` of a plan line, bx RFC 0020, section 4.4), since a unit starts from none
+# of them: those above, and any beside them that change what they mean.
+
+
+def lacking(slug: str, table, given) -> str:
+    """Why `slug` has nothing to judge in a run given the variables `given`,
+    or "" when the run has every one its entry names."""
+    return "; ".join(
+        f"it was given no {name}, {why}" for name, why
+        in table[slug].get("nothing_to_judge_without", {}).items()
+        if name not in given)
+
+
+def subject_names(table) -> set[str]:
+    """Every variable an entry of `table` has nothing to judge without."""
+    return {name for slug in table
+            for name in table[slug].get("nothing_to_judge_without", {})}
+
+
+def caller_subjects(table) -> set[str]:
+    """Those of `subject_names` a unit takes from its caller (`caller_env`);
+    any other is the runner's own to hand on, as the commits of a change are."""
+    return {name for slug in table
+            for name in table[slug].get("nothing_to_judge_without", {})
+            if name in table[slug].get("caller_env", [])}
+
+
+def set_here(names, environ=None) -> set[str]:
+    """Those of `names` that `environ` (this process's environment unless
+    given) sets, an empty value counting as none, as the programs that read
+    them count it."""
+    environ = os.environ if environ is None else environ
+    return {name for name in names if environ.get(name)}
+
+
 def container_placement(order, table) -> list[tuple[str, str, str]]:
     """Where each gate of a run in `order` runs: `(where, slug, containerfile)`.
 
@@ -526,12 +592,23 @@ def container_options(spec: Mapping) -> list[str]:
 def main(argv: list[str]) -> int:
     """The runner's questions; see the header for each."""
     if not argv or argv[0] not in ("order", "placement", "shard-env",
-                                   "container-env", "container-options"):
+                                   "container-env", "container-options",
+                                   "nothing-to-judge", "given"):
         print("usage: gate_table.py order|placement|shard-env|container-env|"
-              "container-options <slug>...", file=sys.stderr)
+              "container-options|nothing-to-judge <slug>... | given",
+              file=sys.stderr)
         return 2
     question, slugs = argv[0], argv[1:]
     table = EntryTable()
+    if question == "given":
+        try:
+            names = caller_subjects(load_table())
+        except EntryError as exc:
+            print(f"gate: {exc}", file=sys.stderr)
+            return 2
+        for name in sorted(set_here(names)):
+            print(name)
+        return 0
     unknown = sorted(s for s in set(slugs) if s not in table)
     if unknown:
         # The runner's own words for a name it does not know: a hook, a lane
@@ -552,6 +629,11 @@ def main(argv: list[str]) -> int:
     elif question == "container-options":
         for option in container_options(table[slugs[0]]):
             print(option)
+    elif question == "nothing-to-judge":
+        why = lacking(slugs[0], table, set_here(subject_names({
+            slugs[0]: table[slugs[0]]})))
+        if why:
+            print(why)
     else:
         print(table[slugs[0]].get("shard_env", ""))
     return 0

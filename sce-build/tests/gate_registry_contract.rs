@@ -1768,7 +1768,10 @@ fn closure_of(mapping: &serde_json::Value, slug: &str) -> BTreeSet<String> {
 /// `formal-isolation` and `formal-parse` asked for 5 GiB while the cold
 /// build of the generator in their image took about ten, and ran out of
 /// memory at their limit. The plan of every gate is asked, and every gate
-/// that runs such a build must be run by one of its units.
+/// that runs such a build must be run by one of its units. A plan leaves out a
+/// gate it was given nothing to judge for (`nothing_to_judge_without` of its
+/// entry), so this one is given every such thing: a range, and each variable a
+/// unit takes from its caller.
 #[test]
 fn a_unit_that_builds_the_generator_asks_for_the_builds_peak() {
     let root = repo_root();
@@ -1806,7 +1809,26 @@ fn a_unit_that_builds_the_generator_asks_for_the_builds_peak() {
          little"
     );
 
-    let plan = registry_stdout(&root, &["--plan", "--rust", "1.0.0", "--all"]);
+    let given: BTreeSet<&str> = gates
+        .values()
+        .filter_map(|spec| {
+            let carried = spec["caller_env"].as_array()?;
+            let subjects = spec["nothing_to_judge_without"].as_object()?;
+            Some(
+                subjects
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|name| carried.iter().any(|c| c == name)),
+            )
+        })
+        .flatten()
+        .collect();
+    let mut ask = vec!["--plan", "--rust", "1.0.0", "--all"];
+    ask.extend(["--changed-in", "HEAD..HEAD"]);
+    for name in given {
+        ask.extend(["--given", name]);
+    }
+    let plan = registry_stdout(&root, &ask);
     let mut covered = BTreeSet::new();
     for line in plan.lines().filter(|l| !l.trim().is_empty()) {
         let unit: serde_json::Value = serde_json::from_str(line)

@@ -64,6 +64,11 @@
     "cache": True,
     "inputs": None,
     "commits": ["CHANGES"],
+    "nothing_to_judge_without": {
+        "SCE_GATE_CHANGE_RANGES":
+            "which holds the commits it judges: a push's plan and its lane hand "
+            "them over with --change-set <base>..<head>",
+    },
     # Its own script's, which reads git. Its unit asks for the build of the
     # generator it depends on as well, the largest figure of what it runs
     # (`unit_peak_gb` in gate_registry.py).

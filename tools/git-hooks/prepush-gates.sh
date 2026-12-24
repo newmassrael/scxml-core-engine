@@ -31,6 +31,14 @@
 # Through bx the push is the set of checks `prepush` (bx.toml), planned by the
 # runner from the same selection arguments an in-place run takes.
 #
+# bx runs that plan with an environment of its own, so a variable set here that
+# names what some gate judges (`SCE_FLEET_CACHE`; "A gate with nothing to
+# judge" in gate_registry.py) would be unknown to it, and the plan would leave
+# the gate out. The hook says such a name in the plan's words, `--given NAME`,
+# never its value, which bx reads itself and gives the unit. In place the runner
+# reads this environment. A table that cannot be asked is no push that was given
+# nothing: the push stops there, with 2, not measured.
+#
 # ## A line the landing queue judged is not judged again
 #
 # The integrator judges a candidate by running this hook for the landing push's
@@ -88,6 +96,9 @@ prepush_select_refs() {
 
 PREPUSH_VERDICT_FORMAT="bx-land-pre-push-verdict 1"
 
+# What says which variables name something a gate judges, beside this file.
+PREPUSH_GATE_TABLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate_table.py"
+
 # prepush_drop_judged_refs  (the gated refs on stdin, git's four words a line)
 #   -> sets PREPUSH_UNJUDGED_REFS, the lines the gates still walk, and
 #      PREPUSH_JUDGED_REFS, the lines `$BX_LAND_PRE_PUSH_VERDICT` names; says one
@@ -134,8 +145,18 @@ prepush_drop_judged_refs() {
 # `RUNNER` is the hook's path to scripts/gate, used when `$BX` does not name an
 # executable bx. The bx line is the one `gate_registry_contract` reads.
 run_gates() {
+    local names="" name=""
+    local -a given=()
     if [[ -n "${BX:-}" && -x "${BX}" ]]; then
-        "$BX" --checks prepush -- bash scripts/gate --plan "$@"
+        if ! names="$(python3 -I "$PREPUSH_GATE_TABLE" given)"; then
+            printf 'pre-push: %s could not say what this environment gives the gates to judge (above)\n' \
+                "$PREPUSH_GATE_TABLE" >&2
+            return 2
+        fi
+        while IFS= read -r name; do
+            [[ -n "$name" ]] && given+=(--given "$name")
+        done <<<"$names"
+        "$BX" --checks prepush -- bash scripts/gate --plan "$@" ${given[@]+"${given[@]}"}
     else
         "${RUNNER:?run_gates needs RUNNER, the path of scripts/gate}" "$@"
     fi

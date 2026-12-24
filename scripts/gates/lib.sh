@@ -155,6 +155,18 @@ sce_gate_skip() {
     exit 0
 }
 
+# Skip the gate where this run was given nothing for it to judge: a gate whose
+# entry names what that is (`nothing_to_judge_without`, "What a gate has nothing
+# to judge without" in tools/git-hooks/gate_table.py) calls this before anything
+# else, and the entry's words are the reason. A plan and a run that selects leave
+# such a gate out and name it, so only a run that named the gate comes here.
+sce_gate_requires_subject() {
+    local why
+    why="$(python3 -I "$SCE_REPO_ROOT/tools/git-hooks/gate_table.py" nothing-to-judge "$SCE_GATE_SLUG")" \
+        || sce_gate_cannot_run "the gate table could not say whether this run gives it anything to judge (above)"
+    [[ -z "$why" ]] || sce_gate_skip "nothing to judge: $why."
+}
+
 # Run a test suite whose cases skip on a missing tool unless SCE_REQUIRE_TOOLS
 # is set (`sce_build::toolchain::tools_are_required`, `require_all_or_warn`),
 # and fail the gate if it fails: `sce_gate_run_suite <label> <command...>`.

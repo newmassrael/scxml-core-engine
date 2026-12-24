@@ -20,13 +20,12 @@
 # the registry) and the lane resolves from the last run that reached a verdict.
 # The push hook and the lane therefore judge the same commits by one command.
 # Handed no range (`--all`, or slugs alone), there is no commit to judge: the
-# gate says so and skips, which a landing counts as could not run.
+# entry says so (`nothing_to_judge_without`), so a selection leaves the gate out
+# and a run that names it skips, which a landing counts as could not run.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-if [[ -z "${SCE_GATE_CHANGE_RANGES:-}" ]]; then
-    sce_gate_skip "handed no commits to judge: pass --change-set <base>..<head>, as a push's plan and the lane do."
-fi
+sce_gate_requires_subject
 read -r -a RANGES <<<"$SCE_GATE_CHANGE_RANGES"
 
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry

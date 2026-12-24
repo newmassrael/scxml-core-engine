@@ -44,6 +44,12 @@
 #  32. PREPUSH_FULL=1 plans every gate whatever the verdict names
 #  33. a judged main update beside a branch judges the branch alone, and not as a landing
 #
+# A plan bx runs sees no variable of the push, so the hook says which it sets (the whole hook):
+#  39. a variable that names what some gate judges is said to the plan by its name, never its value
+#  40. set to nothing, it is not
+#  41. in place, the runner reads the environment itself and is told nothing
+#  42. a gate table that cannot be asked stops the push with 2, and asks bx for nothing
+#
 # Usage: tools/git-hooks/test-prepush-gates.sh   (no network, no build; a few seconds)
 
 set -euo pipefail
@@ -134,6 +140,7 @@ hook_case() {
     (
         cd "$REPO"
         env -u BX -u PREPUSH_FULL -u SKIP_PREPUSH -u BX_FLEET_BIN -u BX_LAND_PRE_PUSH_VERDICT \
+            -u SCE_FLEET_CACHE -u SCE_FLEET_INSTANCE \
             BX_LAND_REFS_DESCRIPTION="$WORK/description.tsv" \
             PREPUSH_TEST_LOG="$LOG" \
             SCE_RESTRICTED_TERMS="$WORK/terms.txt" \
@@ -228,6 +235,36 @@ hook_case "32 PREPUSH_FULL plans every gate whatever the verdict names" 2 \
 hook_case "33 a judged main update beside a branch judges the branch alone" 0 \
     "$PLAN --changed-in $BASE..$TIP" "$MAIN"$'\n'"$TOPIC" \
     BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-main"
+
+# ── What this environment gives the gates to judge, said to a plan bx runs ───────────────────────
+#
+# `SCE_FLEET_CACHE` names the fleet cache `generated-deterministic` compares with, and
+# `SCE_FLEET_INSTANCE` only which part of it, which no gate waits for. 39 turns red on a hook that
+# says nothing or says a value, 40 on one that says a name set to nothing, 42 on one that takes a
+# table it could not read for a push that was given nothing.
+hook_case "39 a variable that names what some gate judges is said to the plan by its name" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP --given SCE_FLEET_CACHE" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 SCE_FLEET_CACHE=http://fleet.invalid SCE_FLEET_INSTANCE=one
+hook_case "40 set to nothing, it is not said" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 SCE_FLEET_CACHE=
+hook_case "41 in place, the runner reads the environment itself" 0 \
+    "runner --landing --changed-in $BASE..$TIP" "$MAIN" SCE_FLEET_CACHE=http://fleet.invalid
+# The function alone, since a hook whose table is gone from its tree stops earlier, at the tree that
+# is not the pushed commit's.
+: >"$LOG"
+table_rc=0
+(
+    export PREPUSH_TEST_LOG="$LOG" PREPUSH_TEST_BX_RC=0
+    BX="$WORK/bin/bx" PREPUSH_GATE_TABLE="$WORK/no-table.py" run_gates --landing
+) >"$WORK/hook.out" 2>&1 || table_rc=$?
+if [[ "$table_rc" == 2 && ! -s "$LOG" ]] && grep -q 'could not say what this environment gives' "$WORK/hook.out"; then
+    pass "42 a gate table that cannot be asked stops the push with 2, and asks bx for nothing"
+else
+    fail "42 a gate table that cannot be asked stops the push with 2, and asks bx for nothing" \
+        "run_gates ended $table_rc having asked '$(cat "$LOG")'; its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
 
 # ── A landing counts no skip as a pass (scripts/gates/lib.sh) ────────────────────────────────────
 #

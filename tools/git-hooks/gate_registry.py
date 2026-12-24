@@ -154,7 +154,10 @@ from trigger_globs import (  # noqa: E402
 # file each is in, the tests marked `#[ignore]` that the gate's script runs
 # by name with `--ignored`, since they need what only that gate has; the
 # self-test (`ignored-tests-are-run`) holds each to its file and the script
-# ("Tests marked #[ignore]", below).
+# ("Tests marked #[ignore]", below). `nothing_to_judge_without` maps a variable
+# that names what the gate judges to the words saying so, and a run given none
+# leaves the gate out ("A gate with nothing to judge", below); `caller_env` names
+# the variables of its caller a unit of the gate is given.
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -3679,6 +3682,150 @@ def name_audited(repo_root: Path, slugs) -> None:
               f"{why_audited(slug, platforms)}", file=sys.stderr)
 
 
+# ── A gate with nothing to judge ──────────────────────────────────
+#
+# A gate whose entry says what it has nothing to judge without
+# (`nothing_to_judge_without`, "What a gate has nothing to judge without" in
+# gate_table.py) is neither a unit of a plan nor a gate of a run that was given
+# none of it: a unit would hold a machine's memory to say nothing, and its end
+# would read as a pass. `select` and `matched` stay functions of the change, so
+# what a change reaches is one answer on every machine; what a run was given is
+# applied where a selection becomes a plan (`print_plan`) or a run (`run_cli`),
+# and each gate left out is named beside the ones left to hosted CI.
+#
+# What a run was given:
+#   * the commits of a change (`RANGES_VARIABLE`): the ranges of a plan or of
+#     the run. A landing is of commits, so one handed none keeps the gate, whose
+#     unit then ends 3: that caller lost what it had to say, and a landing that
+#     judged no commit is not one that had none to judge;
+#   * a name its unit takes from its caller (`caller_env`), by the environment, and to a plan by `--given NAME` too:
+#     bx runs a plan with an environment of its own, so the push hook reads what
+#     its environment sets and says it in the plan's words (`run_gates`). The
+#     unit is then given the variable by its name.
+#
+# A gate named by hand runs and says why it judges nothing. A plan of it is a
+# unit whose result is known, "not measured", so nothing waits for a machine and
+# nothing passes.
+#
+# Such a gate is nobody's dependency, discharges no obligation and judges no
+# action's check or oracle (`subject_failures`): each of those reads a gate that
+# did not fail as one that judged, and this one may not have.
+# `a-gate-with-nothing-to-judge-is-no-unit-and-no-pass` in the self-test holds
+# all of it.
+RANGES_VARIABLE = "SCE_GATE_CHANGE_RANGES"
+# The status bx reports for a unit whose plan decided it can have no verdict
+# (`Decided` in bx's checks.rs, with `unmeasured` true).
+KNOWN_UNMEASURED = 2
+
+
+def given_subjects(changes=(), landing=False, asked=(), environ=None) -> set[str]:
+    """The names of `nothing_to_judge_without` a plan or a run is given: those
+    `environ` sets (this process's unless given), those `asked` names, and
+    the commits of a change for `changes` or a landing."""
+    given = gate_table.set_here(gate_table.caller_subjects(GATES), environ)
+    given |= set(asked)
+    if changes or landing:
+        given.add(RANGES_VARIABLE)
+    return given
+
+
+def split_lacking(selected, given, table=None) -> tuple[set[str], dict[str, str]]:
+    """`(judged, lacking)`: the gates of `selected` that have something to judge
+    given the names `given`, and why each other one has nothing. What a gate
+    left out depends on stays, as `drop_ci_only` keeps it."""
+    table = GATES if table is None else table
+    lacking = {slug: why for slug in selected
+               if (why := gate_table.lacking(slug, table, given))}
+    return set(selected) - set(lacking), lacking
+
+
+def name_lacking(lacking: dict[str, str]) -> None:
+    """Say on stderr, a line a gate, which gates have nothing to judge here."""
+    for slug in run_order(lacking):
+        print(f"  NOT JUDGED HERE, it has nothing to judge: {slug}: "
+              f"{lacking[slug]}", file=sys.stderr)
+
+
+def nothing_to_judge(slug: str, why: str) -> dict:
+    """The unit of a gate a plan names and that has nothing to judge: no
+    verdict, and known before anything runs."""
+    return {"name": slug, "result": {"exit": KNOWN_UNMEASURED,
+                                     "unmeasured": True,
+                                     "note": f"nothing to judge: {why}"}}
+
+
+def subject_failures(table, script_of, check_actions=None) -> list[str]:
+    """What breaks a `nothing_to_judge_without` or a `caller_env` of `table`,
+    each failure one sentence. `script_of` gives a slug's script code, and
+    `check_actions` (`CHECK_ACTIONS` unless given) the gates that judge an
+    action's check."""
+    check_actions = CHECK_ACTIONS if check_actions is None else check_actions
+    failures = []
+    for slug, spec in sorted(table.items()):
+        subjects = spec.get("nothing_to_judge_without")
+        carried = spec.get("caller_env")
+        asks = "sce_gate_requires_subject" in script_of(slug).split()
+        if carried is not None and (
+                not isinstance(carried, list) or not carried
+                or len(set(carried)) != len(carried)
+                or not all(CONTAINER_ENV_NAME.match(name) for name in carried)):
+            failures.append(f"{slug} declares caller_env={carried!r}; it is a "
+                            f"non-empty list of variables, each once")
+            continue
+        if spec.get("container"):
+            unhanded = sorted(set(carried or [])
+                              - set(spec.get("container_env") or []))
+            if unhanded:
+                failures.append(f"{slug} runs in an image that is not handed "
+                                f"{unhanded} of its caller_env (container_env)")
+        if asks != (subjects is not None):
+            failures.append(
+                f"{slug} "
+                + ("declares nothing_to_judge_without and its script never calls "
+                   "sce_gate_requires_subject, so named by hand it runs with "
+                   "nothing to judge" if subjects is not None else
+                   "calls sce_gate_requires_subject and declares no "
+                   "nothing_to_judge_without, so a plan holds it whatever it "
+                   "was given"))
+        if subjects is None:
+            continue
+        if not isinstance(subjects, dict) or not subjects or not all(
+                CONTAINER_ENV_NAME.match(name) and isinstance(why, str)
+                and why.startswith("which ") and len(why) >= 30
+                for name, why in subjects.items()):
+            failures.append(f"{slug} declares nothing_to_judge_without="
+                            f"{subjects!r}; it maps each variable to the words "
+                            f"that end \"it was given no <variable>, ...\", "
+                            f"which begin with `which`")
+            continue
+        for name in subjects:
+            if name == RANGES_VARIABLE:
+                if "CHANGES" not in spec.get("commits", []):
+                    failures.append(f"{slug} has nothing to judge without the "
+                                    f"commits of a change and does not declare "
+                                    f"commits=['CHANGES'], so no unit of it is "
+                                    f"handed them")
+            elif name not in (carried or []):
+                failures.append(f"{slug} has nothing to judge without {name} and "
+                                f"its caller_env does not name it, so a unit of "
+                                f"it is not given what the plan was")
+        relied_on = sorted(other for other in table
+                           if slug in transitive_deps(other, table))
+        if relied_on:
+            failures.append(f"{relied_on} depend on {slug}, which may have had "
+                            f"nothing to judge; what they need of it has to be "
+                            f"a gate that always judges")
+        if spec.get("discharges_obligations"):
+            failures.append(f"{slug} discharges obligations and may have nothing "
+                            f"to judge, so an obligation would stand undischarged "
+                            f"with no gate red")
+        if spec.get("oracles_written_by") or slug in check_actions.values():
+            failures.append(f"{slug} judges what an action writes or checks and "
+                            f"may have nothing to judge, so the action would be "
+                            f"judged by nothing")
+    return failures
+
+
 def container_placement(order, table=None) -> list[tuple[str, str, str]]:
     """Where each gate of a run in `order` runs (`container_placement` in
     gate_table.py, which the runner asks)."""
@@ -4575,7 +4722,8 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     `IMAGE_BUILD_PEAK_GB` for a unit of a gate in an image, `unit_peak_gb`), and
     `parallelism` the largest `parallelism`. `needs` and `packages` are the union of what the
     gates it runs name in theirs, sorted, and absent when there is none, as bx
-    reads an absent key.
+    reads an absent key; `env` is the same of their `caller_env`, the
+    variables of its caller bx gives the unit and keys it on.
     """
     table = GATES if table is None else table
     for name in ([head] if head is not None else []) \
@@ -4641,6 +4789,10 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
                 wanted = {item for s in closure for item in table[s].get(key, [])}
                 if wanted:
                     unit[key] = sorted(wanted)
+            carried = {name for s in closure
+                       for name in table[s].get("caller_env", [])}
+            if carried:
+                unit["env"] = sorted(carried)
             # A unit that reads history, HEAD's or a range's, runs in a copy of
             # the tree at the tree's commit, with its history (bx RFC 0088 7.1,
             # `commit`); without it the copy's HEAD is a commit bx makes of the
@@ -7539,6 +7691,11 @@ def self_test(repo_root: Path) -> int:
                                                 *argv]))
         return status, out.getvalue(), err.getvalue()
 
+    # The gates whose subject only a caller gives, which no plan or run of the
+    # cases below is given unless the case says so ("A gate with nothing to
+    # judge"); the environment those cases read is cleared of the names.
+    unsupplied = {s for s in GATES if gate_table.caller_subjects({s: GATES[s]})}
+
     def check(label, changed, want_full=None, want_has=(), want_lacks=(),
               want_unreached=(), want_owed=()):
         nonlocal cases
@@ -7568,10 +7725,11 @@ def self_test(repo_root: Path) -> int:
         # it with `--landing`, so the case asks the same command line; a
         # selection that branched on a landing again turns this red.
         _, landed, _ = cli("--changed", *changed, "--landing")
-        if landed.splitlines() != keys:
+        judged = [k for k in keys if k not in unsupplied]
+        if landed.splitlines() != judged:
             failures.append(
                 f"{label}: an update to main selects {landed.split()}, not "
-                f"what any push selects: {keys}")
+                f"what any push selects: {judged}")
         # And what it leaves out, every reached `ci_only` gate, is named as
         # hosted CI's to audit after landing (`--ci-owed`, as the hook asks).
         if want_owed:
@@ -7905,13 +8063,14 @@ def self_test(repo_root: Path) -> int:
     ci_only_gates = {s for s in GATES if GATES[s].get("ci_only")}
     unclassified = ["some_new_top_level_dir/thing.txt"]
     full_keys = cli("--changed", *unclassified, "--landing")[1].split()
-    if set(full_keys) != set(GATES) - ci_only_gates:
+    judged_there = set(GATES) - ci_only_gates - unsupplied
+    if set(full_keys) != judged_there:
         failures.append(
             f"landing: an unclassified path on an update to main runs "
-            f"{len(full_keys)} gate(s), not the {len(GATES) - len(ci_only_gates)} "
-            f"that are not ci_only; missing="
-            f"{sorted(set(GATES) - ci_only_gates - set(full_keys))} "
-            f"extra={sorted(set(full_keys) & ci_only_gates)}")
+            f"{len(full_keys)} gate(s), not the {len(judged_there)} that are not "
+            f"ci_only and have something to judge; missing="
+            f"{sorted(judged_there - set(full_keys))} "
+            f"extra={sorted(set(full_keys) - judged_there)}")
     if left_out(repo_root, unclassified) != ci_only_gates:
         failures.append(
             f"landing: what an update to main leaves out is "
@@ -7939,13 +8098,14 @@ def self_test(repo_root: Path) -> int:
     for unit in (json.loads(ln) for ln in full_text.splitlines() if ln.strip()):
         gate = unit_gate(unit["name"])
         full_covered |= {gate} | transitive_deps(gate)
-    if status != 0 or full_covered != set(GATES) - off_fleet - audited:
+    left_there = off_fleet | audited | unsupplied
+    if status != 0 or full_covered != set(GATES) - left_there:
         failures.append(
             f"full-landing: --plan --all --landing ended {status} covering "
             f"{len(full_covered)} gate(s), not every gate but the ones off the "
-            f"fleet and the audited ones; missing="
-            f"{sorted(set(GATES) - off_fleet - audited - full_covered)} "
-            f"extra={sorted(full_covered & (off_fleet | audited))}")
+            f"fleet, the audited ones and the ones with nothing to judge; "
+            f"missing={sorted(set(GATES) - left_there - full_covered)} "
+            f"extra={sorted(full_covered & left_there)}")
     for slug in sorted(off_fleet | audited):
         if f"after landing: {slug} " not in full_err:
             failures.append(
@@ -7964,7 +8124,7 @@ def self_test(repo_root: Path) -> int:
         status, dry_text, dry_err = cli("--plan", "--rust", "1.0.0", "--all")
         _, full_given_text, _ = cli("--plan", "--rust", "1.0.0", "--all",
                                     "--landing")
-    landable = drop_ci_only(set(GATES))
+    landable = drop_ci_only(set(GATES)) - unsupplied
     for slug in list(landable):
         landable |= transitive_deps(slug)
     dry_covered: set[str] = set()
@@ -8028,7 +8188,8 @@ def self_test(repo_root: Path) -> int:
                           "--changed", *pre_change)
     pre_units = [json.loads(ln) for ln in pre_text.splitlines() if ln.strip()]
     pre_reached = matched(repo_root, pre_change)[0]
-    pre_wanted = drop_hosted_only(pre_reached, fleet_platforms(repo_root))
+    pre_wanted = drop_hosted_only(pre_reached, fleet_platforms(repo_root)) \
+        - unsupplied
     pre_covered: set[str] = set()
     for unit in pre_units:
         gate = unit_gate(unit["name"])
@@ -13327,6 +13488,180 @@ def self_test(repo_root: Path) -> int:
             f"plan-empty: an empty selection is planned as {plan_units(set())} "
             f"and said as {empty}")
 
+    # a-gate-with-nothing-to-judge-is-no-unit-and-no-pass ("A gate with nothing
+    # to judge"). Four readings: the declarations of the table, and of tables
+    # of the case's own that break each rule; what `--all`, a change and a
+    # landing select, given the subject and not; a plan of the gate by name;
+    # and the gate library's own words, by which such a gate skips. Red when a
+    # selection holds the gate without its subject or drops it in silence, when
+    # its unit is not given the variable, when a plan of it by name passes or
+    # waits for a machine, or when the library lets it go on.
+    cases += 1
+
+    def subject_script_of(slug):
+        path = gate_script(repo_root, slug)
+        return script_code(path) if path.is_file() else ""
+
+    failures.extend(f"nothing-to-judge: {f}"
+                    for f in subject_failures(GATES, subject_script_of))
+    subject_words = "which names the thing this gate judges, on a machine that has it"
+    subject_gate = {"nothing_to_judge_without": {"PROBE_THING": subject_words},
+                    "caller_env": ["PROBE_THING", "PROBE_PART"]}
+    ranges_gate = {"nothing_to_judge_without": {RANGES_VARIABLE: subject_words},
+                   "commits": ["CHANGES"]}
+    for label, spec, others, wanted in (
+            ("a subject the caller gives", subject_gate, {}, []),
+            ("the commits of a change", ranges_gate, {}, []),
+            ("a gate that always judges", {}, {}, []),
+            ("no words", {**subject_gate, "nothing_to_judge_without":
+                          {"PROBE_THING": "which is"}}, {}, ["maps each variable"]),
+            ("a name that is no variable",
+             {"nothing_to_judge_without": {"probe": subject_words}}, {},
+             ["maps each variable"]),
+            ("a unit that is not given the name",
+             {"nothing_to_judge_without": {"PROBE_THING": subject_words}}, {},
+             ["its caller_env does not name it"]),
+            ("commits no unit is handed",
+             {"nothing_to_judge_without": {RANGES_VARIABLE: subject_words}}, {},
+             ["does not declare commits=['CHANGES']"]),
+            ("an image not handed the name", {**subject_gate, "container": "c",
+                                              "container_env": ["PROBE_THING"]},
+             {}, ["not handed ['PROBE_PART']"]),
+            ("a caller_env that is no list of names", {"caller_env": "PROBE"}, {},
+             ["non-empty list of variables"]),
+            ("another gate's dependency", subject_gate,
+             {"near": {"deps": ["probe"]}, "far": {"deps": ["near"]}},
+             ["['far', 'near'] depend on probe"]),
+            ("a discharge", {**subject_gate, "discharges_obligations": True}, {},
+             ["would stand undischarged"]),
+            ("an action's oracles", {**subject_gate, "oracles_written_by": "act"},
+             {}, ["judges what an action writes or checks"])):
+        table = {"probe": spec, **others}
+        found = subject_failures(
+            table, lambda slug, table=table: "sce_gate_requires_subject"
+            if "nothing_to_judge_without" in table[slug] else "", {})
+        if len(found) != len(wanted) \
+                or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"nothing-to-judge: {label} gave {found}, not {wanted}")
+    for label, table, code, pairs, wanted in (
+            ("a script that does not ask", {"probe": subject_gate}, "true", {},
+             "never calls sce_gate_requires_subject"),
+            ("a script that asks for nothing declared", {"probe": {}},
+             "sce_gate_requires_subject", {}, "declares no nothing_to_judge_without"),
+            ("an action's check", {"probe": subject_gate},
+             "sce_gate_requires_subject", {"act": "probe"},
+             "judges what an action writes or checks")):
+        found = subject_failures(table, lambda _slug, code=code: code, pairs)
+        if len(found) != 1 or wanted not in found[0]:
+            failures.append(f"nothing-to-judge: {label} gave {found}, not one "
+                            f"that says {wanted!r}")
+
+    # The live table's own gates, asked as the hook, a hand and bx ask.
+    of_commits = {s for s in GATES if RANGES_VARIABLE
+                  in GATES[s].get("nothing_to_judge_without", {})}
+    if not unsupplied or not of_commits:
+        failures.append("nothing-to-judge: no gate has nothing to judge without "
+                        "a variable of its caller or without the commits of a "
+                        "change, so what follows reads nothing; pick others")
+    caller_names = sorted(gate_table.caller_subjects(GATES))
+    told = [word for name in caller_names for word in ("--given", name)]
+    commits = ("--changed-in", "HEAD..HEAD")
+
+    def planned_gates(text):
+        units = {}
+        for unit in (json.loads(ln) for ln in text.splitlines() if ln.strip()):
+            units[unit_gate(unit["name"])] = unit
+        return units
+
+    every = ("--plan", "--rust", "1.0.0", "--all")
+    for label, argv, values, held, left in (
+            ("a plan given nothing", every, {}, set(), unsupplied | of_commits),
+            ("a plan told of the names", (*every, *told), {}, unsupplied,
+             of_commits),
+            ("a plan whose environment sets the names", every,
+             dict.fromkeys(caller_names, "x"), unsupplied, of_commits),
+            ("a plan whose environment sets them to nothing", every,
+             dict.fromkeys(caller_names, ""), set(), unsupplied | of_commits),
+            ("a plan of a range", (*every, *commits), {}, of_commits, unsupplied),
+            ("a plan whose environment alone names a range", every,
+             {RANGES_VARIABLE: "a..b"}, set(), unsupplied | of_commits),
+            ("a landing handed no range", (*every, "--landing"), {}, of_commits,
+             unsupplied),
+            ("a run given nothing", ("--all",), {}, set(),
+             unsupplied | of_commits),
+            ("a run whose environment sets the names", ("--all",),
+             dict.fromkeys(caller_names, "x"), unsupplied, of_commits),
+            ("a run of a range", ("--all",), {RANGES_VARIABLE: "a..b"},
+             of_commits, unsupplied)):
+        with environment(gate_table.subject_names(GATES), values):
+            status, text, err = cli(*argv)
+        units = planned_gates(text) if "--plan" in argv else \
+            dict.fromkeys(text.split(), {})
+        said = {s for s in GATES
+                if f"it has nothing to judge: {s}: it was given no " in err}
+        if status != 0 or not held <= set(units) or left & set(units) \
+                or said != left:
+            failures.append(
+                f"nothing-to-judge: {label} ended {status}, holding "
+                f"{sorted((held | left) & set(units))} and naming {sorted(said)} "
+                f"as left out; it holds {sorted(held)} and names {sorted(left)}")
+        for slug in unsupplied & set(units) if "--plan" in argv else ():
+            if units[slug].get("env") != sorted(GATES[slug]["caller_env"]) \
+                    or "argv" not in units[slug]:
+                failures.append(
+                    f"nothing-to-judge: {label} plans {slug} as {units[slug]}, "
+                    f"without the variables of its caller by name")
+    for slug in sorted(unsupplied | of_commits):
+        status, text, _ = cli("--plan", "--rust", "1.0.0", "--named", slug)
+        units = [json.loads(ln) for ln in text.splitlines() if ln.strip()]
+        known = units[0].get("result", {}) if units else {}
+        if status != 0 or [u["name"] for u in units] != [slug] \
+                or known.get("exit") != KNOWN_UNMEASURED \
+                or known.get("unmeasured") is not True \
+                or "it was given no " not in known.get("note", ""):
+            failures.append(f"nothing-to-judge: a plan of {slug} by name ended "
+                            f"{status} with {units}, not one unit that is not "
+                            f"measured and says why")
+    for name in ("PROBE_THING", RANGES_VARIABLE):
+        status, text, err = cli(*every, "--given", name)
+        if status != 2 or text.strip() or name not in err:
+            failures.append(f"nothing-to-judge: --given {name} ended {status} and "
+                            f"planned {len(text.splitlines())} unit(s); it is no "
+                            f"variable a caller gives a gate to judge")
+
+    def asked_table(*argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = gate_table.main(list(argv))
+        return status, out.getvalue().split("\n")[:-1]
+
+    for values, wanted in (({}, []), (dict.fromkeys(caller_names, "x"), caller_names),
+                           (dict.fromkeys(caller_names, ""), []),
+                           ({RANGES_VARIABLE: "a..b"}, [])):
+        with environment(gate_table.subject_names(GATES), values):
+            answer = asked_table("given")
+        if answer != (0, wanted):
+            failures.append(f"nothing-to-judge: gate_table.py given answers "
+                            f"{answer} where {sorted(values)} are set to "
+                            f"{sorted(set(values.values()))}, not {wanted}")
+    subject_probe = ('source scripts/gates/lib.sh; SCE_GATE_SLUG="$1"; '
+                     'sce_gate_requires_subject; exit 9')
+    for slug in sorted(unsupplied | of_commits):
+        name = next(iter(GATES[slug]["nothing_to_judge_without"]))
+        for values, wanted in (({}, 0), ({"SCE_GATE_LANDING": "1"},
+                                         UNIT_COULD_NOT_RUN), ({name: "x"}, 9)):
+            with environment({*gate_table.subject_names(GATES),
+                              "SCE_GATE_LANDING"}, values):
+                ran = subprocess.run(["bash", "-c", subject_probe, "bash", slug],
+                                     cwd=repo_root, capture_output=True,
+                                     text=True, check=False)
+            if ran.returncode != wanted or (
+                    wanted != 9 and f"it was given no {name}" not in ran.stderr):
+                failures.append(
+                    f"nothing-to-judge: the gate library, for {slug} given "
+                    f"{values}, ended {ran.returncode}, not {wanted}: "
+                    f"{ran.stderr.strip()}")
+
     # every-rust-toolchain-is-declared-pinned-and-named-by-its-units. The
     # tables, the pins, the packages' rust-version lines and the units that
     # need each table, held to one another (see "The Rust toolchains bx.toml
@@ -14170,6 +14505,15 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     except ValueError as exc:
         print(f"gate_registry: --changed-in {exc}", file=sys.stderr)
         return 2
+    asked = args.given or []
+    unknown_names = sorted(set(asked) - gate_table.caller_subjects(GATES))
+    if unknown_names:
+        print(f"gate_registry: --given takes a variable some gate has nothing to "
+              f"judge without and its unit is given (nothing_to_judge_without "
+              f"and caller_env in its entry), which {' and '.join(unknown_names)} "
+              f"is not; the commits of a change are given with --changed-in",
+              file=sys.stderr)
+        return 2
     # What a landing leaves to hosted CI, named on stderr below so the
     # judgment says which gates it did not measure.
     audited: list[str] = []
@@ -14181,11 +14525,7 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
         reason = (f"every gate a landing can select, as a landing's "
                   f"({base[:12]}..{tip[:12]}, bx's plan parameters)")
     elif args.all:
-        selected, reason = set(GATES), "every gate (--all)"
-        if args.landing:
-            audited = hosted_only(repo_root, selected)
-            selected = drop_hosted_only(selected, fleet_platforms(repo_root))
-            reason = "every gate the fleet can run (--all --landing)"
+        selected, reason, audited = every_gate(repo_root, args.landing)
     elif args.named:
         unknown = sorted(set(args.named) - set(GATES))
         if unknown:
@@ -14193,8 +14533,6 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
                   file=sys.stderr)
             return 2
         selected = set(args.named)
-        for slug in args.named:
-            selected |= transitive_deps(slug)
         reason = "the named gate(s): " + " ".join(args.named)
     else:
         if args.changed is not None:
@@ -14213,6 +14551,16 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
             audited = ci_owed(repo_root, changed)
             reason += ", as a landing's (--landing)"
 
+    judged, lacking = split_lacking(
+        selected, given_subjects(changes, landing, asked, environ))
+    if lacking and not args.named:
+        reason += (f", less {' '.join(run_order(lacking))}, which has nothing to "
+                   f"judge here")
+    selected = judged
+    if args.named:
+        # What a gate that judges nothing depends on is run for nothing.
+        for slug in judged:
+            selected = selected | transitive_deps(slug)
     tree_is_head = tracked_tree_is_head(repo_root)
     head = head_commit(repo_root)
     units = plan_units(selected, rust=args.rust, tree_is_head=tree_is_head,
@@ -14222,6 +14570,12 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
                        reads=gate_reads(repo_root))
     print(f"  selection: {reason}", file=sys.stderr)
     name_audited(repo_root, audited)
+    name_lacking(lacking)
+    untold = sorted(gate_table.caller_subjects({s: GATES[s] for s in lacking})
+                    - set(asked))
+    if untold:
+        print(f"  a plan bx runs sees no variable of its caller; one that is set "
+              f"is said with --given ({', '.join(untold)})", file=sys.stderr)
     if head is None:
         print("  git names no HEAD commit, so no unit that reads it keeps a "
               "verdict", file=sys.stderr)
@@ -14231,11 +14585,26 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     if not tree_is_head:
         print("  the tracked tree differs from HEAD, so no unit's verdict is "
               "kept", file=sys.stderr)
+    # A gate the plan was asked for by name is answered, though not as a pass.
+    if args.named:
+        units += [nothing_to_judge(slug, lacking[slug])
+                  for slug in run_order(lacking)]
     if not units:
         units = [nothing_to_verify(reason)]
     for unit in units:
         print(json.dumps(unit, sort_keys=True))
     return 0
+
+
+def every_gate(repo_root: Path, landing: bool):
+    """`(selected, reason, audited)`: what `--all` selects, for a plan and for a
+    run in place alike. As a landing's it is every gate the fleet can run, and
+    `audited` the ones it leaves to hosted CI (`drop_hosted_only`)."""
+    if not landing:
+        return set(GATES), "every gate (--all)", []
+    return (drop_hosted_only(set(GATES), fleet_platforms(repo_root)),
+            "every gate the fleet can run (--all --landing)",
+            hosted_only(repo_root, set(GATES)))
 
 
 def pre_land_selection(repo_root: Path, changed: list[str]):
@@ -14311,7 +14680,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "that the fleet can run, each unit planned as a "
                          "landing's so the queue keeps what passed")
     ap.add_argument("--all", action="store_true",
-                    help="with --plan: every gate, ci_only included")
+                    help="every gate, ci_only included, instead of a change's")
+    ap.add_argument("--given", action="append", metavar="NAME",
+                    help="with --plan: a variable that names what some gate "
+                         "judges (nothing_to_judge_without) is set where the "
+                         "plan was asked for; its value is not said, and bx "
+                         "gives it to the unit")
     ap.add_argument("--named", nargs="+", metavar="SLUG",
                     help="with --plan: these gates and what they depend on")
     ap.add_argument("--rust", metavar="RELEASE",
@@ -14329,7 +14703,9 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
         # The cases ask for plans as a push and a run by hand do, so the
         # parameters of a landing's dry plan, when the self-test runs inside
         # one, are not theirs; the case that plans as a dry plan sets them.
-        with plan_params({}):
+        # Neither is what this environment gives some gate to judge.
+        with plan_params({}), \
+                environment(gate_table.subject_names(GATES), {}):
             return self_test(repo_root)
 
     if args.mapping:
@@ -14382,11 +14758,20 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
 
     if args.plan:
         return print_plan(args, repo_root)
-    if args.all or args.named or args.rust is not None or args.changed_in \
-            or args.pre_land:
-        ap.error("--all, --named, --rust, --changed-in and --pre-land belong "
+    if args.named or args.rust is not None or args.changed_in \
+            or args.pre_land or args.given:
+        ap.error("--named, --rust, --changed-in, --pre-land and --given belong "
                  "to --plan")
         return 2
+
+    if args.all:
+        if args.changed is not None or args.changed_from or args.ci_owed \
+                or args.ci_unowed:
+            ap.error("--all selects every gate and takes no change")
+            return 2
+        selected, reason, audited = every_gate(repo_root, args.landing)
+        return print_selection(repo_root, run_order(selected), reason, audited,
+                               args.explain, args.landing)
 
     if args.changed is not None:
         changed = list(args.changed)
@@ -14395,7 +14780,8 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
             else args.changed_from.read_text(encoding="utf-8")
         changed = [ln.strip() for ln in text.splitlines() if ln.strip()]
     else:
-        ap.error("one of --changed / --changed-from / --self-test / --list is required")
+        ap.error("one of --changed / --changed-from / --all / --self-test / "
+                 "--list is required")
         return 2
 
     if args.ci_owed:
@@ -14411,14 +14797,30 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
         return 0
 
     keys, reason = select(repo_root, changed)
-    if args.explain:
-        print(f"  selection: {reason}"
-              + (", as a landing's (--landing)" if args.landing else ""),
-              file=sys.stderr)
-        if args.landing:
-            name_audited(repo_root, ci_owed(repo_root, changed))
-    for k in keys:
-        print(k)
+    if args.landing:
+        reason += ", as a landing's (--landing)"
+    return print_selection(
+        repo_root, keys, reason,
+        ci_owed(repo_root, changed) if args.landing and args.explain else [],
+        args.explain, args.landing)
+
+
+def print_selection(repo_root: Path, keys, reason: str, audited, explain: bool,
+                    landing: bool) -> int:
+    """The gates of `keys` a run in place runs, a slug a line in run order,
+    with the reason and what is left to hosted CI on stderr when `explain`
+    asks. A gate that has nothing to judge here is named there whether it asks
+    or not, since the list alone would not say it was left out. The commits of
+    the change are the runner's to hand on (`RANGES_VARIABLE`)."""
+    judged, lacking = split_lacking(keys, given_subjects(
+        os.environ.get(RANGES_VARIABLE, "").split(), landing))
+    if explain:
+        print(f"  selection: {reason}", file=sys.stderr)
+        name_audited(repo_root, audited)
+    name_lacking(lacking)
+    for slug in keys:
+        if slug in judged:
+            print(slug)
     return 0
 
 

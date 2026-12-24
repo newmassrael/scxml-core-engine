@@ -887,8 +887,10 @@ Item 8's first half is done (items 9 and 10: `sce_build::cli`, `sce_build::actio
     from an empty cache with the generator as keys name it (default features and `cli`; the
     comparer carries `remote-cache` besides, which no key names) and exits 1 on an entry that
     differs. `scripts/gates/generated-deterministic.sh` is that command over every declared
-    tree, registered with no workflow (no hosted runner reaches a site) and skipped, saying so,
-    until `SCE_FLEET_CACHE` names an instance.
+    tree, registered with no workflow (no hosted runner reaches a site). Until
+    `SCE_FLEET_CACHE` names an instance it has nothing to judge, so no plan holds it and each
+    plan says so (`nothing_to_judge_without` of its registry entry). Until 2026-12-24 every
+    landing planned it with the memory of a generator build, and it ended 0 having skipped.
 
 Still owed: the fleet cache itself, which is bx's (RFC 0049 section 4.11); with it, the
 `generated-deterministic` gate runs where a site is reachable, `regen-reproduces` retires

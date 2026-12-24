@@ -13,8 +13,9 @@
 #
 # The fleet is the REAPI instance `SCE_FLEET_CACHE` and `SCE_FLEET_INSTANCE`
 # name (the forward `bx-fleet site-tunnel <site>` opens, or a site's worker
-# port). Until bx's fleet cache exists no machine names one, and the gate
-# says it was skipped and passes: what it would compare does not exist yet.
+# port). Until bx's fleet cache exists no machine names one, and there is
+# nothing to compare: the entry says so (`nothing_to_judge_without`), so no
+# plan and no selection holds the gate, and a run that names it is skipped.
 # The half that needs no fleet, every declared tree materialized twice from
 # empty caches into two paths and compared, is
 # `a_declared_tree_reproduces_its_committed_tree` in the workspace suite.
@@ -26,10 +27,7 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-if [[ -z "${SCE_FLEET_CACHE:-}" ]]; then
-    sce_gate_step "skipped: SCE_FLEET_CACHE names no fleet cache, so there is no other machine's entry to compare with (docs/adr/0097, amendment 16)"
-    exit 0
-fi
+sce_gate_requires_subject
 
 cargo build --bin sce-codegen --features cli -p sce-build \
     || sce_gate_fail "sce-codegen build"

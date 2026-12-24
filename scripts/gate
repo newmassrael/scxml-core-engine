@@ -13,6 +13,9 @@
 #   scripts/gate --plan <selection>   print the bx check units for a selection
 #   scripts/gate --plan --pre-land A..B
 #                                     the units a session runs before it lands
+#   scripts/gate --plan --given NAME <selection>
+#                                     plan for a caller whose environment sets
+#                                     NAME, which names what some gate judges
 #   scripts/gate --landing ...        run or plan as the judgment of an update
 #                                     to main: the push's gates, no skip
 #   scripts/gate --rust <release> ... run on that installed Rust release only
@@ -65,6 +68,14 @@
 # landing's so the queue keeps what passed ("The set a session runs before it
 # lands" in the registry). It is a plan's selection and nothing else.
 #
+# A gate that has nothing to judge is in no selection. Some judge more than the
+# tree (the commits of a change, the cache of a fleet), and a run or a plan that
+# was given none of it leaves such a gate out and names it, with what it lacks
+# (`nothing_to_judge_without` of its entry; "A gate with nothing to judge" in
+# the registry). A run reads its own environment. A plan bx runs has another, so
+# its caller says which names its own sets with `--given`, never the values.
+# Named by hand, such a gate runs and says why it judges nothing.
+#
 # `--change-set` is how a plan's unit hands a gate that reads the change set
 # (`commits: ["CHANGES"]` in the registry) the push's ranges. It selects
 # nothing, unlike `--changed-in`: the plan already chose the gate, and the
@@ -105,6 +116,7 @@ MODE=""
 CHANGED_FILE=""
 CHANGED_RANGES=()
 CHANGE_SET_RANGES=()
+GIVEN=()
 PLAN=0
 RUST_WANT=""
 AT_WANT=""
@@ -130,8 +142,9 @@ while (( $# )); do
         --changed-in)   MODE="changed"; CHANGED_RANGES+=("$2"); shift ;;
         --pre-land)     MODE="changed"; PRE_LAND="${2:-}"; shift ;;
         --change-set)   CHANGE_SET_RANGES+=("${2:-}"); shift ;;
+        --given)        GIVEN+=(--given "${2:-}"); shift ;;
         --shard)        SHARD_WANT="${2:-}"; shift ;;
-        -h|--help)      sed -n '5,66p' "$0"; exit 0 ;;
+        -h|--help)      sed -n '5,69p' "$0"; exit 0 ;;
         -*)             printf 'gate: unknown option %s\n' "$1" >&2; exit 2 ;;
         *)              SLUGS+=("$1"); MODE="${MODE:-named}" ;;
     esac
@@ -149,6 +162,12 @@ fi
 # second answer to the question the plan exists to ask once.
 if (( PLAN )) && [[ -n "$RUST_WANT" ]]; then
     printf 'gate: --plan reads the Rust release itself; do not pass --rust with it\n' >&2
+    exit 2
+fi
+# A run reads what it is given in its own environment, where a gate it runs reads
+# it too, so a name said beside it would be a second answer.
+if (( ! PLAN && ${#GIVEN[@]} )); then
+    printf 'gate: --given says what the caller of a plan has; a run reads its own environment\n' >&2
     exit 2
 fi
 if (( PLAN )) && [[ "$MODE" == "list" || $MEASURE -eq 1 ]]; then
@@ -474,7 +493,7 @@ fi
 # machine. stdout is the plan and nothing else: every message above and below
 # goes to stderr.
 if (( PLAN )); then
-    PLAN_ARGS=(--repo-root "$REPO_ROOT" --plan "${LANDING_ARGS[@]}")
+    PLAN_ARGS=(--repo-root "$REPO_ROOT" --plan "${LANDING_ARGS[@]}" ${GIVEN[@]+"${GIVEN[@]}"})
     [[ -z "$PRE_LAND" ]] || PLAN_ARGS+=(--pre-land)
     case "$MODE" in
         all)     PLAN_ARGS+=(--all) ;;
@@ -504,20 +523,10 @@ case "$MODE" in
         exec python3 "$REGISTRY" --list --repo-root "$REPO_ROOT"
         ;;
     all)
-        # Captured and THEN split, for the reason the `named` branch gives. A
-        # full run as a landing's leaves out the gates the fleet cannot place
-        # or bound (`drop_hosted_only`), the answer `--plan --all --landing`
-        # gives.
-        if ! ORDER_TEXT="$(python3 - "$REGISTRY" "$REPO_ROOT" "$LANDING" <<'PYEOF'
-import runpy, sys
-from pathlib import Path
-mod = runpy.run_path(sys.argv[1])
-gates = set(mod["GATES"])
-if sys.argv[3] == "1":
-    gates = mod["drop_hosted_only"](gates, mod["fleet_platforms"](Path(sys.argv[2])))
-print("\n".join(mod["run_order"](gates)))
-PYEOF
-)"; then
+        # Captured and THEN split, for the reason the `named` branch gives. The
+        # registry's answer is the one `--plan --all` plans (`every_gate`).
+        if ! ORDER_TEXT="$(python3 "$REGISTRY" --repo-root "$REPO_ROOT" \
+                --all --explain "${LANDING_ARGS[@]}")"; then
             printf 'gate: the registry could not list every gate\n' >&2
             exit 2
         fi
@@ -526,19 +535,6 @@ PYEOF
         done <<<"$ORDER_TEXT"
         ;;
     changed)
-        # Captured and THEN split, for the reason the `named` branch below
-        # gives: `mapfile < <(cmd)` reports `mapfile`'s status, so a registry
-        # that failed here left `ORDER` empty, and an empty `ORDER` is the
-        # "no gate applies" exit 0 — a push told it had passed every gate
-        # because the one program choosing them had died.
-        if ! ORDER_TEXT="$(python3 "$REGISTRY" --repo-root "$REPO_ROOT" \
-                --changed-from "$CHANGED_FILE" --explain "${LANDING_ARGS[@]}")"; then
-            printf 'gate: the registry could not select gates for %s\n' "$CHANGED_FILE" >&2
-            exit 2
-        fi
-        while IFS= read -r _slug; do
-            [[ -n "$_slug" ]] && ORDER+=("$_slug")
-        done <<<"$ORDER_TEXT"
         # The change set decides WHICH gates run, and until now that was all
         # it decided — a gate could not see it, so a gate whose work is
         # per-path had to do all of it or none. `mutation-rounds` is the
@@ -555,10 +551,24 @@ PYEOF
         # The ranges themselves, when the set was named by commits, for a gate
         # whose unit is the commit and not the path (`formal-isolation`):
         # space-separated `<base>..<tip>`, and absent when the set came as a
-        # file of paths, which names no commit.
+        # file of paths, which names no commit. Before the question below, whose
+        # answer leaves out a gate this run gives nothing to judge.
         if (( ${#RANGES[@]} )); then
             export SCE_GATE_CHANGE_RANGES="${RANGES[*]}"
         fi
+        # Captured and THEN split, for the reason the `named` branch below
+        # gives: `mapfile < <(cmd)` reports `mapfile`'s status, so a registry
+        # that failed here left `ORDER` empty, and an empty `ORDER` is the
+        # "no gate applies" exit 0 — a push told it had passed every gate
+        # because the one program choosing them had died.
+        if ! ORDER_TEXT="$(python3 "$REGISTRY" --repo-root "$REPO_ROOT" \
+                --changed-from "$CHANGED_FILE" --explain "${LANDING_ARGS[@]}")"; then
+            printf 'gate: the registry could not select gates for %s\n' "$CHANGED_FILE" >&2
+            exit 2
+        fi
+        while IFS= read -r _slug; do
+            [[ -n "$_slug" ]] && ORDER+=("$_slug")
+        done <<<"$ORDER_TEXT"
         ;;
     named)
         # Named gates still get their dependency closure and the derived
@@ -605,7 +615,9 @@ PYEOF
 esac
 
 if (( ${#ORDER[@]} == 0 )); then
-    printf 'gate: no gate applies — nothing to verify\n' >&2
+    # The registry said above which gate it left out for having nothing to
+    # judge, if any: none of them passed.
+    printf 'gate: no gate applies with anything to judge — nothing to verify\n' >&2
     exit 0
 fi
 
