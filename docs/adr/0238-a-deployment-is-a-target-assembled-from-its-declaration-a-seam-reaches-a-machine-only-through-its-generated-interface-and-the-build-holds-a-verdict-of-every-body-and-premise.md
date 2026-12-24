@@ -10,7 +10,8 @@
 - Amends, as the steps below land: `docs/SCE_SERVER_DEPLOY.md` ("SCE builds no server program", step 7); ADR 0237 Q3's
   last bullet, for a consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record) and
   sections 6.1 and 6.3 (step 2).
-- Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2").
+- Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2"); step 3 on
+  2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet.
 
 ## Context
 
@@ -241,6 +242,12 @@ Each step lands with the test that is red without it.
    Kani, CBMC and Verus by the digests `toolchain.json` pins, through `formal install`'s one implementation; the landing
    judge refuses an assumption its base did not have. *Accepted when*: a verdict action runs with no tool outside its
    declared inputs, and a candidate that adds an assumption is refused naming it.
+   Tests: `a_verdict_is_reached_with_nothing_the_run_does_not_declare`,
+   `an_input_a_run_does_not_declare_is_named_and_nothing_is_judged` and, by the pinned tools in the gate
+   `formal-seams`, `the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare` of
+   `sce-build/tests/formal_judge.rs`; the unit tests of `sce-build/src/formal/tools.rs`,
+   `sce-build/src/formal/seams/packages.rs` and `sce-build/src/formal/isolation.rs`; and
+   `sce-build/tests/the_seam_tools_repository_is_made_by_the_one_installer.rs`.
 4. **The verdict as an action** (D3, first and second bullets), once ADR 0237 step (b) is on `main`. *Accepted when*: in
    a Bazel fixture deployment, a body edited so that a harness fails fails `bazel build` of the server; the same tree
    built again runs no verdict action (the execution log); a premise no assumption names fails the build naming it.
@@ -303,6 +310,59 @@ Each step lands with the test that is red without it.
    first tool. That Kani, Verus and CBMC say of the copy what they say of the tree is shown by running the judge in
    both, with the tools installed.
 
+## Decided while building step 3 (2026-12-24)
+
+1. **A run says where its tools are, and is then given nothing else.** `formal seams --tools <DIR>` is the judge an
+   action runs. It looks for a tool in that directory alone, and each run of one is given closed surroundings: none of
+   the caller's variables, a fixed search path, and a home, a cargo home and a directory for what is written aside that
+   are the judgement's own (`sce-build/src/formal/tools.rs`). A sandbox is not enough by itself: Bazel's shows an action
+   the machine's file system beside its inputs, so a judge that looked in `~/.local` would find a tool there and key
+   nothing by it. Without the option the judge is a person's, and its tools are the account's, as before.
+2. **What stays the machine's is named: the platform of the action.** The kernel, the C library, the shell that bounds a
+   run, and the C compiler CBMC preprocesses with and rustc links with, found where a platform keeps its programs
+   (`/usr/local/bin`, `/usr/bin`, `/bin`) and never on the caller's path. No pin holds them today, for the gate or for
+   an action. They are the image an action runs in, whose digest is a part of the action's key under remote execution
+   (ADR 0237, D3 and step (h)); on a local executor they are the machine's, as they are for every C++ action.
+3. **One layout, so one installer, and nothing of it changed.** The directory is laid out as `~/.local` is. The
+   repository rule (`sce_seam_tools`, `tools/bazel/seam_tools.bzl`) gives `install_tool.sh`, the script `formal install`
+   carries, the repository as its home, so the link by which Kani finds its Rust leads into the repository; the Rust
+   releases are `scripts/install_rust.sh`'s, as a build machine's are. The rule runs the scripts from the tree and not
+   `formal install`, since a repository rule cannot ask for a target of its own build. The judge refuses a Kani whose
+   link leads to a release the directory does not hold.
+4. **A package of a registry is one input, its archive.** `--crates <DIR>` names the directory of the archives,
+   `<name>-<version>.crate` as the registry serves each and cargo keeps it, and the checksum the workspace's lock holds
+   admits it, as a pin's digest admits a tool. The crate hub, which this record named, is not what a judgement reads:
+   cargo resolves a body for every platform and reads the manifest of each package it resolves, `windows-sys` among
+   them, and the hub holds the packages of the platforms the module builds for. Nor are unpacked packages: a package may
+   hold a build file, which hides its directory from a glob, or a file whose name no label spells (`libxml`, in this
+   workspace's lock, holds one). The judge unpacks what the unit names, with the two crates cargo itself packs and
+   unpacks by, in the `cli` feature alone, so no build script that links `sce-build` builds them.
+5. **The list names each package of a unit.** A line of `--list-units` has `packages`: every one the lock resolves for
+   the body, of every kind and platform, with its source and checksum. The key is unmoved, since the lock is an input. A
+   body that takes a package of a registry in a tree with no lock had a key of nothing it was built from, and is refused
+   as `formal/declaration`. Only the packages a unit names are laid out for its body, so one the account lacks is not
+   there for cargo to find, as item 4 of step 2 has it for a file.
+6. **A declared run reads no discharge kept on the machine and keeps none.** The cache of ADR 0169 D6 is no input the
+   action declares; the graph's own cache answers an unchanged judgement (D3, first bullet).
+7. **A configuration of cargo's above the judgement's directory is refused.** Cargo reads one in every directory above
+   the one it runs in, and no option stops it at the tree's root.
+8. **The landing judge of the list is `formal isolation`.** It is handed the candidate's commits at every landing that
+   touches `docs/formal`, by the gate a push cannot skip, where the judge of seams, which needs the tools, runs after a
+   landing. It compares the manifest at the head of the range with the one where the range's commits leave the base,
+   reads both from Git and never from the tree, prints both counts, and refuses each new assumption by name
+   (`formal/assumption-grew`). A consumer's landing gate runs the same command.
+9. **No reason lets an assumption in.** ADR 0169 D9 lets the commit that introduces a kind of obligation add entries of
+   that kind. The kinds of premise are fixed in the judge, so there is no such commit yet; the change that teaches the
+   judge a new kind decides what a repository that then finds premises of it may add. A manifest a range introduces is
+   its first list. An assumption is its premise, so a reworded reason is no new one, and the same premise of a renamed
+   statechart is, as an entry of the grandfather list is.
+10. **What is left of the acceptance to the gate.** The named tests run the whole judge over stand-ins for the tools,
+    the cargo among them real, with every tool of the caller a decoy. That Kani, Verus and CBMC need nothing more is the
+    gate `formal-seams`'s to show, which has the pinned Bazel make `sce_seam_tools` and judges two bodies by it.
+11. **What step 4 meets.** The packages repository holds every archive of the lock, since a rule that asks for a unit's
+    own needs the generator while it fetches, and in this module the generator is a target. A consumer that has a built
+    one can ask it, as `sce_codegen_plan` does; step 4 decides which of the two an action of this module declares.
+
 ## Consequences
 
 Better:
@@ -317,8 +377,8 @@ Better:
 Worse, and what pays for each:
 
 - **The judge must run in a sandbox** (step 2 and 3): Kani builds a crate with cargo, which reads its dependencies'
-  sources. Paid by declaring them (the crate hub's sources are inputs of the action) rather than letting the action
-  reach a registry.
+  sources. Paid by declaring them (the archive of each, "Decided while building step 3", item 4) rather than letting the
+  action reach a registry.
 - **A deployment that calls a host feature names an assumption** until SCE proves the reference host's bodies. Paid by
   the list being read, counted and only shrinking.
 - **The composition root is a second generator surface** with its own tests. Paid by `tests/server` moving onto it

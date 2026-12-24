@@ -49,6 +49,10 @@
   judge can judge nothing leaves through a status of its own, `formal/tool-unavailable` through 15,
   `formal/tool-out-of-memory` through 16 and `formal/tool-undecided` through 17. The three had shared 15, so a gate,
   which reads the status, could not say which it was.
+- Amended by: ADR 0238 (2026-12-24, "Decided while building step 3"): D3, the directory the judge of seams looks for a
+  tool in is the account's or the one its run declares (`formal seams --tools`), laid out alike, and a Bazel repository
+  rule puts the tools there by the installer of this record; D4, the runners of Kani, Verus and CBMC then give a run
+  nothing of the caller's.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
