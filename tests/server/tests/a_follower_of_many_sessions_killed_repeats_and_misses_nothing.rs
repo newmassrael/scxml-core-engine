@@ -13,7 +13,6 @@
 //! entry did, and drops a repeat. Once the last view's mark reaches the journal's last entry, each
 //! key's view holds the tags of its key's stream, in the journal's order, each once.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sce_rust_session_store::{JournalStore, SqliteStore};
@@ -21,10 +20,14 @@ use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::{seed_for, Draw};
 use sce_server_suite::journal::{journal_by_key, read_view, VIEW};
 use sce_server_suite::ledger::take_data;
-use sce_server_suite::process::ServerProcess;
-use sce_server_suite::protocol::{Build, Halt, Report, ServerOptions, Stage};
+use sce_server_suite::process::{Program, ServerOptions, ServerProcess};
+use sce_server_suite::protocol::{Halt, Report, Stage};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The ledger's server and the view's (tests/server/deployments/journal): two programs over one store.
+const LEDGER: Program = sce_server_suite::program!(journaled);
+const FOLLOWER: Program = sce_server_suite::program!(view);
 
 /// How many sessions the ledger keeps, and so how many views follow it.
 const SESSIONS: u64 = 40;
@@ -42,26 +45,12 @@ const HALT_REACH: u64 = 30;
 const READY: Duration = Duration::from_secs(30);
 const PATIENCE: Duration = Duration::from_secs(120);
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn a_follower_of_many_sessions_killed_repeats_and_misses_nothing() {
     let name = "a_follower_of_many_sessions_killed_repeats_and_misses_nothing";
     let seed = seed_for(name);
     let scratch = Scratch::new("followed");
-    let ledger = ServerOptions {
-        store: scratch.store(),
-        owner: "ledger-server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Journaled,
-    };
-    let mut campaign = Campaign::new(server(), ledger.clone(), seed);
+    let mut campaign = Campaign::new(ServerOptions::new(LEDGER, scratch.store()), seed);
     for request in 0..REQUESTS_PER_SESSION {
         for session in 0..SESSIONS {
             let key = format!("k{session}");
@@ -89,11 +78,7 @@ fn a_follower_of_many_sessions_killed_repeats_and_misses_nothing() {
         "the ledger said each tag it took once"
     );
 
-    let view = ServerOptions {
-        owner: "view-server".to_string(),
-        build: Build::View,
-        ..ledger
-    };
+    let view = ServerOptions::new(FOLLOWER, scratch.store());
     let mut draw = Draw::new(seed);
     let stages = [Stage::Load, Stage::CheckpointBefore, Stage::CheckpointAfter];
     let kills = count_from(KILLS_VARIABLE, KILLS);
@@ -107,7 +92,7 @@ fn a_follower_of_many_sessions_killed_repeats_and_misses_nothing() {
             halt: Some(halt),
             ..view.clone()
         };
-        let process = ServerProcess::start(server(), &options).expect("the view's server starts");
+        let process = ServerProcess::start(&options).expect("the view's server starts");
         process
             .await_ready(READY)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -129,7 +114,7 @@ fn a_follower_of_many_sessions_killed_repeats_and_misses_nothing() {
     );
 
     // The last life is not killed: it follows until its mark is the journal's last position.
-    let process = ServerProcess::start(server(), &view).expect("the view's server starts");
+    let process = ServerProcess::start(&view).expect("the view's server starts");
     process
         .await_ready(READY)
         .unwrap_or_else(|error| panic!("{error}"));

@@ -13699,7 +13699,7 @@ def self_test(repo_root: Path) -> int:
     generator_reads = built_reads(repo_root, "sce-codegen")
     for want in ("sce-build/**", "sce-revision/src/lib.rs", "sce-specs/src/bin/",
                  "sce-specs/tests/", "backends/rust/scenarios/build.rs",
-                 "backends/rust/runtime/tests/", "tests/server/src/main.rs"):
+                 "backends/rust/runtime/tests/", "tests/server/src/bin/"):
         if want not in generator_reads:
             failures.append(
                 f"build-reads: what a build of the generator reads beside what "
@@ -14511,7 +14511,7 @@ def self_test(repo_root: Path) -> int:
         None, triggers_of_inputs, reads_of_inputs) or []
     for read in ("backends/rust/runtime/tests/", "backends/rust/tests/build.rs",
                  "backends/rust/tests/src/bin/", "backends/rust/tests/src/lib.rs",
-                 "backends/rust/tests/tests/", "tests/server/src/main.rs"):
+                 "backends/rust/tests/tests/", "tests/server/src/bin/"):
         if not any(pattern_gives(p, read) for p in goldens_inputs):
             failures.append(
                 f"cargo-reads: the unit of forge-goldens is not keyed on "

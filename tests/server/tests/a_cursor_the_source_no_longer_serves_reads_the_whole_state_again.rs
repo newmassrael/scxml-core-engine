@@ -10,7 +10,6 @@
 //! and the whole state, each change once, and none of the changes the compaction took away; the
 //! cursor each session keeps is past the whole log in the next epoch.
 
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_runtime::json::{self, Value};
@@ -18,12 +17,15 @@ use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::ledger::key_data;
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::pulling::{
-    cursor_at, is_entry_of, log_of, read_cursor_of, read_stream, whole_state, CHANGES,
+    compacting, cursor_at, is_entry_of, log_of, read_cursor_of, read_stream, whole_state, CHANGES,
     COMPACT_AFTER, PAGE, PULL, PULLER,
 };
 use sce_server_suite::scratch::Scratch;
+
+/// The server (tests/server/deployments/pulling), its source configured to compact its log.
+const SERVER: Program = sce_server_suite::program!(pulling);
 
 /// How many sessions pull.
 const SESSIONS: u64 = 3;
@@ -32,25 +34,15 @@ const SESSIONS: u64 = 3;
 /// source no longer serves, the whole state, and two more.
 const PULLS_PER_SESSION: u64 = COMPACT_AFTER + 4;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn a_cursor_the_source_no_longer_serves_reads_the_whole_state_again() {
     let name = "a_cursor_the_source_no_longer_serves_reads_the_whole_state_again";
     let scratch = Scratch::new("compacted");
     let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::PullingCompacting,
+        seams: compacting(),
+        ..ServerOptions::new(SERVER, scratch.store())
     };
-    let mut campaign = Campaign::new(server(), options, seed_for(name));
+    let mut campaign = Campaign::new(options, seed_for(name));
     for pull in 0..PULLS_PER_SESSION {
         for session in 0..SESSIONS {
             let key = format!("k{session}");

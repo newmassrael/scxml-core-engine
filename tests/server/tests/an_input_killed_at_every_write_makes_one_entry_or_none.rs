@@ -14,17 +14,19 @@
 //! the one.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::journal::journal_by_key;
-use sce_server_suite::ledger::{take_data, taken_by_key, MACHINE_NAME};
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::ledger::{kept_by_key, take_data};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The server killed (tests/server/deployments/journal).
+const SERVER: Program = sce_server_suite::program!(journaled);
 
 /// How many sessions the client asks of.
 const SESSIONS: u64 = 16;
@@ -35,26 +37,13 @@ const REQUESTS_PER_SESSION: u64 = 10;
 /// How many times the server is killed, unless the environment says otherwise.
 const KILLS: u64 = 10;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn an_input_killed_at_every_write_makes_one_entry_or_none() {
     let name = "an_input_killed_at_every_write_makes_one_entry_or_none";
     let seed = seed_for(name);
     let scratch = Scratch::new("journaled");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Journaled,
-    };
-    let mut campaign = Campaign::new(server(), options, seed);
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed);
     let mut order: Vec<(u64, u64)> = (0..SESSIONS)
         .flat_map(|session| (0..REQUESTS_PER_SESSION).map(move |request| (session, request)))
         .collect();
@@ -89,13 +78,12 @@ fn an_input_killed_at_every_write_makes_one_entry_or_none() {
     );
 
     let file = SqliteStore::open(scratch.store()).expect("the store the servers kept");
-    let sessions = file.of_machine(MACHINE_NAME);
     let keys: BTreeSet<String> = campaign
         .asked()
         .iter()
         .map(|asked| asked.key.clone())
         .collect();
-    let taken = taken_by_key(&sessions, keys.iter().cloned())
+    let taken = kept_by_key(&file, keys.iter().cloned())
         .unwrap_or_else(|error| panic!("{error}; {summary}"));
     let (journal, _) = journal_by_key(&file).unwrap_or_else(|error| panic!("{error}; {summary}"));
     for key in &keys {

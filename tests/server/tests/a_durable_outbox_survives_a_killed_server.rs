@@ -15,16 +15,20 @@
 //! holds every answered request's effect once.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_session_store::{SessionStore, SqliteStore};
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
-use sce_server_suite::ledger::{take_data, taken_by_key, CLIENT};
-use sce_server_suite::protocol::{Build, Durable, ServerOptions, Stage};
+use sce_server_suite::ledger::{kept_by_key, take_data, CLIENT};
+use sce_server_suite::process::{Program, ServerOptions};
+use sce_server_suite::protocol;
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The server killed (tests/server/deployments/ledger_durable): every reply is kept until the
+/// client acknowledges it, in a window no run fills and past any absence of the client.
+const SERVER: Program = sce_server_suite::program!(ledger_durable);
 
 /// How many sessions the client asks of.
 const SESSIONS: u64 = 16;
@@ -37,31 +41,13 @@ const REQUESTS_PER_SESSION: u64 = 8;
 /// each stage of the durable binding's work, and one or more on the clock.
 const KILLS: u64 = 9;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn every_reply_a_durable_client_was_sent_is_taken_in_once_across_kills() {
     let name = "every_reply_a_durable_client_was_sent_is_taken_in_once_across_kills";
     let seed = seed_for(name);
     let scratch = Scratch::new("durable-outbox");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        // A window no run fills, and a retain no absence reaches: every reply is kept until the
-        // client acknowledges it.
-        durable: Some(Durable {
-            mailbox: 4_096,
-            retain_ms: 600_000,
-        }),
-        build: Build::Ledger,
-    };
-    let mut campaign = Campaign::new(server(), options, seed);
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed);
     campaign.durable(3, (150, 900), 15);
     let mut order: Vec<(u64, u64)> = (0..SESSIONS)
         .flat_map(|session| (0..REQUESTS_PER_SESSION).map(move |request| (session, request)))
@@ -99,7 +85,7 @@ fn every_reply_a_durable_client_was_sent_is_taken_in_once_across_kills() {
         campaign
             .halts()
             .iter()
-            .all(|halt| Stage::DURABLE.contains(&halt.stage)),
+            .all(|halt| protocol::DURABLE.contains(&halt.stage)),
         "a halt of a stage a durable server does not reach: {summary}"
     );
     assert!(
@@ -126,13 +112,13 @@ fn every_reply_a_durable_client_was_sent_is_taken_in_once_across_kills() {
         campaign.strays()
     );
 
-    let store = SqliteStore::open(scratch.store()).expect("the store the servers kept");
+    let file = SqliteStore::open(scratch.store()).expect("the store the servers kept");
     let keys: BTreeSet<String> = campaign
         .asked()
         .iter()
         .map(|asked| asked.key.clone())
         .collect();
-    let taken = taken_by_key(&store, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let taken = kept_by_key(&file, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
     for asked in campaign.asked() {
         let held = taken[&asked.key]
             .iter()
@@ -145,7 +131,7 @@ fn every_reply_a_durable_client_was_sent_is_taken_in_once_across_kills() {
             asked.tag, asked.key
         );
     }
-    let outbox = store
+    let outbox = file
         .outbox(CLIENT)
         .expect("the outbox read")
         .expect("the client's outbox, opened by its first poll");

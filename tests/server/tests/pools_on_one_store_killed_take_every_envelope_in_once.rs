@@ -5,26 +5,30 @@
 //! lose none while the server is killed again and again (docs/adr/0182, D2 and D3).
 //!
 //! A client places orders, each of a few items drawn for the run, while its server is killed with
-//! `SIGKILL` at points of load, checkpoint, delivery and a reader's mark ([`Stage::QUEUED`]) and
-//! started again on the same store. Each order is answered at once, and is told how it ended by a
-//! send of its own, later ([`saga::SETTLED`]): a command answered by a later send. The items run
-//! out, so some orders are refused, and an order that reserved an item before its refusal
-//! releases it: a compensation sent after a refusal. Every reserve, answer and release is appended
+//! `SIGKILL` at points of load, checkpoint, the client's acknowledgement and a reader's mark
+//! ([`protocol::QUEUED`]) and started again on the same store. The client's binding is durable, so
+//! what it is told of an order after its request is answered is owed it across the kills. Each order
+//! is answered at once, and is told how it ended by a send of its own, later ([`saga::SETTLED`]): a
+//! command answered by a later send. The items run out, so some orders are refused, and an order
+//! that reserved an item before its refusal releases it: a compensation sent after a refusal. Every reserve, answer and release is appended
 //! to its queue by the write that keeps the state that sent it, and taken in by a session that
 //! keeps the queue's position with what it did. So whatever the kills cut, the store, read once
 //! the last server stopped, holds each order ended as its client was told, each item having taken
 //! in each reserve and release of it once, and both queues empty ([`saga::audit`]).
 
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
-use sce_server_suite::protocol::{Build, ServerOptions, Stage};
+use sce_server_suite::process::{Program, ServerOptions};
+use sce_server_suite::protocol;
 use sce_server_suite::saga::{self, ORDER, SETTLED};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The server killed (tests/server/deployments/saga).
+const SERVER: Program = sce_server_suite::program!(saga);
 
 /// How many orders the client places.
 const ORDERS: usize = 40;
@@ -35,10 +39,6 @@ const MOST_ITEMS: u64 = 3;
 /// How many times the server is killed, unless the environment says otherwise.
 const KILLS: u64 = 8;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn pools_on_one_store_killed_take_every_envelope_in_once() {
     let name = "pools_on_one_store_killed_take_every_envelope_in_once";
@@ -47,18 +47,9 @@ fn pools_on_one_store_killed_take_every_envelope_in_once() {
     // Made before the first server opens it, so that the client can read the queues' depths
     // while the servers run.
     let store = SqliteStore::open(scratch.store()).expect("the store the servers keep");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Saga,
-    };
-    let mut campaign = Campaign::new(server(), options, seed);
-    campaign.halts_from(&Stage::QUEUED);
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed);
+    campaign.halts_from(&protocol::QUEUED);
     campaign.expect_notices(&[SETTLED]);
     let mut placed: Vec<(String, Vec<String>)> = Vec::new();
     for n in 0..ORDERS {

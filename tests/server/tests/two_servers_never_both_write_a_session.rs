@@ -5,13 +5,18 @@
 //! D10, its fourth bullet; D6's fencing).
 //!
 //! A client asks both at random, and asks the other when one says the session is served elsewhere
-//! or does not answer. Three times, one server stalls (it stops serving, renewing no lease, for
-//! longer than a lease lasts) right after it served a session of its own; the other takes the
-//! session over once the stalled server's lease ran out, and the stalled server, when it serves
-//! again, is handed a request for that session first, which it runs on the state it still holds
-//! and tries to save. The store refuses that save by its fence. That is the case fencing exists
-//! for (Kleppmann's analysis of distributed locks, which the session store follows): the clock
-//! decides when a key may be taken over, the fence decides whose writes land.
+//! or does not answer. Three times, one server stalls (it reaches its store for nothing, and renews
+//! no lease) right after it served a session of its own; the other takes the session over once the
+//! stalled server's lease ran out, and the stalled server is handed a request for that session,
+//! which it runs on the state it still holds. Only once it says the save of that run waits does it
+//! go on, and the save is the first thing it does: the store refuses it by its fence. That is the
+//! case fencing exists for (Kleppmann's analysis of distributed locks, which the session store
+//! follows): the clock decides when a key may be taken over, the fence decides whose writes land.
+//!
+//! The client is bound to each server on its own, and a binding carries one exchange after another,
+//! so an exchange in flight when the stall begins would hold back the request the stalled server is
+//! to be handed. What the client asks of it before the stall is therefore the last of all it asked,
+//! once the rest was answered: its answer ends every exchange before it.
 //!
 //! What the servers report of every write the store took is then held to the fencing rule: for
 //! each session, in the order the store took them, the fences never go back, and each fence is
@@ -19,24 +24,23 @@
 //! reply said it stands, and every copy of a reply is the first one.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::draw::{seed_for, Draw};
-use sce_server_suite::ledger::{take_data, taken_by_key, TAKE};
-use sce_server_suite::process::{Reported, ServerProcess};
-use sce_server_suite::protocol::{Build, Command, Refusal, Report, ServerOptions};
+use sce_server_suite::ledger::{kept_by_key, take_data, TAKE};
+use sce_server_suite::process::{Program, Reported, ServerOptions, ServerProcess};
+use sce_server_suite::protocol::{Refused, Report};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::wire::{self, Ids, Request, Seen};
 
-/// How long a lease lasts unless it is renewed.
-const LEASE_TTL_MS: u64 = 1_500;
+/// The program of both servers (tests/server/deployments/ledger_pair): a session stays in memory,
+/// and its lease is renewed, until its server stalls.
+const SERVER: Program = sce_server_suite::program!(ledger_pair);
 
-/// How long a stalled server stops serving: well past its lease, so that the other takes its
-/// sessions over and is answered before the stall ends.
-const STALL_MS: u64 = 4_000;
+/// How long a lease lasts unless it is renewed.
+const LEASE_TTL_MS: u64 = SERVER.declared.lease_ttl_ms;
 
 /// How long a request goes unanswered before the client asks again.
 const UNANSWERED_MS: u64 = 1_200;
@@ -52,10 +56,6 @@ const KEYS: [&str; 6] = ["k0", "k1", "k2", "k3", "k4", "k5"];
 
 /// The two servers' lease owners.
 const OWNERS: [&str; 2] = ["a", "b"];
-
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
 
 /// A request and what came of it.
 struct Asked {
@@ -85,15 +85,17 @@ struct Pair {
     asked: Vec<Asked>,
     by_wire: BTreeMap<[u8; 16], usize>,
     writes: Vec<Write>,
-    refused: Vec<(usize, String, Refusal)>,
+    refused: Vec<(usize, String, Refused)>,
+    /// The sessions a stalled server said it waits to write.
+    waiting: Vec<(usize, String)>,
     /// Copies of a reply that differ from the first, by request.
     differing: Vec<String>,
     errors: Vec<String>,
     ids: Ids,
     draw: Draw,
     seed: u64,
-    /// The server that is stalled, and until when.
-    stalled: Option<(usize, Instant)>,
+    /// The server that is stalled.
+    stalled: Option<usize>,
     background: u64,
 }
 
@@ -101,18 +103,10 @@ impl Pair {
     fn start(scratch: &Scratch, seed: u64) -> Pair {
         let start = |owner: &str| {
             let options = ServerOptions {
-                store: scratch.store(),
                 owner: owner.to_string(),
-                // Longer than the run: a session stays in memory, and its lease is renewed, until
-                // its server stalls.
-                idle_ms: 600_000,
-                lease_ttl_ms: LEASE_TTL_MS,
-                renew_every_ms: 500,
-                halt: None,
-                durable: None,
-                build: Build::Ledger,
+                ..ServerOptions::new(SERVER, scratch.store())
             };
-            let server = ServerProcess::start(server(), &options)
+            let server = ServerProcess::start(&options)
                 .unwrap_or_else(|error| panic!("the server {owner} could not be started: {error}"));
             if let Err(why) = server.await_ready(PATIENCE) {
                 panic!("the server {owner}: {why}");
@@ -128,6 +122,7 @@ impl Pair {
             by_wire: BTreeMap::new(),
             writes: Vec::new(),
             refused: Vec::new(),
+            waiting: Vec::new(),
             differing: Vec::new(),
             errors: Vec::new(),
             ids: Ids::new(seed),
@@ -152,11 +147,10 @@ impl Pair {
 
     /// A server that is not stalled: `preferred` unless it is, the other otherwise.
     fn serving(&self, preferred: usize) -> usize {
-        match self.stalled {
-            Some((stalled, until)) if stalled == preferred && Instant::now() < until => {
-                1 - preferred
-            }
-            _ => preferred,
+        if self.stalled == Some(preferred) {
+            1 - preferred
+        } else {
+            preferred
         }
     }
 
@@ -189,16 +183,27 @@ impl Pair {
         let asked = &mut self.asked[index];
         asked.again_at = Instant::now() + Duration::from_millis(UNANSWERED_MS);
         if let Some(server) = &self.servers[to] {
-            server.send(&Command::Envelope(asked.request.bytes.clone()));
+            server.send(&asked.request.bytes);
         }
     }
 
-    /// Stall the server `which` for [`STALL_MS`].
+    /// Stall the server `which`, until [`Self::resume`].
     fn stall(&mut self, which: usize) {
         if let Some(server) = &self.servers[which] {
-            server.send(&Command::Pause(STALL_MS));
+            server.stall();
         }
-        self.stalled = Some((which, Instant::now() + Duration::from_millis(STALL_MS)));
+        self.stalled = Some(which);
+    }
+
+    /// Have the stalled server go on.
+    fn resume(&mut self) {
+        if let Some(server) = self
+            .stalled
+            .take()
+            .and_then(|which| self.servers[which].as_ref())
+        {
+            server.resume();
+        }
     }
 
     /// Read what both servers report, ask again what went unanswered, and, with `background`,
@@ -301,10 +306,19 @@ impl Pair {
                 fence: _,
                 refusal,
             } => self.refused.push((from, key, refusal)),
+            Report::Waiting { key } => self.waiting.push((from, key)),
             Report::Error(text) => self.errors.push(format!("{}: {text}", OWNERS[from])),
-            // Neither server keeps a durable outbox here, nor is stopped in order.
-            Report::Ready | Report::Halted(_) | Report::Mailbox { .. } | Report::Stopped { .. } => {
+            // The exchange that carried it failed: ask again, of whichever server the draw says.
+            Report::Unsent(bytes) => {
+                let index = wire::read(bytes)
+                    .and_then(|sent| sent.wire_id)
+                    .and_then(|wire_id| self.by_wire.get(&wire_id).copied());
+                if let Some(index) = index {
+                    self.asked[index].again_at = Instant::now() + Duration::from_millis(REFUSED_MS);
+                }
             }
+            // Neither server halts, or is stopped but by `stop`.
+            Report::Ready { .. } | Report::Halted(_) | Report::Stopped { .. } => {}
         }
     }
 
@@ -326,18 +340,24 @@ impl Pair {
         }
     }
 
-    /// Pump until the server `which` reports a save of `key` refused by its fence.
-    fn await_fenced(&mut self, which: usize, key: &str) {
+    /// Pump, asking nothing new, until every request was answered.
+    fn await_all(&mut self) {
+        let unanswered: Vec<usize> = (0..self.asked.len())
+            .filter(|index| self.asked[*index].answer.is_none())
+            .collect();
+        for index in unanswered {
+            self.await_answer(index, false);
+        }
+    }
+
+    /// Pump, asking nothing new, until `done` holds: `what` the server `which` is to do.
+    fn await_that(&mut self, which: usize, what: &str, done: impl Fn(&Pair) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         let mut next_background = Instant::now();
-        while !self
-            .refused
-            .iter()
-            .any(|(by, of, refusal)| *by == which && of == key && *refusal == Refusal::Fence)
-        {
+        while !done(self) {
             assert!(
                 Instant::now() < deadline,
-                "the stalled server {} never had a save of {key} refused by its fence; {}",
+                "the server {} never {what}; {}",
                 OWNERS[which],
                 self.summary()
             );
@@ -349,7 +369,7 @@ impl Pair {
     fn stop(&mut self) {
         for which in 0..2 {
             if let Some(server) = self.servers[which].take() {
-                for reported in server.stop(PATIENCE) {
+                for reported in server.stop(PATIENCE).reported() {
                     self.record(which, reported);
                 }
             }
@@ -377,31 +397,39 @@ fn two_servers_on_one_store_never_both_write_a_session() {
         let other = 1 - stalled;
         let key = format!("v{round}");
         // A session of the server about to stall: new, so no one else holds its lease.
+        pair.await_all();
         let first = pair.ask(&key, &format!("{key}.0"), Some(stalled), true);
-        let by = pair.await_answer(first, true);
+        let by = pair.await_answer(first, false);
         assert_eq!(by, stalled, "{}", pair.summary());
 
         pair.stall(stalled);
-        pair.pump(Duration::from_millis(LEASE_TTL_MS + 300), true);
+        pair.pump(Duration::from_millis(LEASE_TTL_MS), true);
         // The other server takes the session over once the stalled server's lease ran out; until
         // then it says the session is served elsewhere, and the client asks it again.
         let taken_over = pair.ask(&key, &format!("{key}.1"), Some(other), true);
         let by = pair.await_answer(taken_over, true);
         assert_eq!(by, other, "{}", pair.summary());
 
-        // Handed to the stalled server, the first thing it takes when it serves again: it runs it
-        // on the state it still holds, under the lease it still believes it has.
+        // Handed to the stalled server, which runs it on the state it still holds, under the lease
+        // it still believes it has, and goes on once the save of that run is what it waits for.
         let stale = pair.ask(&key, &format!("{key}.2"), Some(stalled), false);
-        pair.await_fenced(stalled, &key);
+        let written = |waiting: &(usize, String)| waiting.0 == stalled && waiting.1 == key;
+        pair.await_that(stalled, &format!("waited to save {key}"), |pair| {
+            pair.waiting.iter().any(written)
+        });
+        pair.resume();
+        let fenced = |(by, of, refusal): &(usize, String, Refused)| {
+            *by == stalled && *of == key && *refusal == Refused::Fence
+        };
+        pair.await_that(
+            stalled,
+            &format!("had a save of {key} refused by its fence"),
+            |pair| pair.refused.iter().any(fenced),
+        );
         pair.await_answer(stale, true);
         pair.pump(Duration::from_millis(500), true);
     }
-    let unanswered: Vec<usize> = (0..pair.asked.len())
-        .filter(|index| pair.asked[*index].answer.is_none())
-        .collect();
-    for index in unanswered {
-        pair.await_answer(index, false);
-    }
+    pair.await_all();
     pair.stop();
     let summary = pair.summary();
     eprintln!("two servers: {summary}");
@@ -453,7 +481,7 @@ fn two_servers_on_one_store_never_both_write_a_session() {
     );
     let store = SqliteStore::open(scratch.store()).expect("the store both servers kept");
     let keys: BTreeSet<String> = pair.asked.iter().map(|asked| asked.key.clone()).collect();
-    let taken = taken_by_key(&store, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let taken = kept_by_key(&store, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
     let mut asked_of: BTreeMap<&str, usize> = BTreeMap::new();
     for asked in &pair.asked {
         *asked_of.entry(asked.key.as_str()).or_default() += 1;

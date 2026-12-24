@@ -13,19 +13,21 @@
 //! the stream, in the order the source showed them; no entry is of a change past a cursor.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::ledger::key_data;
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::pulling::{
     cursor_at, is_entry_of, log_of, read_cursor_of, read_stream, CHANGES, PAGE, PULL, PULLER,
 };
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The server killed (tests/server/deployments/pulling), its source keeping its whole log.
+const SERVER: Program = sce_server_suite::program!(pulling);
 
 /// How many sessions pull.
 const SESSIONS: u64 = 8;
@@ -36,26 +38,13 @@ const PULLS_PER_SESSION: usize = CHANGES / PAGE + 2;
 /// How many times the server is killed, unless the environment says otherwise.
 const KILLS: u64 = 10;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn a_pulled_page_is_appended_with_its_cursor_in_one_write() {
     let name = "a_pulled_page_is_appended_with_its_cursor_in_one_write";
     let seed = seed_for(name);
     let scratch = Scratch::new("pulled");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Pulling,
-    };
-    let mut campaign = Campaign::new(server(), options, seed);
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed);
     let mut order: Vec<(u64, usize)> = (0..SESSIONS)
         .flat_map(|session| (0..PULLS_PER_SESSION).map(move |pull| (session, pull)))
         .collect();

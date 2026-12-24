@@ -7,31 +7,30 @@
 //!
 //! A client places orders with both servers. Each server's reader of a queue hands a row to the
 //! session its key names when the server holds the key, and leaves it to the other when the other
-//! does. Then the server that holds an item stalls past its lease (it serves nothing and renews no
-//! lease) while orders of that item are placed with the other: their reserves wait in the queue
-//! while the lease is held elsewhere, and once it ran out the other server takes the item over
-//! and takes them in. The stalled server, serving again, is placed an order of the item too,
+//! does. Then the server that holds an item stalls past its lease (it reaches its store for nothing
+//! and renews no lease) while orders of that item are placed with the other: their reserves wait in
+//! the queue while the lease is held elsewhere, and once it ran out the other server takes the item
+//! over and takes them in. The stalled server, serving again, is placed an order of the item too,
 //! which its pool may first hand to the item it still holds in memory: the store refuses that
 //! write by its fence, and with it the answer it would append. The store, read when both stopped,
 //! holds every order ended as its client was told, every reserve and release taken in once, and
 //! both queues empty.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sce_rust_session_store::{Queue, QueueStore, SqliteStore};
 use sce_server_suite::desk::Desk;
 use sce_server_suite::draw::{seed_for, Draw};
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::saga;
 use sce_server_suite::scratch::Scratch;
 
-/// How long a lease lasts unless it is renewed.
-const LEASE_TTL_MS: u64 = 1_500;
+/// The program both servers run (tests/server/deployments/saga_pair). A session stays in its memory
+/// for longer than the run, and its lease is renewed, until its server stalls.
+const SERVER: Program = sce_server_suite::program!(saga_pair);
 
-/// How long the server that holds the item stalls: well past its lease, so that the other takes
-/// the item over before the stall ends.
-const STALL_MS: u64 = 4_000;
+/// How long a lease lasts unless it is renewed, as the deployment declares.
+const LEASE_TTL_MS: u64 = SERVER.declared.lease_ttl_ms;
 
 /// How long the client waits for any one thing it expects.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -46,10 +45,6 @@ const ORDERS: usize = 24;
 /// server holds it.
 const CONTESTED: &str = "i3";
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
-
 #[test]
 fn two_processes_on_one_store_take_every_envelope_in_once() {
     let seed = seed_for("two_processes_on_one_store_take_every_envelope_in_once");
@@ -58,19 +53,11 @@ fn two_processes_on_one_store_take_every_envelope_in_once() {
     let options: Vec<ServerOptions> = OWNERS
         .iter()
         .map(|owner| ServerOptions {
-            store: scratch.store(),
             owner: owner.to_string(),
-            // Longer than the run: a session stays in memory, and its lease is renewed, until its
-            // server stalls.
-            idle_ms: 600_000,
-            lease_ttl_ms: LEASE_TTL_MS,
-            renew_every_ms: 500,
-            halt: None,
-            durable: None,
-            build: Build::Saga,
+            ..ServerOptions::new(SERVER, scratch.store())
         })
         .collect();
-    let mut desk = Desk::start(server(), &options, seed).unwrap_or_else(|why| panic!("{why}"));
+    let mut desk = Desk::start(&options, seed).unwrap_or_else(|why| panic!("{why}"));
     let settled_all = |desk: &Desk| desk.all_answered() && desk.all_settled();
 
     // Orders of the other items, with both servers at random: their readers race for each item.
@@ -108,8 +95,7 @@ fn two_processes_on_one_store_take_every_envelope_in_once() {
         .unwrap_or_else(|| panic!("no server wrote the item {CONTESTED}; {}", desk.summary()));
     let other = 1 - holder;
 
-    desk.stall(holder, STALL_MS);
-    let resumes = Instant::now() + Duration::from_millis(STALL_MS + 300);
+    desk.stall(holder);
     for n in 1..=3 {
         desk.place(other, &format!("h{n}"), &[CONTESTED.to_string()]);
     }
@@ -141,7 +127,7 @@ fn two_processes_on_one_store_take_every_envelope_in_once() {
     );
 
     // The stalled server serves again, and is placed an order of the item.
-    desk.pump(resumes.saturating_duration_since(Instant::now()));
+    desk.resume(holder);
     desk.place(holder, "h4", &[CONTESTED.to_string()]);
     desk.await_that(
         "everything answered, settled and taken in",

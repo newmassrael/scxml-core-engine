@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The shape a generated machine has to the pool, as the suite's machines written by hand take it
-//! ([`crate::ledger`], [`crate::journal`], [`crate::saga`]): a `<send>` made through the
-//! session's endpoint, the saved state a generated `save_at` writes, and its variables read back.
+//! The shape a generated machine has to the pool, as the suite's machine written by hand takes it
+//! ([`crate::ledger`]): a `<send>` made through the session's endpoint, the saved state a generated
+//! `save_at` writes, and its variables read back, which is how the scenarios read what a generated
+//! machine kept too.
 
 use std::sync::PoisonError;
 
@@ -83,22 +84,6 @@ pub fn number(state: &SavedState, name: &str) -> Result<u64, String> {
     }
 }
 
-/// The variable `name` of `state`, a text.
-pub fn text(state: &SavedState, name: &str) -> Result<String, String> {
-    match state.variable(name) {
-        Ok(Value::Text(text)) => Ok(text.clone()),
-        other => Err(format!("{name} is {other:?}")),
-    }
-}
-
-/// The variable `name` of `state`, a flag.
-pub fn flag(state: &SavedState, name: &str) -> Result<bool, String> {
-    match state.variable(name) {
-        Ok(Value::Bool(flag)) => Ok(*flag),
-        other => Err(format!("{name} is {other:?}")),
-    }
-}
-
 /// The variable `name` of `state`, a list of texts.
 pub fn texts(state: &SavedState, name: &str) -> Result<Vec<String>, String> {
     match state.variable(name) {
@@ -138,17 +123,14 @@ mod tests {
                 ("items".to_string(), texts_value(&items)),
                 ("count".to_string(), Value::Number("7".to_string())),
                 ("name".to_string(), Value::Text("n".to_string())),
-                ("open".to_string(), Value::Bool(true)),
             ],
             Vec::new(),
         );
         assert_eq!(state.configuration, ["open"]);
         assert_eq!(texts(&state, "items"), Ok(items));
         assert_eq!(number(&state, "count"), Ok(7));
-        assert_eq!(text(&state, "name"), Ok("n".to_string()));
-        assert_eq!(flag(&state, "open"), Ok(true));
         assert!(number(&state, "name").is_err());
         assert!(texts(&state, "count").is_err());
-        assert!(flag(&state, "missing").is_err());
+        assert!(number(&state, "missing").is_err());
     }
 }

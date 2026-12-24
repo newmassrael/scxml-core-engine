@@ -15,31 +15,29 @@
 //! answered request's effect once, where its reply said it stands.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
-use sce_server_suite::ledger::{take_data, taken_by_key};
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::ledger::{kept_by_key, take_data};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The server killed (tests/server/deployments/ledger).
+const SERVER: Program = sce_server_suite::program!(ledger);
 
 /// How many sessions the client asks of.
 const SESSIONS: u64 = 24;
 
 /// How many requests the client sends each session: fewer than the session's duplicate window
-/// holds (`ledger::DEDUP_WINDOW`), so that every copy of one is still known for what it is.
+/// holds, so that every copy of one is still known for what it is.
 const REQUESTS_PER_SESSION: u64 = 12;
 
 /// How many times the server is killed, unless the environment says otherwise.
 const KILLS: u64 = 8;
-
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
 
 /// The position a `take` reply says its request stands at.
 fn position(data: &str) -> Option<usize> {
@@ -54,17 +52,8 @@ fn an_answered_request_keeps_its_effect_and_its_first_reply_across_kills() {
     let name = "an_answered_request_keeps_its_effect_and_its_first_reply_across_kills";
     let seed = seed_for(name);
     let scratch = Scratch::new("answered");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Ledger,
-    };
-    let mut campaign = Campaign::new(server(), options, seed);
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed);
     // The requests of all sessions interleaved, in an order drawn for the run.
     let mut order: Vec<(u64, u64)> = (0..SESSIONS)
         .flat_map(|session| (0..REQUESTS_PER_SESSION).map(move |request| (session, request)))
@@ -120,13 +109,13 @@ fn an_answered_request_keeps_its_effect_and_its_first_reply_across_kills() {
         campaign.strays()
     );
 
-    let store = SqliteStore::open(scratch.store()).expect("the store the servers kept");
+    let file = SqliteStore::open(scratch.store()).expect("the store the servers kept");
     let keys: BTreeSet<String> = campaign
         .asked()
         .iter()
         .map(|asked| asked.key.clone())
         .collect();
-    let taken = taken_by_key(&store, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let taken = kept_by_key(&file, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
     let mut asked_of: BTreeMap<&str, usize> = BTreeMap::new();
     for asked in campaign.asked() {
         *asked_of.entry(asked.key.as_str()).or_default() += 1;

@@ -2,8 +2,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The suite that holds a server's durability and scale (docs/adr/0107, decision D10), run
-//! against the Rust host core's keyed session pool (`sce_rust_mesh::pool`) on the reference
-//! session store (`sce_rust_session_store::SqliteStore`).
+//! against the server programs the generator writes for the deployments of
+//! tests/server/deployments (docs/adr/0238, step 7), and, where sessions must meet at a point no
+//! document has, against the Rust host core's keyed session pool (`sce_rust_mesh::pool`) in the
+//! scenario's own process; both on the reference session store
+//! (`sce_rust_session_store::SqliteStore`).
+//!
+//! A server program is watched through the points its crate offers a test
+//! (`sce_rust_server::failpoints`): it halts where a scenario says, stalls when it is asked, and
+//! reports each checkpoint its store took or refused. Its client is the library's own
+//! ([`client`]).
 //!
 //! Each scenario is a test target of its own under `tests/`, so that one can be run alone:
 //!
@@ -41,8 +49,8 @@
 //!   says, nothing accepted or owed is lost, a repeated request is answered with its first answer,
 //!   and the notes the client signed and sealed under the first build open under the next; then a
 //!   kill in the middle of the upgrade, and a rollback the old build refuses.
-//! * `the_session_contract_holds` (docs/adr/0112): the ledger and the generated machines, served
-//!   by the library's adapter, each held to the kit of the session machine's contract
+//! * `the_session_contract_holds` (docs/adr/0112): the ledger written by hand and the generated
+//!   machines, served by the library's adapter, each held to the kit of the session machine's contract
 //!   (`sce_rust_mesh::session_conformance`).
 //! * `a_request_is_answered_later_by_the_id_it_came_with` (docs/adr/0240): a generated machine
 //!   keeps the id of a request, and after its process stopped and another restored it answers that
@@ -79,34 +87,44 @@
 //! * `a_pulled_entry_holds_from_the_sources_time_of_change` (docs/adr/0243, D4): each entry of
 //!   the stream holds from the moment the source made its change, though the source showed the
 //!   changes out of the order of those moments.
+//! * `a_server_of_every_part_opens_again_on_what_it_sealed` (docs/adr/0238, D1): a program of the
+//!   parts the others leave out, a sealed store, an address of each authenticator, a signed
+//!   answer, the host operations with what they are held to; it serves, stops in order and opens
+//!   what it sealed when it is started again.
+//! * `the_configuration_schema_and_its_reader_agree` (docs/adr/0238, D1): the JSON Schema written
+//!   beside a program and the reader the program reads its configuration with judge the same
+//!   configurations alike.
 //!
 //! This library is what they share:
 //!
-//! * [`ledger`]: the machine most scenarios' sessions run, written by hand in the shape a
-//!   generated machine has to the pool, as the pool's own tests write theirs; [`shape`] is that
-//!   shape, which the suite's machines written by hand share.
+//! * [`servers`]: the server programs, generated (the tree `rust-server-suite`), and [`process`],
+//!   the parent's handle on a process of one: configure it, start it, stall it, kill it, stop it.
+//! * [`client`]: the client a server process is asked by, and the road it may be made to fail on;
+//!   [`protocol`]: what the process and the client report, and the stages a process is halted at.
+//! * [`campaign`]: the driver of a server killed again and again while its client keeps asking.
+//! * [`ledger`]: the machine that records tags, as most scenarios ask it: its requests, what reads
+//!   it back, and the one written by hand that the in-process scenarios pool, in the shape a
+//!   generated machine has to the pool ([`shape`]).
 //! * [`saga`]: two machines bound to each other over the store (docs/adr/0182), the orders and
 //!   the stock they reserve, and what reads both back; [`desk`] is the client of the servers
 //!   that serve them, driven a step at a time.
-//! * [`journal`]: the view that follows the journaling ledger, and what reads both back.
+//! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
 //! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
-//!   and what reads the stream and the cursors back.
-//! * [`upgrade`] and [`machines`]: the document a server is upgraded between, its two versions
-//!   generated (the tree `rust-server-suite`, with the machine that answers later) and served by
-//!   `sce_rust_mesh::served`.
-//! * [`protocol`]: the lines a server process (this crate's binary, `sce-suite-server`) reads and
-//!   writes, and [`process`], the parent's handle on one: start it, feed it, read it, kill it.
-//! * [`campaign`]: the driver of a server killed again and again while its client keeps asking.
+//!   which is the body and the world of its seam, and what reads the stream and the cursors back.
+//! * [`upgrade`]: the document a server is upgraded between, and the keys its servers are
+//!   configured with; [`machines`]: its two versions as the in-process scenario of the session
+//!   contract pools them, with the machine that answers later.
 //! * [`wire`], [`clock`], [`draw`] and [`scratch`]: envelopes, time, seeded randomness and a
 //!   directory for a store.
 
-// No module of this crate writes `unsafe` but [`machines`], whose generated
-// machines build each policy where it lives, a field at a time (docs/adr/0175),
-// and which allows it alone; `deny` rather than `forbid`, which no module
-// could lift.
+// No module of this crate writes `unsafe` but [`machines`] and [`servers`], whose
+// generated machines build each policy where it lives, a field at a time
+// (docs/adr/0175), and which allow it alone; `deny` rather than `forbid`, which
+// no module could lift.
 #![deny(unsafe_code)]
 
 pub mod campaign;
+pub mod client;
 pub mod clock;
 pub mod desk;
 pub mod draw;
@@ -118,6 +136,7 @@ pub mod protocol;
 pub mod pulling;
 pub mod saga;
 pub mod scratch;
+pub mod servers;
 pub mod shape;
 pub mod upgrade;
 pub mod wire;

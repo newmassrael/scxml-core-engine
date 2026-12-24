@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The machine every session of the suite runs: a ledger, one per key.
+//! The ledger the scenarios ask to record tags, one session per key.
 //!
-//! It is written by hand in the shape a generated machine has to the pool, as the pool's own tests
-//! write theirs (`sce_rust_mesh::pool`): it reads what its endpoint tells it, answers requests
-//! through its endpoint, keeps its delayed sends as a saved state keeps them (each with the
-//! wall-clock moment it comes due), and is saved and restored through a [`SavedState`]. What it
-//! does is what the scenarios ask of a server's document:
+//! A scenario that runs a server process runs the ledger of tests/server/documents/ledger.scxml,
+//! and reads what it kept with [`kept_by_key`]. A scenario that holds a pool in its own process, to
+//! make its sessions meet at a point no document has, runs the ledger of this module, written by
+//! hand in the shape a generated machine has to the pool, as the pool's own tests write theirs
+//! (`sce_rust_mesh::pool`): it reads what its endpoint tells it, answers requests through its
+//! endpoint, keeps its delayed sends as a saved state keeps them (each with the wall-clock moment it
+//! comes due), and is saved and restored through a [`SavedState`]. The requests both serve are the
+//! same:
 //!
 //! * `service.request.take` (`{"key", "tag", "due_ms": [..]}`) records the tag, in the order taken,
 //!   and schedules one delayed send `reminded` to the client for each due; the reply names the tag
@@ -22,11 +25,8 @@
 //!   `sce-host-kv-put-if` (D6): read the count and its version, write the count above it if the
 //!   version is still the one read, and read again when another session wrote between. Each start
 //!   of either operation carries the invocation's identity (docs/SCE_HOST_FEATURES.md, section 1),
-//!   so a repeat of one is answered with its first result.
-//!
-//! A ledger built to keep a journal ([`Ledgers::journaling`]) says each tag it takes as a fact
-//! (docs/adr/0114, D1; [`TAKEN_FACT`]), which the pool appends with the checkpoint that holds the
-//! take ([`crate::journal`]).
+//!   so a repeat of one is answered with its first result. The document serves no `join` and no
+//!   `claim`: what they are asked for is decided between sessions of one process.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,14 +48,14 @@ use sce_rust_mesh::peers::{
 };
 use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_mesh::router::{PeerConfig, Responders};
-use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedSend, SavedState};
-use sce_rust_session_store::SessionStore;
+use sce_rust_session_store::{SessionStore, SqliteStore};
 
 use crate::shape;
 
-/// The machine's name: the `source` of what its sessions send.
+/// The machine's name: the `source` of what its sessions send, and what a server's store keeps
+/// them as.
 pub const MACHINE_NAME: &str = "ledger";
 
 /// The one client every scenario's sessions answer.
@@ -75,8 +75,8 @@ pub const CLAIM: &str = "service.request.claim";
 pub const CLAIMED: &str = "service.response.claim";
 /// The delayed send a taken request schedules.
 pub const REMINDED: &str = "reminded";
-/// The schema of the fact a journaling ledger says of each tag it takes (docs/adr/0114, D1): the
-/// event its schema declares.
+/// The schema of the fact the document says of each tag it takes (docs/adr/0114, D1): the event
+/// tests/server/documents/ledger_taken.scxml declares.
 pub const TAKEN_FACT: &str = "ledger.taken";
 /// The description of [`TAKEN_FACT`]'s record (`sce_build::forge::payload_record::describe`): the
 /// key of the session that took the tag, and the tag.
@@ -92,9 +92,11 @@ pub const SEATS: u64 = 10;
 /// The key-value store's key the shared count of seats taken is kept under.
 pub const SEATS_KEY: &str = "seats";
 
-/// deploy.yaml's `dedup.window_size` for the ledger: how many of one sender's envelopes a session
-/// remembers, and so how many of its requests a duplicate is answered for with the first reply
-/// (SCE_MESH.md section 10.5). Every scenario sends one session fewer requests than this.
+/// deploy.yaml's `dedup.window_size` for the ledger of this module: how many of one sender's
+/// envelopes a session remembers, and so how many of its requests a duplicate is answered for with
+/// the first reply (SCE_MESH.md section 10.5). Every scenario sends one session fewer requests than
+/// this, and than the greater window of a machine whose deployment states none, as no deployment of
+/// the suite does.
 pub const DEDUP_WINDOW: u32 = 128;
 
 /// deploy.yaml's `sessions.max_key_bytes` of every machine of the suite: the most bytes a key holds.
@@ -109,8 +111,7 @@ pub struct Binding {
     pub link: PeerLink,
 }
 
-/// The client reaches a server process over its standard streams: the server accepts, as a
-/// binding the client dials does, and the parent carries the bytes.
+/// The scenario carries the client's envelopes to the pool itself, in the process that holds both.
 pub const PIPE: Binding = Binding {
     transport: "custom_pipe",
     link: PeerLink::WssAccept { keepalive_ms: None },
@@ -146,7 +147,7 @@ pub const HTTPS: Binding = Binding {
 
 /// The client reaches the server over the HTTPS binding under `receipt: durable` (docs/adr/0109,
 /// D10): what the ledger sends it is kept in its outbox in the store, `mailbox` envelopes at most,
-/// each `retain_ms` unless the client acknowledges it. The parent carries the client's polls.
+/// each `retain_ms` unless the client acknowledges it.
 pub fn durable_https(mailbox: u32, retain_ms: u64) -> Binding {
     let PeerLink::HttpsAccept {
         listen,
@@ -371,8 +372,6 @@ pub struct Ledgers {
     rendezvous: Option<Arc<Rendezvous>>,
     started: Arc<AtomicU64>,
     restored: Arc<AtomicU64>,
-    /// Whether each ledger says the tags it takes into the journal.
-    journal: bool,
 }
 
 impl Ledgers {
@@ -382,14 +381,6 @@ impl Ledgers {
         Ledgers {
             host: Some(host),
             rendezvous: Some(rendezvous),
-            ..Ledgers::default()
-        }
-    }
-
-    /// Ledgers that say each tag they take into the event journal (docs/adr/0114, D1).
-    pub fn journaling() -> Ledgers {
-        Ledgers {
-            journal: true,
             ..Ledgers::default()
         }
     }
@@ -417,8 +408,6 @@ impl Ledgers {
             endpoint: Arc::clone(endpoint),
             host: self.host.clone(),
             rendezvous: self.rendezvous.clone(),
-            journal: self.journal,
-            said: Vec::new(),
         }
     }
 }
@@ -576,9 +565,6 @@ pub struct Ledger<T, E> {
     endpoint: SessionEndpoint<T, E>,
     host: Option<SharedHost>,
     rendezvous: Option<Arc<Rendezvous>>,
-    /// Whether it says the tags it takes, and what it said since the pool last took it.
-    journal: bool,
-    said: Vec<JournalEntry>,
 }
 
 impl<T: Transport, E: Environment> Ledger<T, E> {
@@ -592,22 +578,6 @@ impl<T: Transport, E: Environment> Ledger<T, E> {
             _ => String::new(),
         };
         self.held.taken.push(tag.clone());
-        if self.journal {
-            let record = format!(
-                r#"{{"key":{},"tag":{}}}"#,
-                json::quote(&self.key),
-                json::quote(&tag)
-            );
-            let fact = sce_rust_runtime::record_cbor::encode(&record, TAKEN_RECORD)
-                .unwrap_or_else(|refusal| panic!("a tag the record holds: {refusal:?}"));
-            self.said.push(JournalEntry {
-                schema: TAKEN_FACT,
-                revision: 1,
-                data: fact,
-                valid_ms: None,
-                principal: None,
-            });
-        }
         if let Some(Value::Array(dues)) = data.member("due_ms") {
             for (n, due) in dues.iter().enumerate() {
                 let Value::Number(digits) = due else {
@@ -790,13 +760,27 @@ where
     fn finished(&self) -> bool {
         false
     }
-
-    fn take_journal(&mut self) -> Vec<JournalEntry> {
-        core::mem::take(&mut self.said)
-    }
 }
 
-/// The tags each key's ledger holds, as a map, for a scenario's check of the restored state.
+/// The tags the ledger of each of `keys` holds in `file`, the store the servers of a scenario kept:
+/// what its session's last durable checkpoint took, none for a key the store holds no session of.
+pub fn kept_by_key(
+    file: &SqliteStore,
+    keys: impl IntoIterator<Item = String>,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let sessions = file.of_machine(MACHINE_NAME);
+    let mut kept = BTreeMap::new();
+    for key in keys {
+        let tags = match checkpoint::load(&sessions, &key).map_err(|error| error.to_string())? {
+            Some(loaded) => shape::texts(&loaded.checkpoint.state, "taken")?,
+            None => Vec::new(),
+        };
+        kept.insert(key, tags);
+    }
+    Ok(kept)
+}
+
+/// The tags each key's ledger holds in the store of a pool of this process, as a map.
 pub fn taken_by_key<S: SessionStore + ?Sized>(
     store: &S,
     keys: impl IntoIterator<Item = String>,

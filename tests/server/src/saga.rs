@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! Two keyed pools of one server bound to each other over its store (docs/adr/0182): the orders a
-//! client places, one session per order, and the stock they reserve, one session per item.
+//! What the scenarios know of the saga (docs/adr/0182): the orders a client places, one session per
+//! order, and the stock they reserve, one session per item, two keyed pools of one server bound to
+//! each other over its store (tests/server/deployments/saga).
 //!
-//! Both machines are written by hand in the shape a generated machine has to the pool, as the
-//! ledger is ([`crate::ledger`]). What they do is a saga (Garcia-Molina and Salem, "Sagas",
-//! SIGMOD 1987), each step one session's transaction, of the kind a deployment's documents state
-//! across aggregates:
+//! The machines are documents (tests/server/documents/orders.scxml and stock.scxml). What they do is
+//! a saga (Garcia-Molina and Salem, "Sagas", SIGMOD 1987), each step one session's transaction:
 //!
 //! * [`ORDER`] (`{"key", "items": [..]}`) is answered at once ([`ORDERED`]), and its session
-//!   reserves the items one after another: it sends the stock [`RESERVE`] for the next item and
-//!   waits for the answer the item's session sends to its origin, `mesh://orders/<key>`.
-//! * The stock session of an item holds at most [`UNITS`] orders: it answers [`RESERVED`] while it
-//!   has room and [`REFUSED`] when it has none, and lets an order go at [`RELEASE`].
-//! * An order whose items were all reserved is confirmed. One refused an item compensates: it sends
-//!   [`RELEASE`] for every item it reserved. A reserve the binding refuses at admit, its queue's
-//!   window full (D6), is told to the order as `error.communication`, and the order ends unsent,
-//!   compensating as a refused one does. Either way the order tells its client how it ended
-//!   ([`SETTLED`]): a send that answers the request later, not a reply.
+//!   reserves the items one after another, waiting for each answer.
+//! * The stock session of an item holds a unit for at most [`UNITS`] orders, refuses one more, and
+//!   takes a unit back when an order releases it.
+//! * An order whose items were all reserved is confirmed. One refused an item compensates: it
+//!   releases every item it reserved. A reserve the binding refuses at admit, its queue's window
+//!   full (D6), ends the order unsent, compensating as a refused one does. Either way the order
+//!   tells its client how it ended ([`SETTLED`]): a send that answers the request later, not a reply.
 //!
 //! A reserve, its answer and a release reach their session once, whatever kills the server: each
 //! is appended to its queue by the write that keeps the state that sent it (D2), and taken in by a
@@ -27,19 +24,12 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use sce_rust_mesh::checkpoint;
-use sce_rust_mesh::endpoint::{EngineCall, Environment, Transport, MESH_ORIGIN_SCHEME};
-use sce_rust_mesh::inbound::Delivery;
-use sce_rust_mesh::peers::{KeyFrom, Machine, Peer, PeerLink};
-use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
-use sce_rust_mesh::router::{PeerConfig, Responders};
-use sce_rust_runtime::json::{self, Value};
+use sce_rust_runtime::json;
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_session_store::{Queue, QueueStore, SessionStore, SqliteStore};
 
-use crate::ledger::{client, keyed, Binding, CLIENT, MAX_KEY_BYTES};
 use crate::shape;
 use crate::wire::Seen;
 
@@ -51,8 +41,6 @@ pub const STOCK: &str = "stock";
 
 /// The field an order is keyed by.
 pub const KEY_FIELD: &str = "key";
-/// The field an item of stock is keyed by.
-pub const ITEM_FIELD: &str = "item";
 
 /// The client's request to place an order: `{"key", "items": [..]}`.
 pub const ORDER: &str = "service.request.order";
@@ -61,30 +49,12 @@ pub const ORDER: &str = "service.request.order";
 pub const ORDERED: &str = "service.response.order";
 /// How an order ended, sent to the client once it did: `{"key", "outcome"}`.
 pub const SETTLED: &str = "settled";
-/// An order's request to the stock session of an item: `{"item", "order"}`.
-pub const RESERVE: &str = "stock.reserve";
-/// The item's answer that it holds a unit for the order: `{"item", "order"}`.
-pub const RESERVED: &str = "stock.reserved";
-/// The item's answer that it has no unit left for the order: `{"item", "order"}`.
-pub const REFUSED: &str = "stock.refused";
-/// An order's compensation: the item lets it go (`{"item", "order"}`).
-pub const RELEASE: &str = "stock.release";
-/// What a send refused at admit is told as (SCE_MESH.md section 16.7 row 9).
-pub const COMMUNICATION: &str = "error.communication";
 
-/// How many orders one item holds at once.
+/// How many orders one item holds at once: the capacity of `held` in stock.scxml.
 pub const UNITS: usize = 5;
 
 /// The items the scenarios' orders reserve.
 pub const ITEMS: [&str; 4] = ["i0", "i1", "i2", "i3"];
-
-/// deploy.yaml's `window` of the orders' binding to the stock in the wide build: more envelopes
-/// than any scenario's orders send at once, so no reserve is refused at admit.
-pub const WIDE: u32 = 1_024;
-
-/// The window of the narrow build: one envelope not yet taken in. Its scenario places orders of
-/// one item each, so no order has a release to send through a full window.
-pub const NARROW: u32 = 1;
 
 /// How an order ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -98,6 +68,10 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    pub const EVERY: [Outcome; 3] = [Outcome::Confirmed, Outcome::Refused, Outcome::Unsent];
+
+    /// The outcome's name: the state of orders.scxml an order that ended so stands in, and what its
+    /// client is told.
     pub fn name(self) -> &'static str {
         match self {
             Outcome::Confirmed => "confirmed",
@@ -107,63 +81,10 @@ impl Outcome {
     }
 
     pub fn parse(name: &str) -> Option<Outcome> {
-        [Outcome::Confirmed, Outcome::Refused, Outcome::Unsent]
+        Outcome::EVERY
             .into_iter()
             .find(|outcome| outcome.name() == name)
     }
-}
-
-/// The binding of one machine of the saga to `peer` over the store, as deploy.yaml would declare
-/// it (`transport: store` with `window`), the peer's sessions keyed by its `field`: a session
-/// drops a repeat by the position it keeps, so the core's duplicate window does not run, and
-/// nothing on it is a reply.
-fn over_store(
-    peer: &'static str,
-    responders: &'static [&'static str],
-    window: u32,
-    field: &'static str,
-) -> Peer {
-    Peer {
-        name: peer,
-        config: PeerConfig {
-            transport: "store",
-            buffer: None,
-            retry: None,
-            stamp_sequence: false,
-            delivery: Delivery {
-                dedup: false,
-                ordered: false,
-            },
-            responders: Responders::Named(responders),
-            deadline_ms: None,
-            reply_events: &[],
-            causal: None,
-        },
-        link: PeerLink::Store {
-            window,
-            key_from: KeyFrom::Field(field),
-            max_key_bytes: MAX_KEY_BYTES,
-        },
-    }
-}
-
-/// The orders as deploy.yaml would declare them: the client, reached over `binding` and answered
-/// [`ORDERED`], and the stock over the store, its queue `window` envelopes wide; a keyed pool
-/// whose key is the [`KEY_FIELD`] of the client's requests.
-pub fn orders(binding: Binding, window: u32, idle_ms: u64) -> Machine {
-    let peers: &'static [Peer] = Box::leak(Box::new([
-        client(binding, &[ORDERED]),
-        over_store(STOCK, &[STOCK], window, ITEM_FIELD),
-    ]));
-    keyed(ORDERS, peers, KEY_FIELD, idle_ms)
-}
-
-/// The stock as deploy.yaml would declare it: the orders over the store, answered at the origin of
-/// each order's session; a keyed pool whose key is the [`ITEM_FIELD`] of what the orders send.
-pub fn stock(idle_ms: u64) -> Machine {
-    let peers: &'static [Peer] =
-        Box::leak(Box::new([over_store(ORDERS, &[ORDERS], WIDE, KEY_FIELD)]));
-    keyed(STOCK, peers, ITEM_FIELD, idle_ms)
 }
 
 /// The data of the client's [`ORDER`] of `items` under `key`.
@@ -176,25 +97,8 @@ pub fn order_data(key: &str, items: &[String]) -> String {
     )
 }
 
-/// The data of what an order and an item send each other: the item and the order.
-fn item_data(item: &str, order: &str) -> String {
-    format!(
-        r#"{{"{ITEM_FIELD}":{},"order":{}}}"#,
-        json::quote(item),
-        json::quote(order)
-    )
-}
-
-/// Whether the `error.communication` whose data is `data` tells of a send this machine made
-/// that went nowhere (SCE_MESH.md section 16.7): a row that names its `source` tells instead of
-/// what that peer sent this machine. So does `restored` (row 17), raised after a restore from a
-/// checkpoint that is not clean for each peer whose route can lose what it sent, the client's
-/// here: an order restored waiting for its reserve's answer sent that reserve by the write that
-/// kept the checkpoint (docs/adr/0182, D2), and the answer, sent over the store, still comes (D3),
-/// so the restore tells the stock peer nothing.
-fn tells_of_a_send(data: &Value) -> bool {
-    data.member("source").is_none()
-}
+/// The state of orders.scxml an order that awaits a reserve's answer stands in.
+const RESERVING: &str = "reserving";
 
 /// What an order holds, as its saved state keeps it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -213,43 +117,19 @@ pub struct Order {
 }
 
 impl Order {
-    /// What `state`, an order's saved state, holds; refused for a state of another machine.
+    /// What `state`, an order's saved state, holds: how it ended, or that it waits, by the state of
+    /// orders.scxml it stands in. A state of another machine keeps no such variables and is refused.
     pub fn from_state(state: &SavedState) -> Result<Order, String> {
-        if state.shape != ORDERS {
-            return Err(format!(
-                "a state of shape {} is not an order's",
-                state.shape
-            ));
-        }
-        let outcome = match shape::text(state, "outcome")?.as_str() {
-            "" => None,
-            name => Some(Outcome::parse(name).ok_or_else(|| format!("an outcome {name}"))?),
-        };
+        let stands_in = |name: &str| state.configuration.iter().any(|active| active == name);
         Ok(Order {
             items: shape::texts(state, "items")?,
             reserved: shape::texts(state, "reserved")?,
-            waiting: shape::flag(state, "waiting")?,
-            outcome,
+            waiting: stands_in(RESERVING),
+            outcome: Outcome::EVERY
+                .into_iter()
+                .find(|outcome| stands_in(outcome.name())),
             placed: shape::number(state, "placed")?,
         })
-    }
-
-    /// The saved state of the order `key` holding this.
-    pub fn to_state(&self, key: &str) -> SavedState {
-        let outcome = self.outcome.map_or("", Outcome::name);
-        shape::saved(
-            ORDERS,
-            "open",
-            format!("{ORDERS}-{key}"),
-            vec![
-                ("items".to_string(), shape::texts_value(&self.items)),
-                ("reserved".to_string(), shape::texts_value(&self.reserved)),
-                ("waiting".to_string(), Value::Bool(self.waiting)),
-                ("outcome".to_string(), Value::Text(outcome.to_string())),
-                ("placed".to_string(), Value::Number(self.placed.to_string())),
-            ],
-            Vec::new(),
-        )
     }
 
     /// The items whose stock took in a reserve of the order: every one reserved, and the one that
@@ -276,311 +156,14 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    /// What `state`, an item's saved state, holds; refused for a state of another machine.
+    /// What `state`, an item's saved state, holds; refused for a state of another machine, which
+    /// keeps no such variables.
     pub fn from_state(state: &SavedState) -> Result<Shelf, String> {
-        if state.shape != STOCK {
-            return Err(format!("a state of shape {} is not an item's", state.shape));
-        }
         Ok(Shelf {
             held: shape::texts(state, "held")?,
             reserves: shape::texts(state, "reserves")?,
             releases: shape::texts(state, "releases")?,
         })
-    }
-
-    /// The saved state of the item `key` holding this.
-    pub fn to_state(&self, key: &str) -> SavedState {
-        shape::saved(
-            STOCK,
-            "open",
-            format!("{STOCK}-{key}"),
-            vec![
-                ("held".to_string(), shape::texts_value(&self.held)),
-                ("reserves".to_string(), shape::texts_value(&self.reserves)),
-                ("releases".to_string(), shape::texts_value(&self.releases)),
-            ],
-            Vec::new(),
-        )
-    }
-}
-
-/// How the pool builds an order's session.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Orders;
-
-impl<T, E> SessionFactory<T, E> for Orders
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    type Machine = Placing<T, E>;
-
-    fn start(
-        &self,
-        key: &str,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Placing<T, E>, String> {
-        Ok(Placing {
-            key: key.to_string(),
-            order: Order::default(),
-            endpoint: Arc::clone(endpoint),
-        })
-    }
-
-    fn restore(
-        &self,
-        key: &str,
-        state: &SavedState,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Placing<T, E>, String> {
-        Ok(Placing {
-            key: key.to_string(),
-            order: Order::from_state(state)?,
-            endpoint: Arc::clone(endpoint),
-        })
-    }
-}
-
-/// One order's session.
-pub struct Placing<T, E> {
-    key: String,
-    order: Order,
-    endpoint: SessionEndpoint<T, E>,
-}
-
-impl<T: Transport, E: Environment> Placing<T, E> {
-    /// The client's request `invoke_id` to place the order of `data`: answered at once, and the
-    /// first item reserved. A second request is answered, and changes nothing.
-    fn place(&mut self, invoke_id: &str, data: &Value) {
-        self.order.placed += 1;
-        let first = self.order.placed == 1;
-        let answer = format!(
-            r#"{{"{KEY_FIELD}":{},"accepted":{first}}}"#,
-            json::quote(&self.key)
-        );
-        shape::send(&self.endpoint, CLIENT, ORDERED, &answer, invoke_id);
-        if !first {
-            return;
-        }
-        if let Some(Value::Array(items)) = data.member("items") {
-            self.order.items = items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::Text(item) => Some(item.clone()),
-                    _ => None,
-                })
-                .collect();
-        }
-        self.reserve_next();
-    }
-
-    /// Reserve the next item, or confirm the order when none is left.
-    fn reserve_next(&mut self) {
-        match self.order.items.get(self.order.reserved.len()) {
-            Some(item) => {
-                let data = item_data(item, &self.key);
-                shape::send(&self.endpoint, STOCK, RESERVE, &data, "");
-                self.order.waiting = true;
-            }
-            None => self.settle(Outcome::Confirmed),
-        }
-    }
-
-    /// The stock session of `item` answered a reserve: the order goes on when it is the reserve
-    /// out and it was `reserved`, and compensates when it was refused.
-    fn answered(&mut self, item: &str, reserved: bool) {
-        let awaited = self.order.waiting
-            && self
-                .order
-                .items
-                .get(self.order.reserved.len())
-                .is_some_and(|next| next == item);
-        if !awaited {
-            return;
-        }
-        self.order.waiting = false;
-        if reserved {
-            self.order.reserved.push(item.to_string());
-            self.reserve_next();
-        } else {
-            self.compensate(Outcome::Refused);
-        }
-    }
-
-    /// The reserve out was refused at admit: it was never sent, and the order compensates. Told
-    /// of by an `error.communication` that [`tells_of_a_send`] reads in `data`; any other is
-    /// none of the reserve's.
-    fn unsent(&mut self, data: &Value) {
-        if self.order.waiting && tells_of_a_send(data) {
-            self.order.waiting = false;
-            self.compensate(Outcome::Unsent);
-        }
-    }
-
-    /// Release every item reserved, and end as `outcome`.
-    fn compensate(&mut self, outcome: Outcome) {
-        for item in &self.order.reserved {
-            let data = item_data(item, &self.key);
-            shape::send(&self.endpoint, STOCK, RELEASE, &data, "");
-        }
-        self.settle(outcome);
-    }
-
-    /// End as `outcome`, and tell the client.
-    fn settle(&mut self, outcome: Outcome) {
-        self.order.outcome = Some(outcome);
-        let data = format!(
-            r#"{{"{KEY_FIELD}":{},"outcome":{}}}"#,
-            json::quote(&self.key),
-            json::quote(outcome.name())
-        );
-        shape::send(&self.endpoint, CLIENT, SETTLED, &data, "");
-    }
-}
-
-impl<T, E> SessionMachine for Placing<T, E>
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
-        let mut stepped = false;
-        for call in calls {
-            stepped = true;
-            // An order starts no request of its own, so nothing ends one.
-            let EngineCall::Raise(event) = call else {
-                continue;
-            };
-            let data = json::parse(&event.metadata.data).unwrap_or(Value::Null);
-            let item = shape::member_text(&data, ITEM_FIELD);
-            match event.name.as_str() {
-                ORDER => self.place(&event.metadata.invoke_id, &data),
-                RESERVED => self.answered(&item, true),
-                REFUSED => self.answered(&item, false),
-                COMMUNICATION => self.unsent(&data),
-                // An event the order has no transition for.
-                _ => {}
-            }
-        }
-        stepped
-    }
-
-    fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
-        Ok(self.order.to_state(&self.key))
-    }
-
-    fn finished(&self) -> bool {
-        false
-    }
-}
-
-/// How the pool builds an item's session.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Shelves;
-
-impl<T, E> SessionFactory<T, E> for Shelves
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    type Machine = Stocking<T, E>;
-
-    fn start(
-        &self,
-        key: &str,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Stocking<T, E>, String> {
-        Ok(Stocking {
-            key: key.to_string(),
-            shelf: Shelf::default(),
-            endpoint: Arc::clone(endpoint),
-        })
-    }
-
-    fn restore(
-        &self,
-        key: &str,
-        state: &SavedState,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Stocking<T, E>, String> {
-        Ok(Stocking {
-            key: key.to_string(),
-            shelf: Shelf::from_state(state)?,
-            endpoint: Arc::clone(endpoint),
-        })
-    }
-}
-
-/// One item's session.
-pub struct Stocking<T, E> {
-    key: String,
-    shelf: Shelf,
-    endpoint: SessionEndpoint<T, E>,
-}
-
-impl<T: Transport, E: Environment> Stocking<T, E> {
-    /// A reserve of `item` for `order`, from the order's session at `origin`: held while a unit
-    /// is left, and answered at the origin either way.
-    fn reserve(&mut self, origin: &str, item: &str, order: &str) {
-        self.shelf.reserves.push(order.to_string());
-        let held = self.shelf.held.iter().any(|holding| holding == order);
-        let reserved = held || self.shelf.held.len() < UNITS;
-        if reserved && !held {
-            self.shelf.held.push(order.to_string());
-        }
-        let answer = if reserved { RESERVED } else { REFUSED };
-        shape::send(&self.endpoint, origin, answer, &item_data(item, order), "");
-    }
-
-    /// A release of `order`: its unit is let go.
-    fn release(&mut self, order: &str) {
-        self.shelf.releases.push(order.to_string());
-        self.shelf.held.retain(|holding| holding != order);
-    }
-}
-
-impl<T, E> SessionMachine for Stocking<T, E>
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
-        let mut stepped = false;
-        for call in calls {
-            stepped = true;
-            let EngineCall::Raise(event) = call else {
-                continue;
-            };
-            // docs/adr/0182, D4: what an order's session sends comes from its origin,
-            // `mesh://orders/<key>`, where its answer goes.
-            let origin = event
-                .metadata
-                .origin_address()
-                .strip_prefix(MESH_ORIGIN_SCHEME)
-                .unwrap_or_default()
-                .to_string();
-            let data = json::parse(&event.metadata.data).unwrap_or(Value::Null);
-            let item = shape::member_text(&data, ITEM_FIELD);
-            let order = shape::member_text(&data, "order");
-            match event.name.as_str() {
-                RESERVE => self.reserve(&origin, &item, &order),
-                RELEASE => self.release(&order),
-                _ => {}
-            }
-        }
-        stepped
-    }
-
-    fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
-        Ok(self.shelf.to_state(&self.key))
-    }
-
-    fn finished(&self) -> bool {
-        false
     }
 }
 
@@ -800,37 +383,80 @@ pub fn audit(
 mod tests {
     use super::*;
     use sce_rust_mesh::generated::pattern_kind::PatternKind;
-    use sce_rust_mesh::signal::Signal;
+    use sce_rust_runtime::json::Value;
 
     fn texts(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
     }
 
+    /// The variables an order's machine saves, standing in `state`.
+    fn order_in(state: &str) -> SavedState {
+        shape::saved(
+            "the shape of orders.scxml",
+            state,
+            "orders-o1".to_string(),
+            vec![
+                (
+                    "items".to_string(),
+                    shape::texts_value(&texts(&["i0", "i1"])),
+                ),
+                ("reserved".to_string(), shape::texts_value(&texts(&["i0"]))),
+                ("placed".to_string(), Value::Number("1".to_string())),
+            ],
+            Vec::new(),
+        )
+    }
+
+    /// An order is read by the state it stands in: waiting in `reserving`, ended in the state each
+    /// outcome names, and neither in the state it starts in. Red if a name of a state in
+    /// orders.scxml and an outcome's name part.
     #[test]
     fn an_order_and_a_shelf_are_read_back_from_the_states_they_save() {
-        let order = Order {
+        let ended = Order {
             items: texts(&["i0", "i1"]),
             reserved: texts(&["i0"]),
             waiting: false,
             outcome: Some(Outcome::Refused),
             placed: 1,
         };
-        let state = order.to_state("o1");
-        assert_eq!(state.session_id, "orders-o1");
-        assert_eq!(Order::from_state(&state), Ok(order.clone()));
+        for outcome in Outcome::EVERY {
+            assert_eq!(
+                Order::from_state(&order_in(outcome.name())),
+                Ok(Order {
+                    outcome: Some(outcome),
+                    ..ended.clone()
+                })
+            );
+        }
         let open = Order {
             outcome: None,
-            waiting: true,
-            ..order
+            ..ended
         };
-        assert_eq!(Order::from_state(&open.to_state("o1")), Ok(open));
+        assert_eq!(Order::from_state(&order_in("open")), Ok(open.clone()));
+        assert_eq!(
+            Order::from_state(&order_in(RESERVING)),
+            Ok(Order {
+                waiting: true,
+                ..open
+            })
+        );
 
         let shelf = Shelf {
             held: texts(&["o2"]),
             reserves: texts(&["o1", "o2"]),
             releases: texts(&["o1"]),
         };
-        let state = shelf.to_state("i0");
+        let state = shape::saved(
+            "the shape of stock.scxml",
+            "open",
+            "stock-i0".to_string(),
+            vec![
+                ("held".to_string(), shape::texts_value(&shelf.held)),
+                ("reserves".to_string(), shape::texts_value(&shelf.reserves)),
+                ("releases".to_string(), shape::texts_value(&shelf.releases)),
+            ],
+            Vec::new(),
+        );
         assert_eq!(Shelf::from_state(&state), Ok(shelf));
         assert!(
             Order::from_state(&state).is_err(),
@@ -855,29 +481,10 @@ mod tests {
             order(&["i0", "i1", "i2"], Outcome::Confirmed).reached(),
             ["i0", "i1", "i2"]
         );
-        for outcome in [Outcome::Confirmed, Outcome::Refused, Outcome::Unsent] {
+        for outcome in Outcome::EVERY {
             assert_eq!(Outcome::parse(outcome.name()), Some(outcome));
         }
         assert_eq!(Outcome::parse("held"), None);
-    }
-
-    /// A reserve refused at admit is told as a row of the send, and a restore from a checkpoint
-    /// that is not clean as a row of a peer that sent the machine something: only the first ends
-    /// an order unsent, whichever peer the row names. Red if `tells_of_a_send` reads `restored` as a send that failed,
-    /// which compensates an order whose reserve its item took in.
-    #[test]
-    fn only_a_row_of_the_orders_send_tells_it_the_reserve_was_unsent() {
-        let row =
-            |signal: Signal| json::parse(&signal.event_data(None)).expect("a row's data is JSON");
-        assert!(tells_of_a_send(&row(Signal::BackpressureDrop { depth: 4 })));
-        assert!(tells_of_a_send(&row(Signal::SendFailed {
-            transport_error: None,
-        })));
-        for peer in [CLIENT, STOCK] {
-            assert!(!tells_of_a_send(&row(Signal::Restored {
-                source: peer.to_string(),
-            })));
-        }
     }
 
     #[test]
@@ -886,7 +493,6 @@ mod tests {
             order_data("o1", &texts(&["i0", "i3"])),
             r#"{"key":"o1","items":["i0","i3"]}"#
         );
-        assert_eq!(item_data("i0", "o1"), r#"{"item":"i0","order":"o1"}"#);
     }
 
     fn settlement(key: &str, outcome: &str, id: u8) -> Seen {

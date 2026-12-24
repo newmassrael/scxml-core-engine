@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The document a server is upgraded between in place (docs/adr/0109, D11), as a deployment
-//! serves it: its two versions, generated (tests/server/documents/server_upgrade_1.scxml and
-//! server_upgrade_2.scxml), each served by the library's adapter of a generated machine
-//! (`sce_rust_mesh::served`, docs/adr/0112), on one reference host whose keys verify and open
-//! the notes the client signed and sealed by name (docs/adr/0109, D9).
+//! The document a server is upgraded between in place (docs/adr/0109, D11): what the scenarios ask
+//! of its two versions (tests/server/documents/server_upgrade_1.scxml and server_upgrade_2.scxml),
+//! and the notes the client signed and sealed by name (docs/adr/0109, D9), whose keys the server
+//! that serves a version is configured with ([`Notes::configured`]).
+//!
+//! The scenario that upgrades a server runs the programs generated from
+//! tests/server/deployments/upgrade_1 and upgrade_2. The one that holds the library's adapter of a
+//! generated machine (`sce_rust_mesh::served`, docs/adr/0112) to the contract of a session pools
+//! both versions in its own process, over [`UpgradeHost`], a reference host that holds the same keys.
 //!
 //! What the client sends and is answered, by event:
 //!
@@ -21,6 +25,8 @@ use std::mem::MaybeUninit;
 use std::path::Path;
 use std::sync::PoisonError;
 
+use sce_rust_crypto::secret_file;
+
 use sce_rust_host_features::{serve, CoseKeys, TrustedKey};
 use sce_rust_mesh::peers::Machine;
 use sce_rust_mesh::served::SessionHost;
@@ -30,6 +36,7 @@ use sce_rust_runtime::Engine;
 use crate::ledger::{self, shared_host, Binding, SharedHost};
 use crate::machines::generated::server_upgrade_1_sm::ServerUpgrade1Policy;
 use crate::machines::generated::server_upgrade_2_sm::ServerUpgrade2Policy;
+use crate::wire;
 
 /// deploy.yaml's name of the machine both builds serve: one name across the upgrade, since the
 /// endpoint sections of a checkpoint are keyed by it and a migration does not rename them
@@ -109,6 +116,20 @@ impl Notes {
             public_key: key(&text_of(signing.member("public_key"), "the public key")),
             sealing_key: key(&text_of(sealing.member("key"), "the sealing key")),
         }
+    }
+
+    /// What the configuration of a server that verifies and opens the notes states of its keys
+    /// (its member `keys`): the signer's public key as it is, and the key that opens a note in a file
+    /// of `directory`, the directory the configuration is written to, which only its owner reads.
+    pub fn configured(&self, directory: &Path) -> String {
+        const FILE: &str = "vault.key";
+        secret_file::create(&directory.join(FILE), "the sealing key", &self.sealing_key)
+            .unwrap_or_else(|error| panic!("{error}"));
+        format!(
+            r#"{{"trust": {{"{TRUST_SET}": [{{"id": {}, "public_key": "{}"}}]}}, "symmetric": {{"{SEALING_KEY}": {{"file": "{FILE}"}}}}}}"#,
+            json::quote(&self.signer),
+            wire::hex(&self.public_key)
+        )
     }
 
     /// The keys a host verifies and opens the notes with, and no key that signs or seals one.

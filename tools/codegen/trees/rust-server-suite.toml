@@ -1,21 +1,30 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The generated machines the server suite serves (tests/server; docs/adr/0109,
-# "Conformance", and docs/adr/0112): the two versions of the document a server
-# is upgraded between in place (tests/server/documents/server_upgrade_1.scxml
-# and server_upgrade_2.scxml), and the document that answers a request in a
-# later macrostep (server_answers_later.scxml, docs/adr/0240), each with every
-# document it imports, in one flat module directory, as rust-static-datamodel
-# places its machines: a machine names what it imports as `super::<name>`.
+# What the server suite generates (tests/server; docs/adr/0109, "Conformance",
+# docs/adr/0112 and docs/adr/0238, step 7):
+#
+# - the server programs its scenarios start, stall and kill: one for each
+#   entry of a `servers:` in a deployment of tests/server/deployments, its
+#   composition root with every module the root names, in a directory of its
+#   own. A deployment is a directory named as its one server; the one that
+#   declares two servers has a rule that lists them;
+# - the machines its in-process scenarios build pools of: the two versions of
+#   the document a server is upgraded between in place
+#   (tests/server/documents/server_upgrade_1.scxml and
+#   server_upgrade_2.scxml), and the document that answers a request in a
+#   later macrostep (server_answers_later.scxml, docs/adr/0240), each with
+#   every document it imports, in one flat module directory, as
+#   rust-static-datamodel places its machines: a machine names what it imports
+#   as `super::<name>`.
 #
 # Not committed: a build output of sce-server-suite, whose build script writes
-# it into its OUT_DIR and declares the module `generated` over the index placed
-# here (docs/adr/0097).
+# it into its OUT_DIR and declares the modules over the indexes placed here
+# (docs/adr/0097).
 
 [tree]
 name = "rust-server-suite"
-roots = ["tests/server/src/generated"]
+roots = ["tests/server/src/generated", "tests/server/src/servers/*"]
 committed = false
 
 [[generation]]
@@ -24,9 +33,32 @@ arguments = ["generate", "tests/server/documents/{machine}.scxml", "--with-impor
 place = "tests/server/src/generated"
 keep = ["*.rs"]
 
+# A deployment of one server, which its directory is named as.
+[[generation]]
+each = { directories = "tests/server/deployments/*", as = "server", except = ["journal"] }
+arguments = ["orchestrate", "--deploy", "tests/server/deployments/{server}/deploy.yaml", "--server", "{server}", "-l", "rust", "-o", "{out}"]
+place = "tests/server/src/servers/{server}"
+keep = ["*.rs", "*.config.json", "*.config.schema.json"]
+
+# The deployment of two servers, one that keeps a journal and one that
+# follows it.
+[[generation]]
+each = { list = ["journaled", "view"], as = "server" }
+arguments = ["orchestrate", "--deploy", "tests/server/deployments/journal/deploy.yaml", "--server", "{server}", "-l", "rust", "-o", "{out}"]
+place = "tests/server/src/servers/{server}"
+keep = ["*.rs", "*.config.json", "*.config.schema.json"]
+
 # The module index: every file the actions placed, a public module each.
 [[index]]
 directories = "tests/server/src/generated"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-server-suite)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+# A server program, mounted as a module of the suite's library: its root names
+# the modules beside it, and `src/bin/serve_<server>.rs` runs it.
+[[index]]
+directories = "tests/server/src/servers/*"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-server-suite)\n\n"
+entries = [{ files = "main.rs", line = "#[path = \"{module}.rs\"]\npub mod program;\n" }]

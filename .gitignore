@@ -235,8 +235,10 @@ backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize/
 backends/rust/tests/src/generated/
 backends/rust/tests/src/integration/*/
 backends/rust/tests/tests/test_*.rs
-# The server suite's generated machines (`rust-server-suite`), the same kind of build output.
+# The server suite's generated machines and server programs (`rust-server-suite`), the same kind of
+# build output.
 tests/server/src/generated/
+tests/server/src/servers/
 # The browser node kit's generated machines (`browser-node-kit`), the same kind of build output.
 backends/rust/browser-node/kit/machine/src/generated/
 

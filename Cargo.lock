@@ -4523,15 +4523,18 @@ dependencies = [
 name = "sce-server-suite"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "jsonschema",
  "sce-build",
  "sce-forge-runtime",
  "sce-rust-crypto",
  "sce-rust-host-features",
  "sce-rust-mesh",
- "sce-rust-metrics",
  "sce-rust-runtime",
+ "sce-rust-server",
  "sce-rust-session-store",
  "sce-rust-tls",
+ "serde_json",
  "tokio",
 ]
 

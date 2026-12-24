@@ -1,51 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The pull on a server (docs/adr/0243, D2 to D4): a machine whose sessions each pull the changes
-//! of a scripted source into the observed stream [`STREAM`], a page for each request the client
-//! sends, and what reads the stream and the cursors back from a store.
+//! What the scenarios know of the pull on a server (docs/adr/0243, D2 to D4;
+//! tests/server/deployments/pulling): the scripted source below the seam `tracker`, whose changes
+//! each session of the puller (tests/server/documents/puller.scxml) pulls into the observed stream
+//! [`STREAM`], a page for each request the client sends, and what reads the stream and the cursors
+//! back from a store.
 //!
 //! The source of a key holds a log of [`CHANGES`] changes of [`ITEMS`] items ([`log_of`]), each
 //! made at a time of the source's and shown in an order that is not the order of those times, as a
 //! source whose writers commit out of order shows them; every third change states no version. A
 //! cursor is `<epoch>.<count>`, the count of the log's changes read, and a page is the next
 //! [`PAGE`] changes past it. The empty cursor reads the whole state: the log from its start, while
-//! the source keeps all of it. A source that compacts its log ([`Pullers::compacting`]) does so
-//! once it answered [`COMPACT_AFTER`] pulls of a key: it no longer serves a cursor of the first
-//! epoch, and the whole state is then the last change of each item ([`whole_state`]), its cursor
-//! past the whole log in the next epoch. The source is the server process's, so a scenario that
-//! kills the process runs the source that never compacts.
+//! the source keeps all of it. A source that compacts its log (the `compact_after` of the server's
+//! configuration) does so once it answered that many pulls of a key: it no longer serves a cursor of
+//! the first epoch, and the whole state is then the last change of each item ([`whole_state`]), its
+//! cursor past the whole log in the next epoch. The source is the server process's, so a scenario
+//! that kills the process runs the source that never compacts.
 //!
-//! Written by hand in the shape a generated machine has to the pool, as the ledger is: it pulls in
-//! the run that takes the request, where a generated one pulls on a thread of its seams and takes
-//! the page in with the completion; what the pool keeps of the page is the same.
+//! The deployment names [`Pages`] as the seam's body and [`World`] as the world below it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use sce_forge_runtime::portable::{Inline, SceBytes, SceString};
 use sce_rust_mesh::checkpoint;
-use sce_rust_mesh::endpoint::{EngineCall, Environment, Transport, MESH_ORIGIN_SCHEME};
-use sce_rust_mesh::peers::Machine;
-use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
-use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::SavedState;
-use sce_rust_runtime::{NoPrincipal, ObservedChange, PulledChange};
+use sce_rust_server::SeamWorld;
 use sce_rust_session_store::{JournalStore, SessionStore, Stream};
 
-use crate::ledger::{pooled, Binding};
-use crate::shape;
+use crate::servers::pulling::program::item_changed::ItemChangedPayload;
+use crate::servers::pulling::program::pull_outcome::PullOutcome;
+use crate::servers::pulling::program::pulled::PulledPayload;
+use crate::servers::pulling::program::tracker::{
+    Tracker, TrackerBytesJournalCursor, TrackerChangesChange, TrackerChangesEntry,
+    TrackerChangesPage, TrackerText32, TrackerWorld,
+};
 
 /// The machine's name: its sessions are kept as its in the store.
 pub const PULLER: &str = "puller";
+
+/// The seam its pulls are calls of, as the server's configuration names it.
+pub const SEAM: &str = "tracker";
 
 /// The observed stream every session pulls into.
 pub const STREAM: &str = "tickets";
 
 /// The request that pulls one page (`{"key"}`).
 pub const PULL: &str = "service.request.pull";
-/// Its reply: `{"outcome", "changes", "next"}`, the outcome as the library's `pull_outcome` names
-/// it, how many changes the page held and the cursor past it.
+/// Its reply: `{"outcome", "changes"}`, the outcome as the library's `pull_outcome` names it, and
+/// how many changes the page held.
 pub const PULLED: &str = "service.response.pull";
 
 /// The schema of a change of the source: the event it declares, which an entry of [`STREAM`] is
@@ -79,18 +83,6 @@ pub struct Change {
     pub version: Vec<u8>,
     /// When the source made the change, in milliseconds since the Unix epoch.
     pub at_ms: i64,
-}
-
-impl Change {
-    /// Its record, as JSON.
-    pub fn record(&self) -> String {
-        format!(
-            r#"{{"item":{},"state":{},"at":{}}}"#,
-            json::quote(&self.item),
-            json::quote(&self.state),
-            self.at_ms
-        )
-    }
 }
 
 /// The log of the source of `key`, in the order the source shows it. A change of every odd place
@@ -189,199 +181,104 @@ impl Source {
     }
 }
 
-/// The puller as deploy.yaml would declare it: a keyed pool, keyed by the `key` field of what the
-/// client sends, whose `streams.tickets.pull` names it; its one peer is the client, as every
-/// machine of the suite's.
-pub fn machine(binding: Binding, idle_ms: u64) -> Machine {
-    pooled(PULLER, &[PULLED], binding, idle_ms)
+/// The configuration's `seams` for a source that compacts the log of a key once it answered
+/// [`COMPACT_AFTER`] pulls of it.
+pub fn compacting() -> Vec<(&'static str, String)> {
+    vec![(SEAM, format!(r#"{{"compact_after": {COMPACT_AFTER}}}"#))]
 }
 
-/// The change a pull took in, as the observed stream's entry a generated machine makes of it: the
-/// record's deterministic CBOR, and the valid time the schema marks.
-fn observed(change: &Change) -> ObservedChange {
-    let data = sce_rust_runtime::record_cbor::encode(&change.record(), CHANGED_RECORD)
-        .unwrap_or_else(|refusal| panic!("a change of the source is a record: {refusal:?}"));
-    ObservedChange {
-        stream: STREAM,
-        change: PulledChange {
-            origin: change.item.clone(),
-            version: change.version.clone(),
-            entry: JournalEntry {
-                schema: CHANGED,
-                revision: 1,
-                data,
-                valid_ms: Some(change.at_ms),
-                principal: NoPrincipal,
+/// The world below the seam: one source for every session of the process.
+#[derive(Debug, Clone)]
+pub struct World {
+    source: Arc<Mutex<Source>>,
+}
+
+impl SeamWorld for World {
+    /// The source the configuration states: `{"compact_after": <pulls>}`, or nothing for one that
+    /// keeps its whole log.
+    fn open(values: &Value) -> Result<World, String> {
+        let compact_after = match values {
+            Value::Null => None,
+            values => match values.member("compact_after") {
+                Some(Value::Number(digits)) => Some(
+                    digits
+                        .parse()
+                        .map_err(|_| format!("`compact_after` is {digits}, not a count"))?,
+                ),
+                other => return Err(format!("`compact_after` is {other:?}, not a count")),
             },
-        },
-    }
-}
-
-/// One key's puller: the pulls it made, what it took in that the pool has not taken, and the
-/// cursor of [`STREAM`].
-pub struct Puller<T, E> {
-    key: String,
-    pulls: u64,
-    source: Arc<Mutex<Source>>,
-    fresh: Vec<ObservedChange>,
-    cursors: BTreeMap<String, Vec<u8>>,
-    endpoint: SessionEndpoint<T, E>,
-}
-
-impl<T: Transport, E: Environment> Puller<T, E> {
-    /// Pull the page past the cursor, take it in, move the cursor as the outcome says, and answer
-    /// the [`PULL`] request `invoke_id` of `peer`.
-    fn pull(&mut self, peer: &str, invoke_id: &str) {
-        let cursor = self.cursors.get(STREAM).cloned().unwrap_or_default();
-        let page = self
-            .source
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pull(&self.key, &cursor);
-        self.pulls += 1;
-        let (outcome, taken, next) = match page {
-            Page::Pulled { changes, next } => {
-                self.fresh.extend(changes.iter().map(observed));
-                ("pulled", changes.len(), next)
-            }
-            Page::Expired => ("cursor_expired", 0, Vec::new()),
         };
-        let answer = format!(
-            r#"{{"outcome":"{outcome}","changes":{taken},"next":{}}}"#,
-            json::quote(&String::from_utf8_lossy(&next))
-        );
-        self.cursors.insert(STREAM.to_string(), next);
-        shape::send(&self.endpoint, peer, PULLED, &answer, invoke_id);
-    }
-}
-
-impl<T, E> SessionMachine for Puller<T, E>
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
-        let mut stepped = false;
-        for call in calls {
-            let EngineCall::Raise(event) = call else {
-                continue;
-            };
-            if event.name != PULL {
-                continue;
-            }
-            stepped = true;
-            let peer = event
-                .metadata
-                .origin_address()
-                .strip_prefix(MESH_ORIGIN_SCHEME)
-                .unwrap_or_default()
-                .to_string();
-            self.pull(&peer, &event.metadata.invoke_id);
-        }
-        stepped
-    }
-
-    fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
-        Ok(shape::saved(
-            PULLER,
-            "pulling",
-            PULLER.to_string(),
-            vec![("pulls".to_string(), Value::Number(self.pulls.to_string()))],
-            Vec::new(),
-        ))
-    }
-
-    fn finished(&self) -> bool {
-        false
-    }
-
-    fn take_observed(&mut self) -> Vec<ObservedChange> {
-        std::mem::take(&mut self.fresh)
-    }
-
-    fn cursors(&self) -> BTreeMap<String, Vec<u8>> {
-        self.cursors.clone()
-    }
-
-    fn restore_cursors(&mut self, cursors: BTreeMap<String, Vec<u8>>) {
-        self.cursors = cursors;
-    }
-}
-
-/// How the pool builds the puller of a key, every one pulling from one source.
-#[derive(Clone)]
-pub struct Pullers {
-    source: Arc<Mutex<Source>>,
-}
-
-impl Pullers {
-    /// Pullers of a source that keeps its whole log.
-    pub fn keeping() -> Self {
-        Self::of(None)
-    }
-
-    /// Pullers of a source that compacts the log of a key once it answered [`COMPACT_AFTER`]
-    /// pulls of it.
-    pub fn compacting() -> Self {
-        Self::of(Some(COMPACT_AFTER))
-    }
-
-    fn of(compact_after: Option<u64>) -> Self {
-        Self {
+        Ok(World {
             source: Arc::new(Mutex::new(Source {
                 compact_after,
                 answered: BTreeMap::new(),
             })),
-        }
+        })
     }
+}
 
-    fn puller<T, E>(
-        &self,
-        key: &str,
-        pulls: u64,
-        endpoint: &SessionEndpoint<T, E>,
-    ) -> Puller<T, E> {
-        Puller {
-            key: key.to_string(),
-            pulls,
-            source: Arc::clone(&self.source),
-            fresh: Vec::new(),
-            cursors: BTreeMap::new(),
-            endpoint: Arc::clone(endpoint),
+impl TrackerWorld for World {
+    /// The source reads nothing of a call but its parameters, so its handle holds nothing.
+    type Call = ();
+
+    fn call(&mut self, _identity: &[u8]) {}
+}
+
+/// The seam's body: a page of the source for each call, as the record its contract holds it to.
+#[derive(Debug, Default)]
+pub struct Pages;
+
+impl Tracker<World> for Pages {
+    fn changes(
+        &mut self,
+        world: &mut World,
+        _call: (),
+        page: &mut TrackerChangesPage,
+        cursor: &TrackerBytesJournalCursor,
+        key: &TrackerText32,
+        most: u16,
+    ) -> PulledPayload<Inline> {
+        let answer = world
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pull(key.as_str(), cursor.as_slice());
+        let Page::Pulled { changes, next } = answer else {
+            return PulledPayload {
+                outcome: PullOutcome::CursorExpired,
+                next: SceBytes::new(),
+                more: false,
+                changes: 0,
+            };
+        };
+        assert!(
+            changes.len() <= usize::from(most),
+            "a page of the source holds {} changes, and the puller asked for {most}",
+            changes.len()
+        );
+        for change in &changes {
+            page.push(entry_of(change))
+                .expect("a page of the source is within the journal's");
+        }
+        PulledPayload {
+            outcome: PullOutcome::Pulled,
+            more: read_cursor(&next).is_some_and(|(_, count)| count < CHANGES),
+            next: SceBytes::from_slice(&next).expect("a cursor of the source is within its bound"),
+            changes: u16::try_from(changes.len()).expect("a page is counted in 16 bits"),
         }
     }
 }
 
-impl<T, E> SessionFactory<T, E> for Pullers
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    type Machine = Puller<T, E>;
-
-    fn start(
-        &self,
-        key: &str,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Puller<T, E>, String> {
-        Ok(self.puller(key, 0, endpoint))
-    }
-
-    fn restore(
-        &self,
-        key: &str,
-        state: &SavedState,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<Puller<T, E>, String> {
-        if state.shape != PULLER {
-            return Err(format!(
-                "a state of shape {} is not a puller's",
-                state.shape
-            ));
-        }
-        Ok(self.puller(key, shape::number(state, "pulls")?, endpoint))
+/// `change` as the page of a call carries it.
+fn entry_of(change: &Change) -> TrackerChangesEntry {
+    TrackerChangesEntry {
+        origin: SceString::from_text(&change.item).expect("an item's id is within its bound"),
+        version: SceBytes::from_slice(&change.version).expect("a version is within its bound"),
+        change: TrackerChangesChange::Changed(ItemChangedPayload {
+            item: SceString::from_text(&change.item).expect("an item's id is within its bound"),
+            state: SceString::from_text(&change.state).expect("a state is within its bound"),
+            at: change.at_ms,
+        }),
     }
 }
 
@@ -481,6 +378,23 @@ pub fn is_entry_of(kept: &Kept, change: &Change) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The world is opened from what the server's configuration states of the seam, and a value it
+    /// does not know refuses the server's start.
+    #[test]
+    fn a_source_is_opened_from_the_values_its_server_is_configured_with() {
+        let opened = |text: &str| {
+            World::open(&json::parse(text).expect("JSON")).map(|world| {
+                let source = world.source.lock().expect("no body ran");
+                source.compact_after
+            })
+        };
+        assert_eq!(opened("null"), Ok(None));
+        let (_, compacting) = &compacting()[0];
+        assert_eq!(opened(compacting), Ok(Some(COMPACT_AFTER)));
+        assert!(opened("{}").is_err());
+        assert!(opened(r#"{"compact_after": -1}"#).is_err());
+    }
 
     /// A source that keeps its log serves it a page at a time from the empty cursor; a compacting
     /// one, after its pulls, serves no cursor of the first epoch and reads the whole state from

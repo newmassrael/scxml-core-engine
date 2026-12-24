@@ -9,36 +9,25 @@
 //! not from the moment it was pulled or appended: the stream's order is the order the source
 //! showed, and its valid times are the source's.
 
-use std::path::Path;
 use std::time::Duration;
 
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::ledger::key_data;
-use sce_server_suite::protocol::{Build, ServerOptions};
+use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::pulling::{is_entry_of, log_of, read_stream, CHANGES, PAGE, PULL};
 use sce_server_suite::scratch::Scratch;
 
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
+/// The server (tests/server/deployments/pulling), its source keeping its whole log.
+const SERVER: Program = sce_server_suite::program!(pulling);
 
 #[test]
 fn a_pulled_entry_holds_from_the_sources_time_of_change() {
     let name = "a_pulled_entry_holds_from_the_sources_time_of_change";
     let scratch = Scratch::new("valid");
-    let options = ServerOptions {
-        store: scratch.store(),
-        owner: "server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Pulling,
-    };
-    let mut campaign = Campaign::new(server(), options, seed_for(name));
+    let options = ServerOptions::new(SERVER, scratch.store());
+    let mut campaign = Campaign::new(options, seed_for(name));
     let key = "k0";
     for pull in 0..CHANGES / PAGE {
         campaign.ask_of(PULL, key, &format!("{key}.p{pull}"), &key_data(key));

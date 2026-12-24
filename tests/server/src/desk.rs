@@ -7,24 +7,24 @@
 //! refused for now, and keeps every reply, every settlement and every write a server reported.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::process::{Reported, ServerProcess};
-use crate::protocol::{Command, Report, ServerOptions};
+use crate::process::{Reported, ServerOptions, ServerProcess};
+use crate::protocol::Report;
 use crate::saga::{self, Outcome, ORDER, SETTLED};
 use crate::wire::{self, Ids, Request, Seen};
 
 /// How long a server may take to open its store and say it serves.
 const READY_PATIENCE: Duration = Duration::from_secs(30);
 
-/// How long a stopped server may take to finish the commands it holds.
+/// How long a stopped server may take to save its sessions and end: above the `stop_within_ms` of
+/// the saga's deployments.
 const STOP_PATIENCE: Duration = Duration::from_secs(30);
 
 /// How long a request goes unanswered before the client sends it again.
 const UNANSWERED: Duration = Duration::from_millis(1_200);
 
-/// How long a request refused for now waits before it is sent again.
+/// How long a request refused for now, or handed back unsent, waits before it is sent again.
 const REFUSED_AGAIN: Duration = Duration::from_millis(200);
 
 /// How long a step waits for the first report of each server.
@@ -45,7 +45,8 @@ pub struct Placed {
     again_at: Instant,
 }
 
-/// The client of one or more servers of the saga, on one store. See the module documentation.
+/// The client of one or more servers of the saga, on one store: a binding to each, all of one name.
+/// See the module documentation.
 pub struct Desk {
     servers: Vec<Option<ServerProcess>>,
     ids: Ids,
@@ -59,15 +60,15 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// Start a server with each of `options` (`program` is the suite's `sce-suite-server`), one
-    /// after the other, so that the first makes the store's file and the next open it, each
-    /// waited for until it says it serves; the client's envelope ids are drawn from `seed`. What
-    /// a server reported before it said it serves is kept as what it reports later is.
-    pub fn start(program: &Path, options: &[ServerOptions], seed: u64) -> Result<Desk, String> {
+    /// Start a server with each of `options`, one after the other, so that the first makes the
+    /// store's file and the next open it, each waited for until it says it serves; the client's
+    /// envelope ids are drawn from `seed`. What a server reported before it said it serves is kept
+    /// as what it reports later is.
+    pub fn start(options: &[ServerOptions], seed: u64) -> Result<Desk, String> {
         let mut servers = Vec::new();
         let mut early = Vec::new();
         for one in options {
-            let server = ServerProcess::start(program, one).map_err(|error| {
+            let server = ServerProcess::start(one).map_err(|error| {
                 format!("the server {} could not be started: {error}", one.owner)
             })?;
             early.push(
@@ -113,11 +114,18 @@ impl Desk {
         self.send(index);
     }
 
-    /// Stall the server `server` for `ms` milliseconds: it serves nothing and renews no lease,
-    /// as a process stalled by its machine does.
-    pub fn stall(&self, server: usize, ms: u64) {
+    /// Stall the server `server` until [`Self::resume`]: it reaches its store for nothing and
+    /// renews no lease, as a process stalled by its machine does.
+    pub fn stall(&self, server: usize) {
         if let Some(stalled) = &self.servers[server] {
-            stalled.send(&Command::Pause(ms));
+            stalled.stall();
+        }
+    }
+
+    /// Have the stalled server `server` go on.
+    pub fn resume(&self, server: usize) {
+        if let Some(stalled) = &self.servers[server] {
+            stalled.resume();
         }
     }
 
@@ -157,7 +165,7 @@ impl Desk {
     pub fn stop(&mut self) {
         for server in 0..self.servers.len() {
             if let Some(stopped) = self.servers[server].take() {
-                for reported in stopped.stop(STOP_PATIENCE) {
+                for reported in stopped.stop(STOP_PATIENCE).reported() {
                     self.record(server, reported);
                 }
             }
@@ -231,7 +239,7 @@ impl Desk {
         let placed = &mut self.placed[index];
         placed.again_at = Instant::now() + UNANSWERED;
         if let Some(server) = &self.servers[placed.server] {
-            server.send(&Command::Envelope(placed.request.bytes.clone()));
+            server.send(&placed.request.bytes);
         }
     }
 
@@ -301,12 +309,22 @@ impl Desk {
                     Some(false) => {}
                 }
             }
+            Report::Unsent(bytes) => {
+                let index = wire::read(bytes)
+                    .and_then(|sent| sent.wire_id)
+                    .and_then(|wire_id| self.by_wire.get(&wire_id).copied());
+                if let Some(index) = index {
+                    self.placed[index].again_at = Instant::now() + REFUSED_AGAIN;
+                }
+            }
             Report::Wrote { key, .. } => self.writes.push((from, key)),
             Report::Refused { key, .. } => self.refused.push((from, key)),
             Report::Error(text) => self.errors.push(format!("server {from}: {text}")),
-            // No server of the saga keeps a durable outbox, halts or is stopped but by `stop`.
-            Report::Ready | Report::Halted(_) | Report::Mailbox { .. } | Report::Stopped { .. } => {
-            }
+            // No server of a desk halts, or is stopped but by `stop`.
+            Report::Ready { .. }
+            | Report::Waiting { .. }
+            | Report::Halted(_)
+            | Report::Stopped { .. } => {}
         }
     }
 }

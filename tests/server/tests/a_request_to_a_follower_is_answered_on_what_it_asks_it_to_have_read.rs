@@ -15,7 +15,6 @@
 //! refused `InvalidArgument`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sce_rust_mesh::generated::rpc_status::RpcStatus;
@@ -25,11 +24,15 @@ use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::{seed_for, Draw};
 use sce_server_suite::journal::{count_data, journal_by_key, last_position_by_key, COUNT, COUNTED};
 use sce_server_suite::ledger::take_data;
-use sce_server_suite::process::{Reported, ServerProcess};
-use sce_server_suite::protocol::{Build, Command, Halt, Report, ServerOptions, Stage};
+use sce_server_suite::process::{Program, Reported, ServerOptions, ServerProcess};
+use sce_server_suite::protocol::{Halt, Report, Stage};
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::wire::{read, request, Ids, Request};
 use sce_server_suite::{count_from, KILLS_VARIABLE};
+
+/// The ledger's server and the view's (tests/server/deployments/journal): two programs over one store.
+const LEDGER: Program = sce_server_suite::program!(journaled);
+const FOLLOWER: Program = sce_server_suite::program!(view);
 
 /// How many sessions the ledger keeps, and so how many views are asked.
 const SESSIONS: u64 = 20;
@@ -46,10 +49,6 @@ const HALT_REACH: u64 = 20;
 /// How long a server may take to say it serves, and the last life to answer everything.
 const READY: Duration = Duration::from_secs(30);
 const PATIENCE: Duration = Duration::from_secs(120);
-
-fn server() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_sce-suite-server"))
-}
 
 /// What a reply to a request of the view said: its status, and the count it answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,17 +96,7 @@ fn a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read() {
     let name = "a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read";
     let seed = seed_for(name);
     let scratch = Scratch::new("positioned");
-    let ledger = ServerOptions {
-        store: scratch.store(),
-        owner: "ledger-server".to_string(),
-        idle_ms: 300,
-        lease_ttl_ms: 600_000,
-        renew_every_ms: 300_000,
-        halt: None,
-        durable: None,
-        build: Build::Journaled,
-    };
-    let mut campaign = Campaign::new(server(), ledger.clone(), seed);
+    let mut campaign = Campaign::new(ServerOptions::new(LEDGER, scratch.store()), seed);
     for request in 0..REQUESTS_PER_SESSION {
         for session in 0..SESSIONS {
             let key = format!("k{session}");
@@ -151,11 +140,7 @@ fn a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read() {
         .collect();
     asked.insert(past_horizon.wire_id, "k0".to_string());
 
-    let view = ServerOptions {
-        owner: "view-server".to_string(),
-        build: Build::View,
-        ..ledger
-    };
+    let view = ServerOptions::new(FOLLOWER, scratch.store());
     let mut draw = Draw::new(seed);
     let stages = [Stage::Load, Stage::CheckpointBefore, Stage::CheckpointAfter];
     let kills = count_from(KILLS_VARIABLE, KILLS);
@@ -170,7 +155,7 @@ fn a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read() {
             }),
             ..view.clone()
         };
-        let process = ServerProcess::start(server(), &options).expect("the view's server starts");
+        let process = ServerProcess::start(&options).expect("the view's server starts");
         process
             .await_ready(READY)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -180,10 +165,10 @@ fn a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read() {
             .iter()
             .filter(|(_, asked_of)| !answers.contains_key(&asked_of.wire_id))
         {
-            process.send(&Command::Envelope(asked_of.bytes.clone()));
+            process.send(&asked_of.bytes);
         }
         if last_life {
-            process.send(&Command::Envelope(past_horizon.bytes.clone()));
+            process.send(&past_horizon.bytes);
         }
         let ends = Instant::now()
             + if last_life {
@@ -205,7 +190,7 @@ fn a_request_to_a_follower_is_answered_on_what_it_asks_it_to_have_read() {
         } else {
             process.kill()
         };
-        for reported in left {
+        for reported in left.reported() {
             if let Some(halt) = note(reported, &asked, &mut answers) {
                 halts.push(halt);
             }

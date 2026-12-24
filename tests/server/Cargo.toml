@@ -15,24 +15,27 @@ authors.workspace = true
 description = "The suite that holds a server's durability and scale (docs/adr/0107, decision D10): keyed sessions on the Rust host core and the reference store, killed and restarted, raced, fenced, and reached over HTTPS"
 publish = false
 
-# The library is the suite's harness: the machine the sessions run, the server process's line
-# protocol and the parent's handle on it, and the drivers the scenarios share. The binary is the
-# server process a scenario starts, kills with SIGKILL and starts again; each scenario is a test
-# target of its own under `tests/`.
+# The library is the suite's harness: the server programs generated from tests/server/deployments,
+# the parent's handle on a process of one and its client, and the drivers the scenarios share. A
+# binary `serve_<server>` (src/bin, which Cargo finds by itself) is one of those programs, which a
+# scenario starts, kills with SIGKILL and starts again; each scenario is a test target of its own
+# under `tests/`.
 
 [lib]
 path = "src/lib.rs"
 
-[[bin]]
-name = "sce-suite-server"
-path = "src/main.rs"
-
 [dependencies]
-# The keyed session pool, its checkpoint and the envelope codec.
-sce-rust-mesh = { path = "../../backends/rust/mesh" }
-# The metrics port a pool reports to, here to none: the pools a server binds over its store are
-# built with the metrics they report to (docs/adr/0182, D6).
-sce-rust-metrics = { path = "../../backends/rust/metrics" }
+# What a generated server program calls (docs/adr/0238, D1). `failpoints`: a scenario watches the
+# program it runs, halts it at a point of its work and stalls it.
+sce-rust-server = { path = "../../backends/rust/server", features = ["failpoints"] }
+# The keyed session pool, its checkpoint and the envelope codec, and the https binding a client
+# reaches a server through.
+sce-rust-mesh = { path = "../../backends/rust/mesh", features = ["https"] }
+# The default provider, which the client's adapter and the scenarios' TLS configurations run on.
+sce-rust-tls = { path = "../../backends/rust/tls" }
+# The files a server's secrets are read from, and the key an instance signs its exchanges with
+# under the `key` authenticator (docs/adr/0116).
+sce-rust-crypto = { path = "../../backends/rust/crypto" }
 # The reference store, SQLite in WAL mode, which every scenario keeps its sessions in.
 sce-rust-session-store = { path = "../../backends/rust/session-store" }
 # The saved state a session is kept as, and the host-processor shapes a machine sends with.
@@ -45,8 +48,9 @@ sce-rust-host-features = { path = "../../backends/rust/host-features" }
 # The bounded fields an envelope the client sends is built from, and the cursor a reply is read with;
 # a `datamodel="sce-static"` machine checks its integer operations with its helpers too.
 sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
-# The generator, with its commands (`cli`): the build script writes the machines the server
-# process serves, the tree `rust-server-suite`, into OUT_DIR as their generator (docs/adr/0097).
+
+# The generator, with its commands (`cli`): the build script writes the machines and the server
+# programs, the tree `rust-server-suite`, into OUT_DIR as their generator (docs/adr/0097).
 [build-dependencies]
 sce-build = { path = "../../sce-build", features = ["cli"] }
 
@@ -56,11 +60,12 @@ sce-build = { path = "../../sce-build", features = ["cli"] }
 # `conformance`: the kit of the session machine's contract (docs/adr/0112), which the ledger and
 # the generated machines' adapter are each run through.
 sce-rust-mesh = { path = "../../backends/rust/mesh", features = ["https-conformance", "conformance"] }
-# The key an instance signs its exchanges with under the `key` authenticator, for the scenario of
-# the person an instance acts for (docs/adr/0116).
-sce-rust-crypto = { path = "../../backends/rust/crypto" }
-# The default provider, which the scenarios pass to every TLS configuration they make.
-sce-rust-tls = { path = "../../backends/rust/tls" }
+# The certificates a server's configuration names, written as the PEM files they are.
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+# The JSON Schema of a server's configuration is judged by an implementation that is not the
+# generator's, beside the reader of the program.
+jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
+serde_json = "1"
 # The runtime the HTTPS server and the kit's proxies run on.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "time"] }
 

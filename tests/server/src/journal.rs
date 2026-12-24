@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The event journal on a server (docs/adr/0114, D1 and D4): the ledger that says each tag it takes
-//! ([`Ledgers::journaling`](crate::ledger::Ledgers::journaling)), and a view that follows it.
+//! The event journal on a server (docs/adr/0114, D1 and D4): what the scenarios know of the ledger
+//! that says each tag it takes (tests/server/documents/ledger.scxml) and of the view that follows it
+//! (tests/server/documents/view.scxml), and what reads both back from a store.
 //!
 //! The view answers [`COUNT`], how many tags of its key it holds; a request may carry the position
 //! of the ledger's journal it asks the view to have read (docs/adr/0116, D5; deploy.yaml's
@@ -13,34 +14,19 @@
 //! [`MACHINE_NAME`]), and the view reads the ledger's journal from that store. A view of a key
 //! holds the tags the ledger of that key took, in the order the journal holds them; what makes it
 //! hold each once is the position it keeps in its checkpoint, which a restore reads back.
-//! Written by hand in the shape a generated machine has to the pool, as the ledger is.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use sce_rust_mesh::checkpoint;
-use sce_rust_mesh::endpoint::{EngineCall, Environment, Transport, MESH_ORIGIN_SCHEME};
-use sce_rust_mesh::peers::{FollowedEntry, Follows, Machine};
-use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_session_store::{JournalStore, SessionStore, StreamName};
 
-use crate::ledger::{pooled, Binding, MACHINE_NAME, TAKEN_FACT, TAKEN_RECORD};
+use crate::ledger::{MACHINE_NAME, TAKEN_FACT, TAKEN_RECORD};
 use crate::shape;
 
 /// The view's name: the machine whose sessions follow the ledger's journal, and the name its
 /// reader's mark is kept under.
 pub const VIEW: &str = "view";
-
-/// What the view follows: the ledger's facts.
-pub const FOLLOWS: Follows = Follows {
-    journals: &[MACHINE_NAME],
-    entries: &[FollowedEntry {
-        event: TAKEN_FACT,
-        record: TAKEN_RECORD,
-    }],
-};
 
 /// The request a view answers: how many tags of its key it holds (`{"key", "after"?}`).
 pub const COUNT: &str = "service.request.count";
@@ -51,136 +37,15 @@ pub const COUNTED: &str = "service.response.count";
 /// asked to have read (deploy.yaml's `sessions.position_from`, docs/adr/0116, D5).
 pub const POSITION_FIELD: &str = "after";
 
-/// The view as deploy.yaml would declare it: a keyed pool, keyed by the `key` field of the
-/// ledger's facts, that follows the ledger (`follows: [ledger]`) and answers [`COUNT`], whose
-/// position of the ledger's journal is read from [`POSITION_FIELD`]; its one peer is the client,
-/// as every machine of the suite's.
-pub fn view_machine(binding: Binding, idle_ms: u64) -> Machine {
-    let mut machine = pooled(VIEW, &[COUNTED], binding, idle_ms);
-    if let Some(sessions) = machine.sessions.as_mut() {
-        sessions.follows = FOLLOWS;
-        sessions.position_from = Some(POSITION_FIELD);
-    }
-    machine
-}
-
 /// The data of a [`COUNT`] request for `key`, asking the view to have read the ledger's journal
-/// through `after` when it is given.
+/// through `after` when it is given: a `uint64`, which a machine writes as the text of its digits.
 pub fn count_data(key: &str, after: Option<u64>) -> String {
     match after {
         Some(after) => format!(
-            r#"{{"key":{},"{POSITION_FIELD}":{after}}}"#,
+            r#"{{"key":{},"{POSITION_FIELD}":"{after}"}}"#,
             json::quote(key)
         ),
         None => format!(r#"{{"key":{}}}"#, json::quote(key)),
-    }
-}
-
-/// One key's view: the tags the ledger of the key took, in the order it took them in.
-pub struct View<T, E> {
-    taken: Vec<String>,
-    endpoint: SessionEndpoint<T, E>,
-}
-
-impl<T: Transport, E: Environment> View<T, E> {
-    /// Answer the [`COUNT`] request `invoke_id` of `peer` with how many tags the view holds.
-    fn count(&self, peer: &str, invoke_id: &str) {
-        let answer = format!(r#"{{"taken":{}}}"#, self.taken.len());
-        shape::send(&self.endpoint, peer, COUNTED, &answer, invoke_id);
-    }
-}
-
-impl<T, E> SessionMachine for View<T, E>
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
-        let mut stepped = false;
-        for call in calls {
-            let EngineCall::Raise(event) = call else {
-                continue;
-            };
-            if event.name == COUNT {
-                stepped = true;
-                let peer = event
-                    .metadata
-                    .origin_address()
-                    .strip_prefix(MESH_ORIGIN_SCHEME)
-                    .unwrap_or_default()
-                    .to_string();
-                self.count(&peer, &event.metadata.invoke_id);
-                continue;
-            }
-            if event.name != TAKEN_FACT {
-                continue;
-            }
-            stepped = true;
-            let data = json::parse(&event.metadata.data).unwrap_or(Value::Null);
-            if let Some(Value::Text(tag)) = data.member("tag") {
-                self.taken.push(tag.clone());
-            }
-        }
-        stepped
-    }
-
-    fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
-        Ok(shape::saved(
-            VIEW,
-            "viewing",
-            VIEW.to_string(),
-            vec![("taken".to_string(), shape::texts_value(&self.taken))],
-            Vec::new(),
-        ))
-    }
-
-    fn finished(&self) -> bool {
-        false
-    }
-}
-
-/// The tags a view's saved `state` holds; refused for a state of another machine.
-fn taken_of(state: &SavedState) -> Result<Vec<String>, String> {
-    if state.shape != VIEW {
-        return Err(format!("a state of shape {} is not a view's", state.shape));
-    }
-    shape::texts(state, "taken")
-}
-
-/// How the pool builds the view of a key.
-#[derive(Default, Clone, Copy)]
-pub struct Views;
-
-impl<T, E> SessionFactory<T, E> for Views
-where
-    T: Transport + 'static,
-    E: Environment + 'static,
-{
-    type Machine = View<T, E>;
-
-    fn start(
-        &self,
-        _key: &str,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<View<T, E>, String> {
-        Ok(View {
-            taken: Vec::new(),
-            endpoint: Arc::clone(endpoint),
-        })
-    }
-
-    fn restore(
-        &self,
-        _key: &str,
-        state: &SavedState,
-        endpoint: &SessionEndpoint<T, E>,
-        _wall_now_ms: u64,
-    ) -> Result<View<T, E>, String> {
-        Ok(View {
-            taken: taken_of(state)?,
-            endpoint: Arc::clone(endpoint),
-        })
     }
 }
 
@@ -194,7 +59,7 @@ pub fn read_view<S: SessionStore + ?Sized>(
     let Some(loaded) = checkpoint::load(store, key).map_err(|error| error.to_string())? else {
         return Ok(None);
     };
-    let taken = taken_of(&loaded.checkpoint.state)?;
+    let taken = shape::texts(&loaded.checkpoint.state, "taken")?;
     let position = loaded
         .checkpoint
         .followed
