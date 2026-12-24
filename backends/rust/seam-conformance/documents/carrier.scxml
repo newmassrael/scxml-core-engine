@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  carrier.scxml - a follower that carries each order placed out to another
+  system, one at a time (docs/adr/0243, D6). In ready it takes the next entry of
+  the journal orders (sce:takes, D5); in carrying it makes the call of
+  outside.scxml beside it for that entry (sce:for), and no state that takes the
+  journal is active with it, so every start of the call is made for one entry. An
+  answer that is expected to pass is waited out in waiting and the call made
+  again, which is the same call; any other is said back into its own journal,
+  and the next order taken.
+
+  backends/rust/tests/tests/a_fact_is_carried_out_once_under_its_positions_key.rs
+  runs it in a pool against a server that keeps the keys it applied.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="ready" datamodel="sce-static" name="carrier">
+  <sce:import kind="enum" src="carry_outcome.scxml" as="carry_outcome"/>
+  <sce:import kind="event-schema" src="order_placed.scxml" as="OrderPlaced"/>
+  <sce:import kind="event-schema" src="item_created.scxml" as="ItemCreated"/>
+  <sce:import kind="event-schema" src="item_not_created.scxml" as="ItemNotCreated"/>
+  <sce:import kind="seam" src="outside.scxml" as="outside"/>
+  <datamodel>
+    <data id="order" sce:type="int64" expr="0"/>
+  </datamodel>
+  <state id="ready" sce:takes="orders">
+    <transition event="order.placed" target="carrying">
+      <assign location="order" expr="_event.data.order"/>
+    </transition>
+  </state>
+  <state id="carrying">
+    <invoke type="sce:seam" id="create" sce:operation="outside.create" sce:for="orders">
+      <param name="order" expr="order"/>
+    </invoke>
+    <transition event="done.invoke.create" cond="_event.data.result === carry_outcome.created" target="ready">
+      <send type="sce:journal" event="item.created">
+        <param name="order" expr="order"/>
+      </send>
+    </transition>
+    <transition event="done.invoke.create" cond="_event.data.result === carry_outcome.unavailable" target="waiting"/>
+    <transition event="done.invoke.create" target="ready">
+      <send type="sce:journal" event="item.not_created">
+        <param name="order" expr="order"/>
+      </send>
+    </transition>
+    <transition event="error.seam.timeout" target="waiting"/>
+    <transition event="error.seam.contract" target="ready">
+      <send type="sce:journal" event="item.not_created">
+        <param name="order" expr="order"/>
+      </send>
+    </transition>
+  </state>
+  <state id="waiting">
+    <onentry>
+      <send event="again" delay="1s"/>
+    </onentry>
+    <transition event="again" target="carrying"/>
+  </state>
+</scxml>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  item_not_created.scxml - the answer carrier.scxml beside it says back into its
+  own journal (docs/adr/0243, D6) where the other system refused the order's
+  item, or where whether it holds one is no longer to be learned by asking again.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item_not_created" sce:event-name="item.not_created">
+  <datamodel>
+    <data id="order" sce:type="int64" sce:direction="in"/>
+  </datamodel>
+</scxml>

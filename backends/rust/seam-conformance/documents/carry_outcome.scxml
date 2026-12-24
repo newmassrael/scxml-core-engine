@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  carry_outcome.scxml - what became of the call outside.scxml beside it makes of
+  another system:
+
+  - `refused`: the other system refused the request, and asking again is no use;
+  - `unknown`: whether the other system applied the request is not to be learned
+    by asking again, the time it keeps the request's key for being over;
+  - `unavailable`: no answer, or one that says the condition is expected to
+    pass, after the attempts the exchange made; asked again, the call is the
+    same one;
+  - `created`: the other system holds the item.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="carry_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="refused" value="0"/>
+      <sce:variant name="unknown" value="1"/>
+      <sce:variant name="unavailable" value="2"/>
+      <sce:variant name="created" value="3"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -266,6 +266,41 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/watcher.scxml
 place = "backends/rust/tests/src/integration/pulling_seam"
 keep = ["*_sm.rs"]
 
+# A follower whose call is made for the entry it took last (docs/adr/0243, D6),
+# the seam it calls with the enumeration the call answers, and the records of
+# the facts it takes and says, each generated here beside the others, which name
+# one another as siblings:
+# tests/a_fact_is_carried_out_once_under_its_positions_key.rs runs it in a pool.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/order_placed.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["order_placed.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/item_created.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["item_created.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/item_not_created.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["item_not_created.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/carry_outcome.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["carry_outcome.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/outside.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["outside.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/carrier.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/carrying_seam"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -366,6 +401,7 @@ except = [
     "backends/rust/tests/src/integration/seam_call",
     "backends/rust/tests/src/integration/waiting_seam_call",
     "backends/rust/tests/src/integration/pulling_seam",
+    "backends/rust/tests/src/integration/carrying_seam",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -411,5 +447,20 @@ entries = [
     { files = "tracker.rs", line = "pub mod {module};\n" },
     { files = "item_*.rs", line = "pub mod {module};\n" },
     { files = "pull*.rs", line = "pub mod {module};\n" },
+    { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
+]
+
+# The index of the follower that carries its entries out: the unit of the seam
+# it calls, the units of its records and of the call's outcome, each a public
+# module the test names, and the machine, as every other.
+[[index]]
+directories = "backends/rust/tests/src/integration/carrying_seam"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [
+    { files = "carry_outcome.rs", line = "pub mod {module};\n" },
+    { files = "item_*.rs", line = "pub mod {module};\n" },
+    { files = "order_placed.rs", line = "pub mod {module};\n" },
+    { files = "outside.rs", line = "pub mod {module};\n" },
     { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
 ]

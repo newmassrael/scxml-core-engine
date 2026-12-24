@@ -374,13 +374,13 @@ enumerations and the seam's world are left out):
       <invoke type="sce:seam" id="create" sce:operation="tracker.create" sce:for="orders">
         <param name="title" expr="title"/>
       </invoke>
-      <transition event="done.invoke.create" cond="_event.data.outcome == created.created" target="ready">
+      <transition event="done.invoke.create" cond="_event.data.outcome === created.created" target="ready">
         <send type="sce:journal" event="item.created">
           <param name="order" expr="order"/>
           <param name="item" expr="_event.data.item"/>
         </send>
       </transition>
-      <transition event="done.invoke.create" cond="_event.data.outcome == created.unavailable" target="waiting"/>
+      <transition event="done.invoke.create" cond="_event.data.outcome === created.unavailable" target="waiting"/>
       <transition event="done.invoke.create" target="ready">
         <send type="sce:journal" event="item.not_created">
           <param name="order" expr="order"/>
@@ -402,7 +402,7 @@ enumerations and the seam's world are left out):
     <state id="pulling">
       <invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="items"/>
       <transition event="done.invoke.pull" cond="_event.data.more" target="pulling"/>
-      <transition event="done.invoke.pull" cond="_event.data.outcome == pulled.cursor_expired" target="pulling"/>
+      <transition event="done.invoke.pull" cond="_event.data.outcome === pulled.cursor_expired" target="pulling"/>
       <transition event="done.invoke.pull" target="resting"/>
     </state>
 
@@ -842,9 +842,9 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    a session and dropping it would need its checkpoint to say which journals its configuration takes, so that a
    reader could hold the entry without waking it; that is left for when a follower that waits long is measured.
 3. **The second refusal of D5 is step 6's.** A call made for an entry (`sce:for`, D6) in a state that can be active
-   together with one that takes the journal is refused where `sce:for` is read, which step 6 builds. Step 5 refuses a
-   `sce:takes` of a journal the machine does not follow, placed on the state, where the machine is generated with its
-   deployment (`mesh::topology::check_takes`), and a blank `sce:takes` where it is written.
+   together with one that takes the journal is refused where the deployment is read for `sce:for` (step 6, item 1).
+   Step 5 refuses a `sce:takes` of a journal the machine does not follow, placed on the state, where the machine is
+   generated with its deployment (`mesh::topology::check_takes`), and a blank `sce:takes` where it is written.
 4. **The table is the generated policy's.** `StatePolicy::TAKES` lists, for each journal some state names, the
    states that name it, in document order, and the engine answers whether its configuration holds one of them. A
    document whose states name no journal states no table, so every follower that exists is generated as before.
@@ -854,6 +854,56 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    memory. It carries no label, as no series of the registry carries a machine's name or a key; the reader's mark,
    kept under the machine's name in the store and below the entry that waits, says which follower holds it. Test:
    `an_entry_that_waits_is_handed_again_by_the_next_process`, beside the test of step 5.
+
+**Step 6, the fact's key** (`sce:for`; `sce-build`'s seam call and topology, `sce-rust-runtime`'s `seam_call` and
+engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its layout 22, `sce-rust-crypto`'s
+`idempotency` and its sealing store, `sce-rust-host-features`' `exchange`; held by
+`a_fact_is_carried_out_once_under_its_positions_key`, `a_session_made_again_sends_the_key_the_first_one_sent`,
+`a_fact_past_the_window_is_asked_no_more` and `a_call_made_for_no_entry_taken_is_not_started` in `sce-rust-tests`, over
+`backends/rust/seam-conformance/documents/carrier.scxml` and `outside.scxml`):
+
+1. **The refusals stand where what they read is known.** What reads the call alone is `validation/seam-call`: a
+   `sce:for` that names nothing, one on an `<invoke>` of another type (as `sce:observes` is refused there), one on an
+   operation that does not wait, and one on an operation that pulls. A pull is refused though it waits: its identity
+   would make every pull for one entry one operation, and two pulls read two pages. What reads the journals the machine
+   follows is `mesh/codegen-journal-mismatch` placed on the call (`mesh::topology::check_carried`): a journal it does
+   not follow, and D5's second refusal, a state that takes the journal and can be active together with the calling
+   state (`bound_reading::Tree::coexist`, the reading the queue bounds make). A journal no state takes is handed in
+   every configuration (D5), the calling one among them, so a call for one is refused too: a follower that carries
+   entries out names the states it takes them in.
+2. **The pool tells the machine the entry before the run that takes it.** The host names the store, the machine and the
+   entries the checkpoint keeps when it loads the session (`EngineState::follow`), and each entry as it hands it
+   (`EngineState::took_entry`), so a call the entry's own macrostep starts is made for that entry. The engine puts the
+   entry in the request of every start of the call, the document's and a restore's alike
+   (`HostInvokeRequest::carried`), and `seam_call_identity` writes D6's array from it. No saved state holds it: the
+   entry cannot move while the call runs, and the checkpoint keeps it beside the state. A child session is given none,
+   since its root follows the journals, so its call made for an entry starts nothing.
+3. **The store's identity is the journal's to answer** (`JournalStore::store_identity`), the one `QueueStore::identity`
+   answers (ADR 0182, D1), since the follower's pool holds the journal and a position is an entry of its store alone.
+4. **One contract keeps the requests of both** (`ExchangeStore` over `OperationIdentity`, an invocation's or a fact's).
+   SQLite keeps a fact's in a table of its own, `fact_requests`, from layout 22, by the members of its identity, since
+   an invocation's rows are found by the session a removal deletes and a fact's by the entry a write leaves. The
+   sealing store seals the request, bound to the whole identity, and keeps the identity in the clear: its members are
+   the names the deployment's documents give, a position and the store's own identity.
+5. **The write that leaves an entry names it** (`Write::left`). The pool names the entry before the one a session
+   takes, of a journal some call of its document is made for (`StatePolicy::CARRIES`), and the last one of each where
+   the session ends; the store deletes what the machine's calls for it kept, in that transaction. "Kept until answered"
+   needs no more: until that write every start is the same operation, and an answer that was given and not yet written
+   is asked again and answered from the server's record.
+6. **The world hands the host the identity it was handed.** `CallIdentity::read` reads the bytes back and
+   `ReferenceHost::exchange_for` makes the exchange of ADR 0150 D3 under it, refused, kept, keyed, retried and answered
+   as one a document starts. The key is the tag of those very bytes (`idempotency_message`), so the runtime, which
+   writes them, and the host agree with no second spelling; `a_call_is_named_as_the_host_names_an_operation` holds an
+   invocation's.
+7. **A held entry is handed in the run that returns to its taking state.** Every return of a follower that carries its
+   entries out one at a time is by an answer or a delayed send, which no input of the inbox is, so step 5's run, which
+   asked the inbox only before it drove the machine, left the next entry waiting for a run nothing owed the key (step
+   5, item 1).
+8. **The model refuses a call made for an entry by name.** Whether it starts is whether the session took an entry, and
+   the model holds no position of a journal; read as a call that always starts it would hide the `error.execution` of a
+   start that carries nothing out. The protocol itself is `OutsideStore.tla`'s (`FactKey`, `KeyOutlivesSession`,
+   `KeptUntilAnswered`, `AnswerInWrite`). A model of the document that holds whether an entry was taken is a later
+   formal round's.
 
 **The formal level and the page, of pull and takes** (`sce-build/src/formal/`, `sce-build/src/forge/pseudo.rs` and
 `unpseudo.rs`):

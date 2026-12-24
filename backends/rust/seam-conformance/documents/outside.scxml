@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  outside.scxml - the seam a follower carries its orders out through
+  (docs/adr/0243, D6). Below it is another system that makes an item for an
+  order, over an outbound HTTP exchange: the operation create waits, and its
+  world call takes the handle of the call, by whose identity the exchange keeps
+  its request and draws its idempotency key, so a call made again is the same
+  request.
+
+  backends/rust/tests/tests/a_fact_is_carried_out_once_under_its_positions_key.rs
+  runs a body of it over the reference host's exchange.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="outside">
+  <sce:import kind="enum" src="carry_outcome.scxml" as="carry_outcome"/>
+  <sce:world>
+    <sce:call name="post" result="enum:carry_outcome">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="order" type="int64"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="create" result="enum:carry_outcome" waits="true">
+    <sce:param name="order" type="int64"/>
+    <sce:returns within="60000000us"/>
+  </sce:operation>
+</scxml>
