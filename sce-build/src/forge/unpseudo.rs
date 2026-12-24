@@ -5327,9 +5327,11 @@ fn parse_scxml_invoke(
     let mut answer_schema = String::new();
     let mut entry_schema = String::new();
     let mut payload_schema = String::new();
-    // A call of a seam: the operation it names and the stream it observes.
+    // A call of a seam: the operation it names, the stream it observes and the
+    // journal whose entry it is made for.
     let mut operation: Option<(String, String)> = None;
     let mut observes: Option<String> = None;
+    let mut made_for: Option<String> = None;
 
     let mut traced = Traced::default();
     for (k, sub) in group(kids) {
@@ -5416,6 +5418,7 @@ fn parse_scxml_invoke(
                 operation = Some((alias.to_string(), op.to_string()));
             }
             "observes" => observes = Some(undo(value, k.number)?),
+            "for" => made_for = Some(undo(value, k.number)?),
             "child" => {
                 scxml.inline_child = Some(Box::new(parse_statechart(
                     sub.first().ok_or_else(|| ParseError {
@@ -5446,6 +5449,15 @@ fn parse_scxml_invoke(
                 .to_string(),
         });
     }
+    // So is the journal whose entry a call is made for.
+    if made_for.is_some() && operation.is_none() {
+        return Err(ParseError {
+            line: line.number,
+            why: "a `for` clause names the journal whose entry a call of a seam is made for, \
+                  and this invoke names no `operation`"
+                .to_string(),
+        });
+    }
     if operation.is_some() && matches!(kind.as_str(), "scxml" | "hybrid" | "mesh-rpc") {
         return Err(ParseError {
             line: line.number,
@@ -5459,6 +5471,7 @@ fn parse_scxml_invoke(
             alias,
             operation,
             observes,
+            made_for,
             ..crate::forge::seam_call::SeamCallInvoke::default()
         })
     });
@@ -6399,6 +6412,60 @@ mod tests {
         let unnamed: String = page
             .lines()
             .filter(|l| l.trim() != "operation tracker.changes")
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(parse(&unnamed).is_err(), "{unnamed}");
+    }
+
+    /// docs/adr/0243, D6: a call made for the entry of a journal names the
+    /// journal on the page (`sce:for`), and the page reads back to the same
+    /// call; a journal with no operation is a page no renderer wrote. The call is
+    /// set on the parsed invocation, as in the test of the stream. Turns red if
+    /// the clause is left off the page or read back as nothing.
+    #[test]
+    fn a_call_made_for_an_entry_reads_back_with_its_journal() {
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(TAKING, "taking_page")
+            .expect("the document parses");
+        let Some(crate::model::Invoke::Unsupported(info)) = model
+            .states
+            .get_mut("taking")
+            .and_then(|state| state.invokes.first_mut())
+        else {
+            panic!("the invocation of a host's type is held as one");
+        };
+        info.seam_call = Some(Box::new(crate::forge::seam_call::SeamCallInvoke {
+            alias: "tracker".to_string(),
+            operation: "create".to_string(),
+            made_for: Some("orders".to_string()),
+            ..crate::forge::seam_call::SeamCallInvoke::default()
+        }));
+        let doc = ForgeDocument::Statechart(Box::new(model));
+        let page = crate::forge::pseudo::render(&doc).expect("the page renders");
+        assert!(
+            page.lines().any(|l| l.trim() == "for orders"),
+            "the call names its journal in\n{page}"
+        );
+        let back = parse(&page).unwrap_or_else(|e| panic!("{e}\n{page}"));
+        let ForgeDocument::Statechart(read) = &back else {
+            panic!("a statechart reads back as a statechart");
+        };
+        let made_for = read.states["taking"]
+            .invokes
+            .iter()
+            .find_map(|invoke| match invoke {
+                crate::model::Invoke::Unsupported(info) => info.seam_call.as_deref(),
+                _ => None,
+            })
+            .and_then(|call| call.made_for.clone());
+        assert_eq!(made_for.as_deref(), Some("orders"));
+        assert_eq!(
+            crate::forge::pseudo::render(&back).expect("the read-back renders"),
+            page
+        );
+        let unnamed: String = page
+            .lines()
+            .filter(|l| l.trim() != "operation tracker.create")
             .map(|l| format!("{l}\n"))
             .collect();
         assert!(parse(&unnamed).is_err(), "{unnamed}");

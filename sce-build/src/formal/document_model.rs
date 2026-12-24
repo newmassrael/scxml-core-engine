@@ -12990,6 +12990,32 @@ topology:
         );
     }
 
+    /// docs/adr/0243, D6: whether a call made for the entry of a journal starts
+    /// is whether the session took one, which no variable of the model says, so
+    /// the call is refused by name rather than read as one that always starts.
+    /// Turns red if the call is modelled as any call that waits.
+    #[test]
+    fn a_call_made_for_the_entry_of_a_journal_is_refused_by_name() {
+        let mut model = seam_waiter();
+        let call = model
+            .states
+            .values_mut()
+            .flat_map(|state| &mut state.invokes)
+            .find_map(|invoke| match invoke {
+                crate::model::Invoke::Unsupported(info) => info.seam_call.as_deref_mut(),
+                _ => None,
+            })
+            .expect("the waiter calls a seam");
+        call.made_for = Some("orders".to_string());
+        let found = refused(&model, Options::default());
+        assert!(
+            found
+                .iter()
+                .any(|refusal| refusal.contains("the entry of the journal `orders`")),
+            "{found:#?}"
+        );
+    }
+
     /// docs/adr/0243, D5: a state that takes a journal holds each entry of it
     /// from the machine while no state that takes it is active. Which events
     /// are its entries the deployment says, so the machine is read under the

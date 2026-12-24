@@ -5233,6 +5233,75 @@ pub fn check_takes(
     Ok(())
 }
 
+/// Refuse a call of `machine` made for the entry of a journal (`sce:for`, docs/adr/0243, D6) that
+/// its deployment gives no entry of, or whose entry would not stay the one the session took last
+/// while the call runs, as [`crate::mesh::error::CodegenError::JournalMismatch`] placed on the
+/// call: a journal the machine does not follow (`entry` is the machine's entry of the deployment),
+/// one no state takes, whose entries the session is handed in every configuration (D5), and one a
+/// state that can be active together with the calling state takes. So while a call runs no entry
+/// of its journal is handed the session, and every start of it, a restore's as well, is made for
+/// one entry.
+pub fn check_carried(
+    machine: &str,
+    entry: Option<&crate::mesh::deploy::MachineConfig>,
+    model: &SCXMLModel,
+) -> Result<(), crate::mesh::error::MeshError> {
+    let follows = |journal: &str| entry.is_some_and(|m| m.follows.iter().any(|f| f == journal));
+    let tree = crate::bound_reading::Tree::of(model);
+    let mut states: Vec<&crate::model::State> = model.states.values().collect();
+    states.sort_by_key(|state| state.document_order);
+    for state in &states {
+        let calls = state.invokes.iter().filter_map(|invoke| match invoke {
+            crate::model::Invoke::Unsupported(info) => info.seam_call.as_deref(),
+            _ => None,
+        });
+        for call in calls {
+            let Some(journal) = call.made_for.as_deref() else {
+                continue;
+            };
+            let refuse = |reason: String| crate::mesh::error::CodegenError::JournalMismatch {
+                machine: machine.to_string(),
+                reason,
+                at: call.at.clone(),
+            };
+            let named = format!("the call of '{}.{}'", call.alias, call.operation);
+            if !follows(journal) {
+                return Err(refuse(format!(
+                    "{named} is made for the entry of the journal '{journal}' the session took \
+                     last (`sce:for`), and the machine does not follow it (`follows:`), so it \
+                     takes no entry of it (docs/adr/0243, D6)"
+                ))
+                .into());
+            }
+            let mut takers = states
+                .iter()
+                .filter(|taker| taker.takes.iter().any(|taken| taken == journal))
+                .peekable();
+            if takers.peek().is_none() {
+                return Err(refuse(format!(
+                    "{named} is made for the entry of the journal '{journal}' the session took \
+                     last (`sce:for`), and no state takes the journal (`sce:takes`), so the \
+                     session is handed its next entry while the call runs: name the journal on \
+                     the state the session takes its entries in (docs/adr/0243, D5 and D6)"
+                ))
+                .into());
+            }
+            if let Some(taker) = takers.find(|taker| tree.coexist(&state.id, &taker.id)) {
+                return Err(refuse(format!(
+                    "{named} is made for the entry of the journal '{journal}' the session took \
+                     last (`sce:for`), and the state '{}', which takes the journal \
+                     (`sce:takes`), can be active together with the state '{}' that makes the \
+                     call, so the session could be handed the next entry while the call runs \
+                     (docs/adr/0243, D5 and D6)",
+                    taker.id, state.id
+                ))
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Strict event coverage check for a single sender: every `<send event="Y"/>`
 /// to a static target must have a matching `<transition event="Y"/>` in the
 /// receiver — with the §mesh-9.5 exemption that RpcReply events targeting a

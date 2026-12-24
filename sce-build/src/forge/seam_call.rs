@@ -250,6 +250,12 @@ pub struct SeamCallInvoke {
     /// that pulls appends its page to, whose cursor the session keeps and the
     /// call reads (docs/adr/0243, D2); `None` for a call that names none.
     pub observes: Option<String>,
+    /// `sce:for="<journal>"`: the journal whose entry the call is made for, the
+    /// one the session took last, by which every start of the call for it is
+    /// one operation (docs/adr/0243, D6); `None` for a call named by its
+    /// invocation. Held to the deployment where the machine is generated with
+    /// one (`crate::mesh::topology::check_carried`).
+    pub made_for: Option<String>,
     /// Each record a change of the page of an operation that pulls may be, as
     /// the build derives it for the call, in the order the operation names
     /// them; empty for a call of an operation that does not pull, and until
@@ -325,6 +331,10 @@ const DERIVED_ATTRIBUTES: &[&str] = &["request", "result"];
 /// observed stream its page is appended to (docs/adr/0243, D2).
 pub const OBSERVES_ATTRIBUTE: &str = "observes";
 
+/// The `sce:` attribute of a call that names the journal whose entry the call
+/// is made for (docs/adr/0243, D6).
+pub const FOR_ATTRIBUTE: &str = "for";
+
 /// Read `sce:operation` from the `<invoke>` `node` of type `invoke_type`, and
 /// refuse the shapes a call of a seam cannot have where they are written
 /// (docs/adr/0170, the amendment of order step 6, items 2 and 3): `sce:operation`
@@ -332,8 +342,9 @@ pub const OBSERVES_ATTRIBUTE: &str = "observes";
 /// that is no `<alias>.<operation>`; one that writes a `src`, a `srcexpr`, a
 /// `typeexpr`, an `idlocation`, a `namelist`, an `autoforward`, a
 /// `sce:request` or a `sce:result`, a `<content>` or a `<finalize>`, or the
-/// deadline parameter. `None` for an invocation of another type that names no
-/// operation. What it names is judged where the imports resolve ([`resolve`]).
+/// deadline parameter; and `sce:observes` or `sce:for` on an invocation of
+/// another type, or naming nothing. `None` for an invocation of another type
+/// that names no operation. What it names is judged where the imports resolve ([`resolve`]).
 pub fn read(
     node: &roxmltree::Node,
     invoke_type: &str,
@@ -352,13 +363,25 @@ pub fn read(
         )
     };
     if invoke_type != SEAM_INVOKE_TYPE {
-        let Some(attribute) = operation else {
-            return Ok(None);
-        };
         let typed_as = if invoke_type.is_empty() {
             "names no type".to_string()
         } else {
             format!("is of type \"{invoke_type}\"")
+        };
+        let Some(attribute) = operation else {
+            for name in [OBSERVES_ATTRIBUTE, FOR_ATTRIBUTE] {
+                if let Some(clause) = crate::sce_attr::attribute(node, name) {
+                    return Err(refuse_on(
+                        node,
+                        clause.value(),
+                        format!(
+                            "sce:{name} is a clause of a call of a seam, an <invoke> of type \
+                             \"{SEAM_INVOKE_TYPE}\", and this one {typed_as} and calls none"
+                        ),
+                    ));
+                }
+            }
+            return Ok(None);
         };
         return Err(refuse_on(
             node,
@@ -458,6 +481,19 @@ pub fn read(
         Some(stream) => Some(stream.value().trim().to_string()),
         None => None,
     };
+    let made_for = match crate::sce_attr::attribute(node, FOR_ATTRIBUTE) {
+        Some(journal) if journal.value().trim().is_empty() => {
+            return Err(refuse_on(
+                node,
+                &format!("sce:{FOR_ATTRIBUTE}"),
+                "sce:for names the journal whose entry the call is made for, and this one names \
+                 none"
+                    .to_string(),
+            ));
+        }
+        Some(journal) => Some(journal.value().trim().to_string()),
+        None => None,
+    };
     let pos = node.document().text_pos_at(attribute.range_value().start);
     Ok(Some(SeamCallInvoke {
         alias: alias.to_string(),
@@ -468,6 +504,7 @@ pub fn read(
             col: Some(pos.col),
         }),
         observes,
+        made_for,
         ..SeamCallInvoke::default()
     }))
 }
@@ -1108,6 +1145,36 @@ fn judge(
         }
         _ => {}
     }
+    // A call made for the entry of a journal is one operation however often it
+    // starts, which only a call the platform starts again can be; a pull reads
+    // the source on from its session's cursor, so two pulls are two whatever
+    // entry the session took (docs/adr/0243, D6).
+    if let Some(journal) = &call.made_for {
+        let why = if operation.pull.is_some() {
+            Some(format!(
+                "sce:for makes every start of a call for one entry one operation, and the \
+                 operation '{}' pulls: each call of it reads the changes past the cursor the \
+                 session keeps for the stream it observes",
+                operation.name
+            ))
+        } else if !operation.waits {
+            Some(format!(
+                "sce:for names the journal whose entry a call that waits is made for, and the \
+                 operation '{}' does not wait (waits=\"true\"): its call ends where it starts and \
+                 is never started again",
+                operation.name
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(refuse(
+                at_operation,
+                journal,
+                format!("{why} (docs/adr/0243, D6)"),
+            ));
+        }
+    }
     let Some(result) = &operation.result else {
         return Err(refuse(
             at_operation,
@@ -1382,6 +1449,7 @@ fn judge(
             request,
             result: completion,
             observes: call.observes.clone(),
+            made_for: call.made_for.clone(),
             page,
         },
         records,
@@ -2137,6 +2205,7 @@ pub(crate) fn rust_call_sites(
                     "seam": imported.seam.name,
                     "operation": call.operation,
                     "within_us": call.within_us,
+                    "made_for": call.made_for,
                     "pull": pull,
                 })
             });

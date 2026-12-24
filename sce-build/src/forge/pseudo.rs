@@ -150,6 +150,7 @@
 //!         [mesh-target <t>] [mesh-transport <t>]
 //!         [target (src|srcexpr) <s>] [event <e>] [deadline <n>ms]
 //!         [host-served] [operation <alias>.<operation>] [observes <stream>]
+//!         [for <journal>]
 //!         child:
 //!           <the inline machine, rendered the same way>
 //!       done:
@@ -4222,8 +4223,9 @@ fn render_invoke(inv: &crate::model::Invoke, out: &mut Out<'_>) -> Result<(), Un
                 // A call of a seam (docs/adr/0170, the amendment of order
                 // step 6): the operation `sce:operation` names, and the
                 // observed stream a call of an operation that pulls appends
-                // its page to (`sce:observes`, docs/adr/0243, D2). What the
-                // build derives of the seam's declaration is no clause.
+                // its page to (`sce:observes`, docs/adr/0243, D2), and the
+                // journal whose entry a call is made for (`sce:for`, D6). What
+                // the build derives of the seam's declaration is no clause.
                 if let Some(call) = &i.seam_call {
                     out.line(&format!(
                         "operation {}.{}",
@@ -4232,6 +4234,9 @@ fn render_invoke(inv: &crate::model::Invoke, out: &mut Out<'_>) -> Result<(), Un
                     ));
                     if let Some(stream) = &call.observes {
                         out.line(&format!("observes {}", text(stream)));
+                    }
+                    if let Some(journal) = &call.made_for {
+                        out.line(&format!("for {}", text(journal)));
                     }
                 }
             }

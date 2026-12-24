@@ -2268,7 +2268,9 @@ document; so are, placed on the call, a call of an operation that pulls whose
 a record of no schema of the stream or holds no record of one of them, and a
 record of the page whose schema marks no `sce:valid-time="from"` (docs/adr/0243, D2
 and D4), and, placed on the state, a `sce:takes` that names a journal the machine
-does not follow (D5); the events
+does not follow (D5), and, placed on the call, a `sce:for` that names a journal the
+machine does not follow, or one no state takes, or one a state takes that can be
+active together with the state that makes the call (D5 and D6); the events
 of the entries a machine follows (a followed machine's facts, the events of a
 stream's schemas, each of which must be an event schema,
 `mesh/topology-receiver-source-parse` otherwise) key its sessions as its requests
@@ -11070,6 +11072,18 @@ pull, and so is a `<param name="cursor">`, since the cursor is the session's. It
 start puts in the request the cursor the session keeps for the stream, so a start
 again after a restore reads the cursor of the start it repeats; the host keeps the
 cursors beside the saved state (the checkpoint's member `pulled`), never in it.
+
+A call of an operation that waits may be made for the entry of a journal,
+`sce:for="<journal>"` (docs/adr/0243, D6): the entry the session took last of a
+journal its machine follows. Every start of it for that entry is one operation, the
+document's next start and a session made again's among them, and its identity is the
+entry's in place of the invocation's: `["fact", store identity, position, machine,
+seam, operation]`. A start made before the session took an entry of the journal starts
+nothing and raises `error.execution`. The attribute is refused (`validation/seam-call`)
+where it is empty, on a call of an operation that does not wait or that pulls, and,
+as `sce:observes` is, on an `<invoke>` of another type; the entry must stay the last
+while the call runs, which the build holds the deployment to
+(`mesh/codegen-journal-mismatch`, section 2.8).
 
 A document that waits on a session OUTSIDE ITS TREE has state the format does
 not carry: a peer on another device, or a delayed `<send>` whose target is a `#_`

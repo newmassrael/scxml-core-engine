@@ -3130,6 +3130,15 @@ fn takes_table(model: &SCXMLModel) -> Vec<(String, Vec<String>)> {
     table.into_iter().collect()
 }
 
+/// The journals for whose entries the calls of `model` are made (`sce:for`, docs/adr/0243, D6),
+/// each once, in the order of their names: what a policy's `CARRIES` lists.
+fn carried_journals(model: &SCXMLModel) -> std::collections::BTreeSet<String> {
+    crate::forge::standard_host::host_invokes(model)
+        .filter_map(|info| info.seam_call.as_deref())
+        .filter_map(|call| call.made_for.clone())
+        .collect()
+}
+
 /// What a Rust machine's template writes its tables from (docs/adr/0064): the
 /// rows [`crate::document_tables::DocumentTables::of`] computes for `model`, in
 /// the order the runtime numbers them, the sizes its buffers take from
@@ -6484,6 +6493,8 @@ fn render_rust(
         waiting_seam_calls => crate::forge::seam_call::makes_waiting_calls(model),
         // docs/adr/0243, D5: each journal a state takes, with the states that take it.
         takes => minijinja::Value::from_serialize(takes_table(model)),
+        // docs/adr/0243, D6: the journals for whose entries the document's calls are made.
+        carries => minijinja::Value::from_serialize(carried_journals(model)),
         host_receiver => crate::forge::native_action::rust_host_receiver(model),
         answer_schemas => answer_schemas_context(model, Language::Rust),
         has_native_actions => native.any,

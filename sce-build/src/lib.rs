@@ -15351,6 +15351,13 @@ pub fn compile_mesh_transport(
         device.and_then(|d| d.machines.get(&effective_machine_name)),
         model,
     )?;
+    // docs/adr/0243, D5 and D6: a call is made for the entry of a followed journal the session
+    // takes no other entry of while the call runs.
+    mesh::topology::check_carried(
+        &effective_machine_name,
+        device.and_then(|d| d.machines.get(&effective_machine_name)),
+        model,
+    )?;
     // docs/adr/0116, D10: a document that reads the person an instance acts for
     // is bound where a person is proved.
     mesh::principal::check_bound(&effective_machine_name, model, &deploy_cfg)?;

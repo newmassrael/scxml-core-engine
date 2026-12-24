@@ -4523,6 +4523,16 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% endfor %}
     ];
 {% endif %}
+{% if carries %}
+
+    // docs/adr/0243, D6: the journals for whose entries calls of the document
+    // are made.
+    const CARRIES: &'static [&'static str] = &[
+{% for journal in carries %}
+        "{{ journal | escape_rust }}",
+{% endfor %}
+    ];
+{% endif %}
 {% if links %}
 
     // docs/adr/0111, D1: the table of each link this document imports, with
@@ -4951,7 +4961,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
                 seam: "{{ site.waiting.seam | escape_rust }}",
                 operation: "{{ site.waiting.operation | escape_rust }}",
                 within_us: {% if site.waiting.within_us is not none %}Some({{ site.waiting.within_us }}){% else %}None{% endif %},
-                made_for: None,
+                made_for: {% if site.waiting.made_for is not none %}Some("{{ site.waiting.made_for | escape_rust }}"){% else %}None{% endif %},
             }),
 {% endif %}
 {% endfor %}

@@ -2652,6 +2652,13 @@ name = "a_state_takes_a_journal_its_machine_follows"
 path = "tests/a_state_takes_a_journal_its_machine_follows.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to generate a follower whose call is made for the entry
+# it took last, so it carries the `cli` gate.
+[[test]]
+name = "a_call_is_made_for_the_entry_its_session_took_last"
+path = "tests/a_call_is_made_for_the_entry_its_session_took_last.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to write the documents the formal judge checks, so it
 # carries the `cli` gate.
 [[test]]

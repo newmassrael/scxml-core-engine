@@ -3599,3 +3599,82 @@ fn a_call_that_names_an_empty_stream_is_refused() {
         "refused naming sce:observes:\n{out}"
     );
 }
+
+/// docs/adr/0243, D6: `sce:for` names the journal whose entry a call that waits
+/// is made for, so it is refused on the call of an operation that does not
+/// wait, of one that pulls, on an invocation of another type, and where it names
+/// nothing; so is `sce:observes` on an invocation of another type (D10). Red if
+/// `seam_call::judge` or `seam_call::read` takes the attribute where nothing
+/// acts on it.
+#[test]
+fn only_a_call_that_waits_is_made_for_an_entry() {
+    let refused = |siblings: &[(&str, &str)], doc: &str, says: &str| {
+        let (ok, out) = run_beside(siblings, &["check"], doc);
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"") && out.contains(says),
+            "refused as validation/seam-call saying {says:?}:\n{out}"
+        );
+    };
+    let note = r#" type="sce:seam" id="fetch" sce:operation="lookup.note" sce:for="orders""#;
+    refused(
+        BESIDE_LOOKUP,
+        &asker(note, KEY, ""),
+        "the operation 'note' does not wait",
+    );
+    let blank = r#" type="sce:seam" id="fetch" sce:operation="lookup.fetch" sce:for=" ""#;
+    refused(
+        BESIDE_LOOKUP,
+        &asker(blank, KEY, ""),
+        "sce:for names the journal whose entry the call is made for",
+    );
+    let pull = format!(r#"{PULL_OBSERVED} sce:for="orders""#);
+    refused(
+        BESIDE_TRACKER,
+        &watcher(&pull, MOST),
+        "the operation 'changes' pulls: each call of it reads",
+    );
+    // The child is written beside the caller: a child that is absent is refused
+    // before any clause of the caller is read.
+    let beside_child = [
+        ("lookup.scxml", LOOKUP),
+        (
+            "child.scxml",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="done"
+       datamodel="sce-static" name="child">
+  <final id="done"/>
+</scxml>
+"#,
+        ),
+    ];
+    for clause in [r#"sce:for="orders""#, r#"sce:observes="tickets""#] {
+        let other = format!(r#" type="scxml" id="fetch" src="child.scxml" {clause}"#);
+        refused(
+            &beside_child,
+            &asker(&other, "", ""),
+            "is a clause of a call of a seam",
+        );
+    }
+}
+
+/// docs/adr/0243, D6: a call made for the entry of a journal is written with
+/// the journal, by which the engine names each start of it, and the machine
+/// states the journals its calls carry out; a call made for none names none.
+/// Red if the clause is dropped on the way to the machine.
+#[test]
+fn a_call_made_for_an_entry_names_its_journal_in_the_machine() {
+    let made = r#" type="sce:seam" id="fetch" sce:operation="lookup.fetch" sce:for="orders""#;
+    let code = generated_rust_beside(BESIDE_LOOKUP, &[], &asker(made, KEY, ""))
+        .expect("the Rust machine is written");
+    assert!(code.contains("made_for: Some(\"orders\")"), "{code}");
+    let carries = code
+        .split_once("const CARRIES")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map(|(listed, _)| listed)
+        .unwrap_or_else(|| panic!("the policy states CARRIES:\n{code}"));
+    assert!(carries.contains("\"orders\""), "{carries}");
+    let code = generated_rust_beside(BESIDE_LOOKUP, &[], &asker(FETCH, KEY, ""))
+        .expect("the Rust machine is written");
+    assert!(code.contains("made_for: None"), "{code}");
+    assert!(!code.contains("const CARRIES"), "{code}");
+}

@@ -1021,6 +1021,17 @@
        each `validation/seam-call` or `mesh/codegen-journal-mismatch`. -->
   <xs:attribute name="observes" type="xs:string"/>
 
+  <!-- docs/adr/0243, D6: on an `<invoke type="sce:seam">` that calls an
+       operation that waits, the journal (a machine's or an observed stream's)
+       whose entry the call is made for, the one the session took last, by which
+       every start of the call for it is one operation. Global for the reason
+       `request` is. `xs:string`: the build owns the refusals (an invocation of
+       another type, a name of none, an operation that does not wait or that
+       pulls, `validation/seam-call`; a journal the machine does not follow, or
+       one a state that can be active with the call takes,
+       `mesh/codegen-journal-mismatch`). -->
+  <xs:attribute name="for" type="xs:string"/>
+
   <!-- docs/adr/0243, D5: on a state element of a follower, the journals (a
        machine's or an observed stream's) whose entries the session is handed
        while its configuration holds the state; an entry of a journal some state

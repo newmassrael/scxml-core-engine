@@ -693,6 +693,14 @@ starts or a restore resumes as much as the root: it is handed each `SeamCall` to
 `sce_rust_host_features::SeamCallThreads`, threads of its own. A machine with no runner serving it raises
 `error.execution` where the call starts.
 
+A call that carries out the entry of a journal its machine follows says so, `sce:for="<journal>"` (ADR 0243, D6), and
+is named by the entry in place of the invocation: `["fact", store identity, position, machine, seam, operation]`, of the
+entry the session took last. Every start of the call for that entry hands the world the same identity, a restore's, the
+document's next after a transient answer, and a session made again's, so what the world keeps under it (the request an
+exchange sent, its idempotency key) is one for all of them; the write that takes the session past the entry lets go of
+it. The build refuses a call whose session could take another entry while it runs (docs/SCE_ACCEPTED_SUBSET.md, section
+2.8).
+
 What a start again cannot repeat is refused: an operation that waits takes no parameter a request does not carry
 (`validation/seam-call`), an `<sce:action>` calls none (`validation/seam-call`), and a seam below another has none.
 It is generated for Rust alone: C11 and C++ refuse a call of one, and the C11 header and harness of a seam of one,

@@ -967,6 +967,19 @@ impl<'m> Writer<'m> {
         let model = self.model;
         let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
         let call: &SeamCallInvoke = &site.call;
+        // docs/adr/0243, D6: whether such a call starts is whether the session
+        // took an entry of the journal, which no variable of the model holds.
+        if let Some(journal) = &call.made_for {
+            self.refuse(
+                place.as_str(),
+                Construct::SeamCall(format!(
+                    "it is made for the entry of the journal `{journal}` the session took last \
+                     (`sce:for`), and the model holds no position of a journal, so it cannot say \
+                     whether the call starts"
+                )),
+            );
+            return None;
+        }
         let Some(seam) = called.get_mut(call.alias.as_str()) else {
             // The seam's own refusal names it.
             return None;
