@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "3b814b2",
+  "embed_version": "f630bfa",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 952,
+  "symbol_count": 961,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -831,6 +831,12 @@
     {
       "header": "common/SessionId.h",
       "kind": "function",
+      "name": "SCE::SessionId::detail::drawnBytes",
+      "signature": "std::array<std::uint8_t, 16> SCE::SessionId::detail::drawnBytes()"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
       "name": "SCE::SessionId::detail::isNameChar",
       "signature": "bool SCE::SessionId::detail::isNameChar(std::uint32_t)"
     },
@@ -855,6 +861,24 @@
     {
       "header": "common/SessionId.h",
       "kind": "function",
+      "name": "SCE::SessionId::drawIncarnation",
+      "signature": "Incarnation SCE::SessionId::drawIncarnation()"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::incarnationOfText",
+      "signature": "std::optional<Incarnation> SCE::SessionId::incarnationOfText(std::string_view)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::incarnationText",
+      "signature": "std::string SCE::SessionId::incarnationText(const Incarnation &)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
       "name": "SCE::SessionId::isNmtoken",
       "signature": "bool SCE::SessionId::isNmtoken(std::string_view)"
     },
@@ -863,6 +887,12 @@
       "kind": "function",
       "name": "SCE::SessionId::refusalOf",
       "signature": "std::optional<std::string> SCE::SessionId::refusalOf(std::string_view)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "typedef",
+      "name": "SCE::SessionId::Incarnation",
+      "type": "std::array<std::uint8_t, 16>"
     },
     {
       "header": "common/SourceLocation.h",
@@ -1491,6 +1521,7 @@
       "members": [
         "field bool restarted",
         "field std::map<std::string, std::vector<std::string>> params",
+        "field std::optional< ::SCE::SessionId::Incarnation> incarnation",
         "field std::string content",
         "field std::string eventData",
         "field std::string invokeId",
@@ -1789,6 +1820,12 @@
       "header": "core/StatePolicyConcepts.h",
       "kind": "struct",
       "members": [],
+      "name": "SCE::Core::HasMachineSessionIncarnationTrait<T>"
+    },
+    {
+      "header": "core/StatePolicyConcepts.h",
+      "kind": "struct",
+      "members": [],
       "name": "SCE::Core::HasMeshEndpointDeliveryTrait<T>"
     },
     {
@@ -1820,6 +1857,12 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Core::HasSessionIdTextTrait<T>"
+    },
+    {
+      "header": "core/StatePolicyConcepts.h",
+      "kind": "struct",
+      "members": [],
+      "name": "SCE::Core::HasSessionIncarnationTrait<T>"
     },
     {
       "header": "core/StatePolicyConcepts.h",
@@ -3278,6 +3321,12 @@
     {
       "header": "saved/SavedState.h",
       "kind": "function",
+      "name": "SCE::Saved::detail::holdIncarnation",
+      "signature": "void SCE::Saved::detail::holdIncarnation(SavedState &, const std::optional<SessionId::Incarnation> &)"
+    },
+    {
+      "header": "saved/SavedState.h",
+      "kind": "function",
       "name": "SCE::Saved::detail::hostInvokeToJson",
       "signature": "JsonValue SCE::Saved::detail::hostInvokeToJson(const SavedHostInvoke &, bool)"
     },
@@ -3416,6 +3465,12 @@
     {
       "header": "saved/SavedState.h",
       "kind": "function",
+      "name": "SCE::Saved::detail::savedIncarnationFromJson",
+      "signature": "std::optional<SessionId::Incarnation> SCE::Saved::detail::savedIncarnationFromJson(const JsonObject &, int)"
+    },
+    {
+      "header": "saved/SavedState.h",
+      "kind": "function",
       "name": "SCE::Saved::detail::savedOriginPairFromJson",
       "signature": "StoredOrigin SCE::Saved::detail::savedOriginPairFromJson(const JsonObject &, const std::string &)"
     },
@@ -3524,6 +3579,7 @@
         "field SavedInvokes invokes",
         "field std::int64_t autoSendSeq",
         "field std::int64_t hostInvokeToken",
+        "field std::optional< ::SCE::SessionId::Incarnation> incarnation",
         "field std::optional<std::vector<std::string>> features",
         "field std::string current",
         "field std::string sessionId",
@@ -3536,7 +3592,7 @@
         "field std::vector<SavedRevision> revisions",
         "field std::vector<SavedSend> pending",
         "field std::vector<std::string> configuration",
-        "method JsonObject () const sessionMembers",
+        "method JsonObject (bool) const sessionMembers",
         "method SavedState (std::string_view) fromJson",
         "method const JsonValue &(const std::string &) const variable",
         "method int () const format",
