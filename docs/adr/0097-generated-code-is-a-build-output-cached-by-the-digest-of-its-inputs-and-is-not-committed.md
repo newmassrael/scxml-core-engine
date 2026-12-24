@@ -1307,7 +1307,7 @@ landing pays the generator's compile, once for the nine steps, whether they are 
 | `runtime-c`, besides | The Bazel trial compares its action's output with the committed bytes (`//:runtime_c_is_the_committed_tree`, ADR 0237). | The step of ADR 0237 that takes the C11 build over. |
 | `link-runtime` | The same as an engine runtime: a library a generated link is built on, which firmware compiles with Rust 1.85. A build script would ask it for the generator and for Rust 1.88. | A release package, as above. |
 | `seam-conformance` | The interfaces `docs/formal/seams.json` names for the proofs of the bodies. The provers compile the crate and read the C11 header where the manifest names them, so a build script would put the generator into what Kani builds. | `sce-codegen formal seams` writing the interface it proves against. |
-| `formal-models` | Modules of `docs/formal` that the hand-written modules and configurations beside them name, and that `docs/formal/models.json` names for the model checkers. | `sce-codegen formal models` writing the module it judges. |
+| `formal-models` | Modules of `docs/formal` that the hand-written modules and configurations beside them name, and that `docs/formal/models.json` names for the model checkers. The queue writes one only where no check changes with it (amendment of 2026-12-25). | `sce-codegen formal models` writing the module it judges. |
 | `embed-manifest`, an action of its own | The amendment "the landing queue derives no test oracle" says. | ADR 0237, step (b). |
 
 The tests decide the order as much as the packages do. The suites of `sce-build` read the runtimes where they lie:
@@ -1363,6 +1363,30 @@ those headers, and most leave that header as it was. This amendment is about the
 
 *Rollback*: revert the step's question, which scans on every run again; the stamp's new lines are then read by the gate
 `embed-manifest-stamp` alone.
+
+## Amendment (2026-12-25): a branch brings the formal modules whose checks its change moves
+
+The amendment of 2026-12-16 submits a branch with its authored change alone. For the generated modules of `docs/formal`
+that is right only where a module's checks stay as they were. Item 1024 changed the semantics they extend and left them
+to the queue, whose one derived commit so changed what twelve of them promise, beside other files and with no reason;
+`formal-isolation` refused it 33 minutes into the judgment (ADR 0115, D11). A formal check is a statement an author
+answers for, as the oracles above are, and a queue can write the statement but not the reason.
+
+- **The decision.** The queue derives a generated formal module only where no check changes with it. A branch whose
+  change moves one brings the modules itself, written by `bx --action regen-trees`, in two commits: one of the modules
+  whose checks stay, and one of those whose `Ref`, `Promise` or `Agrees` changes, with documents beside them at most and
+  the reason in a bullet `- Spec: <why>`. Where every module changes only the line that names its semantics, one commit
+  holds them all.
+- **What holds it.** At the submission, `pre-push` refuses a tip whose generated modules name another semantics than
+  its own (`tools/git-hooks/formal-modules-gate.sh`), which asks for all of them, so the queue is left none to write for
+  a change of the semantics. After it, the gate `formal-isolation` judges the derived commit as any other. What the
+  first cannot see, a change of the generator's templates, and how an author sees it before the queue does, is ADR
+  0115's to say (D11, "Amended 2026-12-25").
+- **Why the step stays in the derive.** `formal-models` is not taken out as the oracles were. Two items can each be
+  whole and make a stale tree together, one with a new document's module and one with a new semantics, and only the
+  queue holds that tree. It writes the module there, and the gate judges what it wrote.
+
+*Rollback*: revert the check in `pre-push`, which leaves the gate to refuse such a commit in the queue, as before.
 
 ## References
 

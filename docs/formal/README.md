@@ -1088,6 +1088,12 @@ which a push's plan and the lane `formal-isolation.yml` hand the ranges they jud
 manifest takes on trust to a list that only shrinks: an entry of its `assumed` at the head of a range that its base's
 does not have is refused naming it, `formal/assumption-grew` (docs/adr/0238, D3).
 
+A change of the semantics the generated modules extend brings those modules with it, in a commit of the ones whose
+checks stay as they were and a commit of the ones whose checks change, since the landing queue can give no reason for
+the second (ADR 0097, "Amendment (2026-12-25)"). `pre-push` refuses the tip of a branch or of a landing item whose
+generated modules name another semantics than the commit's own, by a digest and with no build
+(`tools/git-hooks/formal-modules-gate.sh`).
+
 The obligations the generator derives of a set of documents are listed by `sce-codegen formal obligations <document>...`
 (docs/adr/0169, D5, and its amendment of 2026-12-07), at the limits `sce-codegen model` takes (`--outside`,
 `--features`, `--queue-slots`, `--delayed-slots`). Of a statechart it lists each candidate invariant of its flat

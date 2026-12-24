@@ -64,6 +64,10 @@
   after hours for two commits that changed a proved file's contracts and named no reason, whose repair was a reworded
   message: D11's judge is asked of each commit as it is made, by `commit-msg`, with the verdict the gate gives, and the
   gate stays the judge of a push's ranges (section D11, "Amended 2026-12-18").
+- Amended 2026-12-25 by the main session under the owner's standing rule, at landing item 1024, refused 33 minutes into
+  its judgment for the generated modules the landing queue had written with a check changed among them: the branch
+  brings them, and `pre-push` refuses a tip whose generated modules another semantics wrote, at the submission
+  (section D11, "Amended 2026-12-25").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -464,6 +468,44 @@ one commit belongs where the commit is made, where it costs nothing.
   its `cargo test` built: through the real `commit-msg`, a change of a property with no reason, one with code beside
   it, an amend that puts code beside one and an amend that takes the reason out are refused; the same change with its
   reason, a change of the model beside code, a merge, a `fixup!` commit, and a commit with no generator to ask are made.
+
+**Amended 2026-12-25: a branch brings the generated modules whose checks it changes, and is told so when submitted.**
+Item 1024 of the landing queue gave `docs/formal/AppendixD.tla` a constant, `Takers`, and left the modules the
+generator writes over it to the queue's derive (ADR 0097). The derive wrote them in its one commit, which so changed
+`Ref`, `Promise` and `Agrees` of twelve modules beside other files and gave no reason, and `formal-isolation` refused
+it 33 minutes into the judgment. Only a branch can give the reason, so only a branch can make that commit: the queue
+may write a generated module where no check changes with it, and nowhere else (ADR 0097, "Amendment (2026-12-25)").
+- **Said at the submission, by a digest.** Every module `sce-codegen model` writes names the semantics it was written
+  from (ADR 0211, D6), so a tree whose modules name another digest than its own semantics have is one the queue would
+  write again. `pre-push` asks that of the tip of every ref it publishes (`tools/git-hooks/formal-modules-gate.sh`),
+  a landing item's among them, before the queue holds the item, and refuses a stale tip with the modules, the action
+  that writes them and the two commits to make. It reads a commit and builds nothing.
+- **One rule, not two.** The list of the semantics' modules, the mark and the words that tell a generated module are
+  `sce-build/src/formal/semantics.rs`, which the generator is compiled from and the hook reads out of the commit. The
+  text of `Iteration` the checkers read became a file for the same reason.
+  `the_hook_refuses_the_formal_modules_the_judge_refuses` holds the hook's answer to the judge's.
+- **What the digest does not see.** A change of the generator's own templates can move a promise and leave the
+  semantics as they are. The queue then writes the module, and the gate is still the first to judge it. An author who
+  changes what `sce-codegen model` writes sees it before the submission with `bx --land-preview`, which makes the
+  commit the queue would derive, on the queue's own path: a module it changes beyond the line that names the semantics
+  is the branch's to bring.
+- **Not taken: an installed generator as a tool of the hook**, as `mnemosyne-cli` is one. That tool is another
+  repository's, so one pinned release is the right judge of every tree here. The generator is this tree's own, and the
+  case in question is the one in which its sources have changed: a pinned one is then another judge, which "A missing
+  generator is a stated skip" above rules out, and one pinned to the tree's sources is a compile of the generator for
+  each candidate in the account that lands, which bx leaves to build machines. What fits is the generator the derive
+  has already built: `commit-msg` asks `sce_codegen_current`, which takes a generator put at `bin/sce-codegen` that is
+  of the tree's sources before any other, so the hook judges the derived commit with no change here once the queue puts
+  that product in the candidate's tree before it commits. That is bx's to offer.
+- **Not taken: a judgment inside the derive action.** An action's result is kept by its inputs, and the commits it
+  would judge are none of them, so a kept result would answer for a commit nobody judged.
+- **Not taken: the generator's sources in the digest.** Every module would be written again on every edit of the
+  generator, and the modules whose text did not move would hide the one whose promise did.
+- **Not taken: a refusal of whatever a derive changes beyond that line.** It refuses more than this decision does, a
+  comment among it, and it would send back two items that are each whole and that only together make a stale tree.
+- What holds it: `a-tip-brings-the-formal-modules-its-semantics-writes` of the registry's self-test, over a repository
+  whose every listed module is moved in turn, and the cases of `tools/git-hooks/test-prepush-gates.sh` that push a
+  stale and a current item through the whole hook.
 
 ### D12. The composition
 
