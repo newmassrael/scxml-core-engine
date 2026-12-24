@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
+\* sce-semantics-sha256: 28ebf1c2ffd509cf29df81ac447575929d00cf4b0e476e8d8a44820dd0db2631
 EXTENDS W3CTest570Flat
 
 \* @type: $structure;
@@ -50,6 +50,7 @@ Ref == INSTANCE AppendixD WITH
     Structure <- DocStructure,
     Invokers <- DocInvokers,
     ServicesStart <- DocServicesStart,
+    Takers <- DocTakers,
     Guard <- RefGuard,
     Execute <- RefExecute,
     Invoke <- RefInvoke,
@@ -81,6 +82,7 @@ Promise == INSTANCE AppendixD WITH
     Structure <- DocStructure,
     Invokers <- DocInvokers,
     ServicesStart <- DocServicesStart,
+    Takers <- DocTakers,
     Guard <- RefGuard,
     Execute <- RefExecute,
     Invoke <- RefInvoke,
@@ -136,6 +138,7 @@ Agrees ==
     /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\ CanComplete = Ref!CanComplete
+    /\ \A e \in Outside : Handed(e) = Ref!Handed(e)
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled
