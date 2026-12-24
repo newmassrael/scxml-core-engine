@@ -2036,14 +2036,27 @@ const char *{{ csym_prefix }}{{ model.name }}_scxml_location(const {{ csym_prefi
 
 /* docs/adr/0150, D6: the incarnation of this session's root, which a request to a host
    invoker carries beside the session's id and a saved state writes at its root; NULL for a
-   session that holds none, and for a NULL machine. */
-const sce_incarnation_t *{{ csym_prefix }}{{ model.name }}_incarnation(const {{ csym_prefix }}{{ model.name }}_t *sm);
+   session that holds none, and for a NULL machine. Defined here, as `_hold_incarnation` is:
+   a deployment that asks no machine for it and gives none carries neither in its image. */
+SCE_C_UNUSED static inline const sce_incarnation_t *{{ csym_prefix }}{{ model.name }}_incarnation(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    return (sm == NULL || !sm->has_incarnation) ? NULL : &sm->incarnation;
+}
 
 /* docs/adr/0150, D6: make `incarnation` the one this session holds, NULL for none. A parent
    gives each child it begins or resumes its own, so every session of a tree holds its root's;
    a host gives a root's through `_init_with_session_identity`. */
-void {{ csym_prefix }}{{ model.name }}_hold_incarnation({{ csym_prefix }}{{ model.name }}_t *sm,
-                                                       const sce_incarnation_t *incarnation);
+SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_hold_incarnation({{ csym_prefix }}{{ model.name }}_t *sm,
+                                                       const sce_incarnation_t *incarnation) {
+    if (sm == NULL) {
+        return;
+    }
+    sm->has_incarnation = incarnation != NULL;
+    if (incarnation != NULL) {
+        sm->incarnation = *incarnation;
+    } else {
+        memset(&sm->incarnation, 0, sizeof(sm->incarnation));
+    }
+}
 
 /* ── docs/adr/0089: the transition observer, when the build asks for it ── */
 {# A per-machine switch whose default is the build's (`SCE_TRANSITION_OBSERVER`,
@@ -2489,6 +2502,24 @@ SCE_WARN_UNUSED
    until the next `_init*` of the same storage. NULL for a NULL machine. */
 const sce_script_session_failure_t *{{ csym_prefix }}{{ model.name }}_script_session_failure(const {{ csym_prefix }}{{ model.name }}_t *sm);
 
+/* docs/adr/0150, D6: `_init_with_session_id` under the id and the incarnation of the root
+   the host gives, which the host draws with the id: this runtime reads no source of
+   randomness, so a root started with an id alone holds no incarnation and is known by its id
+   alone. A request to a host invoker carries it beside the id, every session of the tree
+   holds it, and a saved state writes it at its root. NULL gives none, as
+   `_init_with_session_id` does. A test that holds a saved text gives a fixed one, as it
+   gives a fixed id. The one start under a given id this machine's unit defines:
+   `_init_with_session_id` is this one with no incarnation, written at its caller. */
+SCE_WARN_UNUSED
+sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_identity({{ csym_prefix }}{{ model.name }}_t *sm,
+                                       const char *session_id,
+                                       const sce_incarnation_t *incarnation{% if model.needs_event_scheduler %},
+                                       sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
+                                       const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
+                                       const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
+                                       const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
+                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
+
 /* docs/adr/0045 ("Questions the owner answered" 2): start this machine under the
    session id its host gives, as every other backend's machine can be built
    with one (a Mesh device's identity, a test component's name). The id is
@@ -2544,31 +2575,16 @@ const sce_script_session_failure_t *{{ csym_prefix }}{{ model.name }}_script_ses
    (docs/adr/0096).
 {% endif %}
 */
-SCE_WARN_UNUSED
+SCE_WARN_UNUSED SCE_C_UNUSED static inline
 sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ csym_prefix }}{{ model.name }}_t *sm,
                                        const char *session_id{% if model.needs_event_scheduler %},
                                        sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
                                        const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
-                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
-
-/* docs/adr/0150, D6: `_init_with_session_id` under the id and the incarnation of the root
-   the host gives, which the host draws with the id: this runtime reads no source of
-   randomness, so a root started with an id alone holds no incarnation and is known by its id
-   alone. A request to a host invoker carries it beside the id, every session of the tree
-   holds it, and a saved state writes it at its root. NULL gives none, as
-   `_init_with_session_id` does. A test that holds a saved text gives a fixed one, as it
-   gives a fixed id. */
-SCE_WARN_UNUSED
-sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_identity({{ csym_prefix }}{{ model.name }}_t *sm,
-                                       const char *session_id,
-                                       const sce_incarnation_t *incarnation{% if model.needs_event_scheduler %},
-                                       sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
-                                       const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
-                                       const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
-                                       const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
-                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
+                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_with_session_identity(sm, session_id, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{% if ns_maps.any %}, map_seed{% endif %}{% if deployment %}, deployment{% endif %});
+}
 {% if model.needs_script_engine %}
 
 /* W3C SCXML C.2.3: initialize with the deployment's inbound BasicHTTP

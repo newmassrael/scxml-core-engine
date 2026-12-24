@@ -256,6 +256,51 @@ int main(void) {
 }
 "#;
 
+/// Starts one storage four times, with the incarnation its host gives and
+/// without, and prints the one the machine then holds, `none` for none.
+const INCARNATION_DRIVER: &str = r#"#include <stdio.h>
+#include <string.h>
+#include "sessions_sm.h"
+
+static sessions_t sm;
+
+static void tell(const char *key) {
+    const sce_incarnation_t *held = sessions_incarnation(&sm);
+    char text[SCE_INCARNATION_TEXT_LEN + 1u];
+    if (held == NULL) {
+        printf("%s=none\n", key);
+        return;
+    }
+    sce_incarnation_text(held, text);
+    printf("%s=%s\n", key, text);
+}
+
+int main(void) {
+    sce_incarnation_t given;
+    memset(given.bytes, 0xA5, sizeof(given.bytes));
+    given.bytes[0] = 0x01u;
+
+    if (sessions_init_with_session_identity(&sm, "root-1", &given) != SCE_START_REFUSAL_NONE) {
+        return 1;
+    }
+    tell("given");
+    if (sessions_init_with_session_id(&sm, "root-1") != SCE_START_REFUSAL_NONE) {
+        return 2;
+    }
+    tell("an_id_alone");
+    if (sessions_init_with_session_identity(&sm, "root-1", &given) != SCE_START_REFUSAL_NONE) {
+        return 3;
+    }
+    printf("no_id=%d\n", sessions_init_with_session_identity(&sm, NULL, NULL) == SCE_START_REFUSAL_SESSION_ID_EMPTY);
+    tell("after_a_refused_start");
+    if (sessions_init_with_session_identity(&sm, "root-1", NULL) != SCE_START_REFUSAL_NONE) {
+        return 4;
+    }
+    tell("none_given");
+    return 0;
+}
+"#;
+
 /// The line `key=` of `lines`, what follows the `=`.
 fn value<'a>(lines: &'a [&'a str], key: &str) -> &'a str {
     let line = lines
@@ -299,5 +344,40 @@ fn a_root_takes_the_session_id_its_host_gives() {
     assert!(
         drawn.starts_with("sessions_session_"),
         "given no id, the machine draws its own, not `{drawn}`"
+    );
+}
+
+/// docs/adr/0150, D6: a root holds the incarnation its host gives with its id
+/// from its first start on, and none when it is given none. A storage started
+/// again keeps nothing of the run before it, and a refused start leaves what
+/// the machine held.
+#[test]
+fn a_root_holds_the_incarnation_its_host_gives_and_none_of_a_run_before() {
+    let Some(stdout) = run_driver("incarnation", INCARNATION_DRIVER) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+
+    let given = format!("01{}", "a5".repeat(15));
+    assert_eq!(value(&lines, "given"), given, "the given one is held whole");
+    assert_eq!(
+        value(&lines, "an_id_alone"),
+        "none",
+        "a start under an id alone holds none, whatever the run before held"
+    );
+    assert_eq!(
+        value(&lines, "no_id"),
+        "1",
+        "a start under no id is refused"
+    );
+    assert_eq!(
+        value(&lines, "after_a_refused_start"),
+        given,
+        "a refused start leaves the incarnation as it was"
+    );
+    assert_eq!(
+        value(&lines, "none_given"),
+        "none",
+        "a start given no incarnation holds none, whatever the run before held"
     );
 }
