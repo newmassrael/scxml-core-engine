@@ -700,6 +700,85 @@ fn a_follower_is_told_where_a_request_carries_a_position() {
     );
 }
 
+/// A desk bound to the probe over the store, whose document sends by `send`.
+fn desk(send: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="desk" initial="open"
+       datamodel="ecmascript">
+  <state id="open">
+    <transition event="case.open" target="open">
+      {send}
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// docs/adr/0116, "Amendment of 2026-12-25": a machine bound to a follower over the store sends
+/// it a position as a client's request does, so the field `position_from` names is read against
+/// the events its document sends the follower, by the follower's name or by a session's origin.
+/// Refused when one of them declares it of another type than a position's, and when none of them,
+/// nor a request, declares it. Red if the build reads the requests alone, or reads the events of
+/// every document as if they reached the follower.
+#[test]
+fn a_follower_is_told_where_an_event_over_the_store_carries_a_position() {
+    let rooms = statechart("sce-static", SAYS);
+    let follows = pooled(
+        "        follows: [rooms]\n        bindings:\n          \"#desk\": { transport: store }\n",
+    );
+    let deploy = follows.replace(
+        "      probe:\n        source: probe.scxml\n        sessions: { key_from: data.room, idle_ms: 1000 }\n",
+        "      desk:\n        source: desk.scxml\n        sessions: { key_from: none, idle_ms: 1000 }\n        \
+         bindings:\n          \"#probe\": { transport: store }\n      probe:\n        source: probe.scxml\n        \
+         sessions: { key_from: data.room, idle_ms: 1000, position_from: data.after }\n",
+    );
+    assert_ne!(deploy, follows, "the follower names its position field");
+    let asked = asking().replace("service.request.ask", "ask");
+    let generate = |after_type: &str, send: &str| {
+        let ask = ask_schema(after_type).replace("service.request.ask", "ask");
+        generate_deployed_peers(
+            &asked,
+            &deploy,
+            &[
+                ("rooms.scxml", rooms.as_str()),
+                ("ask.scxml", ask.as_str()),
+                ("desk.scxml", desk(send).as_str()),
+            ],
+        )
+    };
+    for send in [
+        r##"<send target="#probe" event="ask"/>"##,
+        r#"<send targetexpr="'mesh://probe/east'" event="ask"/>"#,
+    ] {
+        let (ok, out, peers) = generate("optional&lt;uint64&gt;", send);
+        assert!(ok, "the follower is generated for {send}:\n{out}");
+        assert!(
+            peers.contains("position_from: Some(\"after\"),"),
+            "the position field reaches the peer table for {send}:\n{peers}"
+        );
+    }
+    for (after_type, send, said) in [
+        (
+            "uint32",
+            r##"<send target="#probe" event="ask"/>"##,
+            "which 'ask' declares as `uint32`",
+        ),
+        (
+            "uint64",
+            r##"<send target="#probe" event="note"/>"##,
+            "no event a machine bound to it over the store sends it, declares",
+        ),
+    ] {
+        let (ok, out, _) = generate(after_type, send);
+        assert!(
+            !ok && out.contains("\"code\":\"mesh/deploy-invalid-sessions\"") && out.contains(said),
+            "refused with `{said}`:\n{out}"
+        );
+    }
+}
+
 /// docs/adr/0114, D4: a session keeps the position it took in of each journal it
 /// follows in its checkpoint, which a session that ends takes with it, so a document
 /// that follows a journal and reaches a top-level final state is refused, placed on

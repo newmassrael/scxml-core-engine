@@ -2572,7 +2572,7 @@ pub const MAX_SESSION_KEY_BYTES: u32 = 256;
 ///   max_live: 100000         # optional: sessions held in memory at most
 ///   max_inbox: 64            # optional: inputs waiting in one session's inbox
 ///   commit_delay_us: 0       # optional: how long a commit waits for more writes
-///   position_from: data.after  # optional: where a request carries a journal's position
+///   position_from: data.after  # optional: where what it is asked carries a journal's position
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2607,8 +2607,9 @@ pub struct SessionsConfig {
     /// each request that declares it, which an earlier answer told. The pool holds a request that
     /// carries a position in its session's inbox until its reader has taken in every entry at or
     /// below it, so that a decision is not made on what the session read before it (Pang et al.
-    /// 2019, the zookie). Absent for a pool that holds no request; only on a machine that follows
-    /// journals (`follows:`).
+    /// 2019, the zookie). An event a machine bound to it over the store sends it is read for the
+    /// field and held in the same way (docs/adr/0116, "Amendment of 2026-12-25"). Absent for a
+    /// pool that holds nothing it is asked; only on a machine that follows journals (`follows:`).
     #[serde(default)]
     pub position_from: Option<String>,
 }

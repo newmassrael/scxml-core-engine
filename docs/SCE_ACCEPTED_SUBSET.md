@@ -2103,7 +2103,9 @@ machine that follows journals takes `position_from` too (amended by
 ADR 0116, decision D5): `data.<field>`, a field other than the key's
 that a request declares as a `uint64` or an `optional<uint64>`, the
 position of the journals the pool follows its session must have read
-before it takes the request (`mesh/deploy-invalid-sessions`).
+before it takes the request (`mesh/deploy-invalid-sessions`). An event a
+machine bound to it over the store sends it is read for the field too
+(ADR 0116, amendment of 2026-12-25).
 SCE_MESH.md section 14.4 gives its meaning.
 
 What proves an `https` exchange end to end is declared by keys of the

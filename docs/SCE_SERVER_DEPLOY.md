@@ -310,7 +310,7 @@ sessions:
   max_live: <integer>               # optional, 100000: sessions held in memory at most
   max_inbox: <integer>              # optional, 64: envelopes waiting in one session's inbox
   commit_delay_us: <integer>        # optional, 0: how long a commit waits for more writes
-  position_from: data.<field>       # optional: where a request carries a position of what it follows
+  position_from: data.<field>       # optional: where what it is asked carries a position of what it follows
 ```
 
 `key_from` and `idle_ms` are required when the block is present, and neither has a default; `max_live` and
@@ -339,8 +339,8 @@ passed, which the program's loop runs as it runs every key `follow` answers. A r
 takes to reach its position: a follower whose reader waits at an entry (one of a key another process serves, until
 that process has taken it in) holds every request past that entry with it. A position above the journal's horizon is answered `InvalidArgument`, and a stop
 answers what still waits `Unavailable`. A `position_from` that is no `data.<field>`, that names the key's field, or that
-stands on a machine that follows nothing is refused as `mesh/deploy-invalid-sessions`, and so is a field no request
-declares as a position.
+stands on a machine that follows nothing is refused as `mesh/deploy-invalid-sessions`, and so is a field that no request
+the machine serves, and no event a machine bound to it over the store sends it, declares as a position.
 
 An envelope a machine bound over the store sent (`transport: store`) is held in the same way, for the position its field
 `position_from` names carries, the later envelopes of the same queue behind it (ADR 0116, "Amendment of 2026-12-25").

@@ -4830,24 +4830,7 @@ pub fn store_peer_pools(
     reading: &crate::DocumentReading<'_>,
 ) -> Result<BTreeMap<String, KeyedPool>, crate::mesh::error::MeshError> {
     let mut pools = BTreeMap::new();
-    let Some(entry) = deploy
-        .topology
-        .values()
-        .find_map(|d| d.machines.get(machine))
-    else {
-        return Ok(pools);
-    };
-    let mut peers: Vec<&str> = entry
-        .bindings
-        .iter()
-        .filter(|(_, binding)| binding.transport == "store")
-        .map(|(target, _)| target.name())
-        .collect();
-    peers.sort_unstable();
-    for peer in peers {
-        let Some(peer_entry) = deploy.topology.values().find_map(|d| d.machines.get(peer)) else {
-            continue;
-        };
+    for (peer, peer_entry) in store_peers(machine, deploy) {
         let Some(sessions) = &peer_entry.sessions else {
             continue;
         };
@@ -4855,10 +4838,62 @@ pub fn store_peer_pools(
             continue;
         };
         let followed = followed_entry_events(peer, deploy, deploy_dir, reading)?;
-        let pool = resolve_keyed_pool_following(peer, sessions, &model, &followed)?;
+        let stored = stored_events(peer, deploy, deploy_dir, reading)?;
+        let pool = resolve_keyed_pool_following(peer, sessions, &model, &followed, &stored)?;
         pools.insert(peer.to_string(), pool);
     }
     Ok(pools)
+}
+
+/// Each machine `machine` is bound to over the store (`transport: store`, docs/adr/0182, D1),
+/// with its entry, in the order of their names; none for a machine the deployment does not
+/// declare.
+fn store_peers<'d>(
+    machine: &str,
+    deploy: &'d DeployConfig,
+) -> Vec<(&'d str, &'d crate::mesh::deploy::MachineConfig)> {
+    let entry_of = |name: &str| deploy.topology.values().find_map(|d| d.machines.get(name));
+    let Some(entry) = entry_of(machine) else {
+        return Vec::new();
+    };
+    let mut peers: Vec<(&str, &crate::mesh::deploy::MachineConfig)> = entry
+        .bindings
+        .iter()
+        .filter(|(_, binding)| binding.transport == "store")
+        .filter_map(|(target, _)| Some((target.name(), entry_of(target.name())?)))
+        .collect();
+    peers.sort_unstable_by_key(|(name, _)| *name);
+    peers
+}
+
+/// The events the machines bound to `machine` over the store may send it (docs/adr/0116,
+/// "Amendment of 2026-12-25"): each event a document of theirs sends it by its name or by the
+/// origin of one of its sessions, and each a `<send targetexpr>` of theirs that may name a
+/// machine sends, since an answer goes back to `_event.origin`. An event named by an
+/// `eventexpr` is not known here. Empty for a machine bound over no store. Each such machine's
+/// document is read as `reading` says ([`parse_machine_source`]).
+pub fn stored_events(
+    machine: &str,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
+) -> Result<BTreeSet<String>, TopologyError> {
+    let mut events = BTreeSet::new();
+    for (peer, entry) in store_peers(machine, deploy) {
+        let Some(model) = parse_machine_source(peer, entry, deploy_dir, reading)? else {
+            continue;
+        };
+        let sends = collect_send_summary(&model);
+        events.extend(
+            sends
+                .target_events
+                .into_iter()
+                .filter(|(target, event)| target.name() == machine && !event.is_empty())
+                .map(|(_, event)| event),
+        );
+        events.extend(sends.targetexpr_events.into_iter().flatten());
+    }
+    Ok(events)
 }
 
 /// The names `machine` follows (`follows:`), as its deployment entry writes
@@ -5471,7 +5506,7 @@ pub fn resolve_keyed_pool(
     sessions: &crate::mesh::deploy::SessionsConfig,
     model: &SCXMLModel,
 ) -> Result<KeyedPool, crate::mesh::error::DeployError> {
-    resolve_keyed_pool_following(machine, sessions, model, &BTreeSet::new())
+    resolve_keyed_pool_following(machine, sessions, model, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// [`resolve_keyed_pool`] of a pool that also takes in the entries of the
@@ -5481,11 +5516,17 @@ pub fn resolve_keyed_pool(
 /// imports and declaring the field as a key; or, in a pool that keeps one
 /// session, to that session, its schema one the document imports. A pool that
 /// follows a journal and serves no request is a view of what it follows.
+///
+/// `stored` are the events the machines bound to it over the store may send it
+/// ([`stored_events`]), whose position field is read as a request's is
+/// (docs/adr/0116, "Amendment of 2026-12-25"). Their key is the sender's to read:
+/// a send that names no session is refused as it is made (docs/adr/0182, D2).
 pub fn resolve_keyed_pool_following(
     machine: &str,
     sessions: &crate::mesh::deploy::SessionsConfig,
     model: &SCXMLModel,
     followed: &BTreeSet<String>,
+    stored: &BTreeSet<String>,
 ) -> Result<KeyedPool, crate::mesh::error::DeployError> {
     use super::pattern::CommunicationPattern;
     use crate::mesh::deploy::{SessionKeySource, MAX_SESSION_KEY_BYTES};
@@ -5589,7 +5630,10 @@ pub fn resolve_keyed_pool_following(
         }
     }
     let position_field = position
-        .map(|position| position_in_requests(machine, &position, &served, model).map(|()| position))
+        .map(|position| {
+            let asked = served.union(stored).map(String::as_str);
+            position_in_what_it_is_asked(machine, &position, asked, model).map(|()| position)
+        })
         .transpose()?;
     Ok(KeyedPool {
         key_from: key_field.map_or(SessionKeySource::One, SessionKeySource::Field),
@@ -5652,17 +5696,18 @@ fn key_field_bytes(
 }
 
 /// Refuse, as [`DeployError::InvalidSessions`], the field `position` that
-/// `sessions.position_from` names (docs/adr/0116, D5) unless a request `served`
-/// declares it and every one that declares it holds a position of a journal in
-/// it: a `uint64`, the type of every position, or an `optional<uint64>` for a
-/// request that may carry none. A request that does not declare it carries no
-/// position and waits for nothing.
+/// `sessions.position_from` names (docs/adr/0116, D5) unless one of `asked`, the
+/// requests the machine serves and the events a machine bound to it over the
+/// store may send it, declares it and every one that declares it holds a
+/// position of a journal in it: a `uint64`, the type of every position, or an
+/// `optional<uint64>` for one that may carry none. One that does not declare it
+/// carries no position and waits for nothing.
 ///
 /// [`DeployError::InvalidSessions`]: crate::mesh::error::DeployError::InvalidSessions
-fn position_in_requests(
+fn position_in_what_it_is_asked<'a>(
     machine: &str,
     position: &str,
-    served: &BTreeSet<String>,
+    asked: impl Iterator<Item = &'a str>,
     model: &SCXMLModel,
 ) -> Result<(), crate::mesh::error::DeployError> {
     use crate::forge::model::SceType;
@@ -5672,7 +5717,7 @@ fn position_in_requests(
         reason,
     };
     let mut declared_by = 0_usize;
-    for event in served {
+    for event in asked {
         let Some(declared) = model
             .imported_event_schemas
             .get(event)
@@ -5707,8 +5752,9 @@ fn position_in_requests(
     }
     if declared_by == 0 {
         return Err(refuse(format!(
-            "`position_from` names the field '{position}', which no request the machine serves \
-             declares, so no request carries a position"
+            "`position_from` names the field '{position}', which no request the machine serves, \
+             and no event a machine bound to it over the store sends it, declares, so nothing it is \
+             sent carries a position"
         )));
     }
     Ok(())
@@ -9543,6 +9589,42 @@ topology:
         );
         assert!(refused(&rooms_with(None, None), "none")
             .contains("which no request the machine serves"));
+        // docs/adr/0116, "Amendment of 2026-12-25": an event a machine bound over the store sends
+        // is read for a position as a request is, and holds one of a position's type.
+        let told = |fields| {
+            let mut model = rooms_with(None, None);
+            model.imported_event_schemas.insert(
+                "ask".to_string(),
+                crate::forge::model::EventSchemaModel {
+                    name: "ask".to_string(),
+                    event_name: "ask".to_string(),
+                    fields,
+                    payload_none: false,
+                    datamodel_markers: Vec::new(),
+                    revision: None,
+                    source_location: None,
+                },
+            );
+            resolve_keyed_pool_following(
+                "rooms",
+                &positioned("none"),
+                &model,
+                &BTreeSet::new(),
+                &BTreeSet::from(["ask".to_string()]),
+            )
+        };
+        assert_eq!(
+            told(vec![schema_field("after", scalar(SceType::Uint64))])
+                .expect("a position of an event over the store")
+                .position_field,
+            Some("after".to_string())
+        );
+        match told(vec![schema_field("after", text(8))]) {
+            Err(DeployError::InvalidSessions { reason, .. }) => {
+                assert!(reason.contains("which 'ask' declares as"), "{reason}");
+            }
+            other => panic!("expected InvalidSessions, got {other:?}"),
+        }
     }
 
     /// docs/adr/0114, D4 (amended 2026-11-28): a pool whose `key_from` is `none` keeps one
@@ -9583,7 +9665,13 @@ topology:
             one
         );
         let followed: BTreeSet<String> = ["room.booked".to_string()].into_iter().collect();
-        match resolve_keyed_pool_following("rooms", &sessions("none"), &serves_none, &followed) {
+        match resolve_keyed_pool_following(
+            "rooms",
+            &sessions("none"),
+            &serves_none,
+            &followed,
+            &BTreeSet::new(),
+        ) {
             Err(DeployError::InvalidSessions { machine, reason }) => {
                 assert_eq!(machine, "rooms");
                 assert!(
