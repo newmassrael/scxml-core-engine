@@ -48,7 +48,7 @@ fi
 [[ -n "${SCE_CARGO_HOME_MAPPED:-}" ]] \
     || sce_gate_fail "Cargo's home was not mapped for this build (scripts/lib/reproducible_paths.sh said why above), so sce-codegen carries it"
 source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
-codegen="$(sce_codegen_path "$SCE_REPO_ROOT")" \
+codegen="$(sce_codegen_built "$SCE_REPO_ROOT")" \
     || sce_gate_fail "the build left no sce-codegen to check"
 command -v objcopy >/dev/null 2>&1 \
     || sce_gate_cannot_run "no objcopy (binutils) to strip the debug info of $codegen with"

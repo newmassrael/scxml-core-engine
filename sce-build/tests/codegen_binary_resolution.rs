@@ -714,6 +714,156 @@ fn the_shell_locator_refuses_when_the_rebuild_fails() {
     );
 }
 
+/// What one ask of the shell locator came to.
+struct Located {
+    /// The path it printed, relative to the root it was asked of.
+    path: String,
+    stderr: String,
+    /// Whether it ran cargo.
+    built: bool,
+}
+
+/// Ask `function` of the shell locator for the generator of a checkout that
+/// holds a given one (`bin/sce-codegen`), a built one
+/// (`target/debug/sce-codegen`), or neither: each with the exit status it
+/// answers `verify-generator` with (0 built from these sources, 20 from
+/// others), after saying which of the two it is. The stand-in for cargo records
+/// that it ran and leaves a built one that answers 0.
+fn ask_the_shell_locator(function: &str, given: Option<i32>, built: Option<i32>) -> Located {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let checkout = scratch.path().join("checkout");
+    let shims = scratch.path().join("shims");
+    let record = scratch.path().join("cargo-ran");
+    std::fs::create_dir_all(&shims).expect("create the stand-in's directory");
+    for (place, answer) in [("bin", given), ("target/debug", built)] {
+        let dir = checkout.join(place);
+        std::fs::create_dir_all(&dir).expect("create the generator's directory");
+        if let Some(status) = answer {
+            common::executable::install_executable(
+                &dir.join("sce-codegen"),
+                format!("#!/bin/sh\necho 'the witness of {place}' >&2\nexit {status}\n"),
+            )
+            .expect("install a generator");
+        }
+    }
+    common::executable::install_executable(
+        &shims.join("cargo"),
+        format!(
+            "#!/bin/sh\ntouch '{record}'\n\
+             printf '#!/bin/sh\\nexit 0\\n' > '{built}'\nchmod 755 '{built}'\n",
+            record = record.display(),
+            built = checkout.join("target/debug/sce-codegen").display(),
+        ),
+    )
+    .expect("install the stand-in for cargo");
+
+    // As the scripts call it: `set -e` does not reach into the substitution.
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg("set -euo pipefail; source \"$1\"; found=\"$(\"$2\" \"$3\")\"; printf '%s\\n' \"$found\"")
+        .arg("locator")
+        .arg(repo_root().join("scripts/lib/sce_codegen.sh"))
+        .arg(function)
+        .arg(&checkout)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                shims.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .output()
+        .expect("bash runs the locator");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success(),
+        "{function} found no generator with one given answering {given:?} and one built \
+         answering {built:?}:\n{stderr}"
+    );
+    let printed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let path = printed
+        .strip_prefix(&format!("{}/", checkout.display()))
+        .unwrap_or_else(|| panic!("{function} named a path outside the checkout: {printed:?}"))
+        .to_string();
+    Located {
+        path,
+        stderr,
+        built: record.exists(),
+    }
+}
+
+/// A generator the run was given is the one it runs, whatever this checkout has
+/// built, and nothing is built beside it.
+#[test]
+fn the_shell_locator_takes_the_generator_a_run_was_given() {
+    for built in [None, Some(0), Some(20)] {
+        let located = ask_the_shell_locator("sce_codegen_require", Some(0), built);
+        assert_eq!(
+            located.path, "bin/sce-codegen",
+            "with a built generator answering {built:?}, the given one was not taken"
+        );
+        assert!(
+            !located.built,
+            "the given generator was taken and one was built all the same"
+        );
+        assert!(
+            !located.stderr.contains("is not the generator"),
+            "a given generator that is used was reported as one that is not:\n{}",
+            located.stderr
+        );
+    }
+    assert_eq!(
+        ask_the_shell_locator("sce_codegen_path", Some(0), Some(0)).path,
+        "bin/sce-codegen"
+    );
+}
+
+/// A given generator built from other sources is never run: the search goes on
+/// to this checkout's own, current or built now, and what the given one answered
+/// is said, since the build that follows is a cost the given one was there to
+/// save.
+#[test]
+fn the_shell_locator_passes_over_a_given_generator_of_other_sources() {
+    for (built, must_build) in [(Some(0), false), (Some(20), true), (None, true)] {
+        let located = ask_the_shell_locator("sce_codegen_require", Some(20), built);
+        assert_eq!(
+            located.path, "target/debug/sce-codegen",
+            "with a built generator answering {built:?}"
+        );
+        assert_eq!(
+            located.built, must_build,
+            "with a built generator answering {built:?}"
+        );
+        assert!(
+            located
+                .stderr
+                .contains("bin/sce-codegen is not the generator of the sources")
+                && located.stderr.contains("the witness of bin"),
+            "the given generator was passed over and what it answered was not said:\n{}",
+            located.stderr
+        );
+    }
+}
+
+/// A caller whose next step finds the generator in cargo's own place is given
+/// that one, built when it must be: a given generator elsewhere does not serve
+/// a CMake tree that names `target/debug`.
+#[test]
+fn the_shell_locator_provides_the_built_generator_to_a_build_that_finds_its_own() {
+    for (built, must_build) in [(Some(0), false), (Some(20), true), (None, true)] {
+        let located = ask_the_shell_locator("sce_codegen_require_built", Some(0), built);
+        assert_eq!(
+            located.path, "target/debug/sce-codegen",
+            "with a built generator answering {built:?}"
+        );
+        assert_eq!(
+            located.built, must_build,
+            "with a built generator answering {built:?}"
+        );
+    }
+}
+
 /// The Python locator hands back no generator that answers it was not built from
 /// the checkout it locates in, whether it found one a download left or one cargo
 /// just built, and hands back one that answers it was.

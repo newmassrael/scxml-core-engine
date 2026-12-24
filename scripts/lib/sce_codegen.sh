@@ -9,7 +9,13 @@
 #   source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 #   CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
 #
-# Search order is debug first, release second — the same order
+# A generator the run was GIVEN comes first (`SCE_CODEGEN_PRODUCT`, below):
+# one built once, elsewhere, for every run that reads it. It is used only when
+# it answers that it was built from the sources of this tree
+# (`sce_codegen_given`); any other answer sends the search on to the builds of
+# this checkout, so a given generator can save a build and never replace one.
+#
+# Among those the search order is debug first, release second — the same order
 # cmake/SCEFindCodegen.cmake, the Gradle builds and the Python harness
 # use. Debug leads because that is the profile every build path in this
 # repository now produces: the generator's cost is process start-up and
@@ -24,14 +30,42 @@
 # was spelled out independently at ~100 sites across five languages,
 # and moving it moved only some of them. `codegen_binary_resolution.rs`
 # fails if a profile-specific path reappears outside the four locators.
+#
+# The other three locators do not look for a given generator. A CMake tree
+# keeps the path it was configured with in its cache, and a Gradle build and
+# the Python harness run cargo themselves, so what serves them is a generator
+# in cargo's own place: `sce_codegen_require_built` provides that one.
 
 # The generator this file builds keeps Cargo's home out of its bytes, as every
 # gate's build does (the reasons are in the file sourced here), and so does every
 # later Rust build of the script that sources this file.
 source "$(dirname "${BASH_SOURCE[0]}")/reproducible_paths.sh"
 
-# Print the path of an existing sce-codegen binary, or return 1.
-sce_codegen_path() {
+# Where a run finds a generator it was given, under the checkout's root. git
+# ignores the directory and cargo never writes there.
+SCE_CODEGEN_PRODUCT="bin/sce-codegen"
+
+# Print the path of the generator this run was given, when there is one and it
+# was built from the sources under the root; return 1 otherwise. A given one
+# that is not used is named on stderr with what it answered (the witness's
+# words, or the loader's where it does not run on this machine): the search
+# goes on from it to a build, which is then a cost with a reason.
+sce_codegen_given() {
+    local root="${1:-$(git rev-parse --show-toplevel)}"
+    local given="$root/$SCE_CODEGEN_PRODUCT" answer
+    [[ -x "$given" ]] || return 1
+    if answer="$("$given" verify-generator --root "$root" 2>&1)"; then
+        printf '%s\n' "$given"
+        return 0
+    fi
+    echo "note: $given is not the generator of the sources under" >&2
+    echo "  $root, so it is not used: $answer" >&2
+    return 1
+}
+
+# Print the path of the sce-codegen binary cargo built in this checkout, or
+# return 1.
+sce_codegen_built() {
     local root="${1:-$(git rev-parse --show-toplevel)}"
     local candidate
     for candidate in "$root/target/debug/sce-codegen" \
@@ -44,16 +78,35 @@ sce_codegen_path() {
     return 1
 }
 
-# Print the path of an sce-codegen binary built from these sources, building
-# nothing; fail when no profile holds one. `sce_codegen_require` asks this
-# first and builds only when it fails; a caller that must not build, as a
-# commit hook must not, asks it alone and says what it left unread.
-sce_codegen_current() {
+# Print the path of an existing sce-codegen binary, or return 1: the given one
+# first, then this checkout's own. Whether it was built from these sources is
+# `sce_codegen_current`'s question.
+sce_codegen_path() {
+    local root="${1:-$(git rev-parse --show-toplevel)}"
+    if [[ -x "$root/$SCE_CODEGEN_PRODUCT" ]]; then
+        printf '%s\n' "$root/$SCE_CODEGEN_PRODUCT"
+        return 0
+    fi
+    sce_codegen_built "$root"
+}
+
+# Print the path of the binary cargo built in this checkout when it was built
+# from these sources, building nothing; fail otherwise.
+sce_codegen_built_current() {
     local root="${1:-$(git rev-parse --show-toplevel)}"
     local path
-    path="$(sce_codegen_path "$root")" || return 1
+    path="$(sce_codegen_built "$root")" || return 1
     "$path" verify-generator --root "$root" >/dev/null 2>&1 || return 1
     printf '%s\n' "$path"
+}
+
+# Print the path of an sce-codegen binary built from these sources, building
+# nothing; fail when neither the given place nor a profile holds one. A caller
+# that must not build, as a commit hook must not, asks this alone and says what
+# it left unread.
+sce_codegen_current() {
+    local root="${1:-$(git rev-parse --show-toplevel)}"
+    sce_codegen_given "$root" || sce_codegen_built_current "$root"
 }
 
 # Succeed where a build of the generator has been placed by something that
@@ -98,10 +151,20 @@ sce_codegen_require_where_built() {
     return 1
 }
 
-# Print the path of the sce-codegen binary, building it when no profile
-# holds one *or when the one it holds was built from other sources*.
-# Build output goes to stderr so the path stays the only thing on stdout
-# and `$(...)` capture stays usable.
+# Print the path of the sce-codegen binary: the one this run was given, when
+# it was built from these sources, else this checkout's own, which is built
+# when it has none that was (`sce_codegen_require_built`).
+sce_codegen_require() {
+    local root="${1:-$(git rev-parse --show-toplevel)}"
+    sce_codegen_given "$root" || sce_codegen_require_built "$root"
+}
+
+# Print the path of this checkout's own sce-codegen binary, in the place cargo
+# puts it, building it when no profile holds one *or when the one it holds was
+# built from other sources*. For a caller whose next step finds the generator
+# there itself (a CMake tree's configure), and what `sce_codegen_require`
+# falls back to. Build output goes to stderr so the path stays the only thing
+# on stdout and `$(...)` capture stays usable.
 #
 # "Or when the one it holds was built from other sources" is the whole
 # difference between a regeneration and a re-stamp. This helper used to
@@ -118,14 +181,14 @@ sce_codegen_require_where_built() {
 # A script-engine selection is no business of this file: a declared tree takes
 # it as `materialize <tree> --script-engine <language>`, which gives it to
 # every generation of the tree (ADR 0097).
-sce_codegen_require() {
+sce_codegen_require_built() {
     local root="${1:-$(git rev-parse --show-toplevel)}"
     local path
-    if path="$(sce_codegen_current "$root")"; then
+    if path="$(sce_codegen_built_current "$root")"; then
         printf '%s\n' "$path"
         return 0
     fi
-    # The build below produces the debug binary only, and `sce_codegen_path`
+    # The build below produces the debug binary only, and `sce_codegen_built`
     # searches debug first and release second — so a release binary left by
     # an older tree would be found *after* this build and never used. It
     # would be used, though, if this build failed to produce anything, and
@@ -148,7 +211,7 @@ sce_codegen_require() {
         echo "  under $root; a binary left by an earlier build is not used in its place." >&2
         return 1
     fi
-    if path="$(sce_codegen_path "$root")"; then
+    if path="$(sce_codegen_built "$root")"; then
         printf '%s\n' "$path"
         return 0
     fi

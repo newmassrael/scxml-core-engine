@@ -722,6 +722,14 @@ sce_gate_codegen() {
     sce_codegen_require "$SCE_REPO_ROOT"
 }
 
+# The same for a build that finds the generator itself, in the place cargo puts
+# it: a CMake tree keeps the path it was configured with, so a generator this
+# run was given in another place does not serve it.
+sce_gate_codegen_built() {
+    source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
+    sce_codegen_require_built "$SCE_REPO_ROOT"
+}
+
 # Judge the inbox histories a runtime's inbox conformance test wrote into a
 # directory (docs/adr/0147, D3) with the command every runtime's inbox histories
 # are judged by, against docs/formal/InboxService.tla, and hold their count:
@@ -963,9 +971,11 @@ sce_main_build_dir() {
     # ready tree needs the binary too: CI restores `build/CMakeCache.txt` from a
     # cache, the cache names a `SCE_CODEGEN` path from an earlier run, and every
     # generator call then fails with the empty error that module's header
-    # describes. `sce_codegen_require` returns in one process when the tree
-    # already holds a current binary, so the ready case pays nothing for this.
-    sce_gate_codegen >/dev/null \
+    # describes. `sce_codegen_require_built` returns in one process when the
+    # tree already holds a current binary, so the ready case pays nothing for
+    # this. The one cargo built, not one the run was given: the configure and
+    # the cache name that path, and nothing here hands them another.
+    sce_gate_codegen_built >/dev/null \
         || sce_gate_fail "could not provide sce-codegen, which configuring $SCE_MAIN_BUILD_DIR requires"
 
     # The lane builds RelWithDebInfo under Ninja. A gate that judged a

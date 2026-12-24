@@ -12273,11 +12273,14 @@ def self_test(repo_root: Path) -> int:
     # reach the helper count as it.
     gates_dir = repo_root / "scripts" / "gates"
     obtaining = shell_functions_reaching(script_code(gates_dir / "lib.sh"),
-                                         {"sce_gate_codegen", "sce_codegen_require"})
-    if "sce_gate_configure_wasm_web_tree" not in obtaining:
-        failures.append("codegen-build: the emscripten trees' configure in "
-                        "scripts/gates/lib.sh reads as asking for no generator; "
-                        "the reader is broken")
+                                         {"sce_codegen_require",
+                                          "sce_codegen_require_built"})
+    for provider in ("sce_gate_configure_wasm_web_tree", "sce_main_build_dir"):
+        if provider not in obtaining:
+            failures.append(f"codegen-build: {provider} in "
+                            f"scripts/gates/lib.sh, which configures a tree "
+                            f"with the generator, reads as asking for none; "
+                            f"the reader is broken")
     for script in sorted(gates_dir.glob("*.sh")):
         slug = script.stem
         if slug not in GATES or slug == "codegen-build":
