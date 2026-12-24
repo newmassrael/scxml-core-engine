@@ -644,8 +644,11 @@ std::size_t scePumpEvery(sce_forge_link_t driver, std::uint8_t *slot, std::size_
 /// Each link header the C11 lane and the C++ lane print compiles optimized
 /// with every warning an error, every inline function of it printed where the
 /// compiler has a flag for it ([`keep_inline_functions`]) and, in C++, its `deliver`, its `pump` and its
-/// `pumpOver` instantiated: a C11 header as a unit of its own, a C++ one
-/// through [`cpp_link_unit`]. A link's `deliver` is a host's to call with any
+/// `pumpOver` instantiated: a C11 header from a unit that includes it, as a
+/// host's does, a C++ one through [`cpp_link_unit`]. A header handed to the
+/// compiler as the unit itself is judged as code of that unit, so clang counts
+/// each of its `static inline` functions, the host's to call, as one the unit
+/// left unused. A link's `deliver` is a host's to call with any
 /// bytes, so the framer's value it reads is written on every path, a frame
 /// shorter than its header's among them. Red if a template reads the framer's
 /// value on a path where its decode wrote none, which only the optimizer's
@@ -668,9 +671,9 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
     let mut refused = Vec::new();
     for document in C11_LINKS {
         let out = generate(&[*document], "c11");
-        let header = out
-            .path()
-            .join(format!("{}.h", document.trim_end_matches(".scxml")));
+        let unit = out.path().join("link_unit.c");
+        let header = document.trim_end_matches(".scxml");
+        std::fs::write(&unit, format!("#include \"{header}.h\"\n")).expect("write the unit");
         let mut command = Command::new(&cc);
         command.args(C11).args(keep_inline_functions(&cc));
         for include in sce_include_dirs() {
@@ -679,7 +682,7 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
         let output = command
             .arg("-I")
             .arg(out.path())
-            .arg(&header)
+            .arg(&unit)
             .arg(OPTIMIZATION)
             .args(WRITTEN_NOWHERE)
             .output()
