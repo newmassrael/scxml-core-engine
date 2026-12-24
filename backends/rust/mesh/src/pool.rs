@@ -3116,10 +3116,33 @@ where
         Ok(Arc::new(Mutex::new(endpoint)))
     }
 
-    /// Apply what `slot`'s inbox holds to `session`, then what is due, taking
-    /// a checkpoint after each input that took an envelope in or ran a
-    /// macrostep.
+    /// Apply what `slot`'s inbox holds to `session`, then what is due and
+    /// what was posted to its machine, taking a checkpoint after each input
+    /// that took an envelope in or ran a macrostep.
     fn serve(&self, slot: &Slot<F::Machine, T, E>, session: &mut Live<F::Machine, T, E>) -> Served {
+        loop {
+            let served = self.serve_turn(slot, session);
+            // docs/adr/0243, D5: a delayed send that came due, or the answer of a call, which no
+            // input of the inbox is, can bring the configuration to a state that takes a journal
+            // whose entry waits there. The entry is handed at that macrostep's end, in this run:
+            // no later one is owed to the key for it.
+            let handed = matches!(served, Served::Waiting)
+                && hold(&slot.inbox)
+                    .takeable(self.read_mark(), |journal| session.machine.takes(journal))
+                    .is_some();
+            if !handed {
+                return served;
+            }
+        }
+    }
+
+    /// One turn of [`Self::serve`]: what the inbox holds that the session
+    /// takes, and then one drive of its machine with nothing from the inbox.
+    fn serve_turn(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        session: &mut Live<F::Machine, T, E>,
+    ) -> Served {
         let key = slot.key.as_str();
         loop {
             if hold(&slot.lease).is_lost() {

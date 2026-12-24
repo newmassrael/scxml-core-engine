@@ -24,11 +24,21 @@ const TELLERS: &str = "tellers";
 struct Taker {
     taken: Vec<String>,
     taking: bool,
+    /// How long after a fact it returns to its taking state by itself, as a machine whose delayed
+    /// send comes due does; `None` for one that waits for the client.
+    rests_ms: Option<u64>,
+    /// When it returns, once it rests.
+    back_ms: Option<u64>,
 }
 
 impl SessionMachine for Taker {
-    fn run(&mut self, calls: Vec<EngineCall>, _wall_now_ms: u64) -> bool {
+    fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
         let mut stepped = false;
+        if self.back_ms.is_some_and(|back| back <= wall_now_ms) {
+            self.back_ms = None;
+            self.taking = true;
+            stepped = true;
+        }
         for call in calls {
             let EngineCall::Raise(event) = call else {
                 continue;
@@ -50,6 +60,7 @@ impl SessionMachine for Taker {
                 other => panic!("an entry's data holds its fact: {other:?}"),
             }
             self.taking = false;
+            self.back_ms = self.rests_ms.map(|rests| wall_now_ms + rests);
         }
         stepped
     }
@@ -104,8 +115,10 @@ fn taken_in(state: &SavedState) -> Vec<String> {
     }
 }
 
-/// The factory of takers.
-struct Takers;
+/// The factory of takers, each returning to its taking state as `rests_ms` says.
+struct Takers {
+    rests_ms: Option<u64>,
+}
 
 impl SessionFactory<Wire, Clock> for Takers {
     type Machine = Taker;
@@ -119,6 +132,8 @@ impl SessionFactory<Wire, Clock> for Takers {
         Ok(Taker {
             taken: Vec::new(),
             taking: true,
+            rests_ms: self.rests_ms,
+            back_ms: None,
         })
     }
 
@@ -132,6 +147,8 @@ impl SessionFactory<Wire, Clock> for Takers {
         Ok(Taker {
             taken: taken_in(state),
             taking: state.current == "taking",
+            rests_ms: self.rests_ms,
+            back_ms: None,
         })
     }
 }
@@ -159,6 +176,16 @@ fn takers(
     clock: &Clock,
     metrics: &Arc<Recording>,
 ) -> Pool<Takers, Wire, Clock> {
+    takers_resting(store, clock, metrics, None)
+}
+
+/// [`takers`] whose machines return to their taking state `rests_ms` after a fact.
+fn takers_resting(
+    store: &MemoryStore,
+    clock: &Clock,
+    metrics: &Arc<Recording>,
+    rests_ms: Option<u64>,
+) -> Pool<Takers, Wire, Clock> {
     let pool = Pool::observed(
         TAKERS,
         PoolConfig {
@@ -166,7 +193,7 @@ fn takers(
             lease_ttl_ms: LEASE_TTL_MS,
             renew_every_ms: 3_000,
         },
-        Takers,
+        Takers { rests_ms },
         Arc::new(store.of_machine("takers")),
         Wire::default(),
         clock.clone(),
@@ -319,5 +346,34 @@ fn a_session_that_holds_an_entry_names_no_idle_moment() {
         "nothing is to be done now: woken at {next}, and it is {}",
         clock.at()
     );
+    assert!(pool.take_errors().is_empty());
+}
+
+/// D5: an entry that waits is handed in the run that brings the session back to a state that takes
+/// its journal, whatever brings it: here a delayed send of its own, which no input of the inbox is.
+/// Red if a run takes what its inbox holds only before it drives the machine (`Pool::serve`): the
+/// entry then waits for a later input of the key, which a follower that carries its entries out
+/// one at a time never has.
+#[test]
+fn an_entry_that_waits_is_handed_in_the_run_that_returns_to_its_taking_state() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b")]);
+    let metrics = Arc::new(Recording::new());
+    let pool = takers_resting(&store, &clock, &metrics, Some(500));
+    follow_all(&pool);
+    assert_eq!(taker_of(&store, "r1"), (vec!["a".to_string()], Some(1)));
+    assert_eq!(
+        metrics.level(Gauge::HeldEntries),
+        1,
+        "the second fact waits"
+    );
+    clock.advance(500);
+    pool.run("r1");
+    assert_eq!(
+        taker_of(&store, "r1"),
+        (vec!["a".to_string(), "b".to_string()], Some(2)),
+        "one run returns it and hands the entry"
+    );
+    assert_eq!(metrics.level(Gauge::HeldEntries), 0, "nothing waits");
     assert!(pool.take_errors().is_empty());
 }

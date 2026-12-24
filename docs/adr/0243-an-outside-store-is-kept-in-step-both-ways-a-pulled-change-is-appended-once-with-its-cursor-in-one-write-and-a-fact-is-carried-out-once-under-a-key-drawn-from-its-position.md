@@ -830,8 +830,10 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    one of that journal in the inbox. What changed is where the session's run stops: it takes past the waiting entry
    every other input (an envelope, an entry of another journal), so that the macrostep that returns the configuration
    to a taking state can come, and asks the machine after each macrostep (`SessionMachine::takes`, which a generated
-   machine answers by `EngineState::takes` from its policy's `TAKES`). The inbox's bound holds the reader at the key
-   as before (ADR 0116, D5).
+   machine answers by `EngineState::takes` from its policy's `TAKES`). What returns it may be no input of the inbox, a
+   delayed send that came due or the answer of a call, so a run asks again once it drove the machine and hands the
+   entry then (`an_entry_that_waits_is_handed_in_the_run_that_returns_to_its_taking_state`): no later run is owed to the
+   key for it. The inbox's bound holds the reader at the key as before (ADR 0116, D5).
 2. **A session that holds a waiting entry stays in memory.** A session is dropped from memory only with an empty
    inbox, so one that holds an entry its configuration does not take keeps its place until it takes it, and the
    moment the host is to wake at (`Pool::next_wake_ms`) names no idle moment of it, since one that passed would wake
