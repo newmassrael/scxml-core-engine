@@ -4429,10 +4429,8 @@ public:
      */
     template <bool Traced = HAS_TRACE_PORT, std::enable_if_t<Traced, int> = 0>
     void setTracePort(SCE::Core::TracePort port) {
-        const bool told = static_cast<bool>(port);
-        this->traceRecorder_.set(std::move(port));
         if constexpr (SCE::Core::TellTraceCallsTrait<StatePolicy>::value) {
-            if (told) {
+            if (port) {
                 policy_.tellTraceCalls([this](const char *name, std::optional<std::string> arguments) {
                     this->traceRecorder_.called(name, std::move(arguments));
                 });
@@ -4440,6 +4438,7 @@ public:
                 policy_.tellTraceCalls(nullptr);
             }
         }
+        this->traceRecorder_.set(std::move(port));
     }
 
     /**
