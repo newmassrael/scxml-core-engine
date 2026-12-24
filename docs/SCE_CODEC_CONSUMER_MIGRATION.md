@@ -9606,3 +9606,31 @@ codec reads or writes does.
   trait's `flag_binds` answered before.
 - **A Rust caller that takes `ExprError::UnknownMember` apart** finds a field `left_out` in it, the reason the message
   gives; its code, its candidates and its id are what they were.
+
+## A server program is generated from the deployment (ADR 0238, step 7)
+
+Landing: the commit that adds this section. A deployment that declares no server generates as before, and no generated
+byte of a machine, a peer table or a codec changes. What is new is a key of deploy.yaml and an option, and what a
+server written by hand may give up for them.
+
+- **`servers:` on a device** declares the server programs its keyed pools are served by, and
+  `sce-codegen orchestrate --deploy <deploy.yaml> --server <name> --language rust` writes one: its machines, its
+  composition root `main.rs` and the JSON Schema of its configuration (docs/SCE_SERVER_DEPLOY.md, sections 2.6 and
+  2.7). `--server` takes the documents from the deployment, so it stands beside no `--scxml`, `--forge` or
+  `--document`.
+- **To move a server written by hand**, declare it, give its crate `sce-rust-server` and the crates of its seams'
+  bodies, compile the written directory as its binary, and put what its command line held in the configuration. The
+  generated program keeps a machine's sessions in the store under the machine's name in deploy.yaml
+  (`SqliteStore::of_machine`): a store whose sessions were kept under another name is read only by a machine of that
+  name. A document that asks for what no generated server gives is refused (`mesh/codegen-server-unsupported`), and
+  stays with its own program.
+- **A library caller** fills `servers` of `mesh::deploy::DeviceConfig` (an empty map for none) and `server` of
+  `SetDeployment` (`None`). `DeployError::InvalidServer` and `CodegenError::ServerUnsupported` are new variants of
+  enums a caller may match on.
+- **The list `--reads` writes names each file once, in plain components**: a path a deployment spells with `..` is
+  listed folded, where it was listed as spelled.
+- **`Pool::next_due_ms`** is the part of `Pool::next_wake_ms` that `Pool::due` and `Pool::expire` have work at, for a
+  host that renews its leases and lets its idle sessions go on threads of their own, as the generated server does. A
+  host that does all of it on one thread calls `next_wake_ms` as before.
+- **`sce_rust_relay_server::secret` is `sce_rust_crypto::secret_file`**, re-exported under its old name: no caller
+  changes.

@@ -7,11 +7,13 @@
   (exemptions, the discharge cache, the trusted base, havoc seams, thinness, the downstream checker); ADR 0170 D2, D5
   and D6 (a seam's interface, the completeness condition, the one judge); ADR 0212 (a standard seam of the host); ADR
   0214 (a property of a deployment); ADR 0226 (a judgement addressed by unit); ADR 0237 (the build graph is Bazel's).
-- Amends, as the steps below land: `docs/SCE_SERVER_DEPLOY.md` ("SCE builds no server program", step 7); ADR 0237 Q3's
-  last bullet, for a consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record) and
-  sections 6.1 and 6.3 (step 2).
+- Amends, as the steps below land: `docs/SCE_SERVER_DEPLOY.md` ("SCE builds no server program", step 7), with ADR 0107
+  D10's suite and `docs/SCE_HOST_FEATURES.md` section 9, where they said the same; ADR 0237 Q3's last bullet, for a
+  consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record) and sections 6.1 and 6.3
+  (step 2).
 - Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2"); step 3 on
-  2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet.
+  2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet; step 7 on
+  2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which wait for ADR 0237 step (b).
 
 ## Context
 
@@ -260,6 +262,11 @@ Each step lands with the test that is red without it.
    from its `deploy.yaml` with the same tests and counts as against the program written there by hand, which is then
    removed; every row of `docs/SCE_SERVER_DEPLOY.md` section 1 says which key or value of the declaration gives it; and
    that document's "builds no server program" is amended.
+   Tests: the suite of `tests/server`, whose every server process is a program generated from
+   `tests/server/deployments`, with `a_server_of_every_part_opens_again_on_what_it_sealed` and
+   `the_configuration_schema_and_its_reader_agree` beside what it held before;
+   `sce-build/tests/a_server_program_is_generated_for_its_deployment.rs`; and the unit tests of
+   `sce-build/src/mesh/server_program.rs` and of `backends/rust/server`.
 8. **The inbound binding** (D4). *Accepted when*: create, replace, patch, delete and the `ETag` precondition of RFC
    7644 pass against a generated server, each a scenario; a repeated request appends one observation; the fixture
    deployment holds no code but configuration.
@@ -362,6 +369,78 @@ Each step lands with the test that is red without it.
 11. **What step 4 meets.** The packages repository holds every archive of the lock, since a rule that asks for a unit's
     own needs the generator while it fetches, and in this module the generator is a target. A consumer that has a built
     one can ask it, as `sce_codegen_plan` does; step 4 decides which of the two an action of this module declares.
+
+## Decided while building step 7 (2026-12-25)
+
+1. **The command is `orchestrate --server`, where D1 wrote `generate`.** A server serves several machines, and
+   `orchestrate --deploy` is the one producer of a deployed set: it hands out what names two documents must not share,
+   and a root names every module of the set. So the root is the set's last output, and `--server <name>` takes the
+   documents from the deployment and none from the command line. The rule over it is `sce_deployment`, the name D1 left
+   open; step 5 writes it with the Rust lane.
+2. **The server is declared on its device, under `servers:`.** A device may run several programs over its machines, and
+   a machine is served by one, since its sessions are taken by the processes of one server.
+3. **Which values are keys and which are configuration.** A value is a key of `deploy.yaml` when every run of the
+   deployment has it alike, when the processes of one store must agree on it (the lease, whether the store is sealed),
+   or when the build reads it. It is a value of the configuration file when it belongs to the one place a process runs
+   in: its name among the holders of leases, its files, its secrets, its addresses and what each address may cost it. An
+   address stays a key of the binding as well (`listen:`), where the client's build reads its other end; the
+   configuration may replace what the process takes.
+4. **No key has a default, and a key nothing reads is refused.** What a server is bounded by is said by its author, as
+   ADR 0152 D8 has it for a subscription. A key only some servers need is written exactly by those: left out, the refusal
+   names what asks for it, and written where nothing reads it, it is refused too, so that a declaration says what its
+   server does.
+5. **The configuration is closed, and a test holds its schema to its reader.** The schema asks for what the
+   server's declaration asks for and no more, and the program refuses a member nobody read, by its JSON pointer. No
+   secret is a value of it: a secret is `{"file"}`, readable by its owner alone, or `{"variable"}`. The generator writes
+   the schema and a crate of the runtime reads the file, two texts of one form, so a test holds the two to one answer
+   over configurations with a member left out, added or of a wrong type.
+6. **The generated root states the declaration and names the parts; `sce-rust-server` is the server.** The root is one
+   constant of the declaration, one factory per machine, and a `main` that hands both to the crate. Everything a
+   server does (open the store, make the pools, take the addresses, keep the clock, stop) is that crate's, compiled and
+   tested once, so no part of a runtime is in a template and no server is a copy of another.
+7. **What the crate decides once.** A pool's clock passes when it has work, at least 5 ms apart, and lets time pass for
+   the endpoints of its sessions every 100 ms; eight threads run what the clock hands out. The leases are renewed on a
+   thread that does nothing else, and the sessions with nothing to do are saved and let go on another: each writes to
+   the store for session after session, and a lease runs out by the wall clock whatever the store takes. While one
+   thread did all three, the suite on a loaded machine showed healthy servers whose leases ran out between two passes;
+   the heartbeat of a lease is kept apart from the work done under it. A stop gives half of
+   `stop_within_ms` to the addresses and what is left to the sessions, since a session not saved restores as after a
+   crash where an exchange cut short is made again. A server told to stop exits 0, though it says how many sessions it
+   could not save and why. A server one part of which ended by itself exits by why, in the numbers of `sysexits.h`, so a
+   service manager tells a server to start again from one an operator must see to. An address without a certificate is
+   taken only on loopback. No line it writes names a session by its key, which is a client's name.
+8. **A seam is given by two types.** Its body starts at its `Default`: a body holds no value of the deployment, which
+   its world is opened from (`SeamWorld::open`, the seam's member of the configuration). A machine that calls a seam is
+   served by a host the generator writes of the seam's interface, and a call that waits runs on a pool of `seam_threads`.
+9. **What no key gives is refused, and is a machine no generated server serves** (`mesh/codegen-server-unsupported`):
+   a script engine, whose state no checkpoint holds; a value sampled at each turn or handed in by an opener; the person
+   an instance acts for, whose proof needs an issuer no key names; a duty; an `<sce:action>` outside a seam, which is
+   the hook of hand code D1 refuses; a child machine the document does not carry; an operation the reference host has
+   no adapter for; and any language but Rust. A credential for the servers an exchange reaches (ADR 0150, D5) has no
+   member of the configuration yet, so an exchange that names one is answered `credential_refused`. Each is an addition
+   to the declaration when a deployment needs it, and none is a place to write code.
+10. **The suite's faults are the server's own, compiled in for it alone.** The program written by hand halted itself at
+    the points the suite names, and answered what its scenarios ask. `sce-rust-server` holds both behind the feature
+    `failpoints` (`src/failpoints.rs`), which a deployment's build does not have, and the generated root is the same
+    text with it and without. A stalled server says each write that waits for the stall to end, and goes on at the
+    test's word: the write a fence is to refuse is then the first the server makes, by no clock and on any machine.
+11. **What the suite judges by the client's side.** A document cannot say when a send left, so the scenario of delayed
+    sends holds the moment the client read each and no longer the moment the program sent it. The
+    program written by hand read which row of SCE_MESH.md section 16.7 an `error.communication` was of; a document in
+    `sce-static` form cannot. Killed servers showed what that costs: an order restored while it waited for its stock was
+    told that something its client sent may be lost (row 17), and read it as its own send to the stock refused. The row
+    was wrong there: a client over `https` whose exchange was not answered knows it and sends again, so a restore no
+    longer tells a session of a loss from such a client (ADR 0107, D5, amended 2026-12-25).
+12. **What stays with step 5.** The program is generated and compiled by cargo, in this repository by the suite's build
+    script. The target of the build graph, its dependencies derived and its verdicts carried, is the Rust lane's.
+13. **A pool reached by the sends of its store alone is generated.** The stock of `tests/server/deployments/saga` takes
+    in commands and no request, and the build refused it: a pool's key was judged against its requests and the entries
+    it follows, while ADR 0182 D2 keys what a peer sends over the store by it too. The build reads those sends now (ADR
+    0182, D2, amended 2026-12-25).
+14. **A peer proves its name to one server by one kind of pin.** A server has one credential store, which keeps one pin
+    of a name: the digest of an installation's secret (`install`) or a key (`key`). A peer bound by both to machines of
+    one server is therefore refused by one of the two at every run, whichever was pinned first. The build refuses the
+    declaration (`mesh/deploy-invalid-server`). `bearer` and `mtls` keep no pin, and stand beside either.
 
 ## Consequences
 

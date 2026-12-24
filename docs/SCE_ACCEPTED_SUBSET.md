@@ -2085,6 +2085,10 @@ in full (`mesh/external-unresolved-names`).
 - Amended by: ADR 0181 (D2, D8 and D10): an open machine itself is generated
   for C++ as well, an instance under `receipt: transport`; every other machine
   of a deployment that declares one stays Rust's, below. No code is added.
+- Amended by: ADR 0238 (D1): `servers:` on a device, the server programs its
+  keyed pools are served by, at the end of this section; the codes
+  (`mesh/deploy-invalid-server`, `mesh/codegen-server-unsupported`) are in the
+  appendix.
 
 What a client may cost a server is bounded by keys of its own (amended
 by ADR 0109, decisions D1 and D2): a machine's `sessions:` takes
@@ -2365,6 +2369,40 @@ the Rust host core serves a subscription: a machine that publishes values, and
 one an audience admits, are refused by name when they are generated for any
 other backend, after every check of the deployment and of the document
 (`mesh/codegen-subscriptions-unsupported`).
+
+A device takes `servers:` (docs/adr/0238, D1), a map from a server's name (a
+lower-case letter, then lower-case letters, digits and underscores, one in the
+whole deployment) to what its program is generated from:
+`machines` (keyed pools of the device, each with a `source:` and served by this
+one server), `lease: { ttl_ms, renew_every_ms }`, `store` (`clear` or
+`sealed`) and `stop_within_ms`, always; and `read_every_ms`, `key_pins`
+(`first_use` or `registered`), `destinations` (`public_internet`, or a list of
+`{ url, reaching }`), `exchanges: { idempotency_window_ms, jitter_pct }`,
+`audit` (per stream `{ checkpoint_every, retain_days, personal }`), `seams`
+(per seam document `{ body, world }`, two paths of Rust types) and
+`seam_threads`, each exactly when a machine of the server asks for it. None has
+a default. docs/SCE_SERVER_DEPLOY.md section 2.6 says what each one means and
+when it is written. What the deployment alone decides is refused when it is
+read, naming the key (`mesh/deploy-invalid-server`): a value outside its range,
+a lease renewed no sooner than it ends, a machine that is no keyed pool of the
+device, names no `source:` or is served twice, a binding a generated server
+does not take (it accepts `https` and takes `store`, and dials nothing), an
+address two machines are bound on or whose bindings differ in what one address
+keeps, a peer that proves its name by `install` to one machine and by `key` to
+another, of which one server keeps one pin, and `read_every_ms` or `key_pins`
+left out where they are read or written where nothing reads them. The device,
+the machines and the peer tables
+are generated as they are without the key: only
+`sce-codegen orchestrate --deploy <path> --server <name>` reads it further, and
+writes the server's composition root beside its machines. That run judges the
+machines' documents too: a key of `destinations`, `exchanges`, `audit`, `seams`
+or `seam_threads` the documents ask for and the server leaves out, or that they
+do not ask for, is the same code, and a machine no generated server serves is
+`mesh/codegen-server-unsupported`, naming what it asks for: a backend other
+than Rust, a script engine, a value sampled or handed in by its opener, the
+person an instance acts for, a duty, a function of the host outside a seam, a
+child machine the document does not carry, a carried one that calls a seam, or
+an operation the reference host of a server has no adapter for.
 
 #### §2.8.1 `variant_defaults:` (RFC variant-default-overlay Atomic A)
 

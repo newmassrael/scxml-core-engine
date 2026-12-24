@@ -69,9 +69,16 @@ observed entry holds from its source's time of change; a follower is handed an e
 takes it; and a call made for the entry of a journal is sent under a key drawn from that entry (sections 0, 1, 3 and
 10.1).
 
-SCE builds the parts of a server, as libraries of the Rust host core; it builds no server program. Each deployment
-writes the program that joins the parts to its machine, its keys and its credentials (section 1). What this document
-says of "the program" is what such a program must do.
+Amended by ADR 0238
+(`docs/adr/0238-a-deployment-is-a-target-assembled-from-its-declaration-a-seam-reaches-a-machine-only-through-its-generated-interface-and-the-build-holds-a-verdict-of-every-body-and-premise.md`),
+D1, step 7 of its order of work: the server program is generated from the deployment's `servers:` (sections 0, 1, 2.6
+and 2.7).
+
+SCE builds the parts of a server, as libraries of the Rust host core, and generates the program that joins them from
+the deployment: `sce-codegen orchestrate --deploy <deploy.yaml> --server <name> --language rust` writes it, and section
+2.6 says what of the deployment it is written from. A program written by hand joins the same parts, for a server the
+generator refuses (section 0). What this document says of "the program" holds for both: the generated one does it, and
+section 1 says from which key or value, and one written by hand must.
 
 ## 0. What is built and what is not
 
@@ -112,8 +119,10 @@ says of "the program" is what such a program must do.
 | The queues of store bindings: what a session sends a keyed pool of the same store, appended by the write that keeps the session's checkpoint and taken in once by the session its row names, each queue bounded by its window; the store's identity, which a pool bound over the store checks | `QueueStore` of `sce-rust-session-store` (`SqliteStore` from layout 16, sealed under `Sealed`), appended to by `Write::queue`; `sce_rust_mesh::queues::Queues` and the pool's `Pool::over_store` and `Pool::read_queues` | ADR 0182, D1 to D8; SCE_MESH.md sections 10.11 and 14.4 |
 | The subscriptions of instances to the values a pool's sessions publish: each subscribe judged in the store under the instance's incarnation and its audience, what each is owed carried after the mailbox, a held exchange woken by a change; the client's cursors, named in every request, and the value told to its machine whole | `Pool::publishing` and `Pool::values`; `HttpsServer::keep_subscriptions`; `ValueStore` and `SubscriptionStore` of `sce-rust-session-store` (`SqliteStore` from layouts 15 and 17); the client's `Transport::subscribe`, `ClientSettings::subscribed`, `LinkEvent::Notified` and `Unsubscribed` | ADR 0152, D2 to D7 and D9; SCE_MESH.md sections 8.1 and 22.3 |
 | The dialing side of an instance: joins, makes every exchange under its incarnation with its low-water mark, and on a fence tells its machine an unknown outcome and joins anew | Rust: `ClientSettings::instance`, `Router::speak_as_instance`, `LinkEvent::Fenced`, `Endpoint::peer_fenced`. C++, under `receipt: transport`: `ClientHost::instance` (`isInstanceId`, `drawInstanceId`), `Credentials` keyed by `CredentialFor`, `ClientEvents::fenced`, and the generated `TransportRouter` of the open machine | ADR 0113, D4, D5 and D7; ADR 0181, D1 to D9; SCE_MESH.md sections 16.7 row 20 and 22.3 |
+| The server program: the store, the pools, the addresses, the clock loop, the reference host, the metrics and the orderly stop put together from the deployment | `sce-codegen orchestrate --deploy <deploy.yaml> --server <name>` writes its composition root, its machines and the schema of its configuration; what the root calls is `sce-rust-server` (`backends/rust/server`) | ADR 0238, D1; sections 1, 2.6 and 2.7 |
 
-The suite of ADR 0107 D10 holds these parts together, under `tests/server`: sessions killed at random points and
+The suite of ADR 0107 D10 holds these parts together, under `tests/server`, as the programs generated from its
+deployments (`tests/server/deployments`), each run as a process of its own: sessions killed at random points and
 restored, two processes against one store, the binding through proxies with responses lost on purpose, a durable
 outbox through kills of its commit, acknowledgement and expiry, an orderly stop under load, the edge's rate limits,
 an input killed at every write making one entry of the journal or none, and a follower of many sessions killed again
@@ -131,7 +140,13 @@ Not built, and a server must not count on them:
 - A deployment that is kept in step with another system both ways, as a worked example (ADR 0243, step 7 of its order
   of work). The pull is held by the suite above and the call made for an entry by tests of the Rust backend, each alone;
   nothing holds the two together in one deployment.
-- A server program (ADR 0107; ADR 0109, "Not in scope"): each deployment writes its own (section 1).
+- What a generated server does not do, each refused where the program is generated (section 2.6): a server in another
+  language than Rust; a machine that takes its peers over another transport than `https` and the store, or dials one; one
+  that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script
+  engine, samples an input at each turn, calls a function of its host outside a seam, or reads the person an instance
+  acts for or a value its opener gives. A program written by hand can serve these.
+- A credential a generated server presents to another (ADR 0150, D5): no key of the deployment and no member of the
+  configuration puts one in the store, so an exchange that names one is answered `credential_refused`.
 - A store on media several machines share, and an exchange routed to the process that holds its key's lease (ADR
   0109, D18): its direction is decided and it is built only once a deployment measures one active process with a
   standby as not enough (section 6).
@@ -160,28 +175,28 @@ Not built, and a server must not count on them:
 
 ## 1. What the program supplies
 
-| The program supplies | To | Read in |
-|---|---|---|
-| The generated machine and its peer table (`sce-codegen generate --deploy`, `--lang rust`) | `Pool::new` | SCE_MESH.md section 19, "Peer table" |
-| How a session's machine is started and restored (`SessionFactory`, `SessionMachine`): for a generated machine, `sce_rust_mesh::served::Served` given a `SessionHost` (the policy of each session and the host operations it registers), which owns the engine's clock, registers the endpoint and the host before the first macrostep, and restores through the declared migration; for a machine written by hand, a factory of the program's own, held to the kit `sce_rust_mesh::session_conformance` | `Pool::new` | ADR 0112; `served.rs`, `pool.rs` |
-| For a machine that declares values its deployment supplies, those values: `<Machine>Deployment::read` of the `<machine>.config.json` the build wrote from `config:`, or of the file `config_file:` names, read once at start. A text that does not read is the lift's refusal and builds no machine | the `SessionFactory`, which builds every session's machine from it | section 2.4 |
-| Its name as the holder of leases, the lease's length and its renewal period (`PoolConfig`: `owner`, `lease_ttl_ms`, `renew_every_ms`) | `Pool::new` | section 4 |
-| The session store, opened on a file, sealed under the keys of its key ring; a handle of it for each machine of the deployment that keeps sessions (`SqliteStore::of_machine`, each sealed), since a session is its machine and its key | `Pool::new` | section 3 |
-| For a machine that follows journals (`follows:`), the store they are kept in: the file the followed machines' pools write, through a handle or a connection of its own (`SqliteStore::open` on the same file), sealed as they are | `Pool::follow_from` | SCE_MESH.md section 14.4, "The event journal" |
-| For a machine bound over the store (`transport: store`), the store its sessions are kept in as a `QueueStore` (the handle `Pool::new` would be given, sealed as it is), and one `Queues` every pool of the process bound over that store shares | `Pool::over_store`, in place of `Pool::new` | SCE_MESH.md section 14.4, "Bound over the store" |
-| The key-encryption key (`KeyEncryptionKey::from_file` or `from_variable`), held apart from the store | the key ring the sealing keys are read from, and the host's | sections 3, 3.2 and 8 |
-| The authenticator's check (`StoredTokens` or a `BearerCheck`, a `PinStore`, `CertificateCheck`, or `KeyPins` over a `PinStore`), and the credential store it and the machine's host share | `HttpsServer::new`, `ReferenceHost::set_credentials` | section 5 |
-| The key that signs every `200` when the binding names `sign` (`ServerSettings::signer`, read from the key ring) | `HttpsServer::new` | section 5, "Message signatures" |
-| The server's certificate chain and key, and for `mtls` the client authorities | `server_tls` | section 5 |
-| The clock loop: `Pool::due`, `Pool::renew_leases`, `Pool::evict_idle` and `Pool::tick` on its own schedule, `Pool::expire` when a binding is durable, `Pool::end_members` when the machine is bound to an open machine, `Pool::follow` when the machine follows journals, and `Pool::read_queues` when the machine is bound over the store (and at once when the watcher the program set with `Queues::watch` is called, ADR 0182 D7), sleeping until `Pool::next_wake_ms` between them (which counts the outbox entries read in this process as they come to expire, and nothing a followed journal comes to hold: a follower's loop calls `Pool::follow` at an interval of its own, the longest its sessions may lag the journal), and `Pool::run` for each key they answer | the pool | `pool.rs`, module documentation; `pool/follow.rs`, `pool/queue.rs` and `pool/reader.rs` |
-| The checkpoint each exchange waits for: `ServerHost::deliver` answers the endpoint's `sealed_through()`, and `HttpsServer::durable` is told each checkpoint reported durable. The server calls `deliver` at once for different clients and one at a time for each: a host over a keyed pool runs the sessions it is handed on the calling thread, and one over a single endpoint takes a lock of its own | the server | SCE_MESH.md section 22.8 |
-| The standard host features its machine asks for: a `ReferenceHost` over a clock and a transport (`ReferenceHost::new`), or over the key-value store it is given (`ReferenceHost::with_kv_store(clock, transport, store)`, the sealed store of section 3 for one that outlives the process) | the machine, through `sce_rust_host_features::serve` | `docs/SCE_HOST_FEATURES.md` sections 3, 8 and 9 |
-| The transport of the host's HTTP feature, built with the destination policy that says where the machine may reach: `NetworkTransport::new(DestinationPolicy::allow_list(..), NetworkSettings::default())`, or `public_internet()` | `ReferenceHost::new`, `with_kv_store` | `docs/SCE_HOST_FEATURES.md` section 5, "Destination policy" |
-| The host's stores beside the key-value one, each the sealed store of section 3 for a server: its key ring (`Keyring::new(Box::new(store), Box::new(kek))`), its credentials and its audit log, with the streams it keeps and their policies | `ReferenceHost::set_keyring`, `set_credentials`, `set_audit_store`, `set_audit_streams` | section 3.2; `docs/SCE_HOST_FEATURES.md` sections 13 to 15 |
-| The audit log's two passes: retention on the program's schedule (`ReferenceHost::audit_retain(now_ms)`, which deletes each stream's segments older than its `retain_days`), and the signature of every stream's head at the orderly stop (`ReferenceHost::audit_stop(now_ms)`) | the host | section 4.1; `docs/SCE_HOST_FEATURES.md` section 15 |
-| For a machine that calls a seam that waits, what runs its calls: a `SeamCallRunner`, `SeamCallThreads::runner()` of threads the program keeps for as long as it keeps the pool; and a waker on the engine's inbox (`Engine::inbox`, `EngineInbox::wake_with`) that runs the session's key when an answer arrives, which no moment `Pool::next_wake_ms` names. A machine given no runner raises `error.execution` where the call starts | each session's engine, `Engine::serve_seam_calls` in `SessionHost::register` | ADR 0243, D1; docs/SCE_SEAMS.md section 3.7; `served.rs`, module documentation |
-| The numbers of the named bounds the machine's build resolved, read from the machine's `<Machine>Limits` | `ReferenceHost::set_named_bounds` | section 11 |
-| The adapter of the metrics port, and the route its exposition is served on; the readiness and liveness checks | `HttpsServer::observed`, `Pool::observed`, `ReferenceHost::set_metrics` | section 10 |
+| The program supplies | To | Read in | In a generated server, given by |
+|---|---|---|---|
+| The generated machine and its peer table (`sce-codegen generate --deploy`, `--lang rust`) | `Pool::new` | SCE_MESH.md section 19, "Peer table" | deploy.yaml: the `source:` and the `bindings:` of each machine `servers.<name>.machines` lists |
+| How a session's machine is started and restored (`SessionFactory`, `SessionMachine`): for a generated machine, `sce_rust_mesh::served::Served` given a `SessionHost` (the policy of each session and the host operations it registers), which owns the engine's clock, registers the endpoint and the host before the first macrostep, and restores through the declared migration; for a machine written by hand, a factory of the program's own, held to the kit `sce_rust_mesh::session_conformance` | `Pool::new` | ADR 0112; `served.rs`, `pool.rs` | the generated policy of each machine, served by `Served`; for a machine that calls a seam, the body and the world `servers.<name>.seams` names |
+| For a machine that declares values its deployment supplies, those values: `<Machine>Deployment::read` of the `<machine>.config.json` the build wrote from `config:`, or of the file `config_file:` names, read once at start. A text that does not read is the lift's refusal and builds no machine | the `SessionFactory`, which builds every session's machine from it | section 2.4 | deploy.yaml: the machine's `config:`, which the program embeds, or `config_file:`, read at start from the configuration's directory |
+| Its name as the holder of leases, the lease's length and its renewal period (`PoolConfig`: `owner`, `lease_ttl_ms`, `renew_every_ms`) | `Pool::new` | section 4 | deploy.yaml: `servers.<name>.lease`; configuration: `owner` |
+| The session store, opened on a file, sealed under the keys of its key ring; a handle of it for each machine of the deployment that keeps sessions (`SqliteStore::of_machine`, each sealed), since a session is its machine and its key | `Pool::new` | section 3 | configuration: `store`, the file; deploy.yaml: `servers.<name>.store`, `sealed` or `clear`; the handles by the machines' names |
+| For a machine that follows journals (`follows:`), the store they are kept in: the file the followed machines' pools write, through a handle or a connection of its own (`SqliteStore::open` on the same file), sealed as they are | `Pool::follow_from` | SCE_MESH.md section 14.4, "The event journal" | deploy.yaml: the machine's `follows:`; the store is the server's one file |
+| For a machine bound over the store (`transport: store`), the store its sessions are kept in as a `QueueStore` (the handle `Pool::new` would be given, sealed as it is), and one `Queues` every pool of the process bound over that store shares | `Pool::over_store`, in place of `Pool::new` | SCE_MESH.md section 14.4, "Bound over the store" | deploy.yaml: `transport: store` on the machine's bindings; the server has one `Queues` |
+| The key-encryption key (`KeyEncryptionKey::from_file` or `from_variable`), held apart from the store | the key ring the sealing keys are read from, and the host's | sections 3, 3.2 and 8 | configuration: `key_encryption_key`, asked for exactly when the server holds a key ring (section 2.7) |
+| The authenticator's check (`StoredTokens` or a `BearerCheck`, a `PinStore`, `CertificateCheck`, or `KeyPins` over a `PinStore`), and the credential store it and the machine's host share | `HttpsServer::new`, `ReferenceHost::set_credentials` | section 5 | deploy.yaml: the binding's `authenticator`, and `servers.<name>.key_pins` under `key`; configuration: `listeners.<listen>.certificates` under `mtls`, `registered_keys` under `key_pins: registered`; the credential store is the server's store |
+| The key that signs every `200` when the binding names `sign` (`ServerSettings::signer`, read from the key ring) | `HttpsServer::new` | section 5, "Message signatures" | deploy.yaml: the binding's `sign`; the key of that id is the configuration's `keys.signing`, or the key ring's where the configuration gives none |
+| The server's certificate chain and key, and for `mtls` the client authorities | `server_tls` | section 5 | configuration: `listeners.<listen>.certificate` and `client_authorities` |
+| The clock loop: `Pool::due`, `Pool::renew_leases`, `Pool::evict_idle` and `Pool::tick` on its own schedule, `Pool::expire` when a binding is durable, `Pool::end_members` when the machine is bound to an open machine, `Pool::follow` when the machine follows journals, and `Pool::read_queues` when the machine is bound over the store (and at once when the watcher the program set with `Queues::watch` is called, ADR 0182 D7), sleeping until `Pool::next_wake_ms` between them (which counts the outbox entries read in this process as they come to expire, and nothing a followed journal comes to hold: a follower's loop calls `Pool::follow` at an interval of its own, the longest its sessions may lag the journal), and `Pool::run` for each key they answer. A program renews its leases on a thread that does nothing else and lets its idle sessions go on another, since each writes to the store for session after session, and sleeps on the clock's until `Pool::next_due_ms`, which names neither | the pool | `pool.rs`, module documentation; `pool/follow.rs`, `pool/queue.rs` and `pool/reader.rs` | the program; deploy.yaml: `servers.<name>.read_every_ms`, how long a followed journal or a queue may go unread |
+| The checkpoint each exchange waits for: `ServerHost::deliver` answers the endpoint's `sealed_through()`, and `HttpsServer::durable` is told each checkpoint reported durable. The server calls `deliver` at once for different clients and one at a time for each: a host over a keyed pool runs the sessions it is handed on the calling thread, and one over a single endpoint takes a lock of its own | the server | SCE_MESH.md section 22.8 | the program |
+| The standard host features its machine asks for: a `ReferenceHost` over a clock and a transport (`ReferenceHost::new`), or over the key-value store it is given (`ReferenceHost::with_kv_store(clock, transport, store)`, the sealed store of section 3 for one that outlives the process) | the machine, through `sce_rust_host_features::serve` | `docs/SCE_HOST_FEATURES.md` sections 3, 8 and 9 | the operations the machines' documents start; its store is the server's |
+| The transport of the host's HTTP feature, built with the destination policy that says where the machine may reach: `NetworkTransport::new(DestinationPolicy::allow_list(..), NetworkSettings::default())`, or `public_internet()` | `ReferenceHost::new`, `with_kv_store` | `docs/SCE_HOST_FEATURES.md` section 5, "Destination policy" | deploy.yaml: `servers.<name>.destinations`, and `exchanges` for `sce-host-http-exchange` |
+| The host's stores beside the key-value one, each the sealed store of section 3 for a server: its key ring (`Keyring::new(Box::new(store), Box::new(kek))`), its credentials and its audit log, with the streams it keeps and their policies | `ReferenceHost::set_keyring`, `set_credentials`, `set_audit_store`, `set_audit_streams` | section 3.2; `docs/SCE_HOST_FEATURES.md` sections 13 to 15 | the server's store and key ring; deploy.yaml: `servers.<name>.audit`; configuration: `keys`, the keys the documents name that no ring made |
+| The audit log's two passes: retention on the program's schedule (`ReferenceHost::audit_retain(now_ms)`, which deletes each stream's segments older than its `retain_days`), and the signature of every stream's head at the orderly stop (`ReferenceHost::audit_stop(now_ms)`) | the host | section 4.1; `docs/SCE_HOST_FEATURES.md` section 15 | deploy.yaml: `servers.<name>.audit.<stream>.retain_days`; the program retains at its start and once a day, and signs at its stop |
+| For a machine that calls a seam that waits, what runs its calls: a `SeamCallRunner`, `SeamCallThreads::runner()` of threads the program keeps for as long as it keeps the pool; and a waker on the engine's inbox (`Engine::inbox`, `EngineInbox::wake_with`) that runs the session's key when an answer arrives, which no moment `Pool::next_wake_ms` names. A machine given no runner raises `error.execution` where the call starts | each session's engine, `Engine::serve_seam_calls` in `SessionHost::register` | ADR 0243, D1; docs/SCE_SEAMS.md section 3.7; `served.rs`, module documentation | deploy.yaml: `servers.<name>.seam_threads`; the program wakes the session |
+| The numbers of the named bounds the machine's build resolved, read from the machine's `<Machine>Limits` | `ReferenceHost::set_named_bounds` | section 11 | the build: its `--limit`s, written into the program |
+| The adapter of the metrics port, and the route its exposition is served on; the readiness and liveness checks | `HttpsServer::observed`, `Pool::observed`, `ReferenceHost::set_metrics` | section 10 | configuration: `metrics.address`; without it nothing is served |
 
 `PoolConfig::renew_every_ms` must be above zero and below `lease_ttl_ms`; `Pool::new` refuses any other pair
 (`PoolConfigError::Renewal`). Neither has a default: the program chooses both (section 4).
@@ -275,7 +290,9 @@ What these mean for an operator:
   `max_connections` alone. The proxy must set `Forwarded` (not `X-Forwarded-For`, which is not read) and strip any a
   client sent. A connection from any other address is keyed by its own address, whatever it sends.
 
-The server has bounds deploy.yaml does not carry, the program's own (`ServerSettings` in `server.rs`):
+The server has bounds deploy.yaml does not carry, the program's own (`ServerSettings` in `server.rs`). A generated
+server reads each from its configuration, a member of `listeners.<listen>` under the setting's name, a duration with
+`_ms` after it (section 2.7):
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -410,7 +427,8 @@ states, and written beside the generated machine as `<machine>.config.json`: a v
 entry leaves out is `mesh/deploy-config-missing`, a key the document declares no value of is
 `mesh/deploy-config-unknown`, and a value that is no value of its type is `mesh/deploy-config-invalid`, naming the
 place by its JSON pointer. `config_file:` names a file of the same JSON, the operator's, which the build cannot see: the
-program reads it at start through the same reader, and a value that does not read refuses the machine's start with
+program reads it at start through the same reader (a generated server takes a relative path from the directory of its
+configuration), and a value that does not read refuses the machine's start with
 the lift's code, pointer and bound. An entry with both, a `config_file:` that names no file, and a `config_file:` on a
 machine that declares no value are refused as `mesh/deploy-config-invalid`.
 
@@ -459,6 +477,105 @@ What the program does for it:
 - **What a restart does.** The membership, the completion records and the outboxes are in the store, so a server
   started again on it answers a request asked again under a standing incarnation from its record, once; an
   incarnation whose lease ran out while the server was down is fenced.
+
+### 2.6 A server program: `servers:`
+
+ADR 0238, D1. A device declares the server programs its keyed pools are served by, each a process:
+
+```yaml
+topology:
+  cloud:
+    machines: { orders: { ... }, stock: { ... } }
+    servers:
+      desk:                                         # lower-case letters, digits and underscores
+        machines: [orders, stock]                   # each a keyed pool (`sessions:`) of the device
+        lease: { ttl_ms: 15000, renew_every_ms: 5000 }        # section 4
+        store: sealed                               # or `clear`; section 3
+        stop_within_ms: 20000                       # section 4.1
+        read_every_ms: 250
+        key_pins: first_use                         # or `registered`; section 5
+        destinations: [{ url: "https://api.example" }]        # or `public_internet`
+        exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+        audit: { access: { checkpoint_every: 100, retain_days: 365, personal: pseudonymised } }
+        seams: { tracker: { body: "my_parts::Pull", world: "my_parts::Source" } }
+        seam_threads: 4
+```
+
+`sce-codegen orchestrate --deploy deploy.yaml --server desk --language rust --output-dir <dir>` writes the program of
+one: `main.rs`, its composition root; every module the root names, which are the machines and their peer tables, with
+the documents they import; and `desk.config.schema.json`, the JSON Schema of its configuration (section 2.7). A crate
+compiles the directory as a binary, with `sce-rust-server` and the crates of the seams' bodies among its dependencies;
+`tests/server` does so for each of its deployments. The root states what the deployment declares and names the parts;
+what a server does is `sce-rust-server`'s.
+
+Nothing under `servers:` has a default. The first four keys are always written; each of the others exactly when the
+machines ask for it, so a key that does nothing is refused as one left out is:
+
+| Key | Written when | What it says |
+|---|---|---|
+| `read_every_ms` | a machine follows a journal or is bound over the store | how long a followed journal or a queue may go unread: another process of the store that writes to one tells this one nothing |
+| `key_pins` | a binding is under `authenticator: key` | `first_use`: a name is pinned to the key of its first exchange; `registered`: only a key the configuration registers for the name is taken |
+| `destinations` | a machine starts `sce-host-http-fetch` or `sce-host-http-exchange` | where its requests may go: `public_internet`, or a list, each `{ url, reaching }`, `url` a scheme, a host (`*.` before a name for every name below it) and a port, `reaching` the special-purpose networks it may resolve to |
+| `exchanges` | a machine starts `sce-host-http-exchange` | how long the servers it reaches keep an idempotency key, and the spread of its waits between attempts, in a hundred |
+| `audit` | a machine starts `sce-host-audit-append` | the streams the audit log keeps: a signed checkpoint every so many entries (0 only at a stop), the days an entry is kept, and whether a value marked personal is written as its keyed digest or in the clear |
+| `seams` | a machine imports a seam | for each seam document by its name, the Rust types of the body and of the world below it, as paths from the root; the body starts at its `Default`, and the world is opened from the configuration (`sce_rust_server::SeamWorld`) |
+| `seam_threads` | a call of a seam waits | how many such calls run at once |
+
+A machine is served by one server, a server's machines are of one device, and processes of one server share its store
+(section 6). One address leads to one machine, whose bindings on it name one `authenticator`, one `sign` and one
+`fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
+`install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine that publishes values
+(`subscribable:`) is served from a store left clear, and neither it nor one that accepts an open machine is also bound
+over the store: the library's pools do not join those parts.
+
+The pools of two servers may meet in one store, when both configurations name its one file: a view in one then follows
+the journal a machine of the other writes, and a machine bound to another over the store sends to it there.
+
+What the deployment alone decides is judged where it is read, and what the machines' documents ask of a server where
+the program is generated: `mesh/deploy-invalid-server` for a key left out, idle or of a value it cannot have, and
+`mesh/codegen-server-unsupported` for a machine no generated server serves (section 0). A name `--server` gives that the
+deployment does not declare is `cli/usage`.
+
+### 2.7 The configuration of a server program
+
+What belongs to the one place a process runs in is no key of deploy.yaml, which every run of the deployment shares. The
+program reads it once at its start, from the JSON file its one argument names:
+
+```json
+{
+  "owner": "desk-1",
+  "store": "sessions.db",
+  "key_encryption_key": { "file": "wrapping.key" },
+  "listeners": {
+    "0.0.0.0:8443": {
+      "certificate": { "chain": "chain.pem", "key": "chain.key" },
+      "max_connections": 5000
+    }
+  },
+  "metrics": { "address": "127.0.0.1:9100" }
+}
+```
+
+| Member | Given when | What it is |
+|---|---|---|
+| `owner` | always | the name the process holds its leases under: one no other process of the store uses, and the same at each start (section 4) |
+| `store` | always | the store's file |
+| `key_encryption_key` | the server holds a key ring: its store is sealed, a binding names `sign`, or a machine makes, imports, derives, exports or retires a key or appends to the audit log | where the key is kept |
+| `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1 |
+| `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
+| `keys` | as wished, when a binding names `sign` or a machine signs, verifies, seals, opens, tags or derives | the keys the documents name by id: `signing`, `symmetric` and `mac`, each where a secret is kept, and `trust`, each set a list of `id` and `public_key` |
+| `seams.<name>` | as wished, for each seam | what its world is opened from, as the world reads it; `null` where it is left out |
+
+- **No secret is in the file.** A member that needs one says where it is: `{"file": <path>}`, a file its owner alone may
+  read, or `{"variable": <name>}`, an environment variable. A key is its 32 bytes, or their 64 hexadecimal digits.
+- **A path** that is not absolute is taken from the directory of the file.
+- **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
+  leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against
+  `<server>.config.schema.json` before a start.
+- **An address without a certificate** is served without TLS, and only on a loopback address: any other is refused.
+- **How the program ends**: 0 told to stop; 2 no one argument; 69 an address that could not be taken, or ended; 70 a part
+  that was not made, or a thread that ended by itself; 74 a store that does not read or write; 78 a configuration it does
+  not take. What it says goes to its standard error, and names no session by its key.
 
 ## 3. The session store
 
@@ -643,8 +760,9 @@ the audit log's signing and pseudonymisation keys (`audit:sign`, `audit:pseudony
 and sealing keys (`index:sealed`, `sealing:<hex>`, section 3). A `Keyring` (`sce_rust_crypto::keyring`) reads and
 writes them through a `KeyStore` and the `KeyWrap` port.
 
-- **The key-encryption key.** 32 bytes the program supplies. The reference adapter, `KeyEncryptionKey` of
-  `sce_rust_crypto::wrap`, reads them from a file the operator names (`KeyEncryptionKey::from_file(path)`: the 32
+- **The key-encryption key.** 32 bytes the program supplies; a generated one reads them from the file or the variable
+  its configuration names (section 2.7), and the file must be its owner's alone. The reference adapter,
+  `KeyEncryptionKey` of `sce_rust_crypto::wrap`, reads them from a file the operator names (`KeyEncryptionKey::from_file(path)`: the 32
   bytes, or their 64 hexadecimal digits) or from an environment variable (`KeyEncryptionKey::from_variable(name)`:
   the 64 digits), and wraps each key with XChaCha20-Poly1305 under a 192-bit random nonce, bound to the key's id and
   use, so a row's material moved to another row does not unwrap. It is never printed. A key management service
@@ -720,9 +838,13 @@ thread is in the middle of, saves every session as a clean checkpoint, and relea
 `saved`, and `not_saved` with the reason of each (a run still going at the deadline, a write that failed, a lease
 lost); a session not saved restores as after a crash, so report them.
 
-Catching the signal is the program's. On Unix a service manager sends `SIGTERM` and waits before `SIGKILL`
-(systemd's `TimeoutStopSec=`, 90 s by default; Kubernetes' `terminationGracePeriodSeconds`, 30 s): give the two
-calls together less than that. With tokio's `signal` feature:
+A generated server does both at `SIGTERM` or an interrupt, within the `stop_within_ms` its deployment declares: its
+addresses have half of it to end what is in flight, and the pools have what is left to save their sessions. It writes
+how many sessions it saved and how many it could not, with the reason of each and never its key, and exits with 0.
+
+In a program written by hand, catching the signal is the program's. On Unix a service manager sends `SIGTERM` and waits
+before `SIGKILL` (systemd's `TimeoutStopSec=`, 90 s by default; Kubernetes' `terminationGracePeriodSeconds`, 30 s):
+give the two calls together, or `stop_within_ms`, less than that. With tokio's `signal` feature:
 
 ```rust
 let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -786,7 +908,9 @@ suite holds the whole move under load, a SIGKILL partway through it and a rollba
 
 ## 5. Authentication and TLS on the server
 
-Every binding names one of four authenticators (SCE_MESH.md section 22.5; `Authenticator` in `server.rs`):
+Every binding names one of four authenticators (SCE_MESH.md section 22.5; `Authenticator` in `server.rs`). A generated
+server makes each from its deployment and its configuration (section 1), with every credential on the session store's
+file:
 
 | `authenticator` | The client sends | The server's program gives | After a restart |
 |---|---|---|---|
@@ -872,7 +996,9 @@ Open question 2). The deployment this supports is one active process with a stan
   it learns is refused by the store, because its fence is no longer the current one.
 - **Choosing the lease.** `lease_ttl_ms` is how long keys stay unserved after the active process dies, and also the
   longest pause the process survives without losing its keys. `renew_every_ms` must be below it (section 1); a period
-  of a third of the lease leaves room for two renewals that fail or come late before the lease runs out. A lease's
+  of a third of the lease leaves room for two renewals that fail or come late before the lease runs out. They are kept
+  only by a thread that waits for nothing else (section 1): one that also saves idle sessions renews late by what the
+  store takes for them. A lease's
   expiry is read by the wall clock of the process that gives the moment, so processes that share a store keep their
   clocks synchronised; the fence, not the clock, decides whose writes land.
 
@@ -957,7 +1083,9 @@ What the program can read:
 
 - `Pool::is_live(key)`: whether the session is in memory.
 - `Pool::take_errors()`: what went wrong that only the host can act on, in order (`PoolError` in `pool.rs`).
-- `Pool::next_wake_ms()`: the earliest moment the pool has work, and so the moment the clock loop must call it again.
+- `Pool::next_wake_ms()`: the earliest moment the pool has work, and so the moment the clock loop must call it again;
+  `Pool::next_due_ms()`: the earliest something comes due or expires, for a clock that leaves the leases and the idle
+  sessions to threads of their own.
 - `Pool::health()` and `HttpsServer::health()`: whether each takes work in, is stopping, and reaches its store
   (section 10.4).
 - The metrics of section 10: the sessions in memory, what was loaded, restored and evicted, what was shed and why,
@@ -1071,7 +1199,9 @@ connection reasons is the sum of `sce_server_exchanges_total` over `429` and `50
 exposition (`render()`), which the program serves on a route of its own, with the media type
 `sce_rust_metrics::openmetrics::CONTENT_TYPE` (`application/openmetrics-text; version=1.0.0; charset=utf-8`). A family
 of no label is rendered at zero from the start; a family with labels shows only the series that moved. The same
-adapter is handed to every part, and the gauges of parts that share it add up.
+adapter is handed to every part, and the gauges of parts that share it add up. A generated server whose configuration
+states `metrics.address` serves it there as `GET /metrics`, beside the checks of section 10.4; the rest of this section
+is for a program written by hand.
 
 ```rust
 use std::sync::Arc;
@@ -1120,6 +1250,9 @@ for the server the pool's store when it answers durable clients and the pin stor
 - **Liveness**: that `health` answered at all. A store that does not answer makes the process unready, not dead:
   restarting it reaches the same store.
 - **Stopped**: `Health::stopped()` once both have stopped (section 4.1); the program may exit then.
+
+A generated server answers both on `metrics.address`: `GET /ready` is `200` while every pool and every address is
+ready and `503` otherwise, and `GET /live` is `200`.
 
 `health` reads the store, and blocks for as long as the store does: a program on tokio calls it on the blocking pool
 (`tokio::task::spawn_blocking`), as it calls `Pool::stop`.

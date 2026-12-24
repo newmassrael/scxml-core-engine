@@ -950,11 +950,13 @@ These are not built, and nothing here stands in for them:
   (`SharedPreferences` or DataStore) and no Android HTTP stack. The Kotlin
   reference host keeps its semantics in common code and the JVM's clock and HTTP
   client beside it; it is not an Android host.
-- **A server program.** No server program is built here: each deployment
+- **A server program that is not generated.** `sce-codegen orchestrate
+  --deploy <path> --server <name>` writes the program of a server from its
+  deployment (docs/adr/0238, D1), and `docs/SCE_SERVER_DEPLOY.md` is the runbook
+  of one and says which machines it does not serve; for those the deployment
   writes the program that joins SCE's parts to its machine, its keys and its
-  credentials, and `docs/SCE_SERVER_DEPLOY.md` is the runbook for one. The parts
-  are built in the Rust host core (docs/adr/0107, docs/adr/0109): the keyed pool
-  of sessions with its bounds, its orderly stop and its group commit
+  credentials. The parts are built in the Rust host core (docs/adr/0107,
+  docs/adr/0109): the keyed pool of sessions with its bounds, its orderly stop and its group commit
   (`sce_rust_mesh::pool`, `sce_rust_mesh::commit`, SCE_MESH.md section 14.4),
   the checkpoint of a session (SCE_MESH.md section 10.11), the server of the
   `https` binding with its edge limits, its durable outboxes and its message

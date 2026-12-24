@@ -23,6 +23,8 @@
 - Amended by: ADR 0182, in D4: On a store binding a repeat is told by its queue position, which the receiving session
   keeps with its effect, so it is dropped exactly and with no window (ADR 0182 D3); a held request is not carried there
   (D5).
+- Amended by: ADR 0238 (D1, step 7): the server program is generated from the deployment's `servers:`, for the machines
+  it admits, and D10's suite runs the programs generated from its deployments.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0107" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (a duplicate of a request is answered with the reply the first one produced, D4), §10.11
     (built in the Rust host core, D5), §14 (a keyed session pool on a host core, D3), §19 (the host core stops
