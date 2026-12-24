@@ -1,9 +1,14 @@
 seq = 1010
 id = "65f52e368cb6"
-order = 1012
 
 [submit]
 commit = "a87ec0beac20f0554cc4acf15d3a13aa7a9a62f8"
 base = "d92d927eb410f5b09a50bdbe56ba86bda2739d4e"
 machine = "mf977c53d872e"
 at = 1798072970
+
+[land]
+candidate = "f04127d6eebe6e1b626022b3b8adf3f02518e4af"
+base = "593188327642ae35befcbb19a065fd76b418d7a8"
+with = [1010]
+at = 1798084566
