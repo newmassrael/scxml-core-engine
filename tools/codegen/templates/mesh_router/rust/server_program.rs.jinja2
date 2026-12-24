@@ -1,7 +1,7 @@
 {# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
 {# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
-{#- A text or none, as the declaration's type writes it. -#}
+{#- A number or none, as the declaration's type writes it. -#}
 {%- macro number(value) -%}
 {%- if value is none %}None{% else %}Some({{ value }}){% endif %}
 {%- endmacro %}

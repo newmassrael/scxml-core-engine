@@ -11683,8 +11683,10 @@ fn write_depfile_entry(depfile_path: &str, entry: &DepfileEntry) {
 /// line, to the file it was asked to write it to. The list is the
 /// prerequisites the depfile of the same run would name
 /// ([`depfile_prerequisites`]), each made absolute against the working
-/// directory the run was given, so a reader in another directory reads the
-/// same files.
+/// directory the run was given and spelled in plain components
+/// ([`listed_path`]), so a reader in another directory reads the same files
+/// and one file has one name in the list, however a deployment or an import
+/// spelled the way to it.
 ///
 /// Two things a depfile can leave in are taken out or said apart, because a
 /// reader keying an answer on the list would find either one missing and
@@ -11724,7 +11726,7 @@ fn write_reads(read: Option<&DepfileEntry>) {
         if produced.contains(&plain_absolute(&file)) {
             continue;
         }
-        let file = std::path::absolute(&file).unwrap_or(file);
+        let file = listed_path(&file);
         if !crate::confine::exists(&file) {
             list.push('?');
         }
@@ -11749,6 +11751,18 @@ fn write_reads(read: Option<&DepfileEntry>) {
             source: e,
         })
     });
+}
+
+/// The name `file` is listed by ([`write_reads`]): its path folded as
+/// written ([`plain_absolute`]), or, where a `..` follows a symbolic link and
+/// so leads elsewhere than the text says, the path of the file itself.
+fn listed_path(file: &Path) -> PathBuf {
+    let plain = plain_absolute(file);
+    match (fs::canonicalize(file), fs::canonicalize(&plain)) {
+        (Ok(read), Ok(named)) if read == named => plain,
+        (Ok(read), _) => read,
+        (Err(_), _) => plain,
+    }
 }
 
 /// `path` made absolute against the working directory, `.` and `..` folded

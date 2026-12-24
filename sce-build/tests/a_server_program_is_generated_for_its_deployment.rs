@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// `orchestrate --deploy <deploy.yaml> --server <name>`: the server program a
+// deployment declares, written with every module it names (docs/adr/0238, D1).
+//
+// Held here, by the real binary over the deployments of tests/server:
+//   - the run writes the composition root, a module for each file beside it and
+//     the schema of the configuration, and nothing the root does not name;
+//   - what it says it read is spelled in plain components, however the
+//     deployment spelled the way to a document, since a reader keys an answer
+//     on the list;
+//   - a name the deployment does not declare, a set of documents beside the
+//     server's own and a language no server is written in are refused, and so is
+//     a machine that calls a function a server cannot be given, by the codes a
+//     reader of the refusal keys on.
+//
+// What the program does is tests/server's, which compiles and runs each.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const LEDGER: &str = "tests/server/deployments/ledger/deploy.yaml";
+const JOURNAL: &str = "tests/server/deployments/journal/deploy.yaml";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// `sce-codegen <arguments>` from the checkout's root, where every path a
+/// generated file names is relative to.
+fn run(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(arguments)
+        .current_dir(repo_root())
+        .output()
+        .expect("run sce-codegen")
+}
+
+/// Generate the server `server` of `deploy` for `language` into `out`, with
+/// `more` arguments.
+fn orchestrate(deploy: &str, server: &str, language: &str, out: &Path, more: &[&str]) -> Output {
+    let out = out.display().to_string();
+    let mut arguments = vec![
+        "orchestrate",
+        "--deploy",
+        deploy,
+        "--server",
+        server,
+        "-l",
+        language,
+        "-o",
+        &out,
+    ];
+    arguments.extend(more);
+    run(&arguments)
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The names of the files in `directory`.
+fn files(directory: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(directory)
+        .expect("the output directory")
+        .map(|entry| {
+            entry
+                .expect("an entry of it")
+                .file_name()
+                .into_string()
+                .expect("a name of ASCII")
+        })
+        .collect()
+}
+
+/// Red if the root leaves out a file of the set, or names one that was not
+/// written: either is a program that does not compile.
+#[test]
+fn the_root_names_every_module_the_run_wrote() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let ran = orchestrate(LEDGER, "ledger", "rust", out.path(), &[]);
+    assert!(ran.status.success(), "{}", stderr(&ran));
+
+    let root = std::fs::read_to_string(out.path().join("main.rs")).expect("the root");
+    let named: BTreeSet<String> = root
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub mod ")?.strip_suffix(';'))
+        .map(|module| format!("{module}.rs"))
+        .collect();
+    let written = files(out.path());
+    let modules: BTreeSet<String> = written
+        .iter()
+        .filter(|file| file.ends_with(".rs") && *file != "main.rs")
+        .cloned()
+        .collect();
+    assert_eq!(named, modules, "{root}");
+    assert!(
+        named.contains("ledger_sm.rs") && named.contains("ledger_mesh_peers.rs"),
+        "{named:?}"
+    );
+    assert!(
+        !named.contains("client_sm.rs"),
+        "the machine of another device is no part of the server: {named:?}"
+    );
+    assert!(written.contains("ledger.config.schema.json"), "{written:?}");
+}
+
+/// The deployment names its documents as `../../documents/<name>.scxml`. Red if
+/// the list repeats that spelling: one file would have as many names in it as
+/// there are directories that lead to it.
+#[test]
+fn what_a_run_read_is_listed_in_plain_components() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let list = out.path().join("reads");
+    let ran = orchestrate(
+        LEDGER,
+        "ledger",
+        "rust",
+        &out.path().join("server"),
+        &["--reads", &list.display().to_string()],
+    );
+    assert!(ran.status.success(), "{}", stderr(&ran));
+
+    let listed = std::fs::read_to_string(&list).expect("the list of what was read");
+    let document = repo_root().join("tests/server/documents/ledger.scxml");
+    assert!(
+        listed
+            .lines()
+            .any(|line| Path::new(line) == document.as_path()),
+        "{} is not in the list:\n{listed}",
+        document.display()
+    );
+    let folded: Vec<&str> = listed
+        .lines()
+        .filter(|line| line.split('/').any(|part| part == ".."))
+        .collect();
+    assert!(folded.is_empty(), "{folded:?}");
+}
+
+#[test]
+fn a_server_the_deployment_does_not_declare_is_refused_by_the_names_it_does() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let ran = orchestrate(JOURNAL, "ledger", "rust", out.path(), &[]);
+    assert!(
+        !ran.status.success(),
+        "a server nobody declared was written"
+    );
+    let said = stderr(&ran);
+    assert!(
+        said.contains("journaled, view"),
+        "the refusal does not say which servers there are: {said}"
+    );
+    assert!(files(out.path()).is_empty(), "{:?}", files(out.path()));
+}
+
+/// The server's documents are those of its machines, so a run is given no
+/// others.
+#[test]
+fn a_server_is_not_generated_beside_documents_of_the_command() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let ran = orchestrate(
+        LEDGER,
+        "ledger",
+        "rust",
+        out.path(),
+        &["--scxml", "tests/server/documents/client.scxml"],
+    );
+    assert!(!ran.status.success(), "a document beside the server's");
+    assert!(stderr(&ran).contains("--server"), "{}", stderr(&ran));
+}
+
+/// Only Rust has the host core a server is written over.
+#[test]
+fn a_server_in_another_language_is_refused_by_its_code() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let ran = orchestrate(
+        LEDGER,
+        "ledger",
+        "kotlin",
+        out.path(),
+        &["--error-format=json"],
+    );
+    assert!(!ran.status.success(), "a server in Kotlin was written");
+    let said = stderr(&ran);
+    assert!(
+        said.contains("mesh/codegen-server-unsupported"),
+        "the refusal is not by the server's code: {said}"
+    );
+}
+
+/// The document of a machine that calls a function of its host outside a seam,
+/// which a server has no way to be given. Red if it is generated: the program
+/// would not compile, or would answer for a call it never makes.
+#[test]
+fn a_machine_that_calls_a_function_of_its_host_is_refused_by_its_code() {
+    let given = tempfile::tempdir().expect("a deployment's directory");
+    let write = |name: &str, text: &str| {
+        std::fs::write(given.path().join(name), text).expect("a file of the deployment");
+    };
+    write(
+        "caller.scxml",
+        r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="caller">
+  <state id="open">
+    <transition event="note">
+      <sce:action name="ring" effect="notice"/>
+    </transition>
+  </state>
+</scxml>
+"##,
+    );
+    write(
+        "asker.scxml",
+        r##"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" initial="open" datamodel="null" name="asker">
+  <state id="open"/>
+</scxml>
+"##,
+    );
+    write(
+        "deploy.yaml",
+        r##"version: "1.0"
+topology:
+  cloud:
+    machines:
+      caller:
+        source: caller.scxml
+        sessions: { key_from: client, idle_ms: 60000 }
+        bindings:
+          "#asker": { transport: https, listen: "127.0.0.1:9441", authenticator: install }
+    servers:
+      desk:
+        machines: [caller]
+        lease: { ttl_ms: 15000, renew_every_ms: 5000 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      asker:
+        source: asker.scxml
+        bindings:
+          "#caller": { transport: https, url: "https://desk.example", authenticator: install }
+"##,
+    );
+    let out = tempfile::tempdir().expect("an output directory");
+    let deploy = given.path().join("deploy.yaml").display().to_string();
+    let ran = orchestrate(
+        &deploy,
+        "desk",
+        "rust",
+        out.path(),
+        &["--error-format=json"],
+    );
+    assert!(!ran.status.success(), "the machine was served");
+    let said = stderr(&ran);
+    assert!(
+        said.contains("mesh/codegen-server-unsupported")
+            && said.contains("calls a function of its host"),
+        "the refusal is not by the server's code: {said}"
+    );
+}

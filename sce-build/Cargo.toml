@@ -989,6 +989,13 @@ name = "a_generation_writes_its_children_when_asked"
 path = "tests/a_generation_writes_its_children_when_asked.rs"
 required-features = ["cli"]
 
+# `orchestrate --deploy --server`: the server program a deployment declares,
+# with every module it names (docs/adr/0238, D1).
+[[test]]
+name = "a_server_program_is_generated_for_its_deployment"
+path = "tests/a_server_program_is_generated_for_its_deployment.rs"
+required-features = ["cli"]
+
 # Forge AST export wire-format drift guard. Reads the checked-in
 # `apis/forge-ast.v1.schema.json` and round-trips every emittable
 # kind through `forge::ast_export::write_envelope`, validating each
