@@ -631,7 +631,8 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 #     member names by `path` in any dependency table, dev-dependencies
 #     included (`cargo_loaded_packages`). Of each, cargo reads the manifest,
 #     looks for `src/lib.rs` and `src/main.rs`, looks for `build.rs` when
-#     `[package] build` does not name the script, and lists `src/bin/`,
+#     `[package] build` does not name the script and for a readme when
+#     `[package] readme` does not name one, and lists `src/bin/`,
 #     `tests/`, `examples/` and `benches/` where they exist, with each
 #     `<dir>/<name>/main.rs` a listed directory holds
 #     (`cargo_package_load_reads`). It compiles none of that unless it builds
@@ -642,7 +643,9 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 #     and a script that has told it nothing is fingerprinted by every file of
 #     its package (the Cargo Book, "Build Scripts", "Change Detection"), so a
 #     crate the build compiles that has a build script is read whole
-#     (`<crate>/**`).
+#     (`<crate>/**`), and each directory from the root down to it is listed,
+#     as cargo finds the files of a package inside a git repository (measured
+#     in bx RFC 0020, 4.2, the amendment of 2026-12-22).
 # Measured 2026-11-24 with `bx --checks prepush --learn` (bx 340e9f9e):
 # `forge-c11` and `forge-cpp` read every member's manifest and target roots,
 # their `tests/` and `examples/` listings, and every file of `sce-build`, of
@@ -658,6 +661,9 @@ _CARGO_ANY_DEP_TABLE = re.compile(
 # The directories cargo lists in a package it loads, for the targets its
 # manifest does not name.
 CARGO_DISCOVERED_DIRS = ("src/bin", "tests", "examples", "benches")
+# The readmes cargo looks for in a package whose manifest names none, in its
+# order, up to the first that is there (the Cargo Book, "The readme field").
+CARGO_README_FILES = ("README.md", "README.txt", "README")
 
 
 def pattern_gives(pattern: str, read: str) -> bool:
@@ -740,24 +746,31 @@ def cargo_loaded_packages(repo_root: Path) -> list[str]:
 
 def cargo_package_load_reads(repo_root: Path, package: str) -> list[str]:
     """What cargo reads of `package` to load it, built or not, as input
-    patterns: the manifest, the target roots it looks for that are tracked,
-    and a listing (`<dir>/`, bx RFC 0020 4.2) of each discovery directory that
-    holds a tracked file, with the `<name>/main.rs` of each target directory
-    in it. See "What a build reads that does not select it"."""
+    patterns: the manifest, the target roots and the readme it looks for that
+    are tracked, and a listing (`<dir>/`, bx RFC 0020 4.2) of each discovery
+    directory that holds a tracked file, with the `<name>/main.rs` of each
+    target directory in it. See "What a build reads that does not select
+    it"."""
     try:
         text = (repo_root / package / "Cargo.toml").read_text(encoding="utf-8")
     except OSError:
         return []
-    table, script_named = "", False
+    table, named = "", set()
     for line in text.splitlines():
         header = _CARGO_TABLE.match(line.strip())
         if header:
             table = header.group(1)
-        elif table == "package" and re.match(r"^\s*build\s*=", line):
-            script_named = True
+        elif table == "package" and (
+                field := re.match(r"^\s*(build|readme)\s*[.=]", line)):
+            named.add(field.group(1))
     tracked = set(tracked_paths(repo_root, package))
     reads = [f"{package}/Cargo.toml"]
-    looked_for = ["src/lib.rs", "src/main.rs"] + ([] if script_named else ["build.rs"])
+    looked_for = ["src/lib.rs", "src/main.rs"]
+    if "build" not in named:
+        looked_for.append("build.rs")
+    if "readme" not in named:
+        looked_for.extend([r for r in CARGO_README_FILES
+                           if f"{package}/{r}" in tracked][:1])
     reads.extend(f"{package}/{rel}" for rel in looked_for
                  if f"{package}/{rel}" in tracked)
     for folder in CARGO_DISCOVERED_DIRS:
@@ -790,12 +803,17 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
     """What cargo reads for a build of `crates` beside what changes its answer
     (`cargo_build_globs`), as input patterns: the workspace's load
     (`workspace_load_reads`) for a build as members of this workspace, and,
-    each crate the build compiles that has a build script, whole. The one
-    derivation, for a build a gate names and for a command its script runs.
-    See "What a build reads that does not select it"."""
+    for each crate the build compiles that has a build script, the whole of it
+    and the listing of each directory above it. The one derivation, for a
+    build a gate names and for a command its script runs. See "What a build
+    reads that does not select it"."""
     reads = workspace_load_reads(repo_root) if in_workspace else []
     for crate in cargo_build_closure(repo_root, crates):
         if cargo_build_targets(repo_root, crate)[0] is not None:
+            parts = crate.split("/")
+            reads.append("./")
+            reads.extend("/".join(parts[:depth]) + "/"
+                         for depth in range(1, len(parts)))
             reads.append(f"{crate}/**")
     return list(dict.fromkeys(reads))
 

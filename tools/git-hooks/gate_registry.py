@@ -106,7 +106,9 @@ from trigger_globs import (  # noqa: E402
     cargo_command_loads_in,
     cargo_command_reads_in,
     cargo_commands_in,
+    cargo_package_load_reads,
     cargo_path_deps,
+    cargo_reads_beside,
     cargo_run_reads,
     cargo_workspace_manifests,
     clippy_config,
@@ -12416,8 +12418,10 @@ def self_test(repo_root: Path) -> int:
 
     # How an input pattern gives a file and the listing of a directory, as bx
     # reads both (bx RFC 0020, 4.2), and what a set of patterns leaves out of
-    # a tree that is read whole. And the reads of a script that runs no cargo
-    # command, which are no key.
+    # a tree that is read whole. And what the load rests on: a readme cargo
+    # looks for in a package that names none, a build script's crate read
+    # whole with each directory above it listed, and the reads of a script
+    # that runs no cargo command, which are no key.
     cases += 1
     for pattern, read, want in (
             ("a/b.rs", "a/b.rs", True), ("a/**", "a/b.rs", True),
@@ -12436,6 +12440,18 @@ def self_test(repo_root: Path) -> int:
     if ungiven != ["a/", "a/build.rs", "b/"]:
         failures.append(f"cargo-reads: two patterns were read as leaving "
                         f"{ungiven} out of a crate read whole and a listing")
+    with_readme = "backends/rust/probes/nostd-build"
+    if f"{with_readme}/README.md" not in cargo_package_load_reads(
+            repo_root, with_readme):
+        failures.append(f"cargo-reads: the load of {with_readme}, whose manifest "
+                        f"names no readme, does not hold its README.md")
+    with_script = cargo_reads_beside(repo_root, ["backends/rust/mesh"], False)
+    if with_script != ["./", "backends/", "backends/rust/",
+                       "backends/rust/mesh/**", "sce-build/**"]:
+        failures.append(f"cargo-reads: a build from outside the workspace of a "
+                        f"crate whose build script compiles sce-build was read "
+                        f"as reading {with_script[:6]} beside what it compiles, "
+                        f"not both crates whole and each directory above them")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
         if cargo_run_reads(repo_root, unkeyed) is not None:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
