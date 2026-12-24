@@ -2433,7 +2433,7 @@ outputs = [
 # THE CACHES THIS REPOSITORY'S RUNS SHARE ON A MACHINE (2026-12-17). A build machine gives this
 # repository one run at a time until its runs keep their writes inside the tree (bx RFC 0035, 6): an
 # isolated run does not see what another slot wrote in the account's home. The writes outside the
-# tree in the last seven days were three caches, each written by a tool built for concurrent use, so
+# tree in the last seven days were caches, each written by a tool built for concurrent use, so
 # they are named shared here (bx RFC 0035, 4.2: sharing is declared by the side that knows the tool's
 # concurrency) and every other home write stays isolated.
 # - go/pkg: the Go module and sum caches. The go command locks the cache for concurrent go commands
@@ -2441,7 +2441,11 @@ outputs = [
 #   against go.sum.
 # - .config/go: Go's telemetry counters, one memory-mapped file per program and week, which the go
 #   command opens from many processes at once by design; nothing a run judges reads them.
-# - .sigstore/root: cosign's TUF trust root. Each metadata file is signed and versioned and written
-#   by an atomic rename, so a reader validates whatever another run left and a stale copy is refreshed.
+# - .sigstore: cosign's directory, which holds its TUF trust root (root/). Each metadata file is signed
+#   and versioned and written by an atomic rename, so a reader validates whatever another run left and a
+#   stale copy is refreshed. The directory is named and not root/ alone, since a run that makes it is
+#   recorded as a write of .sigstore, which a deeper path does not cover (bx RFC 0035, 11.21).
+# - .swiftpm/security: SwiftPM's record of the fingerprints of the packages it fetched. SwiftPM makes the
+#   directory if it is absent and holds an exclusive lock on it for each read and each write.
 [view]
-shared = ["go/pkg", ".config/go", ".sigstore/root"]
+shared = ["go/pkg", ".config/go", ".sigstore", ".swiftpm/security"]
