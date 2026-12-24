@@ -11,7 +11,9 @@
 # is `ci_only`, audited after landing, and a module TLC cannot parse fails every
 # run of it: Values.tla reached main so on 2026-12-04 and on 2026-12-08, and only
 # hosted CI's run of main said so, as one red among the reds the lane already
-# carried. Reading the modules is seconds, so a push judges it before landing.
+# carried. A push judged it before landing from 2026-12-09 to 2026-12-24, on a
+# guess that it took seconds. It is `ci_only` since: the readings are seconds,
+# and the builds around them are not (`cost_s` below).
 # The same judgement types each module a run of Apalache checks with the
 # pinned Apalache's type checker alone: formal-symbolic is `ci_only` too, and
 # every symbolic run of it ended with the type checker's refusal of Values.tla
@@ -59,26 +61,19 @@
             "apalache_types_the_values_and_refuses_a_fold_step_it_cannot_type",
         ],
     },
-    # Not timed as a gate yet: SANY read the 82 modules of docs/formal, one
-    # process each and eight at once, in 5 s on a developer's machine
-    # (2026-12-09, TLC 1.7.4), and the fixtures hold a few modules each; the
-    # tools are fetched once into the image's home. The properties fixture
-    # adds 54 readings of its pairs of documents, each a process of the
-    # generator and one SANY process for each root a run names, guessed at a
-    # second or two each. The test it runs by name builds sce-build's
-    # `formal_judge` suite in the image's kept target, which is nothing where
-    # the suite is built and the time of a build of sce-build where a change
-    # moved it: not in this figure, which 120s would put over PUSH_BUDGET_S.
-    # The typing by Apalache's type checker adds a virtual machine of Apalache
-    # for each module a run of Apalache checks, as many at once as the
-    # readings: twelve in docs/formal (nine symbolic runs' modules, the three
-    # models of an inductive invariant), and the Houdini fixture's. Snowcat's
-    # pass took two to four seconds of a symbolic run on a hosted runner
-    # (2026-12-13), after the virtual machine's start and the parse; not
-    # timed alone, and not in this figure either.
-    # Its first run reads what the gate takes (UNMEASURED_COST_CEILING in
-    # gate_registry.py), and the budget then says whether it stays local.
-    "cost_s": 60,
+    "ci_only": "620s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). formal-models.yml runs it on every "
+               "push of main that changes a model or its judge.",
+    # 620s where the landing queue judges it: the median of the last ten of the
+    # eleven runs of the unit `formal-parse` of the set `prepush` in bx's
+    # timings.tsv (2026-12-24): 527 2226 2058 1903 231 179 308 647 592 1951.
+    # Not one of the eleven fits the ceiling. The readings are the small part:
+    # SANY read the 82 modules of docs/formal in 5 s on a developer's machine
+    # (2026-12-09, TLC 1.7.4). The rest is the build of the generator in the
+    # image and the build of sce-build's `formal_judge` suite for the tests it
+    # runs by name, which a change of sce-build makes again. It was declared at
+    # 60s, a guess that left those builds out and said so.
+    "cost_s": 620,
     "summary": "every TLA+ module the formal models and the properties judge read is parsed by SANY, and every module a run of Apalache checks is typed by its type checker",
     # SANY reads the staged modules and nothing else, with the tools the pins
     # in the tree admit, so one tree gives one answer.

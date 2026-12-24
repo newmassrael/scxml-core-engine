@@ -377,7 +377,11 @@ def judgment_seconds(costs) -> float:
 # 0.210 -> 0.152 on 2026-12-09, the same day and the same reason: `formal-parse`
 # also reads the modules of the properties fixture, its estimate 15s -> 60s, so
 # the denominator is 164s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.152
+# 0.152 -> 0.347 on 2026-12-24, a rise for the reason of 2026-12-07: nothing became
+# paced, `formal-parse` and `nostd-mcu` left the denominator when their costs were
+# read from the landing queue's runs (docs/adr/0196), and it is now 72s against
+# `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.347
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -520,7 +524,10 @@ COST_MEASURED: dict[str, str] = {
     # the paragraph right here, which says filling an entry in means
     # "putting the number in `cost_s`". A cold reading is not evidence about
     # a warm figure. Recorded because the argument was persuasive and wrong.
-    "nostd-mcu": "2026-09-02",
+    "nostd-mcu": "2026-12-24",
+    # Read from the landing queue's runs of its unit (bx's timings.tsv), not by
+    # `scripts/gate --measure`: the seat the push budget bounds.
+    "formal-parse": "2026-12-24",
     "rustdoc-links": "2026-12-04",
     # `w3c-go` left `PACE_NORMALISED` on 2026-09-02, the third and cleanest.
     # Six runs read 9 10 9 10 10 10 with no cache-filling ramp and no lock
@@ -677,7 +684,9 @@ COST_MEASURED: dict[str, str] = {
 # the lane that builds and runs the generated C++ link machines on the three
 # toolchains of docs/adr/0233 D3, with an estimate from its parts for its cost
 # and no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 53
+# 53 -> 52 on 2026-12-24, the way back: the cost of `formal-parse` was read from
+# the landing queue's own runs of it.
+UNMEASURED_COST_CEILING = 52
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -2971,8 +2980,9 @@ def workflow_starts_for(repo_root: Path, name: str, changed: list[str]) -> bool:
 # shape: `formal-models` ran on every push to main that changed a model, and
 # went red on each from 2026-12-02 on; a Values.tla TLC could not parse reached
 # main on 2026-12-04 and again on 2026-12-08 among those reds. That gate is
-# started on main and now on a clock as well, and the modules it reads are
-# judged before landing by `formal-parse`.
+# started on main and now on a clock as well. `formal-parse`, which reads the
+# modules alone, judged them before landing until its builds were timed over the
+# landing's ceiling (docs/adr/0196, the amendment of 2026-12-24).
 CI_ONLY_RUN_ELSEWHERE: dict[str, str] = {
     "release": "release.yml makes the release of a commit a release tag names, "
                "and starts on that tag alone. What a change owes the gate, that "

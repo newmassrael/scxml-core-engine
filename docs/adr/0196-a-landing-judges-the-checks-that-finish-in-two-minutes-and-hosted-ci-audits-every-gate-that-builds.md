@@ -118,3 +118,25 @@ either bought rule 1's answer, every gate a landing can run. A document a judged
 through its trigger, and the registry's `a-document-a-judged-gate-reads-selects-it` derives what each judged
 gate reads (its script's values, its cargo commands' compiled and opened files) and refuses a document its
 trigger does not select. A file of another kind under `docs/` stays unknown and still buys rule 1.
+
+## Amendment, 2026-12-24: two gates over the ceiling leave the landing
+
+D1's rule was run again on what the queue's judgments took, as D4 asks, read from bx's `timings.tsv` for the units of
+the set `prepush` (the last ten runs of each; seconds):
+
+| gate | declared | median | the ten runs |
+|---|---|---|---|
+| `formal-parse` | 60, a guess of 2026-12-09 | 620 | 527 2226 2058 1903 231 179 308 647 592 1951 |
+| `nostd-mcu` | 32, read 2026-11-28 | 221 | 20 192 214 227 188 212 420 349 457 608 |
+
+Either alone exceeds what a unit may take under a ceiling of 120s, so the rule moves both to `ci_only`:
+`formal-models.yml` and `sce-rust-runtime-no-std.yml` audit them on the pushes of main their filters select. What a
+landing judges under the ceiling is then 72s of gates, a judgment of 60s as the model prices it, and `forge-goldens`
+beside it, judged over the ceiling where the change reaches it. D3 stands: `formal-isolation` stays.
+
+The guess stood for fifteen days because the self-test holds the declared costs to the ceiling and nothing holds a
+declared cost to the queue's record. A guess is counted (`UNMEASURED_COST_CEILING`), and nothing asks for its
+measurement once the unit has run.
+
+What is given up is what D2 gives up for every gate that builds: a module SANY or Apalache's type checker refuses, or a
+machine that outgrows its footprint, can reach main and is red there until a follow-up lands.
