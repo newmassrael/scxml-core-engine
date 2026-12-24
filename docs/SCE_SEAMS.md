@@ -953,6 +953,7 @@ add_library(static_datamodel_seam_bodies_c STATIC integration/seam_call/seam_bod
 sce_add_forge(
     TARGET static_datamodel_seam_bodies_c
     DOCUMENTS "${_SEAM_CALL_DOCUMENTS}/stock.scxml" "${_SEAM_CALL_DOCUMENTS}/label.scxml"
+              "${_SEAM_CALL_DOCUMENTS}/meter.scxml"
     LANGUAGE c11
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_seam_bodies_c"
 )
@@ -974,15 +975,15 @@ each machine's plan naming the seam it reads among its `imports`:
 sce_codegen_plan(
     name = "seam_bodies_plan",
     codegen = "@sce_codegen//:sce-codegen",
-    documents = ["//seam:stock.scxml", "//seam:label.scxml"],
+    documents = ["//seam:stock.scxml", "//seam:label.scxml", "//seam:meter.scxml"],
     language = "c11",
 )
 
 sce_codegen_plan(
     name = "seam_machines_plan",
     codegen = "@sce_codegen//:sce-codegen",
-    documents = ["//seam:shop.scxml", "//seam:desk.scxml"],
-    imports = ["//seam:stock.scxml", "//seam:label.scxml"],
+    documents = ["//seam:shop.scxml", "//seam:desk.scxml", "//seam:gauge.scxml"],
+    imports = ["//seam:stock.scxml", "//seam:label.scxml", "//seam:meter.scxml"],
     language = "cpp",
 )
 ```

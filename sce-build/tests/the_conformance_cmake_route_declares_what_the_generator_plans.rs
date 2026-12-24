@@ -106,7 +106,9 @@
 //! there, named as CMake names them
 //! ([`a_c_runtime_is_a_cc_target_of_the_bazel_channel`]), and the consumer
 //! smoke's C++ unit over both forge runtimes is the one the CMake tree compiles
-//! ([`the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit`]).
+//! ([`the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit`]), over the
+//! seams and the machines that tree compiles the bodies of the seams with
+//! ([`the_bazel_smoke_generates_the_seams_its_bodies_define`]).
 
 mod common;
 
@@ -3469,6 +3471,106 @@ fn the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit() {
             "the Bazel channel gives CMake's target {library} no name of its own at its root"
         );
     }
+}
+
+/// The smoke that writes the consumer [`BAZEL_SEAM_PACKAGE`] is a package of and
+/// declares its plans. Compiled in, so an edit to it starts this suite.
+const BAZEL_CONSUMER_SMOKE: &str = include_str!("../../scripts/smoke_bazel_consumer.sh");
+
+/// The documents the smoke's `sce_codegen_plan` named `plan` lists as its
+/// `attribute`, by their file names. The smoke writes the call inside a string
+/// of the shell, so each quote of it is escaped.
+fn smoke_plan_documents(plan: &str, attribute: &str) -> Vec<String> {
+    let (_, after) = BAZEL_CONSUMER_SMOKE
+        .split_once(&format!("name = \\\"{plan}\\\",\n"))
+        .unwrap_or_else(|| panic!("the smoke declares no plan named {plan}"));
+    let (call, _) = after
+        .split_once("\n)\n")
+        .unwrap_or_else(|| panic!("the plan {plan} is not closed on a line of its own"));
+    let (_, listed) = call
+        .split_once(&format!("\n    {attribute} = ["))
+        .unwrap_or_else(|| panic!("the plan {plan} lists no `{attribute}`: {call}"));
+    let (listed, _) = listed
+        .split_once(']')
+        .unwrap_or_else(|| panic!("the `{attribute}` of the plan {plan} is not closed: {call}"));
+    listed
+        .split(',')
+        .map(|label| label.trim().trim_matches(|c: char| c == '\\' || c == '"'))
+        .filter(|label| !label.is_empty())
+        .map(|label| {
+            label
+                .strip_prefix("//seam:")
+                .unwrap_or_else(|| panic!("{label} is no document of //seam"))
+                .to_string()
+        })
+        .collect()
+}
+
+/// The seams' bodies are one C source, which includes the C11 header of every
+/// seam it holds a body of (`tests/integration/seam_call/seam_bodies.c`), and two
+/// builds compile it: the CMake tree, into `static_datamodel_seam_bodies_c`, and
+/// the Bazel consumer smoke, into `//seam:seam_bodies`. A seam added to the source
+/// and to one build alone leaves the other without the header, so the smoke
+/// generates the seams CMake does and the machines that call them, and copies the
+/// documents of both. Red where either build names a document the other does not.
+#[test]
+fn the_bazel_smoke_generates_the_seams_its_bodies_define() {
+    let code = cmake_code(TEST_TREE);
+    let seams: Vec<String> = invocations(&code, "sce_add_forge")
+        .iter()
+        .find(|call| {
+            call.args
+                .iter()
+                .any(|arg| arg == "static_datamodel_seam_bodies_c")
+        })
+        .expect("tests/CMakeLists.txt generates the C11 of the seams its bodies define")
+        .args
+        .iter()
+        .filter_map(|arg| unquoted(arg).rsplit('/').next())
+        .filter(|name| name.ends_with(".scxml"))
+        .map(str::to_string)
+        .collect();
+    let machines: Vec<String> = invocations(&code, "foreach")
+        .iter()
+        .find(|call| call.args.first().map(String::as_str) == Some("_SEAM_CALL_MACHINE"))
+        .expect("tests/CMakeLists.txt generates the machines that call the seams")
+        .args[1..]
+        .iter()
+        .map(|machine| format!("{machine}.scxml"))
+        .collect();
+    assert!(
+        !seams.is_empty() && !machines.is_empty(),
+        "the CMake tree names the seams {seams:?} and the machines {machines:?}"
+    );
+
+    assert_eq!(
+        smoke_plan_documents("seam_bodies_plan", "documents"),
+        seams,
+        "the smoke generates the C11 headers of other seams than its bodies include"
+    );
+    assert_eq!(
+        smoke_plan_documents("seam_machines_plan", "documents"),
+        machines,
+        "the smoke generates other machines than the CMake tree runs over the bodies"
+    );
+    assert_eq!(
+        smoke_plan_documents("seam_machines_plan", "imports"),
+        seams,
+        "the machines of the smoke read other seams than the bodies define"
+    );
+    let copied: Vec<String> = BAZEL_CONSUMER_SMOKE
+        .split_once("for document in ")
+        .and_then(|(_, after)| after.split_once("; do"))
+        .expect("the smoke copies the documents of //seam in a loop over their names")
+        .0
+        .split_whitespace()
+        .map(|document| format!("{document}.scxml"))
+        .collect();
+    assert_eq!(
+        copied,
+        [seams, machines].concat(),
+        "the smoke copies other documents into //seam than its plans name"
+    );
 }
 
 // The scanner, held to what it must see and what it must not.

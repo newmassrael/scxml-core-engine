@@ -16,7 +16,7 @@
 #
 # The src_tree consumer also generates (docs/adr/0111, the amendments of
 # 2026-12-08): tests/bazel_consumer/seam declares no generated file and builds
-# //seam:seam_probe, C++ machines over a C11 library of two seams and their
+# //seam:seam_probe, C++ machines over a C11 library of three seams and their
 # bodies, from plans the repository rule sce_codegen_plan asks this checkout's
 # sce-codegen for (scripts/lib/sce_codegen.sh finds it, and builds it where no
 # build has). The C library is compiled as ISO C11 with -Wall -Wextra
@@ -227,7 +227,11 @@ make_consumer "${WORK}/consumer_src_tree"
 cp "${SCE_ROOT}/scripts/sce_repo.bzl" "${WORK}/consumer_src_tree/"
 
 # The package //seam of the src_tree consumer: C++ machines over a C11 library
-# of two seams and their bodies, each file from its one place in the tree. The
+# of three seams and their bodies, each file from its one place in the tree. The
+# bodies are one C source, which includes the C11 header of every seam it holds
+# a body of, so the seams and the machines named below are the ones
+# tests/CMakeLists.txt compiles that source with
+# (the_conformance_cmake_route_declares_what_the_generator_plans.rs). The
 # two plans are asked of this checkout's generator, which Bazel is handed as the
 # one file of a repository of its own, a copy, so nothing else of the directory
 # a build leaves it in is a repository's. Bazel 7 reads `implementation_deps`
@@ -272,7 +276,7 @@ else
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.c" \
         "${SCE_ROOT}/backends/c/tests/unit/c11_headers_beside_cpp_forge_test.cpp" \
         "${WORK}/consumer_src_tree/seam/"
-    for document in stock label shop desk; do
+    for document in stock label meter shop desk gauge; do
         cp "${SCE_ROOT}/backends/rust/seam-conformance/documents/${document}.scxml" \
             "${WORK}/consumer_src_tree/seam/"
     done
@@ -306,6 +310,7 @@ sce_codegen_plan(
     documents = [
         \"//seam:stock.scxml\",
         \"//seam:label.scxml\",
+        \"//seam:meter.scxml\",
     ],
     language = \"c11\",
 )
@@ -317,10 +322,12 @@ sce_codegen_plan(
     documents = [
         \"//seam:shop.scxml\",
         \"//seam:desk.scxml\",
+        \"//seam:gauge.scxml\",
     ],
     imports = [
         \"//seam:stock.scxml\",
         \"//seam:label.scxml\",
+        \"//seam:meter.scxml\",
     ],
     language = \"cpp\",
 )

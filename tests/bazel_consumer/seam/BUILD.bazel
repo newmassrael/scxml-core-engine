@@ -6,8 +6,8 @@
 # channel, the one that provides the C runtimes and the rules of
 # @sce//:sce_codegen.bzl. The smoke places beside this file what the two
 # libraries are generated from and compiled with, each from its one place in
-# the tree: the documents stock, label, shop and desk
-# (backends/rust/seam-conformance/documents) and the bodies of the two seams
+# the tree: the documents stock, label, meter, shop, desk and gauge
+# (backends/rust/seam-conformance/documents) and the bodies of the three seams
 # (tests/integration/seam_call/seam_bodies.h and .c), and it declares the two
 # plans in the consumer's MODULE.bazel. No generated file is named here.
 #
@@ -39,7 +39,7 @@ sce_generated_library(
     plan = SEAM_BODIES,
 )
 
-# The machines shop and desk as C++, whose headers the probe includes.
+# The machines shop, desk and gauge as C++, whose headers the probe includes.
 sce_generated_library(
     name = "seam_machines",
     plan = SEAM_MACHINES,

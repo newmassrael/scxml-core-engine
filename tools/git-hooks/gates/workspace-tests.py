@@ -135,8 +135,11 @@
         "scripts/sce_repo.bzl",
         "scripts/sce_codegen.bzl",
         # The Bazel consumer smoke's package whose probe of both forge
-        # runtimes the same suite holds to the CMake tree's unit.
+        # runtimes the same suite holds to the CMake tree's unit, and the
+        # smoke itself, whose seams and machines it holds to the ones the
+        # CMake tree compiles the same bodies with.
         "tests/bazel_consumer/seam/BUILD.bazel",
+        "scripts/smoke_bazel_consumer.sh",
         # The module the plan module includes, which
         # `a_configure_asks_each_plan_once_per_input_state` configures a
         # project through with a real `cmake`.
