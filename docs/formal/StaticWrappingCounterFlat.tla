@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module StaticWrappingCounter instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
+\* sce-semantics-sha256: 28ebf1c2ffd509cf29df81ac447575929d00cf4b0e476e8d8a44820dd0db2631
 EXTENDS DocumentTables, Effects, StaticWrappingCounterAssumptions
 
 (*
@@ -224,6 +224,9 @@ DocDone == [s \in DocStates |->
     CASE s = "counting" -> Variant("Ev_done_2estate_2ecounting", UNIT)
       [] s = "near" -> Variant("Ev_done_2estate_2enear", UNIT)
       [] OTHER -> DocNoEvent]
+
+\* @type: Str -> Set(Str);
+DocTakers == [t \in {} |-> {}]
 
 \* @type: $event => Bool;
 DocEventOK(e) == VariantTag(e) \in DocEventTags
@@ -656,6 +659,11 @@ InvokeAnswers ==
 \* @type: Bool;
 InvokeCut == \E a \in InvokeAnswers : a.cut
 
+\* AppendixD.tla's Handed.
+\* @type: $event => Bool;
+Handed(e) ==
+    VariantTag(e) \in DOMAIN DocTakers => DocTakers[VariantTag(e)] \cap configuration # {}
+
 \* AppendixD.tla's CutHere.
 \* @type: Bool;
 CutHere ==
@@ -755,6 +763,7 @@ Due(i) ==
 \* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
+    /\ Handed(e)
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = QueueCat(externalQueue, <<e>>)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
