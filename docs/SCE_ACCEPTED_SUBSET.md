@@ -11055,10 +11055,10 @@ is, rather than restoring into a machine that waits for a reply nobody will send
 A call of a seam operation that waits (`<invoke type="sce:seam">` of an operation
 declared `waits="true"`, docs/adr/0243, D1) is held as a host-run invocation of the
 type `sce:seam`, and a restore does start it again, with `restarted` set and the
-identity it had, `[session id, invoke id, start]`. The world below the seam is handed
-that identity as the call's handle and keeps under it what must outlive one attempt,
-so the start again is the same call rather than a second one. Its
-`<sce:returns within>` is its deadline, saved as any host-run invocation's is, and a
+identity it had, `[session id, incarnation, invoke id, start]` (docs/adr/0150, D6). The
+world below the seam is handed that identity as the call's handle and keeps under it
+what must outlive one attempt, so the start again is the same call rather than a second
+one. Its `<sce:returns within>` is its deadline, saved as any host-run invocation's is, and a
 call whose deadline passed is told `error.seam.timeout`. Only the Rust lane generates
 one; C11 and C++ refuse it.
 

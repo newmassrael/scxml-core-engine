@@ -23,7 +23,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use sce_portable_bytes::{Inline, SceBytes, SceString};
-use sce_rust_runtime::{Engine, SceClock, SeamCall, SeamCallCancel, SeamCallRunner};
+use sce_rust_runtime::{
+    seam_call_identity, Engine, HostInvokeRequest, SceClock, SeamCall, SeamCallCancel,
+    SeamCallRunner,
+};
 use sce_rust_tests::integration::pulling_seam::item_changed::ItemChangedPayload;
 use sce_rust_tests::integration::pulling_seam::item_removed::ItemRemovedPayload;
 use sce_rust_tests::integration::pulling_seam::pull_outcome::PullOutcome;
@@ -38,6 +41,10 @@ use sce_rust_tests::integration::pulling_seam::{
 
 /// The session id the machine is made with.
 const SESSION: &str = "watcher-root";
+
+/// The incarnation the machine is made with, which the identity of its calls
+/// names (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [0x5C; 16];
 
 /// The observed stream the machine's call names.
 const STREAM: &str = "tickets";
@@ -59,23 +66,25 @@ impl TrackerWorld for Source {
 type Answer = (Vec<TrackerChangesEntry>, PulledPayload<Inline>);
 
 /// A body that answers each call with the next answer it is scripted with,
-/// and records the cursor of each call it is handed.
+/// and records the cursor and the handle of each call it is handed.
 #[derive(Default)]
 struct Scripted {
     script: VecDeque<Answer>,
     cursors: Vec<Vec<u8>>,
+    calls: Vec<Vec<u8>>,
 }
 
 impl Tracker<Source> for Scripted {
     fn changes(
         &mut self,
         _world: &mut Source,
-        _call: Vec<u8>,
+        call: Vec<u8>,
         page: &mut TrackerChangesPage,
         cursor: &TrackerBytesJournalCursor,
         _most: u16,
     ) -> PulledPayload<Inline> {
         self.cursors.push(cursor.as_slice().to_vec());
+        self.calls.push(call);
         let (entries, answer) = self
             .script
             .pop_front()
@@ -103,6 +112,7 @@ impl Host {
         let body = Scripted {
             script: script.into(),
             cursors: Vec::new(),
+            calls: Vec::new(),
         };
         Self {
             tracker: TrackerCaller::new(body, Source, still as fn() -> u64),
@@ -137,7 +147,8 @@ impl SeamCallRunner for Holding {
 fn watching(script: Vec<Answer>) -> (Engine<Policy>, Holding) {
     let runner = Holding::default();
     let mut engine = Engine::new(
-        Policy::new_with_session_id(SESSION, Host::scripted(script)).expect("an Nmtoken"),
+        Policy::new_with_identity(SESSION, INCARNATION, Host::scripted(script))
+            .expect("an Nmtoken"),
     );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(runner.clone());
@@ -343,5 +354,33 @@ fn a_machine_given_its_kept_cursors_reads_them() {
     assert_eq!(
         cursors(&engine),
         BTreeMap::from([(STREAM.to_string(), b"c8".to_vec())])
+    );
+}
+
+/// docs/adr/0243, D1 and D2; docs/adr/0150, D6: a pull is a call that waits, so
+/// the source is handed the identity of its start, which names the session's
+/// incarnation, and the next pull is another start. Red if the engine starts
+/// the call with no incarnation (`perform_seam_call`), or if the identity
+/// leaves it out (`seam_call_identity`).
+#[test]
+fn a_pull_is_named_by_the_incarnation_of_its_session() {
+    let (mut engine, runner) = watching(vec![
+        (Vec::new(), answer(PullOutcome::Pulled, b"c2", 0)),
+        (Vec::new(), answer(PullOutcome::Pulled, b"c3", 0)),
+    ]);
+    pull(&mut engine, &runner);
+    pull(&mut engine, &runner);
+    let named = |start| {
+        seam_call_identity(&HostInvokeRequest {
+            session_id: SESSION.to_string(),
+            incarnation: Some(INCARNATION),
+            invoke_id: "pull".to_string(),
+            start,
+            ..HostInvokeRequest::default()
+        })
+    };
+    assert_eq!(
+        engine.policy().actions().tracker.body().calls,
+        [named(1), named(2)]
     );
 }

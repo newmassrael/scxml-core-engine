@@ -456,14 +456,25 @@ impl core::fmt::Debug for SeamCallMade {
 }
 
 /// The identity of the call `request` starts: the deterministic CBOR array
-/// `[session id, invoke id, start]` (docs/adr/0243, D1, after ADR 0150 D6),
-/// which a restore keeps, since it starts the call again in the same session
-/// under the start number it had (docs/adr/0107, D4). A start the document
-/// makes after the call ended takes the next number, so a new identity.
+/// `[session id, incarnation, invoke id, start]` (docs/adr/0243, D1; ADR 0150,
+/// D6), the incarnation a byte string of its 16 bytes, which a restore keeps,
+/// since it starts the call again in the same session under the start number it
+/// had (docs/adr/0107, D4). A start the document makes after the call ended
+/// takes the next number, and a session made again under the id it had holds
+/// another incarnation, so each makes a new identity. A session restored from a
+/// saved state that held no incarnation is named by the array without the
+/// member, the identity its calls were started under. The bytes are the ones a
+/// host tags an invocation's identity by (`sce_rust_crypto::credential`,
+/// `identity_array`), so a call and an operation of the host agree on them.
 pub fn seam_call_identity(request: &HostInvokeRequest) -> Vec<u8> {
     let mut sink = Identity(Vec::new());
-    let written = cbor::write_array_head(&mut sink, 3)
+    let members = 3 + u64::from(request.incarnation.is_some());
+    let written = cbor::write_array_head(&mut sink, members)
         .and_then(|()| cbor::write_text(&mut sink, &request.session_id))
+        .and_then(|()| match &request.incarnation {
+            Some(incarnation) => cbor::write_bytes(&mut sink, incarnation),
+            None => Ok(()),
+        })
         .and_then(|()| cbor::write_text(&mut sink, &request.invoke_id))
         .and_then(|()| cbor::write_uint(&mut sink, request.start));
     match written {
@@ -507,14 +518,24 @@ mod tests {
         }
     }
 
-    /// The identity is the array of three, each item in its shortest head.
-    /// Red if an item is left out, or the order changes.
+    /// The identity is the array of four, each item in its shortest head, and
+    /// of three where the session holds no incarnation. Red if an item is left
+    /// out, or the order changes.
     #[test]
-    fn an_identity_is_the_session_the_invocation_and_the_start() {
+    fn an_identity_is_the_session_its_incarnation_the_invocation_and_the_start() {
+        let none = request("s", "f", 1);
         assert_eq!(
-            seam_call_identity(&request("s", "f", 1)),
+            seam_call_identity(&none),
             [0x83, 0x61, b's', 0x61, b'f', 0x01]
         );
+        let held = HostInvokeRequest {
+            incarnation: Some([7; 16]),
+            ..none
+        };
+        let mut written = vec![0x84, 0x61, b's', 0x50];
+        written.extend([7; 16]);
+        written.extend([0x61, b'f', 0x01]);
+        assert_eq!(seam_call_identity(&held), written);
     }
 
     /// A restart keeps the identity, whatever its token; the next start does
@@ -530,5 +551,20 @@ mod tests {
             seam_call_identity(&first),
             seam_call_identity(&request("root", "fetch", 2))
         );
+    }
+
+    /// A session made again under the id it had makes another call at the same
+    /// start. Red if the incarnation is not read into the identity.
+    #[test]
+    fn a_session_made_again_makes_another_call() {
+        let first = HostInvokeRequest {
+            incarnation: Some([1; 16]),
+            ..request("root", "fetch", 1)
+        };
+        let made_again = HostInvokeRequest {
+            incarnation: Some([2; 16]),
+            ..first.clone()
+        };
+        assert_ne!(seam_call_identity(&first), seam_call_identity(&made_again));
     }
 }

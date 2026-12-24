@@ -676,9 +676,10 @@ the parameters, through the function `admit_<operation>` of the seam's Rust unit
 and nothing starts), and hands the call to the runner the host gave the root of the tree; the body runs there, and its
 result or its breach arrives through the root's inbox, posted to the session that made the call. A saved state holds
 the call while it runs, and a restore starts it again with `restarted` set under the identity it had, `[session id,
-invoke id, start]`. The exit of the state cancels it and tells the runner, and what the call answers after that is
-dropped. `<sce:returns within>` is the call's
-deadline on the engine's clock: a call not completed within it ends with `error.seam.timeout` and is cancelled.
+incarnation, invoke id, start]`, the four things that name every host-run invocation (docs/SCE_HOST_FEATURES.md
+section 1, "Identity"). The exit of the state cancels it and tells the runner, and what the call answers after that is
+dropped. `<sce:returns within>` is the call's deadline on the engine's clock: a call not completed within it ends with
+`error.seam.timeout` and is cancelled.
 
 The seam's world holds a handle `call` beside the handles it declares, which the world makes of the call's identity
 (`fn call(&mut self, identity: &[u8]) -> Self::Call`) and the body is handed after the world, so the body passes it to

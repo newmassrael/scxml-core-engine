@@ -686,9 +686,12 @@ What building the order of work decided that the decisions above leave open, eac
    declares, so a world call takes it as `handle:call` and the name is refused for a handle, a field or a call of the
    world. The world makes it, `fn call(&mut self, identity: &[u8]) -> Self::Call`, and the body of the operation is
    handed it as its first argument after the world; the body cannot read the identity, only move the handle.
-2. **The identity is `[session id, invoke id, start]`**, the CBOR array `seam_call_identity` writes, the same for a
-   start and its start again after a restore, and never the token. ADR 0150 D6 adds the session's incarnation, which the
-   tree does not hold until its step 3; the identity takes it then, and no saved state changes for it.
+2. **The identity is `[session id, incarnation, invoke id, start]`**, the CBOR array `seam_call_identity` writes, the
+   same for a start and its start again after a restore, and never the token. It is the identity ADR 0150 D6 gives every
+   host-run invocation, byte for byte the array a host tags one by (`sce_rust_crypto::credential::identity_array`),
+   which `a_call_is_named_as_the_host_names_an_operation` in `sce-rust-host-features` holds; a session restored from a
+   saved state of no incarnation is named by the array without the member. The step landed before ADR 0150's step 3 gave
+   a session its incarnation, and took it when that landed, with no change of the saved state.
 3. **The checks of a call are split where the call crosses threads.** The preconditions that read only the
    parameters are a free function of the seam's unit, `admit_<operation>`, which the start site asks before it hands
    the call over (a breach is `error.seam.contract` and nothing is started) and the checked caller asks again before

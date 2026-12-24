@@ -44,6 +44,11 @@ use sce_rust_tests::integration::waiting_seam_call::{
 /// names.
 const SESSION: &str = "asker-root";
 
+/// The incarnation every machine here is made with, which the identity of its
+/// call names beside its session's id, and which a child holds as its root's
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [0x5C; 16];
+
 /// The wall-clock moment the machine is saved at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
@@ -223,8 +228,9 @@ fn seen(engine: &Engine<Policy>) -> Vec<Vec<u8>> {
 /// runner over the host the machine holds.
 fn asking() -> (Engine<Policy>, Holding) {
     let runner = Holding::default();
-    let mut engine =
-        Engine::new(Policy::new_with_session_id(SESSION, Host::new()).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        Policy::new_with_identity(SESSION, INCARNATION, Host::new()).expect("an Nmtoken"),
+    );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(runner.clone());
     let Ok(()) = engine.initialize();
@@ -241,6 +247,7 @@ fn standing_in(engine: &Engine<Policy>) -> Vec<AskerState> {
 fn identity(start: u64) -> Vec<u8> {
     seam_call_identity(&HostInvokeRequest {
         session_id: SESSION.to_string(),
+        incarnation: Some(INCARNATION),
         invoke_id: "fetch".to_string(),
         start,
         ..HostInvokeRequest::default()
@@ -249,7 +256,9 @@ fn identity(start: u64) -> Vec<u8> {
 
 /// docs/adr/0243, D1, the order of work's step 3: the session is saved while
 /// the call runs and restored; the world sees a second start under the same
-/// identity; the completion is taken once. Red if the restore tells the
+/// identity, its session's incarnation in it; the completion is taken once. Red
+/// if the engine names the call by no incarnation (`perform_seam_call`), if a
+/// restore draws another, if the restore tells the
 /// document the call was interrupted (`start_restored_host_invokes` reading a
 /// call of a seam as a request SCE sent), if the identity reads the token, if
 /// a second completion of the start is taken, or if the body runs over a host
@@ -368,8 +377,9 @@ fn a_call_not_completed_within_its_bound_is_late() {
 #[test]
 fn a_call_whose_precondition_fails_is_never_handed_to_the_runner() {
     let runner = Holding::default();
-    let mut engine =
-        Engine::new(Policy::new_with_session_id(SESSION, Host::new()).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        Policy::new_with_identity(SESSION, INCARNATION, Host::new()).expect("an Nmtoken"),
+    );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(runner.clone());
     let Ok(()) = engine.initialize();
@@ -405,6 +415,7 @@ type Relay = RelayPolicy<Front>;
 fn child_identity(start: u64) -> Vec<u8> {
     seam_call_identity(&HostInvokeRequest {
         session_id: CHILD.to_string(),
+        incarnation: Some(INCARNATION),
         invoke_id: "fetch".to_string(),
         start,
         ..HostInvokeRequest::default()
@@ -415,7 +426,8 @@ fn child_identity(start: u64) -> Vec<u8> {
 /// served by a runner the host gave the root.
 fn relaying() -> (Engine<Relay>, Holding) {
     let runner = Holding::default();
-    let mut engine = Engine::new(Relay::new_with_session_id(ROOT, Front).expect("an Nmtoken"));
+    let mut engine =
+        Engine::new(Relay::new_with_identity(ROOT, INCARNATION, Front).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(runner.clone());
     let Ok(()) = engine.initialize();
@@ -514,8 +526,9 @@ fn a_child_sessions_call_is_started_again_through_the_runner_of_a_restored_root(
 fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
     let threads = SeamCallThreads::new(NonZeroUsize::new(2).expect("two"));
     let gate = Arc::new(Gate::default());
-    let mut engine =
-        Engine::new(Policy::new_with_session_id(SESSION, Host::gated(&gate)).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        Policy::new_with_identity(SESSION, INCARNATION, Host::gated(&gate)).expect("an Nmtoken"),
+    );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(threads.runner());
     let Ok(()) = engine.initialize();
@@ -559,6 +572,7 @@ fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
 fn identity_in(session: &str) -> Vec<u8> {
     seam_call_identity(&HostInvokeRequest {
         session_id: session.to_string(),
+        incarnation: Some(INCARNATION),
         invoke_id: "fetch".to_string(),
         start: 1,
         ..HostInvokeRequest::default()
@@ -568,8 +582,9 @@ fn identity_in(session: &str) -> Vec<u8> {
 /// A machine of the session `session` over `gate`'s world, asked, so its call
 /// is handed to `threads`.
 fn asking_on(threads: &SeamCallThreads, gate: &Arc<Gate>, session: &str) -> Engine<Policy> {
-    let mut engine =
-        Engine::new(Policy::new_with_session_id(session, Host::gated(gate)).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        Policy::new_with_identity(session, INCARNATION, Host::gated(gate)).expect("an Nmtoken"),
+    );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(threads.runner());
     let Ok(()) = engine.initialize();
