@@ -382,8 +382,13 @@ What was missing, read from the tree:
    of all the journals it follows, whose positions are one sequence (item 9 above), and `0` before the first, a position
    no entry has and a question may carry, since it waits for nothing. It is read as `_x.now_ms` is (ADR 0172, D3): under
    `_x`, written by no statement, the same for the whole of a turn, and in the turn an entry begins it is that entry's
-   own position. It is what the session's checkpoint already keeps (`Checkpoint::followed`), so a restored session reads
-   what it read before.
+   own position, unless the session took a later entry of another journal in first, past one a `sce:takes` (ADR 0243,
+   D5) held back. It is what the session's checkpoint already keeps (`Checkpoint::followed`), so a restored session
+   reads what it read before.
+   - **An entry begins a run of its own.** The pool tells the machine of an entry once what the machine was told before
+     it has run: an answer posted to it, a delayed send that came due, what its endpoint held for it. Those turns read
+     the position before the entry's, and when one of them leaves the state that takes the entry's journal the entry
+     waits, unread, as ADR 0243 D5 says of an entry no configuration takes.
    - **Why the greatest.** What a session decides depends on entries at or below that position alone, so a question that
      carries it waits for all of them, and a client that hands on each answer's position never sees an older state
      (monotonic reads, and writes that follow reads: Terry, Demers, Petersen, Spreitzer, Theimer and Welch, "Session
@@ -393,8 +398,10 @@ What was missing, read from the tree:
    - **An answer to a question that carried a position** may tell the greater of the two: the session has taken in every
      entry of its key up to the question's position, and `_x.position` is the last of them. The document says which.
 10. **Where `_x.position` is refused.** By every backend but Rust, by its name, as a document that reads the person is
-    (`generate/unsupported-feature`): no other core follows a journal. Where a deployment names the machine and the
-    machine follows nothing, `mesh/codegen-journal-mismatch` at the read, since it would read `0` for ever. A write to
+    (`generate/unsupported-feature`): no other core follows a journal. Generated with a deployment that gives it no
+    journal to follow, by `mesh/codegen-journal-mismatch` at the read, since it would read `0` for ever; and by the same
+    code, at the `<invoke>`, where a child the machine starts locally reads it at any depth, since a session's entries
+    are its own machine's: the parent hands the child the position by a `<param>`. A write to
     it and a read of it in an initial value, which no turn computes, are refused as those of `_x.now_ms` are. A formal
     model of the document is refused by its name (`formal/no-translation`), and a machine that reads it runs on the
     engine, not as a printed body.
@@ -410,7 +417,7 @@ What was missing, read from the tree:
 | No place for the notice | the sending session, once its window is full | `error.communication`, `backpressureDrop`; the envelope is read again |
 | The same positions on `https` and the other bindings | the client, or the host | as item 11 above says; nothing changes |
 | A position field no request and no such event declares, or of another type | the author | `mesh/deploy-invalid-sessions` |
-| `_x.position` in a machine that follows nothing | the author | `mesh/codegen-journal-mismatch` |
+| `_x.position` in a machine that follows nothing, or in a child a machine starts | the author | `mesh/codegen-journal-mismatch` |
 | `_x.position` on a backend other than Rust | the author | `generate/unsupported-feature` |
 | `_x.position` written, or read in an initial value | the author | as `_x.now_ms` |
 
