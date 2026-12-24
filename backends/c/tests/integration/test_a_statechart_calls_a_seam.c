@@ -475,8 +475,10 @@ static meter_caller_t *gauge_host_meter(void *user_data) {
 }
 
 // The machine gauge over a body that answers as answers says, run until it
-// ends or stands still: whether it ended, whether it is in the state want,
-// and the cabinet as the run left it.
+// ends or stands still: whether it ended, whether it ended at the state want or
+// stands in it, and the cabinet as the run left it. A run that ended left its
+// configuration empty, so the final it ended at is asked for, never whether the
+// machine is in it.
 static bool run_gauge(meter_answer_t answers, gauge_state_t want, bool *in_want, meter_world_t *cabinet) {
     meter_deployment_t deployment;
     memset(&deployment, 0, sizeof(deployment));
@@ -502,7 +504,7 @@ static bool run_gauge(meter_answer_t answers, gauge_state_t want, bool *in_want,
         gauge_step(&sm);
     }
     const bool over = gauge_is_in_final_state(&sm);
-    *in_want = gauge_in_state(&sm, want);
+    *in_want = over ? gauge_ended_in(&sm, want) : gauge_in_state(&sm, want);
     *cabinet = deployment.cabinet;
     gauge_destroy(&sm);
     return over;
