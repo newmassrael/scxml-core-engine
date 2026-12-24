@@ -14,6 +14,9 @@
 - Amended 2026-12-20, under the same order: D3's receiver loses nothing across a restore, so a restore from a checkpoint
   that is not clean tells a machine bound over the store no `restored` (SCE_MESH.md section 16.7 row 17), as it tells a
   binding that receives durably and a causal route none.
+- Amended 2026-12-25, by ADR 0116 (section "Amendment of 2026-12-25"): a session refuses, by a notice to the session
+  that sent it, an envelope whose `sessions.position_from` names a position that will not come, and D6 gives such a
+  notice places of its own.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -257,6 +260,11 @@ can come to name a binding the other does not.
   reservations; it cannot see what another process reserved and has not yet appended. A queue therefore holds at most
   `window` times the number of processes that send on it. The exact bound would take a write of the store per send,
   before the macrostep's own; the per-process bound costs nothing and is stated in `docs/SCE_SERVER_DEPLOY.md`.
+- **A notice of a refusal has places of its own** (amended 2026-12-25; ADR 0116, "Amendment of 2026-12-25", item 5).
+  The notice a session sends back for an envelope it refuses (`sendRefused`) is admitted while the queue holds fewer
+  than twice `window`, so that two machines that refuse each other's envelopes never wait for each other's places; one
+  that finds none leaves the envelope it answers in the queue, to be read again. A queue on which refusals are told
+  therefore holds at most twice `window` times the number of processes that send on it.
 - **Retention.** An envelope is deleted once the reader's mark passes it: unlike a journal, a queue keeps nothing taken
   in. There is no expiry: an envelope waits for its receiving key however long, as a command must.
 

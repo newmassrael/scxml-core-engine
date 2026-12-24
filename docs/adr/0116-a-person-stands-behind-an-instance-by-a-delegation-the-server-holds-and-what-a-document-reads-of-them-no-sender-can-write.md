@@ -7,6 +7,9 @@
 - Date: 2026-11-22
 - Amended (2026-11-28): decision 3 of "Decided while making a person cost nothing where none is read", as first
   written, contradicted D7 and is replaced; decisions 1, 2, 4 and 5 stand.
+- Amended (2026-12-25): D5's wait for a position is made on the store binding of ADR 0182 as on every other, a position
+  that will not come is told to the session that sent it, and a document reads the position its session has taken in
+  (section "Amendment of 2026-12-25"); items 8, 10 and 11 of "Decided while landing step 5" are extended there.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -110,6 +113,10 @@ that decides them, each with a position. A machine that decides keeps the facts 
 decision records the position it read. A request may carry the position an earlier answer told, and the machine waits
 until it has followed that far: so a content made after a removal is not judged by the list before it (Zanzibar's "new
 enemy"). SCE gives the stream, its order and its horizon; what a group means is the document's.
+
+(Amended 2026-12-25.) The machine waits so whichever binding the position came on, the store binding between two
+machines of one server among them, and the document reads the position its session has taken in, which is what an
+answer tells: section "Amendment of 2026-12-25: a position asked over the store, and the position a session tells".
 
 ### D6. A revocation is a write, and its bound is promised
 
@@ -311,6 +318,124 @@ a check is evaluated at a snapshot at least as fresh as the one the content's zo
     anything that is no request is told to the host (`PoolError::Unpositioned`).
 12. **A stop.** A stopping pool reads no further, so what still waits is answered `Unavailable` and carried again
     (ADR 0109, D10), and the stop does not wait for it until its deadline.
+
+## Amendment of 2026-12-25: a position asked over the store, and the position a session tells
+
+Asked for by a downstream consumer, whose browsers ask one keyed pool of a server and whose pools ask each other over
+the store (ADR 0182). It amends D5 and extends items 8, 10 and 11 above, and ADR 0182 D6 by the places of item 5.
+
+What was missing, read from the tree:
+
+- An envelope read from a queue was handed to its session without the position it carries being read
+  (`pool/queue.rs`, `Entry::input`), so a machine that waits for a browser's position decided a question of another
+  machine of the same server on whatever it had taken in: the "new enemy" D5 closes was open on the one binding between
+  the machines of a server.
+- No document could say a position. An answer has to carry one for the next question to ask from it, and only the
+  adapter that appended a fact, or a host outside the machine, knew any.
+
+### What is decided
+
+1. **An envelope of the store waits as any other does.** Where `sessions.position_from` is declared, the envelope a
+   session of a peer bound by `transport: store` sent is read for it as it is handed to its session. It waits in the
+   session's inbox until the pool's reader has passed the position (items 9 and 10). The later envelopes of the same
+   queue wait behind it: the session keeps one position for each queue, so one taken past it would make it a repeat,
+   and it would be dropped unread. Everything else, the entries the reader hands the session among them, is taken past
+   it. It is judged each time it is handed, so one handed again after a stop is judged by the horizon of that moment.
+2. **A position that will not come is refused by the session it was sent to.** The refusals are item 11's: a position
+   above the journal's horizon, and data the pool reads no position from, are `InvalidArgument`; a pool given no
+   journal answers `InternalError`. The session takes the envelope in and does nothing of it: its document is told
+   nothing, its position in the queue passes the envelope, and it sends the sending session a notice that names the
+   envelope and the reason. Position and notice are one write, the one that keeps the session's checkpoint (ADR 0182, D2
+   and D3). So a refusal is made once whatever stops, the fence of the session's lease decides between two processes
+   that judged one envelope at two horizons, the envelope leaves the queue as every envelope does, and the protocol of
+   `docs/formal/StoreQueue.tla` is as it was: a refusal is a session that takes a row in and sends one.
+3. **The sender is told by an event, and by its own send's id.** The notice is an envelope of a pattern of its own,
+   `sendRefused` (24, SCE_MESH.md section 13): `correlation_id` is the refused envelope's id, `subject` its send id,
+   `rpc_status` the class of the refusal and `rpc_error_message` the reason. A pattern of its own, because section 13
+   forbids a pattern that means two things, and a reply answers a request a machine still waits on. It never reaches a
+   document as the event it refuses: the session raises `error.communication` with the reason `sendRefused` (row 21 of
+   section 16.7), whose `_event.sendid` is the `id` of the `<send>` (the W3C recommendation, section 5.10.1: the error
+   of a failed send carries its send id) and whose data are `sendid`, `envelope_id`, `status`, `detail`, `target` and
+   `transport`. A row of its own, because `sendFailed` says a transport did not carry the send, which sending again can
+   mend, and this one was carried, read and refused, which sending again does not.
+4. **A notice is never refused.** It carries no position and none is read from it, so no notice answers a notice (the
+   rule of the empty return path of a delivery notice: RFC 5321 section 4.5.5, RFC 3464 section 2).
+5. **A notice has a place where a send has none.** ADR 0182's window admits a send while its queue holds fewer than
+   `window` envelopes; a notice is admitted while it holds fewer than twice as many. When the second bound is met too
+   the envelope is not refused yet: it stays in the queue and is read again, so what is owed to a sender that takes
+   nothing in stops at a bound, and the sender's own window then refuses what it sends (`backpressureDrop`). The second
+   half is what keeps two machines that refuse each other from waiting for each other's places: every envelope past the
+   first `window` of a queue is a notice, taking a notice in needs no place, and places for notices are given in the
+   order of the queue, so of the two queues at most one can begin with a refusal that finds no place (the argument of
+   the classes of buffers: Merlin and Schweitzer, "Deadlock avoidance in store-and-forward networks", IEEE Transactions
+   on Communications 28(3), 1980). Like the window it is counted per process.
+6. **What cannot be judged is not refused.** When the store does not answer its horizon the envelope is not handed: it
+   and the later ones of its key stay in the queue and are judged at the next reading (`Pool::read_queues`), and the
+   failure is told the host (`PoolError::Store`).
+7. **The sender's places come back.** The envelope refused is passed as one taken in is, so its place in the sender's
+   window returns however often such a position is sent. A test sends more of them than the window holds.
+8. **Where the deployment declares it.** `position_from` stays the one key (item 8 above). It is read from what a
+   machine bound over the store sends as from a request, so the field is to be declared by a request the machine serves
+   or by an event such a machine's document sends it, and is a `uint64` or an `optional<uint64>` in each that declares
+   it. A field that is neither is refused under the code of item 8, `mesh/deploy-invalid-sessions`.
+9. **A document reads `_x.position`.** It is a `uint64`: the greatest position of the entries the session has taken in,
+   of all the journals it follows, whose positions are one sequence (item 9 above), and `0` before the first, a position
+   no entry has and a question may carry, since it waits for nothing. It is read as `_x.now_ms` is (ADR 0172, D3): under
+   `_x`, written by no statement, the same for the whole of a turn, and in the turn an entry begins it is that entry's
+   own position. It is what the session's checkpoint already keeps (`Checkpoint::followed`), so a restored session reads
+   what it read before.
+   - **Why the greatest.** What a session decides depends on entries at or below that position alone, so a question that
+     carries it waits for all of them, and a client that hands on each answer's position never sees an older state
+     (monotonic reads, and writes that follow reads: Terry, Demers, Petersen, Spreitzer, Theimer and Welch, "Session
+     guarantees for weakly consistent replicated data", PDIS 1994). It is not a promise that every entry below it was
+     taken in: `sce:takes` (ADR 0243, D5) may hold one back. What a decision had read of each journal is the fact's own
+     read set (item 7 above).
+   - **An answer to a question that carried a position** may tell the greater of the two: the session has taken in every
+     entry of its key up to the question's position, and `_x.position` is the last of them. The document says which.
+10. **Where `_x.position` is refused.** By every backend but Rust, by its name, as a document that reads the person is
+    (`generate/unsupported-feature`): no other core follows a journal. Where a deployment names the machine and the
+    machine follows nothing, `mesh/codegen-journal-mismatch` at the read, since it would read `0` for ever. A write to
+    it and a read of it in an initial value, which no turn computes, are refused as those of `_x.now_ms` are. A formal
+    model of the document is refused by its name (`formal/no-translation`), and a machine that reads it runs on the
+    engine, not as a printed body.
+
+### What is refused, and how it is told
+
+| What | Told | As |
+|---|---|---|
+| A position above the horizon, from a machine bound over the store | the sending session | `error.communication`, `sendRefused`, `status` `invalidArgument` |
+| Data with no unsigned integer in the field, or in a codec the pool does not read | the sending session | the same |
+| A pool given no journal (`Pool::follow_from`) | the sending session | the same, `status` `internalError` |
+| A store that does not answer its horizon | the host | `PoolError::Store`; the envelope is read again |
+| No place for the notice | the sending session, once its window is full | `error.communication`, `backpressureDrop`; the envelope is read again |
+| The same positions on `https` and the other bindings | the client, or the host | as item 11 above says; nothing changes |
+| A position field no request and no such event declares, or of another type | the author | `mesh/deploy-invalid-sessions` |
+| `_x.position` in a machine that follows nothing | the author | `mesh/codegen-journal-mismatch` |
+| `_x.position` on a backend other than Rust | the author | `generate/unsupported-feature` |
+| `_x.position` written, or read in an initial value | the author | as `_x.now_ms` |
+
+### What each engine does
+
+The store binding and the keyed pool are the Rust host core's alone; every other backend refuses both by name
+(`mesh/codegen-unsupported-transport`, `mesh/codegen-keyed-pool-unsupported`), as before. The pattern and the reason
+join the vocabularies every core is generated from. A core that meets the pattern on a binding that is not the store's
+drops it, as it drops the patterns of a published value: it is no message of that binding. The C++ router carries no
+store binding, so its `PatternKind` leaves 24 out as it leaves 22 out, and its table of the catalogue has row 21, which
+it never raises.
+
+### What was considered and not taken
+
+- **The pool answers in the session's place**, by a write that deletes the row and appends the notice, as it answers a
+  client's request whose session it does not start. Nothing then decides between two processes whose horizons differ:
+  one may refuse a row while the other's session waits for it. The session's write is the one place both meet. The price
+  is that a refused envelope starts the session of a key the store holds nothing for, as every other envelope of a queue
+  does.
+- **A reply (`rpcReply`) with a failure status.** Nothing on a store binding waits for a reply (ADR 0182, D5).
+- **The position of the mark, or of the question, in `_x.position`.** The mark is the pool's and moves inside a turn;
+  the question's position is in its own data, and a checkpoint would have to keep the greater of the two for a restore
+  to read the same.
+- **One position for each journal.** The positions of a store are one sequence, so one number names a point of all of
+  them (item 9 above); the read set, which an auditor needs, is recorded beside the fact (item 7 above).
 
 ## Decided while making a person cost nothing where none is read
 
