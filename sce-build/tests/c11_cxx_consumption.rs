@@ -388,6 +388,87 @@ fn generated_c11_algorithm_header_with_a_restricted_place_compiles_as_cxx17_and_
     );
 }
 
+/// The probes a read of a C11 map looks a key up by (`SCE_MAP_KEY_*`,
+/// `sce/c/forge/map.h`) write, in a C++ unit, the canonical bytes of the value
+/// they are made of.
+///
+/// A generated algorithm that reads a map is an inline function of its header,
+/// so a C++ unit that includes the header compiles its probes. In C a probe is
+/// the address of a compound literal; C++ has none and takes the address of no
+/// temporary, so there each is an object that answers the address of the value
+/// it holds. The program compares each probe with a key a map holds, under C++17
+/// and under ISO C++20 with every warning an error. Red where a probe is a
+/// compound literal again, or where it answers another value or the address of
+/// one that is gone.
+#[test]
+fn the_probes_of_a_c_map_key_read_the_same_key_in_cxx() {
+    const PROGRAM: &str = r#"#include "sce/c/forge/map.h"
+
+#include <cstdio>
+
+static int failures = 0;
+
+static void expect(bool held, const char *what) {
+    if (!held) {
+        std::fprintf(stderr, "%s\n", what);
+        ++failures;
+    }
+}
+
+int main() {
+    const uint16_t seven = 7u;
+    const int32_t minus_one = -1;
+    const bool yes = true;
+    const char *red = "red";
+    const uint8_t octets[] = {0x00u, 0xffu};
+    const sce_forge_bytes_view_t two = {octets, sizeof(octets)};
+    expect(sce_map_same_key(&seven, sce_map_key_uint16, SCE_MAP_KEY_UINT(7), sce_map_key_uint64), "the probe of 7");
+    expect(!sce_map_same_key(&seven, sce_map_key_uint16, SCE_MAP_KEY_UINT(8), sce_map_key_uint64), "the probe of 8");
+    expect(sce_map_same_key(&minus_one, sce_map_key_int32, SCE_MAP_KEY_INT(-1), sce_map_key_int64), "the probe of -1");
+    expect(sce_map_same_key(&yes, sce_map_key_bool, SCE_MAP_KEY_BOOL(true), sce_map_key_bool), "the probe of true");
+    expect(!sce_map_same_key(&yes, sce_map_key_bool, SCE_MAP_KEY_BOOL(false), sce_map_key_bool), "the probe of false");
+    expect(sce_map_same_key(&red, sce_map_key_text_at, SCE_MAP_KEY_TEXT("red"), sce_map_key_text_at),
+           "the probe of a text");
+    expect(!sce_map_same_key(&red, sce_map_key_text_at, SCE_MAP_KEY_TEXT("blue"), sce_map_key_text_at),
+           "the probe of another text");
+    expect(sce_map_same_key(&two, sce_map_key_bytes_view, SCE_MAP_KEY_BYTES(two), sce_map_key_bytes_view),
+           "the probe of a byte string");
+    return failures == 0 ? 0 : 1;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("probes.cpp");
+    std::fs::write(&source, PROGRAM).expect("write the program");
+    for (label, options) in [
+        ("C++17", &["-std=c++17"][..]),
+        ("C++20", &PEDANTIC_CXX20[..]),
+    ] {
+        let program = dir.path().join(format!("probes_{}", &label[3..]));
+        let mut command = Command::new(cxx_compiler());
+        command.args(options);
+        for inc in published_include_dirs() {
+            command.arg(format!("-I{}", inc.display()));
+        }
+        let built = command
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .expect("run the C++ compiler");
+        assert!(
+            built.status.success(),
+            "a {label} unit that looks a key of a C map up does not compile:\n{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(&program).output().expect("run the program");
+        assert!(
+            ran.status.success(),
+            "a probe made in {label} reads another key than the value it is made of:\n{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
 /// `SCE_STATIC_ASSERT` diagnoses a false condition in both languages.
 ///
 /// A macro that expands to nothing would satisfy every "compiles as

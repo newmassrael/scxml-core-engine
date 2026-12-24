@@ -386,12 +386,46 @@ static inline void sce_map_key_bytes_view(const void *key, sce_map_sink_t *sink)
  * of its sign (`sce_map_key_int64`, `sce_map_key_uint64`), a value of an enum as the
  * unsigned number its constant carries (`sce_map_key_uint64`), a `bool`
  * (`sce_map_key_bool`), a text (`sce_map_key_text_at`) and a byte string, a buffer or
- * a view (`sce_map_key_bytes_view`). C code only: each is a compound literal. */
+ * a view (`sce_map_key_bytes_view`).
+ *
+ * In C each is the address of a compound literal. A generated algorithm is an inline
+ * function of its header, which a C++ unit includes, and C++ has no compound literal and
+ * takes the address of no temporary: there each is an object of the expression that
+ * answers the address of the value it holds, and lasts as long as the expression does. */
+#ifdef __cplusplus
+#define SCE_MAP_PROBE_(name, type)                                                                                     \
+    struct name {                                                                                                      \
+        type held;                                                                                                     \
+        const type *at() const {                                                                                       \
+            return &held;                                                                                              \
+        }                                                                                                              \
+    };
+SCE_MAP_PROBE_(sce_map_int_probe_t, int64_t)
+SCE_MAP_PROBE_(sce_map_uint_probe_t, uint64_t)
+SCE_MAP_PROBE_(sce_map_bool_probe_t, bool)
+SCE_MAP_PROBE_(sce_map_bytes_probe_t, sce_forge_bytes_view_t)
+#undef SCE_MAP_PROBE_
+
+struct sce_map_text_probe_t {
+    const char *held;
+
+    const char *const *at() const {
+        return &held;
+    }
+};
+
+#define SCE_MAP_KEY_INT(value) (sce_map_int_probe_t{(int64_t)(value)}.at())
+#define SCE_MAP_KEY_UINT(value) (sce_map_uint_probe_t{(uint64_t)(value)}.at())
+#define SCE_MAP_KEY_BOOL(value) (sce_map_bool_probe_t{(value)}.at())
+#define SCE_MAP_KEY_TEXT(value) (sce_map_text_probe_t{(value)}.at())
+#define SCE_MAP_KEY_BYTES(value) (sce_map_bytes_probe_t{{(value).data, (value).len}}.at())
+#else
 #define SCE_MAP_KEY_INT(value) (&(const int64_t){(int64_t)(value)})
 #define SCE_MAP_KEY_UINT(value) (&(const uint64_t){(uint64_t)(value)})
 #define SCE_MAP_KEY_BOOL(value) (&(const bool){(value)})
 #define SCE_MAP_KEY_TEXT(value) (&(const char *const){(value)})
 #define SCE_MAP_KEY_BYTES(value) (&(const sce_forge_bytes_view_t){(value).data, (value).len})
+#endif
 
 /* How many bytes a key writes. */
 typedef struct {
