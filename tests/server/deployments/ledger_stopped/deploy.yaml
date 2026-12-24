@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The ledger served to a durable client by a server that is stopped in order: a
+# session stays in memory longer than a run, so that the stop is what saves it.
+#
+# A lease lasts longer than a run, so that no live session spends a write on
+# renewing it; a server started again takes its leases over at once, under the
+# same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      ledger:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 600000 }
+        journal: true
+        bindings:
+          "#client":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            receipt: durable
+            mailbox: 65536
+            retain_ms: 600000
+    servers:
+      ledger_stopped:
+        machines: [ledger]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        persistence: checkpoint
+        bindings:
+          "#ledger": { transport: https, url: "http://127.0.0.1:9441", authenticator: install, receipt: durable }

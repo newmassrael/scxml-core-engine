@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What ledger.scxml sends the client at a moment a request asked it to
+  (ledger_take.scxml): the session's key, the request's tag with which of its
+  moments this is (`<tag>.<n>`, counted from 0), and that moment.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="ledger_reminded"
+       sce:event-name="reminded">
+  <datamodel>
+    <data id="key" sce:type="string[32]" sce:direction="in"/>
+    <data id="tag" sce:type="string[80]" sce:direction="in"/>
+    <data id="due_ms" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

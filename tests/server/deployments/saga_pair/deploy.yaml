@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The orders and the stock (docs/adr/0182) served by two processes of one
+# store, one of which stalls past its lease: a lease is short and renewed
+# often, and a session stays in memory, and so leased, until its process
+# stalls.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      orders:
+        source: ../../documents/orders.scxml
+        sessions: { key_from: data.key, idle_ms: 600000 }
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+          "#stock": { transport: store, window: 1024 }
+      stock:
+        source: ../../documents/stock.scxml
+        sessions: { key_from: data.item, idle_ms: 600000 }
+        bindings:
+          "#orders": { transport: store }
+    servers:
+      saga_pair:
+        machines: [orders, stock]
+        lease: { ttl_ms: 1500, renew_every_ms: 500 }
+        store: clear
+        stop_within_ms: 20000
+        read_every_ms: 20
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#orders": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }

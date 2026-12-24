@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  An order of orders.scxml that ended without being confirmed lets go of the
+  unit an item of stock.scxml held for it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="stock_release"
+       sce:event-name="stock.release">
+  <datamodel>
+    <data id="item" sce:type="string[32]" sce:direction="in"/>
+    <data id="order" sce:type="string[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

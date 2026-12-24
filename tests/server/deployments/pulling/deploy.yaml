@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The puller (docs/adr/0243, D2 to D4; tests/server/documents/puller.scxml)
+# served over the scripted source of tests/server/src/pulling.rs, the body and
+# the world of its seam. After how many pulls the source compacts its log is a
+# value of the server's configuration.
+#
+# A session is saved and dropped from memory 300 ms after its last event, so
+# that a run loads each many times. A lease lasts longer than a run, so that no
+# live session spends a write on renewing it; a server started again takes its
+# leases over at once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      puller:
+        source: ../../documents/puller.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+    servers:
+      pulling:
+        machines: [puller]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+        seams: { tracker: { body: "crate::pulling::Pages", world: "crate::pulling::World" } }
+        seam_threads: 2
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#puller": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }
+streams:
+  tickets:
+    schemas: [../../documents/item_changed.scxml]
+    pull: puller

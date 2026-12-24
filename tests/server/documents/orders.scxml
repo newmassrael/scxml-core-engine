@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The orders of a saga over two keyed pools of one store (docs/adr/0182): a
+  session per order, which reserves the items of the order one after another at
+  their sessions of the stock (stock.scxml), each step one session's
+  transaction (Garcia-Molina and Salem, "Sagas", SIGMOD 1987).
+
+  The client is answered at once. The order then asks the item it is at for a
+  unit and waits in `reserving` for the answer: a unit held takes it to the
+  next item, and past the last one it is `confirmed`. An item that has none
+  left ends it `refused`, and a reserve the binding refused to take, its
+  queue's window full (docs/adr/0182, D6), ends it `unsent`; either gives back
+  every unit held for it. How it ended is sent to the client.
+
+  An order that waits reads error.communication as its reserve unsent. A
+  document of sce-static cannot read which row of SCE_MESH.md section 16.7 the
+  event is, and two others may reach an order: its answer refused because the
+  client's mailbox is full (row 9), and a client away for longer than its
+  binding's `absence_ms:`, which is told to every session (row 1). A deployment
+  of this document leaves its client room for both.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="orders">
+  <sce:import kind="event-schema" src="order_place.scxml" as="Place"/>
+  <sce:import kind="event-schema" src="order_placed.scxml" as="Placed"/>
+  <sce:import kind="event-schema" src="order_settled.scxml" as="Settled"/>
+  <sce:import kind="event-schema" src="stock_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="stock_reserved.scxml" as="Reserved"/>
+  <sce:import kind="event-schema" src="stock_refused.scxml" as="Refused"/>
+  <sce:import kind="event-schema" src="stock_release.scxml" as="Release"/>
+  <datamodel>
+    <data id="key" sce:type="string[32]" expr="''"/>
+    <data id="items" sce:type="list&lt;string[32]&gt;[4]"/>
+    <!-- The items that hold a unit for the order: the first of `items`, in their order. -->
+    <data id="reserved" sce:type="list&lt;string[32]&gt;[4]"/>
+    <!-- How many requests to place the order reached the session. -->
+    <data id="placed" sce:type="uint32" expr="0"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.order" target="reserving">
+      <assign location="key" expr="_event.data.key"/>
+      <assign location="items" expr="_event.data.items"/>
+      <assign location="placed" expr="1"/>
+      <send target="#client" event="service.response.order">
+        <param name="key" expr="key"/>
+        <param name="accepted" expr="true"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="taken" initial="reserving">
+    <transition event="service.request.order">
+      <assign location="placed" expr="placed + 1"/>
+      <send target="#client" event="service.response.order">
+        <param name="key" expr="key"/>
+        <param name="accepted" expr="false"/>
+      </send>
+    </transition>
+
+    <state id="reserving">
+      <onentry>
+        <if cond="len(reserved) &lt; len(items)">
+          <send target="#stock" event="stock.reserve">
+            <param name="item" expr="items[len(reserved)]"/>
+            <param name="order" expr="key"/>
+          </send>
+        </if>
+      </onentry>
+      <transition cond="len(reserved) === len(items)" target="confirmed"/>
+      <transition event="stock.reserved" cond="_event.data.item === items[len(reserved)]" target="reserving">
+        <sce:append target="reserved" expr="_event.data.item"/>
+      </transition>
+      <transition event="stock.refused" cond="_event.data.item === items[len(reserved)]" target="refused"/>
+      <transition event="error.communication" target="unsent"/>
+    </state>
+
+    <state id="confirmed">
+      <onentry>
+        <send target="#client" event="settled">
+          <param name="key" expr="key"/>
+          <param name="outcome" expr="'confirmed'"/>
+        </send>
+      </onentry>
+    </state>
+
+    <!-- The order ended without its items: every unit held for it is given back. -->
+    <state id="compensated" initial="refused">
+      <onentry>
+        <foreach array="reserved" item="held">
+          <send target="#stock" event="stock.release">
+            <param name="item" expr="held"/>
+            <param name="order" expr="key"/>
+          </send>
+        </foreach>
+      </onentry>
+      <state id="refused">
+        <onentry>
+          <send target="#client" event="settled">
+            <param name="key" expr="key"/>
+            <param name="outcome" expr="'refused'"/>
+          </send>
+        </onentry>
+      </state>
+      <state id="unsent">
+        <onentry>
+          <send target="#client" event="settled">
+            <param name="key" expr="key"/>
+            <param name="outcome" expr="'unsent'"/>
+          </send>
+        </onentry>
+      </state>
+    </state>
+  </state>
+</scxml>

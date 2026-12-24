@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A server of the parts the other deployments of the suite leave out, so that
+# what the generator writes of each is compiled and run: a sealed store, three
+# addresses, each under an authenticator of its own, one that signs its answers,
+# a key registered for its visitor, the host operations with the destinations,
+# the exchanges and the audit log they are held to, and values of a deployment
+# given here and in a file.
+#
+# The lobby's peer is another machine than the desk's: a server keeps one pin of
+# a name, so one name is not proved to it by a secret and by a key.
+#
+# The one destination is an archive the desk is not told of: the address the
+# desk is given is one the server may not reach, so a run sends no request.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      desk:
+        source: ../../documents/desk.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        config: { clerk: "the front desk", archive: "https://elsewhere.example/notes" }
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+      gate:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        journal: true
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9442", authenticator: mtls }
+      lobby:
+        source: ../../documents/lobby.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        config_file: lobby.json
+        bindings:
+          "#visitor": { transport: https, listen: "127.0.0.1:9443", authenticator: key, sign: whole-lobby }
+    servers:
+      whole:
+        machines: [desk, gate, lobby]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: sealed
+        stop_within_ms: 20000
+        key_pins: registered
+        destinations: [{ url: "https://archive.example", reaching: ["10.0.0.0/8"] }]
+        exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+        audit: { notes: { checkpoint_every: 2, retain_days: 30, personal: pseudonymised } }
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#desk": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }
+          "#gate": { transport: https, url: "https://127.0.0.1:9442", authenticator: mtls }
+      visitor:
+        source: ../../documents/client.scxml
+        bindings:
+          "#lobby": { transport: https, url: "https://127.0.0.1:9443", authenticator: key, verify: whole }

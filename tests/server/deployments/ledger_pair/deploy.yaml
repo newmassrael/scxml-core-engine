@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The ledger served by two processes of one store, one of which stalls past its
+# lease: a lease is short and renewed often, and a session stays in memory, and
+# so leased, until its process stalls.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      ledger:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 600000 }
+        journal: true
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+    servers:
+      ledger_pair:
+        machines: [ledger]
+        lease: { ttl_ms: 1500, renew_every_ms: 500 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#ledger": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }

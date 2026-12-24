@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The ledger of tests/server: a session per key that records each tag a client
+  asks it to, answers the tag's position among those it recorded, and reminds
+  the client of the tag at each moment the request names. What it recorded is
+  one half of what a run asks of the store afterwards; the other is what its
+  client was answered.
+
+  It says each tag it takes into its journal as the fact ledger.taken, which
+  the view follows (view.scxml).
+
+  A moment is of the Unix epoch, as the clock of a session is (_x.now_ms), so
+  a reminder is due when the request says it is, whenever the session takes the
+  request in; one past is due at once.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="ledger">
+  <sce:import kind="event-schema" src="ledger_take.scxml" as="Take"/>
+  <sce:import kind="event-schema" src="ledger_answer.scxml" as="Answer"/>
+  <sce:import kind="event-schema" src="ledger_reminded.scxml" as="Reminded"/>
+  <sce:import kind="event-schema" src="ledger_taken.scxml" as="Taken"/>
+  <datamodel>
+    <data id="taken" sce:type="list&lt;string[64]&gt;[128]"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.take">
+      <sce:append target="taken" expr="_event.data.tag"/>
+      <send target="#client" event="service.response.take">
+        <param name="tag" expr="_event.data.tag"/>
+        <param name="position" expr="len(taken)"/>
+      </send>
+      <foreach array="_event.data.due_ms" item="due" index="n">
+        <send target="#client" event="reminded" delayexpr="saturatingSub(due, _x.now_ms) + 'ms'">
+          <param name="key" expr="_event.data.key"/>
+          <param name="tag" expr="_event.data.tag + '.' + n"/>
+          <param name="due_ms" expr="due"/>
+        </send>
+      </foreach>
+      <send type="sce:journal" event="ledger.taken">
+        <param name="key" expr="_event.data.key"/>
+        <param name="tag" expr="_event.data.tag"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

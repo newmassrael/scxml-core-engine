@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The seam puller.scxml pulls its changes through (docs/adr/0243, D2): below it
+  is the scripted source of tests/server/src/pulling.rs, which holds a log of
+  the changes of each key's items. `changes` answers those after the cursor,
+  at most `most` in a page.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tracker">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="changed"/>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="changed">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:param name="key" type="string[32]"/>
+    <sce:param name="most" type="uint16"/>
+    <sce:returns within="5000000us"/>
+    <sce:require cond="most &gt; 0"/>
+  </sce:operation>
+</scxml>

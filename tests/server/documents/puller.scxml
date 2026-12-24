@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The puller of tests/server (docs/adr/0243, D2 to D4): a session per key that
+  pulls one page of the changes of that key's source (tracker.scxml) into the
+  observed stream tickets for each request a client sends, and answers the
+  request with what became of the pull.
+
+  A pull is a call of a seam that waits, so its request is answered in a later
+  macrostep than the one that took it: `asked` keeps the ids of the requests
+  not answered, the one being pulled for first (sce:answers). A pull whose call
+  broke its contract or was not completed in time is answered `unavailable`;
+  the cursor is then where it was.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="puller">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
+  <sce:import kind="event-schema" src="puller_pull.scxml" as="Pull"/>
+  <sce:import kind="event-schema" src="puller_answer.scxml" as="Answer"/>
+  <datamodel>
+    <data id="key" sce:type="string[32]" expr="''"/>
+    <data id="asked" sce:type="list&lt;string[36]&gt;[16]"/>
+    <!-- What `asked` is without its first, while it is rebuilt. -->
+    <data id="rest" sce:type="list&lt;string[36]&gt;[16]"/>
+    <data id="outcome" sce:type="enum:pull_outcome" expr="pull_outcome.unavailable"/>
+    <data id="changes" sce:type="uint16" expr="0"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="service.request.pull" target="pulling">
+      <assign location="key" expr="_event.data.key"/>
+      <sce:append target="asked" expr="_event.invokeid"/>
+    </transition>
+  </state>
+
+  <state id="pulling">
+    <invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="tickets">
+      <param name="key" expr="key"/>
+      <param name="most" expr="8"/>
+    </invoke>
+    <transition event="service.request.pull">
+      <sce:append target="asked" expr="_event.invokeid"/>
+    </transition>
+    <transition event="done.invoke.pull" target="answering">
+      <assign location="outcome" expr="_event.data.outcome"/>
+      <assign location="changes" expr="_event.data.changes"/>
+    </transition>
+    <transition event="error.seam.contract error.seam.timeout" target="answering">
+      <assign location="outcome" expr="pull_outcome.unavailable"/>
+      <assign location="changes" expr="0"/>
+    </transition>
+  </state>
+
+  <!-- The first request of `asked` is answered and let go, and the next one pulled for. -->
+  <state id="answering">
+    <onentry>
+      <send target="#client" event="service.response.pull" sce:answers="asked[0]">
+        <param name="outcome" expr="outcome"/>
+        <param name="changes" expr="changes"/>
+      </send>
+      <sce:clear target="rest"/>
+      <foreach array="asked" item="each" index="n">
+        <if cond="n &gt; 0">
+          <sce:append target="rest" expr="each"/>
+        </if>
+      </foreach>
+      <assign location="asked" expr="rest"/>
+      <sce:clear target="rest"/>
+    </onentry>
+    <transition cond="len(asked) &gt; 0" target="pulling"/>
+    <transition target="idle"/>
+  </state>
+</scxml>

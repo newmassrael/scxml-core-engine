@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The answer to service.request.order (order_place.scxml), at once: whether the
+  session placed the order with this request. A second request of an order that
+  reached its session places nothing.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="order_placed"
+       sce:event-name="service.response.order">
+  <datamodel>
+    <data id="key" sce:type="string[32]" sce:direction="in"/>
+    <data id="accepted" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

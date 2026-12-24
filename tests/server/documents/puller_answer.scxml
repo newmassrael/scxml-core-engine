@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The answer to service.request.pull (puller_pull.scxml): what became of the
+  pull, and how many changes its page held.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="puller_answer"
+       sce:event-name="service.response.pull">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:pull_outcome" sce:direction="in"/>
+    <data id="changes" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

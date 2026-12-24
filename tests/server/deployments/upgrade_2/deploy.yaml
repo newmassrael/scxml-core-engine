@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The next version of the document a server is upgraded between in place
+# (docs/adr/0109, D11; tests/server/documents/server_upgrade_2.scxml), served
+# to a durable client from the store the first version (upgrade_1) left.
+#
+# A session stays in memory until the stop saves it. A lease lasts longer than
+# a run, so that no live session spends a write on renewing it; a server
+# started again takes its leases over at once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      upgrade:
+        source: ../../documents/server_upgrade_2.scxml
+        sessions: { key_from: data.key, idle_ms: 600000 }
+        bindings:
+          "#client":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            receipt: durable
+            mailbox: 65536
+            retain_ms: 600000
+    servers:
+      upgrade_2:
+        machines: [upgrade]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        persistence: checkpoint
+        bindings:
+          "#upgrade": { transport: https, url: "http://127.0.0.1:9441", authenticator: install, receipt: durable }

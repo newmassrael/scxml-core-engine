@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The view of the ledger's journal (docs/adr/0114, D4): a session per key of
+  the ledger (ledger.scxml) that takes in every fact its session of that key
+  said, in the order said, and holds the tags. A deployment names the ledger in
+  its `follows:`.
+
+  A request to count them may name a position of the journal, which the pool
+  has the session read through before it hands the request over
+  (`sessions.position_from`, docs/adr/0116, D5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="reading" datamodel="sce-static" name="view">
+  <sce:import kind="event-schema" src="ledger_taken.scxml" as="Taken"/>
+  <sce:import kind="event-schema" src="view_count.scxml" as="Count"/>
+  <sce:import kind="event-schema" src="view_counted.scxml" as="Counted"/>
+  <datamodel>
+    <data id="taken" sce:type="list&lt;string[64]&gt;[128]"/>
+  </datamodel>
+
+  <state id="reading">
+    <transition event="ledger.taken">
+      <sce:append target="taken" expr="_event.data.tag"/>
+    </transition>
+    <transition event="service.request.count">
+      <send target="#client" event="service.response.count">
+        <param name="taken" expr="len(taken)"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

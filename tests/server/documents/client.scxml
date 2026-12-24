@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The client of every server tests/server deploys, as a deployment names it: it
+  takes what a server sends it. The suite plays its part with a program
+  (tests/server/src/client.rs), which draws what it asks from a seed.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="taking" datamodel="sce-static" name="client">
+  <state id="taking">
+    <transition event="service.response opened reminded settled filed"/>
+  </state>
+</scxml>

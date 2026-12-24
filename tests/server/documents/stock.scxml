@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The stock the orders of orders.scxml reserve: a session per item, which holds
+  a unit for each of at most five orders (the capacity of `held`). A reserve is
+  answered where it came from, the session of the order (docs/adr/0182, D4):
+  `stock.reserved` while a unit is left, `stock.refused` when none is. A
+  release gives the order's unit back.
+
+  It keeps every order whose reserve or release it took in, in the order taken
+  in, so that one taken in twice is in the state it leaves.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="stock">
+  <sce:import kind="event-schema" src="stock_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="stock_reserved.scxml" as="Reserved"/>
+  <sce:import kind="event-schema" src="stock_refused.scxml" as="Refused"/>
+  <sce:import kind="event-schema" src="stock_release.scxml" as="Release"/>
+  <datamodel>
+    <data id="held" sce:type="list&lt;string[32]&gt;[5]"/>
+    <data id="reserves" sce:type="list&lt;string[32]&gt;[128]"/>
+    <data id="releases" sce:type="list&lt;string[32]&gt;[128]"/>
+    <!-- What `held` is without the order a release names, while it is rebuilt. -->
+    <data id="rest" sce:type="list&lt;string[32]&gt;[5]"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="stock.reserve" cond="len(held) &lt; 5">
+      <sce:append target="reserves" expr="_event.data.order"/>
+      <sce:append target="held" expr="_event.data.order"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://orders/{instance}" event="stock.reserved">
+        <param name="item" expr="_event.data.item"/>
+        <param name="order" expr="_event.data.order"/>
+      </send>
+    </transition>
+    <transition event="stock.reserve">
+      <sce:append target="reserves" expr="_event.data.order"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://orders/{instance}" event="stock.refused">
+        <param name="item" expr="_event.data.item"/>
+        <param name="order" expr="_event.data.order"/>
+      </send>
+    </transition>
+    <transition event="stock.release">
+      <sce:append target="releases" expr="_event.data.order"/>
+      <sce:clear target="rest"/>
+      <foreach array="held" item="holding">
+        <if cond="holding !== _event.data.order">
+          <sce:append target="rest" expr="holding"/>
+        </if>
+      </foreach>
+      <assign location="held" expr="rest"/>
+      <sce:clear target="rest"/>
+    </transition>
+  </state>
+</scxml>

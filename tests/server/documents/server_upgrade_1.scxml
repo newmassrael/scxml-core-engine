@@ -28,6 +28,10 @@
   <sce:import kind="event-schema" src="upgrade_signed.scxml" as="Signed"/>
   <sce:import kind="event-schema" src="upgrade_sealed.scxml" as="Sealed"/>
   <sce:import kind="event-schema" src="upgrade_read.scxml" as="Read"/>
+  <sce:import kind="event-schema" src="upgrade_ask_read.scxml" as="AskRead"/>
+  <sce:import kind="event-schema" src="upgrade_ask_recheck.scxml" as="AskRecheck"/>
+  <sce:import kind="event-schema" src="upgrade_ask_close.scxml" as="AskClose"/>
+  <sce:import kind="event-schema" src="upgrade_ask_end.scxml" as="AskEnd"/>
   <sce:import kind="event-schema" src="upgrade_note_1.scxml" as="Note"/>
   <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml" as="Verify1Request"/>
   <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml" as="Verify1Result"/>

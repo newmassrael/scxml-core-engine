@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The ledger served to a client whose binding is durable (docs/adr/0109, D10):
+# every reply and every reminder is kept in the store's outbox until the client
+# acknowledges it, so a server killed after a send is due still owes it. The
+# window is one no run fills, and the retain one no run reaches.
+#
+# A session is saved and dropped from memory 300 ms after its last event, so
+# that a run loads each many times. A lease lasts longer than a run, so that no
+# live session spends a write on renewing it; a server started again takes its
+# leases over at once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      ledger:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        journal: true
+        bindings:
+          "#client":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            receipt: durable
+            mailbox: 65536
+            retain_ms: 600000
+    servers:
+      ledger_durable:
+        machines: [ledger]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        persistence: checkpoint
+        bindings:
+          "#ledger": { transport: https, url: "http://127.0.0.1:9441", authenticator: install, receipt: durable }

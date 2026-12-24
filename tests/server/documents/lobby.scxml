@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A lobby that greets the visitor who comes in with the words of its deployment,
+  which a file the server reads at its start holds (config_file:).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="lobby">
+  <sce:import kind="event-schema" src="lobby_enter.scxml" as="Enter"/>
+  <sce:import kind="event-schema" src="lobby_entered.scxml" as="Entered"/>
+  <datamodel>
+    <data id="greeting" sce:type="string[64]" sce:from="deployment"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.enter">
+      <send target="#visitor" event="service.response.enter">
+        <param name="key" expr="_event.data.key"/>
+        <param name="greeting" expr="greeting"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

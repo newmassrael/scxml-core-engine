@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The ledger and the view of its journal (docs/adr/0114), each served by a
+# program of its own from the one store the journal is in: the ledger's process
+# and the view's are killed apart.
+#
+# A session is saved and dropped from memory 300 ms after its last event, so
+# that a run loads each many times. A lease lasts longer than a run, so that no
+# live session spends a write on renewing it; a server started again takes its
+# leases over at once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      ledger:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        journal: true
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+      view:
+        source: ../../documents/view.scxml
+        sessions: { key_from: data.key, idle_ms: 300, position_from: data.after }
+        follows: [ledger]
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9442", authenticator: install, rate: none }
+    servers:
+      journaled:
+        machines: [ledger]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+      view:
+        machines: [view]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+        read_every_ms: 20
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#ledger": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }
+          "#view": { transport: https, url: "http://127.0.0.1:9442", authenticator: install }

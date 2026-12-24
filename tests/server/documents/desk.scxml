@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A desk that files notes with the operations of its host: it keeps each in the
+  audit log, posts a copy of it to the archive its deployment names, and tells
+  the client what became of both. It files one note at a time.
+
+  The archive's address is a value of the deployment (config:), and whether a
+  request may go there is another (the server's destinations:): an archive the
+  server is not let reach is told to the client as the failure it is.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="desk">
+  <sce:import kind="event-schema" src="desk_file.scxml" as="File"/>
+  <sce:import kind="event-schema" src="desk_taken.scxml" as="Taken"/>
+  <sce:import kind="event-schema" src="desk_filed.scxml" as="Filed"/>
+  <sce:import kind="event-schema" src="sce:std/host/audit_append_request.scxml" as="AuditAppendRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/audit_append_result.scxml" as="AuditAppendResult"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="HttpExchangeResult"/>
+  <datamodel>
+    <data id="clerk" sce:type="string[32]" sce:from="deployment"/>
+    <data id="archive" sce:type="string[2048]" sce:from="deployment"/>
+    <data id="filing" sce:type="record:File">
+      <sce:set name="key" expr="''"/>
+      <sce:set name="who" expr="''"/>
+      <sce:set name="note" expr="''"/>
+    </data>
+    <data id="sequence" sce:type="string[20]" expr="''"/>
+    <data id="archived" sce:type="string[24]" expr="''"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.file" target="auditing">
+      <assign location="filing" expr="_event.data"/>
+      <send target="#client" event="service.response.file">
+        <param name="key" expr="_event.data.key"/>
+        <param name="by" expr="clerk"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="auditing">
+    <invoke type="sce-host-audit-append" id="audit" sce:request="AuditAppendRequest" sce:result="AuditAppendResult" sce:entry="File">
+      <param name="stream" expr="'notes'"/>
+      <param name="entry" expr="filing"/>
+    </invoke>
+    <transition event="done.invoke.audit" target="archiving">
+      <assign location="sequence" expr="_event.data.sequence"/>
+    </transition>
+    <transition event="error.execution" target="archiving"/>
+  </state>
+
+  <state id="archiving">
+    <invoke type="sce-host-http-exchange" id="copy" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+      <param name="method" expr="'POST'"/>
+      <param name="url" expr="archive"/>
+      <param name="headers" expr="''"/>
+      <param name="body" expr="filing.note"/>
+      <param name="retry_max" expr="0"/>
+      <param name="retry_initial_ms" expr="0"/>
+      <param name="retry_max_ms" expr="0"/>
+      <param name="retry_multiplier_milli" expr="1000"/>
+      <param name="idempotent" expr="true"/>
+      <param name="credential" expr="''"/>
+      <param name="_sce_deadline_ms" expr="5000"/>
+    </invoke>
+    <transition event="done.invoke.copy" cond="_event.data.error === ''" target="filed">
+      <assign location="archived" expr="'sent'"/>
+    </transition>
+    <transition event="done.invoke.copy" target="filed">
+      <assign location="archived" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.invoke.copy" target="filed">
+      <assign location="archived" expr="'deadline'"/>
+    </transition>
+    <transition event="error.execution" target="filed">
+      <assign location="archived" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="filed">
+    <onentry>
+      <send target="#client" event="filed">
+        <param name="key" expr="filing.key"/>
+        <param name="sequence" expr="sequence"/>
+        <param name="archived" expr="archived"/>
+      </send>
+    </onentry>
+    <transition target="open"/>
+  </state>
+</scxml>

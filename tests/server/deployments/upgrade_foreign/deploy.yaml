@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# Another document served under the name of the machine a server is upgraded
+# between in place (docs/adr/0109, D11): the ledger. The sessions it leaves in
+# the store are ones no version of the upgraded document (upgrade_1,
+# upgrade_2) restores.
+#
+# A session stays in memory until the stop saves it. A lease lasts longer than
+# a run, so that no live session spends a write on renewing it; a server
+# started again takes its leases over at once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      upgrade:
+        source: ../../documents/ledger.scxml
+        sessions: { key_from: data.key, idle_ms: 600000 }
+        journal: true
+        bindings:
+          "#client":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            receipt: durable
+            mailbox: 65536
+            retain_ms: 600000
+    servers:
+      upgrade_foreign:
+        machines: [upgrade]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        persistence: checkpoint
+        bindings:
+          "#upgrade": { transport: https, url: "http://127.0.0.1:9441", authenticator: install, receipt: durable }
