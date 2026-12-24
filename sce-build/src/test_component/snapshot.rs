@@ -402,7 +402,7 @@ fn octets_check(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{State, Transition};
+    use crate::model::{BlockRole, State, Transition};
     use crate::test_component::{TestComponentProfile, TestInvocation, TestTimer};
 
     fn branch(receive: Option<&str>, timeout: Option<&str>, template: Option<&str>) -> Transition {
@@ -579,6 +579,16 @@ mod tests {
             .any(|t| t == TEST_COMPONENT_INVOKE_TYPE));
     }
 
+    /// The actions of the block of `action` that plays `role`.
+    fn block(action: &Action, role: BlockRole) -> &[Action] {
+        action
+            .nested_blocks()
+            .into_iter()
+            .find(|block| block.role == role)
+            .expect("an action lists every block it can nest")
+            .actions
+    }
+
     /// docs/SCE_TEST_PROFILE.md §11.4, §5.2 (P13): a send of a template that
     /// replaces octets of an argument becomes an `<if>` on that argument's
     /// length, its `<else>` the dynamic error, a send nested in a block
@@ -614,14 +624,14 @@ mod tests {
         let mut next_ordinal = 2;
         guard_replacements(&mut actions, &templates, &mut next_ordinal);
         assert_eq!(actions[0].action_type, "send");
-        let guarded = &actions[1].then_actions[0];
+        let guarded = &block(&actions[1], BlockRole::Then)[0];
         assert_eq!(guarded.action_type, "if");
         assert_eq!(guarded.cond, "len(cookie) >= 2");
         assert_eq!(guarded.if_ordinal, 2);
         assert_eq!(next_ordinal, 3);
-        assert_eq!(guarded.then_actions[0].action_type, "send");
+        assert_eq!(block(guarded, BlockRole::Then)[0].action_type, "send");
         assert_eq!(
-            guarded.else_actions[0].test_statement,
+            block(guarded, BlockRole::Else)[0].test_statement,
             Some(TestStatement::DynamicError {
                 why: "the template 'Echo' replaces octets past the end of its value: 'cookie' \
                       holds fewer than the 2 octets it replaces"
