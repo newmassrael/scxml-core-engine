@@ -45,7 +45,8 @@
 # rest of the gate: a comment is a file explaining a read. The last case below
 # therefore puts a read into code outside every function, which no name can
 # carry. The derivation's own rows are measured against a written-out library
-# in the test file, not here.
+# in the test file, not here. The reads of `formal::seams` are gone since
+# docs/adr/0238 (its judge names its own inputs); `formal::allowlist` holds one.
 
 mutation_tests -p sce-build --features cli --test workflow_trigger_coverage
 mutation_targets sce-build/tests/workflow_trigger_coverage.rs

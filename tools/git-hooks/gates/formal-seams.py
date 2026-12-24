@@ -28,7 +28,10 @@
     # enumerations they import; the crates of the Rust bodies with what they
     # depend on; and the C11 bodies with the headers they compile against. The
     # self-test holds every seam, body, crate, header and directory the manifest
-    # declares to these globs (`formal-seams-sees-every-implementation`).
+    # declares to these globs (`formal-seams-sees-every-implementation`), and
+    # `the_seams_lane_is_started_by_every_file_a_judgement_reads` holds the
+    # workflow's paths, which are these, to every file the judge itself lists
+    # (`formal seams --list-units`, docs/adr/0238, D3).
     "extra": ["docs/formal/seams.json", "sce-build/src/formal/**",
               "sce-build/src/forge/generator/seam_contract.rs",
               "sce-build/src/forge/generator/seam_harness.rs",
@@ -53,6 +56,15 @@
               # types through, and what it depends on.
               "backends/rust/forge-runtime/**", "backends/rust/json-text/**",
               "backends/rust/seam-conformance/**",
+              # What the runtime takes in turn, by a dependency or by a path
+              # in a source, and the text tables its packages' tests hold.
+              "backends/rust/decimal/**", "backends/rust/regexp/**",
+              "backends/rust/formal-spec/**",
+              "tests/forge/expected/views/**", "tests/json_text/**",
+              "unicode/NormalizationTest.txt",
+              # The workspace the crates are members of, its lock, and cargo's
+              # configuration.
+              "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
               "backends/c/runtime/seams/**", "backends/c/runtime/include/**",
               "backends/c/forge-runtime/include/**"],
     "ci_only": "Each body is proved by Kani, and each of its mutants refused, one "

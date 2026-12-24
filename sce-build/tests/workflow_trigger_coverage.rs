@@ -2395,9 +2395,8 @@ struct LibraryItem {
 /// does not cross a file. Inside a file a bare name is the file's own
 /// function, or a method on `self`, so it is followed there. Outside it
 /// the same word is, in a library, almost always somebody else's: closed
-/// over bare names across `sce-build/src`, the two readers in
-/// `formal::seams` marked about 13,500 functions (measured 2026-12-03),
-/// because `list`, `parse`, `declared` and `check` are names every
+/// over bare names across `sce-build/src`, the two readers `formal::seams`
+/// then held marked about 13,500 functions (measured 2026-12-03), because `list`, `parse`, `declared` and `check` are names every
 /// module has, and nearly every integration target would then be
 /// registered as reading the whole tree. So another file reaches a
 /// function only the way the compiler lets it (`reaches`): through a path
@@ -2412,11 +2411,12 @@ struct LibraryItem {
 ///   through its arguments, not by a name. `cli::main` dispatches on the
 ///   command line, so `formal seams` reaches `seams::list` and
 ///   `seams::check` with no name of either in the test's source, and the
-///   test never names `cli::main` either. Checked 2026-12-17: the
-///   `formal seams` runs under `sce-build/tests` (in `formal_judge`) judge
-///   a manifest of a temporary Git work tree they write, so what they read
-///   is theirs and no filter of this tree is outgrown. A test that runs it
-///   on this tree has to be registered by hand;
+///   test never names `cli::main` either. `formal seams` outgrows no
+///   filter: it reads the files its units name and enumerates none by Git
+///   (docs/adr/0238, D3), those files are globs of the lanes that run it, and
+///   `the_seams_lane_is_started_by_every_file_a_judgement_reads` holds the
+///   judge's own lane to them. A test that runs a judge that does enumerate
+///   this tree (`formal allowlist`) has to be registered by hand;
 /// - a trait method the language calls without its name: an operator, a
 ///   `for` loop, a `Drop`, a derive's expansion, `<T as Trait>::f`;
 /// - a module re-exported under another name, and a `#[path]` written
@@ -2736,14 +2736,11 @@ fn unattributed_reads(sources: &[LibrarySource]) -> Vec<String> {
 ///
 /// A test target's inputs are whatever its code reaches: its own source
 /// (matched directly), the module tree it declares (the shared module
-/// above), and the libraries it links. The last held no read until the Kani
-/// seams of docs/adr/0170 put two `git` enumerations into
-/// `formal::seams`: `seam_documents`, which `list` calls, and
-/// `Judge::built_from`, which the discharge `check` reaches. Those are
-/// product reads over a work tree the caller names, so they are attributed
-/// rather than forbidden: `library_helpers` keys each by the name its
-/// module gives it, and the registry test above asks every integration
-/// target whether it reaches one.
+/// above), and the libraries it links. The last holds the `git` enumeration
+/// of `formal::allowlist`, `tracked`. That is a product read over a work tree
+/// the caller names, so it is attributed rather than forbidden:
+/// `library_helpers` keys it by the name its module gives it, and the
+/// registry test above asks every integration target whether it reaches it.
 ///
 /// That derivation can only follow what sits inside a named function. A
 /// read in a `const`, a `static` or a macro body belongs to no name a
@@ -3311,6 +3308,50 @@ fn declared_filter_patterns(on: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The lane of the judge of seams is started by a change to any file a
+/// judgement of docs/formal/seams.json reads, as the judge itself lists them
+/// (docs/adr/0238, D3): the seams, the bodies and their interfaces, every
+/// package a Rust body is built from, the workspace's manifest and lock,
+/// cargo's configuration, the directories of a C11 body's headers and the
+/// statecharts. A file outside the lane's filter is a verdict that goes stale
+/// with no run to say so. Turns red if a body takes a package, a header or a
+/// document the filter does not cover, under `push` or under `pull_request`.
+#[test]
+fn the_seams_lane_is_started_by_every_file_a_judgement_reads() {
+    const LANE: &str = "formal-seams.yml";
+
+    let root = repo_root();
+    let units = sce_build::formal::seams::units(&root.join("docs/formal/seams.json"), &root, &[])
+        .expect("the units of the seams manifest");
+    let read: BTreeSet<&str> = units
+        .iter()
+        .flat_map(|unit| unit.inputs.iter().map(|input| input.path.as_str()))
+        .collect();
+    assert!(
+        read.contains("Cargo.lock"),
+        "a Rust body is built from the lock: {read:?}"
+    );
+    let text = fs::read_to_string(root.join(".github/workflows").join(LANE))
+        .unwrap_or_else(|e| panic!("read {LANE}: {e}"));
+    let on = on_block(LANE, &text);
+    let (push, pull_request) = on
+        .split_once("\n  pull_request:")
+        .expect("the lane runs on a push and on a pull request");
+    for (event, block) in [("push", push), ("pull_request", pull_request)] {
+        let patterns = declared_filter_patterns(block);
+        assert!(!patterns.is_empty(), "{LANE}: no filter read of {event}");
+        let unseen: Vec<&&str> = read
+            .iter()
+            .filter(|path| !patterns.iter().any(|pattern| filter_matches(pattern, path)))
+            .collect();
+        assert!(
+            unseen.is_empty(),
+            "{LANE}: {event} is not started by {} file(s) a judgement reads: {unseen:?}",
+            unseen.len(),
+        );
+    }
 }
 
 /// The matcher separates the two wildcards, and says so about the exact
