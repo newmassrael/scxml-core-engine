@@ -158,6 +158,12 @@ impl<'a> SceReader<'a> {
         self.place.refused()
     }
 
+    /// The rule that refused a tag of the frame, or of the body of the entry
+    /// [`Self::refused`] answers ([`SceCursor::refused_rule`]).
+    pub const fn refused_rule(&self) -> Option<u8> {
+        self.place.refused_rule()
+    }
+
     /// What `read` reads with the entries of every chain judged by `set`, the
     /// reads after it by the set the reader held: a part of the input read by
     /// rules of its own.
@@ -174,14 +180,34 @@ impl<'a> SceReader<'a> {
 
     /// Refuse the frame for `refused`, the entry of the chain `site` its
     /// admission refused, its verdict `CodecError::ChainEntryRefused`
-    /// (docs/adr/0199, D5). A frame that has failed keeps its refusal.
+    /// (docs/adr/0199, D5), with the rule that refused a tag of the entry's
+    /// body, where one did. A frame that has failed keeps its refusal.
     #[cold]
     #[inline(never)]
-    pub(crate) fn refuse_entry(&mut self, site: &'static ChainSite, refused: RefusedEntry) {
+    pub(crate) fn refuse_entry(
+        &mut self,
+        site: &'static ChainSite,
+        refused: RefusedEntry,
+        rule: Option<u8>,
+    ) {
         if self.fault.is_none() {
-            self.place.refused = Some(HeldRefusal::of(site, refused));
+            self.place.refused = Some(HeldRefusal::of(site, refused, rule));
         }
         self.fail(CodecError::ChainEntryRefused);
+    }
+
+    /// Refuse the frame for its tag, which the `<sce:refuse>` of the ordinal
+    /// `rule` covers, its verdict `CodecError::TagRefused` (docs/adr/0100,
+    /// §2.2), and keep the ordinal ([`Self::refused_rule`]). A frame that has
+    /// failed keeps its refusal. One function, out of line, as [`Self::fail`]
+    /// is.
+    #[cold]
+    #[inline(never)]
+    pub fn refuse_tag(&mut self, rule: u8) {
+        if self.fault.is_none() {
+            self.place.refused = Some(HeldRefusal::Rule(rule));
+        }
+        self.fail(CodecError::TagRefused);
     }
 
     /// The bytes from where the reader stands to the end of its input: zero
@@ -725,7 +751,7 @@ impl<'a> SceReader<'a> {
     fn end_entry(&mut self, inner: &SceReader<'a>, past: bool) -> bool {
         match inner.fault {
             Some(CodecError::TagUnmatched) => false,
-            Some(refused @ CodecError::TagRefused { .. }) => {
+            Some(refused @ CodecError::TagRefused) => {
                 if self.fault.is_none() {
                     self.place.refused = inner.place.refused;
                 }
@@ -1308,12 +1334,12 @@ mod tests {
 
     /// The element of a list that ends before a byte it names no arm for, by
     /// hand: a byte below 8 begins an entry of two bytes, one from 0x18 up is
-    /// refused by the rule of ordinal 0, and any other is no tag of it.
+    /// refused by the rule of ordinal 2, and any other is no tag of it.
     fn element(r: &mut SceReader<'_>) -> u8 {
         match r.peek_u8() {
             0..=7 => r.take_array::<2>()[1],
             0x18.. => {
-                r.fail(CodecError::TagRefused { rule: 0 });
+                r.refuse_tag(2);
                 0
             }
             _ => {
@@ -1348,8 +1374,9 @@ mod tests {
     }
 
     /// docs/adr/0100 §5.1: a byte a refusal of the element covers refuses the
-    /// frame, whatever the count. Turns red where `end_entry` ends the list on
-    /// `TagRefused`.
+    /// frame, whatever the count, and the rule is the frame's to answer. Turns
+    /// red where `end_entry` ends the list on `TagRefused`, or leaves the rule
+    /// in the entry's reader.
     #[test]
     fn a_byte_the_element_refuses_refuses_the_frame() {
         let bytes = [1u8, 10, 0x19, 0];
@@ -1358,11 +1385,49 @@ mod tests {
             assert_eq!(r.unmatched_entry(false, element), Some(10));
             assert_eq!(r.unmatched_entry(past, element), None);
             assert_eq!(
-                r.verdict(),
-                Err(CodecError::TagRefused { rule: 0 }),
+                (r.verdict(), r.refused_rule()),
+                (Err(CodecError::TagRefused), Some(2)),
                 "past {past}"
             );
         }
+    }
+
+    /// docs/adr/0100 §2.2: the rule that refused a tag is answered where the
+    /// frame was read from, through a body read within a length and the frame
+    /// of a cursor, and only for a frame whose first refusal it is.
+    ///
+    /// Turns red where `SceReader::refuse_tag` or `SceCursor::refuse_tag` keeps
+    /// no ordinal, or keeps one for a frame refused before; where
+    /// `end_within` or `end_frame` drops it; or where a later frame of the
+    /// cursor answers an earlier one's.
+    #[test]
+    fn the_rule_that_refused_a_tag_is_answered_where_the_frame_was_read_from() {
+        let mut r = SceReader::new(&[0x19u8, 0]);
+        assert_eq!((r.within(2usize, element), r.position()), (0, 2));
+        assert_eq!(
+            (r.verdict(), r.refused_rule(), r.refused()),
+            (Err(CodecError::TagRefused), Some(2), None)
+        );
+        // A frame refused before keeps its refusal, and answers no rule.
+        let mut r = SceReader::new(&[]);
+        r.take_array::<1>();
+        r.refuse_tag(3);
+        assert_eq!(
+            (r.verdict(), r.refused_rule()),
+            (Err(CodecError::NeedMoreBytes), None)
+        );
+        let mut cursor = SceCursor::new(&[0x19u8, 0]);
+        assert_eq!(cursor.refused_rule(), None);
+        assert_eq!(cursor.read_frame(element), Err(CodecError::TagRefused));
+        assert_eq!((cursor.refused_rule(), cursor.refused()), (Some(2), None));
+        assert_eq!(
+            cursor.read_frame(|r| r.take_array::<3>()[0]),
+            Err(CodecError::NeedMoreBytes)
+        );
+        assert_eq!(cursor.refused_rule(), None);
+        // A dispatch, which reads no frame, answers it from the cursor.
+        assert_eq!(cursor.refuse_tag(1), CodecError::TagRefused);
+        assert_eq!((cursor.refused_rule(), cursor.remaining()), (Some(1), 2));
     }
 
     /// docs/adr/0100 §5.1: past `max-count`, an entry an arm names is

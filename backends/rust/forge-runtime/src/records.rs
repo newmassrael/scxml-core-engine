@@ -216,19 +216,36 @@ pub struct RefusedEntry {
     pub why: Refusal,
 }
 
-/// An entry a chain's admission refused, as a cursor and a reader hold it: what
-/// [`crate::codec::SceCursor::refused`] answers, in four words of a 32-bit
-/// target. Every read carries the room for it on its stack, beside its cursor and
+/// What a refusal says besides the `CodecError` that names it, as a cursor and
+/// a reader hold it, in four words of a 32-bit target: the entry a chain's
+/// admission refused ([`crate::codec::SceCursor::refused`]), or the rule that
+/// refused a tag ([`crate::codec::SceCursor::refused_rule`]). A frame has one
+/// refusal, so a cursor holds one of the two and no room for the other. It is
+/// held here and not in the `CodecError`, which every read answers and which is
+/// one byte because it holds nothing else (docs/adr/0138, amendment of
+/// 2026-12-25).
+///
+/// Every read carries the room for it on its stack, beside its cursor and
 /// its reader, whether it refuses an entry or not (docs/adr/0229, D2), so the
 /// chain is held by the place of its site, which is data of its codec, and the
 /// identity as two words, which a `u64`'s alignment would pad.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct HeldRefusal {
-    site: &'static ChainSite,
-    identity_high: u32,
-    identity_low: u32,
-    mandatory: bool,
-    why: Refusal,
+pub(crate) enum HeldRefusal {
+    /// The entry a chain's admission refused, whose frame's refusal is
+    /// `CodecError::ChainEntryRefused`.
+    Entry {
+        site: &'static ChainSite,
+        identity_high: u32,
+        identity_low: u32,
+        mandatory: bool,
+        why: Refusal,
+        /// The rule that refused a tag of the entry's body, where that is why
+        /// its codec refused it (`Refusal::MalformedBody`).
+        rule: Option<u8>,
+    },
+    /// The ordinal of the rule that refused the frame's tag, whose refusal is
+    /// `CodecError::TagRefused` (docs/adr/0100, §2.2).
+    Rule(u8),
 }
 
 // What the paragraph above says of a 32-bit target, where the stack is what a
@@ -237,27 +254,53 @@ pub(crate) struct HeldRefusal {
 const _: () = assert!(core::mem::size_of::<Option<HeldRefusal>>() == 16);
 
 impl HeldRefusal {
-    /// The entry `refused` of the chain `site`.
-    pub(crate) const fn of(site: &'static ChainSite, refused: RefusedEntry) -> Self {
-        Self {
+    /// The entry `refused` of the chain `site`, with the rule `rule` that
+    /// refused a tag of its body, where one did.
+    pub(crate) const fn of(
+        site: &'static ChainSite,
+        refused: RefusedEntry,
+        rule: Option<u8>,
+    ) -> Self {
+        Self::Entry {
             site,
             identity_high: (refused.identity >> 32) as u32,
             identity_low: refused.identity as u32,
             mandatory: refused.mandatory,
             why: refused.why,
+            rule,
         }
     }
 
-    /// The chain and the entry of it that was refused.
-    pub(crate) const fn entry(&self) -> (ChainSite, RefusedEntry) {
-        (
-            *self.site,
-            RefusedEntry {
-                identity: ((self.identity_high as u64) << 32) | self.identity_low as u64,
-                mandatory: self.mandatory,
-                why: self.why,
-            },
-        )
+    /// The chain and the entry of it that was refused, where that is what
+    /// refused the frame.
+    pub(crate) const fn entry(&self) -> Option<(ChainSite, RefusedEntry)> {
+        match *self {
+            Self::Entry {
+                site,
+                identity_high,
+                identity_low,
+                mandatory,
+                why,
+                rule: _,
+            } => Some((
+                *site,
+                RefusedEntry {
+                    identity: ((identity_high as u64) << 32) | identity_low as u64,
+                    mandatory,
+                    why,
+                },
+            )),
+            Self::Rule(_) => None,
+        }
+    }
+
+    /// The rule that refused a tag, of the frame or of the refused entry's
+    /// body.
+    pub(crate) const fn rule(&self) -> Option<u8> {
+        match *self {
+            Self::Entry { rule, .. } => rule,
+            Self::Rule(rule) => Some(rule),
+        }
     }
 }
 
@@ -503,6 +546,13 @@ impl<'f> Records<'f> {
         self.reader.refused()
     }
 
+    /// The rule that refused a tag, where that is the sequence's refusal
+    /// (docs/adr/0100, §2.2), or the refusal of the body of the entry
+    /// [`Self::refused`] answers.
+    pub const fn refused_rule(&self) -> Option<u8> {
+        self.reader.refused_rule()
+    }
+
     /// The bytes of the records read whole: where a refused record, or the
     /// first byte no record of the codec starts with, begins.
     pub const fn consumed(&self) -> usize {
@@ -534,6 +584,13 @@ impl<'f> Records<'f> {
     /// where they were, and the next head is `None`.
     pub fn fail(&mut self, refused: CodecError) {
         self.reader.fail(refused);
+    }
+
+    /// Refuse the sequence at the head for its tag, which the rule of the
+    /// ordinal `rule` covers ([`Self::refused_rule`]), as [`Self::fail`]
+    /// refuses it for another cause.
+    pub fn refuse_tag(&mut self, rule: u8) {
+        self.reader.refuse_tag(rule);
     }
 
     /// Read past the record at the head, of an arm the build crosses

@@ -18,6 +18,9 @@
 - Amended (2026-12-22, on the same consumer's count of a get against the reference C implementation): in the fast
   form a field's ZInt read answers a ZInt of one or two bytes where the field is read, with no call, and only a
   longer one calls the one out-of-line read (section "Amendment, 2026-12-22").
+- Amended (2026-12-25, on a downstream consumer's measurement of its images): the sixth amendment's premise, that
+  `CodecError` has no fields, is a rule a test holds, and the one variant that had come to hold one holds none
+  (section "Amendment, 2026-12-25").
 - Related: ADR 0061 (a sink's VLE of one or two bytes stored in line, and `CountSink`'s length), ADR 0128 (a frame's
   reads are total and its verdict is read once), ADR 0136 (a chain is read by one routine, dispatched statically).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
@@ -402,3 +405,45 @@ keeps every field a call.
   of instructions.
 
 To be measured by the consumer on the same get, by instructions, and on its images, by bytes.
+
+## Amendment, 2026-12-25: a refusal is one byte, and what else it says is kept where the frame was read from
+
+### Context
+
+The sixth amendment made the cursor's ZInt read answer `(u64, Option<CodecError>)` in registers, on the premise that
+"`CodecError` has no fields, so the option is one byte". Nothing held the premise. ADR 0100 then gave the refused tag
+the ordinal of the rule that refused it (`TagRefused { rule: u8 }`), and wrote down that the error grew to two bytes
+without naming what the byte undid: an `Option` of an error that holds a field is no scalar, so the pair is no pair of
+two scalars, which the Rust calling convention answers in registers, but an aggregate of sixteen bytes, which it
+answers through memory on a target whose registers hold four. The type is one for every document, so an image whose
+documents state no refusal pays it too. No test refused it. A downstream consumer's images had grown over its pin, and
+a reading of the commits between found it; what share of that growth it is has not been measured.
+
+### Decision
+
+- **No variant of `CodecError` holds a field.** `TagRefused` holds none, and `CodecError` and `Option<CodecError>`
+  are one byte each.
+- **What a refusal says besides its kind is kept where the frame was read from**, as the entry a chain's admission
+  refused already is beside `ChainEntryRefused` (ADR 0229, D2): `SceCursor::refused` answers the entry and
+  `SceCursor::refused_rule` the ordinal, each kept by the read of the frame and answered by its reader, its cursor and
+  the records of a sequence. A frame has one refusal, so the two share the room the entry had, four words of a 32-bit
+  target.
+- **A test of the runtime holds the size** (`a_refusal_and_its_absence_are_one_byte`), its message naming the sixth
+  amendment, so the next field is refused by the test that states why.
+
+### Rejected
+
+- **The ordinal in the error, and the ZInt read answering another way.** The read is one place of many: every
+  `Result<T, CodecError>` of a `T` with no room for the refusal grows with it, and the verdict of a frame is one.
+- **The field under a build feature.** The type of the error would differ between two builds of one runtime, and a
+  consumer that reads the ordinal would match a variant of two shapes.
+- **One variant for each ordinal.** Two hundred and fifty-six variants say what a number says, and leave the option no
+  value to be `None` by.
+
+### Consequences
+
+- No byte read or written changes, and no refusal: which frames are refused, by which kind and in which order.
+- `CodecError` is public, so a consumer that matched `TagRefused { rule }` reads `refused_rule()` instead
+  (SCE_CODEC_CONSUMER_MIGRATION.md).
+- To be measured by the consumer on the same images. The sixth amendment measured the same answer at 292 bytes of
+  `.text` of an x86-64 library, when the cursor's read alone was changed.

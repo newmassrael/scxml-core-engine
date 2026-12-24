@@ -753,9 +753,31 @@ pub trait ChainBodiesShown<'f, H: ?Sized>: ChainBodies {
         body: &'f [u8],
         refuse_unread: bool,
         keeps: &mut Self::Keeps<'n, 'f>,
-    ) -> Result<(), Refusal>
+    ) -> Result<(), RefusedFor>
     where
         'f: 'n;
+}
+
+/// What an entry of a chain is refused for: why, and, where its body's codec
+/// refused a tag, the rule that did, which no `CodecError` holds
+/// (docs/adr/0100, §8, amendment of 2026-12-25). What the read of a known
+/// identity's body answers where the body is refused ([`read_known_body`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusedFor {
+    /// Why the entry is refused: of a body, `Refusal::MalformedBody` or
+    /// `Refusal::UnreadBody`.
+    pub why: Refusal,
+    /// The ordinal of the rule that refused a tag of the body, where the frame
+    /// the entry is of answers it from ([`SceReader::refused_rule`]); `None`
+    /// where something else refused the entry.
+    pub rule: Option<u8>,
+}
+
+impl From<Refusal> for RefusedFor {
+    /// An entry refused for `why`, by no rule of a codec.
+    fn from(why: Refusal) -> Self {
+        Self { why, rule: None }
+    }
 }
 
 impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
@@ -770,7 +792,7 @@ impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
         _body: &'f [u8],
         _refuse_unread: bool,
         _keeps: &mut Self::Keeps<'n, 'f>,
-    ) -> Result<(), Refusal>
+    ) -> Result<(), RefusedFor>
     where
         'f: 'n,
     {
@@ -782,8 +804,9 @@ impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
 /// D7, fifth amendment): `body` read as a frame of its own by the codec whose
 /// lists read their entries by the walk `W`, the view that codec's lists
 /// read, answered where the read is whole; its refusal is the entry's,
-/// `Refusal::MalformedBody`, and so are the bytes it leaves unread where
-/// `refuse_unread` holds, `Refusal::UnreadBody`.
+/// `Refusal::MalformedBody`, with the rule that refused a tag where one did,
+/// and so are the bytes it leaves unread where `refuse_unread` holds,
+/// `Refusal::UnreadBody`.
 ///
 /// Generic over the walk alone, out of line: one function for each body
 /// codec, whatever the chains, the entries and the hooks that read a body by
@@ -791,7 +814,10 @@ impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
 /// the view to a hook that looks at it ([`show_body`]) and keeps it where the
 /// chain's view does ([`KeptBodies::of`]), or drops it.
 #[inline(never)]
-pub fn read_known_body<'f, W>(body: &'f [u8], refuse_unread: bool) -> Result<W::Entry<'f>, Refusal>
+pub fn read_known_body<'f, W>(
+    body: &'f [u8],
+    refuse_unread: bool,
+) -> Result<W::Entry<'f>, RefusedFor>
 where
     W: ListWalk<0>,
 {
@@ -842,15 +868,18 @@ pub fn judge_kept_body<'f, W: ListWalk<0>>(
 }
 
 /// What a body read by `part` is judged by ([`read_known_body`],
-/// [`judge_entry_body`]): its
-/// codec's refusal, and the bytes it leaves unread where `refuse_unread`
-/// holds. Generic over nothing, one copy for every body codec.
-fn body_verdict(part: &SceReader<'_>, refuse_unread: bool) -> Result<(), Refusal> {
+/// [`judge_entry_body`]): its codec's refusal, and the bytes it leaves unread
+/// where `refuse_unread` holds. Generic over nothing, one copy for every body
+/// codec.
+fn body_verdict(part: &SceReader<'_>, refuse_unread: bool) -> Result<(), RefusedFor> {
     if let Err(refused) = part.verdict() {
-        return Err(Refusal::MalformedBody(refused));
+        return Err(RefusedFor {
+            why: Refusal::MalformedBody(refused),
+            rule: part.refused_rule(),
+        });
     }
     if refuse_unread && part.remaining() != 0 {
-        return Err(Refusal::UnreadBody);
+        return Err(Refusal::UnreadBody.into());
     }
     Ok(())
 }
@@ -1488,7 +1517,7 @@ impl ChainAdmit {
         match self.verdict(set, carrier, (id, rank), seen) {
             Ok(shown) => shown,
             Err(why) => {
-                reader.refuse_entry(site, self.refused(id, why));
+                reader.refuse_entry(site, self.refused(id, why), None);
                 false
             }
         }
@@ -1584,7 +1613,7 @@ impl ChainAdmit {
         match self.verdict(set, carrier, (id, rank), seen) {
             Ok(shown) => EntryAdmitted { shown, rank },
             Err(why) => {
-                reader.refuse_entry(site, self.refused(id, why));
+                reader.refuse_entry(site, self.refused(id, why), None);
                 EntryAdmitted {
                     shown: false,
                     rank: None,
@@ -1622,7 +1651,7 @@ impl ChainAdmit {
         match self.verdict(&AdmissionSet::DOCUMENT, carrier, (id, rank), seen) {
             Ok(shown) => EntryAdmitted { shown, rank },
             Err(why) => {
-                self.record_refusal(reader, site, id, why);
+                self.record_refusal(reader, site, id, why.into());
                 EntryAdmitted {
                     shown: false,
                     rank: None,
@@ -1692,9 +1721,9 @@ impl ChainAdmit {
     }
 
     /// Record in `reader` the refusal of the entry of the chain at `site`
-    /// whose identity is `id`, whole, for `why`, of its body or of the entry
-    /// the straight read judges ([`Self::admit_by_document`]): out of line,
-    /// one copy for every walker, on the path of a frame refused.
+    /// whose identity is `id`, whole, for what its body or, in the straight
+    /// read, its admission ([`Self::admit_by_document`]) is refused for: out of
+    /// line, one copy for every walker, on the path of a frame refused.
     #[cold]
     #[inline(never)]
     fn record_refusal(
@@ -1702,9 +1731,9 @@ impl ChainAdmit {
         reader: &mut SceReader<'_>,
         site: &'static ChainSite,
         id: u64,
-        why: Refusal,
+        refused: RefusedFor,
     ) {
-        reader.refuse_entry(site, self.refused(id, why));
+        reader.refuse_entry(site, self.refused(id, refused.why), refused.rule);
     }
 }
 
@@ -2757,7 +2786,7 @@ pub fn judge_entry_body<'f, B: ChainBodies>(
     };
     match judge_body::<B>(&known, known.number, false, keeps) {
         Ok(()) => keep_by_document::<B>(&known, keeps),
-        Err(why) => admit.record_refusal(reader, entry_of.0, known.id, why),
+        Err(refused) => admit.record_refusal(reader, entry_of.0, known.id, refused),
     }
 }
 
@@ -2774,7 +2803,7 @@ fn judge_body<'f, B: ChainBodies>(
     number: u8,
     none_where_refused: bool,
     keeps: &mut B::Keeps<'_, 'f>,
-) -> Result<(), Refusal> {
+) -> Result<(), RefusedFor> {
     let mut part = SceReader::new(known.body);
     if !B::judge(number, &mut part, keeps, known.keep(none_where_refused)) {
         return Ok(());
@@ -2839,7 +2868,7 @@ pub fn read_entry_body<'f, B, H>(
     );
     match read {
         Ok(()) => keep_by_document::<B>(&known, keeps),
-        Err(why) => admit.record_refusal(reader, entry_of.0, known.id, why),
+        Err(refused) => admit.record_refusal(reader, entry_of.0, known.id, refused),
     }
 }
 
@@ -5979,7 +6008,7 @@ mod tests {
             body: &'f [u8],
             refuse_unread: bool,
             keeps: &mut Self::Keeps<'n, 'f>,
-        ) -> Result<(), Refusal>
+        ) -> Result<(), RefusedFor>
         where
             'f: 'n,
         {
@@ -6392,7 +6421,7 @@ mod tests {
                 body: &'f [u8],
                 refuse_unread: bool,
                 _keeps: &mut Self::Keeps<'n, 'f>,
-            ) -> Result<(), Refusal>
+            ) -> Result<(), RefusedFor>
             where
                 'f: 'n,
             {
@@ -6425,6 +6454,114 @@ mod tests {
                 Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue))
             )
         );
+    }
+
+    /// docs/adr/0100, §8, amendment of 2026-12-25: the rule of a body's codec
+    /// that refused a tag is answered beside the entry whose body it is, where
+    /// the frame was read from, whether a hook looks at the body or none does,
+    /// and an entry no rule of its body's codec refused answers none.
+    ///
+    /// Turns red where `body_verdict` leaves the rule in the body's own reader,
+    /// or `record_refusal` or `SceReader::refuse_entry` drops it.
+    #[test]
+    fn the_rule_that_refused_a_tag_of_a_body_is_answered_beside_its_entry() {
+        /// The walk of a codec whose variant's rule of the ordinal 1 refuses
+        /// every tag past 2.
+        struct RefusingWalk;
+
+        impl ListWalk<0> for RefusingWalk {
+            type Entry<'b> = u8;
+
+            fn read<'b>(r: &mut SceReader<'b>, _args: &[u8; 0]) -> u8 {
+                let tag = r.take_array::<1>()[0];
+                if tag > 2 {
+                    r.refuse_tag(1);
+                }
+                tag
+            }
+
+            fn advance(_entry: &u8, _args: &mut [u8; 0]) {}
+        }
+
+        /// The bodies of a chain that reads the body of identity 1 by
+        /// [`RefusingWalk`].
+        enum Refusing {}
+
+        impl ChainBodies for Refusing {
+            const CODECS: &'static [&'static str] = &["refusing"];
+            const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+
+            type Keeps<'n, 'f: 'n> = ();
+
+            fn judge<'n, 'f: 'n>(
+                number: u8,
+                reader: &mut SceReader<'f>,
+                _keeps: &mut Self::Keeps<'n, 'f>,
+                _keep: KeepBody,
+            ) -> bool {
+                match number {
+                    0 => judge_known_body::<RefusingWalk>(reader),
+                    _ => false,
+                }
+            }
+        }
+
+        impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for Refusing {
+            const SHOWN: bool = H::SHOWS;
+
+            fn read<'n>(
+                reader: &mut SceReader<'f>,
+                hook: &mut H,
+                entry_of: (&'static ChainSite, u64),
+                number: u8,
+                body: &'f [u8],
+                refuse_unread: bool,
+                _keeps: &mut Self::Keeps<'n, 'f>,
+            ) -> Result<(), RefusedFor>
+            where
+                'f: 'n,
+            {
+                match number {
+                    0 => read_known_body::<RefusingWalk>(body, refuse_unread)
+                        .map(|view| show_body(reader, hook, entry_of, &view, body)),
+                    _ => Ok(()),
+                }
+            }
+        }
+
+        fn walked<H>(bytes: &'static [u8], hook: &mut H) -> (Option<Refusal>, Option<u8>)
+        where
+            H: for<'f> ChainHook<'f, Entry> + for<'f> BodyHook<'f, u8>,
+        {
+            let mut r = SceReader::new(bytes).admitting(&STRICT);
+            scan_through(&mut r, &FRAME_ANY, reading::<Refusing>(&KNOWS_TWO), hook);
+            (
+                r.refused().map(|(_, refused)| refused.why),
+                r.refused_rule(),
+            )
+        }
+
+        let refused = (
+            Some(Refusal::MalformedBody(CodecError::TagRefused)),
+            Some(1),
+        );
+        // No hook looks at the body, and one does.
+        assert_eq!(walked(&[0x05, 0x03], &mut below_all()), refused);
+        assert_eq!(walked(&[0x05, 0x03], &mut Bodied::default()), refused);
+        // A body cut short, and an entry the chain does not know, marked
+        // mandatory: no rule of a body's codec refused either.
+        assert_eq!(
+            walked(&[0x04], &mut below_all()),
+            (
+                Some(Refusal::MalformedBody(CodecError::NeedMoreBytes)),
+                None
+            )
+        );
+        assert_eq!(
+            walked(&[0x1C], &mut below_all()),
+            (Some(Refusal::UnknownMandatory), None)
+        );
+        assert_eq!(walked(&[0x05, 0x02], &mut below_all()), (None, None));
     }
 
     /// The reads of a body by [`CountedWalk`], which one test alone reads by.
@@ -6479,7 +6616,7 @@ mod tests {
             body: &'f [u8],
             refuse_unread: bool,
             _keeps: &mut Self::Keeps<'n, 'f>,
-        ) -> Result<(), Refusal>
+        ) -> Result<(), RefusedFor>
         where
             'f: 'n,
         {
@@ -6685,7 +6822,7 @@ mod tests {
                 _body: &'f [u8],
                 _refuse_unread: bool,
                 _keeps: &mut Self::Keeps<'n, 'f>,
-            ) -> Result<(), Refusal>
+            ) -> Result<(), RefusedFor>
             where
                 'f: 'n,
             {
@@ -6991,7 +7128,7 @@ mod tests {
                 _body: &'f [u8],
                 _refuse_unread: bool,
                 _keeps: &mut Self::Keeps<'n, 'f>,
-            ) -> Result<(), Refusal>
+            ) -> Result<(), RefusedFor>
             where
                 'f: 'n,
             {
@@ -7629,7 +7766,7 @@ mod tests {
             body: &'f [u8],
             refuse_unread: bool,
             keeps: &mut Self::Keeps<'n, 'f>,
-        ) -> Result<(), Refusal>
+        ) -> Result<(), RefusedFor>
         where
             'f: 'n,
         {

@@ -71,8 +71,9 @@ use sce_forge_runtime::codec::{CodecError, SceCursor};
 /// default arm's body reads as its value, 5.
 const KIND_8: [u8; 2] = [0x08, 0x05];
 
-/// The codec states each rule by its ordinal in every build, the one a
-/// `TagRefused` names: the rule a build leaves out of force keeps its place.
+/// The codec states each rule by its ordinal in every build, the one
+/// `refused_rule` names beside a `TagRefused`: the rule a build leaves out of
+/// force keeps its place.
 #[test]
 fn the_codec_states_each_rule_by_its_ordinal() {
     assert_eq!(
@@ -90,10 +91,79 @@ fn a_tag_a_rule_in_force_covers_is_refused_by_its_ordinal() {
         let mut cursor = SceCursor::new(&frame);
         assert_eq!(
             CodecVariantRefuse::decode(&mut cursor).err(),
-            Some(CodecError::TagRefused { rule: 0 }),
+            Some(CodecError::TagRefused),
             "the header {kind:#x}"
         );
+        assert_eq!(cursor.refused_rule(), Some(0), "the header {kind:#x}");
     }
+}
+
+/// The records of a sequence and the dispatch of its next frame, which read a
+/// peeked tag apart from any frame's decode, answer the rule that refused it as
+/// the decode does, and a frame read whole answers none.
+///
+/// Turns red where the records or the dispatch leave the ordinal out, or the
+/// records' own `refused_rule` answers another reader's.
+#[test]
+fn the_records_and_the_dispatch_of_a_peeked_tag_answer_the_rule_that_refused_it() {
+    use codecs::codec_variant_refuse_long::CodecVariantRefuseLongView;
+    use codecs::codec_variant_refuse_peeked::{
+        CodecVariantRefusePeekedRecords, CodecVariantRefusePeekedView,
+        CodecVariantRefusePeekedVisitor,
+    };
+    use codecs::codec_variant_refuse_short::CodecVariantRefuseShortView;
+
+    /// A visitor that answers the payload of the arm it is handed.
+    struct Payload;
+
+    impl<'f, H> CodecVariantRefusePeekedVisitor<'f, H> for Payload {
+        type Out = u16;
+
+        fn visit_codec_variant_refuse_short(
+            &mut self,
+            view: CodecVariantRefuseShortView,
+            _hook: &mut H,
+        ) -> u16 {
+            u16::from(view.payload)
+        }
+
+        fn visit_codec_variant_refuse_long(
+            &mut self,
+            view: CodecVariantRefuseLongView,
+            _hook: &mut H,
+        ) -> u16 {
+            view.payload
+        }
+    }
+
+    // A frame of the short arm, one of the long, and one whose op, 2, the rule
+    // covers.
+    let frames = [0x00, 0x05, 0x01, 0x07, 0x00, 0x02, 0x09];
+
+    let mut records = CodecVariantRefusePeekedRecords::new(&frames);
+    assert!(records.next().is_some());
+    assert!(records.next().is_some());
+    assert_eq!((records.verdict(), records.refused_rule()), (Ok(()), None));
+    assert!(records.next().is_none());
+    assert_eq!(
+        (records.verdict(), records.refused_rule()),
+        (Err(CodecError::TagRefused), Some(0))
+    );
+    assert_eq!(records.consumed(), 5);
+
+    let mut cursor = SceCursor::new(&frames);
+    for payload in [5, 7] {
+        assert_eq!(
+            CodecVariantRefusePeekedView::dispatch(&mut cursor, &mut Payload),
+            Ok(payload)
+        );
+        assert_eq!(cursor.refused_rule(), None);
+    }
+    assert_eq!(
+        CodecVariantRefusePeekedView::dispatch(&mut cursor, &mut Payload),
+        Err(CodecError::TagRefused)
+    );
+    assert_eq!((cursor.refused_rule(), cursor.remaining()), (Some(0), 2));
 }
 
 /// No value holds a kind an arm names or a rule in force covers: the default
@@ -122,8 +192,9 @@ fn where_the_feature_is_on_its_rule_refuses_the_tag() {
     let mut cursor = SceCursor::new(&KIND_8);
     assert_eq!(
         CodecVariantRefuse::decode(&mut cursor).err(),
-        Some(CodecError::TagRefused { rule: 1 })
+        Some(CodecError::TagRefused)
     );
+    assert_eq!(cursor.refused_rule(), Some(1));
     assert!(CodecVariantRefuseUnknownTag::new(0x8).is_none());
 }
 

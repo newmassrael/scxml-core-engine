@@ -334,7 +334,7 @@
 {% if refusal.rust_cfg %}
             {{ refusal.rust_cfg }}
 {% endif %}
-            {{ refusal.pattern }} => cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} }),
+            {{ refusal.pattern }} => cursor.refuse_tag({{ refusal.ordinal }}),
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_arm.crosses %}
@@ -417,7 +417,7 @@
             {{ refusal.rust_cfg }}
 {% endif %}
             {{ refusal.pattern }} => {
-                cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} });
+                cursor.refuse_tag({{ refusal.ordinal }});
                 {{ decode_variant_enum }}::default()
             }
 {% endfor %}
@@ -501,7 +501,7 @@
 {% if refusal.rust_cfg %}
             {{ refusal.rust_cfg }}
 {% endif %}
-            {{ refusal.pattern }} => cursor.fail(CodecError::TagRefused { rule: {{ refusal.ordinal }} }),
+            {{ refusal.pattern }} => cursor.refuse_tag({{ refusal.ordinal }}),
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_arm.crosses %}

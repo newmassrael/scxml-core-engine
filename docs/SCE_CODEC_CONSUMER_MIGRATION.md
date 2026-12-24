@@ -9193,6 +9193,38 @@ views again.
   `KeepsBodies` and `NoBodies` are in `sce_forge_runtime::codec`. A walk written by hand that keeps no body hands a
   keep made by `Kept::new`, whose keeper is `NoBodies`, and needs nothing else.
 
+## A Rust `CodecError` holds no field: the rule that refused a tag is `refused_rule()` (ADR 0100 §8 and ADR 0138, amendments of 2026-12-25)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no frame is refused that was
+read, or read that was refused. Generate the codecs again: a codec that states a `<sce:refuse>` calls `refuse_tag`, and
+a set's bodies answer `RefusedFor`.
+
+- **`CodecError::TagRefused` is a variant of no field.** A `match` on `TagRefused { rule }` or `TagRefused { .. }` is
+  `TagRefused`, and the ordinal of the rule is asked of what the frame was read from:
+
+  ```rust
+  // Was:
+  if let Err(CodecError::TagRefused { rule }) = Message::decode(&mut cursor) { count(rule); }
+  // Now:
+  if let Err(CodecError::TagRefused) = Message::decode(&mut cursor) {
+      if let Some(rule) = cursor.refused_rule() { count(rule); }
+  }
+  ```
+
+  `SceCursor::refused_rule`, `SceReader::refused_rule` and the `refused_rule` of `Records` and of each generated
+  `{Codec}Records` answer it. It is `None` where something else refused the frame, and the next frame read from the
+  cursor replaces it, as it replaces what `refused()` answers.
+- **The rule of a tag refused in an entry's body** is the same `refused_rule()`, where `refused()` answers the entry,
+  its `why` being `Refusal::MalformedBody(CodecError::TagRefused)`.
+- **Code written by hand that refuses a tag** calls `reader.refuse_tag(rule)` where it called
+  `reader.fail(CodecError::TagRefused { rule })`, and `Err(cursor.refuse_tag(rule))` where it answered the error itself
+  from a cursor.
+- **A hand-written `ChainBodiesShown::read`** answers `Result<(), RefusedFor>`, what `read_known_body` answers:
+  the entry's `why`, a `Refusal` as before, and the `rule`. An arm that maps the answer of `read_known_body` changes in
+  its signature alone.
+- **`CodecError` is one byte again,** and so is `Option<CodecError>`: a build whose documents state no refusal has
+  nothing else to change.
+
 ## A Rust view hands its walk the places of the bodies it keeps (ADR 0225, D7, tenth amendment)
 
 Landing: the commit that adds this section. No byte a codec reads or writes changes, no verdict, and no field of a view:

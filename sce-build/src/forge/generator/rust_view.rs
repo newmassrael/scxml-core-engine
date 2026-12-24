@@ -3383,7 +3383,7 @@ fn read_signature(unkept: &str) -> [String; 13] {
         "        body: &'f [u8],".to_string(),
         "        refuse_unread: bool,".to_string(),
         format!("        {unkept}keeps: &mut Self::Keeps<'n, 'f>,"),
-        format!("    ) -> Result<(), {RUNTIME_CODEC}::Refusal>"),
+        format!("    ) -> Result<(), {RUNTIME_CODEC}::RefusedFor>"),
         "    where".to_string(),
         "        'f: 'n,".to_string(),
         "    {".to_string(),

@@ -600,7 +600,7 @@ gain no kind of their own beyond `ValueOutOfRange` and `BytesAllZero`; the gate 
 
 | Error | Raised | Rust `CodecError` | C status | C++ | Go | Kotlin `CodecError` | Python | Swift `CodecError` |
 |---|---|---|---|---|---|---|---|---|
-| a refused tag | decode | `TagRefused { rule: u8 }` | `SCE_FORGE_CODEC_TAG_REFUSED`, the ordinal in `cursor->refused_rule` | `CodecError::TagRefused` on the cursor, the ordinal in `last_refused_rule()` | `*codec.TagRefusedError{Rule}`, `errors.Is(err, codec.ErrTagRefused)` | `TagRefused(rule: Int)` on `SceCursor.lastRefusal` | `TagRefused(CodecError)` with `rule` | `.tagRefused(rule: UInt8)` |
+| a refused tag | decode | `TagRefused`, the ordinal in `refused_rule()` of what the frame was read from (amended 2026-12-25) | `SCE_FORGE_CODEC_TAG_REFUSED`, the ordinal in `cursor->refused_rule` | `CodecError::TagRefused` on the cursor, the ordinal in `last_refused_rule()` | `*codec.TagRefusedError{Rule}`, `errors.Is(err, codec.ErrTagRefused)` | `TagRefused(rule: Int)` on `SceCursor.lastRefusal` | `TagRefused(CodecError)` with `rule` | `.tagRefused(rule: UInt8)` |
 | a tag no arm names, where a list ends | decode | `TagUnmatched` | `SCE_FORGE_CODEC_TAG_UNMATCHED` | `CodecError::TagUnmatched` | `codec.ErrTagUnmatched` | `TagUnmatched` | `TagUnmatched` | `.tagUnmatched` |
 | a fixed value differs | decode | `FixedValueMismatch` | `SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH` | `CodecError::FixedValueMismatch` | `codec.ErrFixedValueMismatch` | `FixedValueMismatch` | `FixedValueMismatch` | `.fixedValueMismatch` |
 | a value outside its range | decode and encode | `ValueOutOfRange` | `SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE` | `CodecError::ValueOutOfRange` | `codec.ErrValueOutOfRange` | `ValueOutOfRange` | `ValueOutOfRange` | `.valueOutOfRange` |
@@ -611,10 +611,29 @@ gain no kind of their own beyond `ValueOutOfRange` and `BytesAllZero`; the gate 
   `VariantArmNotBuilt` and `LengthOutOfRange` (ADR 0077 §1).
 - Python's decode answers every refusal with `None`, as it does today, so a Python caller does not see which refusal
   it was. Giving Python a channel for the reason is not this record's.
-- The refusal carries the rule's ordinal, not its mask and value: Rust's `CodecError` grows from one byte to two, and
-  the codec states each ordinal's rule in a generated table (`{Codec}::REFUSALS` on Rust, its spelling elsewhere).
+- The refusal names the rule by its ordinal, not by its mask and value: the codec states each ordinal's rule in a
+  generated table (`{Codec}::REFUSALS` on Rust, its spelling elsewhere). On Rust the ordinal stands beside the error
+  and not in it (amended 2026-12-25, below).
 - Each runtime declares an error only with the feature that raises it, so no error is one nothing returns (the rule
   the Swift runtime states).
+
+Amended 2026-12-25, on a downstream consumer's measurement of its images: the Rust error holds no field. This record
+had it carry the ordinal (`TagRefused { rule: u8 }`) and wrote down that `CodecError` grew from one byte to two. That
+byte is every codec's, whether its document states a refusal or not: the ZInt read answers its value beside an
+`Option<CodecError>`, a pair of two scalars while the option is one byte, which comes back in registers, and no such
+pair once a variant holds a field (docs/adr/0138, sixth amendment and amendment of 2026-12-25). So:
+
+- `CodecError::TagRefused` holds nothing, and `CodecError` and its `Option` are one byte each, held by a test of the
+  runtime (`a_refusal_and_its_absence_are_one_byte`).
+- The ordinal is kept where the frame was read from, in the room that already holds the entry a chain refused
+  (docs/adr/0229, D2), since a frame has one refusal: `SceCursor::refused_rule`, `SceReader::refused_rule` and the
+  `refused_rule` of the records of a sequence (`{Codec}Records`) answer it, as `refused` answers the entry beside
+  `ChainEntryRefused`. C11 and C++ keep it so in the table above. A cursor grows by nothing.
+- The ordinal of a tag refused in the body of a chain's entry, which the entry's refusal
+  (`Refusal::MalformedBody(CodecError::TagRefused)`) carried within it, is answered by the same `refused_rule`, beside
+  the entry `refused` answers.
+- A decode raises it by one call, `refuse_tag(rule)`, which keeps the ordinal and refuses the frame; a frame refused
+  before keeps its refusal and answers no rule.
 
 ### 9. Diagnostics
 
@@ -872,6 +891,7 @@ literal count of §6 are not of this series.
   seeds `Default` and is not checked (ADR 0072 §2).
 - **Eight named embeds for L7**: they work today, and state as eight fields what the protocol states as one list.
 - **The full mask and value in the error**: it would make every `Result` of a codec larger to carry what the codec's
-  table already states; the ordinal names the rule.
+  table already states; the ordinal names the rule. The ordinal in the error made every `Result` of a codec larger as
+  well, and is out of it by the amendment of 2026-12-25 (§8).
 - **An expression language for gates** (DFDL's XPath subset, Kaitai's expressions): a gate would no longer have a
   finite set of satisfying assignments over what was read, which the encode's gate groups and checks need.

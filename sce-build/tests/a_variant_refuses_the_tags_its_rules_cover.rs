@@ -399,6 +399,33 @@ fn a_rule_on_a_callers_tag_lies_inside_the_flag_it_is_dispatched_on() {
     }
 }
 
+/// Turns red where the records of a sequence or the dispatch of a peeked tag
+/// answer a covered tag with its refusal and not with the rule's ordinal, which
+/// the error does not hold (docs/adr/0100 §8, amendment of 2026-12-25), or the
+/// records stop answering it.
+#[test]
+fn the_records_and_the_dispatch_of_a_peeked_tag_keep_the_rule_that_refused_it() {
+    let path = resources().join("codec_variant_refuse_peeked.scxml");
+    let options = sce_build::ForgeCompileOptions {
+        views: true,
+        ..Default::default()
+    };
+    let code: String = sce_build::compile_forge_file(&path, Language::Rust, &[], &options)
+        .unwrap_or_else(|e| panic!("the peeked refusal generates for Rust: {:?}", e.error))
+        .files
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    for held in [
+        "self.0.refuse_tag(0);",
+        "=> Err(cursor.refuse_tag(0)),",
+        "pub const fn refused_rule(&self) -> Option<u8> {",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+    assert!(!code.contains("TagRefused {"), "{code}");
+}
+
 /// Turns red where the Rust decode stops refusing a covered tag after the arms
 /// with the rule's ordinal, drops a rule's `cfg`, or the default arm's tag
 /// stops leaving the covered tags out in each build.
@@ -407,9 +434,9 @@ fn the_rust_decode_refuses_a_covered_tag_by_its_ordinal() {
     let code = rust_unit("codec_variant_refuse");
     for held in [
         "_t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0xc, 0xc) => \
-         cursor.fail(CodecError::TagRefused { rule: 0 }),",
+         cursor.refuse_tag(0),",
         "#[cfg(feature = \"strict-refusal\")]",
-        "CodecError::TagRefused { rule: 1 }",
+        "0xf, 0x8) => cursor.refuse_tag(1),",
         "pub const REFUSALS: &[(u64, u64)] = &[(0xc, 0xc), (0xf, 0x8)];",
         ".refusing(&[(0xc, 0xc, true), (0xf, 0x8, cfg!(feature = \"strict-refusal\"))])",
         "_ if ::sce_forge_runtime::codec::TagSpace::rule_covers(tag as u64, 0xc, 0xc) => None,",

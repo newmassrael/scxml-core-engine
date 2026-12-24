@@ -272,7 +272,7 @@ impl<'f, H: ?Sized + SetBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodiesS
         body: &'f [u8],
         refuse_unread: bool,
         keeps: &mut Self::Keeps<'n, 'f>,
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal>
+    ) -> Result<(), ::sce_forge_runtime::codec::RefusedFor>
     where
         'f: 'n,
     {

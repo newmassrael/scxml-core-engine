@@ -184,7 +184,7 @@ impl CodecVariantRefuseByEnc {
                     CodecVariantTagExceptQos::read_into(cursor, _b);
                 }
             }
-            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x3, 0x3) => cursor.fail(CodecError::TagRefused { rule: 0 }),
+            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x3, 0x3) => cursor.refuse_tag(0),
             other => {
                 if let CodecVariantRefuseByEncVariant::Default { tag, .. } = &mut _out.body {
                     *tag = CodecVariantRefuseByEncUnknownTag(other);
@@ -216,9 +216,9 @@ impl CodecVariantRefuseByEnc {
     pub const MAX_ENCODED_BYTES: usize = 9;
 
     /// The rules of the variant's `<sce:refuse>` children, `(mask, value)`,
-    /// by ordinal, in every build: the rule a
-    /// `CodecError::TagRefused { rule }` names, which refuses the tags `t`
-    /// with `t & mask == value` that no arm names (docs/adr/0100 §8).
+    /// by ordinal, in every build: the rule `SceCursor::refused_rule` names
+    /// beside a `CodecError::TagRefused`, which refuses the tags `t` with
+    /// `t & mask == value` that no arm names (docs/adr/0100 §8).
     pub const REFUSALS: &[(u64, u64)] = &[(0x3, 0x3)];
 
     /// Encode `self` into the caller-owned sink. Every value has a frame

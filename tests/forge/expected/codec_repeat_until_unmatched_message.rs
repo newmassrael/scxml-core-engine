@@ -142,7 +142,7 @@ impl CodecRepeatUntilUnmatchedMessage {
                     CodecRepeatUntilUnmatchedDeclare::read_into(cursor, _b);
                 }
             }
-            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x1f, 0x1f) => cursor.fail(CodecError::TagRefused { rule: 0 }),
+            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x1f, 0x1f) => cursor.refuse_tag(0),
             // docs/adr/0100 §5.2: a tag no arm names and no refusal covers is
             // the end of a list that ends there, which reads no byte of it.
             _ => cursor.fail(CodecError::TagUnmatched),
@@ -164,9 +164,9 @@ impl CodecRepeatUntilUnmatchedMessage {
     pub const MAX_ENCODED_BYTES: usize = 3;
 
     /// The rules of the variant's `<sce:refuse>` children, `(mask, value)`,
-    /// by ordinal, in every build: the rule a
-    /// `CodecError::TagRefused { rule }` names, which refuses the tags `t`
-    /// with `t & mask == value` that no arm names (docs/adr/0100 §8).
+    /// by ordinal, in every build: the rule `SceCursor::refused_rule` names
+    /// beside a `CodecError::TagRefused`, which refuses the tags `t` with
+    /// `t & mask == value` that no arm names (docs/adr/0100 §8).
     pub const REFUSALS: &[(u64, u64)] = &[(0x1f, 0x1f)];
 
     /// Encode `self` into the caller-owned sink. Every value has a frame

@@ -269,7 +269,9 @@
    whose field shape the StructField schema cannot express (every tlv-chain
    fixture in the catalog) can still pin exactly which wire it turns away.
    `r.symbol` is the backend's name for the failure; Rust has one, so the
-   assertion is on the typed error and not merely on refusal. #}
+   assertion is on the typed error and not merely on refusal. A refused tag's
+   vector names the ordinal of the rule that refused it (docs/adr/0100 §8),
+   which the cursor the frame was read from answers. #}
 {% for r in f.rejects %}
     {
         let wire: [u8; {{ r.encoded | length }}] = [{{ r.encoded | join(", ") }}];
@@ -288,5 +290,12 @@
                 "{{ f.name }} reject {{ loop.index0 }}: {{ r.why }}"
             ),
         }
+{% if r.rule is defined %}
+        assert_eq!(
+            cursor.refused_rule(),
+            Some({{ r.rule }}),
+            "{{ f.name }} reject {{ loop.index0 }}: the rule that refused the tag"
+        );
+{% endif %}
     }
 {% endfor %}

@@ -238,13 +238,13 @@ pub enum CodecError {
     /// Decode-side (docs/adr/0100 §2.2): the frame's variant tag is one no arm
     /// names and a `<sce:refuse>` of the variant in force in this build covers.
     /// The tag is one the protocol reserves or forbids, so the frame is refused
-    /// and not read as the default arm's.
-    TagRefused {
-        /// The ordinal of the first refusal in force that covers the tag,
-        /// among the variant's `<sce:refuse>` children in document order,
-        /// from 0: the codec's `REFUSALS` table states its mask and value.
-        rule: u8,
-    },
+    /// and not read as the default arm's. Which refusal it was, its ordinal,
+    /// is kept where the frame was read from ([`SceCursor::refused_rule`]), as
+    /// the entry a chain refused is beside [`CodecError::ChainEntryRefused`]:
+    /// no refusal holds a field, so one is a byte and its absence no more, and
+    /// a read answers it beside its value in a register (docs/adr/0138,
+    /// amendment of 2026-12-25).
+    TagRefused,
     /// Decode-side (docs/adr/0100 §5.2): the tag of a variant on a peeked byte
     /// with no `<sce:default>` is one no arm names and no refusal covers. The
     /// decode has consumed nothing. A list that ends before such a byte
@@ -393,7 +393,7 @@ pub use crate::chain::{
     ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScanRule, ChainScanTable,
     ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers, HoldsFirst, JudgedBy, KeepBody,
     KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlaces, KnownBody, NoFirst, Rank,
-    Repeat, SiteAdmitted, Straight, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
+    RefusedFor, Repeat, SiteAdmitted, Straight, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).
@@ -815,8 +815,10 @@ pub struct SceCursor<'a> {
     pub(crate) rest: &'a [u8],
     /// The set a participant's read judges by, `None` for an observer's.
     pub(crate) set: Option<&'static AdmissionSet>,
-    /// The entry the admission refused, with the chain it is of: of the last
-    /// frame read from this cursor, or of the frame a reader reads.
+    /// What refused the frame, where its verdict does not say it: the entry the
+    /// admission refused, with the chain it is of, or the rule that refused a
+    /// tag; of the last frame read from this cursor, or of the frame a reader
+    /// reads.
     pub(crate) refused: Option<HeldRefusal>,
 }
 
@@ -864,9 +866,35 @@ impl<'a> SceCursor<'a> {
     /// the last one was not refused, and where something else refused it.
     pub const fn refused(&self) -> Option<(ChainSite, RefusedEntry)> {
         match &self.refused {
-            Some(held) => Some(held.entry()),
+            Some(held) => held.entry(),
             None => None,
         }
+    }
+
+    /// The rule that refused a tag of the last frame read from this cursor
+    /// (docs/adr/0100, §2.2): the ordinal of the first `<sce:refuse>` in force
+    /// that covers the tag, among those of its variant in document order, from
+    /// 0, whose mask and value the codec's `REFUSALS` table states. The frame's
+    /// refusal is then `CodecError::TagRefused`; or it is the entry
+    /// [`Self::refused`] answers, whose body's codec refused the tag
+    /// (`Refusal::MalformedBody` of the same). `None` where something else
+    /// refused the frame, and where nothing did.
+    pub const fn refused_rule(&self) -> Option<u8> {
+        match &self.refused {
+            Some(held) => held.rule(),
+            None => None,
+        }
+    }
+
+    /// The refusal of the tag of the frame at this cursor by the rule of the
+    /// ordinal `rule`, which [`Self::refused_rule`] answers from here on: what
+    /// a dispatch on the tag (docs/adr/0202), which reads no frame of its own,
+    /// answers for one a rule covers.
+    #[cold]
+    #[must_use]
+    pub fn refuse_tag(&mut self, rule: u8) -> CodecError {
+        self.refused = Some(HeldRefusal::Rule(rule));
+        CodecError::TagRefused
     }
 
     /// Bytes remaining from current position to end of input.
@@ -2409,6 +2437,25 @@ mod tests {
     // the source-text helpers below read the crate's own text with.
     extern crate std;
     use std::{format, string::String, vec::Vec};
+
+    /// docs/adr/0138, sixth amendment and amendment of 2026-12-25: a refusal is
+    /// one byte and so is its absence, so a read's value and its refusal are a
+    /// pair of two scalars, answered in registers.
+    ///
+    /// Turns red where a variant of `CodecError` holds a field.
+    #[test]
+    fn a_refusal_and_its_absence_are_one_byte() {
+        assert_eq!(
+            (
+                core::mem::size_of::<CodecError>(),
+                core::mem::size_of::<Option<CodecError>>()
+            ),
+            (1, 1),
+            "a variant of CodecError holds a field, so a read's value and its refusal are no pair \
+             of two scalars, answered in registers (docs/adr/0138, sixth amendment): keep what the \
+             refusal says besides where the frame was read from, as SceCursor::refused_rule is"
+        );
+    }
 
     /// The read of a ZInt with nine bytes after it and the loop over a tail
     /// agree on every length, every placement of the flags and the last byte.

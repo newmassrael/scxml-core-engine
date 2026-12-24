@@ -108,10 +108,10 @@ pub enum CodecFailure {
     BytesAllZero,
     /// A variant's tag no arm names that a `<sce:refuse>` of the variant in
     /// force covers (docs/adr/0100 §2.2): the frame is refused and not read as
-    /// the default arm's. The Rust error carries the rule's ordinal
-    /// (`TagRefused { rule }`), which a raise and an assertion of it name. A
-    /// runtime declares it where its backend prints a refusal
-    /// ([`CodecFailure::declared_on`]).
+    /// the default arm's. The rule's ordinal is no part of the Rust error, which
+    /// holds no field: the cursor the frame was read from keeps it
+    /// (`SceCursor::refused_rule`). A runtime declares the kind where its
+    /// backend prints a refusal ([`CodecFailure::declared_on`]).
     TagRefused,
     /// The tag of a variant on a peeked byte with no `<sce:default>` that no
     /// arm names and no refusal covers (docs/adr/0100 §5.2), answered having
@@ -300,18 +300,6 @@ impl CodecFailure {
             CodecFailure::TagRefused => crate::forge::generator::prints_variant_refusal(lang),
             CodecFailure::TagUnmatched => crate::forge::generator::prints_until_unmatched(lang),
             _ => true,
-        }
-    }
-
-    /// The pattern a Rust `match` arm names this failure by: its symbol, with
-    /// `{ .. }` after a kind whose error carries a value
-    /// ([`CodecFailure::TagRefused`]'s rule), which matches it whatever the
-    /// value.
-    pub fn rust_pattern(self) -> String {
-        let symbol = self.symbol(Language::Rust);
-        match self {
-            CodecFailure::TagRefused => format!("{symbol} {{ .. }}"),
-            _ => symbol,
         }
     }
 
@@ -778,8 +766,7 @@ mod tests {
     /// backend prints the construct that raises it.
     ///
     /// Turns red where `declared_on` stops reading `prints_variant_refusal`
-    /// or `prints_until_unmatched`, or the Rust pattern of the refused tag
-    /// stops matching its rule.
+    /// or `prints_until_unmatched`, or `symbol` spells either kind another way.
     #[test]
     fn a_refused_and_an_unmatched_tags_kinds_are_spelled_as_adr_0100_names_them() {
         let refused = CodecFailure::TagRefused;
@@ -787,8 +774,7 @@ mod tests {
         assert_eq!(refused.wire_name(), "tag-refused");
         assert_eq!(unmatched.wire_name(), "tag-unmatched");
         assert_eq!(refused.symbol(Language::Rust), "CodecError::TagRefused");
-        assert_eq!(refused.rust_pattern(), "CodecError::TagRefused { .. }");
-        assert_eq!(unmatched.rust_pattern(), "CodecError::TagUnmatched");
+        assert_eq!(unmatched.symbol(Language::Rust), "CodecError::TagUnmatched");
         assert_eq!(refused.symbol(Language::C11), "SCE_FORGE_CODEC_TAG_REFUSED");
         assert_eq!(unmatched.symbol(Language::Go), "codec.ErrTagUnmatched");
         assert_eq!(refused.refusal_reason(), "tagRefused");

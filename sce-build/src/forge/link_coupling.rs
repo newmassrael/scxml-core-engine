@@ -868,7 +868,10 @@ fn rust_refusal(
         .filter(|failure| failure.declared_on(Language::Rust))
         .map(|failure| {
             Ok(CouplingArm {
-                from: format!("::sce_forge_runtime::codec::{}", failure.rust_pattern()),
+                from: format!(
+                    "::sce_forge_runtime::codec::{}",
+                    failure.symbol(Language::Rust)
+                ),
                 to: value(reason, &failure.refusal_reason())?,
             })
         })

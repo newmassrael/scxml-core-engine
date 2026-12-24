@@ -142,7 +142,7 @@ impl CodecVariantRefusePeeked {
                     CodecVariantRefuseLong::read_into(cursor, _b);
                 }
             }
-            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x2, 0x2) => cursor.fail(CodecError::TagRefused { rule: 0 }),
+            _t if ::sce_forge_runtime::codec::TagSpace::rule_covers(u64::from(_t), 0x2, 0x2) => cursor.refuse_tag(0),
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag
             // read from its bits reaches here; a tag outside the arms is a
@@ -166,9 +166,9 @@ impl CodecVariantRefusePeeked {
     pub const MAX_ENCODED_BYTES: usize = 3;
 
     /// The rules of the variant's `<sce:refuse>` children, `(mask, value)`,
-    /// by ordinal, in every build: the rule a
-    /// `CodecError::TagRefused { rule }` names, which refuses the tags `t`
-    /// with `t & mask == value` that no arm names (docs/adr/0100 §8).
+    /// by ordinal, in every build: the rule `SceCursor::refused_rule` names
+    /// beside a `CodecError::TagRefused`, which refuses the tags `t` with
+    /// `t & mask == value` that no arm names (docs/adr/0100 §8).
     pub const REFUSALS: &[(u64, u64)] = &[(0x2, 0x2)];
 
     /// Encode `self` into the caller-owned sink. Every value has a frame

@@ -4599,19 +4599,20 @@ fn fold_reject_vectors(
         out.insert("error".into(), serde_json::Value::from(failure.wire_name()));
         // Every backend's decode answers the kind that refused it (docs/adr/0099,
         // amendment of 2026-11-16), so every vector asserts it by name.
-        // docs/adr/0100 §8: a refused tag names the ordinal of the rule that
-        // refused it, which the Rust error carries and its assertion compares.
-        let rule = obj.get("rule");
-        let symbol = match (failure, rule) {
+        out.insert(
+            "symbol".into(),
+            serde_json::Value::from(failure.symbol(language)),
+        );
+        // docs/adr/0100 §8: a refused tag's vector names the ordinal of the rule
+        // that refused it. The Rust error holds no field, so its harness asks the
+        // cursor the frame was read from for the ordinal and compares the two.
+        match (failure, obj.get("rule")) {
             (CodecFailure::TagRefused, Some(rule)) => {
                 let rule = rule
                     .as_u64()
                     .filter(|r| *r <= u64::from(u8::MAX))
                     .ok_or_else(|| format!("{at}: 'rule' is not an ordinal in 0..=255"))?;
-                match language {
-                    Language::Rust => format!("{} {{ rule: {rule} }}", failure.symbol(language)),
-                    _ => failure.symbol(language),
-                }
+                out.insert("rule".into(), serde_json::Value::from(rule));
             }
             (CodecFailure::TagRefused, None) => {
                 return Err(format!(
@@ -4625,9 +4626,8 @@ fn fold_reject_vectors(
                      '{error_name}'"
                 ));
             }
-            (_, None) => failure.symbol(language),
-        };
-        out.insert("symbol".into(), serde_json::Value::from(symbol));
+            (_, None) => {}
+        }
         folded.push(serde_json::Value::Object(out));
     }
 

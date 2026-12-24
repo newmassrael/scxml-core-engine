@@ -1591,6 +1591,13 @@ impl<'f> CodecZenohNetworkEnvelopeRecords<'f> {
         self.0.verdict()
     }
 
+    /// The ordinal of the `<sce:refuse>` that refused a tag of a record read,
+    /// or of the body of an entry of its chains (docs/adr/0100 §2.2); `None`
+    /// where no rule refused one.
+    pub const fn refused_rule(&self) -> Option<u8> {
+        self.0.refused_rule()
+    }
+
     /// The next record, of the arm its tag names; `None` at the end of the
     /// bytes, at a tag no arm names and once a record was refused.
     // A record borrows the sequence it was read from, which `Iterator::next`

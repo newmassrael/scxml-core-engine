@@ -37051,11 +37051,11 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 
 /// Whether the backend of `lang` prints a variant's refusals (docs/adr/0100
 /// §2): a decode that refuses a tag a `<sce:refuse>` in force covers with
-/// `TagRefused`, the rule's ordinal carried, and a default arm whose tag
-/// leaves those tags out. The Rust printer prints them, a refusal under a
-/// feature under its `#[cfg]`; every other backend refuses a codec that
-/// states one by name ([`own_variant_refusal_refusal`]) until its step of
-/// docs/adr/0100.
+/// `TagRefused`, the rule's ordinal kept where the frame was read from, and a
+/// default arm whose tag leaves those tags out. The Rust printer prints them, a
+/// refusal under a feature under its `#[cfg]`; every other backend refuses a
+/// codec that states one by name ([`own_variant_refusal_refusal`]) until its
+/// step of docs/adr/0100.
 pub(crate) fn prints_variant_refusal(lang: crate::generator::Language) -> bool {
     matches!(lang, crate::generator::Language::Rust)
 }
