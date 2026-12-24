@@ -1368,6 +1368,9 @@ IMAGE_INSTALLS_RUST = re.compile(
     r"\brustup\b|sh\.rustup\.rs|static\.rust-lang\.org|\bcargo\s+install\b"
     r"|\brustc\b|\bcargo\b")
 CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
+# What it holds to give cargo in the image the jobs the unit was given: cargo
+# reads neither `BX_GRANT_CORES` nor a jobserver outside the container.
+CONTAINER_JOBS_MARK = 'CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(sce_build_jobs_value)}'
 # What `gate_in_container` holds to start a gate's image with the arguments its
 # entry asks for (`gate_table.py container-options`): the question, and the
 # arguments on the `docker run` line.
@@ -9319,6 +9322,12 @@ def self_test(repo_root: Path) -> int:
                     f"container: `gate_in_container` in scripts/gate no longer "
                     f"holds {mark!r}: the gate in the image would not run on "
                     f"the Rust this run selected")
+        if CONTAINER_JOBS_MARK not in in_container.group(1):
+            failures.append(
+                f"container: `gate_in_container` in scripts/gate no longer "
+                f"holds {CONTAINER_JOBS_MARK!r}: a cargo in the image would start "
+                f"a job for every processor of the machine, not the jobs the "
+                f"unit was given")
 
     # a-gate-in-an-image-is-handed-what-its-lane-sets. A name in
     # `container_env` is a variable spelled as one, of a gate that runs in an

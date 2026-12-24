@@ -428,6 +428,8 @@ source "$REPO_ROOT/scripts/lib/rust_toolchains.sh"
 # The tag that marks a container gate's kept home, Cargo home and target as a
 # cache (`gate_in_container`).
 source "$REPO_ROOT/scripts/lib/cachedir_tag.sh"
+# How many jobs a build may start, which `gate_in_container` hands to cargo.
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 if [[ ! "$SCE_RUST_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf 'gate: rust-toolchain.toml pins %q (SCE_RUST_RELEASE), not a release on a `channel = "1.91.0"` line\n' \
         "$SCE_RUST_RELEASE" >&2
@@ -1145,6 +1147,12 @@ gate_in_container() {
     for name in "${RUNNER_ENV[@]}" "${RECORDING_ENV[@]}"; do
         handed+=(-e "$name")
     done
+    # Cargo reads its job count from CARGO_BUILD_JOBS and knows nothing of
+    # BX_GRANT_CORES, and the jobserver bx gives a unit is one of this machine's
+    # processes that no container holds. Left to itself, a cargo inside starts a
+    # job for every processor of the machine, whatever `parallelism` the gate's
+    # entry names. A count the caller set is the caller's.
+    handed+=(-e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(sce_build_jobs_value)}")
     container_env="$(python3 -I "$TABLE" container-env "$slug")" || return 2
     while IFS= read -r name; do
         if [[ -n "$name" ]]; then
