@@ -31,7 +31,7 @@ fn document_scope(model: &SCXMLModel) -> Arc<DocumentScope> {
 
 /// Create a minijinja Environment with Python Jinja2 compatibility enabled.
 pub(crate) fn new_env<'a>() -> Environment<'a> {
-    let mut env = Environment::new();
+    let mut env = shared_env();
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
     // Python Jinja2 compatibility:
@@ -41,7 +41,6 @@ pub(crate) fn new_env<'a>() -> Environment<'a> {
     //    silently becoming "" (Lenient). This catches template typos while still
     //    allowing optional attribute chains like `model.foo.bar` to work.
     env.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
-    register_symbol_artifact_global(&mut env);
     // The package a Kotlin forge unit is generated into, named by the rule
     // its importers' import lines are written by
     // (`forge::generator::kotlin_forge_package`): a template writes
@@ -63,14 +62,43 @@ pub(crate) fn new_env<'a>() -> Environment<'a> {
     env
 }
 
+/// What the environment of every template begins as, [`new_env`]'s and the mesh
+/// templates', which need no more: a printed value is spelled by
+/// [`write_value`], and the artifact vocabulary is published.
+pub(crate) fn shared_env<'a>() -> Environment<'a> {
+    let mut env = Environment::new();
+    env.set_formatter(write_value);
+    register_symbol_artifact_global(&mut env);
+    env
+}
+
+/// Write a value a template prints: a boolean as `true` or `false`, the
+/// spelling of every target that takes one bare, and anything else as the
+/// template engine does.
+///
+/// The engine's own spelling of a boolean is no part of what a release
+/// promises: minijinja 2.21 prints `true` and 2.24 `True`, and the requirement
+/// admits both, so a dependent whose lock holds the later one was given Rust
+/// that names a `True` in no scope.
+fn write_value(
+    out: &mut minijinja::Output,
+    state: &minijinja::State,
+    value: &minijinja::Value,
+) -> Result<(), minijinja::Error> {
+    if value.kind() == minijinja::value::ValueKind::Bool {
+        out.write_str(if value.is_true() { "true" } else { "false" })?;
+        return Ok(());
+    }
+    minijinja::escape_formatter(out, state, value)
+}
+
 /// Publish the artifact vocabulary the SCE-MAP markers name.
 ///
 /// Registered as a template global rather than pushed into each backend's
 /// render context so all six backends, the forge per-kind templates, and the
-/// mesh transport template (which builds its own `Environment`) read one copy
-/// — and so no template ever spells an artifact label as a literal, which
-/// would fork the vocabulary the sourcemap keys off.
-pub(crate) fn register_symbol_artifact_global(env: &mut Environment<'_>) {
+/// mesh templates read one copy — and so no template ever spells an artifact
+/// label as a literal, which would fork the vocabulary the sourcemap keys off.
+fn register_symbol_artifact_global(env: &mut Environment<'_>) {
     env.add_global(
         "sce_artifact",
         minijinja::Value::from_iter([
@@ -13350,6 +13378,25 @@ mod tests {
                 assert!(detail.contains("65535"), "{detail}");
             }
             other => panic!("a walk past a u16 is refused, got {other:?}"),
+        }
+    }
+
+    /// A boolean a template prints is `true` or `false` whatever the engine
+    /// spells it, alone, in a list and out of a macro's capture alike. With the
+    /// engine the workspace locks this holds without [`write_value`] too; the
+    /// `latest-dependencies` gate runs it with the newest one the requirement
+    /// admits, where it does not.
+    #[test]
+    fn a_printed_boolean_is_spelled_by_the_generator_and_not_by_the_engine() {
+        for env in [new_env(), shared_env()] {
+            let printed = env
+                .render_str(
+                    "{{ yes }} {{ no }}{% for v in [yes, no] %} {{ v }}{% endfor %}\
+                     {% set held %} {{ yes }}{% endset %}{{ held }} {{ 1 }} {{ 'True' }}",
+                    minijinja::context! { yes => true, no => false },
+                )
+                .expect("render");
+            assert_eq!(printed, "true false true false true 1 True");
         }
     }
 

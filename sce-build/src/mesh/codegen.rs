@@ -2226,10 +2226,9 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
             source: e,
         })?;
 
-    let mut env = minijinja::Environment::new();
     // The transport header carries a module-level SCE-MAP marker, so this
     // env needs the same artifact vocabulary the statechart envs publish.
-    crate::generator::register_symbol_artifact_global(&mut env);
+    let mut env = crate::generator::shared_env();
     // Through the generator's one door, so the values this header writes into
     // its comments are encoded the way every other backend's are.
     let backend = crate::generator::Language::Cpp;
@@ -3044,8 +3043,7 @@ pub(super) fn host_template_env(
     let macro_template_name = "_macros/sce_map_marker.jinja2";
     let macro_template_content = read(macro_template_name)?;
     let template_content = read(template_name)?;
-    let mut env = minijinja::Environment::new();
-    crate::generator::register_symbol_artifact_global(&mut env);
+    let mut env = crate::generator::shared_env();
     for (name, content) in [
         (macro_template_name, &*macro_template_content),
         (template_name, &*template_content),
