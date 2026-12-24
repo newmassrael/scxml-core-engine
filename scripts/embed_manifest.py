@@ -3,43 +3,67 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 """What embed/MANIFEST.json is made of, and whether it was made from them.
 
-The manifest is generated: `emit_embed_manifest.sh` parses each public header
-`package_embed.sh` puts under embed/include/ and records the declarations. So
-it is a function of its inputs, and it is stale exactly when an input changed
-and it was not emitted again. Until this module that was found only in CI,
-after the push, by a 311-second gate; the repair was a separate commit, five
-of eight manifest commits in October and November 2026.
+The manifest is generated: `emit_embed_manifest.sh` has clang parse each public
+header `package_embed.sh` puts under embed/include/ and records the
+declarations. So it is a function of its inputs, and it is stale exactly when
+an input changed and it was not emitted again. Until this module that was found
+only in CI, after the push, by a 311-second gate; the repair was a separate
+commit, five of eight manifest commits in October and November 2026.
 
 This module is the one place that says what the inputs are:
 
-* the headers package_embed.sh copies: sce/include/*.h, every directory
-  `SCE_BASE_INCLUDE_DIRS` names in sce/sce_base_sources.cmake, and the Forge
-  C++ runtime's headers;
-* what the emitter puts on clang's include path besides them: the trees of
-  QuickJS and cpp-httplib, and nlohmann/json and pugixml as the package
-  carries them, each the tree third_party/dependencies.json names;
-* the tools that turn them into the manifest.
+* the headers the package carries, which it copies there itself
+  (`copy-headers`): sce/include/*.h, every directory `SCE_BASE_INCLUDE_DIRS`
+  names in sce/sce_base_sources.cmake, the Forge C++ runtime's headers, and
+  the headers of the C runtime the C++ engines are built on;
+* what clang's include path holds besides them: the trees of QuickJS and
+  cpp-httplib, and nlohmann/json and pugixml as the package carries them, each
+  the tree third_party/dependencies.json names;
+* the tools that turn them into the manifest;
+* and what the machine of the scan gives it, which no file of the repository
+  says: the clang, the directories it searches, the environment it reads and
+  the system headers it opens (`reading`).
 
-The emitter writes embed/MANIFEST.inputs beside the manifest: the git object id
-and path of each file, and of each dependency the SHA-256 of the archive the
-record names for it, which is what its tree is made from (docs/adr/0176, D3).
-A dependency's tree is no file of the repository, and its record entry pins it
-alone, so a change to another entry, or to an entry's URLs, moves no input
-here. `check` compares the
-inputs at a snapshot, the working tree, the index or a commit, with the stamp
-at that snapshot, which costs no clang and under a second, so a commit that
-changes an input without emitting the manifest again is refused at the commit
-that does it. The CI lane `embed-vendor` stays the check of the content.
+The emitter writes embed/MANIFEST.inputs beside the manifest, the stamp
+(`Stamp`): the git object id and path of each file, and of each dependency the
+SHA-256 of the archive the record names for it, which is what its tree is made
+from (docs/adr/0176, D3); the SHA-256 of the manifest they gave; and for each
+clang that gave it from them the SHA-256 of all that clang read. A dependency's
+tree is no file of the repository, and its record entry pins it alone, so a
+change to another entry, or to an entry's URLs, moves no input here.
 
-The gate asks it of the working tree, which is the tree a gate judges: its
-verdict is then a function of the files `reads` names and of nothing a commit
-holds, so it can be kept for as long as those files stand
+Two questions are asked of a stamp, by two readers:
+
+* `check`: was the manifest emitted from the inputs it is committed with? It
+  compares the inputs and the manifest at a snapshot, the working tree, the
+  index or a commit, with the stamp at that snapshot. It runs no clang and
+  costs under a second, so a commit that changes an input without emitting the
+  manifest again is refused at the commit that does it. The CI lane
+  `embed-vendor` stays the check of the content.
+* `unmoved`: would a scan here read anything another scan has not read? The
+  regeneration (scripts/regen_all_committed_trees.sh) asks it before it scans,
+  and keeps the committed files where the answer is no. It has clang read every
+  header as the scan would, and not parse them, which takes seconds where the
+  scan takes minutes. Any other answer, a stamp that is missing or cannot be
+  read among them, is a scan. A run that judges the committed manifest sets
+  `SCE_EMBED_MANIFEST_SCAN` and is given the scan whatever the stamp says.
+
+The gate asks `check` of the working tree, which is the tree a gate judges:
+its verdict is then a function of the files `reads` names and of nothing a
+commit holds, so it can be kept for as long as those files stand
 (tools/git-hooks/gates/embed-manifest-stamp.py).
 
-Subcommands:
-  include-dirs           the SCE_BASE_INCLUDE_DIRS, one per line (package_embed.sh)
-  include-roots          the dependency trees the emitter adds (-I)
-  stamp                  the stamp of the working tree, on stdout
+Subcommands (PACKAGE is the directory package_embed.sh wrote):
+  include-dirs           the SCE_BASE_INCLUDE_DIRS, one per line
+  copy-headers DIR       write the headers the package carries under DIR
+  headers PACKAGE        the headers a scan parses, one path per line
+  clang-flags PACKAGE    the flags a scan gives clang, one per line
+  stamp PACKAGE          the stamp of the manifest emitted into PACKAGE, on
+                         stdout
+  unmoved PACKAGE        0 where a scan would read nothing new, 1 where it has
+                         to run; either way it says why
+  settle PACKAGE         take the manifest and stamp emitted into PACKAGE into
+                         embed/, each where it says something new
   check --staged         the index against its stamp (pre-commit)
   check --tree           the working tree against its stamp (the gate, CI)
   check --rev REV        a commit against its stamp
@@ -49,11 +73,17 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -61,18 +91,49 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import sce_third_party  # noqa: E402  (the record's reader, beside this tree's scripts)
 
 SOURCES_CMAKE = "sce/sce_base_sources.cmake"
+MANIFEST = "embed/MANIFEST.json"
 STAMP = "embed/MANIFEST.inputs"
 
-#: The dependencies whose trees the emitter puts on clang's path: public
-#: headers include them, and the package does not carry them (the consumer
-#: provides each tier).
+#: The compiler of the scan, as emit_embed_manifest.sh takes it.
+CLANG = os.environ.get("CLANG") or "clang++-19"
+
+#: Set by a run whose subject is the committed manifest itself
+#: (scripts/gates/regen-reproduces.sh): it is given a scan whatever the stamp
+#: says, and the committed files keep their bytes where the scan agrees with
+#: them, whichever clang made it.
+ALWAYS_SCAN = "SCE_EMBED_MANIFEST_SCAN"
+
+#: The dependencies whose trees clang is given beside the package. Public
+#: headers include them (scripting/JSEngine.h includes "quickjs.h",
+#: events/HttpResponseUtils.h <httplib.h>), and the package does not carry
+#: them, since the consumer provides each tier. The scan is a tool of this
+#: repository and not of the package, so it reaches into their trees. Without
+#: them the parse depended on what the host had installed: where the system
+#: path held no quickjs.h, clang's degraded AST wrote `int` for
+#: `std::vector<...>` and the manifest drifted from the committed one.
 INCLUDE_ROOT_DEPENDENCIES = ["quickjs", "cpp-httplib"]
 
-#: The dependencies the package carries for clang besides the public headers
-#: (package_embed.sh copies them from their trees).
-PACKAGED_DEPENDENCIES = ["nlohmann_json", "pugixml"]
+#: The dependencies the package carries besides the public headers
+#: (package_embed.sh copies them from their trees), each with the directory of
+#: the package clang is given for it.
+PACKAGED_DEPENDENCIES = {
+    "nlohmann_json": "third_party/nlohmann_json/include",
+    "pugixml": "third_party/pugixml/src",
+}
 
-#: The tools that turn the inputs into the manifest.
+#: The headers no scan parses: each needs a dependency the package does not
+#: carry by default, so its declarations enter a consumer's build only where
+#: the consumer has that dependency, and leaving it out keeps the manifest of
+#: the core API reproducible.
+NOT_SCANNED = {
+    "SpdlogBackend.h",  # spdlog's headers (package_embed.sh --with-spdlog)
+    "EmscriptenFetchClient.h",  # Emscripten only, not part of the host API
+}
+
+#: The tools that turn the inputs into the manifest. What else those scripts
+#: read decides how many headers are parsed at once (scripts/lib/
+#: sce_build_jobs.sh) or what the package holds beside its headers, and no byte
+#: of the manifest.
 TOOLS = [
     "scripts/package_embed.sh",
     "scripts/emit_embed_manifest.sh",
@@ -91,11 +152,69 @@ LABELS = ["embed_version", "clang_version"]
 HEADER = """\
 # The inputs embed/MANIFEST.json was emitted from: the git object id and path of
 # each file, and a dependency as the SHA-256 of its archive in
-# third_party/dependencies.json (scripts/embed_manifest.py).
+# third_party/dependencies.json; then the SHA-256 of the manifest they gave, and
+# a scan for each clang that gave it from them, as the SHA-256 of all that clang
+# read, system headers included (scripts/embed_manifest.py).
 # Written by scripts/emit_embed_manifest.sh; regenerate both with
 # `bx --action regen-embed-manifest`. A commit whose inputs differ from these
 # is refused (scripts/gates/embed-manifest-stamp.sh).
 """
+
+
+class Malformed(Exception):
+    """A stamp that does not say what a stamp says."""
+
+
+class Stamp(NamedTuple):
+    """What embed/MANIFEST.inputs records: every input by path, the SHA-256 of
+    the manifest they gave (`given`), and the scans that gave it, the name of
+    each one's clang by the SHA-256 of what it read (`reading`)."""
+
+    inputs: dict[str, str]
+    manifest: str
+    scans: dict[str, str]
+
+    def text(self) -> str:
+        lines = [f"{oid} {path}" for path, oid in sorted(self.inputs.items())]
+        lines.append(f"manifest {self.manifest}")
+        lines += [f"scan {read} {clang}" for read, clang in sorted(self.scans.items())]
+        return HEADER + "".join(f"{line}\n" for line in lines)
+
+
+_INPUT_LINE = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64}) (\S.*)")
+_MANIFEST_LINE = re.compile(r"manifest ([0-9a-f]{64})")
+_SCAN_LINE = re.compile(r"scan ([0-9a-f]{64}) (\S.*)")
+
+
+def stamped(text: str) -> Stamp:
+    """The stamp `text` is, or `Malformed`: a line that is none of a stamp's, a
+    path or a manifest named twice, or a stamp that lacks one of its parts (one
+    cut short, one of a conflict, one from before it held them)."""
+    if not text.endswith("\n"):
+        raise Malformed("its last line is cut short, or it is empty")
+    paths: dict[str, str] = {}
+    manifests: list[str] = []
+    scans: dict[str, str] = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("#"):
+            continue
+        if found := _INPUT_LINE.fullmatch(line):
+            if found[2] in paths:
+                raise Malformed(f"line {number} names {found[2]} a second time")
+            paths[found[2]] = found[1]
+        elif found := _MANIFEST_LINE.fullmatch(line):
+            manifests.append(found[1])
+        elif found := _SCAN_LINE.fullmatch(line):
+            scans[found[1]] = found[2]
+        else:
+            raise Malformed(f"line {number} is no line of a stamp: {line[:80]!r}")
+    if not paths or len(manifests) != 1 or not scans:
+        raise Malformed(
+            f"it names {len(paths)} input(s), {len(manifests)} manifest(s) and "
+            f"{len(scans)} scan(s), and a stamp names one manifest and at least one "
+            f"of each other"
+        )
+    return Stamp(paths, manifests[0], scans)
 
 
 def git(*args: str) -> str:
@@ -112,33 +231,52 @@ class Snapshot:
         self.staged = staged
 
     def read(self, path: str) -> str | None:
-        """The text of `path` in this snapshot, or `None` where it has none."""
+        """The text of `path` in this snapshot, or `None` where it has none. A
+        byte that is no text is read as one that no reader here takes."""
         if self.rev is None and not self.staged:
             file = ROOT / path
-            return file.read_text(encoding="utf-8") if file.is_file() else None
+            return file.read_text(encoding="utf-8", errors="replace") if file.is_file() else None
         spec = f":{path}" if self.staged else f"{self.rev}:{path}"
         result = subprocess.run(
-            ["git", "-C", str(ROOT), "show", spec], capture_output=True, text=True
+            ["git", "-C", str(ROOT), "show", spec],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
         )
         return result.stdout if result.returncode == 0 else None
 
-    def entries(self, specs: list[str]) -> list[tuple[str, str, str]]:
-        """Each tracked path the pathspecs name, with its mode and object id."""
+    def files(self, specs: list[str], dirs: list[str]) -> dict[str, str]:
+        """The object id of each input (`is_input`) under a path of `specs`, by
+        path.
+
+        In the working tree that is every file on disk, whatever the index
+        holds: the package is copied from the disk, so a header no commit holds
+        yet (one the generator just wrote) is read as any other, and a copy of
+        the tree (a build machine's) need not record in its index what the
+        checkout's does. Each is hashed as git would store it."""
+        if self.rev is None and not self.staged:
+            paths = on_disk(specs, dirs)
+            return dict(zip(paths, git("hash-object", "--", *paths).split())) if paths else {}
         if self.rev is not None:
             text = git("ls-tree", "-r", "-z", "--full-tree", self.rev, "--", *specs)
-            out = []
-            for record in filter(None, text.split("\0")):
-                meta, path = record.split("\t", 1)
-                mode, _, oid = meta.split(" ")
-                out.append((path, mode, oid))
-            return out
-        text = git("ls-files", "-s", "-z", "--", *specs)
-        out = []
-        for record in filter(None, text.split("\0")):
-            meta, path = record.split("\t", 1)
-            mode, oid, _ = meta.split(" ")
-            out.append((path, mode, oid))
-        return out
+        else:
+            text = git("ls-files", "-s", "-z", "--", *specs)
+        # A tree's record is `<mode> blob <oid>`, an index's `<mode> <oid> <stage>`.
+        column = 2 if self.rev is not None else 1
+        entries = (record.split("\t", 1) for record in text.split("\0") if record)
+        return {path: meta.split(" ")[column] for meta, path in entries if is_input(path, dirs)}
+
+
+def on_disk(specs: list[str], dirs: list[str]) -> list[str]:
+    """Each input (`is_input`) the disk holds under a path of `specs`, sorted.
+    git is not asked, since the package is made in a copy of the tree that may
+    hold no repository."""
+    found: set[str] = set()
+    for spec in specs:
+        base = ROOT / spec
+        files = [base] if base.is_file() else base.rglob("*")
+        found.update(p.relative_to(ROOT).as_posix() for p in files if p.is_file())
+    return sorted(path for path in found if is_input(path, dirs))
 
 
 def include_dirs(snapshot: Snapshot) -> list[str]:
@@ -157,111 +295,420 @@ def include_dirs(snapshot: Snapshot) -> list[str]:
     return [line for line in lines if line]
 
 
-#: Where the headers package_embed.sh copies come from: the root of
-#: sce/include/ (its own headers, not its subdirectories) and the Forge C++
-#: runtime's header directory.
+#: Where the headers the package carries come from. Of sce/include/ its own
+#: headers and the directories `SCE_BASE_INCLUDE_DIRS` names. The Forge C++
+#: runtime, which the C++ sce-codegen writes includes (<sce/forge/algorithm.h>,
+#: <sce/forge/span.h>, ...): the whole directory, as the top-level
+#: CMakeLists.txt installs it, so a vendored tree compiles generated code as an
+#: installed one does. And of the C runtime the one engine's headers
+#: (docs/adr/0064, decision 8; docs/adr/0224), since a generated C++ machine's
+#: policy holds the document's rows as <sce/engine/tables.h> declares them, with
+#: the portability macros <sce/engine/procedures.h> includes
+#: (docs/adr/0242, the amendment of 2026-12-21).
 PUBLIC_HEADERS = "sce/include"
 FORGE_HEADERS = "backends/cpp/forge-runtime/include/sce/forge"
+ENGINE_HEADERS = "backends/c/runtime/include/sce/engine"
+PORTABILITY_HEADER = "backends/c/runtime/include/sce/portability.h"
+
+#: Where a header of the package can come from; which files there are ones is
+#: `is_input`'s to say.
+HEADERS_FROM = [PUBLIC_HEADERS, FORGE_HEADERS, ENGINE_HEADERS, PORTABILITY_HEADER]
+
+#: The include directories those lie under. A header lands under the package's
+#: include/ at its path below one of them, which sce_core puts on a consumer's
+#: include path.
+INCLUDE_TREES = [
+    PUBLIC_HEADERS,
+    "backends/cpp/forge-runtime/include",
+    "backends/c/runtime/include",
+]
 
 
 def pathspecs() -> list[str]:
-    """What `inputs` asks git for: literal prefixes, which `ls-files` and
-    `ls-tree` both read alike. The rule itself is `is_input`, which names
-    nothing outside them."""
-    return [PUBLIC_HEADERS, FORGE_HEADERS, *TOOLS]
+    """Where `inputs` looks for them: literal prefixes, which `ls-files`,
+    `ls-tree` and the disk all read alike. The rule itself is `is_input`, which
+    names nothing outside them."""
+    return [*HEADERS_FROM, *TOOLS]
 
 
 def reads() -> list[str]:
-    """Every path a `check` or a `stamp` of a tree can read of it, as the
-    paths this module names: what is under a prefix `inputs` asks git for
-    (`pathspecs`), the stamp, and the record of the dependencies. A directory
+    """Every path a `check` of a tree can read of it, as the paths this module
+    names: what is under a prefix `inputs` looks at (`pathspecs`), the
+    manifest and its stamp, and the record of the dependencies. A directory
     stands for every file under it.
 
     The gate registry keys the gate's kept verdict on these
     (`reads_declared_by` in the gate's entry, "What a gate's program says it
     reads" in tools/git-hooks/trigger_globs.py), so a path this module starts
     to read joins the list in the same edit."""
-    return [*pathspecs(), STAMP, sce_third_party.RECORD]
+    return [*pathspecs(), MANIFEST, STAMP, sce_third_party.RECORD]
 
 
 def is_input(path: str, dirs: list[str]) -> bool:
-    """Whether `path` is an input of the manifest, as package_embed.sh copies
-    headers: `*.h` at the root of sce/include/ and of the Forge runtime's
-    header directory, every file of each directory `SCE_BASE_INCLUDE_DIRS`
-    names, and the tools by name."""
-    for flat in (PUBLIC_HEADERS, FORGE_HEADERS):
+    """Whether `path` is an input of the manifest: a header at the root of
+    sce/include/ or in one of the two runtimes' directories, any file of a
+    directory `SCE_BASE_INCLUDE_DIRS` names (`dirs`), and what this module
+    names file by file."""
+    for flat in (PUBLIC_HEADERS, FORGE_HEADERS, ENGINE_HEADERS):
         rest = path.removeprefix(flat + "/")
         if rest != path and "/" not in rest and rest.endswith(".h"):
             return True
     if any(path.startswith(f"{PUBLIC_HEADERS}/{d}/") for d in dirs):
         return True
-    return path in TOOLS
+    return path == PORTABILITY_HEADER or path in TOOLS
 
 
-def dependencies(snapshot: Snapshot) -> list[tuple[str, str]]:
-    """Each dependency the emitter reads as (archive SHA-256, label), the
-    label naming its entry in the record: the tree the store holds for it is
-    made from that archive alone (docs/adr/0176, D3)."""
+def dependencies(snapshot: Snapshot) -> dict[str, str]:
+    """The archive SHA-256 of each dependency clang reads, by a label that
+    names its entry in the record: the tree the store holds for it is made from
+    that archive alone (docs/adr/0176, D3)."""
     record = snapshot.read(sce_third_party.RECORD)
     if record is None:
         raise SystemExit(f"embed_manifest: {sce_third_party.RECORD} not found")
-    return [
-        (sce_third_party.entry(name, record)["sha256"], f"{sce_third_party.RECORD}#{name}")
-        for name in INCLUDE_ROOT_DEPENDENCIES + PACKAGED_DEPENDENCIES
-    ]
+    return {
+        f"{sce_third_party.RECORD}#{name}": sce_third_party.entry(name, record)["sha256"]
+        for name in [*INCLUDE_ROOT_DEPENDENCIES, *PACKAGED_DEPENDENCIES]
+    }
 
 
-def inputs(snapshot: Snapshot) -> list[tuple[str, str]]:
-    """Each input as (object id, path), sorted by path, and each dependency
-    as its archive's SHA-256 and its label. In the working tree, where the
-    emit reads what is on disk, a file is its content as git would store it:
-    an index is not trusted for that, since a copy of the tree (a build
-    machine's) need not record it as the checkout's does."""
-    dirs = include_dirs(snapshot)
-    entries = [e for e in snapshot.entries(pathspecs()) if is_input(e[0], dirs)]
-    if snapshot.rev is None and not snapshot.staged:
-        files = [path for path, _, _ in entries]
-        hashed = dict(zip(files, git("hash-object", "--", *files).split())) if files else {}
-        entries = [(path, mode, hashed[path]) for path, mode, _ in entries]
-    return sorted([(oid, path) for path, _, oid in entries] + dependencies(snapshot))
+def inputs(snapshot: Snapshot) -> dict[str, str]:
+    """Each input by path, a file as its object id and a dependency as its
+    label and its archive's SHA-256."""
+    return snapshot.files(pathspecs(), include_dirs(snapshot)) | dependencies(snapshot)
 
 
-def stamp_text(entries: list[tuple[str, str]]) -> str:
-    return HEADER + "".join(f"{oid} {path}\n" for oid, path in sorted(entries, key=lambda e: e[1]))
-
-
-def stamped(text: str) -> dict[str, str]:
-    """The inputs a stamp records, by path."""
-    out = {}
-    for line in text.splitlines():
-        if line and not line.startswith("#"):
-            oid, path = line.split(" ", 1)
-            out[path] = oid
+def packaged() -> dict[str, Path]:
+    """Each header the package carries, by its path below the package's
+    include/, as the file of this tree it is a copy of."""
+    dirs = include_dirs(Snapshot())
+    out: dict[str, Path] = {}
+    for path in on_disk(HEADERS_FROM, dirs):
+        below = next(t for t in INCLUDE_TREES if path.startswith(f"{t}/"))
+        out[path.removeprefix(f"{below}/")] = ROOT / path
+    for directory in dirs:
+        if not any(name.startswith(f"{directory}/") for name in out):
+            raise SystemExit(
+                f"embed_manifest: SCE_BASE_INCLUDE_DIRS of {SOURCES_CMAKE} names "
+                f"{directory}, and {PUBLIC_HEADERS}/{directory}/ holds no file"
+            )
     return out
 
 
-def check(snapshot: Snapshot, where: str) -> int:
-    """Whether the stamp at `snapshot` records its inputs: 0 if so, 1 naming
-    each input that differs."""
-    recorded_text = snapshot.read(STAMP)
-    if recorded_text is None:
-        print(f"embed-manifest-stamp: {where} has no {STAMP}.", file=sys.stderr)
-        recorded: dict[str, str] = {}
-    else:
-        recorded = stamped(recorded_text)
-    current = {path: oid for oid, path in inputs(snapshot)}
-    changed = sorted(
-        path for path in set(current) | set(recorded) if current.get(path) != recorded.get(path)
+def copy_headers(into: Path) -> None:
+    """Write every header the package carries (`packaged`) under `into`."""
+    for name, source in packaged().items():
+        target = into / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, target)
+
+
+def foreign_headers(package: Path) -> list[str]:
+    """Each path below the include/ of `package` that is not, byte for byte,
+    the header this tree gives a package there: a header of another tree, or
+    one the list above does not name. A stamp says which files of this tree a
+    manifest was emitted from, which is true of a package that holds them."""
+    ours = packaged()
+    include = package / "include"
+    theirs = {p.relative_to(include).as_posix(): p for p in include.rglob("*") if p.is_file()}
+    return sorted(
+        name
+        for name in ours.keys() | theirs.keys()
+        if name not in ours
+        or name not in theirs
+        or ours[name].read_bytes() != theirs[name].read_bytes()
     )
-    if not changed and recorded_text is not None:
+
+
+def scanned_headers(package: Path) -> list[Path]:
+    """The headers of `package` a scan parses, each alone, by path."""
+    include = package / "include"
+    headers = [p for p in include.rglob("*.h") if p.is_file() and p.name not in NOT_SCANNED]
+    return sorted(headers, key=lambda p: p.relative_to(include).as_posix())
+
+
+def include_roots(package: Path) -> dict[str, Path]:
+    """The directories clang searches before its own, in the order it is given
+    them, each by a name that is the same wherever the package and the store
+    lie. A dependency's tree is probed here, where the message can say how to
+    get it: a directory that is not there reaches clang as a flag it ignores."""
+    roots = {"package/include": package / "include"}
+    for name, below in PACKAGED_DEPENDENCIES.items():
+        roots[f"package/{name}"] = package / below
+    for name in INCLUDE_ROOT_DEPENDENCIES:
+        root = sce_third_party.tree(name)
+        if not root.is_dir():
+            raise SystemExit(
+                f"embed_manifest: the tree of {name} is missing: {root}\n"
+                "  The scan reads the trees of the dependencies the package does not carry\n"
+                f"  ({', '.join(INCLUDE_ROOT_DEPENDENCIES)}). Populate the store with:\n"
+                "    cmake -DSCE_THIRD_PARTY=all -P cmake/SCEThirdParty.cmake"
+            )
+        roots[f"tree/{name}"] = root
+    return roots
+
+
+def clang_flags(roots: dict[str, Path]) -> list[str]:
+    """What decides how clang reads a header: the language, and where an
+    include is searched for."""
+    flags = ["-std=c++17", "-x", "c++-header"]
+    for root in roots.values():
+        flags += ["-I", str(root)]
+    return flags
+
+
+class Unread(Exception):
+    """clang could not be asked what a scan reads."""
+
+
+#: A line marker of clang's preprocessed text: the file the lines after it are of.
+_OPENED = re.compile(rb'^# \d+ "((?:[^"\\\n]|\\.)*)"', re.M)
+
+
+def run_clang(*args: str) -> subprocess.CompletedProcess[bytes]:
+    """clang as it is from the root directory, so no output names the one it
+    was started in; `Unread` where it is not there or refuses."""
+    program = shutil.which(CLANG)
+    if program is None:
+        raise Unread(f"there is no {CLANG} here")
+    try:
+        done = subprocess.run([os.path.abspath(program), *args], capture_output=True, cwd="/")
+    except OSError as err:
+        raise Unread(f"{CLANG} could not be run: {err}") from err
+    if done.returncode != 0:
+        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Unread(f"{CLANG} failed: {said[0] if said else done.returncode}")
+    return done
+
+
+def reading(package: Path, jobs: int) -> tuple[str, str]:
+    """All that a scan of `package` here reads, as one SHA-256, and the name of
+    the clang that reads it.
+
+    A scan is a function of the tools that make it, which are inputs of the
+    stamp, and of what this names, so two scans that read the same write the
+    same manifest:
+
+    * the command the clang driver runs, which holds its version, its target,
+      every directory it searches, and what a configuration file or a variable
+      of the environment (CPATH) added;
+    * the preprocessed text of each header with the macros it defines
+      (`-E -dD`), which is what clang parses, and in which a header that
+      appeared where an `__has_include` or the search order would find it shows;
+    * the bytes of each file outside the package and the dependencies' trees
+      that this text came from, since a declaration's record can hold where in
+      its file it stands, which the text alone does not say;
+    * and the Python the tools run in.
+
+    A path below the package or a tree is written by the name of its root
+    (`include_roots`), and its bytes are not read again: the package holds this
+    tree's headers (`foreign_headers`), and a tree is made from the archive the
+    stamp names. clang is told apart by the version it prints, which carries the
+    revision of the distribution's package, and not by the bytes of its
+    libraries."""
+    package = package.absolute()
+    roots = include_roots(package)
+    flags = clang_flags(roots)
+    spelled = [(os.fsencode(root), name.encode()) for name, root in roots.items()]
+
+    def named(text: bytes) -> bytes:
+        for root, name in spelled:
+            text = text.replace(root, name)
+        return text
+
+    def preprocessed(header: Path) -> tuple[str, set[bytes]]:
+        text = run_clang("-E", "-dD", *flags, str(header)).stdout
+        text = named(text)
+        return hashlib.sha256(text).hexdigest(), set(_OPENED.findall(text))
+
+    clang = run_clang("--version").stdout.decode("utf-8", "replace").splitlines()[0].strip()
+    driver = run_clang("-###", "-fsyntax-only", *flags, os.devnull).stderr
+    headers = scanned_headers(package)
+    if not headers:
+        raise Unread(f"{package}/include holds no header to scan")
+    with ThreadPoolExecutor(max_workers=max(jobs, 1)) as pool:
+        texts = list(pool.map(preprocessed, headers))
+
+    pinned = tuple(name + b"/" for _, name in spelled)
+    opened = sorted(
+        name
+        for name in set().union(*(files for _, files in texts))
+        if not name.startswith((b"<", *pinned))
+    )
+    read = hashlib.sha256()
+    read.update(f"python {platform.python_version()}\n".encode())
+    read.update(named(driver))
+    for header, (text, _) in zip(headers, texts):
+        read.update(f"text {text} {header.relative_to(package).as_posix()}\n".encode())
+    for name in opened:
+        path = Path(os.fsdecode(re.sub(rb"\\(.)", rb"\1", name)))
+        try:
+            content = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as err:
+            raise Unread(f"{path}, which clang read, cannot be read: {err}") from err
+        read.update(f"file {content} ".encode() + name + b"\n")
+    return read.hexdigest(), clang
+
+
+def digest(manifest: str) -> str:
+    """What a stamp records of a manifest's text: the SHA-256 of what it says
+    apart from its labels (`canon`), so two emits of the same headers have
+    one."""
+    return hashlib.sha256(canon(manifest).encode()).hexdigest()
+
+
+def stamp_of(package: Path, jobs: int) -> Stamp:
+    """The stamp of the manifest just emitted into `package`."""
+    if foreign := foreign_headers(package):
+        raise SystemExit(
+            f"embed_manifest: {package}/include is not the package of this tree, so a "
+            f"stamp here would name files its manifest was not emitted from. "
+            f"scripts/package_embed.sh writes it; {len(foreign)} header(s) differ: "
+            f"{some(foreign)}"
+        )
+    manifest = (package / Path(MANIFEST).name).read_text(encoding="utf-8")
+    try:
+        read, clang = reading(package, jobs)
+    except Unread as err:
+        raise SystemExit(f"embed_manifest: {err}") from err
+    return Stamp(inputs(Snapshot()), digest(manifest), {read: clang})
+
+
+def some(paths: list[str]) -> str:
+    """The first few of `paths`, and how many more there are."""
+    more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
+    return ", ".join(paths[:3]) + more
+
+
+def differing(recorded: dict[str, str], current: dict[str, str]) -> list[str]:
+    """The inputs one of the two has and the other has not, or has otherwise."""
+    return sorted(
+        path for path in recorded.keys() | current.keys() if recorded.get(path) != current.get(path)
+    )
+
+
+class Moved(Exception):
+    """Why a scan has to run."""
+
+
+def unmoved(package: Path, jobs: int) -> str:
+    """Why the committed manifest is what a scan of `package` would write, or
+    `Moved`, saying what keeps that from being known. The reading is taken last:
+    whatever is cheaper to compare is compared first."""
+    if os.environ.get(ALWAYS_SCAN):
+        raise Moved(f"{ALWAYS_SCAN} is set, so the committed manifest is judged by a scan")
+    tree = Snapshot()
+    text = tree.read(STAMP)
+    if text is None:
+        raise Moved(f"there is no {STAMP}")
+    try:
+        recorded = stamped(text)
+    except Malformed as err:
+        raise Moved(f"{STAMP} cannot be read as a stamp: {err}") from err
+    current = inputs(tree)
+    if moved := differing(recorded.inputs, current):
+        raise Moved(f"{len(moved)} input(s) of the manifest moved: {some(moved)}")
+    manifest = tree.read(MANIFEST)
+    if manifest is None:
+        raise Moved(f"there is no {MANIFEST}")
+    try:
+        held = digest(manifest)
+    except ValueError as err:
+        raise Moved(f"{MANIFEST} cannot be read: {err}") from err
+    if held != recorded.manifest:
+        raise Moved(f"{MANIFEST} is not the manifest its stamp was written with")
+    if foreign := foreign_headers(package):
+        raise Moved(f"{package}/include is not the package of this tree: {some(foreign)}")
+    try:
+        read, clang = reading(package, jobs)
+    except Unread as err:
+        raise Moved(str(err)) from err
+    if read not in recorded.scans:
+        if clang in recorded.scans.values():
+            raise Moved(
+                f"{clang} reads other bytes here than the scan(s) it is recorded with: its "
+                f"search directories, a system header or the Python of the tools differ"
+            )
+        raise Moved(f"no scan by {clang} is recorded: {some(sorted(recorded.scans.values()))}")
+    return (
+        f"none of its {len(current)} inputs moved, and what {clang} reads here is what a "
+        f"recorded scan of them read (sha256 {read[:12]})"
+    )
+
+
+def settle(package: Path) -> str:
+    """Take the manifest and stamp just emitted into `package` into embed/, and
+    say what that changed.
+
+    The manifest is taken where its declarations differ from the committed ones,
+    so a scan that found the same keeps the labels of the one before it. A scan
+    of the inputs and with the outcome the committed stamp already records is
+    added to it, since more than one clang gives this manifest (a fleet's
+    machines need not carry the same one) and each is known from then on.
+    Anything else is a new stamp, which holds this scan alone. A run that judges
+    the committed files (`ALWAYS_SCAN`) adds nothing to them where they agree."""
+    fresh = stamped((package / Path(STAMP).name).read_text(encoding="utf-8"))
+    emitted = (package / Path(MANIFEST).name).read_text(encoding="utf-8")
+    if digest(emitted) != fresh.manifest:
+        raise SystemExit(f"embed_manifest: {package} holds a manifest and the stamp of another")
+    tree = Snapshot()
+    said = []
+
+    committed = tree.read(MANIFEST)
+    try:
+        same = committed is not None and digest(committed) == fresh.manifest
+    except ValueError:
+        same = False
+    if not same:
+        (ROOT / MANIFEST).write_text(emitted, encoding="utf-8", newline="\n")
+        said.append(f"{MANIFEST} changed")
+
+    text = tree.read(STAMP)
+    try:
+        recorded = None if text is None else stamped(text)
+    except Malformed:
+        recorded = None
+    settled = fresh
+    if recorded is not None and recorded[:2] == fresh[:2]:
+        scans = {} if os.environ.get(ALWAYS_SCAN) else fresh.scans
+        settled = fresh._replace(scans=recorded.scans | scans)
+    if settled != recorded:
+        (ROOT / STAMP).write_text(settled.text(), encoding="utf-8", newline="\n")
+        said.append(f"{STAMP} changed")
+    return ", ".join(said) or "the scan agrees with the committed manifest and its stamp"
+
+
+def check(snapshot: Snapshot, where: str) -> int:
+    """Whether the stamp at `snapshot` records its inputs and its manifest: 0 if
+    so, 1 saying what it does not."""
+    wrong: list[str] = []
+    recorded = None
+    text = snapshot.read(STAMP)
+    if text is None:
+        wrong.append(f"there is no {STAMP}")
+    else:
+        try:
+            recorded = stamped(text)
+        except Malformed as err:
+            wrong.append(f"{STAMP} is no stamp: {err}")
+    if recorded is not None:
+        wrong += differing(recorded.inputs, inputs(snapshot))
+        manifest = snapshot.read(MANIFEST)
+        try:
+            held = None if manifest is None else digest(manifest)
+        except ValueError:
+            held = None
+        if held != recorded.manifest:
+            wrong.append(f"{MANIFEST} (not the manifest the stamp was written with)")
+    if not wrong:
         return 0
     print(
-        f"embed-manifest-stamp: {where} changes what embed/MANIFEST.json is emitted from,\n"
-        "and the manifest was not emitted again. Each input that differs from its stamp:",
+        f"embed-manifest-stamp: {where} does not hold the manifest and the stamp of its\n"
+        f"inputs: {MANIFEST} was not emitted again after one of them changed, or was\n"
+        "changed by hand. What differs from the stamp:",
         file=sys.stderr,
     )
-    for path in changed:
-        print(f"  {path}", file=sys.stderr)
+    for line in wrong:
+        print(f"  {line}", file=sys.stderr)
     print(
         "\nRegenerate on a build machine and commit both files with the change:\n"
         "    bx --action regen-embed-manifest\n"
@@ -271,41 +718,58 @@ def check(snapshot: Snapshot, where: str) -> int:
     return 1
 
 
-def canon(path: str) -> str:
-    """The manifest at `path` without its label fields, as canonical JSON."""
-    with open(path, encoding="utf-8") as fh:
-        manifest = json.load(fh)
+def canon(text: str) -> str:
+    """The manifest `text` without its label fields, as canonical JSON; a
+    `ValueError` where it is no manifest."""
+    manifest = json.loads(text)
+    if not isinstance(manifest, dict):
+        raise ValueError("it is no JSON object")
     for label in LABELS:
         manifest.pop(label, None)
     return json.dumps(manifest, sort_keys=True, indent=2)
 
 
 def main() -> int:
-    # What this prints is read by bash and compared byte for byte (the include
-    # directories a loop copies, the stamp the manifest records), so a line
-    # ends in LF on every platform: a Windows Python's text mode wrote CRLF,
-    # and `common\r` named no directory to package_embed.sh.
+    # What this prints is read by bash and compared byte for byte (the headers a
+    # loop parses, the stamp the manifest records), so a line ends in LF on every
+    # platform: a Windows Python's text mode wrote CRLF, and a CR is part of the
+    # name to the shell that reads it.
     sys.stdout.reconfigure(newline="\n")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("include-dirs")
-    sub.add_parser("include-roots")
-    sub.add_parser("stamp")
+    sub.add_parser("copy-headers").add_argument("dir", type=Path)
+    for command in ("headers", "clang-flags", "stamp", "unmoved", "settle"):
+        packaging = sub.add_parser(command)
+        packaging.add_argument("package", type=Path)
+        if command in ("stamp", "unmoved"):
+            packaging.add_argument("--jobs", type=int, required=True)
     checking = sub.add_parser("check")
     which = checking.add_mutually_exclusive_group(required=True)
     which.add_argument("--staged", action="store_true")
     which.add_argument("--tree", action="store_true")
     which.add_argument("--rev")
-    canonical = sub.add_parser("canon")
-    canonical.add_argument("file")
+    sub.add_parser("canon").add_argument("file", type=Path)
     args = parser.parse_args()
 
     if args.command == "include-dirs":
         print("\n".join(include_dirs(Snapshot())))
-    elif args.command == "include-roots":
-        print("\n".join(str(sce_third_party.tree(name)) for name in INCLUDE_ROOT_DEPENDENCIES))
+    elif args.command == "copy-headers":
+        copy_headers(args.dir)
+    elif args.command == "headers":
+        print("\n".join(map(str, scanned_headers(args.package))))
+    elif args.command == "clang-flags":
+        print("\n".join(clang_flags(include_roots(args.package))))
     elif args.command == "stamp":
-        sys.stdout.write(stamp_text(inputs(Snapshot())))
+        sys.stdout.write(stamp_of(args.package, args.jobs).text())
+    elif args.command == "unmoved":
+        try:
+            print(f"{MANIFEST} kept without a scan: {unmoved(args.package, args.jobs)}")
+        except Moved as why:
+            print(f"{MANIFEST} has to be scanned for: {why}")
+            return 1
+    elif args.command == "settle":
+        print(settle(args.package))
     elif args.command == "check":
         if args.staged:
             return check(Snapshot(staged=True), "the staged commit")
@@ -313,7 +777,7 @@ def main() -> int:
             return check(Snapshot(), "the working tree")
         return check(Snapshot(rev=args.rev), args.rev)
     elif args.command == "canon":
-        sys.stdout.write(canon(args.file))
+        sys.stdout.write(canon(args.file.read_text(encoding="utf-8")))
     return 0
 
 

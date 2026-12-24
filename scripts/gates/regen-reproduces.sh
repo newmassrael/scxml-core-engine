@@ -169,7 +169,12 @@ sce_gate_on_exit "rm -f '$REGEN_LOG'"
 # ORIGINAL checkout while reporting success in the worktree, which is also
 # the likeliest explanation for the four files an earlier attempt at this
 # gate could not account for from inside a Rust test.
-if ! ( cd "$WT" && SCE_WORKSPACE_ROOT="$WT" \
+#
+# `SCE_EMBED_MANIFEST_SCAN` has the embed manifest emitted from its headers
+# whatever its stamp says: the step keeps the committed manifest where the stamp
+# shows that a scan would read nothing new, and a gate that took that way would
+# compare the committed file with itself.
+if ! ( cd "$WT" && SCE_WORKSPACE_ROOT="$WT" SCE_EMBED_MANIFEST_SCAN=1 \
         ./scripts/regen_all_committed_trees.sh ${STEPS[@]+"${STEPS[@]}"} ) >"$REGEN_LOG" 2>&1; then
     tail -40 "$REGEN_LOG" >&2
     sce_gate_fail "the regeneration procedure did not complete"

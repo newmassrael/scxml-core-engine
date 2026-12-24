@@ -8156,6 +8156,348 @@ def embed_dump_failures(repo_root: Path) -> list[str]:
     return failures
 
 
+# ── The embed manifest is kept without a scan only where a scan would agree ──
+#
+# The regeneration keeps embed/MANIFEST.json without having clang parse the
+# public headers where scripts/embed_manifest.py finds that a scan would read
+# nothing the manifest was not made from (docs/adr/0097, the amendment of
+# 2026-12-24). A case it did not know of would keep a stale manifest and say
+# nothing, so each thing a scan reads is moved here, one at a time, in a small
+# tree of the program's own, and has to be answered with a scan that names it.
+# A clang stands in for the compiler: it answers the three questions the program
+# asks one, from files beside it, so what the machine gives a scan can be moved
+# as well, and the case costs no compiler and no dependency's tree.
+EMBED_CLANG = r"""#!/bin/sh
+here=${0%/*}
+[ -f "$here/broken" ] && { echo "clang: broken" >&2; exit 1; }
+case "$1" in
+    --version) cat "$here/version"; exit ;;
+    -\#\#\#) cat "$here/version" "$here/driver" >&2; printf '"%s" ' "$@" >&2; exit ;;
+esac
+for header; do :; done
+printf '# 1 "%s" 1\n' "$header"
+cat "$here/probed"
+grep -v '^//' "$header"
+if grep -q 'include <system.h>' "$header"; then
+    printf '# 1 "%s" 1 3\n' "$here/system.h"
+    grep -v '^//' "$here/system.h"
+fi
+exit 0
+"""
+
+EMBED_HEADERS = {
+    "sce/include/types.h": "#include <system.h>\nstruct Types {};\n",
+    "sce/include/common/A.h": "struct A {};\n",
+    "sce/include/generated/reason.h": "enum class Reason {};\n",
+    "backends/cpp/forge-runtime/include/sce/forge/span.h": "struct Span {};\n",
+    "backends/c/runtime/include/sce/engine/tables.h": "struct Tables {};\n",
+    "backends/c/runtime/include/sce/portability.h": "#define SCE_API\n",
+}
+
+
+def embed_manifest_failures(repo_root: Path) -> list[str]:
+    """What `the-embed-manifest-is-kept-only-where-a-scan-would-agree` refuses,
+    as sentences: an answer of `scripts/embed_manifest.py` that keeps the
+    manifest after something a scan reads moved, or scans where nothing did; a
+    stamp `settle` leaves that does not say what is so; a `check` that passes a
+    stamp or a manifest it should refuse; and a step, a gate or an action that
+    does not ask as it has to."""
+    import tempfile
+    failures: list[str] = []
+    program = "scripts/embed_manifest.py"
+
+    def say(what: str) -> None:
+        failures.append(f"embed-manifest: {what}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve() / "tree"
+        machine = Path(scratch).resolve() / "machine"
+        package = Path(scratch).resolve() / "package"
+
+        def put(path: str, content) -> None:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if content is None:
+                target.unlink()
+            elif isinstance(content, bytes):
+                target.write_bytes(content)
+            else:
+                target.write_text(content, encoding="utf-8")
+
+        ours = loaded_program(repo_root, program)
+        if ours is None:
+            return [f"embed-manifest: {program} could not be loaded"]
+        for path in [*ours[0].TOOLS, "third_party/dependencies.json"]:
+            put(path, (repo_root / path).read_bytes())
+        put(ours[0].SOURCES_CMAKE,
+            "set(SCE_BASE_INCLUDE_DIRS\n    common\n    generated\n)\n")
+        for path, text in EMBED_HEADERS.items():
+            put(path, text)
+        machine.mkdir()
+        for name, text in {"clang": EMBED_CLANG, "version": "clang version 1\n",
+                           "driver": "searches /usr/include\n",
+                           "probed": "#define HAS_FORMAT 0\n",
+                           "system.h": "struct System {};\n"}.items():
+            (machine / name).write_text(text, encoding="utf-8")
+        (machine / "clang").chmod(0o755)
+        for name in ours[0].INCLUDE_ROOT_DEPENDENCIES:
+            (machine / name).mkdir()
+
+        loaded = loaded_program(root, program)
+        if loaded is None:
+            return [f"embed-manifest: a copy of {program} could not be loaded"]
+        module = loaded[0]
+        module.CLANG = str(machine / "clang")
+        module.sce_third_party.tree = lambda name: machine / name
+        both = (module.MANIFEST, module.STAMP)
+
+        def pack() -> None:
+            shutil.rmtree(package, ignore_errors=True)
+            module.copy_headers(package / "include")
+
+        def emit(symbols, label: str) -> str:
+            """What the emitter and the step do after a scan that found
+            `symbols`."""
+            pack()
+            (package / "MANIFEST.json").write_text(json.dumps(
+                {"schema": "v1", "embed_version": label, "clang_version": label,
+                 "symbols": symbols}), encoding="utf-8")
+            (package / "MANIFEST.inputs").write_text(
+                module.stamp_of(package, 2).text(), encoding="utf-8")
+            return module.settle(package)
+
+        def ask() -> tuple[bool, str]:
+            try:
+                return True, module.unmoved(package, 2)
+            except module.Moved as why:
+                return False, str(why)
+            except Exception as err:
+                return False, f"it broke off: {err!r}"
+
+        def committed() -> tuple[bytes, ...]:
+            return tuple((root / path).read_bytes() for path in both)
+
+        @contextlib.contextmanager
+        def moved(changes):
+            """The tree with each path of `changes` given the content beside it
+            (`None` removes it, an absolute path is the machine's) and the package
+            made from it, and then as it was, embed/ with it."""
+            before = {}
+            for path in {**changes, **dict.fromkeys(both)}:
+                held = root / path
+                before[path] = held.read_bytes() if held.is_file() else None
+            try:
+                for path, content in changes.items():
+                    put(path, content)
+                pack()
+                yield
+            finally:
+                for path, content in before.items():
+                    if content is not None or (root / path).is_file():
+                        put(path, content)
+
+        red = [{"name": "Red"}]
+        with environment([module.ALWAYS_SCAN], {}):
+            (root / "embed").mkdir()
+            emit(red, "first")
+            pack()
+            kept, why = ask()
+            if not kept or "clang version 1" not in why:
+                say(f"nothing moved, and the answer was a scan, or a keep that "
+                    f"names no clang: {why}")
+            manifest, stamp = (part.decode() for part in committed())
+            lines = stamp.splitlines(keepends=True)
+            entries = [line for line in lines if not line.startswith("#")]
+
+            def edited(path: str) -> bytes:
+                return (root / path).read_bytes() + b"\n// moved\n"
+
+            record = (root / "third_party/dependencies.json").read_text(encoding="utf-8")
+            archive = module.sce_third_party.entry("quickjs", record)["sha256"]
+            on_machine = {name: str(machine / name) for name in
+                          ("version", "driver", "probed", "system.h", "broken")}
+            # (what moved, the change, what the reason for the scan has to name).
+            # Each file a scan is made from is moved below them.
+            scans = [
+                ("a header only the generator wrote", {
+                    "sce/include/generated/fresh.h": "enum class Fresh {};\n"},
+                 "generated/fresh.h"),
+                ("a header taken away", {"sce/include/common/A.h": None,
+                                         "sce/include/common/B.h": "struct A {};\n"},
+                 "common/A.h"),
+                ("a dependency's archive", {"third_party/dependencies.json":
+                                            record.replace(archive, "0" * 64)},
+                 "dependencies.json#quickjs"),
+                ("the version of clang", {on_machine["version"]: "clang version 2\n"},
+                 "no scan by clang version 2"),
+                ("a directory clang searches", {on_machine["driver"]: "searches /opt\n"},
+                 "reads other bytes"),
+                ("what a header's __has_include finds", {
+                    on_machine["probed"]: "#define HAS_FORMAT 1\n"}, "reads other bytes"),
+                ("a system header", {on_machine["system.h"]: "struct Other {};\n"},
+                 "reads other bytes"),
+                ("a system header's lines, its text as it was", {
+                    on_machine["system.h"]: "// a line\nstruct System {};\n"},
+                 "reads other bytes"),
+                ("a clang that fails", {on_machine["broken"]: ""}, "failed"),
+                ("no stamp", {module.STAMP: None}, "there is no embed/MANIFEST.inputs"),
+                ("an empty stamp", {module.STAMP: ""}, "cannot be read as a stamp"),
+                ("a stamp cut short", {module.STAMP: stamp[:len(stamp) * 2 // 3]},
+                 "cannot be read as a stamp"),
+                ("a stamp without its manifest and scans", {module.STAMP: "".join(
+                    line for line in lines if not line.startswith(("manifest", "scan")))},
+                 "cannot be read as a stamp"),
+                ("a stamp without its inputs", {module.STAMP: "".join(entries[-2:])},
+                 "cannot be read as a stamp"),
+                ("a stamp of a merge", {module.STAMP: "".join(
+                    [*lines[:-1], "<<<<<<< ours\n", lines[-1], ">>>>>>> theirs\n"])},
+                 "cannot be read as a stamp"),
+                ("a stamp naming an input twice", {
+                    module.STAMP: stamp + "0" * 40 + entries[0][40:]},
+                 "a second time"),
+                ("a stamp of other bytes", {module.STAMP: b"\xff\x00" + stamp.encode()},
+                 "cannot be read as a stamp"),
+                ("no manifest", {module.MANIFEST: None}, "there is no embed/MANIFEST.json"),
+                ("a manifest cut short", {module.MANIFEST: manifest[:-2]},
+                 "embed/MANIFEST.json cannot be read"),
+                ("a manifest changed by hand", {
+                    module.MANIFEST: manifest.replace("Red", "Blue")},
+                 "not the manifest its stamp was written with"),
+            ]
+            for path in [*(p for p in EMBED_HEADERS), *module.TOOLS]:
+                scans.append((path, {path: edited(path)}, path))
+            for label, changes, wanted in scans:
+                with moved(changes):
+                    kept, why = ask()
+                    if kept or wanted not in why:
+                        say(f"{label}: the answer was "
+                            f"{'to keep the manifest' if kept else 'a scan'}, and it "
+                            f"has to be a scan that names {wanted!r}: {why}")
+            with moved({}):
+                python, module.platform = module.platform, types.SimpleNamespace(
+                    python_version=lambda: "0.0")
+                kept, why = ask()
+                module.platform = python
+                if kept or "reads other bytes" not in why:
+                    say(f"with the tools run in another Python, the answer was {why!r}")
+            with moved({module.MANIFEST: manifest.replace('"first"', '"second"')}):
+                kept, why = ask()
+                if not kept:
+                    say(f"a manifest whose labels alone differ was scanned for: {why}")
+            with moved({}):
+                (package / "include/common/A.h").write_text("struct Old {};\n",
+                                                            encoding="utf-8")
+                kept, why = ask()
+                if kept or "common/A.h" not in why:
+                    say(f"the answer for a package that holds another header than the "
+                        f"tree's was {why!r}")
+                (package / "MANIFEST.json").write_text(manifest, encoding="utf-8")
+                try:
+                    module.stamp_of(package, 2)
+                    say("a package that holds another header than the tree's was "
+                        "given the tree's stamp")
+                except SystemExit as err:
+                    if "common/A.h" not in str(err):
+                        say(f"the refusal of a stale package names no header: {err}")
+            with moved({}), environment([], {module.ALWAYS_SCAN: "1"}):
+                kept, why = ask()
+                if kept or module.ALWAYS_SCAN not in why:
+                    say(f"{module.ALWAYS_SCAN}=1 asks for a scan, and the answer was "
+                        f"{why!r}")
+
+            # What a scan leaves in embed/.
+            with moved({on_machine["version"]: "clang version 2\n"}):
+                with environment([], {module.ALWAYS_SCAN: "1"}):
+                    before = committed()
+                    emit(red, "judged")
+                    if committed() != before:
+                        say("a run that judges the committed manifest agreed with it "
+                            "and changed embed/")
+                emit(red, "second")
+                held = module.stamped((root / module.STAMP).read_text(encoding="utf-8"))
+                if sorted(held.scans.values()) != ["clang version 1", "clang version 2"]:
+                    say(f"after a second clang gave the same manifest the stamp names "
+                        f"{sorted(held.scans.values())}, not both")
+                if committed()[0] != manifest.encode():
+                    say("a scan that found the same declarations changed the manifest")
+                pack()
+                known = [ask()[0]]
+                put(on_machine["version"], "clang version 1\n")
+                known.append(ask()[0])
+                if known != [True, True]:
+                    say(f"two clangs gave the manifest, and the answers to them are "
+                        f"{known}, not to keep it for both")
+            header = {"sce/include/common/A.h": "struct A { int a; };\n"}
+            with moved(header):
+                emit(red, "third")
+                held = module.stamped((root / module.STAMP).read_text(encoding="utf-8"))
+                if len(held.scans) != 1 or not ask()[0]:
+                    say("after a header moved and was scanned, the stamp keeps a scan "
+                        "of the headers before it, or is not the headers' own")
+            for judged in ({}, {module.ALWAYS_SCAN: "1"}):
+                with moved(header), environment([module.ALWAYS_SCAN], judged):
+                    emit([{"name": "Blue"}], "fourth")
+                    after = committed()
+                    if b"Blue" not in after[0] or after[1] == stamp.encode():
+                        say(f"a scan that found other declarations did not reach embed/ "
+                            f"(environment {judged})")
+
+            # What `check`, the gate's question, refuses with no clang at all.
+            for label, changes, wanted in (
+                    ("nothing moved", {on_machine["broken"]: ""}, 0),
+                    ("a header moved", header, 1),
+                    ("an engine header of the C runtime moved", {
+                        "backends/c/runtime/include/sce/engine/tables.h": "\n"}, 1),
+                    ("a manifest changed by hand", {
+                        module.MANIFEST: manifest.replace("Red", "Blue")}, 1),
+                    ("a stamp cut short", {module.STAMP: stamp[:-9]}, 1),
+                    ("no stamp", {module.STAMP: None}, 1)):
+                with moved(changes), contextlib.redirect_stderr(io.StringIO()):
+                    answered = module.check(module.Snapshot(), "the tree")
+                if answered != wanted:
+                    say(f"check gave {answered} with {label}, not {wanted}")
+
+    # The step asks once the generator has written the tree the package takes
+    # headers from, and a scan is what every other answer comes to. A gate that
+    # judges the committed manifest never asks: it scans, or has the step scan.
+    step = script_code(repo_root / "scripts/regen_all_committed_trees.sh")
+    order = [step.find(part) for part in (
+        "materialize runtime-cpp", "package_embed.sh",
+        f"if ! python3 {program} unmoved", "emit_embed_manifest.sh",
+        f"{program} settle")]
+    if -1 in order or order != sorted(order):
+        say(f"the step does not write the tree, package it, ask, and then scan and "
+            f"settle, in that order: {order}")
+    judge = script_code(repo_root / "scripts/gates/regen-reproduces.sh")
+    if not re.search(r"\bSCE_EMBED_MANIFEST_SCAN=1\s[^)]*regen_all_committed_trees\.sh",
+                     judge):
+        say("scripts/gates/regen-reproduces.sh judges the committed manifest and does "
+            "not have the step scan for it (SCE_EMBED_MANIFEST_SCAN=1)")
+    for path in ("scripts/gates/embed-vendor.sh", "scripts/verify_embed_manifest.sh",
+                 "scripts/verify_embed_payload.sh", "scripts/package_embed.sh",
+                 "scripts/emit_embed_manifest.sh"):
+        code = script_code(repo_root / path)
+        if re.search(r"\bunmoved\b|regen_all_committed_trees", code):
+            say(f"{path} is of what judges the manifest by a scan, and it can keep one "
+                f"without")
+
+    # bx runs the step where one of the action's inputs moved, so what the
+    # package carries and the stamp records is of them, or of what the action
+    # writes: the headers of the C runtime's engine were in neither.
+    action = bx_action_tables(repo_root).get("regen-embed-manifest", {})
+    held = [glob_to_regex(p) for p in [*action.get("inputs", []),
+                                       *action.get("outputs", [])]]
+    ours = ours[0]
+    needed = ours.on_disk(ours.pathspecs(), ours.include_dirs(ours.Snapshot()))
+    needed += [ours.sce_third_party.RECORD]
+    missing = [p for p in needed if not any(r.match(p) for r in held)]
+    missing += [p for p in (ours.MANIFEST, ours.STAMP) if p not in action.get("inputs", [])]
+    if missing or len(needed) < 100:
+        say(f"of the {len(needed)} files the manifest is made from, [actions."
+            f"regen-embed-manifest] of bx.toml reads and writes all but {missing}")
+    return failures
+
+
 def self_test(repo_root: Path) -> int:
     """Cases that pin the rules the registry must not break."""
     failures = []
@@ -13197,7 +13539,7 @@ def self_test(repo_root: Path) -> int:
         stamp_files = [glob_to_regex(p) for p in stamp_inputs
                        if not p.endswith("/")]
         try:
-            judged = sorted({path.split("#", 1)[0] for _, path in
+            judged = sorted({path.split("#", 1)[0] for path in
                              stamp_module.inputs(stamp_module.Snapshot())})
         except (Exception, SystemExit) as err:
             failures.append(f"embed-stamp: {stamp_program} could not name its "
@@ -13208,7 +13550,7 @@ def self_test(repo_root: Path) -> int:
                 f"embed-stamp: {stamp_program} names {len(judged)} input(s) "
                 f"and is not one of them, so the check that the gate's key "
                 f"holds them read nothing")
-        for path in judged + [stamp_module.STAMP]:
+        for path in judged + [stamp_module.STAMP, stamp_module.MANIFEST]:
             if not any(r.match(path) for r in stamp_files):
                 failures.append(
                     f"embed-stamp: a check of the tree reads {path}, and the "
@@ -13227,6 +13569,11 @@ def self_test(repo_root: Path) -> int:
     # said above `embed_dump_failures`.
     cases += 1
     failures.extend(embed_dump_failures(repo_root))
+
+    # the-embed-manifest-is-kept-only-where-a-scan-would-agree. What this
+    # holds, and in what tree, is said above `embed_manifest_failures`.
+    cases += 1
+    failures.extend(embed_manifest_failures(repo_root))
 
     # The trees and triggers the two checks below read, as they stand.
     tracked_now = tracked_paths(repo_root)

@@ -31,8 +31,8 @@
 #                              (this script; gates the upstream lag).
 #
 # Cost: 5-7 minutes wall-clock on a typical 4-core machine (clang AST
-# emit dominates; emit_embed_manifest.sh already parallelises with
-# JOBS=4). For sub-second local checks verify_embed_manifest.sh
+# emit dominates; emit_embed_manifest.sh parses as many headers at once
+# as the run may use cores). For sub-second local checks verify_embed_manifest.sh
 # remains the faster path; reach for this verifier in CI or before
 # tagging a release.
 

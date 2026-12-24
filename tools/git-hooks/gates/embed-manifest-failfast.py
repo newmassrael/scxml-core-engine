@@ -43,8 +43,9 @@
     # build context is in the unit's key through `unit_inputs`. Since the
     # emitter takes its include roots from the record (docs/adr/0176) it
     # also reads the record, its reader (importing which lists
-    # `scripts/lib/`) and the module that answers each tree's path; those
-    # four are written from the emitter's reads, not yet confirmed by
+    # `scripts/lib/`) and the module that answers each tree's path, and
+    # since it takes the cores of its run, the script that says how many;
+    # those five are written from the emitter's reads, not yet confirmed by
     # `check learn`.
     "inputs": [
         "cmake/SCEThirdParty.cmake",
@@ -53,6 +54,7 @@
         "scripts/embed_manifest.py",
         "scripts/emit_embed_manifest.sh",
         "scripts/lib/",
+        "scripts/lib/sce_build_jobs.sh",
         "scripts/lib/sce_third_party.py",
         "scripts/test_emit_manifest_fail_fast.sh",
         "third_party/dependencies.json",

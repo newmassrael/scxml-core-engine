@@ -19,6 +19,11 @@
 # Consumers vendoring embed/ compare the old vs new MANIFEST.json via
 # `diff` to spot upstream API changes before re-sync; see docs/EMBED_MANIFEST.md.
 #
+# Which headers are parsed, with which flags, and what the manifest was made
+# from are said by scripts/embed_manifest.py, which this script asks: the same
+# program that puts the headers into the package and that a landing asks
+# whether anything a scan reads has moved.
+#
 # Usage:
 #   scripts/emit_embed_manifest.sh [-d EMBED_DIR]
 #   EMBED_DIR defaults to ./embed/ relative to the repo root.
@@ -28,7 +33,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 EMBED_DIR="${SCE_ROOT}/embed"
-CLANG="${CLANG:-clang++-19}"
+# Exported: scripts/embed_manifest.py asks the same clang what a scan reads.
+export CLANG="${CLANG:-clang++-19}"
+# shellcheck source=scripts/lib/sce_build_jobs.sh
+source "${SCRIPT_DIR}/lib/sce_build_jobs.sh"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,6 +50,8 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Environment:"
             echo "  CLANG    C++ compiler with AST dump support (default: clang++-19)"
+            echo "  JOBS     Headers parsed at once (default: what this run may use,"
+            echo "           scripts/lib/sce_build_jobs.sh)"
             exit 0
             ;;
         *)
@@ -56,89 +66,52 @@ if ! command -v "${CLANG}" >/dev/null 2>&1; then
     exit 1
 fi
 
+if [[ ! -d "${EMBED_DIR}/include" ]]; then
+    echo "ERROR: ${EMBED_DIR}/include not found. Run scripts/package_embed.sh first." >&2
+    exit 1
+fi
+# One spelling of the package's directory: the filter keeps the declarations of
+# the files below it by comparing the path clang prints with this one.
+EMBED_DIR="$(cd "${EMBED_DIR}" && pwd)"
 INCLUDE_DIR="${EMBED_DIR}/include"
 MANIFEST="${EMBED_DIR}/MANIFEST.json"
 FILTER="${SCRIPT_DIR}/_embed_manifest_filter.py"
 
-if [[ ! -d "${INCLUDE_DIR}" ]]; then
-    echo "ERROR: ${INCLUDE_DIR} not found. Run scripts/package_embed.sh first." >&2
-    exit 1
-fi
 if [[ ! -f "${FILTER}" ]]; then
     echo "ERROR: filter helper ${FILTER} missing." >&2
     exit 1
 fi
 
-# Headers gated on optional dependencies the embed packager does not
-# pull by default. Their declarations enter MANIFEST.json only when the
-# consumer rebuilds with those deps in tree; excluding them keeps the
-# core-API manifest reproducible without a --with-spdlog knob here.
-SKIP_BASENAMES=(
-    "SpdlogBackend.h"          # requires spdlog headers (see --with-spdlog)
-    "EmscriptenFetchClient.h"  # Emscripten-only; not part of host API
-)
-
-should_skip() {
-    local h="$1"
-    local pat
-    for pat in "${SKIP_BASENAMES[@]}"; do
-        if [[ "${h##*/}" == "${pat}" ]]; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-HEADERS=()
-while IFS= read -r header; do
-    if should_skip "${header}"; then
-        continue
-    fi
-    HEADERS+=("${header}")
-done < <(find "${INCLUDE_DIR}" -type f -name '*.h' | LC_ALL=C sort)
-
-if [[ ${#HEADERS[@]} -eq 0 ]]; then
+# The headers to parse and the flags clang reads them with, as
+# scripts/embed_manifest.py names them, the one place that does: what it says
+# clang reads (the stamp) and what clang is given here cannot come apart. Read
+# into a variable first: a process substitution's failure is lost, and an empty
+# list would reach clang as no -I at all.
+#
+# The flags hold the include directories: the package's own, and the trees of
+# the dependencies a public header includes and the package does not carry,
+# since the consumer provides each (quickjs for scripting/JSEngine.h,
+# cpp-httplib for events/HttpResponseUtils.h). This emitter is a tool of the
+# source repository, so reaching into those trees is deliberate. Asking for
+# them here, once and before any header, is what fails where the store holds no
+# tree and may not download one (SCE_THIRD_PARTY_OFFLINE), with the command
+# that populates it.
+HEADERS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" headers "${EMBED_DIR}")"
+if [[ -z "${HEADERS_TEXT}" ]]; then
     echo "ERROR: no headers found under ${INCLUDE_DIR}" >&2
     exit 1
 fi
+mapfile -t HEADERS <<< "${HEADERS_TEXT}"
+CLANG_FLAGS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" clang-flags "${EMBED_DIR}")"
+mapfile -t CLANG_FLAGS <<< "${CLANG_FLAGS_TEXT}"
 
-# Third-party trees the embed package does not vendor but the manifest
-# emit -I's into (quickjs for scripting/, cpp-httplib for
-# events/HttpResponseUtils.h). Each is the tree third_party/dependencies.json
-# names, which cmake/SCEThirdParty.cmake populates into the store
-# (docs/adr/0176); asking for them upfront fails fast with a concrete
-# fix-path when:
-#   1. The store holds no tree and may not download one
-#      (SCE_THIRD_PARTY_OFFLINE), or
-#   2. A future refactor breaks SCE_ROOT propagation into the xargs
-#      worker shell — that bug silently fell through to the system
-#      include path on hosts where the headers happened to be installed
-#      (committer's machine: yes; ubuntu-latest CI: no), masking the
-#      defect locally and surfacing it only at PR-merge time.
-# Cheap directory probe, runs once before parallel emit kicks off.
-#
-# The roots are the ones scripts/embed_manifest.py names, the same list
-# embed/MANIFEST.inputs records the archive hashes of, so what clang reads
-# and what the stamp says it read cannot come apart. Read into a variable
-# first: a process substitution's failure is lost, and an empty list would
-# reach clang as no -I at all.
-INCLUDE_ROOTS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" include-roots)"
-mapfile -t INCLUDE_ROOTS <<< "${INCLUDE_ROOTS_TEXT}"
-for dep_dir in "${INCLUDE_ROOTS[@]}"; do
-    if [[ ! -d "${dep_dir}" ]]; then
-        echo "ERROR: required third-party include root missing: ${dep_dir}" >&2
-        echo "       The manifest emitter -I's into the trees of the" >&2
-        echo "       dependencies the embed package does not vendor" >&2
-        echo "       (quickjs, cpp-httplib). Populate the store with:" >&2
-        echo "         cmake -DSCE_THIRD_PARTY=all -P cmake/SCEThirdParty.cmake" >&2
-        exit 1
-    fi
-done
-
-# Default to 4 parallel jobs; clang -ast-dump is memory-heavy (one TU per
-# header pulling the full transitive closure), so capping avoids OOM on
-# many-core machines. Override via JOBS=N to tune for the host.
-JOBS="${JOBS:-4}"
+# As many headers at once as this run may use of the machine: the cores a bx
+# action was granted, and otherwise what the machine has free
+# (scripts/lib/sce_build_jobs.sh). A header takes one core and up to half a
+# gigabyte, clang writing the dump and the filter reading it one declaration at
+# a time; while the filter held a dump whole, the largest took 3 GB, and a
+# number fixed low was what kept a machine from running out.
+JOBS="${JOBS:-$(sce_build_jobs_value)}"
 
 echo "Scanning ${#HEADERS[@]} headers with ${CLANG} (JOBS=${JOBS})..."
 
@@ -154,20 +127,20 @@ trap 'rm -rf "${TMP_WORK_DIR}"; rm -f "${TMP_LINES}"' EXIT
 # Workers write per-header outputs into TMP_WORK_DIR so xargs -P >1 has no
 # shared-file race; the merge below appends in deterministic HEADERS order
 # so byte-output is identical to the prior serial implementation.
+#
+# Its arguments are everything it reads: xargs starts a fresh `bash -c` for
+# each header, which inherits no variable that was not exported, and a path
+# read from the parent's would be empty there. That once left the quickjs -I
+# naming no tree, which passed where the system held the headers and failed
+# only in CI. The clang flags stand between the four names and the header,
+# which xargs puts last.
 process_one() {
     local include_dir="$1"
-    local embed_dir="$2"
-    local clang_bin="$3"
-    local filter="$4"
-    local work_dir="$5"
-    local include_roots="$6"
-    local header="$7"
-    local root_flags=()
-    local root
-    IFS=':' read -r -a roots <<< "${include_roots}"
-    for root in "${roots[@]}"; do
-        root_flags+=(-I "${root}")
-    done
+    local clang_bin="$2"
+    local filter="$3"
+    local work_dir="$4"
+    local clang_flags=("${@:5:$#-5}")
+    local header="${!#}"
 
     local rel="${header#${include_dir}/}"
     local key="${rel//\//__}"
@@ -175,33 +148,6 @@ process_one() {
     local clang_stderr
     clang_stderr="$(mktemp)"
     set +e
-    # The third-party include roots (root_flags, from embed_manifest.py):
-    # -I <the quickjs tree>: embed/include/scripting/JSEngine.h
-    # transitively #include "quickjs.h" but the embed package does not vendor
-    # QuickJS (it's a consumer-provided scripting tier dep, see
-    # package_embed.sh §3 comment). Without this -I the standalone parse of
-    # JSEngine.h fails on hosts without QuickJS in their system include path
-    # — historically that included GitHub Actions ubuntu-latest, where
-    # clang's degraded AST produced placeholder types (int instead of
-    # std::vector<...>) and yielded a manifest that drifted from the
-    # committer's. The manifest emitter is a source-repo tool (lives in
-    # scripts/ and reads SCE_ROOT), so reaching into the dependency trees
-    # third_party/dependencies.json names is a deliberate coupling, not a
-    # layering break.
-    # The roots are passed in as a positional parameter (colon-joined
-    # absolute paths) rather than read from the parent shell — xargs spawns a
-    # fresh `bash -c` for each worker, and that subshell does not inherit
-    # unexported variables, so an ambient ${SCE_ROOT} would expand to empty
-    # and the -I would name no tree. Locally that silently
-    # fell through to the system include path (when clang already had
-    # quickjs/httplib resolved); on CI it surfaced as "fatal error:
-    # 'quickjs.h' file not found".
-    # -I <the cpp-httplib tree>: embed/include/events/
-    # HttpResponseUtils.h transitively `#include <httplib.h>`. Like
-    # quickjs (see the comment above), httplib is a consumer-provided
-    # HTTP client tier — embed does not vendor it. The manifest emitter
-    # is a source-repo tool, so the -I into its tree here is deliberate
-    # (same precedent as the quickjs -I).
     # -H: clang writes the include tree to stderr (lines like
     # `. /path/to/header.h`). After a successful parse we scan that trace
     # for paths under /usr/local/include — see the pollution check below
@@ -216,12 +162,7 @@ process_one() {
         -H \
         -Xclang -ast-dump=json \
         -fsyntax-only \
-        -std=c++17 \
-        -x c++-header \
-        -I "${include_dir}" \
-        -I "${embed_dir}/third_party/nlohmann_json/include" \
-        -I "${embed_dir}/third_party/pugixml/src" \
-        "${root_flags[@]}" \
+        "${clang_flags[@]}" \
         "${header}" 2>"${clang_stderr}" \
         | python3 "${filter}" "${include_dir}" > "${out_lines}"
     local pipe_status=("${PIPESTATUS[@]}")
@@ -294,8 +235,8 @@ export -f process_one
 printf '%s\0' "${HEADERS[@]}" \
     | xargs -0 -n1 -P "${JOBS}" \
         bash -c 'process_one "$@"' _ \
-            "${INCLUDE_DIR}" "${EMBED_DIR}" "${CLANG}" "${FILTER}" "${TMP_WORK_DIR}" \
-            "$(IFS=':'; echo "${INCLUDE_ROOTS[*]}")"
+            "${INCLUDE_DIR}" "${CLANG}" "${FILTER}" "${TMP_WORK_DIR}" \
+            "${CLANG_FLAGS[@]}"
 
 # Merge per-worker outputs in HEADERS order. The python merger below dedups
 # and sorts anyway, so order is not load-bearing — but preserving it keeps
@@ -374,9 +315,13 @@ print(f"Wrote {manifest_path} ({len(symbols)} symbols, "
       "all headers self-contained)")
 PY
 
-# The inputs this manifest was emitted from, beside it: what a commit is
-# checked against (scripts/embed_manifest.py, scripts/gates/
-# embed-manifest-stamp.sh). They are the source tree's, read here at the
-# moment of the emit.
-python3 "${SCRIPT_DIR}/embed_manifest.py" stamp > "${EMBED_DIR}/MANIFEST.inputs"
+# What this manifest was made from, beside it: what a commit is checked against
+# and what a landing compares before it scans (scripts/embed_manifest.py,
+# scripts/gates/embed-manifest-stamp.sh, scripts/regen_all_committed_trees.sh).
+# It names the files of this source tree, so it is refused for a package whose
+# headers are not this tree's. It is written whole and then given its name, so a
+# failure here leaves no part of one.
+python3 "${SCRIPT_DIR}/embed_manifest.py" stamp "${EMBED_DIR}" --jobs "${JOBS}" \
+    > "${EMBED_DIR}/MANIFEST.inputs.new"
+mv "${EMBED_DIR}/MANIFEST.inputs.new" "${EMBED_DIR}/MANIFEST.inputs"
 echo "Wrote ${EMBED_DIR}/MANIFEST.inputs"

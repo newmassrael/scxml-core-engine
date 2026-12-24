@@ -67,6 +67,7 @@ stage() {
 
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 source "$REPO_ROOT/scripts/lib/sce_generated_tree.sh"
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 
 # The generator, resolved by the first step that calls it (and built when the
 # binary is stale); the steps that only run scripts let each script resolve it.
@@ -318,7 +319,17 @@ step_forge_goldens() {
 # by removing its output. The manifest's label fields (the HEAD of the emit and
 # the compiler) change with every run, so where the rest of it is unchanged the
 # committed bytes are kept, as every other step keeps a file it writes with
-# the same content; the stamp holds no label and is taken as emitted.
+# the same content (`settle`).
+#
+# A scan is minutes and runs on every landing that reaches the generator, whose
+# new build most often writes the tree below as it was. So the step first asks,
+# once that tree is written, whether a scan would read anything the committed
+# manifest was not made from (`unmoved`, which has clang read every header and
+# parse none), and where it would not, keeps the committed files and says why.
+# Whatever that program does not know to be unmoved is scanned, itself failing
+# included. `SCE_EMBED_MANIFEST_SCAN=1` asks for the scan whatever it knows;
+# scripts/gates/regen-reproduces.sh sets it, since a gate that judges the
+# committed manifest cannot take the manifest's own word.
 #
 # The C++ engines' standard engine tree (tools/codegen/trees/runtime-cpp.toml)
 # is written first, by this step: it is a public header directory the static
@@ -326,20 +337,20 @@ step_forge_goldens() {
 # step reads nothing another step writes (ADR 0097, amendment of 2026-11-17,
 # "The C++ engines' tree").
 step_embed_manifest() {
-    local scratch
+    local scratch jobs
     require_codegen
     stage "C++ engines' standard engine tree"
     "$CODEGEN" materialize runtime-cpp --into "$REPO_ROOT" --replace
 
-    stage "Emitting the embed manifest and its stamp (clang-19)"
+    stage "Asking whether a scan would read anything the embed manifest was not made from"
     scratch="$(mktemp -d --suffix=.embed)"
+    jobs="$(sce_build_jobs_value)"
     "$REPO_ROOT/scripts/package_embed.sh" -o "$scratch" --skip-manifest >/dev/null
-    "$REPO_ROOT/scripts/emit_embed_manifest.sh" -d "$scratch"
-    if [[ "$(python3 scripts/embed_manifest.py canon "$scratch/MANIFEST.json")" \
-          != "$(python3 scripts/embed_manifest.py canon embed/MANIFEST.json)" ]]; then
-        cp "$scratch/MANIFEST.json" embed/MANIFEST.json
+    if ! python3 scripts/embed_manifest.py unmoved "$scratch" --jobs "$jobs"; then
+        stage "Emitting the embed manifest and its stamp (clang-19)"
+        JOBS="$jobs" "$REPO_ROOT/scripts/emit_embed_manifest.sh" -d "$scratch"
+        python3 scripts/embed_manifest.py settle "$scratch"
     fi
-    cp "$scratch/MANIFEST.inputs" embed/MANIFEST.inputs
     rm -rf "$scratch"
 }
 

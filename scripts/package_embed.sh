@@ -74,53 +74,23 @@ if [ ! -f "${SOURCES_CMAKE}" ]; then
     exit 1
 fi
 
-# SCE_BASE_INCLUDE_DIRS, read by the one reader of what the manifest is made
-# of (scripts/embed_manifest.py), so the headers copied here and the inputs
-# embed/MANIFEST.inputs records are one list.
-INCLUDE_DIRS=$(python3 "${SCRIPT_DIR}/embed_manifest.py" include-dirs)
-
 # Parse all .cpp files from SCE_BASE_SOURCES and SCE_BASE_SPDLOG_SOURCES
 SOURCE_FILES=$(grep '\.cpp' "${SOURCES_CMAKE}" | sed 's/^[[:space:]]*//' | grep -v '^#')
 
 # ============================================================================
-# 2. Headers — directories listed in SCE_BASE_INCLUDE_DIRS (SSOT)
+# 2. Headers — copied by the reader of what the manifest is made of
+# ----------------------------------------------------------------------------
+# scripts/embed_manifest.py names the headers a consumer gets (the public
+# headers of the directories SCE_BASE_INCLUDE_DIRS lists, the Forge C++
+# runtime's, and those of the C runtime's one engine) and copies them, each
+# under include/, which sce_core puts on the include path (the embed
+# CMakeLists.txt and the Bazel rules alike). A header is shipped by being named
+# there and in no other way, which makes it an input embed/MANIFEST.inputs
+# records: while the copies stood here, the engine's headers were shipped and
+# no stamp named them.
 # ============================================================================
 echo "Copying headers..."
-mkdir -p "${OUTPUT_DIR}/include"
-
-# Root headers (types.h, SCXMLTypes.h, GuardUtils.h, etc.)
-find "${SCE_ROOT}/sce/include" -maxdepth 1 -name "*.h" -exec cp {} "${OUTPUT_DIR}/include/" \;
-
-# Required subdirectories from SSOT
-for dir in ${INCLUDE_DIRS}; do
-    if [ -d "${SCE_ROOT}/sce/include/${dir}" ]; then
-        cp -r "${SCE_ROOT}/sce/include/${dir}" "${OUTPUT_DIR}/include/"
-    else
-        echo "WARNING: include/${dir}/ not found" >&2
-    fi
-done
-
-# The Forge C++ runtime, which the C++ that sce-codegen writes includes
-# (<sce/forge/algorithm.h>, <sce/forge/optional.h>, <sce/forge/span.h>, ...).
-# The whole directory, as the top-level CMakeLists.txt installs it, so a
-# vendored tree compiles generated code as an installed one does. It lands
-# under include/, which sce_core already puts on the include path (the
-# embed CMakeLists.txt and the Bazel rules alike).
-mkdir -p "${OUTPUT_DIR}/include/sce/forge"
-cp "${SCE_ROOT}"/backends/cpp/forge-runtime/include/sce/forge/*.h "${OUTPUT_DIR}/include/sce/forge/"
-
-# The one engine's tables header and the headers beside it (docs/adr/0064,
-# decision 8; docs/adr/0224): a generated C++ machine's policy holds the
-# document's rows as the engine reads them, declared by <sce/engine/tables.h>,
-# which is written to compile as C++. The directory, as the top-level
-# CMakeLists.txt installs it with the Core component; under include/, which
-# sce_core already puts on the include path, as the forge runtime above.
-mkdir -p "${OUTPUT_DIR}/include/sce/engine"
-cp "${SCE_ROOT}"/backends/c/runtime/include/sce/engine/*.h "${OUTPUT_DIR}/include/sce/engine/"
-# The C runtime's portability macros, which <sce/engine/procedures.h> includes:
-# StaticExecutionEngine.h reads the engine's procedures through it
-# (docs/adr/0242, the amendment of 2026-12-21).
-cp "${SCE_ROOT}"/backends/c/runtime/include/sce/portability.h "${OUTPUT_DIR}/include/sce/"
+python3 "${SCRIPT_DIR}/embed_manifest.py" copy-headers "${OUTPUT_DIR}/include"
 
 # ============================================================================
 # 3. Sources — files listed in SCE_BASE_SOURCES + SCE_BASE_SPDLOG_SOURCES (SSOT)

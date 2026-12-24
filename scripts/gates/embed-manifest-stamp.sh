@@ -10,9 +10,12 @@
 # content is right costs a package and a parse of every header, which
 # `embed-vendor` does in CI. Whether it was emitted again after an input
 # moved costs nothing of the kind: its stamp, embed/MANIFEST.inputs, records
-# the git object id of each input, and the inputs of the tree this gate runs
-# in are compared with it. The pre-commit hook runs the same comparison over
-# the index, so this is the backstop for a commit made with the hook skipped.
+# the git object id of each input and the SHA-256 of the manifest they gave,
+# and those of the tree this gate runs in are compared with it. The scans the
+# stamp records too, one for each clang that gave the manifest, are the
+# regeneration's to compare: this gate has no clang. The pre-commit hook runs
+# the same comparison over the index, so this is the backstop for a commit made
+# with the hook skipped.
 #
 # The working tree and no commit: a gate judges the checkout it runs in, which
 # the push hook, a landing and a lane each hold at the commit they judge, and

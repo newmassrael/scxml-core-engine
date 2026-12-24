@@ -29,8 +29,8 @@
     # commit in a bx copy of the tree on every build machine, and every
     # landing that selected it came back unmeasured (2026-11-28).
     # The program whose verdict this is, and whose `reads()` says what a run
-    # of it reads: the headers and tools the manifest is made of, the stamp
-    # and the record third_party/dependencies.json.
+    # of it reads: the headers and tools the manifest is made of, the
+    # manifest, its stamp and the record third_party/dependencies.json.
     "reads_declared_by": "scripts/embed_manifest.py",
     # Asks the working tree (`check --tree`), the tree every gate judges,
     # and no commit. Until 2026-12-08 it asked HEAD (`check --rev HEAD`), so
