@@ -2230,6 +2230,10 @@ target it cannot address.
   of a machine that follows a journal is handed.
 - Amended by: ADR 0114 (D4, amended 2026-11-28): `sessions: { key_from: none }`,
   a follower that keeps one session.
+- Amended by: ADR 0243 (D2, D4, D5 and D6, steps 4 to 6 of its order of work):
+  `pull:` on an observed stream, `sce:takes` on a state, and what a call that
+  pulls into a stream and a call made for the entry of a journal must agree with
+  in the deployment, below. No code is added.
 
 The event journal (docs/adr/0114) is declared by three keys. A machine takes
 `journal: true` (D1): its sessions keep a journal of the facts their document
@@ -4109,6 +4113,15 @@ variable whose element, text bound and count are each within the
 parameter's; any other argument, a list an operation answers and a list of
 any other element are `validation/seam-call`.
 
+Amended by: ADR 0243 (D1, D2 and D6): a call of an operation declared
+`waits="true"` does not end where it starts: the host's runner runs it, its
+outcome arrives as the events above, a cancel reaches it and a saved state holds
+it (§2.15). A call of one that pulls (`pull="true"`) names the observed stream
+its page is appended to, `sce:observes="<stream>"`, and gives no `<param>` for
+the cursor; a call of one that waits and does not pull may be made for the entry
+of a journal, `sce:for="<journal>"`. Each is `validation/seam-call` where it may
+not stand, and only Rust generates such a call.
+
 Amended by: ADR 0212: a sign-in through an identity provider is the standard
 seam `sce:std/auth/identity.scxml`. A statechart imports it and the two
 enumerations of its outcomes and calls `begin` (`provider`, `redirect`,
@@ -5392,6 +5405,12 @@ refuses none.
   the incarnation of a tree's root, written once at the root, and a restore keeps
   it; a state saved before holds none, and is restored with the identity it had
   ("Format 5: the incarnation of a tree's root", below).
+- Amended by: ADR 0243 (D1, D2 and D6, steps 3, 4 and 6 of its order of work):
+  the saved state holds a call of a seam operation that waits while it runs, and
+  a restore starts it again under the identity it had, which is the entry's where
+  the call is made for the entry of a journal; the cursors of the streams a
+  session pulls are kept beside the saved state, by the checkpoint, and never in
+  it (below, where a restore's host-run invocations are read).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose

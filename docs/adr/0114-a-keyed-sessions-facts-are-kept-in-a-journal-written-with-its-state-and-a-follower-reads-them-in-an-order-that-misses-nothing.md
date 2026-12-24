@@ -26,6 +26,16 @@
 - Amended by: ADR 0182, in "Not in scope": A journal several stores share stays out of scope. A command between the
   pools of one store is not a journal's: it is ADR 0182's queue, addressed, one-way and deleted once taken in. The
   reader of D4 reads both, from one module.
+- Amended by: ADR 0243 (accepted 2026-12-21, steps 2 to 6 of its order of work), its decisions in parentheses. D4: a
+  follower whose document names a journal in `sce:takes` is handed an entry of it only while its configuration takes
+  that journal (D5 there), and one that makes a call for the entry it took stays on that entry until the call is
+  answered, so its delivered mark advances only in the write that records the answer (D6 there). D5: an observed entry
+  holds from the source's time of change, read from the field its schema marks `sce:valid-time="from"` (D4 there).
+  D6: a stream may be declared pulled, its adapter then the writer the build generates, which appends each change by the
+  write that keeps the observing session's checkpoint and its cursor (D2 there), and an observed entry is one per
+  (stream, origin id, source version), the version empty for an entry given without one (D3 there); a pushed adapter
+  calls `JournalStore::observe` as before. D7: `docs/formal/OutsideStore.tla` covers the observed stream this record's
+  model leaves out, and the call that carries a fact out (D9 there).
 - Amended 2026-12-17 at a downstream consumer's question: D5, a valid time keeps its `int64` and the turn's instant
   (`_x.now_ms`, ADR 0172 D3) its `uint64`, and a document gives the instant to the field its schema marks as it is,
   held to the field's range where the entry is made ("Amended: a valid time from the turn's instant (2026-12-17)").

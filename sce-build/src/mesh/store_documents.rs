@@ -13,6 +13,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::forge::journal::documents::header_bullets;
+
 /// The record.
 const RECORD: &str = include_str!(
     "../../../docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md"
@@ -47,21 +49,6 @@ const AMENDED: &[(&str, &str)] = &[
     ("docs/SCE_SERVER_DEPLOY.md", SERVER_DEPLOY),
     ("docs/SCE_ACCEPTED_SUBSET.md", SUBSET),
 ];
-
-/// The bullets of the header of `record`, the text before its first section, each with its
-/// continuation lines joined to it by one space.
-fn header_bullets(record: &str) -> Vec<String> {
-    let mut bullets: Vec<String> = Vec::new();
-    for line in record.lines().take_while(|line| !line.starts_with("## ")) {
-        if line.starts_with("- ") {
-            bullets.push(line.to_string());
-        } else if let (Some(bullet), true) = (bullets.last_mut(), line.starts_with("  ")) {
-            bullet.push(' ');
-            bullet.push_str(line.trim());
-        }
-    }
-    bullets
-}
 
 /// The record's "Amends" bullet, its lines joined.
 fn amends() -> String {

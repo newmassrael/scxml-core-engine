@@ -8,6 +8,9 @@ records each section names, ADR 0170 (`docs/adr/0170-*.md`) first, cited by its 
 of its amendments. Every element, attribute, command, flag and path below is the tree's; where a record and the tree
 disagree, this guide follows the tree.
 
+Amended by ADR 0243 (D1, D2 and D6): an operation may wait, and one that waits may pull another system's changes; a
+call of one may be made for the entry of a journal (sections 2.6, 3.2 and 3.7).
+
 The running example is `backends/rust/seam-conformance/documents/badge.scxml`, a seam whose abstract state and world
 state hold a text, with a body in Rust (`src/badge_bodies.rs` of that crate) and one in C11 (`c11/badge.c`), both
 declared in `docs/formal/seams.json` and proved. Where the badge has no instance of a construct, the guide quotes the
@@ -243,6 +246,10 @@ standard `sce:std/seam/init_outcome.scxml`:
 - `<sce:require cond>`, preconditions over the parameters and the abstract state;
 - an optional `waits="true"`, which declares that a call of the operation ends off the engine's thread (ADR 0243,
   D1; section 3.7); `false` where it is not written;
+- an optional `pull="true"` with `page="<alias> ..."`, on an operation that waits, which declares that it reads the
+  changes another system made after a cursor (ADR 0243, D2; section 3.8): its result is the library's
+  `sce:std/journal/pulled.scxml` and no other, its first parameter is `cursor`, `bytes[journal_cursor]`, and each
+  alias of `page` is an event schema the seam imports, a record a change of the page may be;
 - `<sce:modifies field>` for each field the operation may change, its frame: a field of the abstract state by its
   name, a field of the world state as `world.<field>`, and a field of a seam below by the path its contracts read it
   by (section 2.7, "The frame");
@@ -409,10 +416,14 @@ header is generated beside the machine's or onto its include path (section 4.2).
 - `sce:operation="<alias>.<operation>"` names the operation, and there is one `<param name>` per parameter of it. The
   build derives the call's request (a field per parameter) and its completion (the one field `result`), so each
   argument is held to its parameter and `_event.data.result` is typed by the result (items 2 and 4).
-- The call is synchronous: the machine calls the operation as the invocation starts, and its completion,
-  `done.invoke.<id>`, or a breach, goes on the external queue with `_event.invokeid` the invocation's id. No cancel
-  reaches a call that is running, and a saved state never holds one (item 6). A world that must wait longer than a
-  machine may stand still keeps the wait out of the seam: it is a host-run invocation of a type of its own.
+- The call is synchronous unless its operation waits: the machine calls the operation as the invocation starts, and
+  its completion, `done.invoke.<id>`, or a breach, goes on the external queue with `_event.invokeid` the invocation's
+  id. No cancel reaches a call that is running, and a saved state never holds one (item 6). A world that must wait
+  longer than a machine may stand still is called through an operation declared `waits="true"` (ADR 0243, D1), whose
+  call a saved state does hold and a cancel does reach (section 3.7).
+- Two attributes say more of a call of an operation that waits: `sce:observes="<stream>"` names the observed stream
+  the page of an operation that pulls is appended to (section 3.8), and `sce:for="<journal>"` the journal whose entry
+  the call carries out (section 3.7).
 - A declared failure is a value of the result, which the statechart handles where it reads `_event.data.result`, not
   an error event (item 4). A result that is an enumeration is read against `<alias>.<variant>` of the statechart's own
   import of that enumeration, from the document the seam imports it from ("Amended for the first seam written above
@@ -450,7 +461,9 @@ header is generated beside the machine's or onto its include path (section 4.2).
   `sce:operation` or no `id`; a `src`, `srcexpr`, `typeexpr`, `idlocation`, `namelist`, `autoforward`, `<content>`,
   `<finalize>`, `sce:request`, `sce:result` or deadline parameter (the operation's `within` is the deadline); an alias
   no seam import names; an operation the seam does not declare, or one with no result; a `<param>` the operation does
-  not declare, one given twice, or a parameter no `<param>` gives (item 3).
+  not declare, one given twice, or a parameter no `<param>` gives (item 3); `sce:observes` missing or empty on a call
+  of an operation that pulls, or written on any other, and a `<param name="cursor">` on such a call; and an empty
+  `sce:for`, or one on a call of an operation that does not wait or that pulls.
 
 ### 3.3 An operation of no result: `<sce:action>`
 
@@ -706,6 +719,46 @@ What a start again cannot repeat is refused: an operation that waits takes no pa
 It is generated for Rust alone: C11 and C++ refuse a call of one, and the C11 header and harness of a seam of one,
 with `generate/unsupported-feature` (D10). The model of a machine that calls one holds the call's completion apart
 from its start, for a step of the environment (section 7).
+
+### 3.8 An operation that pulls
+
+An operation that waits may pull (ADR 0243, D2): it answers the changes another system made after a cursor, and the
+build writes what stands between the answer and the event journal. `tracker.scxml` of the conformance crate declares
+one, whose page holds records of two schemas the seam imports:
+
+```xml
+<sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="changed removed">
+  <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+  <sce:param name="most" type="uint16"/>
+  <sce:returns within="5000000us"/>
+  <sce:require cond="most &gt; 0"/>
+</sce:operation>
+```
+
+`watcher.scxml` beside it calls the operation and names the observed stream the page is appended to:
+
+```xml
+<invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="tickets">
+  <param name="most" expr="most"/>
+</invoke>
+```
+
+- **The cursor is the platform's.** The start site hands the operation the cursor the session keeps for the stream,
+  empty before the first page, and no `<param>` gives it. After `pulled` the session keeps the record's `next`, after
+  `cursor_expired` an empty cursor, so that the next call reads the source's whole state again, and after any other
+  outcome the cursor it had.
+- **The body writes the page** the caller lends it after the parameters (Rust `TrackerChangesPage`), at most
+  `journal_page` entries (`TrackerChangesEntry`), each the source's id of the item, the version the source stated of
+  the change, empty where it states none, and the change, one variant for each alias of `page`. The checked caller
+  holds what it wrote to what it answered: a page is empty and `next` is empty unless the outcome is `pulled`, and
+  `changes` is the page's count. The document reads the record alone, never the page: the outcome, whether the source
+  has `more`, and `changes`.
+- **The write is the session's.** The changes are appended to the stream by the write that keeps the session's
+  checkpoint, with the cursor past them, each change once for its id and its version (SCE_MESH.md §10.11); a change
+  whose version the source does not state is given the SHA-256 of its record.
+- **The deployment names the stream**, its schemas and the one machine that pulls into it (`streams.<name>.pull`,
+  SCE_MESH.md §14). The stream's schemas are those of the operation's `page`, and each marks the field that holds the
+  source's time of change, `sce:valid-time="from"` (docs/SCE_ACCEPTED_SUBSET.md, section 2.8).
 
 ## 4. What is generated
 

@@ -1307,4 +1307,4 @@ fn located(
 }
 
 #[cfg(test)]
-mod documents;
+pub(crate) mod documents;

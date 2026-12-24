@@ -591,20 +591,20 @@ steps 3 to 6.
 
 ## Order of work
 
-Each step lands with a test that fails without it.
+Each step lands with a test that fails without it, and says the day it landed.
 
-1. **This record and its model** (D9): `docs/formal/OutsideStore.tla`, its configurations and one configuration for
+1. (2026-12-22) **This record and its model** (D9): `docs/formal/OutsideStore.tla`, its configurations and one configuration for
    each row of D9's table, checked before any code. Test: the formal manifest's entry, which the formal gate runs;
    each row's configuration fails with the violation the table names.
-2. **The store (D3, and `Write::observed` with its cursor).** Tests, in the journal kit every store runs:
+2. (2026-12-22) **The store (D3, and `Write::observed` with its cursor).** Tests, in the journal kit every store runs:
    `an_observed_change_is_kept_once_per_origin_and_version` (a second version of one origin is a second entry, a
    repeat of a version is answered its position, an observation without a version keeps today's rule, a version past
    its bound is refused); `observations_are_appended_by_the_write_that_keeps_the_checkpoint` (a write refused by its
    fence appends none and keeps no cursor; a crash at every write leaves both or neither).
-3. **A seam operation that waits (D1).** Test: `a_seam_call_that_waits_is_started_again_after_a_restore` (a scripted
+3. (2026-12-22) **A seam operation that waits (D1).** Test: `a_seam_call_that_waits_is_started_again_after_a_restore` (a scripted
    world that holds its answer; the session saved while the call runs and restored; the world sees a second start
    under the same identity; the completion is taken once; a completion after a cancel is dropped).
-4. **The pull (D2, D4)**: the grammar, `streams.<name>.pull`, the writer, the cursor in the checkpoint, the library
+4. (2026-12-22) **The pull (D2, D4)**: the grammar, `streams.<name>.pull`, the writer, the cursor in the checkpoint, the library
    records `pulled` and `pull_outcome`, the refusals and their appendix rows. Tests:
    `a_pulled_page_is_appended_with_its_cursor_in_one_write` (in the server suite under `tests/server`: a scripted
    source whose changes become visible out of the order of their times, the process killed at every write, and at the
@@ -612,10 +612,10 @@ Each step lands with a test that fails without it.
    `a_cursor_the_source_no_longer_serves_reads_the_whole_state_again`;
    `a_pulled_entry_holds_from_the_sources_time_of_change`;
    `a_pulled_stream_whose_schema_marks_no_valid_time_is_refused`.
-5. **The readiness of a follower (D5).** Tests: `a_follower_is_handed_an_entry_only_where_its_configuration_takes_it`
+5. (2026-12-22) **The readiness of a follower (D5).** Tests: `a_follower_is_handed_an_entry_only_where_its_configuration_takes_it`
    (two facts; the document leaves its taking state on the first; the second is not discarded, the position does not
    pass it, and it is handed when the document returns); the two refusals of D5.
-6. **The fact's key (D6)**, on ADR 0150's step 5. Test: `a_fact_is_carried_out_once_under_its_positions_key` (a
+6. (2026-12-24) **The fact's key (D6)**, on ADR 0150's step 5. Test: `a_fact_is_carried_out_once_under_its_positions_key` (a
    scripted server that keeps keys and counts its writes; the host's retries spent, and the document's next start
    sends the same key and body; the process killed after the server applied and before its answer, and restored; a
    session made again sends the same key; a start past the window completes `outcome_unknown` with nothing sent; one
@@ -624,7 +624,7 @@ Each step lands with a test that fails without it.
    `create` and its body over ADR 0150's exchange, against a scripted HTTP server; on ADR 0150's steps 3 to 6. Test:
    `an_outside_store_is_kept_in_step_both_ways` (processes killed at random points; at the end the server holds one
    item per order, the stream holds each change once, and the read model equals the server's state).
-8. **The documents named in "Amends"**, each with its "Amended by: ADR 0243" line, and the "Not built" bullet of
+8. (2026-12-25) **The documents named in "Amends"**, each with its "Amended by: ADR 0243" line, and the "Not built" bullet of
    `docs/SCE_SERVER_DEPLOY.md` replaced; held by the test of `sce-build`'s `forge::journal::documents`, extended to
    this record's list.
 
@@ -940,6 +940,23 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    seam's page is, which no reader reads back. Tests: `a_state_that_takes_journals_reads_back_taking_them`,
    `a_call_of_a_seam_that_pulls_reads_back_with_its_stream`, `a_valid_time_field_reads_back_marked`,
    `an_operation_that_waits_and_pulls_says_so_on_its_page`.
+
+**Step 8, the documents** (held by `every_document_a_record_amends_says_it_is_amended`,
+`each_record_adr_0243_amends_says_what_of_it_moved` and
+`the_documents_state_who_writes_an_observed_stream` in `sce-build`'s `forge::journal::documents`):
+
+1. **A document states what the tree does where its reader looks for it, and this record keeps the reason.** Each
+   carries one line that names this record and the decisions that moved it; what follows the line is the rule, in the
+   section that already held its subject.
+2. **A record's line names every place "Amends" names of it**, so a decision that "Amends" lists and a record leaves
+   out is found by the test, as a document with no line is.
+3. **Two passages beyond the list moved with it.** SCE_MESH.md §10.11 says what the write of a checkpoint carries, so
+   it says that the write carries what a pull read, with its cursor (D2), and the entries a session left (D6);
+   `docs/SCE_ACCEPTED_SUBSET.md` §2.12 says what an `<invoke type="sce:seam">` may be, so it names `sce:observes` and
+   `sce:for`.
+4. **"Not built" keeps what is the application's.** The adapter of a stream that is pushed stays there, and the worked
+   deployment of step 7 is named there until that step lands: the pull and the call made for an entry are each held by
+   tests of their own, and by none together.
 
 ## Open questions
 

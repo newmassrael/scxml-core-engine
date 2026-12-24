@@ -43,6 +43,12 @@
   store, refuses a document's credential headers and leaves a server's `Set-Cookie` out of the result;
   `credential_refused` and `credential_unavailable` join the exchange's and the metrics' failure codes; see
   "Amendment, 2026-12-22, step 6". Steps 7 to 9 are not built.
+- Amended by: ADR 0243 (accepted 2026-12-21, step 6 of its order of work), D6: an exchange a call of a seam makes for
+  the entry of a journal (`sce:for`) is identified by the entry, the array `["fact", store identity, position, machine,
+  seam, operation]`, in place of the identity of its invocation, and its `Idempotency-Key` is drawn from that array.
+  Its request (the session store's layout 22) is kept until the write that takes the session past the entry or removes
+  it, so every start for one entry sends the bytes the first one sent. An invocation that carries no entry keeps D6 as
+  it is.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):

@@ -62,6 +62,11 @@
 - Amended by: ADR 0241 (2026-12-21, accepted, not yet built), D3 and D4: a world-state field may be the environment's,
   under a rely condition with the guarantee derived from the operations, and an operation may be called by the world,
   its completion raising an event; each reaches the four readers this record names for the frame.
+- Amended by: ADR 0243 (accepted 2026-12-21, steps 3 to 6 of its order of work), "Amended in order step 6", item 6: an
+  operation declared `waits="true"` is a call that ends off the engine's thread. The saved state holds it while it
+  runs, a restore starts it again under the identity it had, a cancel reaches it, and its `within` is the engine's
+  deadline. Such an operation may pull another system's changes into an observed stream, and a call of one may be made
+  for the entry of a journal. Every other operation keeps item 6.
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
