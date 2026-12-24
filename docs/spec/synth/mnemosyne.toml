@@ -191,6 +191,9 @@ scan_exclusions = [
     # Where a server keeps the saved sessions of a keyed pool (`sce-rust-session-store`, ADR 0107):
     # no citation of any ledger.
     "backends/rust/session-store/",
+    # What a generated server program calls (`sce-rust-server`, ADR 0238 D1). Measured
+    # 2026-12-24: no citation of any ledger.
+    "backends/rust/server/",
     # A server's HTTP transport behind its destination policy (`sce-rust-host-http`, ADR 0109
     # D4). Measured 2026-11-19: no citation of any ledger.
     "backends/rust/host-http/",

@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A machine's keyed pool behind the parts of a server every machine shares: what the https
+//! binding hands it ([`Edge`]), where its sessions send ([`Outgoing`]), and the threads that keep
+//! its time ([`Keeper`]).
+
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use sce_rust_mesh::endpoint::{Transport, TransportFailure};
+use sce_rust_mesh::health::Health;
+use sce_rust_mesh::https::server::{
+    Durability, Judgement, Listening, MailboxTransport, ServerHost,
+};
+use sce_rust_mesh::https::LinkEvent;
+use sce_rust_mesh::outbound::Attempts;
+use sce_rust_mesh::pool::{Fate, Pool, Receipt, SessionFactory, StopReport};
+
+use crate::clock::ServerClock;
+use crate::observe::{self, described, Level};
+use crate::pace::{Pace, Work};
+use crate::runs::Runs;
+
+/// How often time is let pass for the endpoints of the sessions in memory: the resolution of a
+/// gap's timeout, of a request's deadline and of the wait before a send is made again.
+const TICK_EVERY: Duration = Duration::from_millis(100);
+/// The least time between two passes of a machine's clock.
+const APART: Duration = Duration::from_millis(5);
+/// How many times as long as a pass took the clock rests after it, at most [`TICK_EVERY`], so that
+/// a pool of many sessions takes about a fifth of a processor for looking at them, and a pass its
+/// store held up makes what comes due after it no later than a tick would.
+const REST: u32 = 4;
+/// How many times in the period of a lease's renewal the leases are looked at, so that one is
+/// renewed within a tenth of the period after it is due.
+const LOOKS: u32 = 10;
+
+/// Where the sessions of a machine send: the mailboxes of each address the machine accepts its
+/// peers on. What they send over the store the pool appends to the store itself.
+pub(crate) struct Outgoing {
+    pub(crate) ways: Vec<(Arc<Listening>, MailboxTransport)>,
+    #[cfg(feature = "failpoints")]
+    pub(crate) watched: Option<Arc<crate::failpoints::Failpoints>>,
+}
+
+impl Outgoing {
+    fn way(&mut self, peer: &str) -> Result<&mut MailboxTransport, TransportFailure> {
+        self.ways
+            .iter_mut()
+            .find(|(listening, _)| listening.admits(peer))
+            .map(|(_, mailboxes)| mailboxes)
+            .ok_or_else(|| TransportFailure {
+                retryable: false,
+                message: Some(format!("no address of this server is bound to {peer}")),
+                queue_full: None,
+            })
+    }
+
+    /// `send`, between the two points a test stops a server at.
+    fn sending(
+        &mut self,
+        peer: &str,
+        send: impl FnOnce(&mut MailboxTransport) -> Result<(), TransportFailure>,
+    ) -> Result<(), TransportFailure> {
+        #[cfg(feature = "failpoints")]
+        let point = self.watched.as_ref().map(|watched| watched.before_send());
+        let sent = send(self.way(peer)?);
+        #[cfg(feature = "failpoints")]
+        if let (Some(watched), Some(point)) = (&self.watched, point) {
+            watched.after_send(point);
+        }
+        sent
+    }
+}
+
+impl Transport for Outgoing {
+    fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.sending(peer, |mailboxes| mailboxes.transmit(peer, bytes))
+    }
+
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        self.sending(peer, |mailboxes| {
+            mailboxes.transmit_attempt(peer, bytes, attempts)
+        })
+    }
+
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.sending(peer, |mailboxes| mailboxes.transmit_to(peer, member, bytes))
+    }
+}
+
+/// A machine served, whatever its document is.
+pub(crate) trait Serving: Send + Sync {
+    /// Take in what an exchange carried, `judged` the edge's judgement of the instance that made
+    /// it, run each session it names, and say whether its `200` may acknowledge it.
+    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability;
+
+    /// Do the clock's `work`, letting time pass for the sessions' endpoints when `tick`, and
+    /// reading the journals and the queues when `read`. Whether there may be more to read now.
+    fn work(&self, work: Work, tick: bool, read: bool) -> bool;
+
+    /// The earliest moment, in milliseconds since the Unix epoch, the clock has work.
+    fn next_due_ms(&self) -> Option<u64>;
+
+    /// Renew the leases that are due.
+    fn renew_leases(&self);
+
+    /// Save the sessions with nothing to do and let them go.
+    fn let_idle_go(&self);
+
+    /// Run the session `key` the clock handed out.
+    fn run(&self, key: &str);
+
+    /// Stop the pool in order by `deadline`.
+    fn stop(&self, deadline: Instant) -> StopReport;
+
+    fn health(&self) -> Health;
+}
+
+/// The pool of one machine.
+pub(crate) struct Kept<F: SessionFactory<Outgoing, ServerClock>> {
+    pub(crate) name: &'static str,
+    pub(crate) pool: Pool<F, Outgoing, ServerClock>,
+    pub(crate) pace: Arc<Pace>,
+    pub(crate) runs: Arc<Runs>,
+    #[cfg(feature = "failpoints")]
+    pub(crate) watched: Option<Arc<crate::failpoints::Failpoints>>,
+}
+
+impl<F: SessionFactory<Outgoing, ServerClock>> Kept<F> {
+    /// Say what the pool told its host since this was last called.
+    fn report(&self) {
+        for error in self.pool.take_errors() {
+            let (level, line) = described(self.name, &error);
+            observe::note(level, &line);
+            #[cfg(feature = "failpoints")]
+            if let Some(watched) = &self.watched {
+                watched.told(&line);
+            }
+        }
+    }
+
+    /// Run `keys` on the calling thread, one after another: the exchange that named them is
+    /// answered once each holds what it took in.
+    fn run_here(&self, keys: &[String]) {
+        for key in keys {
+            self.pool.run(key);
+        }
+    }
+}
+
+impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
+    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability {
+        // docs/adr/0113, D5: a confirmed offer ended the incarnation before it, whose records the
+        // sessions that hold the member drop before they take in what it sent now.
+        if let Some((member, judgement)) = judged.filter(|(_, judgement)| judgement.confirmed) {
+            self.run_here(&self.pool.stand(member, judgement.standing));
+        }
+        let mut receipts: Vec<Receipt> = Vec::new();
+        for event in events {
+            let keys = match event {
+                LinkEvent::Ready(peer) => self.pool.peer_ready(&peer),
+                LinkEvent::Lost(peer, _) => self.pool.peer_not_ready(&peer),
+                LinkEvent::Received(peer, bytes) => {
+                    let (key, receipt) = match judged {
+                        None => self.pool.receive_with_receipt(&peer, bytes),
+                        Some((_, judgement)) => self.pool.receive_member_for(
+                            &peer,
+                            judgement.incarnation,
+                            judgement.standing,
+                            judgement.acting.clone(),
+                            bytes,
+                        ),
+                    };
+                    receipts.push(receipt);
+                    key.into_iter().collect()
+                }
+                // The accepting side hands back nothing it could not write: what the pool sends
+                // waits in the client's mailbox. The rest is what a client observes of its server,
+                // and a frame for one member of a causal group, which no pool binds.
+                LinkEvent::Addressed(..)
+                | LinkEvent::Unsent(..)
+                | LinkEvent::Refused(..)
+                | LinkEvent::Interrupted(..)
+                | LinkEvent::Restarted(_)
+                | LinkEvent::Unauthenticated(..)
+                | LinkEvent::Carried(..)
+                | LinkEvent::Fenced(..)
+                | LinkEvent::Notified(..)
+                | LinkEvent::Unsubscribed(..)
+                | LinkEvent::ValuesHeld(..) => Vec::new(),
+            };
+            self.run_here(&keys);
+        }
+        self.report();
+        // A run may have armed a send due before the clock would look.
+        self.pace.sooner();
+        settled(&receipts)
+    }
+
+    fn work(&self, work: Work, tick: bool, read: bool) -> bool {
+        self.runs.hand(work.keys);
+        let mut more = false;
+        // What was read before is run before more is read, so a session's inbox holds no more than
+        // the page that named it.
+        if (work.queued || (work.pass && read)) && self.runs.taken() {
+            let queued = self.pool.read_queues();
+            more |= !queued.is_empty();
+            self.runs.hand(queued);
+        } else {
+            more |= work.queued || (work.pass && read);
+        }
+        if work.pass {
+            self.runs.hand(self.pool.due());
+            self.runs.hand(self.pool.expire());
+            self.runs.hand(self.pool.end_members());
+            if read && self.runs.taken() {
+                let followed = self.pool.follow();
+                more |= !followed.is_empty();
+                self.runs.hand(followed);
+            }
+            if tick {
+                self.runs.hand(self.pool.tick());
+            }
+        }
+        self.report();
+        more
+    }
+
+    fn next_due_ms(&self) -> Option<u64> {
+        self.pool.next_due_ms()
+    }
+
+    fn renew_leases(&self) {
+        #[cfg(feature = "failpoints")]
+        if let Some(watched) = &self.watched {
+            watched.before_renewals();
+        }
+        self.runs.hand(self.pool.renew_leases());
+        self.report();
+    }
+
+    fn let_idle_go(&self) {
+        self.pool.evict_idle();
+        self.report();
+    }
+
+    fn run(&self, key: &str) {
+        self.pool.run(key);
+        self.report();
+        self.pace.sooner();
+    }
+
+    fn stop(&self, deadline: Instant) -> StopReport {
+        let stopped = self.pool.stop(deadline);
+        self.report();
+        stopped
+    }
+
+    fn health(&self) -> Health {
+        self.pool.health()
+    }
+}
+
+/// Whether a `200` may acknowledge the envelopes `receipts` are of: each held by a durable
+/// checkpoint of the session it reached (SCE_MESH.md section 10.11), none lost, and none found made
+/// under an incarnation that ended.
+fn settled(receipts: &[Receipt]) -> Durability {
+    let mut durability = Durability::Now;
+    for receipt in receipts {
+        match receipt.fate() {
+            Fate::Settled => {}
+            Fate::Fenced { current } => return Durability::Fenced { current },
+            Fate::Pending | Fate::Lost => durability = Durability::NotDurable,
+        }
+    }
+    durability
+}
+
+/// The host of an https server: the machine served behind it, given once its pool is built, which
+/// needs the server's mailboxes first.
+#[derive(Clone, Default)]
+pub(crate) struct Edge(pub(crate) Arc<OnceLock<Arc<dyn Serving>>>);
+
+impl Edge {
+    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability {
+        match self.0.get() {
+            Some(machine) => machine.take(events, judged),
+            None => Durability::NotDurable,
+        }
+    }
+}
+
+impl ServerHost for Edge {
+    fn deliver(&self, events: Vec<LinkEvent>) -> Durability {
+        self.take(events, None)
+    }
+
+    fn deliver_member(
+        &self,
+        member: &str,
+        events: Vec<LinkEvent>,
+        judged: Judgement,
+    ) -> Durability {
+        self.take(events, Some((member, &judged)))
+    }
+}
+
+/// How often a machine's time is kept, as its deployment declares it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timing {
+    /// `read_every_ms`: how long a journal or a queue the machine reads may go unread.
+    pub(crate) read_every: Option<Duration>,
+    /// `lease.renew_every_ms`: how long after its last renewal a lease is to be renewed.
+    pub(crate) renew_every: Duration,
+}
+
+/// What a machine's time is kept for, each on a thread of its own: each writes to the store for
+/// session after session, and what one waits for there holds up none of the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keeper {
+    /// What came due, what expired, and the journals and the queues the machine reads.
+    Clock,
+    /// The leases. One runs out by the wall clock, and with it goes its session, so nothing that
+    /// takes time is done before it is renewed.
+    Leases,
+    /// The sessions with nothing to do, saved and let go.
+    Idle,
+}
+
+impl Keeper {
+    pub(crate) const EVERY: [Keeper; 3] = [Keeper::Clock, Keeper::Leases, Keeper::Idle];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Keeper::Clock => "clock",
+            Keeper::Leases => "leases",
+            Keeper::Idle => "idle",
+        }
+    }
+
+    /// Keep the time of `machine` until `pace` is stopped.
+    pub(crate) fn keep(
+        self,
+        machine: &dyn Serving,
+        pace: &Pace,
+        clock: ServerClock,
+        timing: Timing,
+    ) {
+        match self {
+            Keeper::Clock => keep_time(machine, pace, clock, timing.read_every),
+            Keeper::Leases => {
+                while pace.rest(looks_every(timing.renew_every)) {
+                    machine.renew_leases();
+                }
+            }
+            Keeper::Idle => {
+                while pace.rest(TICK_EVERY) {
+                    machine.let_idle_go();
+                }
+            }
+        }
+    }
+}
+
+/// How often the leases are looked at when each is renewed every `renew_every`.
+fn looks_every(renew_every: Duration) -> Duration {
+    (renew_every / LOOKS).max(APART)
+}
+
+/// How long the clock rests after a pass that took `took`.
+fn rest_after(took: Duration) -> Duration {
+    (took * REST).clamp(APART, TICK_EVERY)
+}
+
+/// Keep the clock of `machine` until `pace` is stopped: what came due, what expired, and the
+/// journals and the queues it reads, at most `read_every` apart.
+fn keep_time(machine: &dyn Serving, pace: &Pace, clock: ServerClock, read_every: Option<Duration>) {
+    let begun = Instant::now();
+    let (mut earliest, mut latest) = (begun, begun);
+    let mut ticked: Option<Instant> = None;
+    let mut read_at = begun;
+    while let Some(work) = pace.wait(earliest, latest) {
+        let begun = Instant::now();
+        let pass = work.pass;
+        let tick = pass && ticked.is_none_or(|at| begun.duration_since(at) >= TICK_EVERY);
+        if tick {
+            ticked = Some(begun);
+        }
+        let read = read_every.is_some() && begun >= read_at;
+        let more = machine.work(work, tick, read);
+        let ended = Instant::now();
+        if more {
+            // The sessions the page named run first; what is past it is read at the next pass.
+            read_at = ended;
+        } else if read {
+            read_at = begun + read_every.unwrap_or(TICK_EVERY);
+        }
+        if !pass && !more {
+            continue;
+        }
+        earliest = ended + rest_after(ended - begun);
+        let mut within = TICK_EVERY;
+        if let Some(at) = machine.next_due_ms() {
+            within = within.min(Duration::from_millis(at.saturating_sub(clock.wall_ms())));
+        }
+        if read_every.is_some() {
+            within = within.min(read_at.saturating_duration_since(ended));
+        }
+        latest = earliest.max(ended + within);
+    }
+}
+
+/// Run what the clock of `machine` hands `runs` until they are closed.
+pub(crate) fn keep_running(machine: &dyn Serving, runs: &Runs) {
+    while let Some(key) = runs.next() {
+        machine.run(&key);
+    }
+}
+
+/// Say what the stop of `name` left unsaved.
+pub(crate) fn report_stop(name: &str, report: &StopReport) {
+    observe::note(
+        Level::Info,
+        &format_args!("{name}: {} sessions saved", report.saved.len()),
+    );
+    for (_, reason) in &report.not_saved {
+        observe::note(
+            Level::Warning,
+            &format_args!("{name}: a session was not saved: {reason}"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    /// How the machines of these tests have their time kept.
+    const TIMING: Timing = Timing {
+        read_every: None,
+        renew_every: Duration::from_millis(100),
+    };
+
+    /// A machine one of whose keepers finds work it does not come back from until it is let go, as
+    /// with a store that takes its time, or many sessions to write to it for.
+    struct HeldUp {
+        held: Keeper,
+        done: Mutex<Done>,
+        changed: Condvar,
+    }
+
+    #[derive(Default)]
+    struct Done {
+        /// Each keeper that did its work, as often as it did.
+        by: Vec<Keeper>,
+        let_go: bool,
+    }
+
+    impl HeldUp {
+        fn works(&self, keeper: Keeper) {
+            let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+            done.by.push(keeper);
+            self.changed.notify_all();
+            while keeper == self.held && !done.let_go {
+                done = self
+                    .changed
+                    .wait(done)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+    }
+
+    impl Serving for HeldUp {
+        fn take(&self, _: Vec<LinkEvent>, _: Option<(&str, &Judgement)>) -> Durability {
+            Durability::Now
+        }
+
+        fn work(&self, _: Work, _: bool, _: bool) -> bool {
+            self.works(Keeper::Clock);
+            false
+        }
+
+        fn next_due_ms(&self) -> Option<u64> {
+            None
+        }
+
+        fn renew_leases(&self) {
+            self.works(Keeper::Leases);
+        }
+
+        fn let_idle_go(&self) {
+            self.works(Keeper::Idle);
+        }
+
+        fn run(&self, _: &str) {}
+
+        fn stop(&self, _: Instant) -> StopReport {
+            StopReport::default()
+        }
+
+        fn health(&self) -> Health {
+            Health {
+                accepting: true,
+                stopping: false,
+                store_reachable: true,
+            }
+        }
+    }
+
+    /// Whichever of a machine's keepers its store holds up, the others go on. Red if two of them
+    /// share a thread: a lease would run out while sessions are saved, and its session with it, or
+    /// what came due would wait for them.
+    #[test]
+    fn what_holds_one_keeper_up_holds_up_none_of_the_others() {
+        for held in Keeper::EVERY {
+            let machine = HeldUp {
+                held,
+                done: Mutex::default(),
+                changed: Condvar::new(),
+            };
+            let pace = Pace::default();
+            let went_on = |done: &Done| {
+                Keeper::EVERY
+                    .into_iter()
+                    .filter(|keeper| *keeper != held)
+                    .all(|keeper| done.by.iter().filter(|by| **by == keeper).count() > 2)
+                    && done.by.contains(&held)
+            };
+            let done = std::thread::scope(|scope| {
+                for keeper in Keeper::EVERY {
+                    let (machine, pace) = (&machine, &pace);
+                    scope.spawn(move || keeper.keep(machine, pace, ServerClock::new(), TIMING));
+                }
+                let done = machine.done.lock().unwrap_or_else(PoisonError::into_inner);
+                let (mut done, _) = machine
+                    .changed
+                    .wait_timeout_while(done, Duration::from_secs(60), |done| !went_on(done))
+                    .unwrap_or_else(PoisonError::into_inner);
+                // Judged once the threads have ended: a panic here would wait for them for ever.
+                done.let_go = true;
+                let judged = went_on(&done);
+                drop(done);
+                machine.changed.notify_all();
+                pace.stop();
+                judged
+            });
+            assert!(done, "held up: {held:?}");
+        }
+    }
+
+    /// Red if the clock's rest grows with a pass its store held up, or a lease is looked at no more
+    /// often than it is to be renewed: either would let a lease or a send wait for as long again.
+    #[test]
+    fn a_long_pass_puts_nothing_off_for_longer_than_a_tick() {
+        let ms = Duration::from_millis;
+        assert_eq!(rest_after(Duration::ZERO), APART);
+        assert_eq!(rest_after(ms(10)), ms(40));
+        assert_eq!(rest_after(ms(2_000)), TICK_EVERY);
+        assert_eq!(looks_every(ms(500)), ms(50));
+        assert_eq!(looks_every(ms(10)), APART);
+    }
+}

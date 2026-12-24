@@ -67,6 +67,9 @@ members = [
     "backends/rust/relay-transport",
     "backends/rust/relay-server",
     "backends/rust/session-store",
+    # What a generated server program calls (docs/adr/0238, decision D1): the parts of the host
+    # core as one server, which the composition root of a deployment is written over.
+    "backends/rust/server",
     "backends/rust/mls",
     "backends/rust/mls-capi",
     "backends/rust/peer",

@@ -4420,6 +4420,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-rust-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls-pki-types",
+ "sce-rust-crypto",
+ "sce-rust-host-features",
+ "sce-rust-host-http",
+ "sce-rust-mesh",
+ "sce-rust-metrics",
+ "sce-rust-runtime",
+ "sce-rust-session-store",
+ "sce-rust-tls",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "sce-rust-session-store"
 version = "0.1.0"
 dependencies = [

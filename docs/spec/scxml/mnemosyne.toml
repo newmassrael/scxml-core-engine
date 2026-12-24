@@ -301,6 +301,9 @@ scan_exclusions = [
     # Where a server keeps the saved sessions of a keyed pool (`sce-rust-session-store`, ADR 0107):
     # it implements no clause of the Recommendation and carries no `§` citation.
     "backends/rust/session-store/",
+    # What a generated server program calls (`sce-rust-server`, ADR 0238 D1): it implements no
+    # clause of the Recommendation and carries no `§` citation (measured 2026-12-24).
+    "backends/rust/server/",
     # A server's HTTP transport behind its destination policy (`sce-rust-host-http`, ADR 0109
     # D4): it implements no clause of the Recommendation and carries no `§` citation (measured
     # 2026-11-19).

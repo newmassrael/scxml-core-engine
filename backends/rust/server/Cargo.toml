@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-rust-server"
+version.workspace = true
+edition.workspace = true
+# The host core it serves pools with (`sce-rust-mesh`) declares 1.88.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "What a generated server program calls (docs/adr/0238, D1): one configuration read once at start, the store opened and sealed, a keyed pool per machine behind the https binding, the clock loop, the reference host, metrics and health, and the orderly stop"
+publish = false
+
+[lib]
+name = "sce_rust_server"
+path = "src/lib.rs"
+
+[features]
+# The points a test stops a server at (`failpoints`): each load, checkpoint, send, acknowledgement,
+# expiry and reader's mark may halt the process, a stall may be asked for, and every checkpoint is
+# reported on standard output. Off by default, and with it on a program is watched only when its
+# environment asks (`failpoints::VARIABLE`).
+failpoints = []
+
+[dependencies]
+# The keyed pool, the https binding and its server.
+sce-rust-mesh = { path = "../mesh", features = ["https"] }
+# The reference store, SQLite in WAL mode.
+sce-rust-session-store = { path = "../session-store" }
+# The key ring, the sealed store, the key-encryption key and the files that hold a secret.
+sce-rust-crypto = { path = "../crypto" }
+# The reference host of the standard host features, and its network transport.
+sce-rust-host-features = { path = "../host-features" }
+sce-rust-host-http = { path = "../host-http" }
+# The metrics port and its OpenMetrics adapter.
+sce-rust-metrics = { path = "../metrics" }
+# The provider every TLS configuration runs on.
+sce-rust-tls = { path = "../tls" }
+# The engine a session is, and the JSON reader the configuration is read by.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "record-cbor"] }
+# The runtime the https server and the metrics listener run on, and the signals that stop a server.
+tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "signal", "sync", "time", "macros"] }
+# The listener the metrics and the health checks are read from.
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+# The PEM a certificate and its key are kept in.
+rustls-pki-types = "1"
+# The thumbprint a client certificate is held to.
+sha2.workspace = true
+
+[dev-dependencies]
+# The test authority the TLS of a server under test is issued by.
+sce-rust-mesh = { path = "../mesh", features = ["https-conformance"] }
+
+[lints]
+workspace = true
