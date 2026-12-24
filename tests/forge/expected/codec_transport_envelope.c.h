@@ -246,6 +246,30 @@ static inline const codec_transport_envelope_source_t *codec_transport_envelope_
     return &table;
 }
 
+/* Whether the frame the source `src` presents over `ctx` encodes to ends
+ * with a read to the end of the frame, which a codec that holds the value
+ * before another read refuses (docs/adr/0102, amendment of 2026-12-22). */
+static inline bool codec_transport_envelope_reads_to_end(const codec_transport_envelope_source_t *src, const void *ctx) {
+    (void)src;
+    (void)ctx;
+    const codec_transport_envelope_body_ref_t _r_body = src->body(ctx);
+    bool _t = false;
+    switch (_r_body.kind) {
+        case CODEC_TRANSPORT_ENVELOPE_BODY_KIND_CODEC_ZENOH_FRAME:
+            _t = codec_zenoh_frame_reads_to_end(_r_body.arm.codec_zenoh_frame.table, _r_body.arm.codec_zenoh_frame.ctx);
+            break;
+        case CODEC_TRANSPORT_ENVELOPE_BODY_KIND_CODEC_ZENOH_FRAGMENT:
+            _t = codec_zenoh_fragment_reads_to_end(_r_body.arm.codec_zenoh_fragment.table, _r_body.arm.codec_zenoh_fragment.ctx);
+            break;
+        default:
+            break;
+    }
+    if (_t) {
+        return true;
+    }
+    return false;
+}
+
 /* One-bit flags of codec_transport_envelope_t a parent may set in place of the ones a value
  * presents, such as the flag a chain whose entries are codec_transport_envelope_t ends them
  * on, which the chain derives from where each entry stands. A flag absent

@@ -85,6 +85,16 @@ struct Wire {
     }
 };
 
+/// Whether the frame a source of `CodecUntilEofBasic` encodes to ends with a read to
+/// the end of the frame, which a codec that holds the value before another
+/// read refuses (docs/adr/0102, amendment of 2026-12-22).
+template <class S>
+[[nodiscard]] bool reads_to_end(const S& src) noexcept(is_nothrow_source<S>::value) {
+    static_assert(is_source<S>::value, "S presents every element of CodecUntilEofBasic");
+    (void)src;
+    return true;
+}
+
 struct CodecUntilEofBasic {
     CodecUntilEofBasic() = default;
     /// The value of each element it presents, in declaration order (ADR 0059 §5).

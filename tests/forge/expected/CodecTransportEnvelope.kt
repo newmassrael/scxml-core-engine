@@ -209,6 +209,13 @@ data class CodecTransportEnvelope(
             return null
         }
 
+        /// Whether the frame [encodeSource] writes for `src` ends with a read to the
+        /// end of the frame, which a codec that holds the value before another
+        /// read refuses (docs/adr/0102, amendment of 2026-12-22).
+        fun readsToEnd(src: CodecTransportEnvelopeSource): Boolean {
+            return when (val _b = src.body) { is CodecTransportEnvelopeVariant.CodecZenohInitBody -> false; is CodecTransportEnvelopeVariant.CodecZenohOpenBody -> false; is CodecTransportEnvelopeVariant.CodecZenohClose -> false; is CodecTransportEnvelopeVariant.CodecZenohKeepAlive -> false; is CodecTransportEnvelopeVariant.CodecZenohFrame -> CodecZenohFrame.readsToEnd(_b.body); is CodecTransportEnvelopeVariant.CodecZenohFragment -> CodecZenohFragment.readsToEnd(_b.body); is CodecTransportEnvelopeVariant.CodecZenohJoin -> false; is CodecTransportEnvelopeVariant.Default -> false }
+        }
+
         /// Decode the next frame from `cursor`. On success the cursor
         /// advances past the consumed bytes and the value is `Decoded.Ok`;
         /// a refused frame is `Decoded.Refused` with the kind that refused

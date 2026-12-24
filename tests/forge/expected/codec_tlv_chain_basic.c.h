@@ -161,6 +161,15 @@ static inline const codec_tlv_chain_basic_source_t *codec_tlv_chain_basic_value_
     return &table;
 }
 
+/* Whether the frame the source `src` presents over `ctx` encodes to ends
+ * with a read to the end of the frame, which a codec that holds the value
+ * before another read refuses (docs/adr/0102, amendment of 2026-12-22). */
+static inline bool codec_tlv_chain_basic_reads_to_end(const codec_tlv_chain_basic_source_t *src, const void *ctx) {
+    (void)src;
+    (void)ctx;
+    return true;
+}
+
 /* Write the source `src` presents over `ctx` into `w`, each element read
  * once and written where the codec's encode plan lays it out
  * (docs/adr/0081). It refuses no value: it returns SCE_FORGE_CODEC_OK, or

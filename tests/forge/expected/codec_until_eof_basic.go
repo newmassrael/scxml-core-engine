@@ -60,6 +60,14 @@ func EncodeSource(src CodecUntilEofBasicSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecUntilEofBasicReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecUntilEofBasicReadsToEnd(src CodecUntilEofBasicSource) bool {
+	return true
+}
+
 
 // DecodeCodecUntilEofBasic decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

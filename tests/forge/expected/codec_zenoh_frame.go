@@ -67,6 +67,14 @@ func EncodeSource(src CodecZenohFrameSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecZenohFrameReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecZenohFrameReadsToEnd(src CodecZenohFrameSource) bool {
+	return true
+}
+
 
 // DecodeCodecZenohFrame decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

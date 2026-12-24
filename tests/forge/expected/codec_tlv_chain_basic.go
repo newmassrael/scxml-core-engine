@@ -70,6 +70,14 @@ func EncodeSource(src CodecTlvChainBasicSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecTlvChainBasicReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecTlvChainBasicReadsToEnd(src CodecTlvChainBasicSource) bool {
+	return true
+}
+
 
 // DecodeCodecTlvChainBasic decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

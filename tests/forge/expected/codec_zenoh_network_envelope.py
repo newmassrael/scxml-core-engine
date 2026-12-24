@@ -95,6 +95,16 @@ def encode_source(src: CodecZenohNetworkEnvelopeSource, w: SceSink) -> None:
         sce_codec_zenoh_oam.encode_source(_v_body.body, w)
 
 
+def reads_to_end(src: CodecZenohNetworkEnvelopeSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    _v_body = src.body
+    if isinstance(_v_body, sce_codec_zenoh_request.CodecZenohRequest):
+        return sce_codec_zenoh_request.reads_to_end(_v_body)
+    return False
+
+
 class CodecZenohNetworkEnvelopeVisitor(Protocol):
     """What :meth:`CodecZenohNetworkEnvelope.dispatch` hands the arm a frame's tag names
     to (docs/adr/0202): one method per arm, handed the body its decode read

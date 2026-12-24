@@ -183,6 +183,14 @@ data class CodecChainPrevTailGated(
             return null
         }
 
+        /// Whether the frame [encodeSource] writes for `src` ends with a read to the
+        /// end of the frame, which a codec that holds the value before another
+        /// read refuses (docs/adr/0102, amendment of 2026-12-22).
+        fun readsToEnd(src: CodecChainPrevTailGatedSource): Boolean {
+            val _r_entries = src.entries
+            return _r_entries != null
+        }
+
         /// Decode the next frame from `cursor`. On success the cursor
         /// advances past the consumed bytes and the value is `Decoded.Ok`;
         /// a refused frame is `Decoded.Refused` with the kind that refused

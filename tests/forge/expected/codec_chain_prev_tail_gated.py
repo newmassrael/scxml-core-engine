@@ -82,6 +82,13 @@ def encode_source(src: CodecChainPrevTailGatedSource, w: SceSink) -> None:
             sce_codec_chain_prev_entry.encode_source(_entry, w)
 
 
+def reads_to_end(src: CodecChainPrevTailGatedSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    return src.entries is not None
+
+
 @dataclass
 class CodecChainPrevTailGated:
     head: CodecChainPrevTailGatedHeadInt = 0

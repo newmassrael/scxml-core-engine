@@ -53,6 +53,13 @@ def encode_source(src: CodecPresentIfTailSource, w: SceSink) -> None:
         w.write_bytes(src.payload)
 
 
+def reads_to_end(src: CodecPresentIfTailSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    return src.payload is not None
+
+
 @dataclass
 class CodecPresentIfTail:
     flags: CodecPresentIfTailFlagsInt = 0

@@ -77,6 +77,14 @@ func EncodeSource(src CodecTailSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecTailReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecTailReadsToEnd(src CodecTailSource) bool {
+	return true
+}
+
 
 // DecodeCodecTail decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

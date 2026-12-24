@@ -326,6 +326,30 @@ static inline const codec_zenoh_request_source_t *codec_zenoh_request_value_sour
     return &table;
 }
 
+/* Whether the frame the source `src` presents over `ctx` encodes to ends
+ * with a read to the end of the frame, which a codec that holds the value
+ * before another read refuses (docs/adr/0102, amendment of 2026-12-22). */
+static inline bool codec_zenoh_request_reads_to_end(const codec_zenoh_request_source_t *src, const void *ctx) {
+    (void)src;
+    (void)ctx;
+    const codec_zenoh_request_body_ref_t _r_body = src->body(ctx);
+    bool _t = false;
+    switch (_r_body.kind) {
+        case CODEC_ZENOH_REQUEST_BODY_KIND_CODEC_ZENOH_QUERY:
+            _t = codec_zenoh_query_reads_to_end(_r_body.arm.codec_zenoh_query.table, _r_body.arm.codec_zenoh_query.ctx);
+            break;
+        case CODEC_ZENOH_REQUEST_BODY_KIND_DEFAULT:
+            _t = codec_zenoh_query_reads_to_end(_r_body.arm.default_body.table, _r_body.arm.default_body.ctx);
+            break;
+        default:
+            break;
+    }
+    if (_t) {
+        return true;
+    }
+    return false;
+}
+
 /* One-bit flags of codec_zenoh_request_t a parent may set in place of the ones a value
  * presents, such as the flag a chain whose entries are codec_zenoh_request_t ends them
  * on, which the chain derives from where each entry stands. A flag absent

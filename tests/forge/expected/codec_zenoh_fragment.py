@@ -50,6 +50,13 @@ def encode_source(src: CodecZenohFragmentSource, w: SceSink) -> None:
     w.write_bytes(src.payload)
 
 
+def reads_to_end(src: CodecZenohFragmentSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    return True
+
+
 @dataclass
 class CodecZenohFragment:
     sn: CodecZenohFragmentSnInt = 0

@@ -181,6 +181,19 @@ static inline const codec_zenoh_decl_ext_keyexpr_inner_source_t *codec_zenoh_dec
     return &table;
 }
 
+/* Whether the frame the source `src` presents over `ctx` encodes to ends
+ * with a read to the end of the frame, which a codec that holds the value
+ * before another read refuses (docs/adr/0102, amendment of 2026-12-22). */
+static inline bool codec_zenoh_decl_ext_keyexpr_inner_reads_to_end(const codec_zenoh_decl_ext_keyexpr_inner_source_t *src, const void *ctx) {
+    (void)src;
+    (void)ctx;
+    const codec_zenoh_decl_ext_keyexpr_inner_suffix_bytes_optional_t _e_suffix = src->suffix(ctx);
+    if (_e_suffix.present) {
+        return true;
+    }
+    return false;
+}
+
 /* One-bit flags of codec_zenoh_decl_ext_keyexpr_inner_t a parent may set in place of the ones a value
  * presents, such as the flag a chain whose entries are codec_zenoh_decl_ext_keyexpr_inner_t ends them
  * on, which the chain derives from where each entry stands. A flag absent

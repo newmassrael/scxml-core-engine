@@ -133,6 +133,18 @@ def encode_source(src: CodecZenohRequestSource, w: SceSink, *, override_header_m
         sce_codec_zenoh_query.encode_source(_v_body.body, w)
 
 
+def reads_to_end(src: CodecZenohRequestSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    _v_body = src.body
+    if isinstance(_v_body, sce_codec_zenoh_query.CodecZenohQuery):
+        return sce_codec_zenoh_query.reads_to_end(_v_body)
+    if isinstance(_v_body, CodecZenohRequestDefault):
+        return sce_codec_zenoh_query.reads_to_end(_v_body.body)
+    return False
+
+
 @dataclass
 class CodecZenohRequest:
     header: CodecZenohRequestHeaderInt = 0x1c

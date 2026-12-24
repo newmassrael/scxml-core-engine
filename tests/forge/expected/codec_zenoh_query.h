@@ -177,6 +177,17 @@ struct Wire {
     }
 };
 
+/// Whether the frame a source of `CodecZenohQuery` encodes to ends with a read to
+/// the end of the frame, which a codec that holds the value before another
+/// read refuses (docs/adr/0102, amendment of 2026-12-22).
+template <class S>
+[[nodiscard]] bool reads_to_end(const S& src) noexcept(is_nothrow_source<S>::value) {
+    static_assert(is_source<S>::value, "S presents every element of CodecZenohQuery");
+    (void)src;
+    const auto& _r_extensions = source::extensions(src);
+    return _r_extensions.has_value();
+}
+
 /// The `parameters_len` the frame of a source of `CodecZenohQuery` carries, which its encode
 /// derives from what it measures and no value holds (docs/adr/0081 §3), and none where the content it is gated beside is absent.
 template <class S>

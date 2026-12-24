@@ -117,6 +117,18 @@ def encode_source(src: CodecTransportEnvelopeSource, w: SceSink, *, override_hea
         sce_codec_zenoh_close.encode_source(_v_body.body, w)
 
 
+def reads_to_end(src: CodecTransportEnvelopeSource) -> bool:
+    """Whether the frame :func:`encode_source` writes for ``src`` ends with a
+    read to the end of the frame, which a codec that holds the value before
+    another read refuses (docs/adr/0102, amendment of 2026-12-22)."""
+    _v_body = src.body
+    if isinstance(_v_body, sce_codec_zenoh_frame.CodecZenohFrame):
+        return sce_codec_zenoh_frame.reads_to_end(_v_body)
+    if isinstance(_v_body, sce_codec_zenoh_fragment.CodecZenohFragment):
+        return sce_codec_zenoh_fragment.reads_to_end(_v_body)
+    return False
+
+
 @dataclass
 class CodecTransportEnvelope:
     header: CodecTransportEnvelopeHeaderInt = 0

@@ -139,6 +139,14 @@ func EncodeSource(src CodecZenohQuerySource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecZenohQueryReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecZenohQueryReadsToEnd(src CodecZenohQuerySource) bool {
+	return src.Extensions().IsPresent()
+}
+
 
 // NewCodecZenohQuery returns a CodecZenohQuery initialized with the
 // declared wire-MID defaults. Go has no Default trait — round-trip

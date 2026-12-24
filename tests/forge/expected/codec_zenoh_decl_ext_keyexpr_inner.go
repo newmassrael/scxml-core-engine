@@ -106,6 +106,14 @@ func EncodeSourceOverriding(src CodecZenohDeclExtKeyexprInnerSource, w codec.Sce
 	}
 	return nil
 }
+// CodecZenohDeclExtKeyexprInnerReadsToEnd reports whether the frame EncodeSource writes for
+// src ends with a read to the end of the frame, which a codec that holds the
+// value before another read refuses (docs/adr/0102, amendment of
+// 2026-12-22).
+func CodecZenohDeclExtKeyexprInnerReadsToEnd(src CodecZenohDeclExtKeyexprInnerSource) bool {
+	return src.Suffix().IsPresent()
+}
+
 
 // DecodeCodecZenohDeclExtKeyexprInner decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
