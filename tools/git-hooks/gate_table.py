@@ -57,6 +57,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import sys
 import types
@@ -422,8 +423,14 @@ def gate_inputs(slug, table, triggers=None, reads=None):
     return sorted(dict.fromkeys(list(triggers[slug]) + lists + list(beside)))
 
 
+@functools.cache
 def glob_to_regex(glob: str) -> re.Pattern:
     """Translate a GitHub Actions path glob into an anchored regex.
+
+    Each glob is translated once a process: the answer is a function of the
+    glob alone, and the registry's self-test asks it of the same few thousand
+    globs 1.8 million times, once for each selection it makes. That was four
+    fifths of its time, and the landing queue plans every candidate through it.
 
     Handles the three shapes the workflows actually use — `dir/**`,
     `**/*.ext`, and literal paths — plus the single-segment `*` that
