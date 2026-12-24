@@ -1210,7 +1210,7 @@ impl ChainAdmit {
     /// `set` refuses such an entry, then for being unknown where `set` refuses
     /// every such entry. The body of a known identity a codec reads is judged
     /// after this, by the one read that hands it to the hook
-    /// ([`ChainSiteRule::read_bodies`]), so it is read only once its repeat is
+    /// ([`ChainSiteRule::read_body`]), so it is read only once its repeat is
     /// judged. The identity is whole, its mandatory flag among its bits, so an
     /// entry that bears another mark than a known identity's is an unknown one:
     /// its repeat is not noted and its body not read. One the document states
@@ -1345,7 +1345,7 @@ impl ChainAdmit {
     /// ([`ChainSiteRule::read_body`]).
     ///
     /// The whole judgement, one function out of line, generic over nothing,
-    /// for every chain ([`Self::admit_judged`]): no part of it is held in
+    /// for every chain (`Self::admit_judged`): no part of it is held in
     /// place in a walk. A consumer's x86_64 image measured a walk that answered
     /// the entry of a known identity in place, a count of the bits below its
     /// identity among others, at about fifty instructions more than the call
@@ -1787,7 +1787,7 @@ impl<E> HoldsFirst<E> for &mut Option<E> {
 ///
 /// The slot of such an identity is the one the site's rule names for its rank
 /// ([`ChainSiteRule::placed`]), numbered after the slots of the entries the
-/// view keeps, so the keep of the entry ([`Kept::counted`]) keeps nothing in
+/// view keeps, so the keep of the entry (`Kept::counted`) keeps nothing in
 /// it. An observer's read judges no chain and reads no body, so it keeps no
 /// body either: the field is none in it.
 pub trait KeepsBodies<'f, H: ?Sized> {
@@ -1920,10 +1920,10 @@ pub trait Admits: sealed::Sealed + Copy {
     fn placed(self, rank: Option<Rank<Self::Tables>>) -> (usize, usize);
 
     /// Read the body of the entry of the chain at `site` whose identifier
-    /// carrier is `carrier`, `entry_of`, which [`Self::admit`] showed with the
-    /// rank `rank` and which occupies `entry`, by [`Self::Bodies`], and show it
-    /// to `hook` where it looks at it, judged by the set `reader` carries; a
-    /// body refused is recorded in `reader` as the entry's refusal
+    /// carrier is `carrier`, `entry_of`, which [`ChainSiteRule::admit`] showed
+    /// with the rank `rank` and which occupies `entry`, by [`Self::Bodies`], and
+    /// show it to `hook` where it looks at it, judged by the set `reader`
+    /// carries; a body refused is recorded in `reader` as the entry's refusal
     /// (docs/adr/0199, D4 and D5; docs/adr/0225, D7, amendment of 2026-12-20,
     /// [`body_step`]). An admission whose bodies are `()` reads none.
     fn read_body<'f, H>(

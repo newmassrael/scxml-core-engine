@@ -930,7 +930,7 @@ fn check_static_block(
 /// parameter's type where it is written, and whose evaluation cannot fail (one
 /// that can is assigned to a variable first). A parameter that is a list of a
 /// count is given the name of a list variable of `scope` whose type fits it
-/// ([`crate::forge::seam_call::list_argument`]). Each refusal is
+/// ([`crate::forge::seam_call::named_argument`]). Each refusal is
 /// `validation/seam-call`.
 fn check_seam_action(
     action: &Action,

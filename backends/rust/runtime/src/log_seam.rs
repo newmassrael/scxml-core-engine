@@ -9,7 +9,7 @@
 //! ([`Record`]), never text; the text a reader shows is the event's template,
 //! which lives in the catalog SCE writes outside the image
 //! (`sce-runtime.log-catalog.json` beside this crate's manifest,
-//! [`catalog_json`]). A state or an event a record names travels as its
+//! `catalog_json`). A state or an event a record names travels as its
 //! `StateId` or `EventId`, and the machine's name table (`<stem>.names.json`,
 //! which `sce-codegen generate` writes beside each Rust machine) turns it back
 //! into its name.
@@ -30,7 +30,7 @@
 //!   compiles to a branch that is never taken, the image holds none of the
 //!   templates, and nothing on the path formats.
 //! - With `log-sink`, each place builds its typed values and hands them to
-//!   the sink [`set_sink`] installed; with none installed it does nothing. No
+//!   the sink `set_sink` installed; with none installed it does nothing. No
 //!   template and no name is in the image.
 //! - With `log` (which asks for `log-sink`), a build with no sink installed
 //!   writes each record to the `log` facade under the target `sce`, in the
@@ -316,7 +316,7 @@ pub struct Record<'a> {
 }
 
 /// Where the runtime's records go: a sink a program installs once
-/// ([`set_sink`]), shared by every engine of the program, as a `log` logger
+/// (`set_sink`), shared by every engine of the program, as a `log` logger
 /// is. It is handed each record as the place makes it, on the thread that
 /// runs the place, and keeps or writes what it needs before it returns: the
 /// values a record lends live no longer than the call.
@@ -325,7 +325,7 @@ pub trait LogSink: Sync {
     fn record(&self, record: &Record<'_>);
 }
 
-/// The answer of [`set_sink`] when a sink is installed already.
+/// The answer of `set_sink` when a sink is installed already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SinkAlreadySet;
 

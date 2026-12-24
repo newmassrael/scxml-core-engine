@@ -333,7 +333,7 @@ pub enum SessionAddress<'a> {
 /// Read a target value as a session address ([`SessionAddress`]), or `None`
 /// when it is neither spelling of one.
 ///
-/// The one reading of a session address on this runtime: [`classify_target`]
+/// The one reading of a session address on this runtime: `classify_target`
 /// takes it for every target value, written or computed, and a `no_std`
 /// machine's written target is judged by it too.
 /// `tests/send_target/session_target_cases.json` holds the cases every lane's

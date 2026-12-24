@@ -267,7 +267,7 @@ pub fn incarnation_text(incarnation: &Incarnation) -> String {
 }
 
 /// The incarnation `text` writes, when it is 32 lowercase hexadecimal digits
-/// ([`incarnation_text`]); `None` for any other text, an uppercase digit
+/// (`incarnation_text`); `None` for any other text, an uppercase digit
 /// included, so one incarnation has one spelling.
 pub fn incarnation_of_text(text: &str) -> Option<Incarnation> {
     let digits = text.as_bytes();

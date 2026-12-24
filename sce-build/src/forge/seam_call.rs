@@ -1545,7 +1545,7 @@ pub(crate) fn lower_argument(
 /// from the list variable an argument names (the amendment for a value that
 /// may be absent): the copy of a list into a place of a larger bound
 /// (docs/adr/0086, section 5.1), which the build proved the variable fits
-/// ([`list_argument`]), so it refuses nothing.
+/// ([`named_argument`]), so it refuses nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RustList {
     /// The type the seam's unit takes the list in: the runtime's bounded
@@ -2213,7 +2213,7 @@ impl C11Held {
             // The list variable holds `len` elements at `data`, a text in the
             // buffer its bound gives it; the count the seam's struct holds is
             // the count copied, which is the variable's, since its type fits
-            // the parameter's ([`list_argument`]). Each text is filled where
+            // the parameter's ([`named_argument`]). Each text is filled where
             // its element stands.
             Self::Listed(list) => {
                 let item = format!("sce_item_{position}");

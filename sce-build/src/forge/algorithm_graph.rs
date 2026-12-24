@@ -711,7 +711,7 @@ impl Content<'_, '_> {
     }
 
     /// The `tail` or the `head` of `decl`, `written` in its attribute `attr`
-    /// and read in `entry`: a vertex ([`Self::vertex_value`]), refused as of
+    /// and read in `entry`: a vertex ([`vertex_value`]), refused as of
     /// another type (`graph/endpoint-type-mismatch`) or as one that may fail
     /// (`graph/expression-may-fail`).
     fn endpoint(
