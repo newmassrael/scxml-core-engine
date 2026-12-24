@@ -452,6 +452,9 @@ struct TreeShared {
     /// looks one up and removes one is reached through it alone, so a program
     /// in which no tree is joined does not link it.
     directory: OnceLock<Box<dyn SessionDirectory>>,
+    /// How many inputs the sessions of the tree have taken from their inboxes,
+    /// counted round ([`TreeInboxes::count_taken`]).
+    taken: AtomicUsize,
 }
 
 /// The directory of a tree, from the id of each of its sessions to that
@@ -595,6 +598,17 @@ impl TreeInboxes {
             Some(directory) => directory.post_to(session_id, held),
             None => Err(held),
         }
+    }
+
+    /// A session of the tree took `inputs` more inputs from its inbox.
+    pub(crate) fn count_taken(&self, inputs: usize) {
+        self.0.taken.fetch_add(inputs, Ordering::AcqRel);
+    }
+
+    /// How many inputs the sessions of the tree have taken from their inboxes,
+    /// counted round: two readings that differ had an input taken between them.
+    pub(crate) fn taken(&self) -> usize {
+        self.0.taken.load(Ordering::Acquire)
     }
 
     fn install_waker(&self, waker: Option<InboxWaker>) {

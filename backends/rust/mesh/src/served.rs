@@ -34,7 +34,11 @@
 //!    request for the key as one it could not serve.
 //! 4. A run hands the endpoint's calls to the engine (`endpoint::apply_to`),
 //!    moves its clock to the wall clock and ticks it until nothing more is due
-//!    at that instant.
+//!    at that instant. The engine takes in too what was posted to its inbox
+//!    since the last run, the answer of a call of a seam that waits among it
+//!    (docs/adr/0243, D1), and the pool saves such a run as it saves one that was
+//!    handed calls. A host that registers something that posts installs a waker
+//!    on the inbox (`EngineInbox::wake_with`) and runs the key it wakes for.
 //! 5. A save is the generated `save_at` at the engine's own instant, which its last run moved
 //!    to the wall clock, so a delayed send is saved as the moment it comes due.
 
@@ -195,9 +199,11 @@ impl<P: PersistentPolicy> ServedMachine<P> {
 
     /// Hand the engine `calls`, the endpoint's (`endpoint::apply_to`), move its clock to the
     /// wall clock's `wall_now_ms` and tick it until nothing more is due at that instant (the
-    /// module's step 4): whether the engine was told anything or something came due.
+    /// module's step 4): whether the engine was told anything, something came due, or a session
+    /// of its tree took in an input posted to its inbox.
     pub fn drive(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
         let told = !calls.is_empty();
+        let taken = self.engine.inputs_taken();
         endpoint::apply_to(&mut self.engine, calls);
         let now = self.engine.now_us();
         let elapsed = wall_now_ms.saturating_mul(1_000).saturating_sub(now);
@@ -213,7 +219,7 @@ impl<P: PersistentPolicy> ServedMachine<P> {
             self.engine.tick();
         }
         self.settle();
-        told || came_due
+        told || came_due || self.engine.inputs_taken() != taken
     }
 
     /// Raise the external event `name` with `data`, its JSON text, as a host raises one it

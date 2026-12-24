@@ -800,6 +800,15 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    shows its changes out of the order of their times and states no version for every third, and the one that
    compacts its log does so after a count of pulls; that one is run in a life that is never killed, since a source
    does not take its compaction back and a source of the process would.
+10. **The run that takes a page in is saved, though the pool handed it nothing.** A completion reaches the machine
+   through its engine's inbox, on the runner's thread, and not through the pool, so the pool is told a run took
+   something in by the machine: `ServedMachine` reads how many inputs its tree took from their inboxes
+   (`EngineState::inputs_taken`) before and after it drives the engine, and a run that took one is saved as one that
+   was handed a call is. The host runs the key when the inbox's waker (`EngineInbox::wake_with`) names it. Without it
+   the state, the page and the cursor of a pull waited in memory for a later input, and D2's write was not made. The
+   server suite's machine pulls in the run that takes the request (item 9), so it never met this;
+   `the_run_that_takes_a_calls_answer_in_is_saved_with_the_page_it_took` in `sce-rust-tests` holds it over the
+   generated `watcher` in a pool.
 
 **Step 5, the readiness of a follower** (`sce:takes`, read on `<state>`, `<parallel>` and `<final>`; tests
 `a_follower_is_handed_an_entry_only_where_its_configuration_takes_it` in `sce-rust-mesh`,

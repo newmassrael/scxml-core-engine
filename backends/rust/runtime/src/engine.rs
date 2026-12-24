@@ -3912,6 +3912,7 @@ impl<P: StatePolicy> EngineState<P> {
             .and_then(crate::inbox::SessionInbox::owned)
             .map_or(0, crate::inbox::OwnedInbox::per_boundary);
         self.inbox_drain.reach(held);
+        let mut taken = 0;
         while self.inbox_drain.take_another() {
             let Some(input) = self
                 .inbox
@@ -3922,7 +3923,11 @@ impl<P: StatePolicy> EngineState<P> {
                 self.inbox_drain.ran_dry();
                 break;
             };
+            taken += 1;
             self.apply_held_input(input);
+        }
+        if taken > 0 {
+            self.tree_inboxes.count_taken(taken);
         }
     }
 
@@ -4112,6 +4117,18 @@ impl<P: StatePolicy> EngineState<P> {
     /// whether the machine has a step to take (docs/adr/0178, D2).
     pub fn has_queued_events(&self) -> bool {
         self.external_queue.has_events() || self.internal_queue.has_events()
+    }
+
+    /// How many inputs the sessions of this machine's tree have taken from
+    /// inboxes of their own ([`Engine::inbox`]), counted round. A host that
+    /// drives the machine and keeps its state reads it before a drive and after
+    /// it: a drive that changed it took in something posted (an event, the
+    /// ending of a host-run invocation, the answer of a call of a seam that
+    /// waits), so the state it left is another one, though the host handed the
+    /// machine nothing and no delayed send came due.
+    #[cfg(feature = "std")]
+    pub fn inputs_taken(&self) -> usize {
+        self.tree_inboxes.taken()
     }
 
     /// How many macrosteps ran on a scheduler-driven machine before any
