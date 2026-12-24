@@ -252,6 +252,19 @@ func sendRequest(_ target: String, _ event: String, _ data: String, sendID: Stri
         #expect(try done(hmi.receive(peer: "ecu", bytes: encodeEnvelope(envelope), nowMs: 0)).isEmpty)
     }
 
+    @Test func theNoticeOfARefusedEnvelopeNeverReachesTheEngine() throws {
+        // docs/adr/0116, "Amendment of 2026-12-25": `sendRefused` is a store binding's, and this core
+        // carries none, so one is dropped.
+        let hmi = Router(machine: "hmi", dedupWindow: 8, gapTimeoutMs: 50)
+        hmi.addPeer("ecu", config: unordered)
+        var envelope = Envelope()
+        envelope.id = envelopeID(1)
+        envelope.source = "ecu"
+        envelope.pattern = .sendRefused
+        envelope.datacontenttype = PayloadCodec.none
+        #expect(try done(hmi.receive(peer: "ecu", bytes: encodeEnvelope(envelope), nowMs: 0)).isEmpty)
+    }
+
     @Test func aRaisedRowCarriesTheBindingItWasObservedOn() throws {
         let ecu = Router(machine: "ecu", dedupWindow: 8, gapTimeoutMs: 50)
         ecu.addPeer("hmi", config: ordered)

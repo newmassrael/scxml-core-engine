@@ -412,6 +412,15 @@ pub struct StoreKeying {
     pub max_key_bytes: u32,
 }
 
+/// Why a session refused an envelope a session of a machine bound over the store sent it
+/// ([`Router::refuse_stored`], docs/adr/0116, "Amendment of 2026-12-25"): the class of the
+/// refusal, which the sender's document reads as `status`, and the words, its `detail`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRefusal {
+    pub status: RpcStatus,
+    pub reason: String,
+}
+
 /// One machine's Mesh endpoint.
 pub struct Router {
     machine: String,
@@ -1990,6 +1999,12 @@ impl Router {
         if !self.stores.contains_key(peer) {
             return Err(RouterError::UnknownPeer(peer.to_string()));
         }
+        if let Some(signal) = refused_send(&bytes, peer) {
+            return Ok(alloc::vec![Effect::Raise {
+                peer: Some(peer.to_string()),
+                signal,
+            }]);
+        }
         let sender = store_session(peer, key);
         let mut effects = self.receive_from(peer, None, bytes, now_ms)?;
         for effect in &mut effects {
@@ -2000,6 +2015,66 @@ impl Router {
             }
         }
         Ok(effects)
+    }
+
+    /// Tell the session `key` of the machine `peer`, bound over the store, that this session
+    /// refused the envelope `refused` it sent, read from the queue of the two at `now_ms`
+    /// (docs/adr/0116, "Amendment of 2026-12-25"): write the notice, `id` its own, which names the
+    /// envelope, its send and its event and carries `why`, and hold it for that session, for the
+    /// write that keeps the checkpoint that refused the envelope.
+    ///
+    /// The notice's place in the queue is one its host reserved before the session was handed the
+    /// envelope, so none is asked for here: a session that has begun to refuse is never without
+    /// one. Refused for a peer not bound over the store; an envelope that cannot be read has no
+    /// send to name, and is the row [`Self::receive_stored`] raises for it.
+    pub fn refuse_stored(
+        &mut self,
+        peer: &str,
+        key: &str,
+        refused: &[u8],
+        why: &StoredRefusal,
+        id: [u8; 16],
+        now_ms: i64,
+    ) -> Result<Vec<Effect>, RouterError> {
+        let session = store_session(peer, key);
+        let Some(bound) = self
+            .peers
+            .get_mut(peer)
+            .filter(|_| self.stores.contains_key(peer))
+        else {
+            return Err(RouterError::UnknownPeer(peer.to_string()));
+        };
+        let Ok(envelope) = Envelope::decode(&mut SceCursor::new(refused)) else {
+            return Ok(alloc::vec![Effect::Raise {
+                peer: Some(peer.to_string()),
+                signal: Signal::EnvelopeCorrupt {
+                    source: None,
+                    codec: "cbor",
+                },
+            }]);
+        };
+        let notice = Envelope {
+            id: (&id).into(),
+            source: within(self.machine.as_str())?,
+            instance: self.instance.as_deref().map(within).transpose()?,
+            event_type: envelope.event_type,
+            pattern: PatternKind::SendRefused,
+            datacontenttype: PayloadCodec::None,
+            subject: envelope.subject,
+            correlation_id: Some(envelope.id),
+            rpc_status: Some(why.status),
+            rpc_error_message: Some(within(why.reason.as_str())?),
+            ..Envelope::new()
+        }
+        .encode_to_vec();
+        Ok(hand_over(
+            self.persist.as_mut(),
+            &session,
+            bound,
+            notice,
+            None,
+            now_ms,
+        ))
     }
 
     /// Take `standing`, the store's latest answer for the member whose instance
@@ -2586,6 +2661,32 @@ fn names_link(envelope: &Envelope<'_>, peer: &str) -> bool {
     }
 }
 
+/// The row a notice of a refused envelope raises (`sendRefused`, docs/adr/0116, "Amendment of
+/// 2026-12-25"), when `bytes` are one that the machine `peer`, bound over the store, wrote. One
+/// that names another machine as its sender is left for [`Router::receive_from`] to refuse by the
+/// link, and one that does not say what was refused, or by what status, is an envelope no machine
+/// writes.
+fn refused_send(bytes: &[u8], peer: &str) -> Option<Signal> {
+    let notice = Envelope::decode(&mut SceCursor::new(bytes))
+        .ok()
+        .filter(|notice| notice.pattern == PatternKind::SendRefused && names_link(notice, peer))?;
+    let (Some(refused), Some(status)) = (notice.correlation_id, notice.rpc_status) else {
+        return Some(Signal::EnvelopeCorrupt {
+            source: Some(peer.to_string()),
+            codec: "cbor",
+        });
+    };
+    Some(Signal::SendRefused {
+        send_id: notice.subject.map(|send_id| send_id.to_string()),
+        envelope_id: rpc::uuid_text(&<[u8; 16]>::from(refused)),
+        status,
+        detail: notice
+            .rpc_error_message
+            .map(|reason| reason.to_string())
+            .unwrap_or_default(),
+    })
+}
+
 /// The sender `envelope` names, as a link of it would be named: its machine,
 /// or the pair `<machine>/<instance>` when it names an instance.
 fn sender_of(envelope: &Envelope<'_>) -> String {
@@ -2948,9 +3049,14 @@ fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Option<Effect> {
 /// binding that is not causal is no message of its route, and is dropped. Nor
 /// are the patterns of a subscription to a published value (docs/adr/0152, D4),
 /// which are the server's and the client core's: one that took its place in an
-/// order, or passed a duplicate window, is dropped once it is released.
+/// order, or passed a duplicate window, is dropped once it is released. Nor is
+/// the notice of a refused envelope (docs/adr/0116, "Amendment of 2026-12-25"),
+/// which on the queue of a store binding is a row the machine is told
+/// ([`refused_send`]) and on any other binding no message at all.
 fn reaches_engine(pattern: PatternKind) -> bool {
-    pattern != PatternKind::CausalVector && !is_value_pattern(pattern)
+    pattern != PatternKind::CausalVector
+        && pattern != PatternKind::SendRefused
+        && !is_value_pattern(pattern)
 }
 
 #[cfg(test)]
@@ -6331,6 +6437,104 @@ mod tests {
         assert_eq!(
             rooms.receive_stored("nowhere", "k", Vec::new(), 2),
             Err(RouterError::UnknownPeer("nowhere".to_string()))
+        );
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25": a session that refuses an envelope it read from a
+    /// queue holds, for the session that sent it, a notice that names the envelope and its send;
+    /// that session's machine is told `sendRefused` for it, on the binding of the machine that
+    /// refused, and no event. Red if the notice is transmitted or held for another session, if it
+    /// is delivered as the event it names, or if the send, the envelope or the reason is lost.
+    #[test]
+    fn a_refused_envelope_is_told_to_the_session_that_sent_it() {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby
+            .send(
+                &HostSendRequest {
+                    send_id: "s1".to_string(),
+                    ..request("#rooms", "book", r#"{"room":"r1"}"#)
+                },
+                [1; 16],
+                0,
+            )
+            .unwrap();
+        let bytes = lobby.seal(1, CLOCKS).unwrap().unreleased[0]
+            .envelope
+            .clone();
+
+        let mut rooms = over_store("rooms", "lobby", KeyFrom::Field("guest"));
+        let why = StoredRefusal {
+            status: RpcStatus::InvalidArgument,
+            reason: "no such position".to_string(),
+        };
+        assert_eq!(
+            rooms.refuse_stored("lobby", "guest 7", &bytes, &why, [2; 16], 0),
+            Ok(Vec::new()),
+            "held for the write, never transmitted"
+        );
+        let state = rooms.seal(1, CLOCKS).unwrap();
+        let [notice] = state.unreleased.as_slice() else {
+            panic!("one notice: {:?}", state.unreleased);
+        };
+        assert_eq!(notice.peer, "lobby/guest%207");
+
+        assert_eq!(
+            lobby.receive_stored("rooms", "r1", notice.envelope.clone(), 1),
+            Ok(alloc::vec![Effect::Raise {
+                peer: Some("rooms".to_string()),
+                signal: Signal::SendRefused {
+                    send_id: Some("s1".to_string()),
+                    envelope_id: rpc::uuid_text(&[1; 16]),
+                    status: RpcStatus::InvalidArgument,
+                    detail: "no such position".to_string(),
+                },
+            }])
+        );
+        assert_eq!(
+            rooms.refuse_stored("nowhere", "k", &bytes, &why, [3; 16], 1),
+            Err(RouterError::UnknownPeer("nowhere".to_string()))
+        );
+    }
+
+    /// docs/adr/0116, "Amendment of 2026-12-25": a notice that does not say what was refused is no
+    /// envelope a machine writes, and is told as one that cannot be read; one that names another
+    /// machine as its sender is refused by the link, as any envelope is; and one on a binding that
+    /// is not over the store is dropped. Red if any of the three raises `sendRefused` or reaches
+    /// the engine as an event.
+    #[test]
+    fn a_notice_that_names_nothing_or_came_elsewhere_raises_no_refusal() {
+        let notice = |source: &str, refused: Option<[u8; 16]>| {
+            Envelope {
+                id: (&[9u8; 16]).into(),
+                source: within(source).unwrap(),
+                event_type: within("book").unwrap(),
+                pattern: PatternKind::SendRefused,
+                datacontenttype: PayloadCodec::None,
+                correlation_id: refused.as_ref().map(Into::into),
+                rpc_status: Some(RpcStatus::InvalidArgument),
+                ..Envelope::new()
+            }
+            .encode_to_vec()
+        };
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby.add_peer("ecu", UNORDERED);
+        assert_eq!(
+            lobby.receive_stored("rooms", "r1", notice("rooms", None), 0),
+            Ok(alloc::vec![Effect::Raise {
+                peer: Some("rooms".to_string()),
+                signal: Signal::EnvelopeCorrupt {
+                    source: Some("rooms".to_string()),
+                    codec: "cbor",
+                },
+            }])
+        );
+        assert!(matches!(
+            lobby.receive_stored("rooms", "r1", notice("mallory", Some([1; 16])), 0),
+            Err(RouterError::SourceNotLink { .. })
+        ));
+        assert_eq!(
+            lobby.receive("ecu", notice("ecu", Some([1; 16])), 0),
+            Ok(Vec::new())
         );
     }
 

@@ -4597,7 +4597,8 @@
         { "name": "invokeError", "value": 20 },
         { "name": "parallelRegionDone", "value": 21 },
         { "name": "durableReceipt", "value": 22 },
-        { "name": "causalVector", "value": 23 }
+        { "name": "causalVector", "value": 23 },
+        { "name": "sendRefused", "value": 24 }
       ]
     },
     {

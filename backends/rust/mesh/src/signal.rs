@@ -16,6 +16,8 @@ use alloc::string::String;
 use sce_rust_runtime::helpers::event_data::escape_json_string;
 use sce_rust_runtime::ErrorReason;
 
+use crate::generated::rpc_status::RpcStatus;
+
 /// One §mesh-16.7 row, with the extras the row carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
@@ -104,6 +106,17 @@ pub enum Signal {
         invoke_id: Option<String>,
         envelope_id: Option<String>,
     },
+    /// `sendRefused` (row 21): the session of a machine bound over the store
+    /// that the envelope `envelope_id` (RFC 4122 text) reached refused it, by
+    /// `status` and for `detail` (docs/adr/0116, "Amendment of
+    /// 2026-12-25"). `send_id` is the id of the `<send>` that sent it, the
+    /// raised event's `_event.sendid`, when it has one.
+    SendRefused {
+        send_id: Option<String>,
+        envelope_id: String,
+        status: RpcStatus,
+        detail: String,
+    },
 }
 
 /// The deployment binding a row is observed on: the peer it names and the
@@ -136,6 +149,20 @@ impl Signal {
             Signal::Restored { .. } => ErrorReason::Restored,
             Signal::ResponseUnauthenticated => ErrorReason::ResponseUnauthenticated,
             Signal::OutcomeUnknown { .. } => ErrorReason::OutcomeUnknown,
+            Signal::SendRefused { .. } => ErrorReason::SendRefused,
+        }
+    }
+
+    /// The send the row is of, which is the `_event.sendid` of the event it
+    /// raises: row 21's alone, since the refusal names the send it answers;
+    /// empty for every other row, and for a send that has no id.
+    pub fn send_id(&self) -> &str {
+        match self {
+            Signal::SendRefused {
+                send_id: Some(send_id),
+                ..
+            } => send_id,
+            _ => "",
         }
     }
 
@@ -173,9 +200,11 @@ impl Signal {
             | Signal::SendFailed { .. }
             | Signal::DeliveryExhausted { .. }
             | Signal::ResponseUnauthenticated => (None, true, true),
-            // Rows 5 and 20 name their own `target` column below, after
-            // `invoke_id`, where the C++ core's field order puts it.
-            Signal::InvokeChildLost { .. } | Signal::OutcomeUnknown { .. } => (None, false, false),
+            // Rows 5, 20 and 21 name their own `target` column below, after
+            // what they are of, where the C++ core's field order puts it.
+            Signal::InvokeChildLost { .. }
+            | Signal::OutcomeUnknown { .. }
+            | Signal::SendRefused { .. } => (None, false, false),
         };
         if let Some(source) = source {
             json.string("source", source);
@@ -247,6 +276,27 @@ impl Signal {
                         json.string("transport", transport);
                     }
                 }
+            }
+            // Row 21's columns: why, the send and the envelope refused, the
+            // binding it was sent on, and the class of the refusal.
+            Signal::SendRefused {
+                send_id,
+                envelope_id,
+                status,
+                detail,
+            } => {
+                json.string("detail", detail);
+                if let Some(send_id) = send_id {
+                    json.string("sendid", send_id);
+                }
+                json.string("envelope_id", envelope_id);
+                if let Some(binding) = binding {
+                    json.string("target", binding.peer);
+                    if let Some(transport) = binding.transport {
+                        json.string("transport", transport);
+                    }
+                }
+                json.string("status", status.declared_name());
             }
             // Row 18's columns: `source`, then the epoch the envelope was
             // tagged with and the replica that tagged it.
@@ -473,6 +523,37 @@ mod tests {
             .event_data(https),
             r#"{"errorName":"communication","reason":"outcomeUnknown","envelope_id":"01920000-0000-7000-8000-0000000000cd","target":"cloud","transport":"https"}"#
         );
+    }
+
+    /// Row 21 names why, the send and the envelope refused, then the binding
+    /// it was sent on and the class of the refusal; a send without an id has
+    /// no `sendid` column. Red if a column is dropped, moved, or written for
+    /// a send that has no id.
+    #[test]
+    fn a_refused_send_names_why_and_what_was_refused() {
+        let store = Some(Binding {
+            peer: "deciders",
+            transport: Some("store"),
+        });
+        let refused = |send_id: Option<&str>| Signal::SendRefused {
+            send_id: send_id.map(str::to_string),
+            envelope_id: "01920000-0000-7000-8000-0000000000ef".to_string(),
+            status: RpcStatus::InvalidArgument,
+            detail: "no entry of the journal is at position 9".to_string(),
+        };
+        let named = refused(Some("s1"));
+        assert_eq!(
+            named.event_data(store),
+            r#"{"errorName":"communication","reason":"sendRefused","detail":"no entry of the journal is at position 9","sendid":"s1","envelope_id":"01920000-0000-7000-8000-0000000000ef","target":"deciders","transport":"store","status":"invalidArgument"}"#
+        );
+        assert_eq!(named.send_id(), "s1");
+        let unnamed = refused(None);
+        assert_eq!(
+            unnamed.event_data(store),
+            r#"{"errorName":"communication","reason":"sendRefused","detail":"no entry of the journal is at position 9","envelope_id":"01920000-0000-7000-8000-0000000000ef","target":"deciders","transport":"store","status":"invalidArgument"}"#
+        );
+        assert_eq!(unnamed.send_id(), "");
+        assert_eq!(Signal::TransportUnavailable.send_id(), "");
     }
 
     #[test]

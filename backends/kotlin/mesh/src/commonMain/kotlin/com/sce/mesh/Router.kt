@@ -744,10 +744,12 @@ internal val VALUE_PATTERNS: Set<PatternKind> = setOf(
  * binding that is not causal is no message of its route, and is dropped. Nor
  * are the patterns of a subscription to a published value (docs/adr/0152, D4),
  * which are a server's and a client core's: one that took its place in an
- * order, or passed a duplicate window, is dropped once it is released.
+ * order, or passed a duplicate window, is dropped once it is released. Nor is
+ * the notice of a refused envelope (docs/adr/0116, "Amendment of 2026-12-25"),
+ * which is a store binding's, and this core carries none.
  */
 private fun reachesEngine(pattern: PatternKind): Boolean =
-    pattern != PatternKind.CAUSAL_VECTOR && pattern !in VALUE_PATTERNS
+    pattern != PatternKind.CAUSAL_VECTOR && pattern != PatternKind.SEND_REFUSED && pattern !in VALUE_PATTERNS
 
 /** [a] + [b] for non-negative [b], held at `Long.MAX_VALUE` rather than wrapping. */
 private fun saturatingAdd(a: Long, b: Long): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b

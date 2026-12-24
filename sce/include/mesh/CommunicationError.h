@@ -77,7 +77,7 @@ using ReasonCode = ::SCE::Common::ErrorReason;
 /// the markdown catalog in both directions, so adding a §mesh-16.7 row
 /// requires adding its code to the vocabulary and to this list. Each row says
 /// what its code reports.
-inline constexpr std::array<ReasonCode, 20> kReasonCodeTable = {{
+inline constexpr std::array<ReasonCode, 21> kReasonCodeTable = {{
     // 1: transport connect or reconnect failure.
     ReasonCode::TransportUnavailable,
     // 2: envelope `send()` returns error from transport API.
@@ -150,6 +150,11 @@ inline constexpr std::array<ReasonCode, 20> kReasonCodeTable = {{
     // C++ router of an instance (docs/adr/0181, D9), once for each envelope
     // its https client tells it the server had not acknowledged.
     ReasonCode::OutcomeUnknown,
+    // 21: the session of a machine bound over the store that a send reached
+    // refused it, its position of the journals being one that will not come
+    // (docs/adr/0116, "Amendment of 2026-12-25"). Raised by the Rust host
+    // core, the one that carries a store binding; no C++ machine raises it.
+    ReasonCode::SendRefused,
 }};
 
 /// The wire string of `code`: the vocabulary's declared name. The empty

@@ -55,6 +55,8 @@ enum class PatternKind : uint16_t {
     // engine: a causal binding's route (mesh/CausalRoute.h) takes it before dispatch, and
     // dispatchEnvelope drops one that arrives on any other binding.
     CausalVector = 23,
+    // 24 is a store binding's notice of a refused envelope (docs/adr/0116, "Amendment of
+    // 2026-12-25"), which the C++ router does not carry and its build refuses.
 };
 
 /// Wire-value guards. Any reorder or renumber breaks cross-machine

@@ -249,6 +249,21 @@ class RouterTest {
     }
 
     @Test
+    fun theNoticeOfARefusedEnvelopeNeverReachesTheEngine() {
+        // docs/adr/0116, "Amendment of 2026-12-25": `sendRefused` is a store
+        // binding's, and this core carries none, so one is dropped.
+        val hmi = Router("hmi", 8u, 50)
+        hmi.addPeer("ecu", unordered)
+        val bytes = Envelope(
+            id = EnvelopeIdBytes.of(id(1))!!,
+            source = EnvelopeSourceText.of("ecu")!!,
+            pattern = PatternKind.SEND_REFUSED,
+            datacontenttype = PayloadCodec.NONE,
+        ).encodeToByteArray() ?: fail("encodes")
+        assertEquals(emptyList(), done(hmi.receive("ecu", bytes, 0)))
+    }
+
+    @Test
     fun aRaisedRowCarriesTheBindingItWasObservedOn() {
         val ecu = Router("ecu", 8u, 50)
         ecu.addPeer("hmi", ordered)

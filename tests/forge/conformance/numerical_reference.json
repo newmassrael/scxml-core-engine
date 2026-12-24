@@ -54231,7 +54231,7 @@
     "pattern_kind": {
       "fixture": "PatternKind",
       "signature": "enum PatternKind : uint16",
-      "description": "The Mesh envelope's pattern (SCE_MESH.md §13, key 3), from sce:std/mesh/pattern_kind.scxml. The numbers are the wire's, 1 to 23 with no hole; no variant is 0, so a conversion that assigned ordinals from 0 would give each a number one below its own and fail here.",
+      "description": "The Mesh envelope's pattern (SCE_MESH.md §13, key 3), from sce:std/mesh/pattern_kind.scxml. The numbers are the wire's, 1 to 24 with no hole; no variant is 0, so a conversion that assigned ordinals from 0 would give each a number one below its own and fail here.",
       "underlying_type": "uint16",
       "variants": [
         { "name": "fireForget", "value": 1 },
@@ -54256,7 +54256,8 @@
         { "name": "invokeError", "value": 20 },
         { "name": "parallelRegionDone", "value": 21 },
         { "name": "durableReceipt", "value": 22 },
-        { "name": "causalVector", "value": 23 }
+        { "name": "causalVector", "value": 23 },
+        { "name": "sendRefused", "value": 24 }
       ]
     },
     "enum_admission_target": {

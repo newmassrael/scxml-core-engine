@@ -14,12 +14,16 @@
   `causalVector`, is the one control message of a causal route
   (docs/adr/0085, section 3.2): its sender's replica, the view's epoch and
   its delivered vector, which a receiver answers with what the vector lacks
-  and records as the sender's mark. Neither reaches an engine.
+  and records as the sender's mark. 24, `sendRefused`, is a store binding's
+  (docs/adr/0116, "Amendment of 2026-12-25"): the session an envelope was sent
+  to tells the session that sent it that it refused it, the refused envelope
+  named by `correlation_id` and its send by `subject`. None of the three
+  reaches an engine as an event of its own.
 
   Mirrors sce/include/mesh/PatternKind.h, whose static_asserts pin the same
-  numbers, except 10 to 13 and 22: the C++ router carries no subscription
-  to a value and no durable receipt, and its build refuses both, so no C++
-  machine meets those values.
+  numbers, except 10 to 13, 22 and 24: the C++ router carries no subscription
+  to a value, no durable receipt and no store binding, and its build refuses
+  each, so no C++ machine meets those values.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="enum" name="pattern_kind" sce:underlying-type="uint16">
@@ -48,6 +52,7 @@
       <sce:variant name="parallelRegionDone" value="21"/>
       <sce:variant name="durableReceipt" value="22"/>
       <sce:variant name="causalVector" value="23"/>
+      <sce:variant name="sendRefused" value="24"/>
     </data>
   </datamodel>
 </scxml>

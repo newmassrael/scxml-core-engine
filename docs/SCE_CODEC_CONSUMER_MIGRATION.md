@@ -9274,3 +9274,17 @@ codec reads and writes does not change, and nor does what it holds.
   with `generate/unsupported-feature` as before; the message now names the lanes that take it.
 - **A library caller of `generator::generate_rust_within`** passes the units as its last argument:
   `&forge::extern_unit::ExternUnits::default()` for none.
+## A refused envelope of a store binding is told to its sender: `sendRefused` (ADR 0116, amendment of 2026-12-25)
+
+Landing: the commit that adds this section. `stdlib/engine/error_reason.scxml` gains `sendRefused` (86) and
+`stdlib/mesh/pattern_kind.scxml` gains `sendRefused` (24), so every tree generated from either is regenerated.
+
+- The `ErrorReason` of every engine has a member more, `SendRefused` (`sendRefused`, a communication code), and
+  `PatternKind` one more in the Rust, Kotlin and Swift Mesh cores. A `match` or `switch` over either without a default
+  arm gains a case. The C++ `kReasonCodeTable` has 21 rows; the C++ `PatternKind` does not change.
+- Rust `Signal` has a variant more, `SendRefused`, and `Signal::send_id` answers the send a row is of.
+  `Router::refuse_stored` and `Endpoint::refuse_stored` refuse an envelope read from a queue, for a `StoredRefusal`.
+- A document that sends to a machine bound over the store may be raised `error.communication` with `reason`
+  `sendRefused` (SCE_MESH.md section 16.7, row 21), `_event.sendid` the send's id. A document that treats every
+  `error.communication` alike needs no change.
+- On a binding that is not over the store, an envelope of pattern 24 is dropped.

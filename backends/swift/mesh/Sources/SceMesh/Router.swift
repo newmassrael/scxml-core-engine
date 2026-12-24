@@ -762,9 +762,10 @@ private func saturatingSubtract(_ a: Int64, _ b: Int64) -> Int64 {
 /// not (docs/adr/0085, section 3.2): one on a binding that is not causal is no message of its route, and
 /// is dropped. Nor are the patterns of a subscription to a published value (docs/adr/0152, D4), which
 /// are a server's and a client core's: one that took its place in an order, or passed a duplicate
-/// window, is dropped once it is released.
+/// window, is dropped once it is released. Nor is the notice of a refused envelope (docs/adr/0116,
+/// "Amendment of 2026-12-25"), which is a store binding's, and this core carries none.
 private func reachesEngine(_ pattern: PatternKind) -> Bool {
-    pattern != .causalVector && !valuePatterns.contains(pattern)
+    pattern != .causalVector && pattern != .sendRefused && !valuePatterns.contains(pattern)
 }
 
 /// The row an envelope of another epoch, or of a replica the view does not hold, raises.

@@ -112,6 +112,7 @@
       <sce:variant name="causalViewMismatch" value="83"/>
       <sce:variant name="responseUnauthenticated" value="84"/>
       <sce:variant name="outcomeUnknown" value="85"/>
+      <sce:variant name="sendRefused" value="86"/>
       <sce:variant name="staleLink" value="112"/>
       <sce:variant name="poolExhausted" value="113"/>
       <sce:variant name="pastLimit" value="114"/>

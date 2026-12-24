@@ -33,7 +33,7 @@ use sce_rust_runtime::{
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
 use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, RetryState};
 use crate::outbound::{AfterFailure, Attempts};
-use crate::router::{Effect, Invoked, Router, RouterError, Standing};
+use crate::router::{Effect, Invoked, Router, RouterError, Standing, StoredRefusal};
 use crate::signal::Signal;
 
 /// The `<send type>` a Mesh send is lowered to — the runtime's constant, so
@@ -571,6 +571,16 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         let now = self.environment.now_ms();
         let effects = self.router.receive_stored(peer, key, bytes, now);
         self.take_in(peer, effects);
+    }
+
+    /// Tell the session `key` of the machine `peer`, bound over the store, that this session
+    /// refused the envelope `bytes` it sent, read from the queue of the two, for `why` (see
+    /// [`Router::refuse_stored`]). The machine is told nothing of it.
+    pub fn refuse_stored(&mut self, peer: &str, key: &str, bytes: &[u8], why: &StoredRefusal) {
+        let id = self.environment.envelope_id();
+        let now = self.environment.now_ms();
+        let effects = self.router.refuse_stored(peer, key, bytes, why, id, now);
+        self.apply(effects);
     }
 
     /// Envelope `bytes` of a link frame from `peer` that names `member` (SCE_MESH.md sections
@@ -1353,7 +1363,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             name: "error.communication".to_string(),
             data,
             source: machine,
-            send_id: String::new(),
+            send_id: signal.send_id().to_string(),
             invoke_id: String::new(),
             principal: None,
         });
