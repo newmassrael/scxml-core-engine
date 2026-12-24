@@ -93,7 +93,10 @@ runs one, so the contract is held as the pool reads it:
 - what the machine sends as its initial configuration is entered is sent once, at the start, and not at a restore;
 - a session is kept while it runs and removed once it reaches a top-level final;
 - a request for a key whose checkpoint is of another document is answered `InternalError` and the checkpoint is left;
-- a state an earlier version saved is restored through the declared migration and saved under this version's shape.
+- a state an earlier version saved is restored through the declared migration and saved under this version's shape;
+- a delayed send is made in the run at the wall-clock moment its checkpoint names it due and in none before it, by a
+  session that stayed in memory and by one restored while the send waited. Added on 2026-12-25 (ADR 0238, step 7),
+  when the server suite's own machine stopped saying when it sent.
 
 The ledger and both versions of the suite's upgraded document are held to it (`tests/server/tests/the_session_contract_holds.rs`).
 Found by it on landing: the ledger restored a state of any shape whose variables it could read, and now refuses

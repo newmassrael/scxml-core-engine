@@ -9632,5 +9632,8 @@ server written by hand may give up for them.
 - **`Pool::next_due_ms`** is the part of `Pool::next_wake_ms` that `Pool::due` and `Pool::expire` have work at, for a
   host that renews its leases and lets its idle sessions go on threads of their own, as the generated server does. A
   host that does all of it on one thread calls `next_wake_ms` as before.
+- **The kit `sce_rust_mesh::session_conformance` holds a sixth function**,
+  `a_delayed_send_is_made_at_its_due_and_never_before`. A `Subject` does not change. The function answers how many
+  sends it held, which a test compares with twice what the subject's steps arm.
 - **`sce_rust_relay_server::secret` is `sce_rust_crypto::secret_file`**, re-exported under its old name: no caller
   changes.

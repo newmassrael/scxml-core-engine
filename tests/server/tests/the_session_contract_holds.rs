@@ -165,8 +165,9 @@ fn no_earlier(_key: &str) -> Option<SavedState> {
     None
 }
 
+/// The kit held for `$subject`, whose steps arm `$armed` delayed sends to the client.
 macro_rules! the_kit {
-    ($module:ident, $subject:expr) => {
+    ($module:ident, $subject:expr, $armed:expr) => {
         mod $module {
             use super::*;
 
@@ -194,16 +195,27 @@ macro_rules! the_kit {
             fn a_state_an_earlier_version_saved_is_carried_into_this_one() {
                 kit::a_state_an_earlier_version_saved_is_carried_into_this_one(&$subject);
             }
+
+            #[test]
+            fn a_delayed_send_is_made_at_its_due_and_never_before() {
+                assert_eq!(
+                    kit::a_delayed_send_is_made_at_its_due_and_never_before(&$subject),
+                    2 * $armed,
+                    "every send the steps arm, by a session kept in memory and by one restored"
+                );
+            }
         }
     };
 }
 
-the_kit!(the_ledger, LedgerSubject);
+the_kit!(the_ledger, LedgerSubject, 4);
 the_kit!(
     the_first_version,
-    upgraded::<ServerUpgrade1Policy>(no_earlier)
+    upgraded::<ServerUpgrade1Policy>(no_earlier),
+    3
 );
 the_kit!(
     the_next_version,
-    upgraded::<ServerUpgrade2Policy>(saved_by_the_first_version)
+    upgraded::<ServerUpgrade2Policy>(saved_by_the_first_version),
+    3
 );

@@ -24,6 +24,10 @@
 //! * [`a_state_an_earlier_version_saved_is_carried_into_this_one`]: a state an
 //!   earlier version of the document saved is restored through the migration
 //!   this version declares, and saved under this version's shape.
+//! * [`a_delayed_send_is_made_at_its_due_and_never_before`]: a delayed send a
+//!   session armed is made in the run at the wall-clock moment it comes due and
+//!   in none before it, whether the session stayed in memory or was saved and
+//!   restored while the send waited.
 //!
 //! Each function panics, naming what it found, when the subject breaks the
 //! contract. A test target calls each from a `#[test]` of its own.
@@ -35,11 +39,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sce_forge_runtime::codec::SceCursor;
-use sce_rust_runtime::saved_state::SavedState;
+use sce_rust_runtime::saved_state::{SavedAct, SavedSend, SavedState};
 use sce_rust_session_store::{MemoryStore, SessionStore, Write};
 
 use crate::checkpoint::{self, Checkpoint};
-use crate::endpoint::{Endpoint, Environment, Transport, TransportFailure};
+use crate::endpoint::{Endpoint, Environment, Transport, TransportFailure, MESH_PROCESSOR_TYPE};
 use crate::generated::envelope::Envelope;
 use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
@@ -291,6 +295,16 @@ impl<'s, S: Subject + ?Sized> Run<'s, S> {
         process.pool.run(&key);
         self.clock.advance(1);
         process.wire.take()
+    }
+
+    /// Let the clock reach `moment`, `process` renewing its leases on the way as a host has it
+    /// do; a moment that has passed leaves the clock as it is.
+    fn reach(&self, process: &Process<S::Factory>, moment: u64) {
+        while self.clock.at() < moment {
+            self.clock
+                .advance((moment - self.clock.at()).min(LEASE_TTL_MS / 3));
+            process.pool.renew_leases();
+        }
     }
 
     /// What `process` reported to its host since the last call, for a failure's message.
@@ -600,4 +614,107 @@ pub fn a_state_an_earlier_version_saved_is_carried_into_this_one<S: Subject + ?S
         saved.shape, own_shape,
         "a migrated session was saved under a shape not this version's"
     );
+}
+
+/// The delayed sends of `waiting` a peer is sent when they come due.
+fn to_peers(waiting: &[SavedSend]) -> Vec<(u64, String)> {
+    waiting
+        .iter()
+        .filter_map(|send| match &send.act {
+            SavedAct::Host(host) if host.processor_type == MESH_PROCESSOR_TYPE => {
+                Some((send.due, host.event.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each delayed send a session's steps armed is made in the run at the wall-clock moment its
+/// checkpoint names it due, and in none before that: not a millisecond early, by a session that
+/// stayed in memory and by one a next process restored while the send waited. A send once made is
+/// waited for no longer.
+///
+/// Answers how many sends to a peer it held this of, over both sessions, which a caller compares
+/// with twice what its steps arm: a send that left the state unmade, as a `<cancel>` has one leave
+/// it, is not counted, and a machine whose steps arm none answers zero.
+pub fn a_delayed_send_is_made_at_its_due_and_never_before<S: Subject + ?Sized>(
+    subject: &S,
+) -> usize {
+    let key = "kit-delayed";
+    let mut held = 0;
+    for restored in [false, true] {
+        let mut run = Run::new(subject);
+        let mut process = run.process("first");
+        for step in &steps_of(subject, key) {
+            run.ask(&process, step);
+        }
+        if restored {
+            run.stop(process);
+            process = run.process("second");
+        }
+        let waiting = |run: &Run<'_, S>| {
+            run.checkpoint(key)
+                .map(|kept| kept.state)
+                .and_then(|state| state.earliest_due().map(|due| (due, state.pending)))
+        };
+        let mut armed = waiting(&run).map_or_else(Vec::new, |(_, pending)| to_peers(&pending));
+        while !armed.is_empty() {
+            let Some((due, pending)) = waiting(&run) else {
+                break;
+            };
+            // The last moment the send is not due. One already due at the moment the steps left
+            // the clock at was not made by the run a moment before, which is why it still waits.
+            if run.clock.at() < due {
+                run.reach(&process, due - 1);
+                let woken = process.pool.due();
+                assert!(
+                    woken.is_empty(),
+                    "the pool woke {woken:?} a millisecond before {due}, the first due it holds"
+                );
+                process.pool.run(key);
+                let seen = process.wire.take();
+                assert!(
+                    seen.is_empty(),
+                    "a millisecond before {due}, the first due it holds, a session \
+                     (restored: {restored}) sent {seen:?}"
+                );
+                assert_eq!(
+                    waiting(&run),
+                    Some((due, pending.clone())),
+                    "a run before {due} changed what waits"
+                );
+            }
+            run.reach(&process, due);
+            assert_eq!(
+                process.pool.due(),
+                [key],
+                "the pool did not wake the session at {due}"
+            );
+            process.pool.run(key);
+            let seen = process.wire.take();
+            let expected: Vec<String> = to_peers(&pending)
+                .into_iter()
+                .filter(|(at, _)| *at <= due)
+                .map(|(_, event)| event)
+                .collect();
+            for event in &expected {
+                let sent = seen.iter().filter(|seen| seen.event == *event).count();
+                let owed = expected.iter().filter(|owed| *owed == event).count();
+                assert!(
+                    sent >= owed,
+                    "at {due} a session (restored: {restored}) owed {event} {owed} times and \
+                     sent it {sent}: {seen:?}"
+                );
+            }
+            let after = waiting(&run);
+            assert!(
+                after.as_ref().is_none_or(|(next, _)| *next > due),
+                "what was due by {due} still waits once it was made: {after:?}"
+            );
+            held += armed.iter().filter(|(at, _)| *at <= due).count();
+            armed.retain(|(at, _)| *at > due);
+        }
+        run.stop(process);
+    }
+    held
 }
