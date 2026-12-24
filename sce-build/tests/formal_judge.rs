@@ -2251,7 +2251,8 @@ fn the_houdini_entry_of_a_flat_module_is_written_with_houdini() {
             "Stop",
             "Call",
             "Due",
-            "Arrive"
+            "Arrive",
+            "Complete"
         ]
     );
     assert!(
