@@ -496,10 +496,12 @@ fn reading_documents() -> Vec<(String, String)> {
 /// set, the codec compiles, every warning denied where its set shares its
 /// bodies, and reads so.
 ///
-/// Turns red where the arm `kept_bodies_item` of `rust_view.rs` prints for a
-/// number other than the document's reads no second time, keeps what the
-/// set's codec read, or refuses the frame where the document's codec refuses;
-/// or where the runtime's `body_step_keeping` keeps a body for an observer.
+/// Turns red where the runtime's `judge_entry_body` reads such a body no
+/// second time, keeps what the set's codec read, or refuses the frame where the
+/// document's codec refuses; where `numbered_bodies_item` of `rust_view.rs`
+/// prints the arm of a codec a view keeps a body as the view of as one that
+/// keeps nothing; or where the runtime's `body_step_keeping` keeps a body for
+/// an observer.
 #[test]
 fn a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents() {
     if !shared_set::rustc_present() {
@@ -532,16 +534,33 @@ fn a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents() {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let codes = generated(dir.path(), &set, as_a_set);
         let code = shared_set::flat(codes.code(KEEPS));
+        // The bodies of the set state the place of the kept body, and the
+        // bodies of the codec's own where its set is its document alone.
+        let (bodies, place) = if as_a_set {
+            (shared_set::flat(&codes.shared), format!("{SET_BODIES}Kept"))
+        } else {
+            (code.clone(), "CodecKeepsItsBodyBodiesKept".to_string())
+        };
         for said in [
-            "pub kept_one: ::sce_forge_runtime::codec::Maybe<super::codec_zenoh_ext_zint::",
-            "struct CodecKeepsItsBodyExtensionsKept",
-            ".keeping_bodies(_bodies_extensions)",
+            "pub kept_one: ::sce_forge_runtime::codec::Maybe<super::codec_zenoh_ext_zint::"
+                .to_string(),
+            format!(
+                "let mut _bodies_extensions = \
+                 [(0x1, {place}::CodecZenohExtZint(&mut _out.kept_one))];"
+            ),
+            ".keeping_bodies(::sce_forge_runtime::codec::KeptBodies::new(&mut _bodies_extensions))"
+                .to_string(),
         ] {
             assert!(
-                code.contains(said),
+                code.contains(&said),
                 "as a set {as_a_set}: {KEEPS} does not print `{said}`:\n{code}"
             );
         }
+        let kept_arm = format!("=> ::sce_forge_runtime::codec::judge_kept_body::<{BODY_WALK}>(");
+        assert!(
+            bodies.contains(&kept_arm),
+            "as a set {as_a_set}: the bodies do not print `{kept_arm}`:\n{bodies}"
+        );
         if as_a_set {
             if let Err(refusal) = shared_set::compile_alone(
                 &dir.path().join(KEEPS),
@@ -962,7 +981,7 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
             .to_string(),
         "|| <H as SetBodiesHook1<'f>>::SHOWS_VIEW;".to_string(),
         "_ => false, } } } impl<'f, H: ?Sized + SetBodiesHook<'f>>".to_string(),
-        "#[allow(unused_variables)] #[inline(always)] fn read(".to_string(),
+        "#[allow(unused_variables)] #[inline(always)] fn read<'n>(".to_string(),
     ] {
         assert!(
             flat_entry.contains(&said),
@@ -1169,16 +1188,40 @@ const CARRIER: &str = "codec_carries_a_gated_keep";
 /// showing it to the hook (docs/adr/0180, D6, amendment of 2026-12-22;
 /// docs/adr/0225, D7).
 ///
-/// Turns red where `kept_bodies_item` of `rust_view.rs` shows the view under no
-/// condition, which does not compile with the feature off, or where the
-/// condition covers the keep and not the show alone.
+/// The bodies the chain's rule names are the set's in the build the set reads
+/// the body in, so its chain is walked by the walk of every chain of the set,
+/// and a type of its module's own in the other alone
+/// (`gated_keeps_item`, docs/adr/0180, D6, amendment of 2026-12-25).
+///
+/// Turns red where `gated_keeps_item` of `rust_view.rs` shows the view under no
+/// condition, which does not compile with the feature off, where the condition
+/// covers the keep and not the show alone, or where the chain reads by a type
+/// of its own in the build its set reads the body in.
 #[test]
 fn a_kept_body_is_shown_only_in_the_builds_its_set_reads_it_in() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(dir.path(), &kept_body_of_a_gated_module(), true);
+    let code = shared_set::flat(set.code(KEEPS_GATED));
+    for said in [
+        format!(
+            "#[cfg(feature = \"{BODY_FEATURE}\")] #[allow(dead_code)] pub type \
+             CodecKeepsUnderAGateExtensionsBodies = {SET_BODIES};"
+        ),
+        format!(
+            "#[cfg(not(feature = \"{BODY_FEATURE}\"))] #[allow(dead_code)] pub enum \
+             CodecKeepsUnderAGateExtensionsBodies {{}}"
+        ),
+        "::AdmitsReading<super::shared_bodies::SetChains, CodecKeepsUnderAGateExtensionsBodies>"
+            .to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "{KEEPS_GATED} does not print `{said}`:\n{code}"
+        );
+    }
     if !shared_set::rustc_present() {
         return;
     }
-    let dir = tempfile::tempdir().expect("a scratch folder");
-    let set = shared_set::generated(dir.path(), &kept_body_of_a_gated_module(), true);
     let all = [ENTRY, BODY, EVERY_ARM, KEEPS_GATED, CARRIER];
     for (build, features, shown) in [
         ("off", &[][..], "Some(5) []"),
@@ -1398,52 +1441,9 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
     let printed = probe(
         &dir.path().join("build"),
         &modules,
-        r#"
-use ::sce_forge_runtime::codec::{
-    walk_chain_with, Admits, ChainBodiesShown, ChainHook, ChainSite, ChainSiteRule,
-    EntryCarriers, EntryRefused, HoldsFirst, Judge, KeepsBodies, Kept, ListWalk, ListWalkWith,
-    SceReader,
-};
-
-type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
-
-/// The walk and the admission each chain's walk is instantiated at.
-struct Walks(Vec<&'static str>);
-
-impl<'f, B: ?Sized> ::sce_forge_runtime::codec::BodyHook<'f, B> for Walks {
-    const SHOWS: bool = false;
-}
-
-impl<'f> ChainHook<'f, EntryView> for Walks {
-    fn entry(&mut self, _site: ChainSite, _entry: &EntryView, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
-        Ok(())
-    }
-
-    fn walk<W, A, const K: usize>(
-        &mut self,
-        reader: &mut SceReader<'f>,
-        rule: ChainSiteRule<A>,
-        keep: &mut Kept<
-            '_,
-            EntryView,
-            K,
-            impl Judge<EntryView>,
-            impl HoldsFirst<EntryView>,
-            impl KeepsBodies<'f, Self>,
-        >,
-    ) -> u32
-    where
-        Self: Sized,
-        EntryView: Sized + Clone + EntryCarriers,
-        W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = EntryView>,
-        A: Admits,
-        A::Bodies: ChainBodiesShown<'f, Self>,
-    {
-        self.0.push(core::any::type_name::<(W, A)>());
-        walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
-    }
-}
-
+        &[
+            WALKS,
+            r#"
 fn main() {
     let read = [0x00u8, 0x81, 0x2A, 0x02, 0xBB, 0x07];
     let mut walks = Walks(Vec::new());
@@ -1481,10 +1481,12 @@ fn main() {
         "{}",
         instances
             .iter()
-            .all(|instance| instance.contains("shared_bodies::SetBodies"))
+            .all(|(instance, _)| instance.contains("shared_bodies::SetBodies"))
     );
 }
 "#,
+        ]
+        .concat(),
     );
     assert_eq!(
         printed,
@@ -1496,6 +1498,226 @@ fn main() {
             "true"
         ],
         "the three chains are walked at other types"
+    );
+}
+
+/// A hook over chains of [`ENTRY`] that records what the walk of each is
+/// instantiated at and walks it as the runtime does: the walk of its entries,
+/// its admission, and the type of the keep its view hands it.
+const WALKS: &str = r#"
+use ::sce_forge_runtime::codec::{
+    walk_chain_with, Admits, ChainBodiesShown, ChainHook, ChainSite, ChainSiteRule,
+    EntryCarriers, EntryRefused, HoldsFirst, Judge, KeepsOf, Kept, ListWalk, ListWalkWith,
+    SceReader,
+};
+
+type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
+
+/// The walk, the admission and the keep each chain's walk is instantiated at.
+struct Walks(Vec<(&'static str, &'static str)>);
+
+/// The name of the type of `_value`.
+fn type_of<T: ?Sized>(_value: &T) -> &'static str {
+    core::any::type_name::<T>()
+}
+
+impl<'f, B: ?Sized> ::sce_forge_runtime::codec::BodyHook<'f, B> for Walks {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, EntryView> for Walks {
+    fn entry(&mut self, _site: ChainSite, _entry: &EntryView, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        Ok(())
+    }
+
+    fn walk<W, A, const K: usize>(
+        &mut self,
+        reader: &mut SceReader<'f>,
+        rule: ChainSiteRule<A>,
+        keep: &mut Kept<
+            '_,
+            EntryView,
+            K,
+            impl Judge<EntryView>,
+            impl HoldsFirst<EntryView>,
+            KeepsOf<'_, 'f, A>,
+        >,
+    ) -> u32
+    where
+        Self: Sized,
+        EntryView: Sized + Clone + EntryCarriers,
+        W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = EntryView>,
+        A: Admits,
+        A::Bodies: ChainBodiesShown<'f, Self>,
+    {
+        self.0.push((core::any::type_name::<(W, A)>(), type_of(keep)));
+        walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+    }
+}
+
+"#;
+
+/// The codec of one byte, `mark`, another codec than [`BODY`] a view of
+/// [`documents_keeping_bodies`] keeps a body as the view of.
+const BYTE_BODY: &str = "codec_byte_body";
+
+/// The documents of a set of the entry codec whose views keep different
+/// bodies: `codec_keeps_zint` the body of 0x1 as the view of [`BODY`],
+/// `codec_keeps_byte` the body of 0x2 as the view of [`BYTE_BODY`], and
+/// [`READS_NONE`] none.
+fn documents_keeping_bodies() -> Vec<(String, String)> {
+    let mut set = documents(&[]);
+    let zint = std::fs::read_to_string(resources().join(format!("{BODY}.scxml")))
+        .expect("the body's codec is a fixture of the tree");
+    set.push((BODY.to_string(), zint));
+    set.push((
+        BYTE_BODY.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{BYTE_BODY}">
+  <datamodel>
+    <sce:field id="mark" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+        ),
+    ));
+    for (name, codec, known) in [
+        (
+            "codec_keeps_zint",
+            BODY,
+            r#"<sce:known id="0x1" mandatory="false" body="body" keep="kept"/>
+      <sce:known id="0x2" mandatory="false"/>"#,
+        ),
+        (
+            "codec_keeps_byte",
+            BYTE_BODY,
+            r#"<sce:known id="0x1" mandatory="false"/>
+      <sce:known id="0x2" mandatory="false" body="body" keep="kept"/>"#,
+        ),
+    ] {
+        set.push((
+            name.to_string(),
+            chain_codec_importing(
+                name,
+                &format!(r#"<sce:import src="{codec}.scxml" kind="codec" as="body"/>"#),
+                known,
+            ),
+        ));
+    }
+    set.push((
+        READS_NONE.to_string(),
+        chain_codec(
+            READS_NONE,
+            r#"<sce:known id="0x1" mandatory="false"/>
+      <sce:known id="0x2" mandatory="false"/>"#,
+        ),
+    ));
+    set
+}
+
+/// docs/adr/0225, D7, amendment of 2026-12-25: the chains of a set whose views
+/// keep different bodies as their views, and one whose view keeps none, are
+/// walked by one instance of the runtime's walker: the set's bodies state one
+/// sum of the places its views keep bodies in, a variant for each codec, and
+/// the read of each view hands the walk of its hook a keep of that one type,
+/// each its own identities and places as data. Compiled, the walk each read
+/// hands its hook is instantiated at one walk, one admission and one keep for
+/// all three, and each view keeps its own body and no other.
+///
+/// Turns red where `numbered_bodies_item` of `rust_view.rs` states a sum of a
+/// chain and not of the set, where `ChainNotes::kept_slots` names a place by
+/// another codec or identity, or where the keep of a view that keeps a body is
+/// of another type than the keep of one that keeps another or none, which made
+/// an instance of the walker for each such chain.
+#[test]
+fn the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(dir.path(), &documents_keeping_bodies(), true);
+    let module = shared_set::flat(&set.shared);
+    for said in [
+        "pub enum SetBodiesKept<'n, 'f: 'n> { /// A body read by `codec_byte_body`. CodecByteBody(",
+        "/// A body read by `codec_zenoh_ext_zint`. CodecZenohExtZint(",
+        "type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;",
+    ] {
+        assert!(
+            module.contains(said),
+            "the module of shared bodies does not print `{said}`:\n{module}"
+        );
+    }
+    for (name, place) in [
+        (
+            "codec_keeps_zint",
+            "(0x1, super::shared_bodies::SetBodiesKept::CodecZenohExtZint(&mut _out.kept))",
+        ),
+        (
+            "codec_keeps_byte",
+            "(0x2, super::shared_bodies::SetBodiesKept::CodecByteBody(&mut _out.kept))",
+        ),
+    ] {
+        let code = shared_set::flat(set.code(name));
+        let said = format!("let mut _bodies_extensions = [{place}];");
+        assert!(
+            code.contains(&said) && !code.contains("BodiesKept<'n"),
+            "{name} does not print `{said}`, or prints a sum of its own:\n{code}"
+        );
+    }
+    let none = shared_set::flat(set.code(READS_NONE));
+    assert!(
+        !none.contains(".keeping_bodies("),
+        "{READS_NONE}, which keeps no body, hands its walk one:\n{none}"
+    );
+    if !shared_set::rustc_present() {
+        return;
+    }
+    // The kind byte, an entry of 0x1 with Z set and the byte 0x2A, an entry of
+    // 0x2 and the byte 0xBB, the trailer.
+    let printed = probe(
+        &dir.path().join("build"),
+        &set.modules(),
+        &[
+            WALKS,
+            r#"
+fn main() {
+    let read = [0x00u8, 0x81, 0x2A, 0x02, 0xBB, 0x07];
+    let mut walks = Walks(Vec::new());
+    let mut zint = codec_keeps_zint::CodecKeepsZintView::new();
+    let answered = verdict(codec_keeps_zint::CodecKeepsZintView::decode_with(
+        &mut SceCursor::new(&read),
+        &mut zint,
+        &mut walks,
+    ));
+    println!("zint {answered} {:?}", zint.kept.as_option().map(|body| body.value));
+    let mut byte = codec_keeps_byte::CodecKeepsByteView::new();
+    let answered = verdict(codec_keeps_byte::CodecKeepsByteView::decode_with(
+        &mut SceCursor::new(&read),
+        &mut byte,
+        &mut walks,
+    ));
+    println!("byte {answered} {:?}", byte.kept.as_option().map(|body| body.mark));
+    let mut none = codec_reads_none::CodecReadsNoneView::new();
+    let answered = verdict(codec_reads_none::CodecReadsNoneView::decode_with(
+        &mut SceCursor::new(&read),
+        &mut none,
+        &mut walks,
+    ));
+    println!("none {answered}");
+    let mut instances = walks.0.clone();
+    instances.dedup();
+    println!("walks {} instances {}", walks.0.len(), instances.len());
+}
+"#,
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        printed,
+        [
+            "zint ok Some(42)",
+            "byte ok Some(187)",
+            "none ok",
+            "walks 3 instances 1",
+        ],
+        "a view that keeps a body is walked at other types than its set's others"
     );
 }
 

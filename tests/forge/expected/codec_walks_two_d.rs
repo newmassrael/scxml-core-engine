@@ -741,7 +741,7 @@ impl<'a> CodecWalksTwoDView<'a> {
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecWalksTwoDExtensionsLaw, _>::new(());
             let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_handed_entry::CodecWalksHandedEntryView<'_>, 1, _, _> = ::sce_forge_runtime::codec::Kept::new([0]).heading(&mut _first).judging(&mut _law);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_handed_entry::CodecWalksHandedEntryView<'_>, 1, _, _, _> = ::sce_forge_runtime::codec::Kept::new([0]).heading(&mut _first).judging(&mut _law);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecWalksTwoDExtensionsWalk, _, 1>(_hook, cursor, CODEC_WALKS_TWO_D_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));

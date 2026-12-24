@@ -104,6 +104,21 @@ each entry point's calls (`worst_case_stack.py --refuse-callee`): neither may re
 `ChainAdmit::admit_judged`. The two reads handed `Quiet`, whose hook names no admission and so walks by the walker,
 are the control that the reading finds both where they are reached.
 
+Sixteen more read the chains of the walks set (`sce_codec_frame_walks_*_decode`, docs/adr/0225, D7, fifth amendment
+of 2026-12-20), the shapes a consumer's chains take, each handed `Observer`, which stores what each entry says and
+whose `BodyHook`s are empty: twelve chains over `codec_walks_entry` and four over `codec_walks_handed_entry`. Two of
+the twelve (`codec_walks_one_b`, `codec_walks_one_c`) keep the body of the stamp as its view, one
+(`codec_walks_one_h`) the body of the origin, and the others none. The script holds the twelve to one instance of the
+walker, as it would be for a set none of whose views keeps a body: which bodies a view keeps, and where, is data its
+read hands the walk, of one type for the set (D7, amendment of 2026-12-25). A type of each view's asks for one more
+instance for each chain that keeps a body.
+
+The four are handed an input, so the walk of each is a type of its chain and each asks for an instance. The image holds
+two of them, one for the three chains that state an admission and one for the chain that states none. The three have
+equal code, which the compiler folds; the instrument is a static library, so no linker does. The script holds the
+sixteen to three instances in all, which says that no walk of the three differs from another, and not that they are one
+by their types.
+
 The script builds the crate a second time at the profile a consumer builds its x86_64 image at (`[profile.consumer]`:
 fat LTO at opt-level 3) for `x86_64-unknown-linux-gnu`, reads it for the same instances, and prints at both profiles
 the bytes of the walks, of the judgements and of the read of a body, and the image's bytes by section (`text`,

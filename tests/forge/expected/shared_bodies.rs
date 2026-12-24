@@ -8,8 +8,8 @@
 // are compiled wherever this module is.
 use sce_forge_runtime::codec::{CodecError, SceReader};
 use super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprView;
-use super::codec_zenoh_wireexpr::CodecZenohWireexprView;
 use sce_forge_runtime::codec::{Bounded, ListView};
+use super::codec_zenoh_wireexpr::CodecZenohWireexprView;
 
 /// The scans, the admissions and the places the rules of the chains of the set name
 /// by place (docs/adr/0225, D7, fifth amendment): each value once, named by the
@@ -137,12 +137,11 @@ impl ::sce_forge_runtime::codec::ChainTables for SetChains {
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).reading(4, 1),
     ];
-    const PLACES: &'static [u8] = &::sce_forge_runtime::codec::places_of::<14>(&[
+    const PLACES: &'static [u8] = &::sce_forge_runtime::codec::places_of::<12>(&[
         &Self::ADMITS[Self::ADMIT_B27A706064145390 as usize].kept_by_rank::<2>(&[(0x4, 0), (0x43, 1)]),
         &Self::ADMITS[Self::ADMIT_BCCBB73680434C68 as usize].kept_by_rank::<3>(&[(0x1, 0), (0x22, 1), (0x43, 2)]),
-        &Self::ADMITS[Self::ADMIT_66DE4C77C7BDFA3C as usize].kept_by_rank::<3>(&[(0x12, 0), (0x41, 1)]),
         &Self::ADMITS[Self::ADMIT_DB56CB348110BE33 as usize].by_rank::<2>(&[(0x22, 0)]),
-        &Self::ADMITS[Self::ADMIT_3654C761ED727CFA as usize].kept_by_rank::<2>(&[(0x41, 0)]),
+        &Self::ADMITS[Self::ADMIT_66DE4C77C7BDFA3C as usize].kept_by_rank::<3>(&[(0x12, 0)]),
         &Self::ADMITS[Self::ADMIT_3EC9D27FA6E23876 as usize].kept_by_rank::<2>(&[(0x22, 0)]),
     ]);
 }
@@ -194,13 +193,11 @@ impl SetChains {
     /// Where a view's run of places starts in the table of places.
     pub const PLACES_1A8E954522E85AA2: u16 = 2;
     /// Where a view's run of places starts in the table of places.
-    pub const PLACES_7F3C06C805774099: u16 = 5;
+    pub const PLACES_AA4DDFA3EA3A9738: u16 = 5;
     /// Where a view's run of places starts in the table of places.
-    pub const PLACES_AA4DDFA3EA3A9738: u16 = 8;
+    pub const PLACES_DACFB923E86E97BE: u16 = 7;
     /// Where a view's run of places starts in the table of places.
-    pub const PLACES_C6D020C606F31499: u16 = 10;
-    /// Where a view's run of places starts in the table of places.
-    pub const PLACES_FC87D27B410EC0B7: u16 = 12;
+    pub const PLACES_FC87D27B410EC0B7: u16 = 10;
 }
 /// What a hook of the bodies of the chains of the set is asked to be (docs/adr/0225,
 /// D7, amendment of 2026-12-20): a `BodyHook` of each view a body is read as.
@@ -219,18 +216,45 @@ impl<'f, H: ?Sized + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodi
 #[allow(dead_code)]
 pub enum SetBodies {}
 
+/// Where the views of the chains of the set keep the bodies they keep as
+/// their views (docs/adr/0180, D6, amendment of 2026-12-25): a borrow of the
+/// place of one, by the codec whose view it holds. One sum for every such
+/// view, so each hands the walk of its chain a keep of one type.
+#[allow(dead_code)]
+pub enum SetBodiesKept<'n, 'f: 'n> {
+    /// A body read by `codec_walks_origin`.
+    CodecWalksOrigin(&'n mut ::sce_forge_runtime::codec::Maybe<<super::codec_walks_origin::CodecWalksOriginWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>),
+    /// A body read by `codec_walks_stamp`.
+    CodecWalksStamp(&'n mut ::sce_forge_runtime::codec::Maybe<<super::codec_walks_stamp::CodecWalksStampWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>),
+}
+
 impl ::sce_forge_runtime::codec::ChainBodies for SetBodies {
     const CODECS: &'static [&'static str] = &["codec_bodies_byte", "codec_bodies_word", "codec_walks_origin", "codec_walks_stamp"];
     const NUMBERS: &'static [u8] = &[0, ::sce_forge_runtime::codec::NO_PLACE, 3, 2, ::sce_forge_runtime::codec::NO_PLACE, 1, ::sce_forge_runtime::codec::NO_PLACE, 2, ::sce_forge_runtime::codec::NO_PLACE, 3, ::sce_forge_runtime::codec::NO_PLACE, 3, 2];
     const CHOSEN_BY_SETS: bool = false;
 
+    type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;
+
     #[inline(always)]
-    fn judge(number: u8, reader: &mut ::sce_forge_runtime::codec::SceReader<'_>) -> bool {
+    fn judge<'n, 'f: 'n>(
+        number: u8,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        keeps: &mut Self::Keeps<'n, 'f>,
+        keep: ::sce_forge_runtime::codec::KeepBody,
+    ) -> bool {
         match number {
             0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_bodies_byte::CodecBodiesByteWalk>(reader),
             1 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_bodies_word::CodecBodiesWordWalk>(reader),
-            2 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_walks_origin::CodecWalksOriginWalk>(reader),
-            3 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(reader),
+            2 => ::sce_forge_runtime::codec::judge_kept_body::<super::codec_walks_origin::CodecWalksOriginWalk>(reader, keep, |view| {
+                if let Some(SetBodiesKept::CodecWalksOrigin(at)) = keeps.of(keep.id) {
+                    **at = view;
+                }
+            }),
+            3 => ::sce_forge_runtime::codec::judge_kept_body::<super::codec_walks_stamp::CodecWalksStampWalk>(reader, keep, |view| {
+                if let Some(SetBodiesKept::CodecWalksStamp(at)) = keeps.of(keep.id) {
+                    **at = view;
+                }
+            }),
             _ => false,
         }
     }
@@ -240,23 +264,37 @@ impl<'f, H: ?Sized + SetBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodiesS
     const SHOWN: bool = <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_byte::CodecBodiesByteWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS || <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS || <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_walks_origin::CodecWalksOriginWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS || <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_walks_stamp::CodecWalksStampWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS;
 
     #[inline(always)]
-    fn read(
+    fn read<'n>(
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         hook: &mut H,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        keeps: &mut Self::Keeps<'n, 'f>,
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal>
+    where
+        'f: 'n,
+    {
         match number {
             0 => ::sce_forge_runtime::codec::read_known_body::<super::codec_bodies_byte::CodecBodiesByteWalk>(body, refuse_unread)
                 .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
             1 => ::sce_forge_runtime::codec::read_known_body::<super::codec_bodies_word::CodecBodiesWordWalk>(body, refuse_unread)
                 .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
             2 => ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_origin::CodecWalksOriginWalk>(body, refuse_unread)
-                .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
+                .map(|view| {
+                    ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);
+                    if let Some(SetBodiesKept::CodecWalksOrigin(at)) = keeps.of(entry_of.1) {
+                        at.set(view);
+                    }
+                }),
             3 => ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(body, refuse_unread)
-                .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
+                .map(|view| {
+                    ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);
+                    if let Some(SetBodiesKept::CodecWalksStamp(at)) = keeps.of(entry_of.1) {
+                        at.set(view);
+                    }
+                }),
             _ => Ok(()),
         }
     }
@@ -318,6 +356,63 @@ impl<'a> ShapedView4CA2D97AAC73E266<'a> {
 /// entry kept of its chains, at the type each of those views holds it.
 #[doc(hidden)]
 #[allow(dead_code)]
+pub(super) struct ShapedView62A90D1063F82D32<'a> {
+    pub(super) kind: u8,
+    pub(super) extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>,
+    pub(super) trailer: u8,
+}
+
+#[allow(dead_code)]
+impl<'a> ShapedView62A90D1063F82D32<'a> {
+    /// The read of every view of the shape: each chain walked through `_hook`
+    /// by the rule of its site the calling view hands it, so the hook is shown
+    /// each entry at the codec it read it for. Out of line, as a body read from two
+    /// sites or more is (docs/adr/0137).
+    #[inline(never)]
+    pub(super) fn read_with<H: ::sce_forge_runtime::codec::ChainHook<'a, super::codec_walks_entry::CodecWalksEntryView<'a>> + super::shared_bodies::SetBodiesHook<'a> + super::codec_walks_entry::CodecWalksEntryHook<'a>>(cursor: &mut SceReader<'a>, _rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>>, _hook: &mut H) -> Self {
+        // Streaming decode (SSOT selection: `needs_streaming`).
+        // The positional `raw[byte_off]` path is valid only when every
+        // field's absolute offset is fixed at codegen time; this branch
+        // handles every codec where it is not — present-if-gated fields
+        // (runtime presence), VLE / repeat / TLV-chain / embed fields
+        // (runtime width), string fields (UTF-8 decode), and a fixed field
+        // after a variable-length payload (offset depends on the payload
+        // length). Each field reads its own bytes from the reader and
+        // consumes exactly what it read. Per-field `is_repeat` /
+        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
+        // every other field flows through `present_if_decode_stmt`, whose
+        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
+        let kind = {
+            let raw = cursor.take_array::<1>();
+            raw[0]
+        };
+        #[allow(clippy::needless_late_init)]
+        let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>;
+        {
+            let _rest = cursor.rest();
+            let mut _first = None;
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, _rule_extensions, &mut _keep);
+            let _first_end = _keep.first_end();
+            extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
+        }
+        let trailer = {
+            let raw = cursor.take_array::<1>();
+            raw[0]
+        };
+        Self {
+            kind,
+            extensions,
+            trailer,
+        }
+
+    }
+}
+/// What the one read of the views of a set whose fields, imports and reads are
+/// alike reads (docs/adr/0225, D4 and D6): each field of the frame, and each
+/// entry kept of its chains, at the type each of those views holds it.
+#[doc(hidden)]
+#[allow(dead_code)]
 pub(super) struct ShapedView65FC45E79CF2D05E<'a> {
     pub(super) id: u32,
     pub(super) wireexpr: CodecZenohWireexprView<'a>,
@@ -356,63 +451,6 @@ impl<'a> ShapedView65FC45E79CF2D05E<'a> {
         Self {
             id,
             wireexpr,
-        }
-
-    }
-}
-/// What the one read of the views of a set whose fields, imports and reads are
-/// alike reads (docs/adr/0225, D4 and D6): each field of the frame, and each
-/// entry kept of its chains, at the type each of those views holds it.
-#[doc(hidden)]
-#[allow(dead_code)]
-pub(super) struct ShapedViewD5895C3DC850C09B<'a> {
-    pub(super) kind: u8,
-    pub(super) extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>,
-    pub(super) trailer: u8,
-}
-
-#[allow(dead_code)]
-impl<'a> ShapedViewD5895C3DC850C09B<'a> {
-    /// The read of every view of the shape: each chain walked through `_hook`
-    /// by the rule of its site the calling view hands it, so the hook is shown
-    /// each entry at the codec it read it for. Out of line, as a body read from two
-    /// sites or more is (docs/adr/0137).
-    #[inline(never)]
-    pub(super) fn read_with<H: ::sce_forge_runtime::codec::ChainHook<'a, super::codec_walks_entry::CodecWalksEntryView<'a>> + super::shared_bodies::SetBodiesHook<'a> + super::codec_walks_entry::CodecWalksEntryHook<'a>>(cursor: &mut SceReader<'a>, _rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>>, _hook: &mut H) -> Self {
-        // Streaming decode (SSOT selection: `needs_streaming`).
-        // The positional `raw[byte_off]` path is valid only when every
-        // field's absolute offset is fixed at codegen time; this branch
-        // handles every codec where it is not — present-if-gated fields
-        // (runtime presence), VLE / repeat / TLV-chain / embed fields
-        // (runtime width), string fields (UTF-8 decode), and a fixed field
-        // after a variable-length payload (offset depends on the payload
-        // length). Each field reads its own bytes from the reader and
-        // consumes exactly what it read. Per-field `is_repeat` /
-        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
-        // every other field flows through `present_if_decode_stmt`, whose
-        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
-        let kind = {
-            let raw = cursor.take_array::<1>();
-            raw[0]
-        };
-        #[allow(clippy::needless_late_init)]
-        let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>;
-        {
-            let _rest = cursor.rest();
-            let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
-            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, _rule_extensions, &mut _keep);
-            let _first_end = _keep.first_end();
-            extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
-        }
-        let trailer = {
-            let raw = cursor.take_array::<1>();
-            raw[0]
-        };
-        Self {
-            kind,
-            extensions,
-            trailer,
         }
 
     }

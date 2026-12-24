@@ -77,7 +77,14 @@
 # reading no body and some reading one, some keeping entries in slots, one
 # noting a kind and one held to a law. Each is handed a hook that reads each
 # entry's header and body and stores them, as a consumer's admission observer
-# does, and whose `BodyHook`s are empty. The script holds that the image holds
+# does, and whose `BodyHook`s are empty. Of the twelve, two keep the body of the
+# stamp as its view, one keeps the body of the origin, and nine keep none; the
+# script holds that the twelve are walked by one instance of the walker, as they
+# are where no view keeps a body: which bodies a view keeps, and where, is data
+# its read hands the walk (docs/adr/0225, D7, amendment of 2026-12-25). The four
+# are handed an input, so each names a walk of its own, and it holds them to
+# two: the three that state an admission, whose equal functions the compiler
+# folds, and the one that states none. It holds that the image holds
 # no read of a body generic over that hook either, and prints, at both
 # profiles, each instance of the walker, the admission's judgement, the
 # known entry's answer and the reads and judgements of a body, with its bytes.
@@ -129,8 +136,10 @@
 #                                           judgements and the reads of a
 #                                           body at both profiles
 #
-# The runtime is the tree's in both, which builds an earlier commit's goldens:
-# what the runtime gained for the in-place decode only adds to it.
+# The runtime is the tree's in both. It builds an earlier commit's goldens where
+# nothing they name of it has moved since; the goldens of a commit before
+# docs/adr/0225, D7, amendment of 2026-12-25 it does not build, and that commit
+# is measured by the script in a checkout of it.
 
 set -euo pipefail
 
@@ -493,17 +502,38 @@ QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::(Quiet|Obs
 DOCUMENT_WALKS='^sce_forge_runtime::chain::walk_chain_by_document::<.*::Documented>, '
 DOCUMENT_WALKERS='^sce_forge_runtime::chain::walk_chain_with::<.*::Documented>, '
 # The walks of the walks set's chains, all handed `Observer` (fifth amendment
-# of 2026-12-20), and what the reading prints of each instance at both
-# profiles: the walker, the admission's judgement, the keep of an entry a
-# judge is handed or held apart, the finding of a known body and a set's
-# number for it, and the judgements and reads of a body (sixth amendment of
-# 2026-12-21). They are printed, not held: the set is read for the shapes a
-# consumer's image takes.
-WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_(handed_)?entry::CodecWalks(Handed)?EntryWalk, [^,<>]*::Observer, '
+# of 2026-12-20). `ENTRY_WALK` reads those of the twelve chains over
+# `codec_walks_entry`. Three of them keep the body of an identity as its view,
+# two of the stamp and one of the origin, and nine keep none. They are walked by
+# one instance of the walker, one by its types: one walk, one hook, one
+# admission, and one type the set's views keep bodies in (amendment of
+# 2026-12-25). A type of each view's made an instance for each chain that keeps
+# one, and a step of its body beside it; a downstream consumer measured its
+# images 5,792 to 8,048 bytes larger.
+#
+# `WALKS_WALK` reads every walk handed `Observer`, whatever the type of the walk
+# is called. It is held to three: the one above and two over
+# `codec_walks_handed_entry`. That entry is handed an input, so its walk is a
+# type of each chain (`CodecWalksTwoAExtensionsWalk`), and its four chains ask
+# for four instances. The image holds one for the three that state an
+# admission and one for the one that states none, whose admission is a type of
+# its own. The three are one because the compiler folds functions of equal code
+# at both profiles (fat LTO, one unit); no linker reads the image, a static
+# library. So the count says that the three have equal code, and not that
+# they are asked for once: a build that leaves them apart holds two more.
+#
+# And what the reading prints of each instance at both profiles: the walker, the
+# admission's judgement, the keep of an entry a judge is handed or held apart,
+# the finding of a known body and a set's number for it, and the judgements and
+# reads of a body (sixth amendment of 2026-12-21).
+ENTRY_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_entry::CodecWalksEntryWalk, [^,<>]*::Observer, '
+WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<.*::Observer, '
 READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$'
 held_walks=(
     'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
     'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'
+    'walks of one entry, three chains keeping a body:'"$ENTRY_WALK"':1'
+    'walks handed an observer, equal ones folded:'"$WALKS_WALK"':3'
     'judgements of an admission:'"$ADMISSION_JUDGE"':1'
     'reads of a body shown to a hook:'"$BODY_READS"':1'
     'judgements of a body no hook looks at:'"$BODY_JUDGES"':1'
@@ -520,8 +550,6 @@ hold_walks() {
     done
     printf '  %-48s %d\n' "instances of the walker in the image" \
         "$(functions_named '^sce_forge_runtime::chain::walk_chain_with::<')"
-    printf '  %-48s %d\n' "walks of the walks set handed an observer" \
-        "$(functions_named "$WALKS_WALK")"
 }
 # The bytes of the symbols of `$1` (`nm --print-size`, each name demangled as
 # the reading above reads it) whose type matches `$2` and whose name matches
@@ -878,7 +906,7 @@ if (( refused || panicking || reaching || stopping || writes_refused || walks_re
         echo "codec_frame_probe: a read by the document's own set reaches the walker or the judgement of a set; its admission is a type whose walk is the straight read alone (docs/adr/0225, D7, ninth amendment)" >&2
     fi
     if (( walks_refused )); then
-        echo "codec_frame_probe: the chains over an entry codec are walked by more than one instance of the walker for a hook, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20)" >&2
+        echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by more than one instance of the walker for a hook, or the walks of the chains over one that is handed an input are no longer equal functions the compiler folds, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, whatever bodies its view keeps, which its read hands the walk as data of the set's one type, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20 and amendment of 2026-12-25)" >&2
     fi
     if (( rules_refused )); then
         echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and its places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2
@@ -904,6 +932,6 @@ echo "codec_frame_probe: no frame of the four decodes, the two encodes and the w
 echo "codec_frame_probe: no owned projection reaches a bounds check"
 echo "codec_frame_probe: no root reaches a panic, and no proven read of the algorithm can stop"
 echo "codec_frame_probe: a walked run's slices are written by one function for every sink, and no sink's write of a QUIC or fixed-width integer is in the image"
-echo "codec_frame_probe: the chains over each entry codec are walked by one instance of the walker for each hook, beside one judgement of an admission"
+echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by one instance of the walker for each hook, whatever bodies their views keep, beside one judgement of an admission"
 echo "codec_frame_probe: a hook that looks at no body has no read of a body generic over it, and no site rule holds data, at both profiles"
 echo "codec_frame_probe: a read by the document's own set reaches no walker and no judgement of a set"

@@ -757,7 +757,7 @@ impl<'a> CodecChainPrevCarrierView<'a> {
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecChainPrevCarrierEntriesLaw, _>::new(((head & 0x1) != 0, (),));
             let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _> = ::sce_forge_runtime::codec::Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _, _> = ::sce_forge_runtime::codec::Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));

@@ -683,7 +683,7 @@ impl<'a> CodecBodiesOnePlainView<'a> {
         {
             let _rest = cursor.rest();
             let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_bodies_entry_one::CodecBodiesEntryOneView, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_bodies_entry_one::CodecBodiesEntryOneView, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_bodies_entry_one::CodecBodiesEntryOneWalk, _, 0>(_hook, cursor, CODEC_BODIES_ONE_PLAIN_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));

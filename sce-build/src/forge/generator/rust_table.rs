@@ -1116,10 +1116,10 @@ fn read_of(
         }
         // docs/adr/0180, D6, amendment of 2026-12-22: a view that keeps the
         // body of an identity as its view keeps it where the walk reads the
-        // body, by a type of the view's module (`KeepsBodies`), which the
-        // table's walker, generic over no view, is handed none of: the codec
-        // is printed, its unit saying why, and no build keeps the entry where
-        // another keeps the body.
+        // body, in a place of the sum its set's bodies state
+        // (`ChainBodies::Keeps`), which the table's walker, generic over no
+        // view, is handed none of: the codec is printed, its unit saying why,
+        // and no build keeps the entry where another keeps the body.
         BitSize::TlvChain {
             admission: Some(admission),
             ..

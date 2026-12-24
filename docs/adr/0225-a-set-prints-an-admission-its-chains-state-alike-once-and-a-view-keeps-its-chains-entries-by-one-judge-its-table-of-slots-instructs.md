@@ -39,6 +39,9 @@
   consumer's request to read the chains of a get in fewer instructions). Amended 2026-12-23: the admission of a read
   is a type its caller names (`ByDocument`, `BySet`, `SceCursor::read_frame_by`), not a test of the reader's set
   at run time, so an image whose reads all name the document's set links no walker.
+- Amended: 2026-12-25 (D7, tenth amendment: which bodies a view keeps as their views, and where, is data its read
+  hands the walk, of one type for the set's bodies, in place of the eighth amendment's keeper type for each view; at a
+  downstream consumer's request, whose images that type grew by 5,792 to 8,048 bytes).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -788,7 +791,8 @@ Eighth amendment of 2026-12-22, at the same consumer's request: its read of a ge
 twice, once by the walk to judge it and once by its own code from the entry the view kept. The second amendment of
 2026-12-20 left the choice between handing the body's view to the hook and keeping it in place of the entry, as a
 decision of its own. It is taken here: the keep holds the body's view (docs/adr/0180, D6, amendment of 2026-12-22, which
-states what the field holds, the feature rule, the observer's read and the printed form).
+states what the field holds, the feature rule, the observer's read and the printed form). What the field holds stands.
+How the walk keeps it, the points below, is replaced by the tenth amendment.
 
 - **The keeper is a type of the keep.** `Kept<'n, E, K, J = (), F = NoFirst, B = NoBodies>`, and
   `Kept::keeping_bodies(keeper)` makes `B` the keeper's type, as `judging` and `heading` make `J` and `F` (seventh
@@ -912,6 +916,86 @@ for that loop.
 
 No verdict moves, and no byte a codec reads or writes.
 
+Tenth amendment of 2026-12-25, at the same consumer's request: the eighth amendment made its thumbv7em images larger.
+It measured three of them, their RAM unchanged, 5,792, 8,048 and 7,952 bytes over its earlier pin. In the smallest, the
+walker of its two entry codecs was two bodies of 1,128 and 913 bytes and became four of 1,564, 1,359, 1,313 and
+1,160, and `keep_entry_body` came in twice, 645 and 616 bytes. The second read of a body that the eighth amendment had
+removed was 320 and 154 bytes. The cause is the eighth amendment's first point. The keeper is a type of the keep, the
+walker is generic over it, and the generator prints one keeper for each view that keeps a body. So the chains over one
+entry codec, which the third to fifth amendments of 2026-12-20 had brought to one instance, were again one instance
+for each chain that keeps a body beside the one for those that keep none.
+
+What differs between two views is not a type. It is which identities they keep the bodies of, and where. This is the
+data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), and it is handed as they are.
+
+- **A set's bodies state one type of keep.** `ChainBodies` gains `type Keeps<'n, 'f: 'n>: KeepsBodies`. It is
+  `()` where no view of the set keeps a body, and else `KeptBodies<'n, P>`: a slice of pairs, each the identity of an
+  entry, whole, and an arm of `P`. `P` is a sum the generator prints beside the set's bodies (`{Set}BodiesKept`),
+  one arm for each codec whose view some view of the set keeps a body as, and each arm a borrow of the place, `&mut
+  Maybe<View>`. It is a sum of borrows and not of views, so an arm is a discriminant and a pointer whatever the view's
+  size. The last parameter of `Kept` is this type, named from the rule's admission (`KeepsOf<'_, 'f, A>`), so
+  `walk_chain_with::<W, H, A, K>` has no parameter left that differs between two views of one admission type.
+- **The walk reads nothing of it.** The walker hands the keep's places to the body step, out of line, as one pointer
+  more, and tests nothing. A view that keeps no body holds an empty slice. A set none of whose views keeps a body
+  hands a `()`.
+- **The codec's arm of the body step keeps the view.** `ChainBodies::judge` and `ChainBodiesShown::read` take the
+  places and match the number of the codec, as before. The arm of a codec some view keeps a body as reads the body
+  once, then looks for the entry's identity among the places and moves the view into the one it finds, where that place
+  is of its codec (`judge_kept_body`, `KeptBodies::of`). The arm of any other codec is as it was. So the lookup is
+  made only for a body whose codec some view of the set keeps, after the read, and stands once in the set and not once
+  in each walk. `keep_entry_body`, `body_step_keeping`'s test of the slot, `NoBodies`, `KeepsBodies::SLOTS` and the
+  printed `{Codec}{Chain}Kept` are gone.
+- **A kept body takes no slot.** The runs of places by rank (`PLACES`) number the slots of entries alone. The eighth
+  amendment numbered the bodies' slots after them.
+- **A body another codec reads.** Where the reader's set names another codec than the document's, the set's codec
+  judges the body and its arm finds no place of its own for the identity. The body step then reads it by the
+  document's codec for the field (`keep_by_document`), none where that codec refuses it. It is compiled only for bodies
+  whose codec a set may choose (`ChainBodies::CHOSEN_BY_SETS`).
+- **A set that reads the kept codec only in some builds.** Where a view keeps a body in every build, but the entry's
+  bodies read its codec only under a feature (the codec of an identity another chain knows under one), the chain names
+  its bodies by a name of its own, `{Codec}{Chain}Bodies`: the set's type where the feature is on, and where it is off a
+  type that reads the kept codec itself and hands every other number to the set's. In the build that turns the feature
+  off, that chain is one instance of its own. No golden of the tree stands so. The case is served because a set that has
+  it must compile and keep the body.
+- **What it costs the stack.** A read that keeps bodies holds one pair for each, an identity and a borrow, 16 bytes at
+  thumbv7em, in place of the borrow the keeper held. The body step of an arm that keeps holds the view it read until it
+  is moved, as the keeper did. No view is held twice, and the walker's frame holds one pointer.
+- **What the consumer's image gains and does not.** The walker is one instance for each walk, hook and admission type
+  again, and the step that keeps a body is the step that judges it. What stays of the growth over a runtime that
+  kept the entry is the lookup and the move, once for each kept codec of the set. This is what the instances say and not
+  a measured size: the consumer measures its images on this change, and its bar is that none is larger than at its
+  earlier pin.
+- **What the consumer's receive path executes.** Its second condition is that the path takes no more instructions than
+  at that pin. This is read from the code and not measured; the consumer measures it. The pin is older than the eighth
+  amendment: its views kept the entry in the slot of its rank, and read the body a second time after the walk had judged
+  it. Against that, a frame with a kept body no longer moves the entry and no longer reads the body again. What can add
+  instructions is the arm of a kept codec: it compares the entry's identity with those of the places, moves the view it
+  read into the place, and takes the body's verdict before it keeps the view, where its caller takes it again. A chain
+  that keeps no body of that codec has nothing to save, and pays the verdict and a search of no places. The search can
+  be settled when the code is printed, with no other instance of the walker: which place an identity has is the
+  chain's, so the chain's table can number it by rank, as it numbers the slots of entries, and the body step loads the
+  index. It can be no constant of the walker or of the arm, which serve every view of the set. None of this is built.
+- **What holds it.** `scripts/codec_frame_probe.sh` reads the walks set at thumbv7em and at the consumer's x86_64
+  profile. Of its twelve chains over one entry codec, two keep the body of the stamp, one the body of the origin and
+  nine none. The script holds the twelve to one instance of the walker, which they are by their types. It is 1,094
+  bytes at thumbv7em and 1,754 at x86_64. On a tree of 2026-12-23 that had a type for each view, two of the twelve
+  keeping a body, the script printed three: 1,032, 1,084 and 1,084 bytes, and 1,740, 1,914 and 1,909. That tree's
+  runtime differs in more than this amendment, so the counts compare and the bytes do so only roughly. The count was
+  printed then and not held, which is how the eighth amendment passed.
+- **What the count does not say.** The set's other four chains are over an entry that is handed an input. The walk of
+  such an entry is a type of its chain (`{Codec}{Chain}Walk`), as the judge of its chain's law is, so each of the four
+  asks for an instance. It is so before this amendment and at the consumer's pin too, and this amendment does not
+  change it. The image holds two: one for the three chains that state an admission, 1,100 bytes and 2,018, and one for
+  the chain that states none, 488 and 947. The three are one because the compiler folds functions of equal code; the
+  instrument is a static library, which no linker reads. A build that does not fold them holds one for each chain, and
+  so do chains whose entries' inputs are bound by different constants. The script holds the sixteen chains to three
+  instances, equal ones folded. A walk named by what it binds and not by its chain would make the three one by type; it
+  is not built.
+
+No verdict moves, and no byte a codec reads or writes. A body is read once, and the order of the refusals, of what a
+hook is shown and of what is kept stands. The generated text of a chain's read, of the set's bodies and of a codec that
+keeps a body moves.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
@@ -969,6 +1053,29 @@ No verdict moves, and no byte a codec reads or writes.
 - **Make the shared body generic over the codecs it reads (D6).** Rejected: the module then names no codec, but
   each call names the codecs again, the instructions are one copy per codec after monomorphisation, and the cost the
   sharing removes comes back.
+
+- **A type of the keep for each view that keeps a body (D7, eighth amendment, replaced by the tenth of
+  2026-12-25).** Rejected: the walker is generic over the keep, so each such view is an instance of the walker and of
+  the step that keeps, the cost measured.
+- **A function pointer or a trait object that keeps a body, handed to the one walker (D7, tenth amendment).** Rejected:
+  a pointer is a call the stack bound of a bare-metal image does not follow (docs/adr/0136), and what differs between
+  two views is places and not code.
+- **A place that holds a view, a sum of the views by value, which the read moves into its field after the walk (D7,
+  tenth amendment).** Rejected: each read that keeps a body would hold the largest view of the set, and the body step
+  too, and each body would be moved twice and matched once more in every view's read. A borrow is a pointer whatever
+  the view.
+- **A set of bits of the kept ranks and an erased pointer with the codec's number (D7, tenth amendment).** Rejected: the
+  pointer is written through by a type the number only claims, which is `unsafe` the sum of borrows needs none of.
+- **Record in the walk that a body was kept and read it again after the walk (D7, tenth amendment).** Rejected: it is
+  the second read the eighth amendment removed.
+- **Find the body's place by its slot in the walk, as an entry's is (D7, tenth amendment).** Rejected: the walker would
+  load and test the slot before the body step and keep it live across the step in every instance, for chains that keep
+  none too, where the lookup by identity stands once, out of line, in the arm of a codec that is kept.
+- **Look for the place before the codec is chosen, once for every arm (D7, tenth amendment).** Rejected: a body no view
+  keeps, and a chain that keeps none, would pay the lookup.
+- **One slice of places for each kept codec, in a struct the set states (D7, tenth amendment).** Rejected: every keep
+  of the set, those that keep no body among them, would hold two words for each such codec, where one slice of a sum
+  holds two words in all.
 
 ## Tests
 
@@ -1114,6 +1221,28 @@ No verdict moves, and no byte a codec reads or writes.
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, fifth amendment of 2026-12-20): the image holds no read
   of a body generic over a hook whose `BodyHook`s are empty, one judgement of a body for the set's bodies, one walk
   for each entry codec and hook and no data of a site rule, at thumbv7em and at the consumer's x86_64 profile.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, tenth amendment of 2026-12-25): a body is kept as its view
+  by the one read that judges it (`a_body_the_view_keeps_is_kept_as_its_view_by_the_walks_one_read`) and by the one
+  read that shows it (`a_kept_body_its_hook_looks_at_is_shown_and_kept_by_one_read`); views that keep different bodies
+  and one that keeps none hand the walk keeps of one type
+  (`views_that_keep_different_bodies_and_none_hand_the_walk_keeps_of_one_type`); two bodies of one codec are kept each
+  in the place of its identity
+  (`two_bodies_kept_as_views_of_one_codec_are_kept_each_in_the_place_of_its_identity`); and one a set reads by another
+  codec is kept as the view of the document's
+  (`a_kept_body_a_set_reads_by_another_codec_is_kept_as_the_view_of_the_documents`).
+- `sce-build/src/forge/generator/rust_view.rs` and `shared_chain_bodies.rs`, `tests` (D7, tenth amendment): a kept
+  body is kept by its identity and in no slot (`a_body_kept_as_its_view_is_kept_by_its_identity_and_in_no_slot`); the
+  bodies of a set state one sum of the places its views keep bodies in
+  (`the_bodies_of_a_set_state_one_sum_of_the_places_its_views_keep_bodies_in`), an arm for each codec a kept identity's
+  document names (`the_codecs_a_body_is_kept_as_the_view_of_are_those_a_kept_identity_s_document_names`); and a chain
+  whose set reads the kept codec only in some builds reads by a name of its own
+  (`a_kept_body_its_set_reads_in_some_builds_is_read_by_a_name_of_its_chain`).
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, tenth amendment): compiled, two
+  chains whose views keep the bodies of different codecs, and one that keeps none, hand their hook one walk and one
+  type of keep (`the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance`).
+- `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, tenth amendment): the twelve chains of the walks set over
+  one entry codec, three of them keeping a body and of two codecs, are walked by one instance of the walker, and its
+  sixteen chains by three once equal functions are folded.
 
 ## Consequences
 

@@ -19877,8 +19877,9 @@ fn render_codec(
                             // 2026-12-20: the bodies of the chain's known
                             // identities a codec reads, by the codec the document
                             // or a set names, a type of this module the chain's
-                            // admission names, which reads each body once and
-                            // shows its view to the hook.
+                            // admission names, which reads each body once, shows
+                            // its view to the hook and keeps it where the view
+                            // does.
                             let bodies = chain_bodies.iter().find(|plan| plan.field == f.id);
                             if let Some(own) = bodies.and_then(rust_view::ChainBodiesPlan::item) {
                                 obj.insert("view_chain_bodies".into(), own.into());
@@ -19998,10 +19999,8 @@ fn render_codec(
                                 ranked,
                                 kept,
                                 slots: rust_view::chain_slots_local(&f.id),
-                                bodies_kept: (
-                                    rust_view::chain_bodies_kept_name(&m.name, &f.id),
-                                    rust_view::chain_bodies_kept_local(&f.id),
-                                ),
+                                bodies,
+                                bodies_kept: rust_view::chain_bodies_kept_local(&f.id),
                                 admit,
                                 entry: &entry_view,
                             };
@@ -20034,21 +20033,6 @@ fn render_codec(
                                         body_read.hot,
                                     )
                                     .into(),
-                                );
-                            }
-                            // docs/adr/0180, D6, amendment of 2026-12-22: the
-                            // keep of the bodies the view keeps of the chain as
-                            // their views, a type of this module the read makes
-                            // beside the slots of its entries.
-                            if let Some(item) = bodies
-                                .and_then(|plan| rust_view::kept_bodies_item(&notes, plan))
-                            {
-                                obj.insert("view_chain_bodies_kept".into(), item.into());
-                            } else if notes.keeps_bodies() {
-                                panic!(
-                                    "the chain `{}` keeps a body its codec reads, and no plan \
-                                     of its bodies reached the print",
-                                    f.id
                                 );
                             }
                             let view_chain = rust_view::ViewChain {

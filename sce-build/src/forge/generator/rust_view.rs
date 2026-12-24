@@ -1437,10 +1437,13 @@ pub(super) struct ChainNotes<'a> {
     /// The local the slots of the kept entries are held in, `_slots_{chain}`,
     /// where the view keeps an entry of the chain ([`chain_slots_local`]).
     pub slots: String,
-    /// The type that keeps the bodies the view keeps of the chain as their
-    /// views, and the local it is held in ([`chain_bodies_kept_name`],
-    /// [`chain_bodies_kept_local`]), where it keeps one.
-    pub bodies_kept: (String, String),
+    /// How the bodies of the chain's known identities are read, whose sum of
+    /// places the view keeps a body as its view by ([`ChainBodiesPlan::place_of`]),
+    /// where its document states which entries it admits.
+    pub bodies: Option<&'a ChainBodiesPlan>,
+    /// The local the places of the bodies the view keeps of the chain as their
+    /// views are held in ([`chain_bodies_kept_local`]), where it keeps one.
+    pub bodies_kept: String,
     /// The chain's admission, by the name of its entry in the tables of the
     /// chains its rule names it in ([`crate::forge::chain_tables`],
     /// docs/adr/0225, D7, fifth amendment), and the count of the identities
@@ -1493,18 +1496,9 @@ pub(super) fn chain_slots_local(chain: &str) -> String {
     )
 }
 
-/// The type that keeps the bodies the view of the codec `codec` keeps of its
-/// chain `chain` as their views ([`kept_bodies_item`]): `{Codec}{Chain}Kept`.
-pub(super) fn chain_bodies_kept_name(codec: &str, chain: &str) -> String {
-    format!(
-        "{}{}Kept",
-        filters::to_pascal_case(codec.to_string()),
-        filters::to_pascal_case(chain.to_string())
-    )
-}
-
-/// The local a view's read holds the keep of the bodies it keeps of the chain
-/// `chain` as their views in ([`ChainNotes::bodies_kept`]).
+/// The local a view's read holds the places of the bodies it keeps of the chain
+/// `chain` as their views in ([`ChainNotes::bodies_kept`]), each an identity and
+/// a borrow of the place its body is kept in.
 pub(super) fn chain_bodies_kept_local(chain: &str) -> String {
     format!(
         "_bodies_{}",
@@ -1637,127 +1631,6 @@ pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> 
     serde_json::Value::Array(kept)
 }
 
-/// The type that keeps the bodies the view keeps of a chain as their views
-/// (docs/adr/0180, D6, amendment of 2026-12-22), the runtime's `KeepsBodies`
-/// for a hook of the chain's bodies (`bodies`, [`ChainBodiesPlan`]): a borrow
-/// of the place of each such body, the view's field or the local its value is
-/// built of ([`ChainNotes::kept_slots`]), and a keep of each body by the slot
-/// the site's rule places its rank in, after the slots of the entries the view
-/// keeps ([`ChainNotes::slotted`]). A body read by the codec its field holds
-/// the view of is read once, its view shown to the hook where the hook looks
-/// at it and kept, shown in the builds the hook asks for that view in alone
-/// ([`ChainBodiesPlan::gate_of`]); one a set reads by another codec is read as
-/// the chain's bodies read it, which judges and shows it, and then by the codec of the
-/// field, whose view is kept where it reads it whole and none kept where it
-/// refuses it, so the field holds the view of the last entry's body by that
-/// codec under every set; a slot of no body of the view is read as the
-/// chain's bodies read it. `None` where the view keeps no body of the chain.
-pub(super) fn kept_bodies_item(notes: &ChainNotes<'_>, bodies: &ChainBodiesPlan) -> Option<String> {
-    if !notes.keeps_bodies() {
-        return None;
-    }
-    let (name, _) = &notes.bodies_kept;
-    let hook = bodies.hook_at("'a").unwrap_or_else(|| {
-        panic!("the chain whose bodies `{name}` keeps reads no body by a codec")
-    });
-    let path = &bodies.bodies;
-    let first = notes.entries().count();
-    let kept: Vec<(usize, &KeptField, &KeptBody)> = notes
-        .slotted()
-        .enumerate()
-        .filter_map(|(slot, kept)| kept.body.as_ref().map(|body| (slot, kept, body)))
-        .collect();
-    let borrows = kept.iter().any(|(_, kept, _)| kept.ty().contains("'a"));
-    let generics = if borrows { "<'k, 'a>" } else { "<'k>" };
-    let fields: String = kept
-        .iter()
-        .map(|(_, kept, _)| format!("    {}: &'k mut {},\n", kept.id, kept.ty()))
-        .collect();
-    let read_by_set = format!(
-        "<{path} as {RUNTIME_CODEC}::ChainBodiesShown<'a, H>>::read(\n\
-         {{indent}}    frame, hook, entry_of, number, body, refuse_unread,\n\
-         {{indent}})"
-    );
-    let arms: String = kept
-        .iter()
-        .map(|(slot, kept, body)| {
-            let walk = &body.codec.walk;
-            let id = &kept.id;
-            let read = format!("{RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)");
-            // The hook asks for the view only in the builds the bodies read
-            // the codec in, and a view keeps its body in every build.
-            let gate = bodies
-                .gate_of(&body.codec.document)
-                .map(|read_in| format!("                    #[cfg({read_in})]\n"))
-                .unwrap_or_default();
-            [
-                format!("            {slot} => {{"),
-                format!("                const NUMBER: u8 = {RUNTIME_CODEC}::codec_number("),
-                format!("                    <{path} as {RUNTIME_CODEC}::ChainBodies>::CODECS,"),
-                format!("                    \"{}\",", body.codec.document),
-                "                );".to_string(),
-                "                if number == NUMBER {".to_string(),
-                format!("                    let view = {read}?;"),
-                format!(
-                    "{gate}                    {RUNTIME_CODEC}::show_body(frame, hook, entry_of, &view, body);"
-                ),
-                format!("                    self.{id}.set(view);"),
-                "                } else {".to_string(),
-                format!(
-                    "                    {}?;",
-                    read_by_set.replace("{indent}", "                    ")
-                ),
-                format!("                    *self.{id} = {read}"),
-                "                        .ok()".to_string(),
-                "                        .into();".to_string(),
-                "                }".to_string(),
-                "                Ok(())".to_string(),
-                "            }".to_string(),
-            ]
-            .join("\n")
-                + "\n"
-        })
-        .collect();
-    let last = first + kept.len();
-    let count = kept.len();
-    let others = read_by_set.replace("{indent}", "            ");
-    Some(format!(
-        "/// The keep of the bodies the view keeps of the chain as their views\n\
-         /// (docs/adr/0180, D6, amendment of 2026-12-22): each the view of the\n\
-         /// codec its field names, read once where the walk reads the body.\n\
-         struct {name}{generics} {{\n\
-         {fields}\
-         }}\n\
-         \n\
-         impl<'k, 'a, H: ?Sized + {hook}> {RUNTIME_CODEC}::KeepsBodies<'a, H> for {name}{generics} {{\n    \
-             const KEEPS: bool = true;\n    \
-             const SLOTS: usize = {count};\n\
-         \n    \
-             #[inline(always)]\n    \
-             fn keeps(&self, slot: usize) -> bool {{\n        \
-                 ({first}..{last}).contains(&slot)\n    \
-             }}\n\
-         \n    \
-             #[inline(always)]\n    \
-             fn keep(\n        \
-                 &mut self,\n        \
-                 frame: &mut {RUNTIME_CODEC}::SceReader<'a>,\n        \
-                 hook: &mut H,\n        \
-                 entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
-                 number: u8,\n        \
-                 body: &'a [u8],\n        \
-                 refuse_unread: bool,\n        \
-                 slot: usize,\n    \
-             ) -> Result<(), {RUNTIME_CODEC}::Refusal> {{\n        \
-                 match slot {{\n\
-         {arms}            \
-                     _ => {others},\n        \
-                 }}\n    \
-             }}\n\
-         }}\n"
-    ))
-}
-
 impl ChainNotes<'_> {
     /// What the scan's keep judges each entry it counts by, by what no rank
     /// says (docs/adr/0225, D7): the law's judgement of the list, where it has
@@ -1834,12 +1707,13 @@ impl ChainNotes<'_> {
     /// and D7, fifth amendment), entries of the tables of the chains: where
     /// the view keeps an entry of the chain, the slot of each rank, made by
     /// the chain's admission, the entry of those tables named `Self::{admit}`,
-    /// of each kept identity and its slot, those whose entry the view keeps in
-    /// the order the admission states them and after them those whose body it
-    /// keeps as its view ([`Self::slotted`]); and where the scan notes the kinds by rank ([`Self::ranked`]),
-    /// the kind of each rank, made alike; each none otherwise. An identity
-    /// this build does not know is kept in no slot by the admission itself
-    /// (docs/adr/0199, D3), and noted as in every build.
+    /// of each identity whose entry is kept and its slot, in the order the
+    /// admission states them ([`Self::entries`]); and where the scan notes the
+    /// kinds by rank ([`Self::ranked`]), the kind of each rank, made alike;
+    /// each none otherwise. An identity this build does not know is kept in no
+    /// slot by the admission itself (docs/adr/0199, D3), and noted as in every
+    /// build. A body the view keeps as its view has no slot: the read of the
+    /// body keeps it by its identity ([`Self::keep`]).
     pub(super) fn rule_places(&self) -> (Option<ChainTableEntry>, Option<ChainTableEntry>) {
         let Some((admit, known)) = &self.admit else {
             return (None, None);
@@ -1856,7 +1730,7 @@ impl ChainNotes<'_> {
             })
         };
         let slots = self
-            .slotted()
+            .entries()
             .enumerate()
             .map(|(slot, kept)| format!("({:#x}, {slot})", kept.identity))
             .collect();
@@ -1872,17 +1746,22 @@ impl ChainNotes<'_> {
     /// What the keep the view's scan of the chain hands the walker is made with
     /// besides the inputs its first entry is read with (docs/adr/0225, D7):
     /// the slots of the kept entries ([`Self::kept_slots`]), where the view keeps
-    /// an entry of the chain, the keep of the bodies it keeps as their views
-    /// (docs/adr/0180, D6, amendment of 2026-12-22), where it keeps one, and where the scan notes the kinds by rank, where
+    /// an entry of the chain, and where the scan notes the kinds by rank, where
     /// it notes the first entry of each ([`NOTED_KINDS`]), each filled by the
-    /// runs of places of the site's rule ([`Self::rule_places`]).
+    /// runs of places of the site's rule ([`Self::rule_places`]); and where the
+    /// view keeps a body as its view, the places it keeps them in, each by its
+    /// identity (`KeptBodies`, docs/adr/0180, D6, amendment of 2026-12-25), of
+    /// the one type every chain of its set hands its walk.
     fn keep(&self) -> String {
         let mut keep = String::new();
         if self.entries().next().is_some() {
             keep.push_str(&format!(".keeping(&mut {})", self.slots));
         }
         if self.keeps_bodies() {
-            keep.push_str(&format!(".keeping_bodies({})", self.bodies_kept.1));
+            keep.push_str(&format!(
+                ".keeping_bodies({RUNTIME_CODEC}::KeptBodies::new(&mut {}))",
+                self.bodies_kept
+            ));
         }
         if !self.ranked.is_empty() {
             keep.push_str(&format!(".noting(&mut {NOTED_KINDS})"));
@@ -1897,23 +1776,17 @@ impl ChainNotes<'_> {
     }
 
     /// The bodies the view keeps of the chain as their views, in the order the
-    /// admission states them.
-    fn bodies(&self) -> impl Iterator<Item = &KeptField> {
-        self.kept.iter().filter(|kept| kept.body.is_some())
+    /// admission states them: each field and the body it keeps.
+    fn kept_bodies(&self) -> impl Iterator<Item = (&KeptField, &KeptBody)> {
+        self.kept
+            .iter()
+            .filter_map(|kept| Some((kept, kept.body.as_ref()?)))
     }
 
     /// Whether the view keeps the body of some identity of the chain as its
     /// view (docs/adr/0180, D6, amendment of 2026-12-22).
-    pub(super) fn keeps_bodies(&self) -> bool {
-        self.bodies().next().is_some()
-    }
-
-    /// Every field the view keeps of the chain in the order of the slots the
-    /// site's rule places them in: the entries first, so the keep's slots are
-    /// theirs, and the bodies after them, the slots the keep of the bodies
-    /// keeps them in ([`kept_bodies_item`]), which the keep of an entry passes.
-    fn slotted(&self) -> impl Iterator<Item = &KeptField> {
-        self.entries().chain(self.bodies())
+    fn keeps_bodies(&self) -> bool {
+        self.kept_bodies().next().is_some()
     }
 
     /// The statement that makes the places the view keeps the chain's entries
@@ -1922,8 +1795,11 @@ impl ChainNotes<'_> {
     /// keeps none; the slots the keep fills ([`Self::keep`]) a borrow of the
     /// place of each entry, so the walk keeps each entry where the view holds
     /// it, with no array of slots copied out after it (docs/adr/0227,
-    /// amendment of 2026-12-22); and the keep of the bodies a borrow of the
-    /// place of each body (docs/adr/0180, D6, amendment of 2026-12-22). Read as
+    /// amendment of 2026-12-22); and beside them the places of the bodies, each
+    /// the identity and a borrow of the place of its body, as the variant of
+    /// the codec it is read by of the sum the chain's bodies state
+    /// ([`ChainBodiesPlan::place_of`], docs/adr/0180, D6, amendment of
+    /// 2026-12-25). Read as
     /// a value, each place is the local `_kept_{field}` the view's value is
     /// built of; read into the place its caller names (`in_place`), it is the
     /// view's own field there.
@@ -1964,14 +1840,27 @@ impl ChainNotes<'_> {
             ));
         }
         if self.keeps_bodies() {
+            let bodies = self.bodies.unwrap_or_else(|| {
+                panic!(
+                    "the view keeps in `{}` a body its codec reads, and no plan of the bodies \
+                     of its chain reached the print",
+                    self.bodies_kept
+                )
+            });
             let borrowed: Vec<String> = self
-                .bodies()
-                .map(|kept| format!("{}: &mut {}", kept.id, place(kept)))
+                .kept_bodies()
+                .map(|(kept, body)| {
+                    format!(
+                        "({:#x}, {}(&mut {}))",
+                        kept.identity,
+                        bodies.place_of(&body.codec.document),
+                        place(kept)
+                    )
+                })
                 .collect();
             made.push(format!(
-                "let {} = {} {{ {} }};",
-                self.bodies_kept.1,
-                self.bodies_kept.0,
+                "let mut {} = [{}];",
+                self.bodies_kept,
                 borrowed.join(", ")
             ));
         }
@@ -2664,6 +2553,68 @@ impl BodyCodec {
     fn view(&self) -> String {
         format!("<{} as {RUNTIME_CODEC}::ListWalk<0>>::Entry<'f>", self.walk)
     }
+
+    /// The variant `variant` of a sum of the places views keep bodies in
+    /// ([`bodies_kept_name`]) that holds the place of a body read by the
+    /// codec: a borrow of a `Maybe` of its view.
+    fn kept_variant_item(&self, variant: &str) -> [String; 2] {
+        [
+            format!("    /// A body read by `{}`.", self.document),
+            format!(
+                "    {variant}(&'n mut {RUNTIME_CODEC}::Maybe<{}>),",
+                self.view()
+            ),
+        ]
+    }
+
+    /// The arm `at` of a `ChainBodies::judge` that reads a body by the codec
+    /// and keeps its view where the walk's keep holds a place of the body's
+    /// identity for it (`judge_kept_body`), `place` the path of the variant
+    /// of the sum of the places that holds one ([`Self::kept_variant_item`]).
+    fn judged_and_kept(&self, at: &str, place: &str) -> String {
+        format!(
+            "            {at} => {RUNTIME_CODEC}::judge_kept_body::<{walk}>(reader, keep, |view| {{\n                \
+                 if let Some({place}(at)) = keeps.of(keep.id) {{\n                    \
+                     **at = view;\n                \
+                 }}\n            \
+             }}),",
+            walk = self.walk,
+        )
+    }
+
+    /// The arm `at` of a `ChainBodiesShown::read` that reads a body by the
+    /// codec, shows its view to the hook, only in the builds of the `cfg`
+    /// predicate `shown_in` where it names some, and keeps it as
+    /// [`Self::judged_and_kept`] does: one read of the body for both.
+    fn shown_and_kept(&self, at: &str, place: &str, shown_in: Option<&str>) -> String {
+        let cfg = shown_in
+            .map(|shown_in| format!("#[cfg({shown_in})]\n                    "))
+            .unwrap_or_default();
+        format!(
+            "            {at} => {RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)\n                \
+                 .map(|view| {{\n                    \
+                     {cfg}{RUNTIME_CODEC}::show_body(reader, hook, entry_of, &view, body);\n                    \
+                     if let Some({place}(at)) = keeps.of(entry_of.1) {{\n                        \
+                         at.set(view);\n                    \
+                     }}\n                \
+                 }}),",
+            walk = self.walk,
+        )
+    }
+}
+
+/// A codec the type that reads the bodies of chains reads some of them by
+/// ([`NumberedBodiesItem`]).
+struct NumberedCodec {
+    codec: BodyCodec,
+    /// The predicate of the `cfg` of the builds it is read in, `None` where it
+    /// is read in every build
+    /// ([`crate::forge::shared_chain_bodies::BuildGate::predicate`]).
+    read_in: Option<String>,
+    /// The variant of the sum of the places views keep bodies in
+    /// ([`bodies_kept_name`]) that holds one read by it, where a view of the
+    /// chains keeps one ([`kept_variants`]).
+    kept: Option<String>,
 }
 
 /// The type that reads the bodies of the known identities of chains
@@ -2678,10 +2629,8 @@ struct NumberedBodiesItem {
     name: String,
     /// Which chains' bodies it reads, as its documentation says it.
     codecs_of: String,
-    /// Each codec, in the order of its number, with the predicate of the
-    /// `cfg` of the builds it is read in, `None` where it is read in every
-    /// build ([`crate::forge::shared_chain_bodies::BuildGate::predicate`]).
-    codecs: Vec<(BodyCodec, Option<String>)>,
+    /// Each codec, in the order of its number.
+    codecs: Vec<NumberedCodec>,
     /// The number of the codec the body of each rank of each chain is read
     /// by, each chain's run once, end to end.
     table: Vec<u8>,
@@ -2699,12 +2648,17 @@ impl NumberedBodiesItem {
         numbered: &NumberedBodies,
         codec_of: impl Fn(&str) -> BodyCodec,
     ) -> Self {
+        let kept = kept_variants(numbered);
         Self {
             name,
             codecs_of,
             codecs: numbered
                 .codecs()
-                .map(|(document, read_in)| (codec_of(document), read_in.predicate()))
+                .map(|(document, read_in)| NumberedCodec {
+                    codec: codec_of(document),
+                    read_in: read_in.predicate(),
+                    kept: kept.get(document).cloned(),
+                })
                 .collect(),
             table: numbered.table(),
             chosen_by_sets: numbered.chosen_by_sets(),
@@ -2727,6 +2681,65 @@ pub(super) fn codec_bodies_name(type_name: &str) -> String {
 /// asked to be ([`numbered_bodies_item`]): `{Bodies}Hook`.
 pub(super) fn bodies_hook_name(bodies: &str) -> String {
     format!("{bodies}Hook")
+}
+
+/// The name of the sum of the places the views of the chains the type
+/// `bodies` reads keep their bodies in ([`numbered_bodies_item`],
+/// docs/adr/0180, D6, amendment of 2026-12-25): `{Bodies}Kept`.
+fn bodies_kept_name(bodies: &str) -> String {
+    format!("{bodies}Kept")
+}
+
+/// The codecs whose views the views of the chains `numbered` counts keep
+/// bodies as ([`NumberedBodies::keeps`]), each by its document's name with the
+/// variant of the sum of their places that holds one ([`bodies_kept_name`]):
+/// the document's name as a type's, its number after it where another such
+/// codec's is spelled alike.
+fn kept_variants(numbered: &NumberedBodies) -> std::collections::BTreeMap<String, String> {
+    let kept: Vec<(usize, &str, String)> = numbered
+        .codecs()
+        .enumerate()
+        .filter(|(_, (document, _))| numbered.keeps(document))
+        .map(|(number, (document, _))| {
+            let name = filters::to_pascal_case(document.to_string());
+            (number, document, name)
+        })
+        .collect();
+    kept.iter()
+        .map(|(number, document, name)| {
+            let alike = kept.iter().filter(|(_, _, other)| other == name).count();
+            let variant = if alike > 1 {
+                format!("{name}{number}")
+            } else {
+                name.clone()
+            };
+            (document.to_string(), variant)
+        })
+        .collect()
+}
+
+/// The `cfg` predicate of the builds any of `builds` is, each a predicate or
+/// `None` for every build; `None` where one of them is every build, or where
+/// there is none of them.
+fn cfg_any<'p>(builds: impl IntoIterator<Item = Option<&'p str>>) -> Option<String> {
+    let builds: Vec<&str> = builds.into_iter().collect::<Option<_>>()?;
+    cfg_of("any", &builds)
+}
+
+/// The `cfg` predicate `by` makes of the predicates `of`, each once, the one
+/// itself where they are one, and `None` where there is none.
+fn cfg_of(by: &str, of: &[&str]) -> Option<String> {
+    let mut once: Vec<&str> = Vec::new();
+    for predicate in of {
+        if !once.contains(predicate) {
+            once.push(predicate);
+        }
+    }
+    match once.as_slice() {
+        [] => None,
+        [one] => Some((*one).to_string()),
+        several => Some(format!("{by}({})", several.join(", "))),
+    }
 }
 
 /// The path of the bodies a chain that states an admission reads by where no
@@ -2766,28 +2779,18 @@ pub(super) struct ChainBodiesPlan {
     /// Where an entry's body starts within the bytes it occupies, which the
     /// chain's admission holds beside [`Self::at`].
     body_at: u32,
-    /// Whether the type is its codec's own, which no other codec's module
-    /// names.
+    /// Whether the type is of its codec's own module, which no other codec's
+    /// module names.
     own: bool,
-    /// The codec's own type, printed with the first of its chains that reads
-    /// by it.
+    /// What the codec's module prints of the type, where it is of that module:
+    /// the codec's own type, printed with the first of its chains that reads
+    /// by it, or the name a chain whose view keeps a body that its set reads
+    /// only in some builds reads by ([`gated_keeps_item`]).
     item: Option<String>,
-    /// The codecs the type reads a body by only in some builds, each by its
-    /// document's name with the predicate of the `cfg` of those builds
-    /// ([`NumberedBodies::codecs`]). The hook of the bodies asks for the view of
-    /// such a codec in those builds alone ([`numbered_bodies_item`]), so a read
-    /// outside the type that shows the view is under the same `cfg`
-    /// ([`Self::gate_of`]).
-    gated: Vec<(String, String)>,
-}
-
-/// The codecs `numbered` reads a body by only in some builds
-/// ([`ChainBodiesPlan::gated`]).
-fn gated_codecs(numbered: &NumberedBodies) -> Vec<(String, String)> {
-    numbered
-        .codecs()
-        .filter_map(|(document, read_in)| Some((document.to_string(), read_in.predicate()?)))
-        .collect()
+    /// The codecs whose views the views of the chains the type reads keep
+    /// bodies as, each by its document's name with the variant of the sum of
+    /// their places that holds one ([`kept_variants`], [`Self::place_of`]).
+    kept: std::collections::BTreeMap<String, String>,
 }
 
 /// How the bodies of the known identities of each chain of `m` that states an
@@ -2800,7 +2803,10 @@ fn gated_codecs(numbered: &NumberedBodies) -> Vec<(String, String)> {
 /// every codec the chain reads ([`set_bodies_item`]), and else by the type of
 /// the codec's own, whose table holds the runs of every such chain of the
 /// codec; a chain that reads none by the bodies its set prints where it prints
-/// them for its entry, and else by none. The validator refuses a body of no
+/// them for its entry, and else by none. A chain whose view keeps a body as the
+/// view of a codec the set reads only in some builds names a type of its own
+/// module, which is the set's in those builds ([`gated_keeps_item`]). The
+/// validator refuses a body of no
 /// codec import before anything is printed, so a body whose codec `imports`
 /// does not hold is a defect of the caller, which stops the print rather than
 /// leave the body unread.
@@ -2925,15 +2931,50 @@ pub(super) fn chain_bodies(
                 body_at,
                 own: false,
                 item: None,
-                gated: Vec::new(),
+                kept: std::collections::BTreeMap::new(),
             };
-            if let Some(read) = shared {
+            let of_set = set.chain_bodies(&entry.document_name);
+            if let (Some(read), Some(of_set)) = (shared, of_set) {
+                let variants = kept_variants(of_set);
+                // The codecs the chain's view keeps bodies as the views of, as
+                // the set reads them.
+                let mut kept: Vec<NumberedCodec> = Vec::new();
+                for alias in reads
+                    .iter()
+                    .flat_map(|reads| &reads.reads)
+                    .filter(|read| read.kept)
+                    .filter_map(|read| read.document.as_deref())
+                {
+                    let codec = codec_of(&f.id, alias);
+                    if kept.iter().any(|held| held.codec == codec) {
+                        continue;
+                    }
+                    let read_in = of_set
+                        .codecs()
+                        .find(|(document, _)| *document == codec.document)
+                        .and_then(|(_, read_in)| read_in.predicate());
+                    kept.push(NumberedCodec {
+                        read_in,
+                        kept: variants.get(&codec.document).cloned(),
+                        codec,
+                    });
+                }
+                let name = codec_bodies_name(&format!(
+                    "{}{}",
+                    filters::to_pascal_case(m.name.clone()),
+                    filters::to_pascal_case(f.id.clone())
+                ));
+                let gated = gated_keeps_item(&name, &f.id, (&set_path, &set_hook), &kept);
+                let bodies = if gated.is_some() {
+                    name
+                } else {
+                    set_path.clone()
+                };
                 return ChainBodiesPlan {
-                    gated: set
-                        .chain_bodies(&entry.document_name)
-                        .map(gated_codecs)
-                        .unwrap_or_default(),
-                    ..plan(set_path.clone(), Some(set_hook.clone()), read)
+                    own: gated.is_some(),
+                    item: gated,
+                    kept: variants,
+                    ..plan(bodies, Some(set_hook.clone()), read)
                 };
             }
             let Some(ranks) = own else {
@@ -2947,7 +2988,7 @@ pub(super) fn chain_bodies(
             ChainBodiesPlan {
                 own: true,
                 item: item.take(),
-                gated: gated_codecs(&numbered),
+                kept: kept_variants(&numbered),
                 ..plan(
                     own_name.clone(),
                     Some(bodies_hook_name(&own_name)),
@@ -2959,13 +3000,19 @@ pub(super) fn chain_bodies(
 }
 
 impl ChainBodiesPlan {
-    /// The predicate of the `cfg` of the builds the hook of the bodies asks for
-    /// the view of the codec `document` in; `None` where it asks in every build.
-    fn gate_of(&self, document: &str) -> Option<&str> {
-        self.gated
-            .iter()
-            .find(|(gated, _)| gated == document)
-            .map(|(_, read_in)| read_in.as_str())
+    /// The place of a body the view keeps as the view of the codec `document`,
+    /// as an expression makes it of a borrow of the place: the path of the
+    /// variant of the sum the type that reads the bodies states its keeps by
+    /// ([`bodies_kept_name`]).
+    fn place_of(&self, document: &str) -> String {
+        let variant = self.kept.get(document).unwrap_or_else(|| {
+            panic!(
+                "the view of the chain `{}` keeps a body as the view of `{document}`, which the \
+                 bodies `{}` keep none as",
+                self.field, self.bodies
+            )
+        });
+        format!("{}::{variant}", bodies_kept_name(&self.bodies))
     }
 
     /// The trait a hook of the bodies is asked to be at the lifetime
@@ -2987,9 +3034,12 @@ impl ChainBodiesPlan {
     }
 
     /// Whether the chain reads its bodies by the type of its set's module of
-    /// shared bodies, which its codec then hands up ([`set_bodies_item`]).
+    /// shared bodies, which its codec then hands up ([`set_bodies_item`]), in
+    /// every build or in those its set reads each body its view keeps in
+    /// ([`gated_keeps_item`]): it asks a hook to be the set's.
     pub(super) fn reads_by_the_set_s(&self) -> bool {
-        self.bodies == crate::forge::shared_bodies::path_of(SET_BODIES)
+        let of_set = crate::forge::shared_bodies::path_of(&bodies_hook_name(SET_BODIES));
+        self.hook.as_deref() == Some(of_set.as_str())
     }
 
     /// Where the chain's numbers start in the table of the type that reads its
@@ -3009,7 +3059,8 @@ impl ChainBodiesPlan {
 
     /// What the chain's module prints of how its bodies are read: the type
     /// of its codec's own that reads them, with the first chain that reads by
-    /// it.
+    /// it, or the name of the chain's own it reads its set's by
+    /// ([`gated_keeps_item`]).
     pub(super) fn item(&self) -> Option<&str> {
         self.item.as_deref()
     }
@@ -3046,7 +3097,17 @@ pub(super) fn set_bodies_item(
 /// walk, generic over nothing else, its view dropped; and the runtime's
 /// `ChainBodiesShown` for a hook of the bodies, whether the hook looks at any
 /// view (the `BodyHook::SHOWS` of each) and the same `match`, each arm the
-/// same read and its view shown to the hook (`show_body`). Each arm is under
+/// same read and its view shown to the hook (`show_body`).
+///
+/// Where a view of the chains keeps a body as its view, the type states what
+/// every such chain's walk is handed its places as (`ChainBodies::Keeps`,
+/// docs/adr/0180, D6, and docs/adr/0225, D7, amendments of 2026-12-25): the
+/// runtime's `KeptBodies` of one sum of the places ([`bodies_kept_name`]), a
+/// variant for each codec a view keeps a body as the view of, and the two
+/// arms of such a codec keep the view they read in the place of the body's
+/// identity ([`BodyCodec::judged_and_kept`]). Where none keeps one it is `()`.
+///
+/// Each arm is under
 /// the cfg of the builds it is read in, those its identities are known in and
 /// its module is compiled in ([`NumberedBodies`]). So a body is read once, by
 /// the code that knows its type, no function pointer stands for a read, and a
@@ -3070,18 +3131,42 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
     let mut judged: Vec<String> = Vec::new();
     let mut read: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for (number, (codec, read_in)) in item.codecs.iter().enumerate() {
+    let places = bodies_kept_name(name);
+    let mut variants: Vec<String> = Vec::new();
+    for (number, numbered) in item.codecs.iter().enumerate() {
+        let NumberedCodec {
+            codec,
+            read_in,
+            kept,
+        } = numbered;
         let body_hook = format!("{RUNTIME_CODEC}::BodyHook<'f, {}>", codec.view());
         names.push(format!("\"{}\"", codec.document));
-        let judge = format!(
-            "            {number} => {RUNTIME_CODEC}::judge_known_body::<{walk}>(reader),",
-            walk = codec.walk,
-        );
-        let show = format!(
-            "            {number} => {RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)\n                \
-             .map(|view| {RUNTIME_CODEC}::show_body(reader, hook, entry_of, &view, body)),",
-            walk = codec.walk,
-        );
+        let (judge, show) = match kept {
+            // docs/adr/0180, D6, amendment of 2026-12-25: a codec whose view a
+            // view of the chains keeps a body as is the one whose arm looks
+            // for the place the walk's keep holds of the body.
+            Some(variant) => {
+                variants.extend(read_in.as_ref().map(|read_in| format!("    #[cfg({read_in})]")));
+                variants.extend(codec.kept_variant_item(variant));
+                let place = format!("{places}::{variant}");
+                let at = number.to_string();
+                (
+                    codec.judged_and_kept(&at, &place),
+                    codec.shown_and_kept(&at, &place, None),
+                )
+            }
+            None => (
+                format!(
+                    "            {number} => {RUNTIME_CODEC}::judge_known_body::<{walk}>(reader),",
+                    walk = codec.walk,
+                ),
+                format!(
+                    "            {number} => {RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)\n                \
+                     .map(|view| {RUNTIME_CODEC}::show_body(reader, hook, entry_of, &view, body)),",
+                    walk = codec.walk,
+                ),
+            ),
+        };
         let Some(read_in) = read_in else {
             shown.push(format!("<H as {body_hook}>::SHOWS"));
             bounds.push(body_hook);
@@ -3135,9 +3220,21 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         read.push(show);
     }
     let bounds = bounds.join(" + ");
+    // The builds a body the view of a chain keeps is read in, every build where
+    // one is: the sum of their places holds a variant in no other.
+    let keeps = !variants.is_empty();
+    let kept_in = cfg_any(
+        item.codecs
+            .iter()
+            .filter(|codec| codec.kept.is_some())
+            .map(|codec| codec.read_in.as_deref()),
+    );
+    // The parameters by which a body is kept, read by the arm of a codec a view
+    // keeps one as the view of alone.
+    let unkept = if keeps { "" } else { "_" };
     // A build in which a codec is not read reads no body by it, so the
     // parameters only its arm reads are unread there.
-    let gated = item.codecs.iter().any(|(_, read_in)| read_in.is_some());
+    let gated = item.codecs.iter().any(|codec| codec.read_in.is_some());
     let unread = || {
         gated
             .then(|| "    #[allow(unused_variables)]".to_string())
@@ -3168,6 +3265,28 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         "#[allow(dead_code)]".to_string(),
         format!("pub enum {name} {{}}"),
         String::new(),
+    ]);
+    if keeps {
+        out.extend([
+            format!(
+                "/// Where the views of {} keep the bodies they keep as",
+                item.codecs_of
+            ),
+            "/// their views (docs/adr/0180, D6, amendment of 2026-12-25): a borrow of the"
+                .to_string(),
+            "/// place of one, by the codec whose view it holds. One sum for every such"
+                .to_string(),
+            "/// view, so each hands the walk of its chain a keep of one type.".to_string(),
+        ]);
+        out.extend(kept_in.iter().map(|kept_in| format!("#[cfg({kept_in})]")));
+        out.extend([
+            "#[allow(dead_code)]".to_string(),
+            format!("pub enum {places}<'n, 'f: 'n> {{"),
+        ]);
+        out.append(&mut variants);
+        out.extend(["}".to_string(), String::new()]);
+    }
+    out.extend([
         format!("impl {RUNTIME_CODEC}::ChainBodies for {name} {{"),
         format!(
             "    const CODECS: &'static [&'static str] = &[{}];",
@@ -3185,12 +3304,24 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         out.push("    const CHOSEN_BY_SETS: bool = false;".to_string());
     }
     out.push(String::new());
+    let none_kept = "    type Keeps<'n, 'f: 'n> = ();".to_string();
+    if keeps {
+        out.extend(
+            kept_in
+                .iter()
+                .map(|kept_in| format!("    #[cfg({kept_in})]")),
+        );
+        out.push(keeps_item(&places));
+        if let Some(kept_in) = &kept_in {
+            out.extend([format!("    #[cfg(not({kept_in}))]"), none_kept]);
+        }
+    } else {
+        out.push(none_kept);
+    }
+    out.push(String::new());
     out.extend(unread());
-    out.extend([
-        "    #[inline(always)]".to_string(),
-        format!("    fn judge(number: u8, reader: &mut {RUNTIME_CODEC}::SceReader<'_>) -> bool {{"),
-        "        match number {".to_string(),
-    ]);
+    out.extend(judge_signature(unkept));
+    out.push("        match number {".to_string());
     out.extend(judged);
     out.extend([
         "            _ => false,".to_string(),
@@ -3205,18 +3336,8 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         String::new(),
     ]);
     out.extend(unread());
-    out.extend([
-        "    #[inline(always)]".to_string(),
-        "    fn read(".to_string(),
-        format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
-        "        hook: &mut H,".to_string(),
-        format!("        entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),"),
-        "        number: u8,".to_string(),
-        "        body: &'f [u8],".to_string(),
-        "        refuse_unread: bool,".to_string(),
-        format!("    ) -> Result<(), {RUNTIME_CODEC}::Refusal> {{"),
-        "        match number {".to_string(),
-    ]);
+    out.extend(read_signature(unkept));
+    out.push("        match number {".to_string());
     out.extend(read);
     out.extend([
         "            _ => Ok(()),".to_string(),
@@ -3226,6 +3347,189 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         String::new(),
     ]);
     out.join("\n")
+}
+
+/// The `ChainBodies::Keeps` of a type of bodies whose views keep bodies in the
+/// places of the sum `places` ([`bodies_kept_name`]), as its impl states it.
+fn keeps_item(places: &str) -> String {
+    format!("    type Keeps<'n, 'f: 'n> = {RUNTIME_CODEC}::KeptBodies<'n, {places}<'n, 'f>>;")
+}
+
+/// The opening of the `ChainBodies::judge` of a type of bodies, the parameters
+/// by which a body is kept named with `unkept` before them: `_` where no arm
+/// of it keeps one.
+fn judge_signature(unkept: &str) -> [String; 7] {
+    [
+        "    #[inline(always)]".to_string(),
+        "    fn judge<'n, 'f: 'n>(".to_string(),
+        "        number: u8,".to_string(),
+        format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
+        format!("        {unkept}keeps: &mut Self::Keeps<'n, 'f>,"),
+        format!("        {unkept}keep: {RUNTIME_CODEC}::KeepBody,"),
+        "    ) -> bool {".to_string(),
+    ]
+}
+
+/// The opening of the `ChainBodiesShown::read` of a type of bodies, its keep
+/// named as [`judge_signature`] names it.
+fn read_signature(unkept: &str) -> [String; 13] {
+    [
+        "    #[inline(always)]".to_string(),
+        "    fn read<'n>(".to_string(),
+        format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
+        "        hook: &mut H,".to_string(),
+        format!("        entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),"),
+        "        number: u8,".to_string(),
+        "        body: &'f [u8],".to_string(),
+        "        refuse_unread: bool,".to_string(),
+        format!("        {unkept}keeps: &mut Self::Keeps<'n, 'f>,"),
+        format!("    ) -> Result<(), {RUNTIME_CODEC}::Refusal>"),
+        "    where".to_string(),
+        "        'f: 'n,".to_string(),
+        "    {".to_string(),
+    ]
+}
+
+/// The bodies of a chain whose view keeps a body as the view of a codec the
+/// bodies of its set, at the path `set`, read only in some builds, a hook of
+/// them being the trait at the path `hook` (docs/adr/0180, D6, amendment of
+/// 2026-12-25). A consumer may compile the module of the chain's codec in any
+/// build, and the field of a view is one of every build, so the body is read
+/// and kept in each; the set's bodies name the codec only in the builds the
+/// set's documents compile it in, where its module is
+/// ([`crate::forge::shared_chain_bodies::module_gates`]).
+///
+/// So the type the chain's rule names, `name`, is the set's in a build where
+/// the set reads by every codec of `kept`, the codecs the view keeps bodies
+/// as the views of: the chain is walked by the instance every chain of the set
+/// is walked by. In another build it is a type of this module's own, by the
+/// numbers of the set: it reads the bodies the view keeps by their codecs, each
+/// view shown to the hook only in the builds the hook asks for it in, and
+/// every other body as the set does. `None` where the set reads by every codec
+/// of `kept` in every build, and the chain's rule names the set's type.
+fn gated_keeps_item(
+    name: &str,
+    chain: &str,
+    (set, hook): (&str, &str),
+    kept: &[NumberedCodec],
+) -> Option<String> {
+    let gates: Vec<&str> = kept
+        .iter()
+        .filter_map(|codec| codec.read_in.as_deref())
+        .collect();
+    let on = cfg_of("all", &gates)?;
+    let places = bodies_kept_name(name);
+    let of_set = format!("<{set} as {RUNTIME_CODEC}::ChainBodies>");
+    let mut variants: Vec<String> = Vec::new();
+    let mut numbers: Vec<String> = Vec::new();
+    let mut judged: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    for (at, numbered) in kept.iter().enumerate() {
+        let variant = numbered.kept.as_deref().unwrap_or_else(|| {
+            panic!(
+                "the chain `{chain}` keeps a body as the view of `{}`, which its set keeps \
+                 none as",
+                numbered.codec.document
+            )
+        });
+        variants.extend(numbered.codec.kept_variant_item(variant));
+        let number = format!("KEPT_{at}");
+        numbers.push(format!(
+            "        const {number}: u8 = {RUNTIME_CODEC}::codec_number({of_set}::CODECS, \"{}\");",
+            numbered.codec.document
+        ));
+        let place = format!("{places}::{variant}");
+        judged.push(numbered.codec.judged_and_kept(&number, &place));
+        read.push(
+            numbered
+                .codec
+                .shown_and_kept(&number, &place, numbered.read_in.as_deref()),
+        );
+    }
+    let mut out = vec![
+        format!("/// The bodies of the chain `{chain}`: those of its set, in a build whose set"),
+        "/// reads every body the view keeps as its view (docs/adr/0180, D6, amendment of"
+            .to_string(),
+        "/// 2026-12-25), so the chain is walked by the walk of every chain of the set."
+            .to_string(),
+        format!("#[cfg({on})]"),
+        "#[allow(dead_code)]".to_string(),
+        format!("pub type {name} = {set};"),
+        String::new(),
+        "/// Where the view keeps those bodies: the places of its set, in such a build."
+            .to_string(),
+        format!("#[cfg({on})]"),
+        "#[allow(dead_code)]".to_string(),
+        format!(
+            "pub type {places}<'n, 'f> = {}<'n, 'f>;",
+            bodies_kept_name(set)
+        ),
+        String::new(),
+        format!("/// The bodies of the chain `{chain}` in a build whose set names no codec of"),
+        "/// some body the view keeps: the bodies it keeps read by their codecs here, and"
+            .to_string(),
+        "/// every other as its set reads it.".to_string(),
+        format!("#[cfg(not({on}))]"),
+        "#[allow(dead_code)]".to_string(),
+        format!("pub enum {name} {{}}"),
+        String::new(),
+        "/// Where the view keeps those bodies, in such a build.".to_string(),
+        format!("#[cfg(not({on}))]"),
+        "#[allow(dead_code)]".to_string(),
+        format!("pub enum {places}<'n, 'f: 'n> {{"),
+    ];
+    out.append(&mut variants);
+    out.extend([
+        "}".to_string(),
+        String::new(),
+        format!("#[cfg(not({on}))]"),
+        format!("impl {RUNTIME_CODEC}::ChainBodies for {name} {{"),
+        format!("    const CODECS: &'static [&'static str] = {of_set}::CODECS;"),
+        format!("    const NUMBERS: &'static [u8] = {of_set}::NUMBERS;"),
+        format!("    const CHOSEN_BY_SETS: bool = {of_set}::CHOSEN_BY_SETS;"),
+        String::new(),
+        keeps_item(&places),
+        String::new(),
+    ]);
+    out.extend(judge_signature(""));
+    out.extend(numbers.iter().cloned());
+    out.push("        match number {".to_string());
+    out.append(&mut judged);
+    out.extend([
+        format!("            _ => {of_set}::judge(number, reader, &mut Default::default(), keep),"),
+        "        }".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        String::new(),
+        format!("#[cfg(not({on}))]"),
+        format!(
+            "impl<'f, H: ?Sized + {hook}<'f>> {RUNTIME_CODEC}::ChainBodiesShown<'f, H> for {name} {{"
+        ),
+        format!(
+            "    const SHOWN: bool = <{set} as {RUNTIME_CODEC}::ChainBodiesShown<'f, H>>::SHOWN;"
+        ),
+        String::new(),
+    ]);
+    out.extend(read_signature(""));
+    out.append(&mut numbers);
+    out.push("        match number {".to_string());
+    out.append(&mut read);
+    out.extend([
+        format!("            _ => <{set} as {RUNTIME_CODEC}::ChainBodiesShown<'f, H>>::read("),
+        "                reader,".to_string(),
+        "                hook,".to_string(),
+        "                entry_of,".to_string(),
+        "                number,".to_string(),
+        "                body,".to_string(),
+        "                refuse_unread,".to_string(),
+        "                &mut Default::default(),".to_string(),
+        "            ),".to_string(),
+        "        }".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        String::new(),
+    ]);
+    Some(out.join("\n"))
 }
 
 /// How a view's scan reads where the chain whose rule is `rule` ends, off the
@@ -3315,12 +3619,11 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
         Some(view) => format!("{view}<'_>"),
         None => notes.entry.to_string(),
     };
-    // docs/adr/0180, D6, amendment of 2026-12-22: the keep of the bodies the
-    // view keeps as their views is a type of the keep too, which a keep of no
-    // body leaves at its default.
-    let bodies = if notes.keeps_bodies() { ", _" } else { "" };
+    // docs/adr/0225, D7, amendment of 2026-12-25: what the keep keeps bodies
+    // in is the type the chain's bodies state for every chain of the set,
+    // whether this view keeps one or not, which the walk it is handed to names.
     let keep = format!(
-        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _{bodies}> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
+        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _, _> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
         args = list.start_args(),
         kept = notes.keep(),
     );
@@ -3606,10 +3909,8 @@ mod tests {
             ranked: Vec::new(),
             kept: vec![kept("shm", 0x4), kept("value", 0x43)],
             slots: chain_slots_local("exts"),
-            bodies_kept: (
-                chain_bodies_kept_name("codec", "exts"),
-                chain_bodies_kept_local("exts"),
-            ),
+            bodies: None,
+            bodies_kept: chain_bodies_kept_local("exts"),
             admit: None,
             entry,
         };
@@ -3637,24 +3938,44 @@ mod tests {
         );
     }
 
-    /// docs/adr/0180, D6, amendment of 2026-12-22: a body the view keeps as
-    /// its view is kept in a slot after those of the entries it keeps, whatever
-    /// the order its admission states them in; its place is made none and
-    /// borrowed by the keep of the bodies, which no array of slots holds; and
-    /// that keep reads it by the codec its field names, falling back to the
-    /// chain's bodies for any other codec and any other slot.
+    /// The codec of the document `name` of a set, as its bodies name it.
+    fn body_codec(name: &str) -> BodyCodec {
+        BodyCodec {
+            walk: format!(
+                "super::{name}::{}Walk",
+                filters::to_pascal_case(name.to_string())
+            ),
+            document: name.to_string(),
+        }
+    }
+
+    /// docs/adr/0180, D6, amendments of 2026-12-22 and 2026-12-25: a body the
+    /// view keeps as its view is no entry it keeps, so the site's rule names no
+    /// slot for it, whatever the order the admission states them in; its place
+    /// is made none and borrowed beside the slots, by its identity and as the
+    /// variant of its codec of the sum the chain's bodies state, which the keep
+    /// hands the walk.
     ///
-    /// Turns red where `ChainNotes::slotted` numbers a body among the entries,
-    /// where `ChainNotes::kept_slots` puts a body in the slots of the entries
-    /// or leaves its place unmade, where `ChainNotes::keep` hands the walk no
-    /// keep of the bodies, or where `kept_bodies_item` keeps another slot or
-    /// keeps the view of a body read by another codec than its field's.
+    /// Turns red where `ChainNotes::rule_places` numbers a body among the
+    /// entries, where `ChainNotes::kept_slots` puts a body in the slots of the
+    /// entries, leaves its place unmade or names it by another identity or
+    /// variant, or where `ChainNotes::keep` hands the walk no place of the
+    /// bodies or hands some for a view that keeps none.
     #[test]
-    fn a_body_kept_as_its_view_is_kept_in_a_slot_after_the_entries() {
+    fn a_body_kept_as_its_view_is_kept_by_its_identity_and_in_no_slot() {
         let entry = "m::EntryView<'a>";
-        let stamp = BodyCodec {
-            walk: "super::stamp::StampWalk".to_string(),
-            document: "stamp".to_string(),
+        let plan = ChainBodiesPlan {
+            field: "exts".to_string(),
+            bodies: "super::shared_bodies::SetBodies".to_string(),
+            hook: Some("super::shared_bodies::SetBodiesHook".to_string()),
+            at: Some(0),
+            body_at: 1,
+            own: false,
+            item: None,
+            kept: std::collections::BTreeMap::from([
+                ("other".to_string(), "Other".to_string()),
+                ("stamp".to_string(), "Stamp".to_string()),
+            ]),
         };
         let notes = ChainNotes {
             local: chain_notes_local("exts"),
@@ -3666,7 +3987,7 @@ mod tests {
                     identity: 0x41,
                     entry: entry.to_string(),
                     body: Some(KeptBody {
-                        codec: stamp,
+                        codec: body_codec("stamp"),
                         view: "super::stamp::StampView<'a>".to_string(),
                     }),
                 },
@@ -3678,24 +3999,23 @@ mod tests {
                 },
             ],
             slots: chain_slots_local("exts"),
-            bodies_kept: (
-                chain_bodies_kept_name("codec_one", "exts"),
-                chain_bodies_kept_local("exts"),
-            ),
+            bodies: Some(&plan),
+            bodies_kept: chain_bodies_kept_local("exts"),
             admit: Some(("ADMIT_ONE".to_string(), 3)),
             entry,
         };
-        assert!(notes.keeps_bodies());
         assert_eq!(
             notes.rule_places().0.map(|run| run.expr),
             Some(
-                "Self::ADMITS[Self::ADMIT_ONE as usize].kept_by_rank::<3>(&[(0x2, 0), (0x41, 1)])"
-                    .to_string()
+                "Self::ADMITS[Self::ADMIT_ONE as usize].kept_by_rank::<3>(&[(0x2, 0)])".to_string()
             )
         );
         assert_eq!(
             notes.keep(),
-            ".keeping(&mut _slots_exts).keeping_bodies(_bodies_exts)"
+            format!(
+                ".keeping(&mut _slots_exts)\
+                 .keeping_bodies({RUNTIME_CODEC}::KeptBodies::new(&mut _bodies_exts))"
+            )
         );
         let entry_ty = format!("{RUNTIME_CODEC}::Maybe<{entry}>");
         let body_ty = format!("{RUNTIME_CODEC}::Maybe<super::stamp::StampView<'a>>");
@@ -3705,7 +4025,8 @@ mod tests {
                 "_out.stamp = {RUNTIME_CODEC}::Maybe::none();\n        \
                  _out.shm = {RUNTIME_CODEC}::Maybe::none();\n        \
                  let mut _slots_exts: [&mut {entry_ty}; 1] = [&mut _out.shm];\n        \
-                 let _bodies_exts = CodecOneExtsKept {{ stamp: &mut _out.stamp }};"
+                 let mut _bodies_exts = \
+                 [(0x41, super::shared_bodies::SetBodiesKept::Stamp(&mut _out.stamp))];"
             ))
         );
         assert_eq!(
@@ -3714,61 +4035,207 @@ mod tests {
                 "let mut _kept_stamp: {body_ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
                  let mut _kept_shm: {entry_ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
                  let mut _slots_exts: [&mut {entry_ty}; 1] = [&mut _kept_shm];\n        \
-                 let _bodies_exts = CodecOneExtsKept {{ stamp: &mut _kept_stamp }};"
+                 let mut _bodies_exts = \
+                 [(0x41, super::shared_bodies::SetBodiesKept::Stamp(&mut _kept_stamp))];"
             ))
         );
-        let plan = ChainBodiesPlan {
-            field: "exts".to_string(),
-            bodies: "super::shared_bodies::SetBodies".to_string(),
-            hook: Some("super::shared_bodies::SetBodiesHook".to_string()),
-            at: Some(0),
-            body_at: 1,
-            own: false,
-            item: None,
-            gated: Vec::new(),
-        };
-        let item = kept_bodies_item(&notes, &plan).expect("the view keeps a body");
-        // The view is shown in every build where the hook asks for it in every
-        // build, and under the hook's own condition where it asks in some.
-        let show = "                    ::sce_forge_runtime::codec::show_body(";
-        assert!(item.contains(&format!("?;\n{show}")), "{item}");
-        let gated = ChainBodiesPlan {
-            gated: vec![
-                ("other".to_string(), "feature = \"other\"".to_string()),
-                ("stamp".to_string(), "feature = \"stamps\"".to_string()),
-            ],
-            ..plan.clone()
-        };
-        let gated = kept_bodies_item(&notes, &gated).expect("the view keeps a body");
-        assert!(
-            gated.contains(&format!(
-                "?;\n                    #[cfg(feature = \"stamps\")]\n{show}"
-            )),
-            "{gated}"
-        );
-        for said in [
-            "struct CodecOneExtsKept<'k, 'a> {\n    \
-             stamp: &'k mut ::sce_forge_runtime::codec::Maybe<super::stamp::StampView<'a>>,\n}",
-            "impl<'k, 'a, H: ?Sized + super::shared_bodies::SetBodiesHook<'a>> \
-             ::sce_forge_runtime::codec::KeepsBodies<'a, H> for CodecOneExtsKept<'k, 'a> {",
-            "const SLOTS: usize = 1;",
-            "(1..2).contains(&slot)",
-            "            1 => {",
-            "<super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS,\n                    \
-             \"stamp\",",
-            "::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)?;",
-            "self.stamp.set(view);",
-            "*self.stamp = ::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)\n",
-        ] {
-            assert!(item.contains(said), "{said}\n--- in ---\n{item}");
-        }
         let plain = ChainNotes {
             kept: notes.kept[1..].to_vec(),
             ..notes
         };
-        assert!(!plain.keeps_bodies());
-        assert_eq!(kept_bodies_item(&plain, &plan), None);
         assert_eq!(plain.keep(), ".keeping(&mut _slots_exts)");
+        assert_eq!(
+            plain.kept_slots(true),
+            Some(format!(
+                "_out.shm = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _slots_exts: [&mut {entry_ty}; 1] = [&mut _out.shm];"
+            ))
+        );
+    }
+
+    /// The type that reads the bodies of the chains of a set by the codecs
+    /// `codecs`, each by its document's name, the builds it is read in and the
+    /// variant of the place of a body kept as its view.
+    fn numbered(codecs: &[(&str, Option<&str>, Option<&str>)]) -> String {
+        numbered_bodies_item(&NumberedBodiesItem {
+            name: "SetBodies".to_string(),
+            codecs_of: "the chains of the set".to_string(),
+            codecs: codecs
+                .iter()
+                .map(|(name, read_in, kept)| NumberedCodec {
+                    codec: body_codec(name),
+                    read_in: read_in.map(str::to_string),
+                    kept: kept.map(str::to_string),
+                })
+                .collect(),
+            table: vec![0],
+            chosen_by_sets: false,
+        })
+    }
+
+    /// docs/adr/0225, D7, amendment of 2026-12-25: the bodies of a set state
+    /// one sum of the places its views keep bodies in, a variant for each codec
+    /// a view keeps one as the view of, which every chain of the set hands its
+    /// walk a keep of; the arm of such a codec keeps the view it read, and the
+    /// arm of any other, and every arm of a set no view of which keeps a body,
+    /// is the read it was. A codec read only in some builds has its variant and
+    /// its arms in those, and where no build reads one in every build, the sum
+    /// is of those builds alone and the keep of the others is none.
+    ///
+    /// Turns red where `numbered_bodies_item` states a sum where no view keeps
+    /// a body, leaves a kept codec out of it, looks for the place of a body in
+    /// the arm of a codec no view keeps one as the view of, or states a variant
+    /// or the sum in a build that reads no body by its codec.
+    #[test]
+    fn the_bodies_of_a_set_state_one_sum_of_the_places_its_views_keep_bodies_in() {
+        let none = numbered(&[("stamp", None, None), ("unit", None, None)]);
+        for said in [
+            "    type Keeps<'n, 'f: 'n> = ();\n",
+            "        _keeps: &mut Self::Keeps<'n, 'f>,\n        _keep: ::sce_forge_runtime::codec::KeepBody,\n",
+            "            0 => ::sce_forge_runtime::codec::judge_known_body::<super::stamp::StampWalk>(reader),\n",
+        ] {
+            assert!(none.contains(said), "{said}\n--- in ---\n{none}");
+        }
+        assert!(!none.contains("SetBodiesKept"), "{none}");
+
+        let one = numbered(&[("stamp", None, Some("Stamp")), ("unit", None, None)]);
+        for said in [
+            "pub enum SetBodiesKept<'n, 'f: 'n> {\n    \
+             /// A body read by `stamp`.\n    \
+             Stamp(&'n mut ::sce_forge_runtime::codec::Maybe<\
+             <super::stamp::StampWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>),\n}\n",
+            "    type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;\n",
+            "        keeps: &mut Self::Keeps<'n, 'f>,\n        keep: ::sce_forge_runtime::codec::KeepBody,\n",
+            "            0 => ::sce_forge_runtime::codec::judge_kept_body::<super::stamp::StampWalk>(reader, keep, |view| {\n                \
+             if let Some(SetBodiesKept::Stamp(at)) = keeps.of(keep.id) {\n                    \
+             **at = view;\n                }\n            }),\n",
+            "            1 => ::sce_forge_runtime::codec::judge_known_body::<super::unit::UnitWalk>(reader),\n",
+            "            0 => ::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)\n                \
+             .map(|view| {\n                    \
+             ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);\n                    \
+             if let Some(SetBodiesKept::Stamp(at)) = keeps.of(entry_of.1) {\n                        \
+             at.set(view);\n                    }\n                }),\n",
+            "            1 => ::sce_forge_runtime::codec::read_known_body::<super::unit::UnitWalk>(body, refuse_unread)\n                \
+             .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),\n",
+        ] {
+            assert!(one.contains(said), "{said}\n--- in ---\n{one}");
+        }
+        assert!(!one.contains("#[cfg("), "{one}");
+
+        let gated = numbered(&[
+            ("stamp", Some("feature = \"stamps\""), Some("Stamp")),
+            ("unit", None, None),
+            ("zint", Some("feature = \"zints\""), Some("Zint")),
+        ]);
+        let any = "any(feature = \"stamps\", feature = \"zints\")";
+        for said in [
+            format!("#[cfg({any})]\n#[allow(dead_code)]\npub enum SetBodiesKept<'n, 'f: 'n> {{\n"),
+            "    #[cfg(feature = \"zints\")]\n    /// A body read by `zint`.\n    Zint("
+                .to_string(),
+            format!("    #[cfg({any})]\n    type Keeps<'n, 'f: 'n> = ::sce_forge_runtime"),
+            format!("    #[cfg(not({any}))]\n    type Keeps<'n, 'f: 'n> = ();\n"),
+        ] {
+            assert!(gated.contains(&said), "{said}\n--- in ---\n{gated}");
+        }
+        // One read in every build is kept in every build.
+        let either = numbered(&[
+            ("stamp", None, Some("Stamp")),
+            ("zint", Some("feature = \"zints\""), Some("Zint")),
+        ]);
+        assert!(
+            either.contains("\n#[allow(dead_code)]\npub enum SetBodiesKept<'n, 'f: 'n> {")
+                && !either.contains("cfg(feature = \"zints\")]\n#[allow(dead_code)]\npub enum")
+                && !either.contains("type Keeps<'n, 'f: 'n> = ();"),
+            "{either}"
+        );
+    }
+
+    /// docs/adr/0180, D6, amendment of 2026-12-25: a chain whose view keeps a
+    /// body its set reads only in some builds reads by a name of its own, the
+    /// set's type in those builds, so its walk is the walk of every chain of
+    /// the set, and in any other a type that reads the bodies the view keeps by
+    /// their codecs, by the numbers of the set, each shown to the hook only in
+    /// the builds the hook asks for it in, and every other body as the set. A
+    /// chain whose kept bodies its set reads in every build has no such name.
+    ///
+    /// Turns red where `gated_keeps_item` prints a name for a chain every build
+    /// reads the kept bodies of, or a type of the chain's own in a build its
+    /// set reads them all in, where that type shows a body in a build the hook
+    /// asks for no view of it in, or where it reads any other body than the
+    /// kept by another way than the set's.
+    #[test]
+    fn a_kept_body_its_set_reads_in_some_builds_is_read_by_a_name_of_its_chain() {
+        let kept = |name: &str, variant: &str, read_in: Option<&str>| NumberedCodec {
+            codec: body_codec(name),
+            read_in: read_in.map(str::to_string),
+            kept: Some(variant.to_string()),
+        };
+        let item = |kept: &[NumberedCodec]| {
+            gated_keeps_item(
+                "CodecOneExtsBodies",
+                "exts",
+                ("super::shared::SetBodies", "super::shared::SetBodiesHook"),
+                kept,
+            )
+        };
+        assert_eq!(item(&[kept("stamp", "Stamp", None)]), None);
+        assert_eq!(item(&[]), None);
+        let printed = item(&[
+            kept("stamp", "Stamp", Some("feature = \"stamps\"")),
+            kept("unit", "Unit", None),
+        ])
+        .expect("the set reads the stamp only in some builds");
+        let on = "feature = \"stamps\"";
+        for said in [
+            format!(
+                "#[cfg({on})]\n#[allow(dead_code)]\n\
+                 pub type CodecOneExtsBodies = super::shared::SetBodies;\n"
+            ),
+            format!(
+                "#[cfg({on})]\n#[allow(dead_code)]\n\
+                 pub type CodecOneExtsBodiesKept<'n, 'f> = super::shared::SetBodiesKept<'n, 'f>;\n"
+            ),
+            format!("#[cfg(not({on}))]\n#[allow(dead_code)]\npub enum CodecOneExtsBodies {{}}\n"),
+            "        const KEPT_0: u8 = ::sce_forge_runtime::codec::codec_number(\
+             <super::shared::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS, \
+             \"stamp\");\n"
+                .to_string(),
+            "            KEPT_0 => ::sce_forge_runtime::codec::judge_kept_body::<super::stamp::StampWalk>("
+                .to_string(),
+            format!(
+                "                    #[cfg({on})]\n                    \
+                 ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);\n"
+            ),
+            // The unit, which the hook asks for in every build, is shown in
+            // every one.
+            "::read_known_body::<super::unit::UnitWalk>(body, refuse_unread)\n                \
+             .map(|view| {\n                    ::sce_forge_runtime::codec::show_body("
+                .to_string(),
+            "            _ => <super::shared::SetBodies as ::sce_forge_runtime::codec::ChainBodies>\
+             ::judge(number, reader, &mut Default::default(), keep),\n"
+                .to_string(),
+            "            _ => <super::shared::SetBodies as \
+             ::sce_forge_runtime::codec::ChainBodiesShown<'f, H>>::read(\n"
+                .to_string(),
+            "impl<'f, H: ?Sized + super::shared::SetBodiesHook<'f>> \
+             ::sce_forge_runtime::codec::ChainBodiesShown<'f, H> for CodecOneExtsBodies {\n"
+                .to_string(),
+        ] {
+            assert!(printed.contains(&said), "{said}\n--- in ---\n{printed}");
+        }
+        // Two codecs of two features: the set reads both where both hold.
+        let both = item(&[
+            kept("stamp", "Stamp", Some("feature = \"stamps\"")),
+            kept("zint", "Zint", Some("feature = \"zints\"")),
+        ])
+        .expect("the set reads both only in some builds");
+        assert!(
+            both.contains(
+                "#[cfg(not(all(feature = \"stamps\", feature = \"zints\")))]\n#[allow(dead_code)]\n\
+                 pub enum CodecOneExtsBodies {}\n"
+            ),
+            "{both}"
+        );
     }
 
     /// The codec of the conformance resource `name`.

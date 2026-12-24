@@ -1018,10 +1018,12 @@ fn corpus(codec: &str) -> Vec<serde_json::Value> {
 /// it. Held over every row of the corpus of the message, whose timestamp is
 /// kept so, and of the request, whose target is.
 ///
-/// Turns red where the keep of the bodies `kept_bodies_item` of `rust_view.rs`
-/// prints keeps a body other than the last kept entry's, reads it by another
-/// codec, or keeps one where the corpus keeps none; or where the runtime's
-/// `keep_entry_body` hands a body other than the entry's past its header.
+/// Turns red where the arms `numbered_bodies_item` of `rust_view.rs` prints for
+/// the codecs a view keeps a body as the view of keep a body other than the
+/// last kept entry's, or keep it by another identity; where
+/// `ChainNotes::kept_slots` names the place of a body by another codec or
+/// identity; or where the runtime's `judge_entry_body` hands a body other than
+/// the entry's past its header, or keeps one where the corpus keeps none.
 #[test]
 fn a_kept_body_is_the_body_of_the_entry_the_corpus_keeps_under_every_set() {
     let push_sets: [(&str, &'static AdmissionSet); 3] = [

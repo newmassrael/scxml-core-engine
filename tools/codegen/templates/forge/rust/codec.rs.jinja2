@@ -1076,7 +1076,9 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {# docs/adr/0225, D7, amendment of 2026-12-20 and fifth amendment: where the
    codec's set is its document alone, the type that reads the bodies of every
    chain of the codec, by the numbers each chain's admission holds, printed
-   with the first chain that reads one. #}
+   with the first chain that reads one; and where a view keeps a body its set
+   reads only in some builds, the name its chain reads its set's bodies by
+   (docs/adr/0180, D6, amendment of 2026-12-25). #}
 {% if field.view_chain_bodies is defined %}
 {{ field.view_chain_bodies }}
 {% endif %}
@@ -1088,13 +1090,6 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_site_rule is defined and not view_table_route %}
 
 {{ field.view_chain_site_rule }}
-{% endif %}
-{# docs/adr/0180, D6, amendment of 2026-12-22: the keep of the bodies a view
-   keeps of the chain as their views, which its read hands the walk beside the
-   slots of its entries. A view that keeps one is no table (`lower_with`). #}
-{% if field.view_chain_bodies_kept is defined %}
-
-{{ field.view_chain_bodies_kept }}
 {% endif %}
 {% endfor %}
 {# The walk the form held in place of a hot body scans a chain with a walk of

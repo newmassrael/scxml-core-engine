@@ -423,7 +423,7 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
         ".placing(CodecChainAdmitChains::PLACES_".to_string(),
         format!(", {runtime}NO_PLACES));"),
         format!(
-            "let mut _keep: {runtime}Kept<'_, {entry}, 0, _, _> = {runtime}Kept::new([])\
+            "let mut _keep: {runtime}Kept<'_, {entry}, 0, _, _, _> = {runtime}Kept::new([])\
              .keeping(&mut _slots_extensions).heading(&mut _first);"
         ),
     ] {

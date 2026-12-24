@@ -118,10 +118,15 @@
 //! amendment), the shapes a consumer's chains take: twelve chains over one
 //! entry codec and four over another, which hands each entry one input, each
 //! ruled by its entries' mark and reserving an encoding, most reading no body,
-//! some keeping entries in slots, one noting a kind and one held to a law. All
-//! are handed [`Observer`], which reads each entry's header and body and
-//! stores them, and whose `BodyHook`s are empty. The script holds that the
-//! image holds no read of a body generic over it, and prints each instance of
+//! some keeping entries in slots, one noting a kind and one held to a law. Of
+//! the twelve, two keep the body of the stamp as its view, one keeps the body
+//! of the origin, and nine keep none. All are handed [`Observer`], which reads
+//! each entry's header and body and stores them, and whose `BodyHook`s are
+//! empty. The script holds that the twelve are walked by one instance of the
+//! walker, whatever bodies their views keep (docs/adr/0225, D7, amendment of
+//! 2026-12-25), that the four, whose walks are types of their chains, are
+//! walked by two once equal functions are folded, and that the image holds no
+//! read of a body generic over the hook, and prints each instance of
 //! the walker, the judgements and the reads of a body, with their bytes, at
 //! both profiles, and their disassembly where it is asked for.
 //!

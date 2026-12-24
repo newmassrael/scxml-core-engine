@@ -59,6 +59,12 @@ pub(crate) struct KnownBodyAliases {
     /// Each other codec a set of the document reads it by (docs/adr/0199,
     /// amendment of 2026-12-10), in the order the sets name them.
     pub(crate) sets: Vec<String>,
+    /// Whether the view of the chain's codec keeps the body as the view of the
+    /// codec the document names ([`TlvKnown::keeps_its_body`], docs/adr/0180,
+    /// D6, amendment of 2026-12-22).
+    ///
+    /// [`TlvKnown::keeps_its_body`]: crate::forge::model::TlvKnown::keeps_its_body
+    pub(crate) kept: bool,
 }
 
 /// The reads of the bodies of the known identities of a chain
@@ -109,6 +115,12 @@ pub(crate) fn chain_body_reads(
             Some((spans.whole(known.id, known.mandatory), body.codec.as_str()))
         })
         .collect();
+    let keeps = |id: u64| {
+        admission
+            .known
+            .iter()
+            .any(|known| known.keeps_its_body() && spans.whole(known.id, known.mandatory) == id)
+    };
     let reads: Vec<KnownBodyAliases> = spans
         .known
         .iter()
@@ -125,6 +137,7 @@ pub(crate) fn chain_body_reads(
                 feature: known.feature.clone(),
                 document: known.body.clone(),
                 sets,
+                kept: keeps(known.id),
             })
         })
         .collect();
@@ -330,10 +343,19 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
 /// rank, each distinct run once ([`Self::hold`]): laid end to end, they are
 /// the table the type that reads the bodies prints, and each chain's admission
 /// holds where its own run starts ([`Self::place_of`]).
+///
+/// And it holds which of the codecs a view of a chain added keeps a body as
+/// the view of ([`Self::keeps`]): the type that reads the bodies prints one
+/// sum of the places such views are kept in, so every view hands the walk of
+/// its chain a keep of one type, and what a view keeps asks for no instance of
+/// the walker (docs/adr/0225, D7, amendment of 2026-12-25).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NumberedBodies {
     /// Each codec, by its document's name.
     codecs: BTreeMap<String, BuildGate>,
+    /// The codecs whose view the view of a chain added keeps a body as, by
+    /// their documents' names.
+    kept: BTreeSet<String>,
     /// The numbers of each chain that reads a body, by rank, each distinct run
     /// once, in their order.
     runs: BTreeSet<Vec<u8>>,
@@ -364,6 +386,10 @@ impl NumberedBodies {
                 };
                 self.codecs.entry(document).or_default().or(&read_in);
             }
+            if read.kept {
+                self.kept
+                    .extend(read.document.as_deref().and_then(&document_of));
+            }
             self.chosen_by_sets |= !read.sets.is_empty();
         }
     }
@@ -373,6 +399,12 @@ impl NumberedBodies {
     /// amendment): where none does, the read of a body asks no set.
     pub(crate) fn chosen_by_sets(&self) -> bool {
         self.chosen_by_sets
+    }
+
+    /// Whether the view of a chain added keeps a body as the view of the codec
+    /// whose document is named `document` ([`KnownBodyAliases::kept`]).
+    pub(crate) fn keeps(&self, document: &str) -> bool {
+        self.kept.contains(document)
     }
 
     /// Each codec read only in the builds its module is compiled in, by the
@@ -599,6 +631,7 @@ mod tests {
                     feature: feature.map(str::to_string),
                     document: document.map(str::to_string),
                     sets: sets.iter().map(|alias| (*alias).to_string()).collect(),
+                    kept: false,
                 })
                 .collect(),
         }
@@ -650,6 +683,37 @@ mod tests {
         assert!(bodies.chosen_by_sets());
         bodies.add(&chain(&[(2, None, Some("info"), &[])]), document_of);
         assert!(bodies.chosen_by_sets());
+    }
+
+    /// The codecs a view of the set keeps a body as the view of are those a
+    /// kept identity's document names, by their documents' names, whichever
+    /// chain keeps one: not one another chain reads a body of the same rank
+    /// by, one a set names for a kept identity, or one an alias names no codec
+    /// of the set by.
+    ///
+    /// Turns red where `NumberedBodies::add` takes the codec a set names for
+    /// a kept identity as one its body is kept as, forgets the codec one
+    /// chain keeps where a later chain keeps none, or takes the codec of an
+    /// identity the view keeps no body of.
+    #[test]
+    fn the_codecs_a_body_is_kept_as_the_view_of_are_those_a_kept_identity_s_document_names() {
+        let mut keeping = chain(&[
+            (0, None, Some("zid"), &["info"]),
+            (1, None, Some("unit"), &[]),
+            (2, None, Some("unknown"), &[]),
+        ]);
+        keeping.reads[0].kept = true;
+        keeping.reads[2].kept = true;
+        let mut bodies = NumberedBodies::default();
+        bodies.add(&keeping, document_of);
+        bodies.add(&chain(&[(0, None, Some("zid"), &[])]), document_of);
+        let kept: Vec<&str> = bodies
+            .codecs()
+            .map(|(document, _)| document)
+            .filter(|document| bodies.keeps(document))
+            .collect();
+        assert_eq!(kept, ["codec_zid"]);
+        assert!(!bodies.keeps("codec_unknown"));
     }
 
     /// A codec read only for identities known under build features is read

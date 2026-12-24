@@ -9159,8 +9159,8 @@ views again.
   chain `..` keeps the body of the identity `..` as its view (keep="..")". Every build reads and writes it by its
   printed body. A build that lists it as a table (`ColdCodecs::Tables`) generates it printed, as it does a chain
   placed by identity.
-- **`Kept` takes a keeper of bodies as its sixth type, and `ChainHook::walk` takes it.** `Kept<'n, E, K, J, F, B =
-  NoBodies>`; `.keeping_bodies(keeper)` makes `B` the keeper's type, which implements `KeepsBodies<'f, H>`. A
+- **`Kept` takes a keeper of bodies as its sixth type, and `ChainHook::walk` takes it** (replaced by the next section).
+  `Kept<'n, E, K, J, F, B = NoBodies>`; `.keeping_bodies(keeper)` makes `B` the keeper's type, which implements `KeepsBodies<'f, H>`. A
   generated read binds its keep as `Kept<'_, E, K, _, _, _>` where it keeps a body. An override of `ChainHook::walk`,
   and every call of `walk_chain_with`, names the new parameter:
 
@@ -9192,6 +9192,72 @@ views again.
 
   `KeepsBodies` and `NoBodies` are in `sce_forge_runtime::codec`. A walk written by hand that keeps no body hands a
   keep made by `Kept::new`, whose keeper is `NoBodies`, and needs nothing else.
+
+## A Rust view hands its walk the places of the bodies it keeps (ADR 0225, D7, tenth amendment)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, no verdict, and no field of a view:
+what the section above says a field holds stands. Generate the codecs again, with the runtime of the same commit: the
+views and the set's bodies name types of it that are new, and the runtime no longer has those the views named before.
+
+- **Which bodies a view keeps is data, not a type of its own.** Before, each view that keeps a body had a keeper type,
+  `{Codec}{Chain}Kept`, and the walker `walk_chain_with` had an instance for each. Now the set's bodies state one type
+  (`ChainBodies::Keeps`), and what a view keeps asks for no walker of its own, so an image that reads chains that keep
+  bodies holds fewer walkers; by how many bytes it shrinks is for its consumer to measure.
+  Nothing in a program that calls the generated reads changes.
+- **An override of `ChainHook::walk` takes the keep's sixth type from the rule's admission,** and
+  `walk_chain_with` loses the parameter it inferred:
+
+  ```rust
+  // Was:
+  fn walk<W, A, const K: usize>(
+      &mut self,
+      reader: &mut SceReader<'f>,
+      rule: ChainSiteRule<A>,
+      keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>,
+  ) -> u32
+  where /* as before */
+  {
+      walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
+  }
+
+  // Now:
+  fn walk<W, A, const K: usize>(
+      &mut self,
+      reader: &mut SceReader<'f>,
+      rule: ChainSiteRule<A>,
+      keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, KeepsOf<'_, 'f, A>>,
+  ) -> u32
+  where /* as before */
+  {
+      walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+  }
+  ```
+
+  `KeepsOf` is in `sce_forge_runtime::codec`. `NoBodies`, `keep_entry_body` and `KeepsBodies`' `KEEPS`, `SLOTS` and
+  `keep` are gone. A keep made by `Kept::new` keeps no body, as before.
+- **A hand-written `ChainBodies`** states what the views keep its bodies in, and its reads are handed it. One whose
+  chains keep no body states `()`:
+
+  ```rust
+  impl ChainBodies for Bodies {
+      // READS, CODECS and NUMBERS as before.
+      type Keeps<'n, 'f: 'n> = ();
+      fn judge<'n, 'f: 'n>(
+          number: u8,
+          reader: &mut SceReader<'f>,
+          _keeps: &mut Self::Keeps<'n, 'f>,
+          _keep: KeepBody,
+      ) -> bool {
+          match number { 0 => judge_known_body::<BodyWalk>(reader), _ => false }
+      }
+  }
+  ```
+
+  `ChainBodiesShown::read` is `fn read<'n>(.., keeps: &mut Self::Keeps<'n, 'f>) .. where 'f: 'n`. `judge_entry_body`,
+  `read_entry_body` and a walk written by hand that calls them hand it on; `body_step`, which keeps no body, is called
+  as before.
+- **`KnownBody` gains `by_document`,** the number of the codec the document reads the body by, beside `number`, the
+  codec the reader's set reads it by.
 
 ## A Rust read names its chains' admission as a type (ADR 0225, D7, ninth amendment)
 

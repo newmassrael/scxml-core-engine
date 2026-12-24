@@ -32,8 +32,8 @@
 use core::marker::PhantomData;
 
 use crate::chain::{
-    walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst,
-    KeepsBodies, Kept,
+    walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst, KeepsOf,
+    Kept,
 };
 use crate::codec::CodecError;
 use crate::law::Judge;
@@ -312,13 +312,15 @@ pub trait ChainHook<'f, E: ?Sized> {
     /// identities are read (`Admits::Bodies`, [`ChainSiteRule::read_body`]):
     /// each is read once, after the entry's judgement and before the entry is
     /// shown, and its view shown to this hook ([`BodyHook`]); a walker of the
-    /// hook's own takes that step alike.
+    /// hook's own takes that step alike. They name besides what `keep` keeps
+    /// the bodies the chain's view keeps as their views in ([`KeepsOf`]), one
+    /// type for every chain of the set, which the runtime's walkers fill.
     #[inline(always)]
     fn walk<W, A, const K: usize>(
         &mut self,
         reader: &mut SceReader<'f>,
         rule: ChainSiteRule<A>,
-        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>,
+        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, KeepsOf<'_, 'f, A>>,
     ) -> u32
     where
         Self: Sized,
@@ -327,7 +329,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, Self>,
     {
-        walk_chain_with::<W, Self, A::Walked, _, K>(reader, self, rule.walked(), keep)
+        walk_chain_with::<W, Self, A::Walked, K>(reader, self, rule.walked(), keep)
     }
 }
 

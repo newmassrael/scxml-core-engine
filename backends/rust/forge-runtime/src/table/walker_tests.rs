@@ -16,7 +16,7 @@ use super::*;
 use crate::__private::Sealed;
 use crate::chain::{
     judge_known_body, read_known_body, show_body, ChainAdmit, ChainBodies, ChainBodiesShown,
-    ChainEnd, ChainScanTable, KeptEntry, KeptPlaces, Repeat, NO_PLACE,
+    ChainEnd, ChainScanTable, KeepBody, KeptEntry, KeptPlaces, Repeat, NO_PLACE,
 };
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
@@ -2764,7 +2764,14 @@ impl ChainBodies for HopBodies {
     const CODECS: &'static [&'static str] = &["hop_value"];
     const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-    fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+    type Keeps<'n, 'f: 'n> = ();
+
+    fn judge<'n, 'f: 'n>(
+        number: u8,
+        reader: &mut SceReader<'f>,
+        _keeps: &mut Self::Keeps<'n, 'f>,
+        _keep: KeepBody,
+    ) -> bool {
         match number {
             0 => judge_known_body::<HopValueWalk>(reader),
             _ => false,
@@ -2775,14 +2782,18 @@ impl ChainBodies for HopBodies {
 impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for HopBodies {
     const SHOWN: bool = H::SHOWS;
 
-    fn read(
+    fn read<'n>(
         reader: &mut SceReader<'f>,
         hook: &mut H,
         entry_of: (&'static ChainSite, u64),
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
-    ) -> Result<(), Refusal> {
+        _keeps: &mut Self::Keeps<'n, 'f>,
+    ) -> Result<(), Refusal>
+    where
+        'f: 'n,
+    {
         match number {
             0 => read_known_body::<HopValueWalk>(body, refuse_unread)
                 .map(|view| show_body(reader, hook, entry_of, &view, body)),

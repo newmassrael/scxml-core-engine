@@ -1052,15 +1052,15 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
 /// an identity its document reads by a codec holds the body's view, which no
 /// table's walker reads, so the codec is printed in a build that makes tables
 /// and its unit says why by the chain, the identity and its keep; its field
-/// holds the view of the body's codec, kept by the keep of the bodies the view
-/// prints, beside the slots of the entries it keeps. An identity known under a
+/// holds the view of the body's codec, its place handed the walk by the
+/// identity beside the slots of the entries it keeps. An identity known under a
 /// feature keeps its entry, as a field a build may leave out does (the tail
 /// precedent of D6), so its field's type is the entry's.
 ///
 /// Turns red where `read_of` of `rust_table.rs` lays a table out for a chain
 /// that keeps a body as its view, where `kept_fields` of `rust_view.rs` types
 /// the field by the entry or keeps the body of an identity known under a
-/// feature, or where `keep` hands the walk no keep of the bodies.
+/// feature, or where `keep` hands the walk no place of the body.
 #[test]
 fn a_view_that_keeps_a_body_as_its_view_is_printed_where_a_build_makes_tables() {
     let (code, _) = flat_rust_cold(&chain(
@@ -1078,8 +1078,14 @@ fn a_view_that_keeps_a_body_as_its_view_is_printed_where_a_build_makes_tables() 
             .to_string(),
         format!("pub one_ext: {RUNTIME}Maybe<super::codec_zenoh_ext_zint::CodecZenohExtZintView>,"),
         format!("pub shm_ext: {RUNTIME}Maybe<{entry}>,"),
-        "struct PushMessageExtsKept<'k> { one_ext: &'k mut".to_string(),
-        ".keeping(&mut _slots_exts).keeping_bodies(_bodies_exts)".to_string(),
+        format!(
+            "let mut _bodies_exts = \
+             [(0x1, {SET_BODIES}Kept::CodecZenohExtZint(&mut _out.one_ext))];"
+        ),
+        format!(
+            ".keeping(&mut _slots_exts)\
+             .keeping_bodies({RUNTIME}KeptBodies::new(&mut _bodies_exts))"
+        ),
     ] {
         assert!(
             code.contains(&said),

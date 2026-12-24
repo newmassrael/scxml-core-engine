@@ -611,62 +611,7 @@ pub type CodecWalksOneBExtensionsWalk = super::codec_walks_entry::CodecWalksEntr
 /// its entries are shown to a hook at, and the places of its scan, of what
 /// it admits and of the slot and the kind its view keeps and notes the
 /// entry of each rank by, which the view's read hands the walk of its hook.
-const CODEC_WALKS_ONE_B_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_B_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_3654C761ED727CFA).placing(super::shared_bodies::SetChains::PLACES_C6D020C606F31499, ::sce_forge_runtime::codec::NO_PLACES));
-
-
-/// The keep of the bodies the view keeps of the chain as their views
-/// (docs/adr/0180, D6, amendment of 2026-12-22): each the view of the
-/// codec its field names, read once where the walk reads the body.
-struct CodecWalksOneBExtensionsKept<'k, 'a> {
-    stamp: &'k mut ::sce_forge_runtime::codec::Maybe<super::codec_walks_stamp::CodecWalksStampView<'a>>,
-}
-
-impl<'k, 'a, H: ?Sized + super::shared_bodies::SetBodiesHook<'a>> ::sce_forge_runtime::codec::KeepsBodies<'a, H> for CodecWalksOneBExtensionsKept<'k, 'a> {
-    const KEEPS: bool = true;
-    const SLOTS: usize = 1;
-
-    #[inline(always)]
-    fn keeps(&self, slot: usize) -> bool {
-        (0..1).contains(&slot)
-    }
-
-    #[inline(always)]
-    fn keep(
-        &mut self,
-        frame: &mut ::sce_forge_runtime::codec::SceReader<'a>,
-        hook: &mut H,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        number: u8,
-        body: &'a [u8],
-        refuse_unread: bool,
-        slot: usize,
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        match slot {
-            0 => {
-                const NUMBER: u8 = ::sce_forge_runtime::codec::codec_number(
-                    <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS,
-                    "codec_walks_stamp",
-                );
-                if number == NUMBER {
-                    let view = ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(body, refuse_unread)?;
-                    ::sce_forge_runtime::codec::show_body(frame, hook, entry_of, &view, body);
-                    self.stamp.set(view);
-                } else {
-                    <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodiesShown<'a, H>>::read(
-                        frame, hook, entry_of, number, body, refuse_unread,
-                    )?;
-                    *self.stamp = ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(body, refuse_unread)
-                        .ok()
-                        .into();
-                }
-                Ok(())
-            }
-            _ => <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodiesShown<'a, H>>::read(
-                frame, hook, entry_of, number, body, refuse_unread,
-            ),
-        }
-    }
-}
+const CODEC_WALKS_ONE_B_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_B_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_3654C761ED727CFA));
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -764,13 +709,13 @@ impl<'a> CodecWalksOneBView<'a> {
             raw[0]
         };
         _out.stamp = ::sce_forge_runtime::codec::Maybe::none();
-        let _bodies_extensions = CodecWalksOneBExtensionsKept { stamp: &mut _out.stamp };
+        let mut _bodies_extensions = [(0x41, super::shared_bodies::SetBodiesKept::CodecWalksStamp(&mut _out.stamp))];
         #[allow(clippy::needless_late_init)]
         let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>;
         {
             let _rest = cursor.rest();
             let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).keeping_bodies(_bodies_extensions).heading(&mut _first);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).keeping_bodies(::sce_forge_runtime::codec::KeptBodies::new(&mut _bodies_extensions)).heading(&mut _first);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, CODEC_WALKS_ONE_B_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));

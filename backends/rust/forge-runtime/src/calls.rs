@@ -29,15 +29,12 @@ pub(crate) enum Body {
     EntryJudged,
     /// `read_entry_body`, the body step of a hook that shows a body.
     EntryRead,
-    /// `keep_entry_body`, the body step of an entry whose body the view keeps
-    /// as its view.
-    EntryKept,
     /// `SceReader::since`, the bytes an entry occupies.
     Since,
 }
 
 /// How many bodies [`Body`] names.
-const BODIES: usize = 7;
+const BODIES: usize = 6;
 
 std::thread_local! {
     /// The calls of each body on this thread since the last [`take`]: each

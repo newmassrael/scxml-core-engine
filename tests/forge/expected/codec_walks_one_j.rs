@@ -661,8 +661,8 @@ impl<'a> CodecWalksOneJView<'a> {
     /// this view's sites; it answers the fields it read, which this view holds.
     #[inline(always)]
     pub fn read_with<H: CodecWalksOneJHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
-        let super::shared_bodies::ShapedViewD5895C3DC850C09B { kind, extensions, trailer, } =
-            super::shared_bodies::ShapedViewD5895C3DC850C09B::read_with(cursor, CODEC_WALKS_ONE_J_EXTENSIONS_SITE_RULE, _hook);
+        let super::shared_bodies::ShapedView62A90D1063F82D32 { kind, extensions, trailer, } =
+            super::shared_bodies::ShapedView62A90D1063F82D32::read_with(cursor, CODEC_WALKS_ONE_J_EXTENSIONS_SITE_RULE, _hook);
         Self { kind, extensions, trailer, }
     }
 

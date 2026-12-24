@@ -164,6 +164,8 @@
 - Amended 2026-12-22 (section "Amendment of 2026-12-22"): D6's field of a kept identity whose body the document reads
   by a codec, and which no feature gates, holds that codec's view of the body, read once by the walk; an observer's
   read keeps none, and such a codec is printed in every build.
+- Amended 2026-12-25 (section "Amendment of 2026-12-25"): D6's body kept as its view is kept in a place its read hands
+  the walk as data, of one type for the bodies of its set, so a view that keeps one asks for no walker of its own.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
@@ -759,7 +761,8 @@ walk reads.
   keeps a body as its view is therefore no table of its value's layout. Its unit says why, naming the chain, the
   identity and its keep, as it does for `place="by-identity"` and `tail`, and every build prints it. A build that asks
   for tables of every cold codec (`ColdCodecs::Tables`) generates it printed and does not refuse it.
-- **The keep holds a keeper of bodies as a type.** `Kept<'n, E, K, J, F, B = NoBodies>`, and
+- **The keep holds a keeper of bodies as a type** (replaced by the amendment of 2026-12-25).
+  `Kept<'n, E, K, J, F, B = NoBodies>`, and
   `Kept::keeping_bodies(keeper)` makes `B` the keeper's type. A keeper implements `KeepsBodies<'f, H>`: whether
   it keeps a body (`KEEPS`, `false` for `NoBodies` alone, so a walk that keeps no body holds no test of it), how
   many slots it holds after the slots of the entries (`SLOTS`), and `keep`, which reads, shows and keeps the body
@@ -777,12 +780,12 @@ walk reads.
   this. For every row of the corpus of `codec_admission_push` and `codec_admission_request` and every set that reads
   the row, it checks the Rust field against the codec's read of the body of the entry `binary_model.py` keeps. That
   is the place every other lane's harness holds its kept accessor to.
-- **What it costs.** The walk of a view that keeps a body as its view calls `keep_entry_body`, one function out of
-  line for each keeper and hook, once for each entry of such an identity, in place of `judge_entry_body` or
-  `read_entry_body`. The runtime's test counts those calls: one keep and no judgement or read for each such entry. It
+- **What it costs** (replaced by the amendment of 2026-12-25). The walk of a view that keeps a body as its view calls
+  `keep_entry_body`, one function out of line for each keeper and hook, once for each entry of such an identity, in
+  place of `judge_entry_body` or `read_entry_body`. The runtime's test counts those calls: one keep and no judgement or read for each such entry. It
   counts calls, not instructions. The image's size and instructions are the consumer's to measure.
 - **Tests.** The runtime's `a_body_the_view_keeps_is_kept_as_its_view_by_the_walks_one_read`; the generator's
-  `a_body_kept_as_its_view_is_kept_in_a_slot_after_the_entries` and `a_body_kept_as_its_view_keeps_the_codec_printed`;
+  `a_body_kept_as_its_view_is_kept_by_its_identity_and_in_no_slot` and `a_body_kept_as_its_view_keeps_the_codec_printed`;
   `a_view_that_keeps_a_body_as_its_view_is_printed_where_a_build_makes_tables` and
   `a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents`, which compiles and runs a set whose
   set reads the body by the unit while the document reads it by a ZInt; and in `forge_chain_admission_sets.rs`,
@@ -791,6 +794,32 @@ walk reads.
   an identity a codec reads the body of. The catalog's `codec_admission_push` and `codec_admission_request` hold no
   golden; the conformance build generates them. No other backend's output, no byte a codec reads or writes, and no
   verdict.
+
+## Amendment of 2026-12-25: the places of the kept bodies are data of one type for a set
+
+The amendment of 2026-12-22 made the keeper of bodies a type of the keep, one printed for each view that keeps a body.
+The walker is generic over the keep, so each such view was an instance of the walker and of the step that keeps, and a
+downstream consumer measured three thumbv7em images 5,792, 8,048 and 7,952 bytes larger than at its earlier pin, for
+the 320 and 154 bytes of the second read it had asked to be rid of. ADR 0225, D7, tenth amendment, records the
+measurement, the repair, and what it was weighed against. This section states what it changes here.
+
+- **What a field holds does not change.** An identity that states `keep` and `body` and no `feature` is kept as its
+  body's view, by the one read that judges it. The feature rule, the set that names another codec, the observer's read
+  that keeps none, and the codec that is no table stand as the amendment of 2026-12-22 states them.
+- **How it is kept.** A view's read that keeps bodies holds a local array of pairs, each the identity and a borrow of the
+  field, or of the local its value is built of, as an arm of the sum its set's bodies state
+  (`let mut _bodies_extensions = [(0x41, SetBodiesKept::CodecWalksStamp(&mut _out.stamp))];`), and hands it to the
+  keep by `.keeping_bodies(KeptBodies::new(&mut _bodies_extensions))`. The arm of the body step that reads the body by
+  its codec finds the identity there and moves the view into the place. An identity whose entry is kept keeps its slot by rank;
+  one whose body is kept has none.
+- **Which name states it.** `ChainBodies::Keeps`, on the bodies the chains of the set's entry codec are admitted by. A
+  set none of whose views keeps a body states `()`, and its chains print what they printed.
+- **What it costs.** No instance of the walker and no body step more for a view that keeps a body. The body step's arm of
+  a kept codec holds the search of the places and a move. The keep holds the places in the frame of the read that keeps,
+  an identity and a borrow for each.
+- **What moves.** The Rust text of every view that reads a chain over an entry whose set keeps a body, of the module of
+  the set's bodies, and of a view that reads a chain at all, whose local keep's type gains the place it names for the
+  places. No other backend's output, no byte a codec reads or writes, and no verdict.
 
 ## Order of the changes
 

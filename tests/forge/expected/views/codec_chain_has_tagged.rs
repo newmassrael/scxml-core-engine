@@ -974,7 +974,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
             let _rest = cursor.rest();
             let mut _first = None;
             let mut _judge = ::sce_forge_runtime::codec::NoteKinds::<Asked, 2>::new(&mut _notes_entries);
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first).judging(&mut _judge);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first).judging(&mut _judge);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, 0>(_hook, cursor, CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));

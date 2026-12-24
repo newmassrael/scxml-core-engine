@@ -49,9 +49,12 @@
 //! tests entry by entry, one [`Judge`] as a trait object (docs/adr/0195), whose
 //! callees are the law's [`crate::law::Judging`] and the runtime's
 //! `NoteKinds`, none of which reads the frame, so a tool that bounds the stack
-//! resolves it by the impls of [`Judge`] a generated tree holds. A chain whose
-//! rule is no such data is scanned by [`walk_chain`], instantiated at its rule
-//! as a type, and handed the same keep.
+//! resolves it by the impls of [`Judge`] a generated tree holds. It hands the
+//! read of a body the places the view keeps bodies as their views in, data
+//! too, of one type for every chain of a set ([`ChainBodies::Keeps`],
+//! [`KeptBodies`]), so a view that keeps a body asks for no walker of its own.
+//! A chain whose rule is no such data is scanned by [`walk_chain`],
+//! instantiated at its rule as a type, and handed the same keep.
 //!
 //! Both read through the frame's reader (docs/adr/0128): every read is total
 //! and the first refusal sticks, so the loop tests the failure at its head and
@@ -536,15 +539,42 @@ pub trait ChainBodies {
     /// a body of a chain read by such a type is read as one that names none.
     const CHOSEN_BY_SETS: bool = true;
 
+    /// What a view keeps the bodies of a chain read by this type as their
+    /// views in (`<sce:known keep body>`, docs/adr/0180, D6, amendments of
+    /// 2026-12-22 and 2026-12-25), for a keep of the lifetime `'n` and a frame
+    /// of `'f`: `()` where no view of the set keeps one, and else
+    /// [`KeptBodies`] of a sum of the set's own, one arm for each codec whose
+    /// view a view of the set keeps a body as, which borrows the place that
+    /// view is kept in.
+    ///
+    /// One type for the set and not one for each view that keeps a body, so
+    /// the keep of every chain walked at this type is of one type
+    /// ([`Kept`], [`KeepsOf`]) and what a view keeps asks for no instance of
+    /// the walker: which bodies it keeps, and where, is data its site hands the
+    /// walk, as the slots of its entries are.
+    type Keeps<'n, 'f: 'n>: KeepsBodies;
+
     /// Read the body `reader` holds, as a frame of its own, by the codec
-    /// numbered `number`, and drop the view: `true` where a codec has the
-    /// number, which leaves its refusal in `reader`, and `false` where none
-    /// does, which reads nothing. What the read of the body is judged by is
-    /// its caller's ([`judge_entry_body`]), one copy for every codec, so each
-    /// arm is the read of its codec's view and nothing else, as the read of a
-    /// known body was before the sets chose a codec (docs/adr/0225, D7,
-    /// seventh amendment).
-    fn judge(number: u8, reader: &mut SceReader<'_>) -> bool;
+    /// numbered `number`, and keep its view where `keeps` holds a place of the
+    /// identity `keep` names for a view of that codec, and drop it elsewhere:
+    /// `true` where a codec has the number, which leaves its refusal in
+    /// `reader`, and `false` where none does, which reads nothing. What the
+    /// read of the body is judged by is its caller's ([`judge_entry_body`]),
+    /// one copy for every codec, so the arm of a codec no view keeps a body by
+    /// is the read of its view and nothing else ([`judge_known_body`]), as the
+    /// read of a known body was before the sets chose a codec (docs/adr/0225,
+    /// D7, seventh amendment), and the arm of one a view keeps a body by looks
+    /// for its place besides ([`judge_kept_body`]).
+    ///
+    /// That the frame outlives the keep is stated, and not left to the type of
+    /// `keeps`: a keep that borrows nothing of the frame, as `()` is, implies
+    /// it of neither.
+    fn judge<'n, 'f: 'n>(
+        number: u8,
+        reader: &mut SceReader<'f>,
+        keeps: &mut Self::Keeps<'n, 'f>,
+        keep: KeepBody,
+    ) -> bool;
 }
 
 impl ChainBodies for () {
@@ -553,10 +583,104 @@ impl ChainBodies for () {
     const NUMBERS: &'static [u8] = &[];
     const CHOSEN_BY_SETS: bool = false;
 
+    type Keeps<'n, 'f: 'n> = ();
+
     #[inline(always)]
-    fn judge(_number: u8, _reader: &mut SceReader<'_>) -> bool {
+    fn judge<'n, 'f: 'n>(
+        _number: u8,
+        _reader: &mut SceReader<'f>,
+        _keeps: &mut Self::Keeps<'n, 'f>,
+        _keep: KeepBody,
+    ) -> bool {
         false
     }
+}
+
+/// What the views of a set keep the bodies of its chains as their views in
+/// ([`ChainBodies::Keeps`]): `()`, in which none of them keeps one, or
+/// [`KeptBodies`]. Its default keeps nothing, the keep of a view that keeps
+/// no body of its chain and of a read that hands none ([`body_step`]).
+pub trait KeepsBodies: Default {
+    /// Whether the view keeps the body of the entry of the identity `id`,
+    /// whole, as its view.
+    fn keeps(&self, id: u64) -> bool;
+}
+
+impl KeepsBodies for () {
+    #[inline(always)]
+    fn keeps(&self, _id: u64) -> bool {
+        false
+    }
+}
+
+/// The places a view keeps the bodies of one chain as their views in
+/// (docs/adr/0180, D6, amendment of 2026-12-25): each an identity, whole, and
+/// the place the view of its entry's body is kept in, a borrow of the view's
+/// field or of the local its value is built of, as an arm of `P`, the sum of
+/// the borrows a set's views keep bodies in, one arm for each codec whose view
+/// one of them keeps ([`ChainBodies::Keeps`]).
+///
+/// It is data the site hands the walk beside the slots of its entries
+/// ([`Kept::keeping_bodies`]), of one type for the set. The walk reads none
+/// of it: the one body step of the set, out of line, looks for the entry's
+/// identity among the places where the codec it reads the body by is one a
+/// view of the set keeps, so a chain that keeps no body holds a length of 0
+/// and its walk no test of it.
+pub struct KeptBodies<'n, P> {
+    places: &'n mut [(u64, P)],
+}
+
+impl<'n, P> KeptBodies<'n, P> {
+    /// The keep of the bodies of the identities of `places`, each in its
+    /// place, which the caller makes none before the walk.
+    #[inline]
+    pub fn new(places: &'n mut [(u64, P)]) -> Self {
+        Self { places }
+    }
+
+    /// The place the view keeps the body of the entry of the identity `id`,
+    /// whole, in; `None` where it keeps none. An arm of a codec's read keeps
+    /// the view in it where it is the arm of that codec, and nowhere where it
+    /// is another's, which a set that names a codec for the identity may read
+    /// the body by.
+    pub fn of(&mut self, id: u64) -> Option<&mut P> {
+        self.places
+            .iter_mut()
+            .find_map(|(kept, place)| (*kept == id).then_some(place))
+    }
+}
+
+impl<P> Default for KeptBodies<'_, P> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            places: Default::default(),
+        }
+    }
+}
+
+impl<P> KeepsBodies for KeptBodies<'_, P> {
+    fn keeps(&self, id: u64) -> bool {
+        self.places.iter().any(|(kept, _)| *kept == id)
+    }
+}
+
+/// How the read of a body that no hook is shown keeps its view
+/// ([`ChainBodies::judge`], [`judge_kept_body`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepBody {
+    /// The identity of the body's entry, whole, whose place among those the
+    /// view keeps bodies in is the body's ([`KeptBodies::of`]).
+    pub id: u64,
+    /// Whether the set the read is judged by refuses the bytes a body leaves
+    /// unread, so a body that leaves some is not read whole.
+    pub refuse_unread: bool,
+    /// Whether the place is left none where the codec does not read the body
+    /// whole: so where the body was read by another codec a set names for its
+    /// identity, whose refusal alone is the entry's, and is read again by the
+    /// codec of the view the place holds. Elsewhere a body not read whole
+    /// refuses the frame, and the place stays as it was.
+    pub none_where_refused: bool,
 }
 
 /// The number of the codec whose document is named `codec` among `codecs`,
@@ -616,32 +740,40 @@ pub trait ChainBodiesShown<'f, H: ?Sized>: ChainBodies {
 
     /// Read the body `body` of the entry of the identity `entry_of.1`, whole,
     /// of the chain at `entry_of.0` by the codec numbered `number`, the
-    /// bytes it leaves unread refused where `refuse_unread` holds, and show
-    /// its view to `hook`: `Err` where the body is refused; `Ok` where it is
-    /// read whole or no codec has the number. What the hook refuses is
-    /// recorded in `reader`, the frame's.
-    fn read(
+    /// bytes it leaves unread refused where `refuse_unread` holds, show its
+    /// view to `hook`, and keep it where `keeps` holds a place of the
+    /// identity for a view of that codec: `Err` where the body is refused,
+    /// which keeps nothing; `Ok` where it is read whole or no codec has the
+    /// number. What the hook refuses is recorded in `reader`, the frame's.
+    fn read<'n>(
         reader: &mut SceReader<'f>,
         hook: &mut H,
         entry_of: (&'static ChainSite, u64),
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
-    ) -> Result<(), Refusal>;
+        keeps: &mut Self::Keeps<'n, 'f>,
+    ) -> Result<(), Refusal>
+    where
+        'f: 'n;
 }
 
 impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
     const SHOWN: bool = false;
 
     #[inline(always)]
-    fn read(
+    fn read<'n>(
         _reader: &mut SceReader<'f>,
         _hook: &mut H,
         _entry_of: (&'static ChainSite, u64),
         _number: u8,
         _body: &'f [u8],
         _refuse_unread: bool,
-    ) -> Result<(), Refusal> {
+        _keeps: &mut Self::Keeps<'n, 'f>,
+    ) -> Result<(), Refusal>
+    where
+        'f: 'n,
+    {
         Ok(())
     }
 }
@@ -656,7 +788,8 @@ impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
 /// Generic over the walk alone, out of line: one function for each body
 /// codec, whatever the chains, the entries and the hooks that read a body by
 /// it, as the read of a body was before a hook was shown one. Its caller shows
-/// the view to a hook that looks at it ([`show_body`]) or drops it.
+/// the view to a hook that looks at it ([`show_body`]) and keeps it where the
+/// chain's view does ([`KeptBodies::of`]), or drops it.
 #[inline(never)]
 pub fn read_known_body<'f, W>(body: &'f [u8], refuse_unread: bool) -> Result<W::Entry<'f>, Refusal>
 where
@@ -680,7 +813,36 @@ pub fn judge_known_body<W: ListWalk<0>>(reader: &mut SceReader<'_>) -> bool {
     true
 }
 
-/// What a body read by `part` is judged by ([`read_known_body`]): its
+/// [`judge_known_body`] of a codec whose view a view of the set keeps a body
+/// as (docs/adr/0180, D6, amendment of 2026-12-25): the view the one read of
+/// the body answers handed to `set`, which keeps it where the chain's view
+/// keeps the body of the entry's identity as a view of this codec
+/// ([`KeptBodies::of`]) and drops it elsewhere. Handed only where the codec
+/// reads the body whole, and none in its place where it does not and `keep`
+/// asks for that ([`KeepBody::none_where_refused`]). The judgement of the body
+/// is still its caller's. In place, as [`judge_known_body`] is, and `set` in
+/// it: the arm writes what it keeps where it keeps it, and nothing is handed a
+/// function.
+#[inline(always)]
+pub fn judge_kept_body<'f, W: ListWalk<0>>(
+    reader: &mut SceReader<'f>,
+    keep: KeepBody,
+    set: impl FnOnce(Maybe<W::Entry<'f>>),
+) -> bool {
+    let view = W::read(reader, &[]);
+    let whole = body_verdict(reader, keep.refuse_unread).is_ok();
+    if whole || keep.none_where_refused {
+        set(if whole {
+            Maybe::some(view)
+        } else {
+            Maybe::none()
+        });
+    }
+    true
+}
+
+/// What a body read by `part` is judged by ([`read_known_body`],
+/// [`judge_entry_body`]): its
 /// codec's refusal, and the bytes it leaves unread where `refuse_unread`
 /// holds. Generic over nothing, one copy for every body codec.
 fn body_verdict(part: &SceReader<'_>, refuse_unread: bool) -> Result<(), Refusal> {
@@ -726,11 +888,29 @@ pub struct KnownBody<'e> {
     pub id: u64,
     /// The number of the codec the body is read by ([`ChainBodies::CODECS`]).
     pub number: u8,
+    /// The number of the codec the chain's document reads the body by
+    /// ([`ChainBodies::NUMBERS`]), whose view the chain's view keeps where it
+    /// keeps one: [`Self::number`] where the set the read is judged by names no
+    /// codec for the identity, and [`NO_PLACE`] where the document names none.
+    pub by_document: u8,
     /// The body: the entry's bytes from where its body starts.
     pub body: &'e [u8],
     /// Whether the set the read is judged by refuses the bytes a body leaves
     /// unread.
     pub refuse_unread: bool,
+}
+
+impl KnownBody<'_> {
+    /// How the read of the body keeps its view ([`KeepBody`]), the place left
+    /// none where `none_where_refused` holds and the codec refuses the body.
+    #[inline(always)]
+    fn keep(&self, none_where_refused: bool) -> KeepBody {
+        KeepBody {
+            id: self.id,
+            refuse_unread: self.refuse_unread,
+            none_where_refused,
+        }
+    }
 }
 
 /// What a chain adds to the identities it knows (docs/adr/0199, D2): the value
@@ -1494,19 +1674,18 @@ impl ChainAdmit {
             set.body_number(site, id)
                 .filter(|&number| number != NO_PLACE)
         };
-        let number = match chosen {
-            Some(number) => number,
-            None => B::NUMBERS
-                .get(self.body_place(rank))
-                .copied()
-                .unwrap_or(NO_PLACE),
-        };
+        let by_document = B::NUMBERS
+            .get(self.body_place(rank))
+            .copied()
+            .unwrap_or(NO_PLACE);
+        let number = chosen.unwrap_or(by_document);
         if number == NO_PLACE {
             return None;
         }
         Some(KnownBody {
             id,
             number,
+            by_document,
             body: entry.get(usize::from(self.body_at)..).unwrap_or(&[]),
             refuse_unread: set.refuse_unread_body,
         })
@@ -1575,7 +1754,15 @@ impl ChainAdmit {
 /// many inputs, judges alike and holds its first entry alike, so no view
 /// declares a keep of its own, and the read of a view and its form held in
 /// place hand the same one (docs/adr/0140).
-pub struct Kept<'n, E, const K: usize, J = (), F = NoFirst, B = NoBodies> {
+///
+/// `B`, what the view keeps the bodies of its chain as their views in, is no
+/// type of the view either: it is the one its chain's set states for every
+/// chain of it ([`ChainBodies::Keeps`], [`KeepsOf`]), `()` where no view of
+/// the set keeps one, and which bodies a view keeps is what it holds. A type
+/// of each chain that keeps one made an instance of the walker of each: a
+/// consumer's images grew by 5,792 to 8,048 bytes at it (docs/adr/0225, D7,
+/// amendment of 2026-12-25).
+pub struct Kept<'n, E, const K: usize, J = (), F = NoFirst, B = ()> {
     /// The inputs the next entry is read with.
     args: [u8; K],
     /// The slots, each a borrow of the place an entry of its identity is kept
@@ -1593,11 +1780,11 @@ pub struct Kept<'n, E, const K: usize, J = (), F = NoFirst, B = NoBodies> {
     /// it counted none.
     first_end: usize,
     /// Where the bodies of the identities the view keeps as their views are
-    /// kept ([`KeepsBodies`]), [`NoBodies`] where it keeps none.
+    /// kept ([`KeepsBodies`]), its default where it keeps none.
     bodies: B,
 }
 
-impl<'n, E, const K: usize> Kept<'n, E, K> {
+impl<E, const K: usize, B: Default> Kept<'_, E, K, (), NoFirst, B> {
     /// The keep of a site that keeps and notes nothing of its chain, whose
     /// first entry is read with `args`.
     #[inline]
@@ -1609,7 +1796,7 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
             head: NoFirst,
             judge: (),
             first_end: 0,
-            bodies: NoBodies,
+            bodies: B::default(),
         }
     }
 }
@@ -1662,22 +1849,14 @@ impl<'n, E, const K: usize, J, F, B> Kept<'n, E, K, J, F, B> {
         }
     }
 
-    /// This keep, keeping besides the body of each identity `bodies` keeps
-    /// as its view, in the slot the site's rule names for the rank of the
-    /// identity, past the slots of the entries ([`KeepsBodies`],
-    /// docs/adr/0180, D6, amendment of 2026-12-22): a keep of another type,
-    /// whose walk reads such a body by `bodies`.
+    /// This keep, keeping besides the body of each identity `bodies` holds a
+    /// place of as its view, in that place ([`KeptBodies`], docs/adr/0180,
+    /// D6, amendments of 2026-12-22 and 2026-12-25): a keep of the same type,
+    /// so the walk of a view that keeps a body is the walk of one that keeps
+    /// none.
     #[inline]
-    pub fn keeping_bodies<C>(self, bodies: C) -> Kept<'n, E, K, J, F, C> {
-        Kept {
-            args: self.args,
-            slots: self.slots,
-            first: self.first,
-            head: self.head,
-            judge: self.judge,
-            first_end: self.first_end,
-            bodies,
-        }
+    pub fn keeping_bodies(self, bodies: B) -> Self {
+        Self { bodies, ..self }
     }
 
     /// Where the first entry the walker counted ends, in bytes from where its
@@ -1776,78 +1955,12 @@ impl<E> HoldsFirst<E> for &mut Option<E> {
     }
 }
 
-/// Where a keep ([`Kept`]) keeps the body of each identity its view keeps
-/// that a codec reads the body of (`<sce:known keep body>`, docs/adr/0180,
-/// D6, amendment of 2026-12-22): as the body's view, in the view's field of
-/// it, read once by the walk where the walk reads the body (docs/adr/0199,
-/// D4), in place of the entry. A type of the keep, beside the judge and the
-/// first entry, so the walk of a view that keeps no body, [`NoBodies`], holds
-/// no test of it; generated for each chain of a view that keeps one, a borrow
-/// of each such field, its arms the codecs of the bodies it keeps.
-///
-/// The slot of such an identity is the one the site's rule names for its rank
-/// ([`ChainSiteRule::placed`]), numbered after the slots of the entries the
-/// view keeps, so the keep of the entry (`Kept::counted`) keeps nothing in
-/// it. An observer's read judges no chain and reads no body, so it keeps no
-/// body either: the field is none in it.
-pub trait KeepsBodies<'f, H: ?Sized> {
-    /// Whether it keeps any body: `false` for [`NoBodies`] alone.
-    const KEEPS: bool;
-
-    /// How many slots it keeps a body in, after the slots of the entries.
-    const SLOTS: usize;
-
-    /// Whether `slot` is a slot it keeps a body in.
-    fn keeps(&self, slot: usize) -> bool;
-
-    /// Read `body`, the body of the entry of the identity `entry_of.1`,
-    /// whole, of the chain at `entry_of.0`, as a frame of its own by the
-    /// codec numbered `number`, its unread bytes refused where
-    /// `refuse_unread` holds, show its view to `hook` where the hook looks at
-    /// it, and keep the view in `slot`: `Err` where the body is refused. A
-    /// codec other than the one the field holds the view of, which a set may
-    /// name for the identity, reads the body as the chain's bodies read it and
-    /// keeps nothing. What the hook refuses is recorded in `frame`.
-    #[allow(clippy::too_many_arguments)]
-    fn keep(
-        &mut self,
-        frame: &mut SceReader<'f>,
-        hook: &mut H,
-        entry_of: (&'static ChainSite, u64),
-        number: u8,
-        body: &'f [u8],
-        refuse_unread: bool,
-        slot: usize,
-    ) -> Result<(), Refusal>;
-}
-
-/// The keep of a view that keeps no body as its view ([`KeepsBodies`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NoBodies;
-
-impl<'f, H: ?Sized> KeepsBodies<'f, H> for NoBodies {
-    const KEEPS: bool = false;
-    const SLOTS: usize = 0;
-
-    #[inline(always)]
-    fn keeps(&self, _slot: usize) -> bool {
-        false
-    }
-
-    #[inline(always)]
-    fn keep(
-        &mut self,
-        _frame: &mut SceReader<'f>,
-        _hook: &mut H,
-        _entry_of: (&'static ChainSite, u64),
-        _number: u8,
-        _body: &'f [u8],
-        _refuse_unread: bool,
-        _slot: usize,
-    ) -> Result<(), Refusal> {
-        Ok(())
-    }
-}
+/// What the walk of a chain admitted by `A` keeps the bodies the chain's view
+/// keeps as their views in, for a keep of the lifetime `'n` and a frame of
+/// `'f`: the type the bodies of the chain's set state ([`ChainBodies::Keeps`]),
+/// the last parameter of the [`Kept`] a site hands the walker and a hook's
+/// own walk ([`ChainHook::walk`]).
+pub type KeepsOf<'n, 'f, A> = <<A as Admits>::Bodies as ChainBodies>::Keeps<'n, 'f>;
 
 /// Note in `first` that the `count`th entry a scan counted is the first of
 /// the kind `kind`, where a gate asks for that kind ([`Kept::noting`]) and
@@ -1955,7 +2068,7 @@ pub struct EntryAdmitted {
 }
 
 mod sealed {
-    use super::{ChainBodiesShown, EntryCarriers, HoldsFirst, KeepsBodies, Kept};
+    use super::{ChainBodiesShown, EntryCarriers, HoldsFirst, KeepsOf, Kept};
     use crate::law::Judge;
     use crate::reader::SceReader;
     use crate::records::ChainHook;
@@ -1974,7 +2087,7 @@ mod sealed {
         /// and for a site read in place ([`super::Straight`]) the straight
         /// read held at the site.
         #[inline(always)]
-        fn walk_by_document<'f, W, H, C, const K: usize>(
+        fn walk_by_document<'f, W, H, const K: usize>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             rule: super::ChainSiteRule<Self>,
@@ -1984,7 +2097,7 @@ mod sealed {
                 K,
                 impl Judge<W::Entry<'f>>,
                 impl HoldsFirst<W::Entry<'f>>,
-                C,
+                KeepsOf<'_, 'f, Self>,
             >,
         ) -> u32
         where
@@ -1993,9 +2106,8 @@ mod sealed {
             W::Entry<'f>: EntryCarriers + Clone,
             H: ChainHook<'f, W::Entry<'f>>,
             <Self as super::Admits>::Bodies: ChainBodiesShown<'f, H>,
-            C: KeepsBodies<'f, H>,
         {
-            super::walk_chain_by_document::<W, H, <Self as super::Admits>::Walked, C, K>(
+            super::walk_chain_by_document::<W, H, <Self as super::Admits>::Walked, K>(
                 reader,
                 hook,
                 rule.walked(),
@@ -2022,7 +2134,7 @@ mod sealed {
         }
 
         #[inline(always)]
-        fn walk_by_document<'f, W, H, C, const K: usize>(
+        fn walk_by_document<'f, W, H, const K: usize>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             rule: super::ChainSiteRule<Self>,
@@ -2032,7 +2144,7 @@ mod sealed {
                 K,
                 impl Judge<W::Entry<'f>>,
                 impl HoldsFirst<W::Entry<'f>>,
-                C,
+                KeepsOf<'_, 'f, Self>,
             >,
         ) -> u32
         where
@@ -2041,9 +2153,8 @@ mod sealed {
             W::Entry<'f>: EntryCarriers + Clone,
             H: ChainHook<'f, W::Entry<'f>>,
             <Self as super::Admits>::Bodies: ChainBodiesShown<'f, H>,
-            C: KeepsBodies<'f, H>,
         {
-            super::walk_chain_by::<W, H, <Self as super::Admits>::Walked, C, super::ByDocument, K>(
+            super::walk_chain_by::<W, H, <Self as super::Admits>::Walked, super::ByDocument, K>(
                 reader,
                 hook,
                 rule.walked(),
@@ -2544,8 +2655,11 @@ impl<A: Admits> Admits for Straight<A> {
 /// codec in the tables done out of line, in every judged entry of its
 /// receive path.
 ///
-/// The view's scan ([`walk_chain_with`], [`Admits::read_body`]) and the
-/// walker of a table's chain (`TableHook::read_body`) take this one step.
+/// The view's scan ([`walk_chain_with`]), a walker a hook names
+/// ([`Admits::read_body`]) and the walker of a table's chain
+/// (`TableHook::read_body`) take this one step, the first with what the
+/// chain's view keeps its bodies in (`body_step_keeping`) and the others, whose
+/// views keep none, with a keep that holds no place.
 #[inline(always)]
 pub fn body_step<'f, B, H>(
     admit: &ChainAdmit,
@@ -2554,6 +2668,36 @@ pub fn body_step<'f, B, H>(
     entry_of: (&'static ChainSite, u64),
     rank: Option<u32>,
     entry: &'f [u8],
+) where
+    B: ChainBodiesShown<'f, H>,
+    H: ?Sized,
+{
+    body_step_keeping::<B, H>(
+        admit,
+        reader,
+        hook,
+        entry_of,
+        rank,
+        entry,
+        &mut Default::default(),
+    );
+}
+
+/// [`body_step`] of the walk of a chain whose view keeps the bodies `keeps`
+/// holds a place of as their views (docs/adr/0180, D6, amendment of
+/// 2026-12-25): each is kept by the one read of it, out of line, by the
+/// function that reads every body of the set, which is handed `keeps`. The
+/// step tests nothing of `keeps`, so it is the step of a chain that keeps no
+/// body as of one that does.
+#[inline(always)]
+fn body_step_keeping<'f, B, H>(
+    admit: &ChainAdmit,
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    entry_of: (&'static ChainSite, u64),
+    rank: Option<u32>,
+    entry: &'f [u8],
+    keeps: &mut <B as ChainBodies>::Keeps<'_, 'f>,
 ) where
     B: ChainBodiesShown<'f, H>,
     H: ?Sized,
@@ -2574,9 +2718,9 @@ pub fn body_step<'f, B, H>(
     }
     let rank = Some(rank);
     if <B as ChainBodiesShown<'f, H>>::SHOWN {
-        read_entry_body::<B, H>(admit, reader, hook, entry_of, rank, entry);
+        read_entry_body::<B, H>(admit, reader, hook, entry_of, rank, entry, keeps);
     } else {
-        judge_entry_body::<B>(admit, reader, entry_of, rank, entry);
+        judge_entry_body::<B>(admit, reader, entry_of, rank, entry, keeps);
     }
 }
 
@@ -2587,38 +2731,77 @@ pub fn body_step<'f, B, H>(
 /// bytes it left unread, and a body refused recorded in `reader` as the
 /// entry's refusal. The finding of the body, the frame and its judgement are
 /// held in place here once for every codec, and each codec's arm is the read
-/// of its view alone (docs/adr/0225, D7, seventh amendment).
+/// of its view alone (docs/adr/0225, D7, seventh amendment), kept in `keeps`
+/// where it holds a place of the entry's identity for a view of that codec
+/// (docs/adr/0180, D6, amendment of 2026-12-25).
 ///
-/// One function for each set's bodies, generic over no walk and no hook:
+/// One function for each set's bodies, generic over no walk and no hook, and
+/// over no view that keeps a body, whose places are what `keeps` holds:
 /// with every body hook of a consumer's empty, a body costs what its
 /// validation costs, the read by its codec's walk (docs/adr/0225, D7, fifth
 /// amendment). `#[inline(never)]` is load-bearing: held in place, it is a
 /// copy in each walk of every chain over each entry codec.
 #[inline(never)]
-pub fn judge_entry_body<B: ChainBodies>(
+pub fn judge_entry_body<'f, B: ChainBodies>(
     admit: &ChainAdmit,
     reader: &mut SceReader<'_>,
     entry_of: (&'static ChainSite, u64),
     rank: Option<u32>,
-    entry: &[u8],
+    entry: &'f [u8],
+    keeps: &mut B::Keeps<'_, 'f>,
 ) {
     #[cfg(test)]
     crate::calls::note(crate::calls::Body::EntryJudged);
     let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
         return;
     };
-    let mut part = SceReader::new(known.body);
-    if !B::judge(known.number, &mut part) {
-        return;
+    match judge_body::<B>(&known, known.number, false, keeps) {
+        Ok(()) => keep_by_document::<B>(&known, keeps),
+        Err(why) => admit.record_refusal(reader, entry_of.0, known.id, why),
     }
-    if let Err(why) = body_verdict(&part, known.refuse_unread) {
-        admit.record_refusal(reader, entry_of.0, known.id, why);
+}
+
+/// The body `known` read as a frame of its own by the codec numbered
+/// `number` and judged by what that codec refused and the bytes it left
+/// unread, its view kept as [`KnownBody::keep`] says; read by none and
+/// judged whole where no codec has the number. Called where it is judged for
+/// its entry ([`judge_entry_body`]) and, of a set that may name another codec
+/// than the document's, where it is kept by the document's
+/// ([`keep_by_document`]), so an image none of whose sets names one holds it
+/// in the first alone.
+fn judge_body<'f, B: ChainBodies>(
+    known: &KnownBody<'f>,
+    number: u8,
+    none_where_refused: bool,
+    keeps: &mut B::Keeps<'_, 'f>,
+) -> Result<(), Refusal> {
+    let mut part = SceReader::new(known.body);
+    if !B::judge(number, &mut part, keeps, known.keep(none_where_refused)) {
+        return Ok(());
+    }
+    body_verdict(&part, known.refuse_unread)
+}
+
+/// Keep the body `known`, read whole by the codec its reader's set names,
+/// where the chain's view keeps the body of its identity and the document
+/// reads it by another codec, the one whose view the place holds: read by that
+/// codec and kept, none where it refuses it, a refusal that is no refusal of
+/// the entry, so the place holds the view of the last entry's body by the
+/// document's codec under every set (docs/adr/0180, D6, amendment of
+/// 2026-12-22). It is the one body read twice, by two codecs; one the set names
+/// no codec for was kept by the read that judged it, and bodies no set
+/// chooses a codec of ([`ChainBodies::CHOSEN_BY_SETS`]) hold nothing of this.
+#[inline(always)]
+fn keep_by_document<'f, B: ChainBodies>(known: &KnownBody<'f>, keeps: &mut B::Keeps<'_, 'f>) {
+    if B::CHOSEN_BY_SETS && known.number != known.by_document && keeps.keeps(known.id) {
+        let _ = judge_body::<B>(known, known.by_document, true, keeps);
     }
 }
 
 /// The body step of an entry whose hook looks at a body of its set
 /// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`])
-/// read by the bodies of the set and its view shown to `hook`
+/// read by the bodies of the set, its view shown to `hook`, and kept in `keeps`
+/// where it holds a place of the entry's identity for it
 /// ([`ChainBodiesShown::read`]), and a body refused recorded in `reader` as
 /// the entry's refusal.
 ///
@@ -2635,6 +2818,7 @@ pub fn read_entry_body<'f, B, H>(
     entry_of: (&'static ChainSite, u64),
     rank: Option<u32>,
     entry: &'f [u8],
+    keeps: &mut <B as ChainBodies>::Keeps<'_, 'f>,
 ) where
     B: ChainBodiesShown<'f, H>,
     H: ?Sized,
@@ -2651,80 +2835,11 @@ pub fn read_entry_body<'f, B, H>(
         known.number,
         known.body,
         known.refuse_unread,
+        keeps,
     );
-    if let Err(why) = read {
-        admit.record_refusal(reader, entry_of.0, known.id, why);
-    }
-}
-
-/// [`body_step`] of a walk whose keep keeps bodies (`bodies`, [`KeepsBodies`]):
-/// an entry whose rank's slot `slot` is one `bodies` keeps a body in has its
-/// body read, shown and kept by `bodies` ([`keep_entry_body`]), and every
-/// other entry takes [`body_step`]. A keep of no body, [`NoBodies`], is
-/// [`body_step`] itself. An observer's read reads no body, so it keeps none.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-pub fn body_step_keeping<'f, B, H, C>(
-    admit: &ChainAdmit,
-    reader: &mut SceReader<'f>,
-    hook: &mut H,
-    (bodies, slot): (&mut C, usize),
-    entry_of: (&'static ChainSite, u64),
-    rank: Option<u32>,
-    entry: &'f [u8],
-) where
-    B: ChainBodiesShown<'f, H>,
-    H: ?Sized,
-    C: KeepsBodies<'f, H>,
-{
-    if C::KEEPS
-        && <B as ChainBodies>::READS
-        && admit.reads_bodies()
-        && reader.admission().is_some()
-        && bodies.keeps(slot)
-    {
-        keep_entry_body::<B, H, C>(admit, reader, hook, (bodies, slot), entry_of, rank, entry);
-    } else {
-        body_step::<B, H>(admit, reader, hook, entry_of, rank, entry);
-    }
-}
-
-/// The body step of an entry whose body the view keeps as its view
-/// ([`body_step_keeping`]): the body found by its admission
-/// ([`ChainAdmit::known_body`]) read, shown and kept in `slot` by `bodies`
-/// ([`KeepsBodies::keep`]), and a body refused recorded in `reader` as the
-/// entry's refusal. One function out of line for each keep of bodies and each
-/// hook.
-#[inline(never)]
-pub fn keep_entry_body<'f, B, H, C>(
-    admit: &ChainAdmit,
-    reader: &mut SceReader<'f>,
-    hook: &mut H,
-    (bodies, slot): (&mut C, usize),
-    entry_of: (&'static ChainSite, u64),
-    rank: Option<u32>,
-    entry: &'f [u8],
-) where
-    B: ChainBodies,
-    H: ?Sized,
-    C: KeepsBodies<'f, H>,
-{
-    #[cfg(test)]
-    crate::calls::note(crate::calls::Body::EntryKept);
-    let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
-        return;
-    };
-    let kept = bodies.keep(
-        reader,
-        hook,
-        (entry_of.0, known.id),
-        known.number,
-        known.body,
-        known.refuse_unread,
-        slot,
-    );
-    if let Err(why) = kept {
-        admit.record_refusal(reader, entry_of.0, known.id, why);
+    match read {
+        Ok(()) => keep_by_document::<B>(&known, keeps),
+        Err(why) => admit.record_refusal(reader, entry_of.0, known.id, why),
     }
 }
 
@@ -3113,12 +3228,15 @@ impl<A: Admits> ChainSiteRule<A> {
 /// fail it. What is constant over the chain, its site, its carrier's
 /// place, its admission and whether the keep keeps anything, is read once;
 /// the places of an entry's rank ([`ChainSiteRule::placed`]) once for each
-/// entry of a walk whose keep keeps anything, before its body step, which
-/// keeps its body where the keep keeps it as its view ([`KeepsBodies`],
-/// [`body_step_keeping`]), and its keep. The answer is the count alone;
-/// where the first entry ends is noted by the keep ([`Kept::first_end`]).
+/// entry its keep is handed. The bodies the chain's view keeps as their views
+/// are kept by the body step, out of line, which the walk hands where its keep
+/// keeps them ([`KeepsOf`]): a borrow of one type for every chain of the
+/// admission, which the walk reads nothing of, so a chain that keeps a body
+/// and one that keeps none are walked by one instance and by the same steps.
+/// The answer is the count alone; where the first entry ends is noted by the
+/// keep ([`Kept::first_end`]).
 #[inline(never)]
-pub fn walk_chain_with<'f, W, H, A, C, const K: usize>(
+pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     rule: ChainSiteRule<A>,
@@ -3128,7 +3246,7 @@ pub fn walk_chain_with<'f, W, H, A, C, const K: usize>(
         K,
         impl Judge<W::Entry<'f>>,
         impl HoldsFirst<W::Entry<'f>>,
-        C,
+        KeepsOf<'_, 'f, A>,
     >,
 ) -> u32
 where
@@ -3137,9 +3255,8 @@ where
     H: ChainHook<'f, W::Entry<'f>>,
     A: Admits,
     A::Bodies: ChainBodiesShown<'f, H>,
-    C: KeepsBodies<'f, H>,
 {
-    walk_chain_by::<W, H, A, C, BySet, K>(reader, hook, rule, keep)
+    walk_chain_by::<W, H, A, BySet, K>(reader, hook, rule, keep)
 }
 
 /// The rules the chains of a frame are judged by, named as a type by the
@@ -3198,7 +3315,7 @@ impl Admission for BySet {
 
 mod judging {
     use super::{
-        Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst, KeepsBodies, Kept,
+        Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst, KeepsOf, Kept,
         SiteAdmitted,
     };
     use crate::law::Judge;
@@ -3220,7 +3337,7 @@ mod judging {
         ) -> SiteAdmitted<A::Tables>;
 
         /// The walk of the chain at `rule` ([`crate::records::ChainHook::walk`]).
-        fn walk<'f, W, H, A, C, const K: usize>(
+        fn walk<'f, W, H, A, const K: usize>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             rule: ChainSiteRule<A>,
@@ -3230,7 +3347,7 @@ mod judging {
                 K,
                 impl Judge<W::Entry<'f>>,
                 impl HoldsFirst<W::Entry<'f>>,
-                C,
+                KeepsOf<'_, 'f, A>,
             >,
         ) -> u32
         where
@@ -3238,8 +3355,7 @@ mod judging {
             W::Entry<'f>: EntryCarriers + Clone,
             H: ChainHook<'f, W::Entry<'f>>,
             A: Admits,
-            A::Bodies: ChainBodiesShown<'f, H>,
-            C: KeepsBodies<'f, H>;
+            A::Bodies: ChainBodiesShown<'f, H>;
     }
 }
 
@@ -3259,7 +3375,7 @@ impl judging::Judging for ByDocument {
     /// the rule's admission shares (`walk_chain_by_document`), each by what
     /// the site's admission is (`sealed::Sealed::walk_by_document`).
     #[inline(always)]
-    fn walk<'f, W, H, A, C, const K: usize>(
+    fn walk<'f, W, H, A, const K: usize>(
         reader: &mut SceReader<'f>,
         hook: &mut H,
         rule: ChainSiteRule<A>,
@@ -3269,7 +3385,7 @@ impl judging::Judging for ByDocument {
             K,
             impl Judge<W::Entry<'f>>,
             impl HoldsFirst<W::Entry<'f>>,
-            C,
+            KeepsOf<'_, 'f, A>,
         >,
     ) -> u32
     where
@@ -3278,9 +3394,8 @@ impl judging::Judging for ByDocument {
         H: ChainHook<'f, W::Entry<'f>>,
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, H>,
-        C: KeepsBodies<'f, H>,
     {
-        <A as sealed::Sealed>::walk_by_document::<W, H, C, K>(reader, hook, rule, keep)
+        <A as sealed::Sealed>::walk_by_document::<W, H, K>(reader, hook, rule, keep)
     }
 }
 
@@ -3298,7 +3413,7 @@ impl judging::Judging for BySet {
     /// The walker every site of the rule's admission shares, a site read in
     /// place as any other ([`Admits::walked`]).
     #[inline(always)]
-    fn walk<'f, W, H, A, C, const K: usize>(
+    fn walk<'f, W, H, A, const K: usize>(
         reader: &mut SceReader<'f>,
         hook: &mut H,
         rule: ChainSiteRule<A>,
@@ -3308,7 +3423,7 @@ impl judging::Judging for BySet {
             K,
             impl Judge<W::Entry<'f>>,
             impl HoldsFirst<W::Entry<'f>>,
-            C,
+            KeepsOf<'_, 'f, A>,
         >,
     ) -> u32
     where
@@ -3317,9 +3432,8 @@ impl judging::Judging for BySet {
         H: ChainHook<'f, W::Entry<'f>>,
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, H>,
-        C: KeepsBodies<'f, H>,
     {
-        walk_chain_with::<W, H, A::Walked, C, K>(reader, hook, rule.walked(), keep)
+        walk_chain_with::<W, H, A::Walked, K>(reader, hook, rule.walked(), keep)
     }
 }
 
@@ -3364,7 +3478,7 @@ impl<'f, E: ?Sized, S: Admission, H: ?Sized + ChainHook<'f, E>> ChainHook<'f, E>
         &mut self,
         reader: &mut SceReader<'f>,
         rule: ChainSiteRule<A>,
-        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>,
+        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, KeepsOf<'_, 'f, A>>,
     ) -> u32
     where
         Self: Sized,
@@ -3373,7 +3487,7 @@ impl<'f, E: ?Sized, S: Admission, H: ?Sized + ChainHook<'f, E>> ChainHook<'f, E>
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, Self>,
     {
-        <S as judging::Judging>::walk::<W, Self, A, _, K>(reader, self, rule, keep)
+        <S as judging::Judging>::walk::<W, Self, A, K>(reader, self, rule, keep)
     }
 }
 
@@ -3405,7 +3519,7 @@ impl<'f, B: ?Sized, S, H: ?Sized + BodyHook<'f, B>> BodyHook<'f, B> for JudgedBy
 /// one identity the last is kept where the document lets it repeat, and the
 /// second is refused where it refuses a repeat, as the walker does.
 #[inline(never)]
-fn walk_chain_by_document<'f, W, H, A, C, const K: usize>(
+fn walk_chain_by_document<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     rule: ChainSiteRule<A>,
@@ -3415,7 +3529,7 @@ fn walk_chain_by_document<'f, W, H, A, C, const K: usize>(
         K,
         impl Judge<W::Entry<'f>>,
         impl HoldsFirst<W::Entry<'f>>,
-        C,
+        KeepsOf<'_, 'f, A>,
     >,
 ) -> u32
 where
@@ -3424,9 +3538,8 @@ where
     H: ChainHook<'f, W::Entry<'f>>,
     A: Admits,
     A::Bodies: ChainBodiesShown<'f, H>,
-    C: KeepsBodies<'f, H>,
 {
-    walk_chain_by::<W, H, A, C, ByDocument, K>(reader, hook, rule, keep)
+    walk_chain_by::<W, H, A, ByDocument, K>(reader, hook, rule, keep)
 }
 
 /// The loop of [`walk_chain_with`] and of the straight read
@@ -3435,7 +3548,7 @@ where
 /// set the reader carries by one call out of line for [`BySet`] and the
 /// document's own set held in place for [`ByDocument`].
 #[inline(always)]
-fn walk_chain_by<'f, W, H, A, C, S, const K: usize>(
+fn walk_chain_by<'f, W, H, A, S, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     rule: ChainSiteRule<A>,
@@ -3445,7 +3558,7 @@ fn walk_chain_by<'f, W, H, A, C, S, const K: usize>(
         K,
         impl Judge<W::Entry<'f>>,
         impl HoldsFirst<W::Entry<'f>>,
-        C,
+        KeepsOf<'_, 'f, A>,
     >,
 ) -> u32
 where
@@ -3454,7 +3567,6 @@ where
     H: ChainHook<'f, W::Entry<'f>>,
     A: Admits,
     A::Bodies: ChainBodiesShown<'f, H>,
-    C: KeepsBodies<'f, H>,
     S: judging::Judging,
 {
     // A rule's scan lies in its set's table by `ChainSiteRule::new`; a rule
@@ -3482,7 +3594,7 @@ where
             let within = |place: usize, places: usize| {
                 place == usize::MAX || place == usize::from(NO_PLACE) || place < places
             };
-            within(slot, keep.slots.len() + C::SLOTS) && within(kind, keep.first.len())
+            within(slot, keep.slots.len()) && within(kind, keep.first.len())
         }),
         "a kept identity's slot is one of the view's slots, and a noted one's kind one of its kinds"
     );
@@ -3506,14 +3618,6 @@ where
         }
         let carrier = entry.carrier(place);
         let admitted = S::admit(&rule, reader, carrier, &mut seen);
-        // The places of the entry's rank, read once: its slot is where its
-        // body is kept where the view keeps it as its view, and where the
-        // entry is kept otherwise.
-        let placed = if keeps {
-            rule.placed(admitted.rank)
-        } else {
-            (usize::MAX, usize::MAX)
-        };
         if admitted.shown {
             // An entry shown was read whole and not refused, so the frame has
             // not failed: the bytes it occupies are asked once, for its body
@@ -3521,14 +3625,14 @@ where
             // read.
             let bytes = reader.since(at);
             if let Some(admit) = admission {
-                body_step_keeping::<A::Bodies, H, C>(
+                body_step_keeping::<A::Bodies, H>(
                     admit,
                     reader,
                     hook,
-                    (&mut keep.bodies, placed.0),
                     (site, carrier),
                     admitted.rank.map(Rank::get),
                     bytes,
+                    &mut keep.bodies,
                 );
                 if reader.failed() {
                     break;
@@ -3545,7 +3649,7 @@ where
         W::advance(&entry, &mut keep.args);
         keep.ended(count, reader.position() - start);
         if keeps {
-            keep.counted(entry, count, placed);
+            keep.counted(entry, count, rule.placed(admitted.rank));
         }
         another = chain.after(reader, carrier);
     }
@@ -3878,7 +3982,7 @@ mod tests {
 
     /// The keep of a scan that keeps and notes nothing, its first entry handed
     /// 0.
-    fn scan<'n>() -> Kept<'n, Entry, 1> {
+    fn scan<'n, B: Default>() -> Kept<'n, Entry, 1, (), NoFirst, B> {
         Kept::new([0])
     }
 
@@ -4934,7 +5038,7 @@ mod tests {
         ) -> (u32, Result<(), CodecError>) {
             let admit = plain(&ADMIT).placing(places_at(slot_of), places_at(kind_of));
             let mut r = SceReader::new(FRAME);
-            let count = walk_chain_with::<Walk, (), _, _, 1>(
+            let count = walk_chain_with::<Walk, (), _, 1>(
                 &mut r,
                 &mut (),
                 rule_of(&FRAME_ANY, admit),
@@ -5497,7 +5601,7 @@ mod tests {
                     K,
                     impl Judge<Entry>,
                     impl HoldsFirst<Entry>,
-                    impl KeepsBodies<'f, Self>,
+                    KeepsOf<'_, 'f, A>,
                 >,
             ) -> u32
             where
@@ -5507,7 +5611,7 @@ mod tests {
             {
                 self.0 += 1;
                 assert_eq!(*rule.site(), SITE);
-                walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
+                walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
             }
         }
 
@@ -5726,7 +5830,7 @@ mod tests {
         let mut counted = Counts(0);
         let mut r = SceReader::new(frame);
         assert_eq!(
-            walk_chain_with::<Walk, (), _, _, 1>(
+            walk_chain_with::<Walk, (), _, 1>(
                 &mut r,
                 &mut (),
                 rule,
@@ -5736,7 +5840,7 @@ mod tests {
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            walk_chain_with::<Walk, (), _, _, 1>(
+            walk_chain_with::<Walk, (), _, 1>(
                 &mut r,
                 &mut (),
                 rule,
@@ -5746,7 +5850,7 @@ mod tests {
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            walk_chain_with::<Walk, (), _, _, 1>(&mut r, &mut (), rule, &mut scan()),
+            walk_chain_with::<Walk, (), _, 1>(&mut r, &mut (), rule, &mut scan()),
             3
         );
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
@@ -5821,17 +5925,41 @@ mod tests {
     /// chain at [`SITE`] reads by ([`RULED_READING`]); at 2, the two swapped;
     /// at 4, identity 1 read by none and identity 2 by the codec of no field. A
     /// set that names `"empty"` for identity 1, or `"target"` for identity 2,
-    /// reads it by that one instead.
+    /// reads it by that one instead. The views of its chains keep bodies as
+    /// views of both codecs ([`KeptView`]).
     enum Bodies {}
+
+    /// The places the views of the chains over [`Entry`] keep bodies in, as the
+    /// sum a set's bodies state ([`ChainBodies::Keeps`]): one arm for each codec
+    /// of [`Bodies`].
+    enum KeptView<'n> {
+        Target(&'n mut Maybe<u8>),
+        Empty(&'n mut Maybe<()>),
+    }
 
     impl ChainBodies for Bodies {
         const CODECS: &'static [&'static str] = &["target", "empty"];
         const NUMBERS: &'static [u8] = &[0, 1, 1, 0, NO_PLACE, 1];
 
-        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+        type Keeps<'n, 'f: 'n> = KeptBodies<'n, KeptView<'n>>;
+
+        fn judge<'n, 'f: 'n>(
+            number: u8,
+            reader: &mut SceReader<'f>,
+            keeps: &mut Self::Keeps<'n, 'f>,
+            keep: KeepBody,
+        ) -> bool {
             match number {
-                0 => judge_known_body::<TargetWalk>(reader),
-                1 => judge_known_body::<EmptyWalk>(reader),
+                0 => judge_kept_body::<TargetWalk>(reader, keep, |view| {
+                    if let Some(KeptView::Target(at)) = keeps.of(keep.id) {
+                        **at = view;
+                    }
+                }),
+                1 => judge_kept_body::<EmptyWalk>(reader, keep, |view| {
+                    if let Some(KeptView::Empty(at)) = keeps.of(keep.id) {
+                        **at = view;
+                    }
+                }),
                 _ => false,
             }
         }
@@ -5843,19 +5971,31 @@ mod tests {
     {
         const SHOWN: bool = <H as BodyHook<'f, u8>>::SHOWS || <H as BodyHook<'f, ()>>::SHOWS;
 
-        fn read(
+        fn read<'n>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             entry_of: (&'static ChainSite, u64),
             number: u8,
             body: &'f [u8],
             refuse_unread: bool,
-        ) -> Result<(), Refusal> {
+            keeps: &mut Self::Keeps<'n, 'f>,
+        ) -> Result<(), Refusal>
+        where
+            'f: 'n,
+        {
             match number {
-                0 => read_known_body::<TargetWalk>(body, refuse_unread)
-                    .map(|view| show_body(reader, hook, entry_of, &view, body)),
-                1 => read_known_body::<EmptyWalk>(body, refuse_unread)
-                    .map(|view| show_body(reader, hook, entry_of, &view, body)),
+                0 => read_known_body::<TargetWalk>(body, refuse_unread).map(|view| {
+                    show_body(reader, hook, entry_of, &view, body);
+                    if let Some(KeptView::Target(at)) = keeps.of(entry_of.1) {
+                        at.set(view);
+                    }
+                }),
+                1 => read_known_body::<EmptyWalk>(body, refuse_unread).map(|view| {
+                    show_body(reader, hook, entry_of, &view, body);
+                    if let Some(KeptView::Empty(at)) = keeps.of(entry_of.1) {
+                        at.set(view);
+                    }
+                }),
                 _ => Ok(()),
             }
         }
@@ -6226,7 +6366,14 @@ mod tests {
             const CODECS: &'static [&'static str] = &["target"];
             const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-            fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+            type Keeps<'n, 'f: 'n> = ();
+
+            fn judge<'n, 'f: 'n>(
+                number: u8,
+                reader: &mut SceReader<'f>,
+                _keeps: &mut Self::Keeps<'n, 'f>,
+                _keep: KeepBody,
+            ) -> bool {
                 match number {
                     0 => judge_known_body::<TargetWalk>(reader),
                     _ => false,
@@ -6237,14 +6384,18 @@ mod tests {
         impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for OneBody {
             const SHOWN: bool = H::SHOWS;
 
-            fn read(
+            fn read<'n>(
                 reader: &mut SceReader<'f>,
                 hook: &mut H,
                 entry_of: (&'static ChainSite, u64),
                 number: u8,
                 body: &'f [u8],
                 refuse_unread: bool,
-            ) -> Result<(), Refusal> {
+                _keeps: &mut Self::Keeps<'n, 'f>,
+            ) -> Result<(), Refusal>
+            where
+                'f: 'n,
+            {
                 match number {
                     0 => read_known_body::<TargetWalk>(body, refuse_unread)
                         .map(|view| show_body(reader, hook, entry_of, &view, body)),
@@ -6302,7 +6453,14 @@ mod tests {
         const CODECS: &'static [&'static str] = &[];
         const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+        type Keeps<'n, 'f: 'n> = ();
+
+        fn judge<'n, 'f: 'n>(
+            number: u8,
+            reader: &mut SceReader<'f>,
+            _keeps: &mut Self::Keeps<'n, 'f>,
+            _keep: KeepBody,
+        ) -> bool {
             match number {
                 0 => judge_known_body::<CountedWalk>(reader),
                 _ => false,
@@ -6313,14 +6471,18 @@ mod tests {
     impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for CountedBodies {
         const SHOWN: bool = H::SHOWS;
 
-        fn read(
+        fn read<'n>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             entry_of: (&'static ChainSite, u64),
             number: u8,
             body: &'f [u8],
             refuse_unread: bool,
-        ) -> Result<(), Refusal> {
+            _keeps: &mut Self::Keeps<'n, 'f>,
+        ) -> Result<(), Refusal>
+        where
+            'f: 'n,
+        {
             match number {
                 0 => read_known_body::<CountedWalk>(body, refuse_unread)
                     .map(|view| show_body(reader, hook, entry_of, &view, body)),
@@ -6380,6 +6542,11 @@ mod tests {
                 Ok(())
             }
         }
+    }
+
+    /// Looks at no body read by the codec of no field.
+    impl<'f> BodyHook<'f, ()> for Bodied {
+        const SHOWS: bool = false;
     }
 
     /// docs/adr/0225, D7, amendment of 2026-12-20: in one walk, the body of
@@ -6493,7 +6660,14 @@ mod tests {
             const CODECS: &'static [&'static str] = &[];
             const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-            fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+            type Keeps<'n, 'f: 'n> = ();
+
+            fn judge<'n, 'f: 'n>(
+                number: u8,
+                reader: &mut SceReader<'f>,
+                _keeps: &mut Self::Keeps<'n, 'f>,
+                _keep: KeepBody,
+            ) -> bool {
                 match number {
                     0 => judge_known_body::<JudgedWalk>(reader),
                     _ => false,
@@ -6503,14 +6677,18 @@ mod tests {
         impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for JudgedBodies {
             const SHOWN: bool = H::SHOWS;
 
-            fn read(
+            fn read<'n>(
                 _reader: &mut SceReader<'f>,
                 _hook: &mut H,
                 _entry_of: (&'static ChainSite, u64),
                 _number: u8,
                 _body: &'f [u8],
                 _refuse_unread: bool,
-            ) -> Result<(), Refusal> {
+                _keeps: &mut Self::Keeps<'n, 'f>,
+            ) -> Result<(), Refusal>
+            where
+                'f: 'n,
+            {
                 panic!("a hook that shows no body has no body read for it")
             }
         }
@@ -6650,71 +6828,57 @@ mod tests {
         );
     }
 
-    /// The keep of the body of identity 1 as its view, a target, in slot 0
-    /// of a view that keeps no entry in a slot ([`KeepsBodies`]); a body read
-    /// by another codec, which a set may name, is read as the bodies read it
-    /// and kept nowhere.
-    struct KeepsTarget<'k> {
-        target: &'k mut Maybe<u8>,
-    }
-
-    impl<'f, H> KeepsBodies<'f, H> for KeepsTarget<'_>
+    /// Walk the chain of `bytes` at [`SITE`] under `set`, its bodies read by
+    /// [`Bodies`] and shown to `hook`, by a view that keeps the body of
+    /// identity 1 as a target's view and the body of identity 2 as the view of
+    /// the codec of no field: the count, why an entry was refused, and the two
+    /// bodies kept, the second as whether it is.
+    fn kept_under<H>(
+        hook: &mut H,
+        set: &'static AdmissionSet,
+        bytes: &'static [u8],
+    ) -> (u32, Option<Refusal>, Option<u8>, bool)
     where
-        H: ?Sized + BodyHook<'f, u8> + BodyHook<'f, ()>,
+        H: ChainHook<'static, Entry> + BodyHook<'static, u8> + BodyHook<'static, ()>,
     {
-        const KEEPS: bool = true;
-        const SLOTS: usize = 1;
-
-        fn keeps(&self, slot: usize) -> bool {
-            slot == 0
-        }
-
-        fn keep(
-            &mut self,
-            frame: &mut SceReader<'f>,
-            hook: &mut H,
-            entry_of: (&'static ChainSite, u64),
-            number: u8,
-            body: &'f [u8],
-            refuse_unread: bool,
-            slot: usize,
-        ) -> Result<(), Refusal> {
-            match (slot, number) {
-                (0, 0) => {
-                    let view = read_known_body::<TargetWalk>(body, refuse_unread)?;
-                    show_body(frame, hook, entry_of, &view, body);
-                    self.target.set(view);
-                    Ok(())
-                }
-                _ => <Bodies as ChainBodiesShown<'f, H>>::read(
-                    frame,
-                    hook,
-                    entry_of,
-                    number,
-                    body,
-                    refuse_unread,
-                ),
-            }
-        }
+        let (mut target, mut empty) = (Maybe::none(), Maybe::none());
+        let mut places = [
+            (1, KeptView::Target(&mut target)),
+            (2, KeptView::Empty(&mut empty)),
+        ];
+        let mut r = SceReader::new(bytes).admitting(set);
+        let count = hook.walk::<Walk, _, 1>(
+            &mut r,
+            rule_of(&FRAME_ANY, reading::<Bodies>(&RULED_READING)),
+            &mut scan().keeping_bodies(KeptBodies::new(&mut places)),
+        );
+        (
+            count,
+            r.refused().map(|(_, refused)| refused.why),
+            target.as_option().copied(),
+            empty.is_some(),
+        )
     }
 
-    /// docs/adr/0180, D6, amendment of 2026-12-22: the body of an identity the
-    /// view keeps as its view is read once, by the walk, and kept in its slot
-    /// as the body's view, after the slots of the entries; a refused body is
-    /// the entry's refusal, as before; an observer's read reads no body, so it
-    /// keeps none. The calls are counted (`crate::calls`), not instructions:
-    /// one call of the step that keeps for each entry of the identity, and no
-    /// call of a step that judges or reads the body besides.
+    /// docs/adr/0180, D6, amendments of 2026-12-22 and 2026-12-25: the body of
+    /// an identity the view keeps as its view is read once, by the body step
+    /// every chain of the set takes, and kept in its place as the body's view;
+    /// a refused body is the entry's refusal and leaves the body kept before
+    /// it; an observer's read reads no body, so it keeps none. The calls are
+    /// counted (`crate::calls`), not instructions: one call of the step that
+    /// judges the body for each entry, which is the one that keeps it.
     ///
-    /// Turns red where `body_step_keeping` reads such a body by the bodies of
-    /// the set and keeps nothing, where `keep_entry_body` drops a refusal, or
-    /// where an observer's read reads a body to keep it.
+    /// Turns red where `body_step_keeping` hands the step no place, where the
+    /// step reads a body a second time to keep it, where `judge_kept_body`
+    /// keeps a body its codec refused, or where an observer's read reads a
+    /// body to keep it.
     #[test]
     fn a_body_the_view_keeps_is_kept_as_its_view_by_the_walks_one_read() {
         use crate::calls::{take, Body};
         let walk = |bytes: &'static [u8], observe: bool| {
             let _ = take();
             let mut target = Maybe::none();
+            let mut places = [(1, KeptView::Target(&mut target))];
             let mut hook = below_all();
             let mut r = SceReader::new(bytes).admitting(&STRICT);
             if observe {
@@ -6722,47 +6886,265 @@ mod tests {
             }
             let count = hook.walk::<Walk, _, 1>(
                 &mut r,
-                rule_of(
-                    &FRAME_ANY,
-                    reading::<Bodies>(&RULED_READING).placing(places_at(&KEPT_ONE), NO_PLACES),
-                ),
-                &mut scan().keeping_bodies(KeepsTarget {
-                    target: &mut target,
-                }),
+                rule_of(&FRAME_ANY, reading::<Bodies>(&RULED_READING)),
+                &mut scan().keeping_bodies(KeptBodies::new(&mut places)),
             );
+            let calls = take();
             (
                 count,
                 r.refused().map(|(_, refused)| refused.why),
                 target.as_option().copied(),
-                {
-                    let calls = take();
-                    (
-                        calls.of(Body::EntryKept),
-                        calls.of(Body::EntryJudged) + calls.of(Body::EntryRead),
-                    )
-                },
+                (calls.of(Body::EntryJudged), calls.of(Body::EntryRead)),
             )
         };
-        // Identity 1, its body the target 2: kept as its view by one call, and
-        // judged by no second read.
+        let malformed = Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue));
+        // Identity 1, its body the target 2: judged and kept as its view by
+        // one call.
         assert_eq!(walk(&[0x05, 0x02], false), (1, None, Some(2), (1, 0)));
-        // The target 3 is refused, the entry's refusal.
-        assert_eq!(
-            walk(&[0x05, 0x03], false),
-            (
-                0,
-                Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
-                None,
-                (1, 0)
-            )
-        );
+        // The target 3 is refused, the entry's refusal, and kept nowhere.
+        assert_eq!(walk(&[0x05, 0x03], false), (0, malformed, None, (1, 0)));
         // The last entry of the identity is the one kept, each read once.
         assert_eq!(
             walk(&[0x85, 0x01, 0x05, 0x02], false),
             (2, None, Some(2), (2, 0))
         );
+        // A refused entry after it leaves the one kept.
+        assert_eq!(
+            walk(&[0x05, 0x02, 0x05, 0x03], false),
+            (1, malformed, Some(2), (2, 0))
+        );
         // An observer's read reads no body, so the field is none.
         assert_eq!(walk(&[0x05, 0x02], true), (1, None, None, (0, 0)));
+    }
+
+    /// docs/adr/0225, D7, amendment of 2026-12-25: views that keep different
+    /// bodies of chains of one set, and one that keeps none, hand the walk
+    /// keeps of one type, the one the set's bodies state
+    /// ([`ChainBodies::Keeps`]), so one instance of the walker scans them all;
+    /// which bodies are kept, and where, is what each keep holds. A type of
+    /// each view's in its keep made one instance of each.
+    ///
+    /// Turns red where the keep of a view that keeps a body is of another type
+    /// than the keep of one that keeps another or none, which this array of
+    /// them does not compile with, or where a walk keeps a body its keep holds
+    /// no place of.
+    #[test]
+    fn views_that_keep_different_bodies_and_none_hand_the_walk_keeps_of_one_type() {
+        let (mut target, mut empty) = (Maybe::none(), Maybe::none());
+        let mut keeps_one = [(1, KeptView::Target(&mut target))];
+        let mut keeps_two = [(2, KeptView::Empty(&mut empty))];
+        let keeps = [
+            scan().keeping_bodies(KeptBodies::new(&mut keeps_one)),
+            scan().keeping_bodies(KeptBodies::new(&mut keeps_two)),
+            scan(),
+        ];
+        for mut keep in keeps {
+            // Identity 1, its body the target 2, then identity 2, its body
+            // empty: whole whatever the view keeps.
+            let mut hook = below_all();
+            let mut r = SceReader::new(&[0x05, 0x02, 0x08]).admitting(&STRICT);
+            let rule = rule_of(&FRAME_ANY, reading::<Bodies>(&RULED_READING));
+            let count = hook.walk::<Walk, _, 1>(&mut r, rule, &mut keep);
+            assert_eq!((count, r.verdict()), (2, Ok(())));
+            assert_eq!(hook.seen.as_slice(), &[0x05, 0x08][..]);
+        }
+        assert_eq!(target.as_option(), Some(&2));
+        assert!(empty.is_some());
+    }
+
+    /// Two identities a view keeps the bodies of as views of one codec are
+    /// kept each in its own place: the place of a body is its identity's, not
+    /// its codec's.
+    ///
+    /// Turns red where `KeptBodies::of` answers a place of another identity
+    /// than the one it is asked, or `KnownBody::keep` names another than the
+    /// entry's.
+    #[test]
+    fn two_bodies_kept_as_views_of_one_codec_are_kept_each_in_the_place_of_its_identity() {
+        /// [`Bodies`], the bodies of both identities read as targets.
+        enum BothTargets {}
+
+        impl ChainBodies for BothTargets {
+            const CODECS: &'static [&'static str] = Bodies::CODECS;
+            const NUMBERS: &'static [u8] = &[0, 0];
+
+            type Keeps<'n, 'f: 'n> = <Bodies as ChainBodies>::Keeps<'n, 'f>;
+
+            fn judge<'n, 'f: 'n>(
+                number: u8,
+                reader: &mut SceReader<'f>,
+                keeps: &mut Self::Keeps<'n, 'f>,
+                keep: KeepBody,
+            ) -> bool {
+                Bodies::judge(number, reader, keeps, keep)
+            }
+        }
+
+        impl<'f> ChainBodiesShown<'f, Below> for BothTargets {
+            const SHOWN: bool = false;
+
+            fn read<'n>(
+                _reader: &mut SceReader<'f>,
+                _hook: &mut Below,
+                _entry_of: (&'static ChainSite, u64),
+                _number: u8,
+                _body: &'f [u8],
+                _refuse_unread: bool,
+                _keeps: &mut Self::Keeps<'n, 'f>,
+            ) -> Result<(), Refusal>
+            where
+                'f: 'n,
+            {
+                panic!("a hook that shows no body has no body read for it")
+            }
+        }
+
+        let (mut one, mut two) = (Maybe::none(), Maybe::none());
+        let mut places = [
+            (1, KeptView::Target(&mut one)),
+            (2, KeptView::Target(&mut two)),
+        ];
+        // Identity 1 with the target 2, then identity 2 with the target 1.
+        let mut r = SceReader::new(&[0x05, 0x02, 0x09, 0x01]).admitting(&STRICT);
+        let count = below_all().walk::<Walk, _, 1>(
+            &mut r,
+            rule_of(&FRAME_ANY, reading::<BothTargets>(&RULED_READING)),
+            &mut scan().keeping_bodies(KeptBodies::new(&mut places)),
+        );
+        assert_eq!((count, r.verdict()), (2, Ok(())));
+        assert_eq!((one.as_option(), two.as_option()), (Some(&2), Some(&1)));
+    }
+
+    /// The body of a kept identity a set reads by another codec than the
+    /// document's is judged by the set's, which keeps nothing in a place of
+    /// another codec's view, and is then read by the document's, whose view is
+    /// kept where it reads the body whole; where it does not, the place is left
+    /// none and the entry stays, since the set's codec judged it (docs/adr/0180,
+    /// D6, amendment of 2026-12-22). It is one call of the step that judges the
+    /// body all the same.
+    ///
+    /// Turns red where `keep_by_document` keeps nothing of such a body, refuses
+    /// the entry for the document's codec, or leaves the view of an earlier
+    /// entry's body in the place of one the document's codec refuses.
+    #[test]
+    fn a_kept_body_a_set_reads_by_another_codec_is_kept_as_the_view_of_the_documents() {
+        use crate::calls::{take, Body};
+        /// A set that reads the body of identity 1 by the codec of no field
+        /// and the body of 2 as a target, no body refused for bytes it leaves
+        /// unread.
+        static SWAPPED: AdmissionSet = AdmissionSet {
+            refuse_unread_body: false,
+            bodies: &[
+                SetBody {
+                    site: SITE,
+                    id: 1,
+                    number: codec_number(Bodies::CODECS, "empty"),
+                },
+                SetBody {
+                    site: SITE,
+                    id: 2,
+                    number: codec_number(Bodies::CODECS, "target"),
+                },
+            ],
+            ..AdmissionSet::DOCUMENT
+        };
+        let walk = |set: &'static AdmissionSet, bytes: &'static [u8]| {
+            let _ = take();
+            let kept = kept_under(&mut below_all(), set, bytes);
+            (kept, take().of(Body::EntryJudged))
+        };
+        // Identity 1, its body the target 2, whole by the set's codec of no
+        // field and kept as the target the document reads it as.
+        assert_eq!(
+            walk(&SWAPPED, &[0x05, 0x02]),
+            ((1, None, Some(2), false), 1)
+        );
+        // Identity 2, its body a byte: a target by the set's codec, kept as
+        // the view of the document's codec of no field.
+        assert_eq!(walk(&SWAPPED, &[0x09, 0x02]), ((1, None, None, true), 1));
+        // The target 3 after the target 2: whole by the set's codec, so the
+        // entry stays, and refused by the document's, so none is kept.
+        assert_eq!(
+            walk(&SWAPPED, &[0x05, 0x02, 0x05, 0x03]),
+            ((2, None, None, false), 2)
+        );
+        // A set that refuses unread bytes judges the document's read by them
+        // too: the byte is a target whole, and unread by the codec of no
+        // field.
+        assert_eq!(
+            walk(&TARGET_BODY, &[0x09, 0x02]),
+            ((1, None, None, false), 1)
+        );
+        // A set that names the codec of another identity alone changes nothing
+        // of this one: kept by the one read that judged it.
+        assert_eq!(
+            walk(&TARGET_BODY, &[0x05, 0x02]),
+            ((1, None, Some(2), false), 1)
+        );
+    }
+
+    /// A kept body whose hook looks at it is shown and kept by the one read of
+    /// it for the hook, shown before its entry; a refused one is neither, and
+    /// one a set reads by another codec is shown as that codec reads it alone,
+    /// not as the document's view it is kept as.
+    ///
+    /// Turns red where `read_entry_body` hands `ChainBodiesShown::read` no
+    /// place, reads the body a second time to keep it, or shows the document's
+    /// view of a body a set reads by another codec.
+    #[test]
+    fn a_kept_body_its_hook_looks_at_is_shown_and_kept_by_one_read() {
+        use crate::calls::{take, Body};
+        static EMPTY_FOR_ONE: AdmissionSet = AdmissionSet {
+            refuse_unread_body: false,
+            bodies: &[SetBody {
+                site: SITE,
+                id: 1,
+                number: codec_number(Bodies::CODECS, "empty"),
+            }],
+            ..AdmissionSet::DOCUMENT
+        };
+        let walk = |set: &'static AdmissionSet, bytes: &'static [u8]| {
+            let _ = take();
+            let mut hook = Bodied::default();
+            let kept = kept_under(&mut hook, set, bytes);
+            let calls = take();
+            let read = (calls.of(Body::EntryJudged), calls.of(Body::EntryRead));
+            (kept, hook.shown, read)
+        };
+        let shown = |shown: &[Shown]| {
+            heapless::Vec::<Shown, 16>::from_slice(shown).expect("at most sixteen shows")
+        };
+        // Identity 1 with the target 2, then identity 2, whose body the hook
+        // does not look at.
+        assert_eq!(
+            walk(&STRICT, &[0x05, 0x02, 0x08]),
+            (
+                (2, None, Some(2), true),
+                shown(&[Shown::Body(1, 2, 1), Shown::Entry(0x05), Shown::Entry(0x08)]),
+                (0, 2)
+            )
+        );
+        assert_eq!(
+            walk(&STRICT, &[0x05, 0x03]),
+            (
+                (
+                    0,
+                    Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
+                    None,
+                    false
+                ),
+                shown(&[]),
+                (0, 1)
+            )
+        );
+        assert_eq!(
+            walk(&EMPTY_FOR_ONE, &[0x05, 0x02]),
+            (
+                (1, None, Some(2), false),
+                shown(&[Shown::Entry(0x05)]),
+                (0, 1)
+            )
+        );
     }
 
     /// A set of the document's own rules under a name of its own.
@@ -6781,7 +7163,7 @@ mod tests {
 
     /// What one read of a chain answers: the count, the verdict, the refusal
     /// with its chain, what is left of the frame, the heads the hook was
-    /// shown and the body kept in the first slot.
+    /// shown and the body kept of identity 1.
     type Answered = (
         u32,
         Result<(), CodecError>,
@@ -6801,9 +7183,26 @@ mod tests {
         BySet(&'static AdmissionSet),
     }
 
+    /// The bodies a chain of the differential reads, and the keep of the body
+    /// of its identity 1 as a target in the place `places` holds: in that place
+    /// where [`Bodies`] reads the bodies, and in none where no body is read.
+    trait KeepsOne: ChainBodies {
+        fn keeping<'n, 'f: 'n>(places: &'n mut [(u64, KeptView<'n>)]) -> Self::Keeps<'n, 'f>;
+    }
+
+    impl KeepsOne for () {
+        fn keeping<'n, 'f: 'n>(_places: &'n mut [(u64, KeptView<'n>)]) -> Self::Keeps<'n, 'f> {}
+    }
+
+    impl KeepsOne for Bodies {
+        fn keeping<'n, 'f: 'n>(places: &'n mut [(u64, KeptView<'n>)]) -> Self::Keeps<'n, 'f> {
+            KeptBodies::new(places)
+        }
+    }
+
     /// Walk the chain of `r` by the rule of [`SITE`] scanned by `scan_table`
     /// and judged by `admit`, shown to `hook`, the body of identity 1 kept
-    /// in `target` where `admit` keeps it ([`KeepsTarget`]).
+    /// in `target` where `admit`'s bodies read it ([`KeepsOne`]).
     fn walked_by<'f, A, H>(
         hook: &mut H,
         r: &mut SceReader<'f>,
@@ -6812,19 +7211,17 @@ mod tests {
     ) -> u32
     where
         A: Admits,
-        A::Bodies: ChainBodiesShown<'f, H>,
-        H: ChainHook<'f, Entry> + BodyHook<'f, u8> + BodyHook<'f, ()>,
+        A::Bodies: ChainBodiesShown<'f, H> + KeepsOne,
+        H: ChainHook<'f, Entry>,
     {
-        hook.walk::<Walk, _, 1>(
-            r,
-            rule_of(scan_table, admit),
-            &mut scan().keeping_bodies(KeepsTarget { target }),
-        )
+        let mut places = [(1, KeptView::Target(target))];
+        let mut keep = scan().keeping_bodies(<A::Bodies as KeepsOne>::keeping(&mut places));
+        hook.walk::<Walk, _, 1>(r, rule_of(scan_table, admit), &mut keep)
     }
 
     /// Read `bytes` by the rule of [`SITE`] scanned by `scan_table` and
     /// judged by `admit`, the body of identity 1 kept as its view where
-    /// `admit` keeps it ([`KeepsTarget`]), walked as `how` says: what it
+    /// `admit`'s bodies read it ([`KeepsOne`]), walked as `how` says: what it
     /// answers, and how many times the judgement of an entry was called out of
     /// line.
     fn read_by<A>(
@@ -6837,7 +7234,8 @@ mod tests {
         A: Admits,
         A::Bodies: for<'f> ChainBodiesShown<'f, Below>
             + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, ByDocument, Below>>
-            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>,
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>
+            + KeepsOne,
     {
         use crate::calls::{take, Body};
         let _ = take();
@@ -6886,7 +7284,8 @@ mod tests {
         A: Admits,
         A::Bodies: for<'f> ChainBodiesShown<'f, Below>
             + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, ByDocument, Below>>
-            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>,
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>
+            + KeepsOne,
     {
         let (walked, walked_calls) =
             read_by(scan_table, admit, bytes, How::Hook(&AdmissionSet::DOCUMENT));
@@ -6924,12 +7323,7 @@ mod tests {
     /// Hold the reads of `bytes` by every admission the differential reads
     /// ([`held_by_document`]).
     fn held_by_every_admission(bytes: &[u8], judged: &mut (u32, u32)) {
-        held_by_document(
-            &FRAME_ANY,
-            reading::<Bodies>(&RULED_READING).placing(places_at(&KEPT_ONE), NO_PLACES),
-            bytes,
-            judged,
-        );
+        held_by_document(&FRAME_ANY, reading::<Bodies>(&RULED_READING), bytes, judged);
         held_by_document(&FRAME_ANY, plain(&ADMIT), bytes, judged);
         held_by_document(&FLAG_ANY, plain(&FEATURE_OFF), bytes, judged);
         held_by_document(&FRAME_AT_2, EVERY, bytes, judged);
@@ -7209,8 +7603,15 @@ mod tests {
         const NUMBERS: &'static [u8] = Bodies::NUMBERS;
         const CHOSEN_BY_SETS: bool = false;
 
-        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
-            Bodies::judge(number, reader)
+        type Keeps<'n, 'f: 'n> = <Bodies as ChainBodies>::Keeps<'n, 'f>;
+
+        fn judge<'n, 'f: 'n>(
+            number: u8,
+            reader: &mut SceReader<'f>,
+            keeps: &mut Self::Keeps<'n, 'f>,
+            keep: KeepBody,
+        ) -> bool {
+            Bodies::judge(number, reader, keeps, keep)
         }
     }
 
@@ -7220,14 +7621,18 @@ mod tests {
     {
         const SHOWN: bool = <Bodies as ChainBodiesShown<'f, H>>::SHOWN;
 
-        fn read(
+        fn read<'n>(
             reader: &mut SceReader<'f>,
             hook: &mut H,
             entry_of: (&'static ChainSite, u64),
             number: u8,
             body: &'f [u8],
             refuse_unread: bool,
-        ) -> Result<(), Refusal> {
+            keeps: &mut Self::Keeps<'n, 'f>,
+        ) -> Result<(), Refusal>
+        where
+            'f: 'n,
+        {
             <Bodies as ChainBodiesShown<'f, H>>::read(
                 reader,
                 hook,
@@ -7235,6 +7640,7 @@ mod tests {
                 number,
                 body,
                 refuse_unread,
+                keeps,
             )
         }
     }

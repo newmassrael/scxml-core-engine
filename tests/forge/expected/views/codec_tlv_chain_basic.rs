@@ -677,7 +677,7 @@ impl<'a> CodecTlvChainBasicView<'a> {
         let extensions: Bounded<ListView<'a, super::codec_tlv_entry::CodecTlvEntryWalk, 0>, 8>;
         {
             let _rest = cursor.rest();
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_tlv_entry::CodecTlvEntryView<'_>, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_tlv_entry::CodecTlvEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_tlv_entry::CodecTlvEntryWalk, _, 0>(_hook, cursor, CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE_RULE, &mut _keep);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements));
         }

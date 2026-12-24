@@ -600,7 +600,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     // says it ended, so no entry is read again (docs/adr/0180, D6;
     // docs/adr/0225, D2 and D7).
     let said = format!(
-        "let mut _keep: {RUNTIME}Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _> = {RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law); let _count = {RUNTIME}ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);"
+        "let mut _keep: {RUNTIME}Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _, _> = {RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law); let _count = {RUNTIME}ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);"
     );
     assert!(
         body.contains(&said),

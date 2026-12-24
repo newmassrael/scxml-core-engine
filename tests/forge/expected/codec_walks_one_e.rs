@@ -832,7 +832,7 @@ impl<'a> CodecWalksOneEView<'a> {
             let _rest = cursor.rest();
             let mut _first = None;
             let mut _noted_kinds = [None::<usize>; 1];
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]).noting(&mut _noted_kinds).heading(&mut _first);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).noting(&mut _noted_kinds).heading(&mut _first);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, CODEC_WALKS_ONE_E_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             _notes_extensions = ::sce_forge_runtime::codec::ChainNotes::scanned(_count, _noted_kinds);
