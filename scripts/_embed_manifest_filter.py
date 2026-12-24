@@ -21,11 +21,19 @@ Recognised declarations (everything else is silently skipped):
 Class templates and function templates are unwrapped one level deep and
 reported with a `<T>` suffix on the qualified name so template drift is
 visible without exploding the manifest with instantiations.
+
+The dump is read one declaration of the translation unit at a time, and only
+those that name the include dir are parsed (`_top_level`): almost all of a
+header's dump is the standard library's. Loaded whole, the dump of
+static/StaticExecutionEngine.h, 932 MB of text, took this program 3.1 GB and as
+long as clang took to write it, and the number of headers scanned at once was
+bounded by that memory and not by the processors.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 
@@ -200,17 +208,73 @@ def _walk(node, include_dir, path, current_file, out):
         _walk(child, include_dir, path, current_file, out)
 
 
+class NotADump(Exception):
+    """What stdin holds is not a whole dump as clang prints one."""
+
+
+#: How clang prints the translation unit: indented by two, so its declarations
+#: are the elements at four, each from a line that opens it to the first line
+#: that closes at the same column. A line inside one is indented further, and a
+#: string in it holds no newline, since JSON escapes them.
+_DECLARATIONS = b'\n  "inner": [\n'
+_OPENS = b"    {\n"
+_CLOSES = b"\n    }"
+_BLOCK = 1 << 24
+
+
+def _top_level(stream):
+    """The JSON text of each declaration of the translation unit `stream`
+    dumps, in order. A dump that is cut short, or laid out in any other way,
+    is `NotADump`: read on, it would lose declarations and say nothing."""
+    text = stream.read(_BLOCK)
+    start = text.find(_DECLARATIONS)
+    if not text.startswith(b"{\n") or start < 0:
+        raise NotADump("it does not open a translation unit")
+    at = start + len(_DECLARATIONS)
+    while True:
+        # Where the search for this element's end goes on from: a block read
+        # later may complete a `_CLOSES` that the text so far ends inside.
+        seen = at
+        while (end := text.find(_CLOSES, seen)) < 0 or len(text) < end + len(_CLOSES) + 2:
+            seen = max(at, len(text) - len(_CLOSES)) if end < 0 else end
+            more = stream.read(max(_BLOCK, len(text) - at))
+            if not more:
+                raise NotADump("it ends inside a declaration")
+            text, seen, at = text[at:] + more, seen - at, 0
+        if not text.startswith(_OPENS, at):
+            raise NotADump("a declaration does not begin where one should")
+        end += len(_CLOSES)
+        yield text[at:end]
+        if text.startswith(b",\n", end):
+            at = end + 2
+        elif text.startswith(b"\n", end):
+            break
+        else:
+            raise NotADump("a declaration is followed by neither another nor the end")
+    if (text[end:] + stream.read()).split() != [b"]", b"}"]:
+        raise NotADump("it does not close the translation unit")
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: _embed_manifest_filter.py <embed-include-dir>", file=sys.stderr)
         return 2
     include_dir = os.path.abspath(argv[1]).rstrip("/") + "/"
+    # A declaration is walked from the files its own text places nodes in
+    # (`_walk`), so one that places none in the include dir records nothing.
+    # Clang also names a file as the one a location's file is included from,
+    # which places nothing there: those are taken off the count.
+    placed = b'"file": ' + json.dumps(include_dir, ensure_ascii=False)[:-1].encode("utf-8")
+    included_from = re.compile(rb'"includedFrom": \{\s*' + re.escape(placed))
     try:
-        ast = json.load(sys.stdin)
-    except json.JSONDecodeError as exc:
+        for declaration in _top_level(sys.stdin.buffer):
+            named = declaration.count(placed)
+            if named > sum(1 for _ in included_from.finditer(declaration)):
+                _walk(json.loads(declaration), include_dir, path=[], current_file=None,
+                      out=sys.stdout)
+    except (NotADump, json.JSONDecodeError) as exc:
         print(f"ERROR: clang AST JSON parse failed: {exc}", file=sys.stderr)
         return 3
-    _walk(ast, include_dir, path=[], current_file=None, out=sys.stdout)
     return 0
 
 

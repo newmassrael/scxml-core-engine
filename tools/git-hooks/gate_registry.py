@@ -8090,6 +8090,72 @@ def obligation_gates_held_out(gates: dict[str, dict]) -> list[str]:
                   if spec.get("discharges_obligations") and spec.get("ci_only"))
 
 
+# ── A header's dump is read a declaration at a time ─────────────────
+#
+# scripts/_embed_manifest_filter.py finds the declarations of clang's dump by
+# how clang lays it out, and parses only those that name a packaged header
+# (docs/adr/0097, the amendment of 2026-12-24). So the dump of a small unit
+# is given to it in blocks of every size, whose edges then fall at every place
+# of it, and cut at every place, and it reads the one the same each time and
+# refuses the other: read on, it would lose symbols and say nothing.
+def embed_dump_failures(repo_root: Path) -> list[str]:
+    """What `the-embed-filter-reads-a-dump-whole-or-not-at-all` refuses, as
+    sentences: a block size that changes what the filter writes, a dump cut
+    short that it takes, and a declaration parsed that names no packaged
+    header but as the one it was included from."""
+    failures: list[str] = []
+    loaded = loaded_program(repo_root, "scripts/_embed_manifest_filter.py")
+    if loaded is None:
+        return ["embed-dump: scripts/_embed_manifest_filter.py could not be loaded"]
+    reader = loaded[0]
+    below = "/package/include/A.h"
+    unit = {"kind": "TranslationUnitDecl", "loc": {}, "inner": [
+        {"kind": "FunctionDecl", "name": "builtin", "loc": {}},
+        {"kind": "FunctionDecl", "name": "theirs", "type": {"qualType": "void ()"},
+         "loc": {"file": "/usr/include/system.h", "includedFrom": {"file": below}}},
+        {"kind": "NamespaceDecl", "name": "SCE", "loc": {"file": below, "line": 1},
+         "inner": [{"kind": "EnumDecl", "name": "Colour", "loc": {"line": 2}, "inner": [
+             {"kind": "EnumConstantDecl", "name": "Red", "loc": {}}]}]},
+    ]}
+    dump = json.dumps(unit, indent=2).encode() + b"\n"
+    parsed: list[str] = []
+
+    def read(text: bytes, block: int) -> tuple[int, str]:
+        out, given, size = io.StringIO(), sys.stdin, reader._BLOCK
+        parsed.clear()
+
+        def loads(declaration):
+            parsed.append(json.loads(declaration)["name"])
+            return json.loads(declaration)
+
+        sys.stdin, reader._BLOCK = types.SimpleNamespace(buffer=io.BytesIO(text)), block
+        reader.json = types.SimpleNamespace(
+            loads=loads, dumps=json.dumps, JSONDecodeError=json.JSONDecodeError)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                return reader.main(["filter", "/package/include"]), out.getvalue()
+        finally:
+            sys.stdin, reader._BLOCK, reader.json = given, size, json
+
+    whole = (0, json.dumps({"header": "A.h", "kind": "enum", "name": "SCE::Colour",
+                            "values": ["Red"]}, sort_keys=True) + "\n")
+    first = dump.index(b'"inner": [\n') + len(b'"inner": [\n')
+    for block in range(first, len(dump) + 2):
+        if (got := read(dump, block)) != whole:
+            failures.append(f"embed-dump: a dump read in blocks of {block} bytes "
+                            f"gave {got}, not {whole}")
+            break
+    if parsed != ["SCE"]:
+        failures.append(f"embed-dump: of a unit with one declaration of a packaged "
+                        f"header, the filter parsed {parsed}")
+    for cut in range(len(dump) - 1):
+        if read(dump[:cut], 1 << 20)[0] != 3:
+            failures.append(f"embed-dump: a dump cut at {cut} of its {len(dump)} "
+                            f"bytes was read as whole")
+            break
+    return failures
+
+
 def self_test(repo_root: Path) -> int:
     """Cases that pin the rules the registry must not break."""
     failures = []
@@ -13156,6 +13222,11 @@ def self_test(repo_root: Path) -> int:
                 f"embed-stamp: scripts/gates/{stamp_gate}.sh does not run "
                 f"{stamp_program}, the program its entry says its reads are "
                 f"those of")
+
+    # the-embed-filter-reads-a-dump-whole-or-not-at-all. What it is given is
+    # said above `embed_dump_failures`.
+    cases += 1
+    failures.extend(embed_dump_failures(repo_root))
 
     # The trees and triggers the two checks below read, as they stand.
     tracked_now = tracked_paths(repo_root)
