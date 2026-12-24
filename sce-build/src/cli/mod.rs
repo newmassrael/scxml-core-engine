@@ -7029,14 +7029,19 @@ fn declared_server<'a>(
 }
 
 /// The documents of the machines the server program `name` of the deployment at
-/// `deploy` serves, each beside the deployment as its `source:` is written.
+/// `deploy` serves, each beside the deployment as its `source:` is written, spelled with no
+/// `..` that takes back a directory before it: what the run read is listed by these paths.
 fn server_documents(name: &str, deploy: &str, error_format: ErrorFormat) -> Vec<String> {
     let config = load_deploy_config(deploy, error_format);
     let beside = Path::new(deploy).parent().unwrap_or(Path::new(""));
     declared_server(&config, deploy, name)
         .sources()
         .into_iter()
-        .map(|source| beside.join(source).to_string_lossy().into_owned())
+        .map(|source| {
+            crate::confine::lexical(&beside.join(source))
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect()
 }
 
