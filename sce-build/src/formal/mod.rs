@@ -45,6 +45,8 @@
 //!   the ranges it is given (ADR 0115, D11).
 //! - [`iteration`]: the folds the semantics computes with, one module in a
 //!   text for the checkers and a text for the prover (docs/adr/0179).
+//! - `semantics`: the modules of the semantics every model extends, and the
+//!   digest of them a module written over them names (docs/adr/0211, D6).
 //! - [`document_model`]: the model of one document over Appendix D, which
 //!   `sce-codegen model` writes (ADR 0115, D7).
 //! - [`seam_model`]: the contract module of a seam, its promise as a TLA+
@@ -204,6 +206,7 @@ pub mod seam_verus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod seams;
 pub mod self_composed;
+mod semantics;
 pub mod shards;
 pub mod signals;
 pub mod snowcat;
@@ -227,6 +230,9 @@ pub mod view_model;
 pub mod witness;
 
 pub use error::{FormalError, MemoryLimit};
+pub use semantics::semantics_digest;
+pub(crate) use semantics::semantics_mark;
+use semantics::{NEVER_EDITED, SEMANTICS_MARK, WRITTEN_BY_MODEL};
 
 /// A fresh directory under the system's temporary directory, removed when the
 /// value is dropped: TLC writes its state files beside the module it reads, so
@@ -290,48 +296,6 @@ impl WorkDir {
     pub(crate) fn path(&self) -> &std::path::Path {
         self.dir.path()
     }
-}
-
-/// What opens the line of a module `sce-codegen model` writes that names the
-/// modules of the semantics it was written against: after it, their digest
-/// ([`semantics_digest`]).
-pub(crate) const SEMANTICS_MARK: &str = "\\* sce-semantics-sha256: ";
-
-/// What the head of every module `sce-codegen model` writes says of who
-/// wrote it, whichever it is (a document's model, its flat module, its
-/// assumptions or its timed module), read with the head's lines joined: each
-/// head is wrapped its own way.
-const WRITTEN_BY_MODEL: &str = "`sce-codegen model";
-
-/// What the same head says of how the module is changed.
-const NEVER_EDITED: &str = "regenerate it, never edit it";
-
-/// The digest of the modules of the semantics this judge carries
-/// ([`document_model::SEMANTICS_MODULES`]): the lowercase hex SHA-256 of each
-/// one's name and text, in their order, each ended by a zero byte, which no
-/// module holds.
-static SEMANTICS_DIGEST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let mut bytes = Vec::new();
-    for (module, text) in document_model::SEMANTICS_MODULES {
-        bytes.extend_from_slice(module.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(0);
-    }
-    discharge::sha256_hex(&bytes)
-});
-
-/// The digest of the modules of the semantics this judge carries, which a
-/// module `sce-codegen model` writes names in its head ([`semantics_mark`])
-/// and the judge holds it to (docs/adr/0211, D6).
-pub fn semantics_digest() -> &'static str {
-    &SEMANTICS_DIGEST
-}
-
-/// The line of its head in which a module `sce-codegen model` writes names
-/// the semantics it was written against: a comment, so no tool reads it.
-pub(crate) fn semantics_mark() -> String {
-    format!("{SEMANTICS_MARK}{}", semantics_digest())
 }
 
 /// What is wrong with the module `name`, whose text is `text`, as one

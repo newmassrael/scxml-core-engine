@@ -34,8 +34,9 @@ use std::path::{Path, PathBuf};
 /// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
-/// here. The Rust runtime's policy source is named although its tree is a
-/// witness tree, because this list is also what the build script copies.
+/// here. The Rust runtime's policy source and the checkers' text of the module
+/// `Iteration` are named although each is in a witness tree, because this list
+/// is also what the build script copies.
 ///
 /// The build script copies every member into `$OUT_DIR/` [`OUT_DIR_TREE`],
 /// and the library compiles one in from there (`checkout_file!` in
@@ -49,6 +50,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "Cargo.lock",
     "sce-build/Cargo.toml",
     "sce-build/build.rs",
+    "sce-build/src/formal/iteration/Iteration.tla",
     "backends/rust/runtime/Cargo.toml",
     "backends/rust/portable-bytes/Cargo.toml",
     "backends/rust/decimal/Cargo.toml",

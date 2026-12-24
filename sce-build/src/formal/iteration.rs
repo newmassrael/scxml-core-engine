@@ -85,23 +85,10 @@ macro_rules! defined_folds {
 /// The definitions both [`PROVED`] and [`DEFINED`] hold, as they write them.
 pub const DEFINITIONS: &str = defined_folds!();
 
-/// The text TLC and Apalache read: each fold Apalache's own.
-pub const CHECKED: &str = concat!(
-    "---- MODULE Iteration ----\n",
-    said_of_folds!(),
-    "\\* This is the text TLC and Apalache read: each fold is Apalache's own.\n",
-    "LOCAL INSTANCE Apalache\n",
-    "\n",
-    "\\* @type: ((a, b) => a, a, Seq(b)) => a;\n",
-    "FoldSeqLeft(__Op(_,_), __v, __seq) == ApaFoldSeqLeft(__Op, __v, __seq)\n",
-    "\n",
-    "\\* @type: ((a, Int) => a, Int, a) => a;\n",
-    "FoldUpTo(__F(_,_), __N, __x) == Repeat(__F, __N, __x)\n",
-    "\n",
-    "\\* @type: (Int -> a, Int) => Seq(a);\n",
-    "SeqOf(__f, __n) == FunAsSeq(__f, __n, __n)\n",
-    "====\n",
-);
+/// The text TLC and Apalache read: each fold Apalache's own. It is a file of
+/// its own because its bytes are among those the digest of the semantics is
+/// of (`super::semantics`), as every other module of the list is.
+pub const CHECKED: &str = checkout_file!("sce-build/src/formal/iteration/Iteration.tla");
 
 /// The text tlapm reads: each fold defined by a function defined by
 /// recursion over the naturals ([`DEFINITIONS`]), and the equations
@@ -346,14 +333,18 @@ mod tests {
 
     /// The folds a checker holds to Apalache's are the ones tlapm reads, and
     /// only tlapm's text states the equations. Turns red if the two texts stop
-    /// carrying one text of the definitions, a theorem is dropped or renamed,
-    /// or the module a checker reads states one, which TLC would have to read
-    /// the library of TLAPS for.
+    /// carrying one text of the definitions, or a text stops opening with what
+    /// every one says of the folds, a theorem is dropped or renamed, or the
+    /// module a checker reads states one, which TLC would have to read the
+    /// library of TLAPS for.
     #[test]
     fn the_folds_a_checker_holds_to_apalaches_are_the_ones_tlapm_reads() {
         assert!(PROVED.contains(DEFINITIONS), "{PROVED}");
         assert!(DEFINED.contains(DEFINITIONS), "{DEFINED}");
         assert!(!CHECKED.contains(DEFINITIONS), "{CHECKED}");
+        for text in [CHECKED, PROVED, DEFINED] {
+            assert!(text.contains(said_of_folds!()), "{text}");
+        }
         let proved = tla_lex::read(PROVED);
         let facts: Vec<&str> = proved.facts.iter().map(String::as_str).collect();
         let mut equations = EQUATIONS.to_vec();

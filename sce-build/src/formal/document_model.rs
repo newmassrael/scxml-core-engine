@@ -70,6 +70,7 @@ use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::iteration::{self, Reader};
 use super::lift_text;
+pub use super::semantics::SEMANTICS_MODULES;
 use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
     Untranslated, INSTANT_DATA,
@@ -89,34 +90,6 @@ pub const SEMANTICS: &str = "AppendixD";
 /// are written in, and the values its blocks compute with, which extends the
 /// rest of the value modules.
 pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
-
-/// The modules of the semantics, each by its name and its text, compiled in:
-/// the semantics the models this module writes extend is the generator's, so
-/// a judge that runs one stages the modules it was written against, wherever
-/// it runs. Appendix D first, then the folds the words of the tables and the
-/// value modules compute with, as the checkers read them
-/// ([`iteration::CHECKED`]; the prover reads them as
-/// [`semantics_read_by`] gives them), then the words of the tables and the
-/// value modules in the order each extends the one before (docs/adr/0156,
-/// D17), then Appendix D with a clock, which extends Appendix D, and last the
-/// clock it and every document's timed module read (docs/adr/0115, D15).
-pub const SEMANTICS_MODULES: [(&str, &str); 9] = [
-    (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
-    (iteration::MODULE, iteration::CHECKED),
-    (
-        "DocumentTables",
-        checkout_file!("docs/formal/DocumentTables.tla"),
-    ),
-    ("Values", checkout_file!("docs/formal/Values.tla")),
-    ("Checked", checkout_file!("docs/formal/Checked.tla")),
-    ("Map", checkout_file!("docs/formal/Map.tla")),
-    ("Effects", checkout_file!("docs/formal/Effects.tla")),
-    (
-        "AppendixDTimed",
-        checkout_file!("docs/formal/AppendixDTimed.tla"),
-    ),
-    ("Clock", checkout_file!("docs/formal/Clock.tla")),
-];
 
 /// The modules of the semantics as `reader` reads them: each of
 /// [`SEMANTICS_MODULES`], `Iteration` in the text `reader` is given
