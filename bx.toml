@@ -2311,17 +2311,20 @@ cache = true
 # pre-push hook, so `reach` names the set the hook runs; without it bx cannot
 # know what the hook reads and counts every item in conflict.
 #
-# `window_max = 3`: the most candidates judged at once, one for each build machine that takes a run
-# of this repository. A candidate past what the machines take only waits, and a unit no machine
-# starts within its bound is not measured, so the whole candidate is judged again. Under
-# the default of 20 ten candidates of eleven items were out at once on 2026-12-24, and
-# formal-isolation and regen-trees each ran out their 1800 s behind the queue's own other
-# candidates. The largest candidate always has a place (bx RFC 0083, 4.6), so what passes together
-# lands together, and three places narrow a failure in fewer rounds than one (bx RFC 0109, 4.2).
+# `window_max = 1`: one candidate is judged at a time, and it is the largest, every item of the queue
+# that can go together (bx RFC 0083, 4.6), so what passes together lands together. A build machine
+# gives this repository one run at a time, so a smaller candidate judged beside the largest takes the
+# lane the largest waits for, and lands first: on 2026-12-24, under a bound of 3, item 1016 landed
+# alone after an hour and the candidate of seven items judged beside it was stopped, its work with it.
+# Under the default of 20 that day, ten candidates of eleven items were out at once, and
+# formal-isolation and regen-trees each ran out their 1800 s behind the queue's own other candidates.
+# The price is a failure's: one place narrows to its item by halving, a round at a time, where three
+# places take fewer rounds (bx RFC 0109, 4.2). More places are worth it once a machine runs several
+# of this repository's runs at once.
 [land]
 order = "conflicts"
 reach = ["prepush"]
-window_max = 3
+window_max = 1
 derive = [
     "regen-trees",
     "regen-embed-manifest",
