@@ -23,6 +23,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::toolchain::{self, KaniPin};
+use super::tools::{Surroundings, Tools};
 use super::{run_bounded, FormalError, MemoryLimit, Ran};
 
 /// The version of this reading of Kani's output, a part of every key a
@@ -205,23 +206,24 @@ pub struct Kani {
 }
 
 impl Kani {
-    /// The pinned Kani and the Rust release it runs on, found, each run given
-    /// `megabytes` of data for each process.
-    pub fn admitted(pin: &KaniPin, megabytes: u64) -> Result<Self, FormalError> {
-        let kani = toolchain::admitted_kani(pin)?;
+    /// The pinned Kani and the Rust release it runs on, found among `tools`,
+    /// each run given `megabytes` of data for each process.
+    pub fn admitted(tools: &Tools, pin: &KaniPin, megabytes: u64) -> Result<Self, FormalError> {
+        let kani = toolchain::admitted_kani(tools, pin)?;
         let cargo_kani = kani.with_file_name("cargo-kani");
         if !cargo_kani.is_file() {
             return Err(FormalError::ToolUnavailable {
                 tool: "Kani".to_string(),
                 detail: format!(
-                    "no cargo-kani at {}: sce-codegen formal install",
-                    cargo_kani.display()
+                    "no cargo-kani at {}: {}",
+                    cargo_kani.display(),
+                    tools.put_there_by("sce-codegen formal install")
                 ),
             });
         }
         Ok(Self {
             cargo_kani,
-            rust: toolchain::kani_rust_place(pin)?,
+            rust: tools.rust(&pin.toolchain),
             megabytes,
         })
     }
@@ -242,9 +244,10 @@ impl Kani {
         }
     }
 
-    /// The environment of every run: in `dir`, building into `target`, with
-    /// nothing of the caller's that chooses another compiler.
-    fn environment(command: &mut Command, dir: &Path, target: &Path) {
+    /// The environment of every run: `given`'s, in `dir`, building into
+    /// `target`, with nothing of the caller's that chooses another compiler.
+    fn environment(command: &mut Command, given: &Surroundings, dir: &Path, target: &Path) {
+        given.give(command);
         command.current_dir(dir);
         for name in UNSET {
             command.env_remove(name);
@@ -255,19 +258,23 @@ impl Kani {
     /// Run the `cargo` of the Rust release Kani runs on with `args` in `dir`,
     /// building into `target`, that release's programs first on the search
     /// path and its `rustc` the compiler.
-    fn cargo_run(&self, dir: &Path, target: &Path, args: &[&str]) -> Result<Ran, FormalError> {
+    fn cargo_run(
+        &self,
+        given: &Surroundings,
+        dir: &Path,
+        target: &Path,
+        args: &[&str],
+    ) -> Result<Ran, FormalError> {
         let bin = self.rust.join("bin");
-        let inherited = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(
-            std::iter::once(bin.clone()).chain(std::env::split_paths(&inherited)),
-        )
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: RUST.to_string(),
-            detail: format!("cannot put {} first on the search path: {e}", bin.display()),
-        })?;
+        let path = given
+            .path_led_by(&bin)
+            .map_err(|e| FormalError::ToolUnavailable {
+                tool: RUST.to_string(),
+                detail: format!("cannot put {} first on the search path: {e}", bin.display()),
+            })?;
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
         let ran = run_bounded(RUST, &self.cargo(), &args, self.megabytes, |command| {
-            Self::environment(command, dir, target);
+            Self::environment(command, given, dir, target);
             command.env("PATH", &path).env("RUSTC", bin.join("rustc"));
         })?;
         if OUT_OF_MEMORY.iter().any(|said| ran.stderr.contains(said)) {
@@ -277,10 +284,16 @@ impl Kani {
     }
 
     /// The library of the crate at `dir` as the Rust release Kani runs on
-    /// expands it (`-Zunpretty=expanded`), built into `target`: what the rule
-    /// of D5 reads.
-    pub fn expand(&self, dir: &Path, target: &Path) -> Result<Expansion, FormalError> {
+    /// expands it (`-Zunpretty=expanded`), built into `target` in `given`: what
+    /// the rule of D5 reads.
+    pub fn expand(
+        &self,
+        given: &Surroundings,
+        dir: &Path,
+        target: &Path,
+    ) -> Result<Expansion, FormalError> {
         let ran = self.cargo_run(
+            given,
             dir,
             target,
             &[
@@ -298,17 +311,18 @@ impl Kani {
     }
 
     /// Run every harness of the crate at `dir` whose name holds `harnesses`,
-    /// built into `target`, and read what Kani printed; with the whole of it,
-    /// which a record digests and the judge keeps.
+    /// built into `target` in `given`, and read what Kani printed; with the whole
+    /// of it, which a record digests and the judge keeps.
     pub fn prove(
         &self,
+        given: &Surroundings,
         dir: &Path,
         target: &Path,
         harnesses: &str,
     ) -> Result<(Reading, String), FormalError> {
         let args = vec!["--harness".to_string(), harnesses.to_string()];
         let ran = run_bounded("Kani", &self.cargo_kani, &args, self.megabytes, |command| {
-            Self::environment(command, dir, target);
+            Self::environment(command, given, dir, target);
         })?;
         let output = format!("{}\n{}", ran.stdout, ran.stderr);
         let reading = read_output(&output);

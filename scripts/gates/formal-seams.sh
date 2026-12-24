@@ -32,6 +32,11 @@
 # A body whose every verdict held is kept in the discharge cache under the
 # image's home and is not proved again while what it reads is the same; each
 # mutant is judged on every run.
+#
+# Last, the test of sce-build that holds the same tools to a judgement whose every
+# input is declared (docs/adr/0238, order step 3), run by its name
+# (scripts/lib/ignored_tests.sh): it needs the tools installed above, which no Rust
+# lane has.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -51,3 +56,9 @@ status=0
 target/debug/sce-codegen formal seams --manifest docs/formal/seams.json || status=$?
 sce_gate_judge_ran "$status" "no Kani, Verus or CBMC, or not the Rust release one runs on: scripts/install_rust.sh --declared"
 (( status == 0 )) || sce_gate_fail "a body of a seam is not as docs/formal/seams.json declares it"
+
+# The judge as the action of a build runs it: told where its tools and the packages
+# it builds a body from are, and given nothing else of this machine.
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
+sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
+    the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare

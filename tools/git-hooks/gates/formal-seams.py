@@ -66,7 +66,23 @@
               # configuration.
               "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
               "backends/c/runtime/seams/**", "backends/c/runtime/include/**",
-              "backends/c/forge-runtime/include/**"],
+              "backends/c/forge-runtime/include/**",
+              # The suite of the test named in `ignored_tests` below, and what
+              # runs it by name.
+              "sce-build/tests/formal_judge.rs",
+              "scripts/lib/ignored_tests.sh"],
+    # The test marked `#[ignore]` that this gate runs by name with `--ignored`: it
+    # needs Kani, Verus, CBMC and the Rust releases they run on, which no Rust lane
+    # has and this gate installs. The registry's self-test
+    # (`ignored-tests-are-run`) holds it to being ignored in its file, the file to
+    # this gate's triggers, and the gate's script to naming it.
+    "ignored_tests": {
+        "sce-build/tests/formal_judge.rs": [
+            # A judgement whose tools and packages are declared inputs is given
+            # nothing else of the machine (docs/adr/0238, order step 3).
+            "the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare",
+        ],
+    },
     "ci_only": "Each body is proved by Kani, and each of its mutants refused, one "
                "process at a time: 1400s for the three bodies of link_tx and their "
                "four mutants, measured 2026-12-02 on a build machine with Kani, which "
@@ -76,8 +92,9 @@
                "every change to a body, a seam or its judge.",
     # Not timed as a gate yet: the judge alone took 1400s on a build machine
     # (2026-12-02), one core busy, beside the generator's build of
-    # `codegen-build`. Its first run reads it (UNMEASURED_COST_CEILING in
-    # gate_registry.py).
+    # `codegen-build`. The test it runs by name adds the build of sce-build's
+    # `formal_judge` suite and the proof of two small bodies. Its first run reads
+    # it (UNMEASURED_COST_CEILING in gate_registry.py).
     "cost_s": 1400,
     "summary": "bodies of the seams under Kani, Verus and CBMC, each break refused",
     # Kani, Verus and CBMC answer one way for one input: the body, its crate or
@@ -86,8 +103,12 @@
     "inputs": None,
     "whole_tree": "in-an-image",
     "commits": [],
-    # Measured 2026-12-02: 7.5 GB at the peak of the same run.
-    "peak_gb": 8,
-    # Kani and the compiler it starts run one harness at a time.
-    "parallelism": PARALLELISM_SCRIPT,
+    # The judge's peak was 7.5 GB (2026-12-02). The build of the `formal_judge`
+    # suite is the larger part since: a unit that builds it beside the generator
+    # was measured at up to 14.1 GiB committed (formal-parse.py, 2026-12-10 to
+    # 2026-12-13).
+    "peak_gb": 16,
+    # Kani and the compiler it starts run one harness at a time; the build of the
+    # suite runs as wide as the unit is granted.
+    "parallelism": PARALLELISM_COMPILE,
 }

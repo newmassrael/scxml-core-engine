@@ -30,6 +30,13 @@
 //!   once, made in another file than the body or its seam, or that does not
 //!   build, shows nothing, and is refused as a declaration.
 //!
+//! A run that names the directory of its tools (`--tools`) declares every input it
+//! has (docs/adr/0238, D3): the tools, and the packages of a registry the bodies
+//! are built from (`--crates`, [`packages`]), beside the tree. Such a judgement
+//! looks for no tool elsewhere, gives each run of one closed surroundings
+//! ([`super::tools`]), and reads no discharge kept on the machine, which is no
+//! input it declares: the build that runs it keeps the verdict.
+//!
 //! Each lane's checkers are one [`Prover`]: Kani, and Verus beside it for a
 //! pure seam, of a Rust body; CBMC of a C11 one. The judge reads every verdict
 //! and every mutant of each through it, in one vocabulary.
@@ -112,6 +119,7 @@ use super::seam_rule;
 use super::seam_rule_c11;
 use super::seam_verus::{self, Verus};
 use super::toolchain::{self, CbmcPin, KaniPin};
+use super::tools::{Surroundings, Tools};
 use super::units::{self, Held, Kind, Listed};
 use super::{FormalError, WorkDir};
 use crate::forge::drift;
@@ -121,9 +129,11 @@ use crate::forge::generator::{
 use crate::limits::{LimitError, Limits};
 
 pub mod inputs;
+pub mod packages;
 pub mod premises;
 
 use inputs::{Account, Tree};
+use packages::Archives;
 use premises::Premise;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -171,6 +181,9 @@ const OPTIONAL_MUTANT_KEYS: &[&str] = &["in"];
 pub const RUST: &str = "rust";
 /// The lane of C11 bodies, proved by CBMC (the amendment of order step 4).
 pub const C11: &str = "c11";
+
+/// What a judgement that holds ends by saying.
+const AS_DECLARED: &str = "every implementation is as declared";
 
 /// What a verdict names Kani by.
 const KANI: &str = "Kani";
@@ -327,6 +340,12 @@ pub struct Options<'a> {
     /// docs/adr/0238, D3): the policy of a deployment's build. Without it each
     /// such premise is listed and judges nothing.
     pub refuse_premises: bool,
+    /// The directory of the tools the run declares as its inputs; None for the
+    /// account's ([`Tools`]).
+    pub tools: Option<&'a Path>,
+    /// The directory of the archives of the packages of a registry the run
+    /// declares beside its tools ([`Archives`]).
+    pub crates: Option<&'a Path>,
 }
 
 /// Read a manifest's text.
@@ -1578,21 +1597,31 @@ struct Staged {
     body: PathBuf,
     harness: PathBuf,
     target: PathBuf,
+    /// What each run of a tool in the copy is given.
+    given: Surroundings,
 }
 
 /// The copy of `account` for `implementation`, a Rust body of the crate at
-/// `krate`.
+/// `krate`, judged by `tools`, with the packages of a registry it is built from
+/// beside it where the run declares them.
 fn staged(
+    tools: &Tools,
+    archives: &Archives,
     implementation: &Implementation,
     account: &Account,
     krate: &str,
 ) -> Result<Staged, FormalError> {
     let (dir, tree) = copied("kani-seam", implementation, account)?;
+    let given = tools.surroundings(dir.path())?;
+    if given.are_closed() {
+        archives.lay_out(account.packages(), &given)?;
+    }
     Ok(Staged {
         crate_dir: tree.join(krate),
         body: tree.join(&implementation.file),
         harness: dir.path().join(format!("{HARNESS_MODULE}.rs")),
         target: dir.path().join("target"),
+        given,
         dir,
     })
 }
@@ -1820,7 +1849,9 @@ impl Prover for RustProver<'_> {
             tool: "a working directory".to_string(),
             detail: format!("cannot write {}: {e}", staged.body.display()),
         })?;
-        let expansion = self.kani.expand(&staged.crate_dir, &staged.target)?;
+        let expansion = self
+            .kani
+            .expand(&staged.given, &staged.crate_dir, &staged.target)?;
         let Some(expanded) = expansion.expanded else {
             return Ok((
                 Read::Unbuilt(expansion.messages.clone()),
@@ -1868,9 +1899,10 @@ impl Prover for RustProver<'_> {
 
     fn prove(&self) -> Result<(Option<kani::Reading>, String), FormalError> {
         let filter = format!("{HARNESS_MODULE}::");
+        let staged = &self.staged;
         let (proved, output) =
             self.kani
-                .prove(&self.staged.crate_dir, &self.staged.target, &filter)?;
+                .prove(&staged.given, &staged.crate_dir, &staged.target, &filter)?;
         Ok((proved.built().then_some(proved), output))
     }
 
@@ -2021,6 +2053,8 @@ struct C11Prover<'a> {
     reading: crate::SeamC11Reading,
     account: &'a Account,
     dir: WorkDir,
+    /// What each run of a tool beside the copy is given.
+    given: Surroundings,
     /// The copy of the tree.
     tree: PathBuf,
     /// The copy of the body's file.
@@ -2115,14 +2149,14 @@ impl Prover for C11Prover<'_> {
         std::fs::write(&self.body, text).map_err(|e| unwritten(&self.body, e))?;
         let sources = self.sources();
         let include = self.include();
-        let dir = self.dir.path();
+        let given = &self.given;
         let compiled = self
             .cbmc
-            .compile(dir, &sources, &include, &[], &self.properties)?;
+            .compile(given, &sources, &include, &[], &self.properties)?;
         if !compiled.built {
             return Ok((Read::Unbuilt(compiled.messages.clone()), compiled.messages));
         }
-        let printed = match self.cbmc.show(dir, &self.properties)? {
+        let printed = match self.cbmc.show(given, &self.properties)? {
             Ok(printed) => printed,
             Err(said) => {
                 return Err(FormalError::ToolUnavailable {
@@ -2148,7 +2182,7 @@ impl Prover for C11Prover<'_> {
             return Ok((Read::Refused(refusals), compiled.messages));
         }
         let covered = self.cbmc.compile(
-            dir,
+            given,
             &sources,
             &include,
             &[cbmc::COVERS_DEFINE],
@@ -2171,7 +2205,7 @@ impl Prover for C11Prover<'_> {
         let mut output = String::new();
         for function in &harness.functions {
             let (proved, printed) = self.cbmc.prove(
-                self.dir.path(),
+                &self.given,
                 &self.properties,
                 &self.covers,
                 &function.function,
@@ -2225,6 +2259,10 @@ type SeamOf<R> = Result<Option<R>, crate::forge::error::Located<crate::forge::er
 /// it holds need.
 struct Judge<'a> {
     root: &'a Path,
+    /// Where the checkers are, and what a run of one is given.
+    tools: &'a Tools,
+    /// The packages of a registry the run declares, where it declares its tools.
+    archives: &'a Archives,
     kani: Option<(&'a Kani, &'a KaniPin)>,
     cbmc: Option<(&'a Cbmc, &'a CbmcPin)>,
     /// The pinned Verus, admitted where a Rust implementation of a pure seam
@@ -2352,7 +2390,7 @@ impl Judge<'_> {
                     harnesses: harnesses_of(&reading.names),
                     reading,
                     account,
-                    staged: staged(implementation, account, krate)?,
+                    staged: staged(self.tools, self.archives, implementation, account, krate)?,
                 };
                 self.judge(implementation, &prover, &source, outcome, report)
             }
@@ -2384,6 +2422,7 @@ impl Judge<'_> {
                 }
                 reading.documents = from_root(reading.documents, self.root);
                 let (dir, tree) = copied("cbmc-seam", implementation, account)?;
+                let given = self.tools.surroundings(dir.path())?;
                 let body = tree.join(&implementation.file);
                 let harness_file = dir.path().join("sce_seam_proof.c");
                 let harness = match crate::seam_c11_harness_file(
@@ -2423,6 +2462,7 @@ impl Judge<'_> {
                     covers: dir.path().join("covers.goto"),
                     account,
                     dir,
+                    given,
                     tree,
                     body,
                     harness,
@@ -2856,6 +2896,22 @@ pub fn check(
             premises: unassumed,
         });
     }
+    if implementations.is_empty() {
+        (report.out)(AS_DECLARED);
+        return Ok(());
+    }
+    let tools = match options.tools {
+        Some(root) => Tools::declared(root)?,
+        None => Tools::of_the_account()?,
+    };
+    let archives = Archives::declared(options.crates);
+    if tools.are_declared() {
+        archives.hold(
+            implementations
+                .iter()
+                .flat_map(|judged| judged.account.packages()),
+        )?;
+    }
     let pins = toolchain::pinned();
     let in_lane = |rust: bool| {
         implementations
@@ -2863,7 +2919,7 @@ pub fn check(
             .any(|judged| matches!(judged.implementation.lane, Lane::Rust { .. }) == rust)
     };
     let kani = if in_lane(true) {
-        let kani = Kani::admitted(&pins.kani, options.megabytes)?;
+        let kani = Kani::admitted(&tools, &pins.kani, options.megabytes)?;
         (report.out)(&format!(
             "kani {} on Rust {}: {} megabytes of data for each process",
             pins.kani.version, pins.kani.toolchain, options.megabytes
@@ -2873,7 +2929,7 @@ pub fn check(
         None
     };
     let cbmc = if in_lane(false) {
-        let cbmc = Cbmc::admitted(&pins.cbmc, options.megabytes)?;
+        let cbmc = Cbmc::admitted(&tools, &pins.cbmc, options.megabytes)?;
         (report.out)(&format!(
             "cbmc {}: {} megabytes of data for each process",
             pins.cbmc.version, options.megabytes
@@ -2885,7 +2941,7 @@ pub fn check(
     // Verus is admitted where a Rust implementation is of a pure seam (the
     // amendment in order step 7).
     let verus = if implementations.iter().any(|judged| judged.pure) {
-        let verus = Verus::admitted()?;
+        let verus = Verus::admitted(&tools)?;
         (report.out)(&format!(
             "verus {} on Rust {}",
             verus.pin.version, verus.pin.toolchain
@@ -2894,11 +2950,18 @@ pub fn check(
     } else {
         None
     };
-    let store = match Store::local() {
-        Ok(store) => Some(store),
-        Err(err) => {
-            (report.detail)(&format!("the discharge cache is not used: {err}"));
-            None
+    let store = if tools.are_declared() {
+        (report.detail)(
+            "the discharge cache is not used: it is no input of a run that declares its tools",
+        );
+        None
+    } else {
+        match Store::local() {
+            Ok(store) => Some(store),
+            Err(err) => {
+                (report.detail)(&format!("the discharge cache is not used: {err}"));
+                None
+            }
         }
     };
     let target = std::env::var_os("CARGO_TARGET_DIR");
@@ -2907,6 +2970,8 @@ pub fn check(
     let verus_logs = super::log_dir_of(&root, target.as_deref(), "verus");
     let judge = Judge {
         root: &root,
+        tools: &tools,
+        archives: &archives,
         kani: kani.as_ref().map(|kani| (kani, &pins.kani)),
         cbmc: cbmc.as_ref().map(|cbmc| (cbmc, &pins.cbmc)),
         verus: verus.as_ref(),
@@ -2951,7 +3016,7 @@ pub fn check(
             failures: outcome.failures,
         });
     }
-    (report.out)("every implementation is as declared");
+    (report.out)(AS_DECLARED);
     Ok(())
 }
 
@@ -4412,6 +4477,19 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
         }
     }
 
+    /// The copy the body of `judged`, of the crate at `krate`, is judged in by the
+    /// tools of the account.
+    fn of_the_account(judged: &Judged, krate: &str) -> Staged {
+        staged(
+            &Tools::of_the_account().expect("a home"),
+            &Archives::declared(None),
+            &judged.implementation,
+            &judged.account,
+            krate,
+        )
+        .expect("staged")
+    }
+
     /// The program `cargo` that built this test, run in `dir` with `args`,
     /// building into `target` with that release's compiler.
     fn cargo(dir: &Path, target: &Path, args: &[&str]) -> std::process::Output {
@@ -4444,7 +4522,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
         let check = |dir: &Path| cargo(dir, target.path(), &["check", "--lib", "--offline"]);
         let staged = || {
             let judged = opened(&manifest, &root).remove(0);
-            staged(&judged.implementation, &judged.account, "bodies").expect("staged")
+            of_the_account(&judged, "bodies")
         };
         let whole = staged();
         let built = check(&whole.crate_dir);
@@ -4568,7 +4646,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
                 .filter(|path| !named.contains(path.as_str()))
                 .collect();
             assert!(left_out.is_empty(), "{krate} is built from {left_out:?}");
-            let copy = staged(&judged.implementation, &judged.account, krate).expect("staged");
+            let copy = of_the_account(&judged, krate);
             let built = cargo(&copy.crate_dir, &into, &["check", "--lib"]);
             assert!(
                 built.status.success(),

@@ -39,6 +39,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::toolchain::{self, VerusPin};
+use super::tools::{Surroundings, Tools};
 use super::{FormalError, WorkDir};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -437,17 +438,26 @@ pub fn jobserver_handoff(
         .collect()
 }
 
-/// Run the Verus at `tool` on the crate root `file`, from its directory, and
-/// answer its exit status and everything it printed.
-pub(super) fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
-    let environ: Vec<(String, String)> = std::env::vars().collect();
+/// Run the Verus at `tool` on the crate root `file` in `given`, from the file's
+/// directory, and answer its exit status and everything it printed. The caller's
+/// jobserver is handed on where the run is given the caller's surroundings, and is
+/// no part of closed ones.
+pub(super) fn run_verus(
+    tool: &Path,
+    file: &Path,
+    given: &Surroundings,
+) -> Result<(i32, String), FormalError> {
     let mut command = Command::new(tool);
     command
         .arg("--crate-type=lib")
         .arg(file)
         .current_dir(file.parent().unwrap_or(Path::new(".")));
-    for (name, value) in jobserver_handoff(&environ, descriptor_is_open) {
-        command.env(name, value);
+    given.give(&mut command);
+    if !given.are_closed() {
+        let environ: Vec<(String, String)> = std::env::vars().collect();
+        for (name, value) in jobserver_handoff(&environ, descriptor_is_open) {
+            command.env(name, value);
+        }
     }
     let ran = command.output().map_err(|e| FormalError::ToolUnavailable {
         tool: "Verus".to_string(),
@@ -575,7 +585,8 @@ pub fn check(
         });
     }
     let pin: VerusPin = toolchain::pinned().verus;
-    let tool = toolchain::admitted_verus(&pin)?;
+    let tools = Tools::of_the_account()?;
+    let tool = toolchain::admitted_verus(&tools, &pin)?;
     let mut failures = Vec::new();
     let mut runs = 0usize;
     let logs = log_dir(&root, std::env::var_os("CARGO_TARGET_DIR").as_deref());
@@ -590,6 +601,7 @@ pub fn check(
             problems: vec![format!("{}: cannot be read: {e}", proof.file)],
         })?;
         let scratch = WorkDir::new("verus-proof")?;
+        let given = tools.surroundings(scratch.path())?;
         let mut attempts: Vec<Attempt> = vec![(None, body.clone(), None)];
         for mutant in &proof.mutants {
             let attempt = match &mutant.within {
@@ -630,7 +642,7 @@ pub fn check(
                         ),
                     }
                 })?;
-            let (status, output) = run_verus(&tool, &copy)?;
+            let (status, output) = run_verus(&tool, &copy, &given)?;
             let kept = log_path(&logs, &proof.file, (run > 0).then_some(run));
             keep(&kept, &output).map_err(|e| FormalError::ToolUnavailable {
                 tool: "a working directory".to_string(),

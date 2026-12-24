@@ -28,6 +28,7 @@ use regex::Regex;
 
 use super::kani::{Harness, OUT_OF_MEMORY};
 use super::toolchain::{self, CbmcPin};
+use super::tools::{Surroundings, Tools};
 use super::{run_bounded, FormalError, MemoryLimit, Ran};
 
 /// The version of this reading of CBMC's output, a part of every key a
@@ -136,18 +137,19 @@ pub struct Cbmc {
 }
 
 impl Cbmc {
-    /// The pinned CBMC and the programs of its package, found, each run given
-    /// `megabytes` of data for each process.
-    pub fn admitted(pin: &CbmcPin, megabytes: u64) -> Result<Self, FormalError> {
-        toolchain::admitted_cbmc(pin)?;
-        let bin = toolchain::cbmc_place(pin)?.join("usr").join("bin");
+    /// The pinned CBMC and the programs of its package, found among `tools`, each
+    /// run given `megabytes` of data for each process.
+    pub fn admitted(tools: &Tools, pin: &CbmcPin, megabytes: u64) -> Result<Self, FormalError> {
+        toolchain::admitted_cbmc(tools, pin)?;
+        let bin = tools.cbmc(pin).join("usr").join("bin");
         for program in PROGRAMS {
             if !bin.join(program).is_file() {
                 return Err(FormalError::ToolUnavailable {
                     tool: "CBMC".to_string(),
                     detail: format!(
-                        "no {program} in {}: sce-codegen formal install",
-                        bin.display()
+                        "no {program} in {}: {}",
+                        bin.display(),
+                        tools.put_there_by("sce-codegen formal install")
                     ),
                 });
             }
@@ -155,27 +157,31 @@ impl Cbmc {
         Ok(Self { bin, megabytes })
     }
 
-    /// Run `program` of the package with `args` in `dir`, the package's programs
-    /// first on the search path.
-    fn run(&self, program: &str, args: &[String], dir: &Path) -> Result<Ran, FormalError> {
-        let inherited = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(
-            std::iter::once(self.bin.clone()).chain(std::env::split_paths(&inherited)),
-        )
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: "CBMC".to_string(),
-            detail: format!(
-                "cannot put {} first on the search path: {e}",
-                self.bin.display()
-            ),
-        })?;
+    /// Run `program` of the package with `args` in the directory of `given`, the
+    /// package's programs first on the search path.
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        given: &Surroundings,
+    ) -> Result<Ran, FormalError> {
+        let path = given
+            .path_led_by(&self.bin)
+            .map_err(|e| FormalError::ToolUnavailable {
+                tool: "CBMC".to_string(),
+                detail: format!(
+                    "cannot put {} first on the search path: {e}",
+                    self.bin.display()
+                ),
+            })?;
         let ran = run_bounded(
             program,
             &self.bin.join(program),
             args,
             self.megabytes,
             |command| {
-                command.current_dir(dir).env("PATH", &path);
+                given.give(command);
+                command.current_dir(given.dir()).env("PATH", &path);
             },
         )?;
         if OUT_OF_MEMORY
@@ -192,11 +198,11 @@ impl Cbmc {
         Ok(ran)
     }
 
-    /// Compile `sources` into the goto program `into` in `dir`, each directory
+    /// Compile `sources` into the goto program `into` in `given`, each directory
     /// of `include` searched for a header and each macro of `defines` defined.
     pub fn compile(
         &self,
-        dir: &Path,
+        given: &Surroundings,
         sources: &[PathBuf],
         include: &[PathBuf],
         defines: &[&str],
@@ -210,7 +216,7 @@ impl Cbmc {
         args.extend(sources.iter().map(|source| source.display().to_string()));
         args.push("-o".to_string());
         args.push(into.display().to_string());
-        let ran = self.run("goto-cc", &args, dir)?;
+        let ran = self.run("goto-cc", &args, given)?;
         Ok(Compiled {
             built: ran.status == Some(0),
             messages: format!("{}{}", ran.stdout, ran.stderr),
@@ -219,13 +225,17 @@ impl Cbmc {
 
     /// The goto program at `program` as `goto-instrument` prints it in JSON, what
     /// the rule of D5 reads; or what it said where it printed none.
-    pub fn show(&self, dir: &Path, program: &Path) -> Result<Result<String, String>, FormalError> {
+    pub fn show(
+        &self,
+        given: &Surroundings,
+        program: &Path,
+    ) -> Result<Result<String, String>, FormalError> {
         let args = vec![
             "--show-goto-functions".to_string(),
             "--json-ui".to_string(),
             program.display().to_string(),
         ];
-        let ran = self.run("goto-instrument", &args, dir)?;
+        let ran = self.run("goto-instrument", &args, given)?;
         Ok(if ran.status == Some(0) {
             Ok(ran.stdout)
         } else {
@@ -238,7 +248,7 @@ impl Cbmc {
     /// `messages`; with the whole of what CBMC printed.
     pub fn prove(
         &self,
-        dir: &Path,
+        given: &Surroundings,
         properties: &Path,
         covers: &Path,
         function: &str,
@@ -257,11 +267,11 @@ impl Cbmc {
         let mut checked = bound(properties);
         checked.push("--unwinding-assertions".to_string());
         checked.extend(CHECKS.iter().map(|check| check.to_string()));
-        let ran = self.run("cbmc", &checked, dir)?;
+        let ran = self.run("cbmc", &checked, given)?;
         let first = format!("{}{}", ran.stdout, ran.stderr);
         let mut covered = bound(covers);
         covered.extend(["--cover".to_string(), "cover".to_string()]);
-        let ran = self.run("cbmc", &covered, dir)?;
+        let ran = self.run("cbmc", &covered, given)?;
         let second = format!("{}{}", ran.stdout, ran.stderr);
         let mut harness = Harness::default();
         read_properties(&first, &mut harness);

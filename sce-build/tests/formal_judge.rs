@@ -3870,6 +3870,501 @@ fn a_copy_of_the_files_the_units_of_the_seams_name_is_judged_as_this_tree_is() {
     assert!(said.contains("formal/declaration"), "{said}");
 }
 
+/// The package of a registry [`a_tree_of_declared_inputs`] takes, with its
+/// version, made here: no registry serves it.
+#[cfg(target_os = "linux")]
+const DECLARED_PACKAGE: &str = "declared_dep-1.0.0";
+
+/// The variables a run of a declared tool is given: those of its surroundings
+/// (`formal::tools::Surroundings`), the ones the judge names the build by, and the
+/// ones a shell sets of itself.
+#[cfg(target_os = "linux")]
+const OF_A_DECLARED_RUN: &[&str] = &[
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "HOME",
+    "LC_ALL",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "RUSTC",
+    "SHLVL",
+    "TMPDIR",
+    "_",
+];
+
+/// Write `text` as the file `name` of the directory `root`.
+#[cfg(target_os = "linux")]
+fn put(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    std::fs::create_dir_all(path.parent().expect("a directory")).expect("made");
+    std::fs::write(path, text).expect("written");
+}
+
+/// Write `text` as the program `name` of the directory `root`.
+#[cfg(target_os = "linux")]
+fn put_program(root: &Path, name: &str, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    put(root, name, text);
+    std::fs::set_permissions(root.join(name), std::fs::Permissions::from_mode(0o755))
+        .expect("made executable");
+}
+
+/// Under `dir`, everything a judgement of one body reads and none of it the
+/// machine's: `tree`, which holds the pure seam `measure` of this repository, its
+/// interface and its body in a crate that takes a package of a registry, with the
+/// lock that holds the package and a manifest of one mutant, `seams.json`; and
+/// `crates`, which holds the package's archive as a registry serves one.
+#[cfg(target_os = "linux")]
+fn a_tree_of_declared_inputs(dir: &Path) {
+    let of_the_repository = repo_root().join("backends/rust/seam-conformance");
+    let tree = dir.join("tree");
+    let held = |name: &str| {
+        std::fs::read_to_string(of_the_repository.join(name))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"))
+    };
+    put(
+        &tree,
+        "documents/measure.scxml",
+        &held("documents/measure.scxml"),
+    );
+    let generated = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "rust", "-o"])
+        .arg(tree.join("bodies/src/generated"))
+        .arg(tree.join("documents/measure.scxml"))
+        .output()
+        .expect("sce-codegen runs");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    put(&tree, "bodies/src/generated/mod.rs", "pub mod measure;\n");
+    put(
+        &tree,
+        "bodies/src/measure_bodies.rs",
+        &held("src/measure_bodies.rs"),
+    );
+    put(
+        &tree,
+        "bodies/src/lib.rs",
+        "#![no_std]\n\npub mod generated;\npub mod measure_bodies;\npub use declared_dep::HELD;\n",
+    );
+    put(
+        &tree,
+        "bodies/Cargo.toml",
+        "[package]\nname = \"bodies\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [workspace]\n\n[dependencies]\ndeclared_dep = \"1\"\n",
+    );
+
+    put(
+        &dir.join("packed"),
+        &format!("{DECLARED_PACKAGE}/Cargo.toml"),
+        "[package]\nname = \"declared_dep\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+    );
+    put(
+        &dir.join("packed"),
+        &format!("{DECLARED_PACKAGE}/src/lib.rs"),
+        "#![no_std]\n\npub const HELD: u8 = 1;\n",
+    );
+    std::fs::create_dir_all(dir.join("crates")).expect("made");
+    let archive = dir.join("crates").join(format!("{DECLARED_PACKAGE}.crate"));
+    let packed = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(dir.join("packed"))
+        .arg(DECLARED_PACKAGE)
+        .status()
+        .expect("tar runs");
+    assert!(packed.success(), "the archive is made");
+    let sha256 = sce_build::formal::toolchain::sha256_of(&archive).expect("read");
+    put(
+        &tree,
+        "bodies/Cargo.lock",
+        &format!(
+            "version = 3\n\n\
+             [[package]]\nname = \"bodies\"\nversion = \"0.1.0\"\ndependencies = [\n \"declared_dep\",\n]\n\n\
+             [[package]]\nname = \"declared_dep\"\nversion = \"1.0.0\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+             checksum = \"{sha256}\"\n"
+        ),
+    );
+    declare(&tree, &[]);
+}
+
+/// The manifest of [`a_tree_of_declared_inputs`]'s `tree`: its Rust body, and each
+/// of `more`.
+#[cfg(target_os = "linux")]
+fn declare(tree: &Path, more: &[serde_json::Value]) {
+    let mut implementations = vec![serde_json::json!({
+        "seam": "documents/measure.scxml",
+        "lane": "rust",
+        "crate": "bodies",
+        "type": "Ruler",
+        "file": "bodies/src/measure_bodies.rs",
+        "interface": "crate::generated::measure",
+        "mutants": [{
+            "breaks": "a span is measured from the higher mark down, below zero",
+            "from": "        high - low\n",
+            "to": "        low - high\n"
+        }]
+    })];
+    implementations.extend(more.iter().cloned());
+    put(
+        tree,
+        "seams.json",
+        &serde_json::json!({"v": 1, "implementations": implementations}).to_string(),
+    );
+}
+
+/// Judge the `tree` under `dir` by the tools at `tools`, with `more` arguments, as a
+/// caller whose every tool is a decoy that says it was run: its home, its search
+/// path, its cargo home and the wrapper its environment gives rustc. Answer the
+/// status, what was written on each stream, and what the decoys said.
+#[cfg(target_os = "linux")]
+fn judged_with_declared_inputs(
+    dir: &Path,
+    tools: &Path,
+    more: &[&str],
+) -> (Option<i32>, String, String, String) {
+    let pins = sce_build::formal::toolchain::pinned();
+    let caller = dir.join("caller");
+    let reached = dir.join("reached");
+    let _ = std::fs::remove_file(&reached);
+    let decoy = format!(
+        "#!/bin/sh\necho \"$0 $*\" >>'{}'\nexit 1\n",
+        reached.display()
+    );
+    let account = [
+        format!("home/.local/kani/{}/bin/kani", pins.kani.version),
+        format!("home/.local/kani/{}/bin/cargo-kani", pins.kani.version),
+        format!("home/.local/verus/{}/bin/verus", pins.verus.version),
+        format!("home/.local/cbmc/{}/bin/cbmc", pins.cbmc.version),
+        format!("home/.local/rust/{}/bin/cargo", pins.kani.toolchain),
+        format!("home/.local/rust/{}/bin/cargo", pins.verus.toolchain),
+        "bin/rustc-wrapper".to_string(),
+    ];
+    let on_the_path = [
+        "cargo",
+        "rustc",
+        "cc",
+        "gcc",
+        "ld",
+        "env",
+        "kani",
+        "cargo-kani",
+        "verus",
+        "cbmc",
+        "goto-cc",
+        "goto-instrument",
+        "tar",
+        "git",
+    ];
+    for program in account
+        .into_iter()
+        .chain(on_the_path.map(|name| format!("bin/{name}")))
+    {
+        put_program(&caller, &program, &decoy);
+    }
+    for release in [&pins.kani.toolchain, &pins.verus.toolchain] {
+        std::fs::create_dir_all(caller.join("home/.local/rust").join(release).join("lib"))
+            .expect("made");
+    }
+    put(
+        &caller,
+        "cargo/config.toml",
+        &format!(
+            "[build]\nrustc-wrapper = {:?}\n",
+            caller.join("bin/rustc-wrapper")
+        ),
+    );
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["--error-format=json", "formal", "seams", "--manifest"])
+        .arg(dir.join("tree/seams.json"))
+        .arg("--root")
+        .arg(dir.join("tree"))
+        .arg("--tools")
+        .arg(tools)
+        .args(more)
+        .current_dir(dir)
+        .env("HOME", caller.join("home"))
+        .env("PATH", caller.join("bin"))
+        .env("CARGO_HOME", caller.join("cargo"))
+        .env("RUSTC_WRAPPER", caller.join("bin/rustc-wrapper"))
+        .env("RUSTFLAGS", "--cfg of_the_caller")
+        .env("SCE_OF_THE_CALLER", "read")
+        .env("SCE_DISCHARGE_CACHE", dir.join("discharges"))
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .expect("sce-codegen runs");
+    (
+        ran.status.code(),
+        String::from_utf8_lossy(&ran.stdout).into_owned(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+        std::fs::read_to_string(&reached).unwrap_or_default(),
+    )
+}
+
+/// Stand-ins for the tools of the pins, laid out in `tools` as the installer lays
+/// the tools out, each of which writes the environment it was run in into `seen`: a
+/// cargo and a rustc that are the ones which built this test, so the crate is
+/// resolved, built and expanded; a `cargo kani` and a Verus that refuse the mutant
+/// of [`declare`] and nothing else, in the words the judge reads the tools by.
+#[cfg(target_os = "linux")]
+fn stand_ins(tools: &Path, seen: &Path) {
+    let pins = sce_build::formal::toolchain::pinned();
+    let kept = |name: &str| format!("#!/bin/sh\nenv >'{}'/{name}.$$\n", seen.display());
+    std::fs::create_dir_all(seen).expect("made");
+    let cargo = Path::new(env!("CARGO"));
+    let rustc = cargo.with_file_name("rustc");
+    for release in [&pins.kani.toolchain, &pins.verus.toolchain] {
+        std::fs::create_dir_all(tools.join("rust").join(release).join("lib")).expect("made");
+    }
+    let release = format!("rust/{}/bin", pins.kani.toolchain);
+    // The release Kani runs on is a nightly, which expands a crate; the one that
+    // built this test may not be, and does so where it is told to.
+    put_program(
+        tools,
+        &format!("{release}/cargo"),
+        &format!(
+            "{}exec env RUSTC_BOOTSTRAP=1 '{}' \"$@\"\n",
+            kept("cargo"),
+            cargo.display()
+        ),
+    );
+    put_program(
+        tools,
+        &format!("{release}/rustc"),
+        &format!("#!/bin/sh\nexec '{}' \"$@\"\n", rustc.display()),
+    );
+    let kani = format!("kani/{}", pins.kani.version);
+    put_program(tools, &format!("{kani}/bin/kani"), "#!/bin/sh\nexit 1\n");
+    put_program(
+        tools,
+        &format!("{kani}/bin/cargo-kani"),
+        &format!(
+            "{}verdict=SUCCESSFUL\n\
+             if grep -q 'low - high' src/measure_bodies.rs; then verdict=FAILED; fi\n\
+             for operation in span total; do\n\
+             echo \"Checking harness bodies::measure_bodies::sce_seam_proof::operation_$operation...\"\n\
+             echo ' ** 1 of 1 cover properties satisfied'\n\
+             echo \"VERIFICATION:- $verdict\"\n\
+             done\n",
+            kept("cargo-kani")
+        ),
+    );
+    std::os::unix::fs::symlink(
+        format!("../../rust/{}", pins.kani.toolchain),
+        tools.join(&kani).join("toolchain"),
+    )
+    .expect("linked");
+    put_program(
+        tools,
+        &format!("verus/{}/bin/verus", pins.verus.version),
+        &format!(
+            "{}for file in \"$@\"; do :; done\n\
+             if grep -q 'low - high' \"$file\"; then\n\
+             echo 'verification results:: 1 verified, 1 errors'\n\
+             exit 1\n\
+             fi\n\
+             echo 'verification results:: 2 verified, 0 errors'\n",
+            kept("verus")
+        ),
+    );
+}
+
+/// docs/adr/0238, order step 3: a verdict is reached with no tool, no variable and
+/// no package but the ones the run declares. The tools are stand-ins, and the
+/// cargo among them builds the body's crate for the judge to read, so the package
+/// it takes of a registry is found where the run declares it or not at all; every
+/// tool of the caller is a decoy. Turns red if the judge looks for a tool in the
+/// caller's home or on its search path (`Tools::declared`), if a run of one is given
+/// a variable or a directory of the caller's (`Surroundings::give`), if cargo is
+/// left to find a package elsewhere (`Archives::lay_out`), or if a discharge is
+/// kept on the machine.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_verdict_is_reached_with_nothing_the_run_does_not_declare() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    a_tree_of_declared_inputs(dir);
+    let (tools, seen) = (dir.join("tools"), dir.join("seen"));
+    stand_ins(&tools, &seen);
+    let (status, stdout, stderr, reached) =
+        judged_with_declared_inputs(dir, &tools, &["--crates", "crates"]);
+    assert_eq!(reached, "", "no tool of the caller's is run: {stderr}");
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    for verdict in [
+        "ok   Ruler of documents/measure.scxml: complete",
+        "ok   Ruler of documents/measure.scxml: step span",
+        "ok   Ruler of documents/measure.scxml: covered",
+        "ok   Ruler of documents/measure.scxml: specified",
+        "ok   Ruler of documents/measure.scxml: refused: a span is measured from the higher",
+        "every implementation is as declared",
+    ] {
+        assert!(stdout.contains(verdict), "{verdict}: {stdout}");
+    }
+    let mut run = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(&seen).expect("a directory") {
+        let path = entry.expect("an entry").path();
+        let tool = path
+            .file_stem()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        let environment = std::fs::read_to_string(&path).expect("read");
+        for (name, value) in environment.lines().filter_map(|line| line.split_once('=')) {
+            assert!(
+                OF_A_DECLARED_RUN.contains(&name),
+                "{tool} is given {name}, which no run declares"
+            );
+            assert!(
+                !value.contains(&*dir.join("caller").to_string_lossy()),
+                "{tool} is given {value} of the caller's as {name}"
+            );
+        }
+        run.insert(tool);
+    }
+    assert_eq!(
+        run.into_iter().collect::<Vec<_>>(),
+        ["cargo", "cargo-kani", "verus"],
+        "each tool the verdict needs is the declared one"
+    );
+    assert!(
+        !dir.join("discharges").exists(),
+        "the build that runs the judge keeps its verdict"
+    );
+}
+
+/// docs/adr/0238, order step 3: what a run declares its inputs without is named, and
+/// nothing is judged (exit 15): a package of a registry whose archive it does not
+/// name, or names another of, and a tool its directory does not hold, though the
+/// caller's home has one. Turns red if cargo or the account is asked instead.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_input_a_run_does_not_declare_is_named_and_nothing_is_judged() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    a_tree_of_declared_inputs(dir);
+    let (tools, empty) = (dir.join("tools"), dir.join("empty"));
+    stand_ins(&tools, &dir.join("seen"));
+    std::fs::create_dir_all(&empty).expect("made");
+    let another = dir.join("another");
+    put(
+        &another,
+        &format!("{DECLARED_PACKAGE}.crate"),
+        "another archive",
+    );
+    let kani = sce_build::formal::toolchain::pinned().kani.version;
+    let cases: [(&Path, &[&str], String); 4] = [
+        (
+            &tools,
+            &[],
+            format!("{DECLARED_PACKAGE}.crate is declared by no --crates"),
+        ),
+        (
+            &tools,
+            &["--crates", "empty"],
+            format!("empty/{DECLARED_PACKAGE}.crate: "),
+        ),
+        (
+            &tools,
+            &["--crates", "another"],
+            format!("another/{DECLARED_PACKAGE}.crate is not the archive the lock holds"),
+        ),
+        (
+            &empty,
+            &["--crates", "crates"],
+            format!("no Kani at {}/kani/{kani}/bin/kani", empty.display()),
+        ),
+    ];
+    for (tools, more, expected) in cases {
+        let (status, stdout, stderr, reached) = judged_with_declared_inputs(dir, tools, more);
+        assert_eq!(status, Some(15), "{expected}: {stdout}{stderr}");
+        assert_eq!(stdout, "", "{expected}");
+        assert_eq!(reached, "", "{expected}: no tool of the caller's is run");
+        let record: serde_json::Value = stderr
+            .lines()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+        assert!(
+            record["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&expected)),
+            "{expected}: {record}"
+        );
+    }
+}
+
+/// docs/adr/0238, order step 3, by the tools themselves: Kani, Verus and CBMC,
+/// where `formal install` puts them, declared by the directory they are in and
+/// found nowhere else, reach the verdicts of a Rust body whose crate takes a
+/// package of a registry and of a C11 body of this repository, with every tool of
+/// the caller a decoy. Turns red if a tool needs of the machine what
+/// `Surroundings` does not give it.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs the pinned Kani, Verus and CBMC and the Rust releases they run on: sce-codegen formal install"]
+fn the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    a_tree_of_declared_inputs(dir);
+    let tree = dir.join("tree");
+    let root = repo_root();
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    // The files the unit of the C11 body names, at their paths, and its entry with
+    // the first of its mutants.
+    let (status, listed, said) = seams_in(&root, &home, &["--list-units"]);
+    assert_eq!(status, Some(0), "{said}");
+    let badge = "backends/rust/seam-conformance/c11/badge.c";
+    let unit: serde_json::Value = listed
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|unit| {
+            unit["unit"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(&format!("c11/{badge} ")))
+        })
+        .expect("the unit of the C11 body");
+    for input in unit["inputs"].as_array().expect("the files of a unit") {
+        let path = input["path"].as_str().expect("a path");
+        let to = tree.join(path);
+        std::fs::create_dir_all(to.parent().expect("a directory")).expect("made");
+        std::fs::copy(root.join(path), to).expect("copied");
+    }
+    let declared: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("docs/formal/seams.json")).expect("the manifest"),
+    )
+    .expect("JSON");
+    let mut entry = declared["implementations"]
+        .as_array()
+        .expect("an array")
+        .iter()
+        .find(|entry| entry["file"] == badge)
+        .expect("the C11 body is declared")
+        .clone();
+    entry["mutants"]
+        .as_array_mut()
+        .expect("its mutants")
+        .truncate(1);
+    declare(&tree, &[entry]);
+
+    let (status, stdout, stderr, reached) =
+        judged_with_declared_inputs(dir, &home.join(".local"), &["--crates", "crates"]);
+    assert_eq!(reached, "", "no tool of the caller's is run: {stderr}");
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("ok   Ruler of documents/measure.scxml: specified")
+            && stdout.contains(&format!("ok   {badge} of "))
+            && stdout.contains("every implementation is as declared"),
+        "{stdout}"
+    );
+}
+
 /// A document of the fixture the properties judge is run on, as the text
 /// a command line takes.
 fn properties_arg(name: &str) -> String {

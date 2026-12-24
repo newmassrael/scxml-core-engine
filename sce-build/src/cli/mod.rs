@@ -18824,6 +18824,23 @@ enum FormalCommand {
         /// is listed and judges nothing.
         #[arg(long, conflicts_with_all = ["list", "list_units"])]
         refuse_premises: bool,
+        /// The directory of the tools the run declares as its inputs
+        /// (docs/adr/0238, D3), laid out as the account's `~/.local` is:
+        /// `kani/<version>`, `verus/<version>` and `cbmc/<version>` as the
+        /// installer puts each there, and the Rust releases Kani and Verus run
+        /// on at `rust/<release>`. The judge then looks nowhere else for a
+        /// tool, gives each run of one none of its own environment, reaches no
+        /// registry and reads no discharge kept on the machine: what a build's
+        /// action runs. Without it the tools are the account's.
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["list", "list_units"])]
+        tools: Option<PathBuf>,
+        /// The directory of the archives of the packages of crates.io the bodies
+        /// are built from, which the run declares as its inputs with `--tools`:
+        /// each `<name>-<version>.crate`, the file the registry serves and cargo
+        /// keeps under `registry/cache`, admitted by the checksum the
+        /// workspace's `Cargo.lock` holds of it. `--list-units` names each unit's.
+        #[arg(long, value_name = "DIR", requires = "tools")]
+        crates: Option<PathBuf>,
     },
     /// Judge every recorded run of the code a traces manifest declares a
     /// behaviour of the model it names, with the pinned TLC (docs/adr/0115, D4
@@ -19863,6 +19880,8 @@ fn cmd_formal(judge: FormalCommand) {
             list_units,
             memory,
             refuse_premises,
+            tools,
+            crates,
         } => {
             use crate::formal::{seams, tlaps};
             if list {
@@ -19890,6 +19909,8 @@ fn cmd_formal(judge: FormalCommand) {
                     .megabytes,
                     include_dirs: &include_dir,
                     refuse_premises,
+                    tools: tools.as_deref(),
+                    crates: crates.as_deref(),
                 };
                 if let Err(err) = judged(|report| seams::check(&manifest, &options, report)) {
                     leave(err);
@@ -20753,7 +20774,9 @@ fn cmd_formal(judge: FormalCommand) {
         }
         FormalCommand::Toolchain => out_line(toolchain::TOOLCHAIN_JSON.trim_end()),
         FormalCommand::Install { tool } => {
+            use crate::formal::tools::Tools;
             let pins = toolchain::pinned();
+            let kept = Tools::of_the_account().unwrap_or_else(|err| leave(err));
             let said = |what: &str, installed: toolchain::Installed| match installed {
                 toolchain::Installed::Present(at) => {
                     out_line(&format!("{what} is at {}", at.display()))
@@ -20780,8 +20803,7 @@ fn cmd_formal(judge: FormalCommand) {
                 }
             }
             if matches!(tool, FormalTool::All | FormalTool::Verus) {
-                let place = toolchain::verus_place(&pins.verus).unwrap_or_else(|err| leave(err));
-                match toolchain::install_verus(&pins.verus, &place) {
+                match toolchain::install_verus(&pins.verus, &kept.verus(&pins.verus)) {
                     Ok(installed) => said(&format!("Verus {}", pins.verus.version), installed),
                     Err(err) => leave(err),
                 }
@@ -20811,15 +20833,13 @@ fn cmd_formal(judge: FormalCommand) {
                 }
             }
             if matches!(tool, FormalTool::All | FormalTool::Kani) {
-                let place = toolchain::kani_place(&pins.kani).unwrap_or_else(|err| leave(err));
-                match toolchain::install_kani(&pins.kani, &place) {
+                match toolchain::install_kani(&pins.kani, &kept.kani(&pins.kani)) {
                     Ok(installed) => said(&format!("Kani {}", pins.kani.version), installed),
                     Err(err) => leave(err),
                 }
             }
             if matches!(tool, FormalTool::All | FormalTool::Cbmc) {
-                let place = toolchain::cbmc_place(&pins.cbmc).unwrap_or_else(|err| leave(err));
-                match toolchain::install_cbmc(&pins.cbmc, &place) {
+                match toolchain::install_cbmc(&pins.cbmc, &kept.cbmc(&pins.cbmc)) {
                     Ok(installed) => said(&format!("CBMC {}", pins.cbmc.version), installed),
                     Err(err) => leave(err),
                 }

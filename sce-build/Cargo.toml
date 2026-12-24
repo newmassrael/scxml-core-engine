@@ -142,6 +142,14 @@ object = { version = "0.36", default-features = false, features = [
     "elf",
     "std",
 ], optional = true }
+# The archive a registry serves of a package, a gzipped tar, unpacked where a
+# judgement of seams is given its packages as declared inputs
+# (`formal::seams::packages`, docs/adr/0238, order step 3), by the two crates cargo
+# itself packs and unpacks one with. Of the command alone (`cli`), so no build
+# script that links this crate builds them. `rust_backend` is flate2 with no C, and
+# tar without the extended attributes no package's archive holds.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 # The translation validation of a lifted Rust machine (ADR 0057 §9): the output
 # that keeps every configuration is read as Rust, each variant's `#[cfg]` is
 # resolved on it, and what is left is compared token for token with the
@@ -201,7 +209,7 @@ sha2 = { workspace = true }
 # success as a validating one.
 default = ["xsd", "swift-reader"]
 xsd = ["libxml"]
-cli = ["clap", "object", "sce-codegen-build", "sce-rust-crypto", "base64ct"]
+cli = ["clap", "object", "sce-codegen-build", "sce-rust-crypto", "base64ct", "flate2", "tar"]
 # The Swift output for every build of a product line (ADR 0057 §10).
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)

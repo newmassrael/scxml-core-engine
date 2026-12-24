@@ -9,6 +9,9 @@
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
 //!   into it (ADR 0146, D3), and how each is fetched and admitted by its digest.
+//! - [`tools`]: where the tools of the judge of seams are kept, the account's or
+//!   the ones a run declares as its inputs, and what a run of one is given of the
+//!   machine it runs on (docs/adr/0238, D3).
 //! - [`tlc`]: the one runner of TLC every level uses (ADR 0146, D4).
 //! - [`apalache`]: the one runner of Apalache (ADR 0115, D3; ADR 0146, D4).
 //! - [`models`]: the judge of a models manifest (ADR 0115, D5 and D9).
@@ -216,6 +219,7 @@ pub mod tlaps;
 pub mod tlaps_skeleton;
 pub mod tlc;
 pub mod toolchain;
+pub mod tools;
 pub mod traces;
 pub mod units;
 pub mod verdicts;

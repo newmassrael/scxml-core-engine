@@ -34,6 +34,7 @@ use super::proofs;
 use super::seam_rule::{self, Body};
 use super::seams::Implementation;
 use super::toolchain::{self, VerusPin};
+use super::tools::Tools;
 use super::{FormalError, WorkDir};
 use crate::forge::generator::{SeamRustNames, VerusOperation};
 
@@ -48,20 +49,25 @@ pub const SPECIFICATION_FILE: &str = "sce_seam_specification.rs";
 /// type. The world's parameter is named by each operation's signature.
 const NOT_ARGUMENTS: &[&str] = &["self", "Self"];
 
-/// The pinned Verus, admitted, and its pin.
+/// The pinned Verus, admitted among the tools it is one of, and its pin.
 #[derive(Debug, Clone)]
 pub struct Verus {
     pub tool: PathBuf,
+    pub tools: Tools,
     pub pin: VerusPin,
 }
 
 impl Verus {
-    /// The pinned Verus and the Rust release it runs on, found, or
+    /// The pinned Verus and the Rust release it runs on, found among `tools`, or
     /// `formal/tool-unavailable`.
-    pub fn admitted() -> Result<Self, FormalError> {
+    pub fn admitted(tools: &Tools) -> Result<Self, FormalError> {
         let pin = toolchain::pinned().verus;
-        let tool = toolchain::admitted_verus(&pin)?;
-        Ok(Self { tool, pin })
+        let tool = toolchain::admitted_verus(tools, &pin)?;
+        Ok(Self {
+            tool,
+            tools: tools.clone(),
+            pin,
+        })
     }
 }
 
@@ -191,7 +197,7 @@ pub fn verify(verus: &Verus, specification: &str) -> Result<(i32, String), Forma
         tool: "a working directory".to_string(),
         detail: format!("cannot write {}: {e}", root.display()),
     })?;
-    proofs::run_verus(&verus.tool, &root)
+    proofs::run_verus(&verus.tool, &root, &verus.tools.surroundings(dir.path())?)
 }
 
 /// The key of a discharge of `implementation` by Verus: the pinned Verus and

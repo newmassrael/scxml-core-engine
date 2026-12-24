@@ -49,6 +49,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::tools::Tools;
 use super::FormalError;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -430,7 +431,7 @@ fn unavailable(tool: &str, detail: impl Into<String>) -> FormalError {
     }
 }
 
-fn home() -> Result<PathBuf, FormalError> {
+pub(super) fn home() -> Result<PathBuf, FormalError> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -472,18 +473,6 @@ fn tlc_record(jar: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Where the pinned Verus is unpacked: `~/.local/verus/<version>`, the place
-/// `bx.toml` declares for a build machine.
-pub fn verus_place(pin: &VerusPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("verus").join(&pin.version))
-}
-
-/// Where the Rust release Verus runs on is: `~/.local/rust/<release>`, where
-/// `scripts/install_rust.sh` puts every declared release.
-pub fn verus_rust_place(pin: &VerusPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("rust").join(&pin.toolchain))
-}
-
 /// Where the pinned Apalache is unpacked: `~/.local/apalache/<version>`, the
 /// place `bx.toml` declares for a build machine.
 pub fn apalache_place(pin: &ApalachePin) -> Result<PathBuf, FormalError> {
@@ -513,25 +502,6 @@ pub fn tlaps_place(pin: &TlapsPin) -> Result<PathBuf, FormalError> {
 /// relocatable release keeps them.
 pub fn tlaps_library(home: &Path) -> PathBuf {
     home.join("lib").join("tlapm").join("stdlib")
-}
-
-/// Where the pinned Kani is unpacked: `~/.local/kani/<version>`, the place
-/// `bx.toml` declares for a build machine.
-pub fn kani_place(pin: &KaniPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("kani").join(&pin.version))
-}
-
-/// Where the Rust release Kani runs on is: `~/.local/rust/<release>`, where
-/// `scripts/install_rust.sh` puts every declared release, and where the link
-/// `toolchain` of an unpacked Kani points.
-pub fn kani_rust_place(pin: &KaniPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("rust").join(&pin.toolchain))
-}
-
-/// Where the pinned CBMC is unpacked: `~/.local/cbmc/<version>`, the place
-/// `bx.toml` declares for a build machine.
-pub fn cbmc_place(pin: &CbmcPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("cbmc").join(&pin.version))
 }
 
 /// The program `bin/java` of the Java runtime whose home is `home`.
@@ -625,30 +595,45 @@ fn admit_tlc(jar: &Path) -> Result<(), FormalError> {
     Ok(())
 }
 
-/// The pinned Verus and the Rust release it runs on, found. Verus is not
-/// admitted by digest here: what was admitted is the archive it was unpacked
+/// The pinned Verus and the Rust release it runs on, found among `tools`. Verus
+/// is not admitted by digest here: what was admitted is the archive it was unpacked
 /// from, by `formal install`, and the program answers its release by itself.
-pub fn admitted_verus(pin: &VerusPin) -> Result<PathBuf, FormalError> {
-    let tool = verus_place(pin)?.join("bin").join("verus");
+pub fn admitted_verus(tools: &Tools, pin: &VerusPin) -> Result<PathBuf, FormalError> {
+    let tool = tools.verus(pin).join("bin").join("verus");
     if !tool.is_file() {
         return Err(unavailable(
             "Verus",
-            format!("no Verus at {}: sce-codegen formal install", tool.display()),
-        ));
-    }
-    let rust = verus_rust_place(pin)?;
-    if !rust.join("lib").is_dir() {
-        return Err(unavailable(
-            "the Rust release Verus runs on",
             format!(
-                "no Rust {} at {}: scripts/install_rust.sh --declared {} in this repository installs it there",
-                pin.toolchain,
-                rust.display(),
-                pin.toolchain
+                "no Verus at {}: {}",
+                tool.display(),
+                tools.put_there_by("sce-codegen formal install")
             ),
         ));
     }
+    let rust = tools.rust(&pin.toolchain);
+    if !rust.join("lib").is_dir() {
+        return Err(no_release(
+            tools,
+            "the Rust release Verus runs on",
+            &pin.toolchain,
+        ));
+    }
     Ok(tool)
+}
+
+/// The refusal of the Rust release `release`, which `whose` names, where
+/// `tools` do not hold it.
+fn no_release(tools: &Tools, whose: &str, release: &str) -> FormalError {
+    unavailable(
+        whose,
+        format!(
+            "no Rust {release} at {}: {}",
+            tools.rust(release).display(),
+            tools.put_there_by(&format!(
+                "scripts/install_rust.sh --declared {release} in this repository"
+            ))
+        ),
+    )
 }
 
 /// The pinned Apalache, found: the program `bin/apalache` under the unpacked
@@ -717,34 +702,33 @@ pub fn admitted_tlaps(pin: &TlapsPin) -> Result<PathBuf, FormalError> {
     Ok(tool)
 }
 
-/// The pinned Kani and the Rust release it runs on, found: the program
-/// `bin/kani` under the unpacked bundle, and the release its link `toolchain`
-/// points to. Kani is not admitted by digest here, as Verus is not: what was
-/// admitted is the bundle it was unpacked from, by `formal install`.
-pub fn admitted_kani(pin: &KaniPin) -> Result<PathBuf, FormalError> {
-    let place = kani_place(pin)?;
+/// The pinned Kani and the Rust release it runs on, found among `tools`: the
+/// program `bin/kani` under the unpacked bundle, and the release its link
+/// `toolchain` leads to, which is one of `tools` and no other, since Kani's
+/// driver runs that release's cargo through it. Kani is not admitted by digest
+/// here, as Verus is not: what was admitted is the bundle it was unpacked from, by
+/// `formal install`.
+pub fn admitted_kani(tools: &Tools, pin: &KaniPin) -> Result<PathBuf, FormalError> {
+    let place = tools.kani(pin);
     let tool = place.join("bin").join("kani");
     if !tool.is_file() {
         return Err(unavailable(
             "Kani",
-            format!("no Kani at {}: sce-codegen formal install", tool.display()),
-        ));
-    }
-    let rust = kani_rust_place(pin)?;
-    if !rust.join("lib").is_dir() {
-        return Err(unavailable(
-            "the Rust release Kani runs on",
             format!(
-                "no Rust {} at {}: scripts/install_rust.sh --declared {} in this repository installs it there",
-                pin.toolchain,
-                rust.display(),
-                pin.toolchain
+                "no Kani at {}: {}",
+                tool.display(),
+                tools.put_there_by("sce-codegen formal install")
             ),
         ));
     }
-    if !place.join("toolchain").join("lib").is_dir() {
+    let whose = "the Rust release Kani runs on";
+    let rust = tools.rust(&pin.toolchain);
+    if !rust.join("lib").is_dir() {
+        return Err(no_release(tools, whose, &pin.toolchain));
+    }
+    if !tools.leads_to(&place.join("toolchain"), &rust) {
         return Err(unavailable(
-            "the Rust release Kani runs on",
+            whose,
             format!(
                 "{} does not lead to Rust {} at {}: it was installed under another home; \
                  remove {} and run sce-codegen formal install",
@@ -758,15 +742,19 @@ pub fn admitted_kani(pin: &KaniPin) -> Result<PathBuf, FormalError> {
     Ok(tool)
 }
 
-/// The pinned CBMC, found: the program `bin/cbmc` under the unpacked package.
-/// It is not admitted by digest here, as Storm is not: what was admitted is the
-/// package it was unpacked from, by `formal install`.
-pub fn admitted_cbmc(pin: &CbmcPin) -> Result<PathBuf, FormalError> {
-    let tool = cbmc_place(pin)?.join("bin").join("cbmc");
+/// The pinned CBMC, found among `tools`: the program `bin/cbmc` under the
+/// unpacked package. It is not admitted by digest here, as Storm is not: what was
+/// admitted is the package it was unpacked from, by `formal install`.
+pub fn admitted_cbmc(tools: &Tools, pin: &CbmcPin) -> Result<PathBuf, FormalError> {
+    let tool = tools.cbmc(pin).join("bin").join("cbmc");
     if !tool.is_file() {
         return Err(unavailable(
             "CBMC",
-            format!("no CBMC at {}: sce-codegen formal install", tool.display()),
+            format!(
+                "no CBMC at {}: {}",
+                tool.display(),
+                tools.put_there_by("sce-codegen formal install")
+            ),
         ));
     }
     Ok(tool)
@@ -938,7 +926,7 @@ pub fn install_tlc(build: &TlcBuild<'_>, place: &Path) -> Result<Installed, Form
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
-/// Fetch the pinned Verus into `place` (`verus_place`), unless it is there:
+/// Fetch the pinned Verus into `place` ([`Tools::verus`]), unless it is there:
 /// the release's `x86-linux` archive, admitted by its digest and unpacked, with
 /// `bin/verus`, the program run on its Rust release with no rustup.
 pub fn install_verus(pin: &VerusPin, place: &Path) -> Result<Installed, FormalError> {
@@ -1035,10 +1023,10 @@ pub fn install_tlaps(build: &TlapsBuild<'_>, place: &Path) -> Result<Installed, 
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
-/// Install the pinned Kani into `place` (`kani_place`), unless it is there:
+/// Install the pinned Kani into `place` ([`Tools::kani`]), unless it is there:
 /// the release bundle, admitted by its digest and unpacked as
 /// `cargo kani setup` unpacks it, with the link `toolchain` to the Rust release
-/// it was built against (`kani_rust_place`), and `bin/kani` and
+/// it was built against ([`Tools::rust`]), and `bin/kani` and
 /// `bin/cargo-kani`, its driver run with no rustup. The Rust release is
 /// installed by `scripts/install_rust.sh`, not here.
 pub fn install_kani(pin: &KaniPin, place: &Path) -> Result<Installed, FormalError> {
@@ -1049,7 +1037,7 @@ pub fn install_kani(pin: &KaniPin, place: &Path) -> Result<Installed, FormalErro
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
-/// Install the pinned CBMC into `place` (`cbmc_place`), unless it is there:
+/// Install the pinned CBMC into `place` ([`Tools::cbmc`]), unless it is there:
 /// the Debian package, admitted by its digest and unpacked, never installed,
 /// with `bin/cbmc`, the package's program run with the programs of its package
 /// first on the search path.

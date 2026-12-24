@@ -1306,6 +1306,26 @@ the SCE checkout puts them (`--declared nightly-2026-08-21`, `--declared 1.99.1`
 the manifest needs: CBMC where it declares a C11 body, Verus where it declares a Rust body of a pure seam ("Amended in
 order step 7", item 10; "Amended in order step 4", item 14).
 
+**Tools a run declares.** A build runs the judge as an action, and what an action reads and does not declare is a fault
+of its key. `formal seams --tools <DIR>` names the directory the tools are in, laid out as `~/.local` is
+(`kani/<version>`, `verus/<version>`, `cbmc/<version>`, and `rust/<release>` for the releases Kani and Verus run on),
+and `--crates <DIR>` the archives of the packages of crates.io the bodies are built from, each
+`<name>-<version>.crate` as the registry serves it and cargo keeps it under `registry/cache`
+(docs/adr/0238, "Decided while building step 3"). The judge then
+
+- looks for a tool there and nowhere else, and refuses a Kani whose link leads to a Rust release the directory does not
+  hold;
+- admits each package a unit names by the checksum the workspace's `Cargo.lock` holds, before any body is judged, and
+  lays the ones a unit names, and no other, out as the only registry cargo has;
+- gives each run of a tool none of the caller's variables, and a home, a cargo home and a directory for what is written
+  aside that are the judgement's own;
+- reads no discharge kept on the machine: the build that runs it keeps the verdict.
+
+A tool or a package that is not there is `formal/tool-unavailable` (exit 15), which is no verdict. What stays the
+machine's is what the platform of an action is: the C library, the shell and the C compiler, found under
+`/usr/local/bin`, `/usr/bin` and `/bin`. This repository's Bazel module makes the directory of tools
+(`tools/bazel/seam_tools.bzl`).
+
 ### 6.3 Running the judge
 
 ```sh

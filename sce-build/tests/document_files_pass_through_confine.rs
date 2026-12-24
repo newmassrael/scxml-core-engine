@@ -403,6 +403,18 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("of", 1),
         ],
     ),
+    // The directory of the tools a run of the judge of seams declares (`--tools`,
+    // docs/adr/0238, D3), and whether a configuration of cargo's stands above the
+    // directory a run is given, where cargo would read it and no input names it.
+    ("src/formal/tools.rs", Why::Installation, &[("declared", 1)]),
+    ("src/formal/tools.rs", Why::Host, &[("lay_out", 1)]),
+    // The archives of the packages of a registry such a run declares (`--crates`), each
+    // named by the lock and held to the checksum there.
+    (
+        "src/formal/seams/packages.rs",
+        Why::Operator,
+        &[("admitted", 1)],
+    ),
     // The `cargo-kani` beside the pinned Kani the toolchain admitted.
     ("src/formal/kani.rs", Why::Installation, &[("admitted", 1)]),
     // The programs beside the pinned CBMC the toolchain admitted.
@@ -464,7 +476,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("admitted_java", 1),
             ("admitted_storm", 1),
             ("admitted_tlaps", 1),
-            ("admitted_kani", 3),
+            ("admitted_kani", 2),
             ("admitted_cbmc", 1),
             // Whether each module of the library the pinned Apalache carries is in its
             // directory of standard modules.
