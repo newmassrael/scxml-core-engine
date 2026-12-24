@@ -34,8 +34,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::compile_scxml_lang;
 use sce_build::generator::Language;
+use sce_build::{compile_scxml_lang, compile_scxml_with_imports, ForgeCompileOptions};
 use tempfile::tempdir;
 
 /// Locate a C++ driver.
@@ -467,6 +467,236 @@ int main() {
             String::from_utf8_lossy(&ran.stderr)
         );
     }
+}
+
+/// The directory of the documents of the links and of the machines that import
+/// them.
+const LINK_EVENTS: &str = "tests/forge/conformance/link_events";
+
+/// The documents `document` imports whose units its own includes, each after what
+/// it imports itself, `document` left out: those the integration build generates
+/// beside a machine. An event schema is read into the machine that imports it,
+/// which includes no unit of it, and no link of these includes the unit of a
+/// document of the standard library. A header that came to include either would
+/// not find it here, and the gate would say so.
+fn imported_beside(document: &Path, found: &mut Vec<PathBuf>) {
+    let text = std::fs::read_to_string(document)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", document.display()));
+    let dir = document.parent().expect("a document is in a directory");
+    for import in text.split("<sce:import ").skip(1) {
+        let tag = import.split_once("/>").map_or(import, |(tag, _)| tag);
+        let (_, rest) = tag
+            .split_once("src=\"")
+            .unwrap_or_else(|| panic!("{}: an import names no src: {tag}", document.display()));
+        let src = rest.split('"').next().unwrap_or_default();
+        if src.starts_with("sce:std/") || tag.contains("kind=\"event-schema\"") {
+            continue;
+        }
+        let path = dir.join(src);
+        if !found.contains(&path) {
+            imported_beside(&path, found);
+            found.push(path);
+        }
+    }
+}
+
+/// Write each file of `output` into `out`.
+fn write_output(output: &sce_build::generator::GeneratedOutput, out: &Path) {
+    for (name, body) in &output.files {
+        std::fs::write(out.join(name), body).expect("write a generated file");
+    }
+}
+
+/// The C11 of `machine` and of every document it imports, written into `out`:
+/// the machine's header beside those of the units it includes.
+fn generate_with_what_it_imports(machine: &Path, out: &Path) {
+    let mut imported = Vec::new();
+    imported_beside(machine, &mut imported);
+    let imported: Vec<&Path> = imported.iter().map(PathBuf::as_path).collect();
+    let outputs = compile_scxml_with_imports(
+        &[machine],
+        &imported,
+        &sce_build::find_template_dir_for(Language::C11),
+        Language::C11,
+        &ForgeCompileOptions::default(),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{} generates for C11: {e:?}", machine.display()));
+    for (_, output) in &outputs {
+        write_output(output, out);
+    }
+}
+
+/// The C11 of `static_code_bits` and of the algorithm it calls, which looks a key
+/// of a map up in the body its header holds. The two are generated apart, as the
+/// integration build generates them: the records the machine holds have no C11
+/// unit, since one of them holds a map (docs/adr/0108, D13).
+fn generate_a_machine_and_its_map_algorithm(out: &Path) {
+    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
+    let machine = compile_scxml_lang(
+        fixtures
+            .join("static_code_bits.scxml")
+            .to_str()
+            .expect("utf-8 path"),
+        &sce_build::find_template_dir_for(Language::C11),
+        Language::C11,
+    )
+    .expect("static_code_bits generates for C11");
+    write_output(&machine, out);
+    let algorithm = sce_build::compile_forge_file(
+        &fixtures.join("algorithm_code_bits.scxml"),
+        Language::C11,
+        &[],
+        &ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("algorithm_code_bits generates for C11: {}", e.error));
+    write_output(&algorithm, out);
+    let header = std::fs::read_to_string(out.join("code_bits.h"))
+        .expect("the header static_code_bits includes for its algorithm");
+    assert!(
+        header.contains("SCE_MAP_KEY_TEXT("),
+        "the algorithm looks a key up by a probe in its header:\n{header}"
+    );
+}
+
+/// Run the CTest gate `c11_headers_are_cxx_consumable`
+/// (`backends/c/tests/cxx_consumption_gate.cmake`) over the headers under
+/// `roots`, given `inbox_options` as what a deployment with an inbox compiles
+/// with: whether it passed, and what it said.
+fn ctest_gate(roots: &[PathBuf], inbox_options: Option<&str>) -> (bool, String) {
+    let work = tempdir().expect("tempdir");
+    let joined = |dirs: &[PathBuf]| {
+        dirs.iter()
+            .map(|dir| dir.display().to_string())
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let mut command = Command::new("cmake");
+    command
+        .arg(format!("-DSCE_CXX_COMPILER={}", cxx_compiler()))
+        .arg("-DSCE_CXX_STANDARD=17")
+        .arg(format!("-DSCE_SCAN_ROOTS={}", joined(roots)))
+        .arg(format!(
+            "-DSCE_INCLUDE_DIRS={}",
+            joined(&published_include_dirs())
+        ))
+        .arg(format!("-DSCE_WORK_DIR={}", work.path().display()));
+    if let Some(options) = inbox_options {
+        command.arg(format!("-DSCE_INBOX_OPTIONS={options}"));
+    }
+    let out = command
+        .arg("-P")
+        .arg(repo_root().join("backends/c/tests/cxx_consumption_gate.cmake"))
+        .output()
+        .expect("run cmake, which configures this repository's C and C++ trees");
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+/// `said` on one line: CMake breaks the lines of a message where it is wide.
+fn one_line(said: &str) -> String {
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What a deployment that declares an inbox compiles its machines with, as the
+/// CTest gate is given it.
+const INBOX_OPTIONS: &str = "-DSCE_MAX_INBOX=16|-DSCE_INBOX_ATOMIC_RMW_WIDTH=64";
+
+/// The header of each machine the C11 integration programs run over a link, and
+/// of each unit it includes, is one a C++ unit includes: the CTest gate, run
+/// over them as they are generated, passes. `static_code_bits` stands among them
+/// for the machines whose algorithm looks a key of a map up in its header.
+///
+/// The machines are those `backends/c/tests/CMakeLists.txt` registers from the
+/// directory of the links, so one added there is held here. Red where the header
+/// of a machine does not find its link's, where a probe of a map key is C alone,
+/// and where a machine that keeps host handles is not compiled as the deployment
+/// it asks for.
+#[test]
+fn generated_c11_headers_of_a_machine_and_its_links_are_cxx_consumable() {
+    let registered = std::fs::read_to_string(repo_root().join("backends/c/tests/CMakeLists.txt"))
+        .expect("read the C11 integration build");
+    let mut machines: Vec<PathBuf> = registered
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("SCXML_FILE \""))
+        .filter_map(|rest| rest.split('"').next()?.rsplit('/').next())
+        .map(|name| repo_root().join(LINK_EVENTS).join(name))
+        .filter(|path| path.is_file())
+        .collect();
+    machines.sort();
+    machines.dedup();
+    assert!(
+        machines
+            .iter()
+            .any(|path| path.ends_with("link_events_subscribers.scxml"))
+            && machines.len() >= 20,
+        "the machines over links are read from the C11 integration build, not {machines:?}"
+    );
+
+    let dir = tempdir().expect("tempdir");
+    let mut roots: Vec<PathBuf> = machines
+        .iter()
+        .map(|machine| {
+            let out = dir
+                .path()
+                .join(machine.file_stem().expect("a document has a name"));
+            std::fs::create_dir_all(&out).expect("an output directory");
+            generate_with_what_it_imports(machine, &out);
+            out
+        })
+        .collect();
+    let map_algorithm = dir.path().join("static_code_bits");
+    std::fs::create_dir_all(&map_algorithm).expect("an output directory");
+    generate_a_machine_and_its_map_algorithm(&map_algorithm);
+    roots.push(map_algorithm);
+    let (passed, said) = ctest_gate(&roots, Some(INBOX_OPTIONS));
+    assert!(
+        passed,
+        "a generated C11 header opens `extern \"C\"` and no C++ unit includes it:\n{said}"
+    );
+}
+
+/// The CTest gate compiles a header that asks for an inbox as the deployment it
+/// asks for, and holds it to that: one that compiles there passes, one that is C
+/// alone is refused there too, and with no such deployment to compile it as,
+/// both are. A header refused is counted once, whatever the compiler quotes of
+/// it: a `;` in the message splits a list of CMake.
+#[test]
+fn the_ctest_gate_holds_a_header_to_the_deployment_it_asks_for() {
+    const ASKS: &str = "#ifndef SCE_MAX_INBOX\n\
+        #error \"m keeps host handles: declare SCE_MAX_INBOX above zero (docs/adr/0111, D3)\"\n\
+        #endif\n";
+    let dir = tempdir().expect("tempdir");
+    let root = |name: &str, body: &str| {
+        let root = dir.path().join(name);
+        std::fs::create_dir_all(&root).expect("a scan root");
+        std::fs::write(root.join("m_sm.h"), format!("{ASKS}{body}")).expect("write a header");
+        root
+    };
+    let sound = root("sound", "typedef struct { int held; } m_t;\n");
+    let c_alone = root("c_alone", "_Static_assert(1, \"C alone\");\n");
+
+    let (passed, said) = ctest_gate(std::slice::from_ref(&sound), Some(INBOX_OPTIONS));
+    assert!(
+        passed,
+        "a header is compiled as the deployment it asks for:\n{said}"
+    );
+    let (passed, said) = ctest_gate(&[sound.clone(), c_alone], Some(INBOX_OPTIONS));
+    assert!(
+        !passed && one_line(&said).contains("1 of 2 header(s) do not compile"),
+        "a header that is C alone under an inbox is refused, and it alone:\n{said}"
+    );
+    let (passed, said) = ctest_gate(&[sound], None);
+    assert!(
+        !passed && one_line(&said).contains("declare SCE_MAX_INBOX above zero"),
+        "with no deployment to compile it as, the header's refusal stands:\n{said}"
+    );
 }
 
 /// `SCE_STATIC_ASSERT` diagnoses a false condition in both languages.

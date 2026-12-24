@@ -38,6 +38,13 @@
 #   SCE_WORK_DIR       — scratch dir for the generated translation units
 #   SCE_CXX_OPTIONS    — optional; '|'-separated options every unit is compiled
 #                        with beside the standard (`-Wpedantic|-Werror`)
+#   SCE_INBOX_OPTIONS  — optional; '|'-separated options of a deployment that
+#                        declares an inbox (`-DSCE_MAX_INBOX=16`). The header of
+#                        a machine that keeps host handles refuses a deployment
+#                        that declares none, by an `#error` that asks for
+#                        SCE_MAX_INBOX, so no unit of such a deployment includes
+#                        it. It is compiled as the deployment it asks for, and
+#                        held to what the compiler says of that.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -52,6 +59,11 @@ string(REPLACE "|" ";" SCE_INCLUDE_DIRS "${SCE_INCLUDE_DIRS}")
 set(cxx_options "")
 if(DEFINED SCE_CXX_OPTIONS)
     string(REPLACE "|" ";" cxx_options "${SCE_CXX_OPTIONS}")
+endif()
+
+set(inbox_options "")
+if(DEFINED SCE_INBOX_OPTIONS)
+    string(REPLACE "|" ";" inbox_options "${SCE_INBOX_OPTIONS}")
 endif()
 
 file(MAKE_DIRECTORY "${SCE_WORK_DIR}")
@@ -92,6 +104,24 @@ endif()
 list(LENGTH all_headers header_count)
 list(SORT all_headers)
 
+# Compile the unit `tu` alone, with the options after `err` beside the
+# standard: the compiler's status into `rc` and what it said into `err`.
+function(compile_alone tu rc err)
+    execute_process(
+        COMMAND "${SCE_CXX_COMPILER}"
+                "-std=c++${SCE_CXX_STANDARD}"
+                ${ARGN}
+                -fsyntax-only
+                ${include_flags}
+                "${tu}"
+        RESULT_VARIABLE status
+        OUTPUT_QUIET
+        ERROR_VARIABLE said
+    )
+    set(${rc} "${status}" PARENT_SCOPE)
+    set(${err} "${said}" PARENT_SCOPE)
+endfunction()
+
 # The headers that do not compile, counted, and what the compiler said of each
 # as one text: a list of messages would be split at every `;` a message quotes,
 # and count one header as several.
@@ -106,17 +136,10 @@ foreach(header IN LISTS all_headers)
     # not whichever same-named header the include path resolves first.
     file(WRITE "${tu}" "#include \"${header}\"\nint main() { return 0; }\n")
 
-    execute_process(
-        COMMAND "${SCE_CXX_COMPILER}"
-                "-std=c++${SCE_CXX_STANDARD}"
-                ${cxx_options}
-                -fsyntax-only
-                ${include_flags}
-                "${tu}"
-        RESULT_VARIABLE rc
-        OUTPUT_VARIABLE out
-        ERROR_VARIABLE err
-    )
+    compile_alone("${tu}" rc err ${cxx_options})
+    if(NOT rc EQUAL 0 AND inbox_options AND err MATCHES "declare SCE_MAX_INBOX above zero")
+        compile_alone("${tu}" rc err ${cxx_options} ${inbox_options})
+    endif()
     if(NOT rc EQUAL 0)
         math(EXPR failure_count "${failure_count} + 1")
         string(APPEND failure_report "---\n${header}\n${err}\n")

@@ -230,6 +230,9 @@ on:
       # The C11 conformance suite's build, which the same suite compiles in
       # and holds to declaring its fixtures after their plans were asked.
       - 'backends/c/tests/CMakeLists.txt'
+      # The CTest gate of the C11 headers a C++ unit includes, which
+      # `c11_cxx_consumption` runs over the headers it generates.
+      - 'backends/c/tests/cxx_consumption_gate.cmake'
       # The conformance registry, whose fixtures the suite generates, and the
       # one reading of it both conformance routes register through.
       - 'tests/w3c/conformance/fixtures.json'
@@ -530,6 +533,9 @@ on:
       # The C11 conformance suite's build, which the same suite compiles in
       # and holds to declaring its fixtures after their plans were asked.
       - 'backends/c/tests/CMakeLists.txt'
+      # The CTest gate of the C11 headers a C++ unit includes, which
+      # `c11_cxx_consumption` runs over the headers it generates.
+      - 'backends/c/tests/cxx_consumption_gate.cmake'
       # The conformance registry, whose fixtures the suite generates, and the
       # one reading of it both conformance routes register through.
       - 'tests/w3c/conformance/fixtures.json'

@@ -4874,6 +4874,9 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_KEPT_LINK_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_kept_link")
     file(MAKE_DIRECTORY "${_KEPT_LINK_DIR}")
+    # Recorded for the C++ consumption gate below, as each directory of links is:
+    # the header of a machine that receives a link's rows includes the link's.
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_KEPT_LINK_DIR}")
     set(_KEPT_LINK_DOCUMENTS "")
     foreach(_document link_events_frame link_events_kept)
         list(APPEND _KEPT_LINK_DOCUMENTS "${_KEPT_LINK_FIXTURES}/${_document}.scxml")
@@ -4947,6 +4950,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_ROW_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_row_links")
     file(MAKE_DIRECTORY "${_ROW_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_ROW_LINKS_DIR}")
     set(_ROW_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
                       link_events_session link_events_note link_events_noted
@@ -5013,6 +5017,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_HOST_ROW_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_host_row_links")
     file(MAKE_DIRECTORY "${_HOST_ROW_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_HOST_ROW_LINKS_DIR}")
     set(_HOST_ROW_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
                       link_events_session link_events_note link_events_noted)
@@ -5074,6 +5079,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_HELD_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_held_links")
     file(MAKE_DIRECTORY "${_HELD_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_HELD_LINKS_DIR}")
     set(_HELD_LINKS_DOCUMENTS "")
     foreach(_document stream_header_frame stream_header_message link_events_rx_pool link_events_gathered)
         list(APPEND _HELD_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
@@ -5134,6 +5140,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_CARRIED_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_carried_links")
     file(MAKE_DIRECTORY "${_CARRIED_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_CARRIED_LINKS_DIR}")
     set(_CARRIED_LINKS_DOCUMENTS "")
     foreach(_document link_events_carried_head link_events_carried_can link_events_carried_data link_events_rx_pool
                       link_events_carried link_events_copied)
@@ -5252,6 +5259,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_STREAM_PEER_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_stream_peer_links")
     file(MAKE_DIRECTORY "${_STREAM_PEER_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_STREAM_PEER_LINKS_DIR}")
     set(_STREAM_PEER_LINKS_DOCUMENTS "")
     foreach(_document stream_peer_header stream_peer_short stream_peer_bulk stream_peer_link)
         list(APPEND _STREAM_PEER_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
@@ -5319,6 +5327,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_REFUSAL_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_refusal_links")
     file(MAKE_DIRECTORY "${_REFUSAL_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_REFUSAL_LINKS_DIR}")
     set(_REFUSAL_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
                       link_events_audited)
@@ -5375,6 +5384,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_BLOCKING_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_blocking_links")
     file(MAKE_DIRECTORY "${_BLOCKING_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_BLOCKING_LINKS_DIR}")
     set(_BLOCKING_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
                       link_events_blocking)
@@ -5432,6 +5442,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_SIGNALLING_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_signalling_links")
     file(MAKE_DIRECTORY "${_SIGNALLING_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_SIGNALLING_LINKS_DIR}")
     set(_SIGNALLING_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
                       link_events_signalling)
@@ -5490,6 +5501,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_SPOKEN_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_spoken_links")
     file(MAKE_DIRECTORY "${_SPOKEN_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_SPOKEN_LINKS_DIR}")
     set(_SPOKEN_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_query link_events_tx_pool link_events_spoken
                       link_events_spoken_pooled)
@@ -5552,6 +5564,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     )
     set(_TALKED_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_talked_links")
     file(MAKE_DIRECTORY "${_TALKED_LINKS_DIR}")
+    list(APPEND SCE_C_LINKS_GENERATED_DIRS "${_TALKED_LINKS_DIR}")
     set(_TALKED_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_turn link_events_turn_frame link_events_rx_pool
                       link_events_talked)
@@ -8089,7 +8102,11 @@ set_tests_properties(c11_unit_payload_composed PROPERTIES
 # from "the scan lost its root". Naming only the trees this
 # configuration populates keeps the floor meaningful instead of
 # weakening it to tolerate emptiness.
-set(_sce_cxx_generated_roots "${SCE_C_INTEGRATION_GENERATED_DIR}")
+#
+# A link a machine imports is generated into a directory of its own, which the
+# programs that compile the machine are given as an include root: each is one
+# here too, and is scanned with the rest.
+set(_sce_cxx_generated_roots "${SCE_C_INTEGRATION_GENERATED_DIR}" ${SCE_C_LINKS_GENERATED_DIRS})
 if(SCE_C_RUNTIME_POSIX)
     list(APPEND _sce_cxx_generated_roots "${SCE_C_GENERATED_DIR}")
 endif()
@@ -8101,13 +8118,25 @@ set(_sce_cxx_scan_roots
 )
 list(JOIN _sce_cxx_scan_roots "|" _sce_cxx_scan_roots)
 sce_third_party_populate(lua _sce_cxx_lua_dir)
+set(_sce_cxx_include_dirs
+    "${CMAKE_SOURCE_DIR}/backends/c/runtime/include"
+    "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    "${CMAKE_SOURCE_DIR}/backends/c/runtime"
+    "${CMAKE_SOURCE_DIR}/backends/c/sim/include"
+    "${SCE_C_GENERATED_DIR}"
+    ${_sce_cxx_generated_roots}
+    "${_sce_cxx_lua_dir}/src"
+)
+list(REMOVE_DUPLICATES _sce_cxx_include_dirs)
+list(JOIN _sce_cxx_include_dirs "|" _sce_cxx_include_dirs)
 
 add_test(NAME c11_headers_are_cxx_consumable
     COMMAND ${CMAKE_COMMAND}
         -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DSCE_CXX_STANDARD=17
         -DSCE_SCAN_ROOTS=${_sce_cxx_scan_roots}
-        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${CMAKE_SOURCE_DIR}/backends/c/runtime|${CMAKE_SOURCE_DIR}/backends/c/sim/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
+        -DSCE_INCLUDE_DIRS=${_sce_cxx_include_dirs}
+        -DSCE_INBOX_OPTIONS=-DSCE_MAX_INBOX=16|-DSCE_INBOX_ATOMIC_RMW_WIDTH=64
         -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
 )

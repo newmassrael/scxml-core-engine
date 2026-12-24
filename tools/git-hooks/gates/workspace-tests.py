@@ -165,6 +165,9 @@
         # in and holds to declaring its fixtures after their plans were
         # asked together.
         "backends/c/tests/CMakeLists.txt",
+        # The CTest gate of the C11 headers a C++ unit includes, which
+        # `c11_cxx_consumption` runs over the headers it generates.
+        "backends/c/tests/cxx_consumption_gate.cmake",
         # The conformance registry, whose fixtures
         # `a_c11_machine_includes_what_it_states_it_requires` generates,
         # and the one reading of it both conformance routes register
