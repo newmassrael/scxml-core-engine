@@ -1030,6 +1030,9 @@
                     // docs/adr/0150, D6: the engine takes `_sce_deadline_ms` out
                     // of the params and tells the host what it has left.
                     deadline_ms: None,
+                    // docs/adr/0243, D6: only a call of a seam is made for the
+                    // entry of a journal.
+                    carried: None,
                 });
                 if !started {
                     // §scxml-6.4.1: declared but no invoker registered. The

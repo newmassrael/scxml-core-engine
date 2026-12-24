@@ -214,7 +214,7 @@ use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
-use sce_rust_runtime::{ObservedChange, Principal};
+use sce_rust_runtime::{Follower, ObservedChange, Principal};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
     Journal, JournalStore, LeaseError, MembershipStore, Observed, Published, PublishingStore,
@@ -324,6 +324,29 @@ pub trait SessionMachine: Send {
     /// has none running.
     fn runs_seam_calls(&self) -> bool {
         false
+    }
+
+    /// The journals for whose entries its calls are made (`sce:for`, docs/adr/0243, D6): the
+    /// generated policy's `CARRIES`. The pool names the store and the machine to such a machine
+    /// ([`Self::follow`]), and lets go of what a call kept for an entry by the write that leaves the
+    /// entry. A machine whose document makes no such call carries none.
+    fn carries(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Name the calls it makes for the entries it carries out by `follower` (docs/adr/0243, D6),
+    /// whose positions are the ones the checkpoint it was restored from keeps: the generated
+    /// machine's `EngineState::follow`. Called before its first run, of a machine that carries
+    /// some journal ([`Self::carries`]).
+    fn follow(&mut self, follower: Follower) {
+        let _ = follower;
+    }
+
+    /// It takes the entry at `position` of `journal` in its next run (docs/adr/0243, D6): the
+    /// generated machine's `EngineState::took_entry`, called before the run that raises the entry's
+    /// event, so that a call the entry's macrostep starts is made for that entry.
+    fn took_entry(&mut self, journal: &str, position: u64) {
+        let _ = (journal, position);
     }
 }
 
@@ -885,6 +908,10 @@ struct Live<M, T, E> {
     /// yet (docs/adr/0243, D2): the next write of the session, which keeps the state that took
     /// them in and the cursors past them, appends them.
     observed: Vec<ObservedChange>,
+    /// The entries it left of the journals its calls carry out (docs/adr/0243, D6), by their
+    /// positions, that no durable write left yet: the next write of the session, which keeps the
+    /// position past them, lets go of what those calls kept.
+    left: Vec<u64>,
     /// For each journal the session follows, the position of the last entry it
     /// took in (docs/adr/0114, D4): written with what it did, in the checkpoint.
     followed: BTreeMap<String, u64>,
@@ -2665,6 +2692,23 @@ where
         if let Some(loaded) = &loaded {
             machine.restore_cursors(loaded.checkpoint.pulled.clone());
         }
+        // docs/adr/0243, D6: a call made for an entry is named by the store the journal is in, the
+        // machine and the position of the entry the session took last, which its checkpoint keeps.
+        if !machine.carries().is_empty() {
+            if let Some(journal) = &self.journal {
+                let store = journal
+                    .store_identity()
+                    .map_err(|failure| self.store_failed(key, failure))?;
+                machine.follow(Follower {
+                    store,
+                    machine: self.machine.name.to_string(),
+                    taken: loaded
+                        .as_ref()
+                        .map(|loaded| loaded.checkpoint.followed.clone())
+                        .unwrap_or_default(),
+                });
+            }
+        }
         // docs/adr/0109, D16: a restore from a checkpoint that is not clean is the one that
         // raises `restored` (SCE_MESH.md section 16.7 row 17).
         if let Some(loaded) = &loaded {
@@ -2705,6 +2749,7 @@ where
             notes_through,
             facts: Vec::new(),
             observed: Vec::new(),
+            left: Vec::new(),
             followed: loaded
                 .as_ref()
                 .map(|loaded| loaded.checkpoint.followed.clone())
@@ -3188,6 +3233,12 @@ where
                         } else {
                             event = true;
                             followed = Some(entry.call());
+                            // docs/adr/0243, D6: the run that takes the entry makes its calls
+                            // for it, and has left the one before.
+                            session.machine.took_entry(&entry.journal, entry.position);
+                            if session.machine.carries().contains(&entry.journal.as_str()) {
+                                session.left.extend(taken);
+                            }
                             session.followed.insert(entry.journal, entry.position);
                             session.unsaved.push(entry.receipt);
                         }
@@ -3433,7 +3484,7 @@ where
                     notes_through: session.notes_through,
                     now_ms: now,
                     sessions: &[],
-                    left: &[],
+                    left: &session.left,
                     under: &under,
                     values: &changelogs,
                     queue: &enqueues,
@@ -3446,6 +3497,7 @@ where
                 self.published(key, session, planned, written.version);
                 session.facts.clear();
                 session.observed.clear();
+                session.left.clear();
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
                     let envelopes: Vec<Vec<u8>> = outbound
@@ -3555,10 +3607,21 @@ where
             let facts = facts_of(&finished.facts);
             let versions = versions_of(&finished.observed);
             let observed = observations_of(&finished.observed, &versions);
+            // docs/adr/0243, D6: the removal leaves the entries it carries out, the last it took of
+            // each journal among them.
+            let mut left = finished.left.clone();
+            left.extend(
+                finished
+                    .machine
+                    .carries()
+                    .iter()
+                    .filter_map(|journal| finished.followed.get(*journal)),
+            );
             let nothing_kept_by_the_removal = host_sessions.is_empty()
                 && facts.is_empty()
                 && outgoing.is_empty()
-                && observed.is_empty();
+                && observed.is_empty()
+                && left.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
                     Ok(None)
@@ -3587,6 +3650,7 @@ where
                                 observed: &observed,
                                 now_ms: now,
                                 sessions: &host_session_ids,
+                                left: &left,
                                 under: &under,
                                 queue: &enqueues,
                                 ..Write::delete(finished.version, fence)
@@ -4134,6 +4198,7 @@ mod tests {
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
 
+    mod carrying;
     mod following;
     mod journal;
     mod pulling;

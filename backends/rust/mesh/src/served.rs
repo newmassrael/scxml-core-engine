@@ -300,4 +300,19 @@ where
     fn runs_seam_calls(&self) -> bool {
         self.engine.runs_seam_calls()
     }
+
+    /// The journals for whose entries the document's calls are made (docs/adr/0243, D6).
+    fn carries(&self) -> &'static [&'static str] {
+        P::CARRIES
+    }
+
+    /// What names the engine's calls made for entries, with the entries the checkpoint keeps.
+    fn follow(&mut self, follower: sce_rust_runtime::Follower) {
+        self.engine.follow(follower);
+    }
+
+    /// The entry the engine's next run takes.
+    fn took_entry(&mut self, journal: &str, position: u64) {
+        self.engine.took_entry(journal, position);
+    }
 }

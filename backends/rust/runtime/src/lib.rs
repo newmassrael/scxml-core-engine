@@ -783,9 +783,9 @@ pub use payload_reading::PayloadReading;
 pub use policy::{CurrentEventData, LentBreach, StatePolicy};
 #[cfg(feature = "std")]
 pub use seam_call::{
-    seam_call_identity, ObservedChange, PulledChange, PulledPage, SeamCall, SeamCallBodies,
-    SeamCallBody, SeamCallCancel, SeamCallMade, SeamCallOutcome, SeamCallRunner, SeamCalls,
-    SharedHost, WaitingSeamCall,
+    seam_call_identity, CarriedEntry, Follower, ObservedChange, PulledChange, PulledPage, SeamCall,
+    SeamCallBodies, SeamCallBody, SeamCallCancel, SeamCallMade, SeamCallOutcome, SeamCallRunner,
+    SeamCalls, SharedHost, WaitingSeamCall,
 };
 // docs/adr/0172, D1a: the integer a host hands for an input that declares a
 // range, named at the crate root because every generated host interface of such

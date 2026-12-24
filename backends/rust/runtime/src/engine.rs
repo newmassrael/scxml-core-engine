@@ -1282,6 +1282,14 @@ pub struct EngineState<P: StatePolicy> {
     /// for a stream no page moved, whose cursor is empty.
     #[cfg(feature = "std")]
     pub(crate) cursors: std::collections::BTreeMap<String, Vec<u8>>,
+    /// What names the calls this machine makes for the entries of the journals
+    /// it follows (docs/adr/0243, D6): given by the host
+    /// ([`EngineState::follow`]), with the entry of each journal the session took
+    /// last, moved as it takes another ([`EngineState::took_entry`]). `None` for
+    /// a machine that follows none, and for a child session, whose journal its
+    /// root follows. Not part of a saved state.
+    #[cfg(feature = "std")]
+    pub(crate) follower: Option<Box<crate::seam_call::Follower>>,
     /// The person the macrostep now running acts for (docs/adr/0116, D7): the one the external
     /// event that began it was said for, nobody for one said for nobody (a timer, a completion,
     /// an entry of a followed journal) and before the first. A fact the macrostep says
@@ -1445,6 +1453,8 @@ macro_rules! engine_initial_fields {
             observed: Vec::new(),
             #[cfg(feature = "std")]
             cursors: std::collections::BTreeMap::new(),
+            #[cfg(feature = "std")]
+            follower: None,
             #[cfg(feature = "std")]
             acting: <P::Principal as PrincipalSlot>::NOBODY,
             #[cfg(feature = "std")]
@@ -4591,6 +4601,44 @@ impl<P: StatePolicy> EngineState<P> {
         }
     }
 
+    /// Name the calls this machine makes for the entries it carries out by
+    /// `follower` (docs/adr/0243, D6): called by the host that follows its
+    /// journals, once it started or restored the machine and before it drives
+    /// it. A call of a machine given none is made for no entry, and raises
+    /// `error.execution`.
+    #[cfg(feature = "std")]
+    pub fn follow(&mut self, follower: crate::seam_call::Follower) {
+        self.follower = Some(Box::new(follower));
+    }
+
+    /// The session takes the entry at `position` of `journal` now
+    /// (docs/adr/0243, D6): called by the host before it raises the entry's
+    /// event, so a call the entry's macrostep starts is made for that entry.
+    #[cfg(feature = "std")]
+    pub fn took_entry(&mut self, journal: &str, position: u64) {
+        if let Some(follower) = self.follower.as_mut() {
+            follower.taken.insert(journal.to_string(), position);
+        }
+    }
+
+    /// The entry a start of the call `waiting` is made for: the one the session
+    /// took last of the journal `journal`; `None` when it took none.
+    #[cfg(feature = "std")]
+    fn entry_carried(
+        &self,
+        journal: &str,
+        waiting: &crate::seam_call::WaitingSeamCall,
+    ) -> Option<Box<crate::seam_call::CarriedEntry>> {
+        let follower = self.follower.as_ref()?;
+        Some(Box::new(crate::seam_call::CarriedEntry {
+            store: follower.store.clone(),
+            position: *follower.taken.get(journal)?,
+            machine: follower.machine.clone(),
+            seam: waiting.seam.to_string(),
+            operation: waiting.operation.to_string(),
+        }))
+    }
+
     /// Appendix D's isInFinalState for `state` over the configuration: what a
     /// generated `<final>` asks of the `<parallel>` it may complete.
     pub fn is_state_in_final_state(&self, state: P::State) -> bool {
@@ -6327,6 +6375,30 @@ impl<P: StatePolicy> EngineState<P> {
         request.incarnation = incarnation;
         let processor_type = request.processor_type.clone();
         let invoke_id = request.invoke_id.clone();
+        // docs/adr/0243, D6: a call made for the entry of a journal is named by
+        // the entry the session took last, the document's own start and a
+        // restore's alike; made before it took one, it carries nothing out, and
+        // nothing is started.
+        if processor_type == crate::host_processor::SEAM_INVOKE_TYPE {
+            if let Some((journal, waiting)) = P::waiting_seam_call(&invoke_id)
+                .and_then(|waiting| waiting.made_for.map(|journal| (journal, waiting)))
+            {
+                request.carried = self.entry_carried(journal, &waiting);
+                if request.carried.is_none() {
+                    if let Some(evt) = P::get_event_from_name("error.execution") {
+                        self.raise(EventWithMetadata::platform_error(
+                            evt,
+                            crate::ErrorReason::ParamUnfit,
+                            &format!(
+                                "<invoke type='{processor_type}' id='{invoke_id}'> is made for \
+                                 the entry of '{journal}' the session took last, and it took none"
+                            ),
+                        ));
+                    }
+                    return true;
+                }
+            }
+        }
         // The start's token is one no engine attached to this engine's inbox
         // gave, and the inbox is told it was given.
         self.count_host_invoke_tokens_with_attached_inbox();

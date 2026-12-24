@@ -571,6 +571,14 @@ pub struct HostInvokeRequest {
     /// between the attempts of a request does (docs/adr/0150, D6). The engine
     /// fills it as it starts the invocation.
     pub deadline_ms: Option<u64>,
+    /// The entry of a followed journal a call of a seam is made for
+    /// (`sce:for`, docs/adr/0243, D6), which names the call in place of the
+    /// invocation; `None` for a call made for none and for an invocation of any
+    /// other type. The engine fills it as it starts the invocation, and a saved
+    /// state does not hold it: the entry the session took last cannot move while
+    /// the call runs, so a restore that starts the call again names it by the
+    /// same one.
+    pub carried: Option<Box<crate::seam_call::CarriedEntry>>,
 }
 
 /// How a host ends a host-run invocation of some session of a tree

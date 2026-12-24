@@ -4773,6 +4773,9 @@ fn rearm_host_invokes<P: StatePolicy>(
                 // host may wait within (docs/adr/0150, D6); one that came due
                 // while the machine was away starts nothing.
                 deadline_ms: host.due.map(|due| due.saturating_sub(wall_now_ms)),
+                // docs/adr/0243, D6: named again by the entry the session took
+                // last, which the host keeps beside the saved state.
+                carried: None,
             },
             deadline,
         );

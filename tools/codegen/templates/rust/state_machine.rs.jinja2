@@ -4951,6 +4951,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
                 seam: "{{ site.waiting.seam | escape_rust }}",
                 operation: "{{ site.waiting.operation | escape_rust }}",
                 within_us: {% if site.waiting.within_us is not none %}Some({{ site.waiting.within_us }}){% else %}None{% endif %},
+                made_for: None,
             }),
 {% endif %}
 {% endfor %}

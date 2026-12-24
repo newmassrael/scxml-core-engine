@@ -129,6 +129,49 @@ pub struct WaitingSeamCall {
     /// deadline on the engine's clock; `None` for an operation that declares
     /// none, whose call has no deadline.
     pub within_us: Option<u64>,
+    /// The journal whose entry the call is made for (`sce:for`, docs/adr/0243,
+    /// D6): each start of it is named by the entry the session took last of the
+    /// journal ([`CarriedEntry`]); `None` for a call made for none, which is
+    /// named by its invocation.
+    pub made_for: Option<&'static str>,
+}
+
+/// What names the calls a follower makes for the entries it carries out
+/// (docs/adr/0243, D6): the store whose journals it follows, its machine, and
+/// the entry of each journal it took last. The host hands it to a machine it
+/// started or restored ([`EngineState::follow`](crate::EngineState::follow)),
+/// and then tells the machine of each entry before it hands it the entry
+/// ([`EngineState::took_entry`](crate::EngineState::took_entry)). Not part of
+/// a saved state: the host keeps the positions beside it, written with what
+/// each entry did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Follower {
+    /// The identity of the store that keeps the journals (docs/adr/0182, D1),
+    /// which a position is an entry of.
+    pub store: String,
+    /// The machine, by its name in the deployment.
+    pub machine: String,
+    /// The position of the last entry it took of each journal, by the
+    /// journal's name; none for a journal it took no entry of.
+    pub taken: std::collections::BTreeMap<String, u64>,
+}
+
+/// The entry of a journal a start of a call is made for, and the call
+/// (docs/adr/0243, D6): what names the start in place of its invocation, so
+/// every start of the call for the entry is one operation, whichever session,
+/// incarnation and start of the `<invoke>` makes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarriedEntry {
+    /// The identity of the store the entry is of.
+    pub store: String,
+    /// The entry's position.
+    pub position: u64,
+    /// The follower's machine, by its name in the deployment.
+    pub machine: String,
+    /// The name of the seam's document.
+    pub seam: String,
+    /// The operation called.
+    pub operation: String,
 }
 
 /// What runs the calls of seams that wait, kept by the host: a task of the
@@ -455,7 +498,11 @@ impl core::fmt::Debug for SeamCallMade {
     }
 }
 
-/// The identity of the call `request` starts: the deterministic CBOR array
+/// The identity of the call `request` starts. A call made for the entry of a
+/// journal is named by the entry (docs/adr/0243, D6): the deterministic CBOR
+/// array `["fact", store identity, position, machine, seam, operation]`, the
+/// same for every start of the call for the entry ([`CarriedEntry`]). Any other
+/// is named by its invocation: the array
 /// `[session id, incarnation, invoke id, start]` (docs/adr/0243, D1; ADR 0150,
 /// D6), the incarnation a byte string of its 16 bytes, which a restore keeps,
 /// since it starts the call again in the same session under the start number it
@@ -465,22 +512,50 @@ impl core::fmt::Debug for SeamCallMade {
 /// saved state that held no incarnation is named by the array without the
 /// member, the identity its calls were started under. The bytes are the ones a
 /// host tags an invocation's identity by (`sce_rust_crypto::credential`,
-/// `identity_array`), so a call and an operation of the host agree on them.
+/// `identity_array`), so a call and an operation of the host agree on them. The
+/// two arrays never have one length, so no identity of one form is one of the
+/// other.
 pub fn seam_call_identity(request: &HostInvokeRequest) -> Vec<u8> {
     let mut sink = Identity(Vec::new());
-    let members = 3 + u64::from(request.incarnation.is_some());
-    let written = cbor::write_array_head(&mut sink, members)
-        .and_then(|()| cbor::write_text(&mut sink, &request.session_id))
-        .and_then(|()| match &request.incarnation {
-            Some(incarnation) => cbor::write_bytes(&mut sink, incarnation),
-            None => Ok(()),
-        })
-        .and_then(|()| cbor::write_text(&mut sink, &request.invoke_id))
-        .and_then(|()| cbor::write_uint(&mut sink, request.start));
+    let written = match &request.carried {
+        Some(entry) => write_carried(&mut sink, entry),
+        None => write_invocation(&mut sink, request),
+    };
     match written {
         Ok(()) => sink.0,
         Err(never) => match never {},
     }
+}
+
+/// The first member of the identity of a call made for the entry of a journal.
+const CARRIED: &str = "fact";
+
+/// Write the identity of a call made for `entry`.
+fn write_carried(
+    sink: &mut Identity,
+    entry: &CarriedEntry,
+) -> Result<(), core::convert::Infallible> {
+    cbor::write_array_head(sink, 6)?;
+    cbor::write_text(sink, CARRIED)?;
+    cbor::write_text(sink, &entry.store)?;
+    cbor::write_uint(sink, entry.position)?;
+    cbor::write_text(sink, &entry.machine)?;
+    cbor::write_text(sink, &entry.seam)?;
+    cbor::write_text(sink, &entry.operation)
+}
+
+/// Write the identity of the invocation `request` starts.
+fn write_invocation(
+    sink: &mut Identity,
+    request: &HostInvokeRequest,
+) -> Result<(), core::convert::Infallible> {
+    cbor::write_array_head(sink, 3 + u64::from(request.incarnation.is_some()))?;
+    cbor::write_text(sink, &request.session_id)?;
+    if let Some(incarnation) = &request.incarnation {
+        cbor::write_bytes(sink, incarnation)?;
+    }
+    cbor::write_text(sink, &request.invoke_id)?;
+    cbor::write_uint(sink, request.start)
 }
 
 /// The bytes of an identity as they are written.
@@ -551,6 +626,44 @@ mod tests {
             seam_call_identity(&first),
             seam_call_identity(&request("root", "fetch", 2))
         );
+    }
+
+    /// docs/adr/0243, D6: a call made for the entry of a journal is the array of
+    /// six, each item in its shortest head, whatever the session, its
+    /// incarnation, the `<invoke>` and the start that make it. Red if an item is
+    /// left out, the order changes, or one of those four is read into it.
+    #[test]
+    fn a_call_made_for_an_entry_is_named_by_the_entry() {
+        let made = HostInvokeRequest {
+            carried: Some(Box::new(CarriedEntry {
+                store: "s".to_string(),
+                position: 7,
+                machine: "m".to_string(),
+                seam: "t".to_string(),
+                operation: "c".to_string(),
+            })),
+            ..request("root", "create", 1)
+        };
+        let mut written = vec![0x86, 0x64];
+        written.extend(b"fact");
+        written.extend([0x61, b's', 0x07, 0x61, b'm', 0x61, b't', 0x61, b'c']);
+        assert_eq!(seam_call_identity(&made), written);
+        let made_again = HostInvokeRequest {
+            session_id: "another-root".to_string(),
+            incarnation: Some([2; 16]),
+            invoke_id: "create_again".to_string(),
+            start: 9,
+            ..made.clone()
+        };
+        assert_eq!(seam_call_identity(&made_again), written);
+        let next = HostInvokeRequest {
+            carried: made.carried.map(|mut entry| {
+                entry.position = 8;
+                entry
+            }),
+            ..request("root", "create", 1)
+        };
+        assert_ne!(seam_call_identity(&next), written, "another entry");
     }
 
     /// A session made again under the id it had makes another call at the same

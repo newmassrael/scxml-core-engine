@@ -658,6 +658,12 @@ pub trait StatePolicy: Sized {
     /// document that names none.
     const TAKES: &'static [(&'static str, &'static [Self::State])] = &[];
 
+    /// The journals for whose entries calls of the document are made
+    /// (`sce:for`, docs/adr/0243, D6), each once: a host that keeps what such a
+    /// call left under the entry lets go of it once the session took a later
+    /// entry of the journal. Empty for a document that makes none.
+    const CARRIES: &'static [&'static str] = &[];
+
     /// The links this document imports, in the order it imports them: the
     /// table of each one's instances, as the machine keeps it, and the events
     /// it posts (docs/adr/0111, D1). Empty for a document that imports none.
