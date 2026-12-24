@@ -102,7 +102,10 @@ generator no longer writes could land, and only hosted CI's audit after landing 
 `forge-goldens` runs that test without `UPDATE_GOLDEN`. Its trigger, and its key, is what bx.toml declares the action reads and writes
 (`oracles_written_by`, read from bx.toml on every call, so the action's list is the one list), the test file,
 the Gradle build of the Kotlin jar the test compiles against, and the trees `regen-trees` writes that it
-compiles. So it costs a landing only when the change reaches the generator or the goldens.
+compiles. So it costs a landing only when the change reaches the generator or the goldens. Its key holds beside
+them, and its trigger does not, what cargo looks for and lists in every member to load the workspace, derived from
+the gate's script (`cargo_run_by`): an edit of it moves no golden, and without it the unit is no verdict in the
+copy bx runs it in.
 
 It does not fit D1's ceiling: the action took 374 s of every landing that reached the generator, and the gate
 runs the same test. It is the one gate judged over the ceiling (`judged_over_ceiling`), by this decision: a

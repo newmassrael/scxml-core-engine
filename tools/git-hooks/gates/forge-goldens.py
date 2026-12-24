@@ -41,6 +41,13 @@
         "backends/c/runtime/include/sce/generated/**",
         "backends/c/runtime/seams/generated/**",
     ],
+    # What cargo reads for the script's test beside all of that and that
+    # changes no golden: the targets of every member of the workspace, which it
+    # looks for to load it. Derived from the script's commands, joined to the
+    # key and not to the trigger ("What a gate's cargo commands read" in
+    # tools/git-hooks/trigger_globs.py): bx runs the unit in a copy of its
+    # inputs, where a member with no target ends cargo before the test.
+    "cargo_run_by": "scripts/gates/forge-goldens.sh",
     "no_ci_reason": "hosted CI runs the same test inside the workspace "
                     "suite, rust-workspace-tests.yml, which gate "
                     "`workspace-tests` mirrors; this gate is that test "

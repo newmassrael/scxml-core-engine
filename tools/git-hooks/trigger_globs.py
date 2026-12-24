@@ -6,11 +6,13 @@
 # below) and the ledgers it names (`enrolled_by`); and what its run reads
 # that does not select it: what its builds read beside their sources ("What a
 # build reads that does not select it"), what the script it names searches
-# and names (`searched_by`, "What a gate's own script reads"), and what the
+# and names (`searched_by`, "What a gate's own script reads"), what the
 # program it names says it reads (`reads_declared_by`, "What a gate's
-# program says it reads"). It also derives what a gate's cargo commands read
-# beside the sources of what they build, which the registry's self-test holds
-# the key of a narrowed gate to ("What a gate's cargo commands read").
+# program says it reads"), and what cargo reads for the commands of the script
+# it names beside what changes their answers (`cargo_run_by`, "What a gate's
+# cargo commands read"). It also derives what those commands read that does
+# change their answers, which the registry's self-test holds the trigger of a
+# narrowed gate to.
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -623,8 +625,7 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 # file its run looks at, or bx's trace calls the run "could not measure" (bx
 # RFC 0020, 5.2). For a cargo build the two differ, and the difference is
 # cargo's own, so it is derived here from the manifests as the trigger half is
-# and joins the KEY of a gate that `builds` (`gate_reads`), never its
-# trigger:
+# and joins the KEY of a gate, never its trigger:
 #   * loading the workspace (the Cargo Book, "Target auto-discovery"): every
 #     package the resolver loads, which is each member and each package a
 #     member names by `path` in any dependency table, dev-dependencies
@@ -646,12 +647,64 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 # `forge-c11` and `forge-cpp` read every member's manifest and target roots,
 # their `tests/` and `examples/` listings, and every file of `sce-build`, of
 # which the triggers named only what the generator compiles.
+#
+# One function says it (`cargo_reads_beside`), whoever runs cargo: a shared
+# build a gate names in `builds` (`built_reads`), and a cargo command of the
+# gate's own script (`cargo_command_loads_in`, "What a gate's cargo commands
+# read" below).
 _CARGO_ANY_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?(?:dependencies|build-dependencies|dev-dependencies)"
     r"(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 # The directories cargo lists in a package it loads, for the targets its
 # manifest does not name.
 CARGO_DISCOVERED_DIRS = ("src/bin", "tests", "examples", "benches")
+
+
+def pattern_gives(pattern: str, read: str) -> bool:
+    """Whether the input pattern `pattern` gives a unit what `read` names, as
+    bx reads both (bx RFC 0020, 4.2). A file is given by a pattern that
+    matches it and by no listing. The listing of a directory (`<dir>/`, `./`
+    for the root) is given by a listing pattern that matches the directory,
+    and by `<head>/**` for the head and every directory under it, since that
+    gives every entry they hold; `<dir>/*` gives a directory's files and no
+    listing of it, for it matches no file of a directory new in it."""
+    if not read.endswith("/"):
+        return not pattern.endswith("/") and \
+            glob_to_regex(pattern).match(read) is not None
+    if set(pattern.rstrip("/").split("/")) == {"**"}:
+        return True
+    if "./" in (pattern, read):
+        return pattern == read
+    if pattern.endswith("/"):
+        return glob_to_regex(pattern[:-1]).match(read[:-1]) is not None
+    return pattern.endswith("/**") and \
+        glob_to_regex(pattern).match(f"{read}x") is not None
+
+
+def reads_left_out(patterns, reads, tracked) -> list[str]:
+    """What of `reads` no input pattern of `patterns` gives
+    (`pattern_gives`), sorted: a file or a listing by its own name, and of a
+    tree (`<head>/**`), each path of `tracked` under it and the listing of
+    each directory that holds one, since what reads a tree whole finds its
+    files by listing it."""
+    given = set(patterns)
+    wanted: set[str] = set()
+    for read in reads:
+        if read in given:
+            continue
+        if not read.endswith("/**"):
+            wanted.add(read)
+            continue
+        held = glob_to_regex(read)
+        for path in tracked:
+            if held.match(path):
+                wanted.add(path)
+                above = posixpath.dirname(path)
+                while held.match(f"{above}/x"):
+                    wanted.add(f"{above}/")
+                    above = posixpath.dirname(above)
+    return sorted(read for read in wanted
+                  if not any(pattern_gives(p, read) for p in given))
 
 
 def cargo_loaded_packages(repo_root: Path) -> list[str]:
@@ -717,37 +770,54 @@ def cargo_package_load_reads(repo_root: Path, package: str) -> list[str]:
     return reads
 
 
+_LOAD_CACHE: dict[str, list[str]] = {}
+
+
+def workspace_load_reads(repo_root: Path) -> list[str]:
+    """What cargo reads to load this workspace, as input patterns:
+    `cargo_package_load_reads` of every package it loads, whichever of them a
+    command builds. Read once a root: every cargo command as a member of the
+    workspace loads it whole."""
+    key = str(repo_root.resolve())
+    if key not in _LOAD_CACHE:
+        _LOAD_CACHE[key] = [
+            read for package in cargo_loaded_packages(repo_root)
+            for read in cargo_package_load_reads(repo_root, package)]
+    return list(_LOAD_CACHE[key])
+
+
+def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
+    """What cargo reads for a build of `crates` beside what changes its answer
+    (`cargo_build_globs`), as input patterns: the workspace's load
+    (`workspace_load_reads`) for a build as members of this workspace, and,
+    each crate the build compiles that has a build script, whole. The one
+    derivation, for a build a gate names and for a command its script runs.
+    See "What a build reads that does not select it"."""
+    reads = workspace_load_reads(repo_root) if in_workspace else []
+    for crate in cargo_build_closure(repo_root, crates):
+        if cargo_build_targets(repo_root, crate)[0] is not None:
+            reads.append(f"{crate}/**")
+    return list(dict.fromkeys(reads))
+
+
 _READS_CACHE: dict[tuple[str, str], list[str]] = {}
 
 
 def built_reads(repo_root: Path, name: str) -> list[str]:
-    """What a gate that `builds` `name` reads for it beyond `built_inputs`:
-    the workspace's load (`cargo_package_load_reads` of every package cargo
-    loads) for a build as members of this workspace, and the whole of each
-    crate the build compiles that has a build script. A pattern `built_inputs`
-    or a wider one here already gives is left out. Empty for a build cargo does
-    not run. See "What a build reads that does not select it"."""
+    """What a gate that `builds` `name` reads for it beyond `built_inputs`
+    (`cargo_reads_beside`). A pattern `built_inputs` or a wider one here
+    already gives is left out. Empty for a build cargo does not run. See "What
+    a build reads that does not select it"."""
     key = (str(repo_root.resolve()), name)
     if key not in _READS_CACHE:
         _, crates, in_workspace = BUILT_INPUTS[name]
-        reads: list[str] = []
-        if crates:
-            if in_workspace:
-                for package in cargo_loaded_packages(repo_root):
-                    reads.extend(cargo_package_load_reads(repo_root, package))
-            for crate in cargo_build_closure(repo_root, crates):
-                if cargo_build_targets(repo_root, crate)[0] is not None:
-                    reads.append(f"{crate}/**")
+        reads = cargo_reads_beside(repo_root, crates, in_workspace) if crates else []
         built = built_inputs(repo_root, name)
         trees = [g for g in built + reads if g.endswith("/**")]
-        # A listing is given by a tree that holds the directory's entries,
-        # which is a tree that matches a name inside it.
-        covering = [(t, glob_to_regex(t)) for t in trees]
         _READS_CACHE[key] = [
-            p for p in dict.fromkeys(reads)
+            p for p in reads
             if p not in built and not any(
-                t != p and r.match(f"{p}x" if p.endswith("/") else p)
-                for t, r in covering)]
+                t != p and pattern_gives(t, p) for t in trees)]
     return list(_READS_CACHE[key])
 
 
@@ -1091,9 +1161,24 @@ def _declared_reads(repo_root: Path, program: str):
 # Each of these files changes what the command answers, so each belongs to the
 # gate's trigger, which is its key when the gate is keyed on its triggers. The
 # commands are read off the script's text (`cargo_commands_in`); a command
-# whose crate is a variable, or that names no crate, cannot be read. What is
-# derived here selects nothing and keys nothing: the registry's self-test holds
-# the key of every gate planned with inputs to it
+# whose crate is a variable, or that names no crate, cannot be read.
+#
+# Beside them cargo reads, for a command as for a shared build, what changes no
+# answer: every member of the workspace, to load it, and what it lists
+# (`cargo_reads_beside`, "What a build reads that does not select it"). That
+# belongs to the gate's KEY and not to its trigger, so a gate that names no
+# build that gives it names its script in `cargo_run_by`, and what the script's
+# commands read so joins its reads (`cargo_run_reads`, `reads_of`). Measured
+# 2026-12-24 on the landing queue: `forge-goldens`, keyed on its triggers and
+# naming no build, ran in a copy that held every member's manifest and not
+# their targets. cargo ended at the first member it found none for, so bx named
+# the five paths looked for up to there, of the seventy the load reads that the
+# copy did not hold, and every landing ran the unit again in the whole tree and
+# kept neither pass.
+#
+# What is derived here selects nothing, and keys a gate only by
+# `cargo_run_by`: the registry's self-test holds the trigger and the key of
+# every gate planned with inputs to it
 # (`a-narrowed-gate's-key-holds-what-its-cargo-commands-read`). Measured
 # 2026-12-17 on the landing queue: `nostd-mcu`, keyed on its triggers, read
 # `clippy.toml` (its clippy of `sce-json-text` and of `sce-forge-runtime`) and
@@ -1430,18 +1515,56 @@ def _rust_block_end(text: str, open_at: int):
 _RUST_RAW_STRING = re.compile(r'b?r(#*)"')
 
 
+def _commanded_builds(repo_root: Path, kind: str, crate: str) -> list[str]:
+    """The crates a cargo command of `kind` on `crate` is asked to build: the
+    crate, and for `cargo test` the path dev-dependencies its tests compile
+    against."""
+    return [crate] + (cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
+                      if kind == "test" else [])
+
+
+def cargo_command_loads_in(repo_root: Path, text: str):
+    """What cargo reads for the commands of a shell script's `text` beside what
+    changes their answers (`cargo_reads_beside` of what each builds), as input
+    patterns; `None` when the crate of a command cannot be read from the text,
+    as `cargo_command_reads_in` says it. A script that runs no cargo command
+    reads nothing here. See "What a gate's cargo commands read"."""
+    reads: list[str] = []
+    for kind, crate, in_workspace, _, _ in cargo_commands_in(repo_root, text):
+        if crate is None:
+            return None
+        reads.extend(cargo_reads_beside(
+            repo_root, _commanded_builds(repo_root, kind, crate), in_workspace))
+    return list(dict.fromkeys(reads))
+
+
+def cargo_run_reads(repo_root: Path, script: str):
+    """What cargo reads of the tracked tree for the commands of the script at
+    `script`, or of a library it sources by name, beside what changes their
+    answers (`cargo_command_loads_in`): the reads of an entry that names the
+    script in `cargo_run_by`. What does change an answer is not here, for it
+    belongs to the gate's trigger, and a key that held it would hide a trigger
+    that does not. `None` when the script or the crate of a command cannot be
+    read, and when no command of it reads anything so, which leaves the entry
+    nothing to name it for: a caller reads that as the whole tree, the safe
+    direction."""
+    text = script_with_sources(repo_root, script, set(tracked_paths(repo_root)))
+    return None if text is None else (cargo_command_loads_in(repo_root, text)
+                                      or None)
+
+
 def cargo_command_reads_in(repo_root: Path, text: str):
-    """What the cargo commands of a shell script's `text` read, as input
-    patterns (see "What a gate's cargo commands read"); `None` when the crate
-    of a command cannot be read from the text (`cargo_commands_in`). A script
-    that runs no cargo command reads nothing here."""
+    """What the cargo commands of a shell script's `text` read that changes
+    what they answer, as input patterns (see "What a gate's cargo commands
+    read"; `cargo_command_loads_in` is the rest); `None` when the crate of a
+    command cannot be read from the text (`cargo_commands_in`). A script that
+    runs no cargo command reads nothing here."""
     reads: list[str] = []
     for kind, crate, in_workspace, all_targets, tests in cargo_commands_in(repo_root, text):
         if crate is None:
             return None
-        built = [crate] + (cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
-                           if kind == "test" else [])
-        reads.extend(cargo_build_globs(repo_root, built, in_workspace))
+        reads.extend(cargo_build_globs(
+            repo_root, _commanded_builds(repo_root, kind, crate), in_workspace))
         if not in_workspace and (lock := _workspace_lock(repo_root, crate)):
             reads.append(lock)
         if kind == "clippy" and (config := clippy_config(repo_root, crate)):
@@ -1593,11 +1716,13 @@ def reads_of(repo_root: Path, spec: dict):
     `spec`, sorted: `built_reads` of each shared build it names (`builds`,
     "What a build reads that does not select it"), what a run of the script
     it names in `searched_by` reads (`searched_reads`, "What a gate's own
-    script reads"), and what a run of the program it names in
+    script reads"), what a run of the program it names in
     `reads_declared_by` reads (`declared_reads`, "What a gate's program says
-    it reads"). A gate keyed on its triggers is keyed on these too, and a gate
-    keyed on its reads is keyed on these and not on its triggers
-    (`gate_inputs` in gate_table.py).
+    it reads"), and what cargo reads for the commands of the script it names
+    in `cargo_run_by` beside what changes their answers (`cargo_run_reads`,
+    "What a gate's cargo commands read"). A gate keyed on its triggers is
+    keyed on these too, and a gate keyed on its reads is keyed on these and
+    not on its triggers (`gate_inputs` in gate_table.py).
 
     `None` when the entry names a script or a program whose reads cannot be
     derived: what the gate reads is then not known, and its key is the whole
@@ -1618,4 +1743,5 @@ def reads_of(repo_root: Path, spec: dict):
 READS_DERIVED_FROM = {
     "searched_by": searched_reads,
     "reads_declared_by": declared_reads,
+    "cargo_run_by": cargo_run_reads,
 }

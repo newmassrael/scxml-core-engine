@@ -103,9 +103,11 @@ from trigger_globs import (  # noqa: E402
     bx_action_tables,
     cargo_build_closure,
     cargo_build_targets,
+    cargo_command_loads_in,
     cargo_command_reads_in,
     cargo_commands_in,
     cargo_path_deps,
+    cargo_run_reads,
     cargo_workspace_manifests,
     clippy_config,
     crate_named_files,
@@ -115,6 +117,8 @@ from trigger_globs import (  # noqa: E402
     loaded_program,
     named_files_in,
     pathspec_pattern,
+    pattern_gives,
+    reads_left_out,
     schema_imports,
     script_with_sources,
     searched_pathspecs_in,
@@ -136,9 +140,11 @@ from trigger_globs import (  # noqa: E402
 # `BUILT_INPUTS`, and joins the trigger of every gate that names it (see
 # "What a build reads" in trigger_globs.py). `searched_by` names the script
 # whose text says what the gate reads of the tracked tree ("What a gate's
-# own script reads" there), and `reads_declared_by` the program that says
-# what a run of it reads ("What a gate's program says it reads"); either
-# joins the gate's key and never its trigger. `oracles_written_by` names the
+# own script reads" there), `reads_declared_by` the program that says
+# what a run of it reads ("What a gate's program says it reads"), and
+# `cargo_run_by` the script whose cargo commands load the workspace ("What a
+# gate's cargo commands read"); each joins the gate's key and never its
+# trigger. `oracles_written_by` names the
 # bx action that writes the oracles the gate's test judges by, and what that
 # action reads and writes, as bx.toml declares it, joins the gate's trigger
 # ("The oracles an action writes, judged by a gate" in trigger_globs.py, and
@@ -799,7 +805,10 @@ PACE_NORMALISED: dict[str, str] = {
 #     the self-test asks git for the paths and holds each to the inputs;
 #   * what a cargo command of its script reads beside the sources of what it
 #     builds: the clippy configuration of a crate it lints, and the files a
-#     test of the crate compiles in or opens by the crate's directory.
+#     test of the crate compiles in or opens by the crate's directory, which
+#     are the trigger's; and what cargo looks for and lists in every member to
+#     load the workspace, which is the key's alone (`cargo_run_by`, or a
+#     build that gives it).
 #     `a-narrowed-gate's-key-holds-what-its-cargo-commands-read` in the
 #     self-test derives them from the script ("What a gate's cargo commands
 #     read" in trigger_globs.py) and holds each to the inputs;
@@ -4182,8 +4191,10 @@ def script_read_failures(repo_root: Path, table=None, triggers=None,
                     f"the whole tree while its entry says otherwise. A script "
                     f"is read when it searches, each pathspec a single-quoted "
                     f"word after `--`; a program when it loads and its "
-                    f"`reads()` names literal paths. Repair it, or declare "
-                    f"`inputs: None`")
+                    f"`reads()` names literal paths; the cargo commands of a "
+                    f"script when each names its crate by a literal `-p` or "
+                    f"`--manifest-path` and one of them loads the workspace. "
+                    f"Repair it, or declare `inputs: None`")
             continue
         inputs = unit_inputs({slug} | transitive_deps(slug, table), table,
                              triggers, reads)
@@ -4227,14 +4238,22 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
                         reads=None, texts=None) -> list[str]:
     """What `a-narrowed-gate's-key-holds-what-its-cargo-commands-read` refuses
     of `table`, for each gate whose unit is planned with inputs
-    (`unit_inputs`, with `triggers` and `reads`): a cargo command in its
-    script, or in a library the script sources, whose crate the text does not
-    say, and a tracked file a cargo command of it reads
-    (`cargo_command_reads_in`) that no input pattern of the unit gives. bx
-    runs such a unit in a copy of its inputs, where the command finds no such
-    file, and reads the run as not measured, so the gate's pass is not kept;
-    and each such file changes what the command answers, so a gate keyed on
-    its triggers is not selected by an edit of it either.
+    (`unit_inputs`, with `triggers` and `reads`):
+      * a cargo command in its script, or in a library the script sources,
+        whose crate the text does not say;
+      * a tracked file a cargo command of it reads that changes what the
+        command answers (`cargo_command_reads_in`) and that no input pattern
+        of the unit gives. For a gate keyed on its triggers it is held to
+        what the unit is given without the gates' derived reads, since such a
+        file in the key alone would leave the gate unselected by an edit
+        of it;
+      * a file, or the listing of a directory, that cargo reads for a command
+        beside those (`cargo_command_loads_in`: the load of the workspace,
+        and a crate whose build script it runs), that no input pattern of the
+        unit gives (`reads_left_out`).
+    bx runs such a unit in a copy of its inputs, where cargo finds no such
+    file, and reads the run as not measured, so the gate's pass is not kept
+    and the unit runs again in the whole tree.
 
     `texts` gives the text of a gate's script by its slug, in place of
     `scripts/gates/<slug>.sh`, for a table of gates that have none.
@@ -4266,6 +4285,23 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
                 f"says the inputs hold what it reads; name the crate with a "
                 f"literal `-p` or `--manifest-path`, or declare `inputs: None`")
             continue
+        beside = reads_left_out(
+            inputs, cargo_command_loads_in(repo_root, text) or [], listed)
+        if beside:
+            failures.append(
+                f"{slug} is planned with inputs and cargo, to load what a "
+                f"command of {script} builds, reads {beside[0]} ({len(beside)} "
+                f"such file(s) and listing(s): {', '.join(beside[:6])}), which "
+                f"no input pattern gives: in the copy bx runs the unit in cargo "
+                f"does not find it, so the run is no verdict and runs again in "
+                f"the whole tree. An edit of it changes no answer, so it is no "
+                f"trigger: name {script} in the entry's `cargo_run_by`, which "
+                f"joins it to the key of a gate keyed on its triggers or its "
+                f"reads; a declared list names it itself")
+        if table[slug].get("inputs") == INPUTS_ARE_TRIGGERS:
+            closure = {slug} | transitive_deps(slug, table)
+            inputs = unit_inputs(closure, table, triggers,
+                                 {s: [] for s in closure}) or inputs
         files = [glob_to_regex(p) for p in inputs if not p.endswith("/")]
         missing: list[str] = []
         for pattern in derived:
@@ -12240,6 +12276,12 @@ def self_test(repo_root: Path) -> int:
     # Held of every gate planned with inputs (`cargo_read_failures`), and the
     # two files that landing named are held by name as well, so a derivation
     # that stopped finding them cannot pass this by finding less.
+    #
+    # Beside those, cargo loads the whole workspace for each command, which
+    # `forge-goldens` was planned without: bx named five paths of it, and
+    # every landing ran the unit twice and kept neither pass (measured
+    # 2026-12-24). The five are held by name below, each as the pattern that
+    # gives it: a directory bx says was looked up is given by its own listing.
     cases += 1
     failures.extend(f"cargo-reads: {f}" for f in cargo_read_failures(
         repo_root, None, triggers_of_inputs, reads_of_inputs))
@@ -12258,6 +12300,33 @@ def self_test(repo_root: Path) -> int:
                     f"cargo-reads: the unit of nostd-mcu is not keyed on "
                     f"{path}, which its clippy of a crate or a test of the "
                     f"runtime reads")
+    # What bx named of the unit of `forge-goldens`: its key gives each and its
+    # trigger none, and of a directory cargo only lists, the key gives the
+    # names and none of the files, so an edit of a test there keeps the pass.
+    cases += 1
+    goldens_inputs = unit_inputs(
+        {"forge-goldens"} | transitive_deps("forge-goldens"),
+        None, triggers_of_inputs, reads_of_inputs) or []
+    for read in ("backends/rust/runtime/tests/", "backends/rust/tests/build.rs",
+                 "backends/rust/tests/src/bin/", "backends/rust/tests/src/lib.rs",
+                 "backends/rust/tests/tests/", "tests/server/src/main.rs"):
+        if not any(pattern_gives(p, read) for p in goldens_inputs):
+            failures.append(
+                f"cargo-reads: the unit of forge-goldens is not keyed on "
+                f"{read}, which cargo reads to load the workspace for its test")
+        if any(pattern_gives(g, read) for g in triggers_of_inputs["forge-goldens"]):
+            failures.append(
+                f"cargo-reads: {read} selects forge-goldens, and cargo reads "
+                f"it to load the workspace and compiles none of it there")
+    listed_tests = [p for p in tracked_paths(repo_root, "backends/rust/tests/tests")
+                    if p.endswith(".rs")]
+    given_tests = [p for p in listed_tests
+                   if any(pattern_gives(g, p) for g in goldens_inputs)]
+    if not listed_tests or given_tests:
+        failures.append(
+            f"cargo-reads: of the {len(listed_tests)} tests cargo only lists in "
+            f"backends/rust/tests/tests, the unit of forge-goldens is keyed on "
+            f"the content of {given_tests[:3]}")
 
     # The readers that case rests on, each on a text or a crate of its own, so
     # that one that stopped reading cannot pass the case above by reading less.
@@ -12306,27 +12375,71 @@ def self_test(repo_root: Path) -> int:
                         f"its directory were read as {runtime_opened[:4]}, "
                         f"without the session-target table")
     # A gate keyed on what those commands read is refused nothing; one whose
-    # key lost the two files is refused once, naming both; one whose command
-    # names its crate by a variable is refused for that.
+    # key lost the two files is refused once, naming both, and so is one whose
+    # key lost a target and a listing of the workspace's load; one keyed on its
+    # triggers is refused the two files when its derived reads alone hold
+    # them; one whose command names its crate by a variable is refused for
+    # that.
     fixture_text = ("cargo test -p sce-rust-runtime\n"
                     "cargo clippy -p sce-json-text\n")
     fixture_reads = cargo_command_reads_in(repo_root, fixture_text) or []
+    fixture_loads = cargo_command_loads_in(repo_root, fixture_text) or []
     lost = ("clippy.toml", "tests/send_target/session_target_cases.json")
-    for keyed, want_said in ((fixture_reads, []),
-                             ([p for p in fixture_reads if p not in lost], lost)):
+    unloaded = ("backends/rust/tests/src/lib.rs", "backends/rust/tests/tests/")
+    whole_key = fixture_reads + fixture_loads
+    for how, selecting, reading, want_said in (
+            ("a list of all of it", whole_key, None, ()),
+            ("a list without the two files",
+             [p for p in whole_key if p not in lost], None, lost),
+            ("a list without two reads of the load",
+             [p for p in whole_key if p not in unloaded], None, unloaded),
+            ("its triggers, and the load by its reads",
+             fixture_reads, fixture_loads, ()),
+            ("its triggers, and two files of them by its reads alone",
+             [p for p in fixture_reads if p not in lost],
+             fixture_loads + list(lost), lost)):
         said = cargo_read_failures(
-            repo_root, {"fixture-cargo": {"inputs": keyed}}, {}, {},
+            repo_root, {"fixture-cargo": {"inputs": selecting} if reading is None
+                        else {"inputs": INPUTS_ARE_TRIGGERS,
+                              "cargo_run_by": "a/file"}},
+            {"fixture-cargo": selecting}, {"fixture-cargo": reading},
             {"fixture-cargo": fixture_text})
         if (not want_said and said) or (want_said and (
                 len(said) != 1 or not all(p in said[0] for p in want_said))):
-            failures.append(f"cargo-reads: a gate keyed on {len(keyed)} of the "
-                            f"{len(fixture_reads)} patterns its commands read "
-                            f"was answered with {said}")
+            failures.append(f"cargo-reads: a gate keyed on {how} was answered "
+                            f"with {said}")
     said = cargo_read_failures(repo_root, {"fixture-cargo": {"inputs": ["a/**"]}},
                                {}, {}, {"fixture-cargo": 'cargo build -p "$C"\n'})
     if len(said) != 1 or "cannot be read" not in said[0]:
         failures.append(f"cargo-reads: a command whose crate is a variable was "
                         f"answered with {said}")
+
+    # How an input pattern gives a file and the listing of a directory, as bx
+    # reads both (bx RFC 0020, 4.2), and what a set of patterns leaves out of
+    # a tree that is read whole. And the reads of a script that runs no cargo
+    # command, which are no key.
+    cases += 1
+    for pattern, read, want in (
+            ("a/b.rs", "a/b.rs", True), ("a/**", "a/b.rs", True),
+            ("a/b.rs", "a/", False), ("a/", "a/b.rs", False),
+            ("a/", "a/", True), ("a/", "a/b/", False),
+            ("a/*/tests/", "a/b/tests/", True), ("a/*/tests/", "a/tests/", False),
+            ("a/**", "a/", True), ("a/**", "a/b/", True), ("a/**", "b/", False),
+            ("a/*", "a/", False), ("./", "./", True), ("./", "a/", False),
+            ("a/**", "./", False), ("**", "./", True), ("**/", "a/b/", True)):
+        if pattern_gives(pattern, read) is not want:
+            failures.append(f"cargo-reads: the pattern {pattern!r} was read as "
+                            f"{'not ' if want else ''}giving {read!r}")
+    ungiven = reads_left_out(
+        ["a/src/**", "a/Cargo.toml"], ["a/**", "b/"],
+        ["a/Cargo.toml", "a/src/lib.rs", "a/build.rs", "c/d.rs"])
+    if ungiven != ["a/", "a/build.rs", "b/"]:
+        failures.append(f"cargo-reads: two patterns were read as leaving "
+                        f"{ungiven} out of a crate read whole and a listing")
+    for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
+        if cargo_run_reads(repo_root, unkeyed) is not None:
+            failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
+                            f"was read as one a key can be derived from")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`
@@ -12802,6 +12915,22 @@ def self_test(repo_root: Path) -> int:
                         "missed what cargo reads to load the workspace")
     except ValueError:
         pass
+    # So is one that names any other thing its reads are derived from.
+    if set(gate_table.NAMES_READS) != {"builds", *READS_DERIVED_FROM}:
+        failures.append(
+            f"plan-fixture: gate_table.py refuses a key with no reads to a gate "
+            f"that names {sorted(gate_table.NAMES_READS)}, and trigger_globs.py "
+            f"derives reads from {sorted(READS_DERIVED_FROM)} and `builds`")
+    for name in READS_DERIVED_FROM:
+        try:
+            plan_units({"building"}, rust="1.0.0", table={"building": dict(
+                fixture["by-triggers"], **{name: "a/file"})},
+                       triggers={"building": ["sce-build/src/**"]})
+            failures.append(f"plan-fixture: a gate keyed on its triggers that "
+                            f"names `{name}` was planned with no reads given, "
+                            f"so its key missed what they read")
+        except ValueError:
+            pass
     by_name = {u["name"]: u for u in plan_units(
         {"parent", "child", "alone"}, rust="1.0.0", table=fixture)}
     if set(by_name) != {"child", "alone"}:

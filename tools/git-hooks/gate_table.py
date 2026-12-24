@@ -160,10 +160,10 @@ PEAK_GENERATOR_BUILD = 12
 # 5.2), which is also a file the selection was missing. A gate takes the value
 # once `bx --checks prepush --learn <slug>` has shown its reads inside its
 # triggers; until then it keeps `None` and costs nothing it did not cost.
-# A gate that names a shared build (`builds`) is keyed as well on what cargo
-# reads for that build without compiling it (`gate_reads`, "What a build
-# reads that does not select it"), which changes no verdict and so selects
-# nothing.
+# A gate that names a shared build (`builds`), or the script whose cargo
+# commands it runs (`cargo_run_by`), is keyed as well on what cargo reads for
+# those without compiling it (`gate_reads`, "What a build reads that does not
+# select it"), which changes no verdict and so selects nothing.
 INPUTS_ARE_TRIGGERS = "triggers"
 
 # A gate whose entry says `"inputs": INPUTS_ARE_READS` is keyed on what its
@@ -178,6 +178,12 @@ INPUTS_ARE_TRIGGERS = "triggers"
 # key narrower than what the unit reads would let a pass outlive a change to
 # the part left out, and bx would run the unit in a copy that lacks it.
 INPUTS_ARE_READS = "reads"
+
+# The names of an entry that say where a gate's reads are derived from
+# (`reads_of` in trigger_globs.py, whose `READS_DERIVED_FROM` holds how each
+# but `builds` is). A key is refused to a gate that has one and is given no
+# reads (`gate_inputs`): it would leave out what they read.
+NAMES_READS = ("builds", "searched_by", "reads_declared_by", "cargo_run_by")
 
 # The names an entry may use for a value, and nothing else: each stands for
 # a figure or a mark whose reason is written once, above.
@@ -390,17 +396,19 @@ def gate_inputs(slug, table, triggers=None, reads=None):
     `triggers` (`gate_triggers`), which a caller computes once per plan,
     the listing patterns in its `lists` (a directory the script lists,
     whose names bx keys and whose contents it does not: bx RFC 0020, 4.2),
-    and what the builds it names read without selecting it, from `reads`
-    (`gate_reads`). Neither a listing nor such a read is a trigger: a name
-    new in such a directory is selected by the glob that matches it, or
-    reads nothing the verdict depends on. `INPUTS_ARE_READS` is what
-    `reads` derives for the gate and its `lists`, without its triggers.
+    and what the builds, the scripts and the program it names read without
+    selecting it, from `reads` (`gate_reads`). Neither a listing nor such a
+    read is a trigger: a name new in such a directory is selected by the glob
+    that matches it, or reads nothing the verdict depends on.
+    `INPUTS_ARE_READS` is what `reads` derives for the gate and its `lists`,
+    without its triggers.
 
-    A gate keyed on its triggers that names a build and is given no `reads`
-    is refused, as one given no `triggers` is: its key would miss what its
-    build reads. So is a gate keyed on its reads that is given none. What
-    `reads` could not derive for a gate (`None` there), or derived as
-    nothing for a gate keyed on it, is the whole tree."""
+    A gate keyed on its triggers that names what its reads are derived from
+    (`NAMES_READS`) and is given no `reads` is refused, as one given no
+    `triggers` is: its key would miss what they read. So is a gate keyed on
+    its reads that is given none. What `reads` could not derive for a gate
+    (`None` there), or derived as nothing for a gate keyed on it, is the
+    whole tree."""
     own = table[slug].get("inputs")
     lists = list(table[slug].get("lists", []))
     if own == INPUTS_ARE_READS:
@@ -413,10 +421,11 @@ def gate_inputs(slug, table, triggers=None, reads=None):
         return own
     if triggers is None:
         raise ValueError(f"{slug} is keyed on its triggers and none were given")
-    if table[slug].get("builds") and (reads is None or slug not in reads):
-        raise ValueError(f"{slug} is keyed on its triggers and builds "
-                         f"{table[slug]['builds']}, and what those read was "
-                         f"not given")
+    named = [name for name in NAMES_READS if table[slug].get(name)]
+    if named and (reads is None or slug not in reads):
+        raise ValueError(f"{slug} is keyed on its triggers and its entry names "
+                         f"what its reads are derived from "
+                         f"({', '.join(named)}), and they were not given")
     beside = (reads or {}).get(slug, [])
     if beside is None:
         return None
