@@ -1252,7 +1252,9 @@ gate_select_rust
 # casefiles of `mutation-rounds`, the regeneration `regen-reproduces` runs), as
 # the Rust release is. Where it is installed its `bin/` goes first on PATH with
 # GOTOOLCHAIN=local, so no gate fetches another toolchain; elsewhere the go on
-# PATH runs, and the line says which (scripts/lib/go_toolchain.sh).
+# PATH runs, and the line says which (scripts/lib/go_toolchain.sh). No go is
+# started to choose it: that would cost every gate its kept pass, for the reason
+# that file gives.
 # shellcheck source=lib/go_toolchain.sh
 source "$REPO_ROOT/scripts/lib/go_toolchain.sh"
 sce_go_select gate || true

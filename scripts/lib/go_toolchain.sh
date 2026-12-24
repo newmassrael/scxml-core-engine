@@ -27,6 +27,20 @@
 # set Go up itself) the go on PATH runs, and the line that says so names the
 # GOTOOLCHAIN it runs under.
 #
+# A GO IS CHOSEN WITHOUT STARTING IT (2026-12-25). Go's own build takes the
+# release from the first line of its tree's VERSION file, which the archive
+# carries, so the file says what `go version` would; scripts/install_go.sh and
+# bx's check of the tool run the binary itself, once per machine. Asking `go`
+# here instead costs a verdict: the go command opens its telemetry counters as
+# it starts, `go version` too, a file of the account's home that every go of
+# the machine maps and writes. The gate runner chooses a Go for every gate, so
+# each unit, one that never runs Go among them, had read a path of the home
+# that changed while it ran, and bx keeps no pass of such a run (its RFC 0084,
+# 4.4, the class `changed`). In a prepush batch of 2026-12-23 that counter was
+# the one changed path of each of spec-snapshot, http-endpoint-ssot and
+# embed-manifest-stamp. A unit that runs Go still opens the counters; only bx
+# can say of them that no verdict reads them.
+#
 # Sourced; sets SCE_GO_VERSION and defines functions only.
 
 # The release, from the forge runtime's go.mod; empty when that file states none,
@@ -40,15 +54,26 @@ sce_go_toolchain_dir() {
     printf '%s/.local/share/go/%s\n' "$HOME" "$1"
 }
 
+# The release of the Go tree `$1` (a GOROOT), on stdout, as the first line of
+# its VERSION file states it (`go1.23.0`), without the `go`; status 1 and
+# nothing printed for a tree that states none, as a checkout of Go's own
+# repository does. No go is started (see above).
+sce_go_release_of() {
+    local line=""
+    [[ -r "$1/VERSION" ]] || return 1
+    # The status is of the line's end: a last line without one is still read.
+    IFS= read -r line <"$1/VERSION" || true
+    [[ "$line" == go[0-9]* ]] || return 1
+    printf '%s\n' "${line#go}"
+}
+
 # The bin directory of declared release `$1`, on stdout, when it is there and its
-# go names that release; status 1 and nothing printed otherwise. GOTOOLCHAIN=local
-# so the answer is that binary's own, never a toolchain it would switch to.
+# tree states that release; status 1 and nothing printed otherwise.
 sce_go_toolchain_bin() {
-    local bin
-    bin="$(sce_go_toolchain_dir "$1")/bin"
-    [[ -x "$bin/go" ]] || return 1
-    [[ "$(GOTOOLCHAIN=local "$bin/go" version 2>/dev/null)" == "go version go$1 "* ]] || return 1
-    printf '%s\n' "$bin"
+    local root
+    root="$(sce_go_toolchain_dir "$1")"
+    [[ -x "$root/bin/go" && "$(sce_go_release_of "$root")" == "$1" ]] || return 1
+    printf '%s/bin\n' "$root"
 }
 
 # Puts the declared release first on PATH for the rest of the caller's run, with
@@ -58,7 +83,7 @@ sce_go_toolchain_bin() {
 # which go runs instead and under which GOTOOLCHAIN, and the status is 1.
 # Called directly, never in `$(...)`: what it exports must reach the caller.
 sce_go_select() {
-    local who="$1" bin found
+    local who="$1" bin found release
     if [[ -z "$SCE_GO_VERSION" ]]; then
         printf '%s: no "go x.y.z" line read from backends/go/forge-runtime/go.mod, so no declared Go is chosen; the go on PATH runs\n' \
             "$who" >&2
@@ -73,9 +98,12 @@ sce_go_select() {
             "$who" "$SCE_GO_VERSION" "$(sce_go_toolchain_dir "$SCE_GO_VERSION")" >&2
         return 0
     fi
-    if found="$(GOTOOLCHAIN=local go version 2>/dev/null)"; then
-        printf '%s: %s, the go on PATH, under GOTOOLCHAIN=%s: the declared Go %s is not installed at %s (scripts/install_go.sh installs it there)\n' \
-            "$who" "$found" "${GOTOOLCHAIN:-<unset>, so go may fetch the release a module asks for}" \
+    if found="$(command -v go)"; then
+        # Its tree is the one the binary itself is in, past the links to it.
+        release="$(sce_go_release_of "$(dirname "$(readlink -f "$found")")/..")" \
+            || release="of a release its tree does not state"
+        printf '%s: %s (go %s), the go on PATH, under GOTOOLCHAIN=%s: the declared Go %s is not installed at %s (scripts/install_go.sh installs it there)\n' \
+            "$who" "$found" "$release" "${GOTOOLCHAIN:-<unset>, so go may fetch the release a module asks for}" \
             "$SCE_GO_VERSION" "$(sce_go_toolchain_dir "$SCE_GO_VERSION")" >&2
     else
         printf '%s: no go on PATH and the declared Go %s is not installed at %s; a run of go here fails (scripts/install_go.sh installs it there)\n' \

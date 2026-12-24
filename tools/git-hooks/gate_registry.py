@@ -14913,6 +14913,64 @@ def self_test(repo_root: Path) -> int:
     cases += 1
     failures.extend(f"go-toolchain: {f}" for f in go_toolchain_failures(repo_root))
 
+    # a-go-is-chosen-without-starting-it. The runner chooses the Go of every
+    # gate, and a go it started for that would write the account's telemetry
+    # counters in every unit, whose pass bx then keeps for none of them ("A GO
+    # IS CHOSEN WITHOUT STARTING IT" in scripts/lib/go_toolchain.sh). Each go
+    # here is a stub that says it was started. The declared release is chosen
+    # where the tree at its place states it, and not where that tree states
+    # another, states none, or is not there; then the go on PATH runs, named
+    # with the release its own tree states.
+    cases += 1
+    go_release = re.search(r"^go (\S+)$", (repo_root / GO_VERSION_FILE).read_text(
+        encoding="utf-8"), re.M).group(1)
+    for label, at_place, on_path, status, said in (
+            ("the declared tree", f"go{go_release}\ntime 2024-08-07T19:21:44Z\n",
+             "go0.0.1\n", 0, f"probe: go{go_release} from "),
+            ("a VERSION with no line end", f"go{go_release}", "go0.0.1\n", 0,
+             f"probe: go{go_release} from "),
+            ("a tree of another release", f"go{go_release}1\n", "go0.0.1\n", 1,
+             "(go 0.0.1), the go on PATH"),
+            ("a tree that states no release", None, "go0.0.1\n", 1,
+             "(go 0.0.1), the go on PATH"),
+            ("no tree, and a go of no stated release", "", None, 1,
+             "(go of a release its tree does not state), the go on PATH")):
+        with tempfile.TemporaryDirectory() as scratch:
+            home, own = Path(scratch, "home"), Path(scratch, "own")
+            started = Path(scratch, "started")
+            place = home / ".local/share/go" / go_release
+            for tree, version in ((place, at_place), (own, on_path)):
+                if version == "":
+                    continue
+                (tree / "bin").mkdir(parents=True)
+                (tree / "bin/go").write_text(
+                    f'#!/bin/sh\necho started >>"{started}"\n', encoding="utf-8")
+                (tree / "bin/go").chmod(0o755)
+                if version is not None:
+                    (tree / "VERSION").write_text(version, encoding="utf-8")
+            # On PATH by a link, as a distribution puts it.
+            linked = Path(scratch, "linked")
+            linked.mkdir()
+            (linked / "go").symlink_to(own / "bin/go")
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ("GOTOOLCHAIN", "GOROOT")}
+            env.update(HOME=str(home),
+                       PATH=f"{linked}{os.pathsep}{os.environ['PATH']}")
+            ran = subprocess.run(
+                ["bash", "-c", 'set -euo pipefail; source "$1"; rc=0; '
+                               'sce_go_select probe || rc=$?; '
+                               'printf "%s %s\\n" "$rc" "$(command -v go)"',
+                 "bash", str(repo_root / GO_TOOLCHAIN_LIB)],
+                env=env, check=False, capture_output=True, text=True)
+            chosen = place / "bin/go" if status == 0 else linked / "go"
+            if ran.returncode != 0 or ran.stdout != f"{status} {chosen}\n" \
+                    or said not in ran.stderr or started.exists():
+                failures.append(
+                    f"go-toolchain-chosen: {label}: ended {ran.returncode} with "
+                    f"{ran.stdout.strip()!r}, not '{status} {chosen}'"
+                    f"{', and started a go' if started.exists() else ''}: "
+                    f"{ran.stderr.strip()}")
+
     # the-go-check-refuses-a-drifted-declaration. Its silence above is a reading
     # only if it refuses a table that misses a unit, names one for nothing, or
     # reads another file, and the absence of the table; and only if the scan
