@@ -1190,10 +1190,16 @@ mod tests {
     /// docs/adr/0109, D17: an object's bound holds the object of every content
     /// its relation admits at the library's numbers and above, and one byte
     /// short of that does not, with no number wrapping past 32 bits.
+    /// docs/adr/0150, D1: the header lines of a response hold under a head of
+    /// their own size, and a body read into a record under a streamed one that
+    /// is no larger than the largest blob.
     #[test]
     fn a_relation_holds_at_its_overhead_and_not_a_byte_below() {
-        let [signed, sealed] = BOUND_RELATIONS else {
-            panic!("the table holds the relation of a signature and of a seal");
+        let [signed, sealed, headers, body] = BOUND_RELATIONS else {
+            panic!(
+                "the table holds the relations of a signature, of a seal, of a response's \
+                 header lines and of its body"
+            );
         };
         assert!(signed.holds(4096, 4352) && sealed.holds(4352, 4480));
         assert!(signed.holds(8192, 8448) && sealed.holds(8448, 8576));
@@ -1201,24 +1207,58 @@ mod tests {
         assert!(!signed.holds(8192, 4352), "a payload moved alone");
         assert!(!signed.holds(u32::MAX, u32::MAX), "no sum wraps");
         assert_eq!(signed.least_object(u32::MAX), u64::from(u32::MAX) + 256);
+        assert!(headers.holds(4096, 65536) && headers.holds(65536, 65536));
+        assert!(!headers.holds(65537, 65536));
+        assert!(body.holds(16384, 67_108_864) && body.holds(BLOB_MAX_BYTES, BLOB_MAX_BYTES));
+        assert!(!body.holds(16385, 16384));
+        assert!(!body.holds(16384, BLOB_MAX_BYTES + 1), "past the ceiling");
     }
 
-    /// Each relation names operations of the table, each served where signing
-    /// and sealing are, and no operation twice.
+    /// Each relation names operations of the table, none twice. One whose
+    /// object is a bound of the transport names the operations that transport
+    /// serves; any other is a relation of signing or sealing, served where
+    /// those are, and no two of them name one operation.
     #[test]
-    fn each_relation_names_signing_or_sealing_operations_of_the_table() {
-        let mut named: Vec<&str> = Vec::new();
+    fn each_relation_names_operations_of_the_table_its_object_is_a_bound_of() {
+        let mut signing: Vec<&str> = Vec::new();
+        let mut transported = 0;
         for relation in BOUND_RELATIONS {
             assert_ne!(relation.content, relation.object);
+            for (at, &operation) in relation.operations.iter().enumerate() {
+                assert!(
+                    lookup(operation).is_some(),
+                    "{operation} is no operation of the table"
+                );
+                assert!(
+                    !relation.operations[..at].contains(&operation),
+                    "{operation} is named twice"
+                );
+            }
+            let transport = TRANSPORT_BOUNDS
+                .iter()
+                .find(|bound| bound.name == relation.object);
+            if let Some(transport) = transport {
+                assert_eq!(
+                    relation.operations, transport.operations,
+                    "{}",
+                    relation.object
+                );
+                transported += 1;
+                continue;
+            }
             for &operation in relation.operations {
-                let standard = lookup(operation)
-                    .unwrap_or_else(|| panic!("{operation} is no operation of the table"));
+                let standard = lookup(operation).expect("an operation of the table");
                 assert_eq!(standard.served_by, COSE_REFERENCE_HOSTS, "{operation}");
-                assert!(!named.contains(&operation), "{operation} is named twice");
-                named.push(operation);
+                assert!(!signing.contains(&operation), "{operation} is named twice");
+                signing.push(operation);
             }
         }
-        assert_eq!(named.len(), 4, "sign, verify, seal and open: {named:?}");
+        assert_eq!(signing.len(), 4, "sign, verify, seal and open: {signing:?}");
+        assert_eq!(
+            transported,
+            TRANSPORT_BOUNDS.len(),
+            "each bound of the transport"
+        );
     }
 
     /// Each entry lists at least one lane, each once, in the order of
