@@ -307,6 +307,11 @@
         # runs.
         "scripts/build_codegen_product.sh",
         "scripts/lib/reproducible_paths.sh",
+        # What the push hook asks which generated formal modules another
+        # semantics wrote, which
+        # `the_hook_refuses_the_formal_modules_the_judge_refuses` holds to the
+        # judge's answer.
+        "tools/git-hooks/formal_modules.py",
         # The release pipeline's declaration of its packages and its
         # reader, which `a_release_declares_its_packages_by_their_trees`
         # holds to the tree manifests.

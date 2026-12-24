@@ -49,6 +49,7 @@ import argparse
 import ast
 import calendar
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -14824,6 +14825,79 @@ def self_test(repo_root: Path) -> int:
                         + (f"{base}..{tip}" if said is None else
                            f"red with no range, saying {said!r}")
                         + f": {(ran.stdout + ran.stderr).strip()}")
+
+    # a-tip-brings-the-formal-modules-its-semantics-writes. What the hook asks
+    # of the tip of each ref it publishes (formal-modules-gate.sh), run over
+    # repositories made here of the semantics this checkout lists and of modules
+    # of the case's own, so what it answers of the checkout's modules is not
+    # read. Red when a module another semantics wrote is passed, whichever
+    # listed module moved; when one the commit's semantics wrote, or a person
+    # did, is refused; when a commit with no docs/formal is; when a list that
+    # cannot be read passes; or when the refusal leaves out what to run or how
+    # the modules are committed.
+    cases += 1
+    semantics = "sce-build/src/formal/semantics.rs"
+    list_text = (repo_root / semantics).read_text(encoding="utf-8")
+    listed_modules = re.findall(r'^    "(\w+)" => "([\w./-]+)",$', list_text, re.M)
+    own_semantics = {path: (repo_root / path).read_bytes() for _, path in listed_modules}
+    own_digest = hashlib.sha256(b"".join(
+        name.encode() + b"\0" + own_semantics[path] + b"\0"
+        for name, path in listed_modules)).hexdigest()
+    if len(listed_modules) < 2:
+        failures.append(f"formal-modules: {semantics} lists {listed_modules}, so the "
+                        f"case moves no module of the semantics")
+
+    def generated_module(name: str, digest: str) -> bytes:
+        named = f"\\* sce-semantics-sha256: {digest}\n" if digest else ""
+        return (f"---- MODULE {name} ----\n\\* m.scxml, written by `sce-codegen\n"
+                f"\\* model`: regenerate it, never edit it.\n{named}"
+                f"EXTENDS AppendixD\n====\n").encode()
+
+    by_hand = (b"---- MODULE Hand ----\n\\* A model a person wrote.\nEXTENDS Naturals\n"
+               b"\\* sce-semantics-sha256: 0\n====\n")
+    current_tip = {semantics: list_text.encode(), **own_semantics,
+                   "docs/formal/Hand.tla": by_hand,
+                   "docs/formal/M.tla": generated_module("M", own_digest)}
+    without_list = list_text.replace("semantics_modules! {\n", "other_modules! {\n")
+    how = ("bx --action regen-trees", "- Spec: <why>", "formal isolation")
+    stale_module = ("docs/formal/M.tla names " + own_digest[:12], *how)
+    unread = ("could not be", "is not pushed")
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+        for at, (label, tip_files, said) in enumerate((
+                ("a commit with no docs/formal", {"notes.txt": b"a change\n"}, ()),
+                ("modules the commit's semantics wrote", current_tip, ()),
+                *((f"{path} moved without its modules",
+                   {**current_tip, path: own_semantics[path] + b"\\* moved\n"},
+                   stale_module) for _, path in listed_modules),
+                ("a generated module that names no semantics",
+                 {**current_tip, "docs/formal/N.tla": generated_module("N", "")},
+                 ("docs/formal/N.tla names no semantics", *how)),
+                ("a list that cannot be read",
+                 {**current_tip, semantics: without_list.encode()}, unread),
+                ("a listed module the commit lacks",
+                 {path: held for path, held in current_tip.items()
+                  if path != listed_modules[-1][1]}, unread))):
+            tip = Path(scratch, str(at))
+            for rel, held in tip_files.items():
+                (tip / rel).parent.mkdir(parents=True, exist_ok=True)
+                (tip / rel).write_bytes(held)
+            fixture_git(tip, "init", "-q")
+            fixture_git(tip, "add", "-A")
+            fixture_git(tip, "commit", "-q", "-m", "a tip")
+            ran = subprocess.run(
+                ["bash", "-c", 'set -euo pipefail; source "$1"; '
+                               'formal_modules_gate_commit "$2" refs/bx-land/main/items/1',
+                 "bash", str(repo_root / "tools/git-hooks/formal-modules-gate.sh"),
+                 fixture_git(tip, "rev-parse", "HEAD")],
+                cwd=tip, check=False, capture_output=True, text=True)
+            right = (ran.returncode == 1 and all(word in ran.stderr for word in said)
+                     and "docs/formal/Hand.tla" not in ran.stderr
+                     if said else ran.returncode == 0 and not ran.stderr)
+            if not right:
+                failures.append(
+                    f"formal-modules: {label} ended {ran.returncode}, not "
+                    + (f"1 saying {said}" if said else "0 saying nothing")
+                    + f": {ran.stderr.strip()}")
 
     # every-rust-toolchain-is-declared-pinned-and-named-by-its-units. The
     # tables, the pins, the packages' rust-version lines and the units that

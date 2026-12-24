@@ -50,6 +50,13 @@
 #  41. in place, the runner reads the environment itself and is told nothing
 #  42. a gate table that cannot be asked stops the push with 2, and asks bx for nothing
 #
+# A push publishes the formal modules its own semantics writes (formal-modules-gate.sh, the whole hook; the
+# repository of the cases above holds no docs/formal, and each of them passes this check):
+#  44. an item whose semantics moved and whose generated module did not is refused, asking for no gate
+#  45. and the refusal names the module, the action that writes it and the bullet its commit carries
+#  46. a push of main at the same commit is refused before any gate is asked
+#  47. the item whose module was written again is pushed
+#
 # Usage: tools/git-hooks/test-prepush-gates.sh   (no network, no build; a few seconds)
 
 set -euo pipefail
@@ -265,6 +272,63 @@ else
         "run_gates ended $table_rc having asked '$(cat "$LOG")'; its output:"
     sed 's/^/      /' "$WORK/hook.out"
 fi
+
+# ── The formal modules a push publishes are the ones its own semantics writes ───────────────────
+#
+# The semantics here is one module, and the generated module M names its digest, which is written
+# out below as formal-modules-gate.sh's reader is to find it. HEAD is the commit each case pushes, so
+# a hook that did not ask would hand 46 to bx: what 44 and 46 turn red on is the hook's loop, and 47
+# on a check that refuses every module.
+mkdir -p "$REPO/docs/formal" "$REPO/sce-build/src/formal"
+cat >"$REPO/sce-build/src/formal/semantics.rs" <<'RS'
+semantics_modules! {
+    "AppendixD" => "docs/formal/AppendixD.tla",
+}
+pub(super) const SEMANTICS_MARK: &str = "\\* sce-semantics-sha256: ";
+pub(super) const WRITTEN_BY_MODEL: &str = "`sce-codegen model";
+pub(super) const NEVER_EDITED: &str = "regenerate it, never edit it";
+RS
+# commit_semantics <message>: what the fixture holds, committed; its id in $COMMITTED.
+commit_semantics() {
+    fixture_git add -A
+    fixture_git commit -qm "$1"
+    COMMITTED="$(fixture_git rev-parse HEAD)"
+}
+# write_module: M as the generator writes it from the semantics the fixture holds now.
+write_module() {
+    local digest
+    digest="$({ printf 'AppendixD\0'; cat "$REPO/docs/formal/AppendixD.tla"; printf '\0'; } | sha256sum)"
+    cat >"$REPO/docs/formal/M.tla" <<TLA
+---- MODULE M ----
+\* sce-semantics-sha256: ${digest%% *}
+EXTENDS AppendixD
+====
+TLA
+}
+fixture_git checkout -q -b formal
+printf -- '---- MODULE AppendixD ----\n====\n' >"$REPO/docs/formal/AppendixD.tla"
+write_module
+commit_semantics "a semantics and the module written from it"
+printf -- '---- MODULE AppendixD ----\nCONSTANT Takers\n====\n' >"$REPO/docs/formal/AppendixD.tla"
+commit_semantics "a constant of the semantics"
+STALE="$COMMITTED"
+hook_case "44 an item whose semantics moved without its generated module is refused" 1 \
+    "" "refs/heads/formal $STALE refs/bx-land/main/items/0000000002-def $Z" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0
+if grep -q 'docs/formal/M\.tla names ' "$WORK/hook.out" \
+    && grep -q 'bx --action regen-trees' "$WORK/hook.out" && grep -q -e '- Spec: <why>' "$WORK/hook.out"; then
+    pass "45 and the refusal says which module, what writes it and how it is committed"
+else
+    fail "45 and the refusal says which module, what writes it and how it is committed" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
+hook_case "46 a push of main at the same commit is refused before any gate is asked" 1 \
+    "" "refs/heads/main $STALE refs/heads/main $BASE" BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0
+write_module
+commit_semantics "the module written again"
+hook_case "47 the item whose module was written again is pushed" 0 \
+    "" "refs/heads/formal $COMMITTED refs/bx-land/main/items/0000000003-fed $Z" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=1
 
 # ── A landing counts no skip as a pass (scripts/gates/lib.sh) ────────────────────────────────────
 #

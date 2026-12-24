@@ -37,6 +37,11 @@ Change-Id: I<40 hex digits>
   else but documents, and one bullet names why: `- Spec: <why>`. The commit-msg hook
   refuses one that does not where sce-codegen is built from the tree's sources, and the
   gate `formal-isolation` judges every push
+- A change of the modules the formal models extend (`docs/formal/AppendixD.tla` and the rest
+  of the list in `sce-build/src/formal/semantics.rs`) comes with the generated modules of
+  `docs/formal` (`bx --action regen-trees`): one commit of those whose checks stay, and one of
+  those whose checks change, with its `- Spec: <why>`. The pre-push hook refuses a tip without
+  them, as `bx --land` submits it (docs/adr/0097, "Amendment (2026-12-25)")
 - Reference W3C SCXML sections when applicable (e.g., "W3C SCXML 3.12.1")
 
 ### 2a. Trailers: the change's identity

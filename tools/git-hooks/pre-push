@@ -145,6 +145,25 @@ if (( guide_push_failed )); then
     exit 1
 fi
 
+# The formal modules the generator writes are the ones this commit's semantics
+# writes (docs/adr/0115, D11, "Amended 2026-12-25"). Asked of the tip of every
+# ref that publishes the repository's commits, so an item meets it as
+# `bx --land` pushes it, in seconds and before the queue holds it; left to the
+# queue, stale modules are written again in its one derived commit, which
+# `formal-isolation` refuses where a check changes with them. It takes a hash
+# and no build, so it is no gate of the registry: an item runs none here.
+# shellcheck source=tools/git-hooks/formal-modules-gate.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/formal-modules-gate.sh"
+modules_push_failed=0
+while read -r _mref mlocal mrref _mremote; do
+    [[ -z "${mlocal:-}" ]] && continue
+    [[ "$mlocal" =~ ^0+$ ]] && continue   # a deletion publishes no tree
+    formal_modules_gate_commit "$mlocal" "$mrref" || modules_push_failed=1
+done <<<"$PUBLISHED_REFS"
+if (( modules_push_failed )); then
+    exit 1
+fi
+
 # What a formal check says is changed by a commit of its own, with its reason
 # (docs/adr/0115, D11), is not judged here: its judge is the generator
 # (`sce-codegen formal isolation`, docs/adr/0146), which this hook cannot run

@@ -306,7 +306,7 @@ impl WorkDir {
 /// stages its own semantics beside it, which the module may no longer fit,
 /// and what SANY or TLC would then say of it names no cause. A module a
 /// person wrote says neither and is held to nothing here.
-pub(crate) fn written_against_problem(name: &str, text: &str) -> Option<String> {
+pub fn written_against_problem(name: &str, text: &str) -> Option<String> {
     let head: Vec<&str> = text
         .lines()
         .skip_while(|line| !line.contains("MODULE"))

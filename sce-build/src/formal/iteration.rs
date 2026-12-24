@@ -87,7 +87,7 @@ pub const DEFINITIONS: &str = defined_folds!();
 
 /// The text TLC and Apalache read: each fold Apalache's own. It is a file of
 /// its own because its bytes are among those the digest of the semantics is
-/// of (`super::semantics`), as every other module of the list is.
+/// of (`super::semantics`), which a hook reads out of a commit.
 pub const CHECKED: &str = checkout_file!("sce-build/src/formal/iteration/Iteration.tla");
 
 /// The text tlapm reads: each fold defined by a function defined by

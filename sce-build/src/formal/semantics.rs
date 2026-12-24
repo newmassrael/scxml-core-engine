@@ -4,6 +4,17 @@
 //! The modules of the semantics every model extends, the digest of them a
 //! module `sce-codegen model` writes names in its head (docs/adr/0211, D6), and
 //! the words by which such a module is told from one a person wrote.
+//!
+//! Written here once and read from here by two readers. The generator
+//! compiles the modules in and writes and judges by them
+//! (`super::written_against_problem`). `tools/git-hooks/formal_modules.py`
+//! reads this file and the files it names out of the commit a push publishes,
+//! and says before any build which generated module of that commit another
+//! semantics wrote (docs/adr/0115, D11, "Amended 2026-12-25"). So the list and
+//! each constant below keep the form that reader takes: an entry of the list
+//! is one line, `"Name" => "path",`, and a constant is one line that holds one
+//! string. `the_hook_refuses_the_formal_modules_the_judge_refuses` holds the
+//! two readers to one digest and one answer.
 
 use super::discharge;
 
