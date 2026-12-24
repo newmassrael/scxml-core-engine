@@ -1878,6 +1878,10 @@ inputs = [
     "sce-ttcn3-validator/src/**",
     "backends/go/forge-runtime/conformance/**",
     "backends/go/forge-runtime/round_trip/generate.sh",
+    # The configuration `clippy-driver` finds from sce-build's directory up, in
+    # the test that lints a generated algorithm
+    # (`a_rust_algorithm_is_clean_under_the_panic_free_lints`).
+    "clippy.toml",
     "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
     "docs/formal/executors.json",
     "docs/formal/grandfathered.json",

@@ -14867,6 +14867,18 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "a-gate-judges-the-oracles-an-action-writes: a gate that judges an "
             "action bx.toml does not declare was not given the whole tree")
+    goldens_listed = trigger_globs.oracle_listings(
+        repo_root, "regen-forge-goldens")
+    unlisted = [p for p in ("backends/go/forge-runtime/codec/",
+                            "backends/go/forge-runtime/optional/")
+                if p not in goldens_listed
+                or p not in (reads_of_inputs["forge-goldens"] or [])]
+    if unlisted or trigger_globs.oracle_listings(repo_root, "no-such-action"):
+        failures.append(
+            f"a-gate-judges-the-oracles-an-action-writes: the key of "
+            f"forge-goldens holds no listing of {unlisted}, a Go package its "
+            f"test builds (`oracle_listings`), so a run in a copy of its "
+            f"inputs reads outside them and is no verdict")
     if GATES.get("forge-goldens", {}).get("oracles_written_by") \
             != "regen-forge-goldens":
         failures.append(

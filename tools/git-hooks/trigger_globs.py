@@ -1673,6 +1673,26 @@ def oracle_globs(repo_root: Path, action: str) -> list[str]:
     return list(dict.fromkeys(table["inputs"] + table["outputs"]))
 
 
+def oracle_listings(repo_root: Path, action: str) -> list[str]:
+    """The directories a run of the test `action` runs lists, which its inputs
+    name no pattern for: `go` lists the directory of every package it builds,
+    beside reading the package's files, so each directory that holds a Go file
+    the inputs name is one listing (`dir/`: the key holds the names in it and
+    not their contents, bx RFC 0020, 4.2). Read off the tree on every call, so a
+    package added to a runtime is in the key on the same commit. It is the
+    gate's key alone and no trigger: a file new in such a directory is selected
+    by the pattern that names it. Measured 2026-12-24 on the landing queue: the
+    unit `forge-goldens` listed four package directories of the Go forge runtime
+    its key left out, so its run of 747 s in a copy was no verdict and it ran
+    again in the whole tree."""
+    table = bx_action_tables(repo_root).get(action) or {"inputs": []}
+    packages = [f":(glob){p}" for p in table["inputs"] if p.endswith(".go")]
+    if not packages:
+        return []
+    return sorted({f"{posixpath.dirname(path)}/"
+                   for path in tracked_paths(repo_root, *packages)})
+
+
 def triggers_of(repo_root: Path, spec: dict) -> list[str]:
     """One gate's trigger globs, derived from its entry `spec`: its
     workflows' `paths:`, its own lists, the build context of the image it
@@ -1736,9 +1756,10 @@ def reads_of(repo_root: Path, spec: dict):
     it names in `searched_by` reads (`searched_reads`, "What a gate's own
     script reads"), what a run of the program it names in
     `reads_declared_by` reads (`declared_reads`, "What a gate's program says
-    it reads"), and what cargo reads for the commands of the script it names
+    it reads"), what cargo reads for the commands of the script it names
     in `cargo_run_by` beside what changes their answers (`cargo_run_reads`,
-    "What a gate's cargo commands read"). A gate keyed on its triggers is
+    "What a gate's cargo commands read"), and the directories the test of the
+    action it names in `oracles_written_by` lists (`oracle_listings`). A gate keyed on its triggers is
     keyed on these too, and a gate keyed on its reads is keyed on these and
     not on its triggers (`gate_inputs` in gate_table.py).
 
@@ -1762,4 +1783,5 @@ READS_DERIVED_FROM = {
     "searched_by": searched_reads,
     "reads_declared_by": declared_reads,
     "cargo_run_by": cargo_run_reads,
+    "oracles_written_by": oracle_listings,
 }
