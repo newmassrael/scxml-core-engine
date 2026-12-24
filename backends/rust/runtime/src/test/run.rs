@@ -39,10 +39,23 @@ use super::port::{Duration, Instant, Message, Port};
 use super::test_log::{TestLogEvent, TestLogRecord};
 use super::timer::{Timer, TimerStatus};
 use super::verdict::{worse, Verdict};
+use crate::helpers::session_id::Incarnation;
 use crate::saved_state::StateRefusal;
 
 /// The name of the MTC in a configuration; no PTC takes it (§11.6).
 pub const MTC_NAME: &str = "mtc";
+
+/// The incarnation of the session of every component of a run (docs/adr/0150,
+/// D6), which a generated component is built under with its name as the id.
+///
+/// One value, and not one drawn for each. An incarnation keeps the identity of
+/// an invocation unique over time where a host keeps it, and a component has no
+/// such host: its sends leave through its ports, its invocations create the
+/// PTCs of its run, and its state is not saved. So a run is the same run each
+/// time it is made, as its logical clock has it, and a component starts on a
+/// target with no source of randomness the runtime reads
+/// (`wasm32-unknown-unknown`), which this module is compiled for too.
+pub const COMPONENT_INCARNATION: Incarnation = [0; 16];
 
 /// Microseconds in a second, the unit of a duration's expression
 /// (docs/SCE_TEST_PROFILE.md §4.7), as the clock counts them (§3.3).

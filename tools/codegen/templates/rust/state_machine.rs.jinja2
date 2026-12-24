@@ -5364,8 +5364,9 @@ pub struct {{ machine_name }}Component {
 impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component {
     fn start(&mut self, context: ::sce_rust_runtime::test::ComponentContext) {
         // The session is named by the component rather than drawn, and its
-        // incarnation drawn with the runtime's randomness (docs/adr/0150, D6),
-        // as a test run starts each component afresh. The name
+        // incarnation is the one the runtime gives every component of a run
+        // (`COMPONENT_INCARNATION`; docs/adr/0150, D6), so a component is built
+        // on every target, one with no source of randomness included. The name
         // is `mtc` or the id of the `<invoke>` that creates the PTC
         // (`ComponentContext::create`, which creates nothing under a name its
         // configuration has no PTC of), and every `<invoke id>` is refused
@@ -5374,7 +5375,7 @@ impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component 
         // sce-build), which is an Nmtoken (docs/adr/0045). The refusal below
         // is therefore unreachable for a component a generated one creates.
         let built = Engine::new_boxed_with(|slot| {
-            let policy = {{ machine_name }}Policy::new_with_session_id_in_place(slot, context.name())
+            let policy = {{ machine_name }}Policy::new_with_identity_in_place(slot, context.name(), ::sce_rust_runtime::test::COMPONENT_INCARNATION)
                 .expect("a test component's name is an XML Name, which names a session");
             policy.test_context = Some(context.clone());
 {% if model.test_component.module_parameters %}

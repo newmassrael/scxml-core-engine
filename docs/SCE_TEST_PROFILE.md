@@ -1604,7 +1604,9 @@ test-component invoker on clones of the context and starts the machine; `deliver
 `terminated` is the machine's having entered a top-level `<final>`. Rust refuses by name a component that declares
 `<sce:action>`, whose machine is a policy over a host the component is given nothing of; and every component under
 `--no-std`, since the profile's runtime is `std` only. The machine's session is named by the component, `mtc` or the
-id of the `<invoke>` that creates it, which the parse holds to an XML Name.
+id of the `<invoke>` that creates it, which the parse holds to an XML Name, and its incarnation is the one value
+`sce_rust_runtime::test::COMPONENT_INCARNATION`: nothing of a component's session leaves its run, so nothing is drawn
+and a component runs on `wasm32-unknown-unknown` too.
 
 Kotlin generates `test-component` (§12.6, slice 6). The unit is the statechart machine the Kotlin generator writes for
 any `sce-static` document, `<file>Sm.kt`, lowered through the same doors by the same lowering and spelled for the

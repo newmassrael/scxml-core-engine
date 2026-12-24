@@ -139,9 +139,14 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
             format!("{}None);", put_of("test_context")),
             "fn test_context(&self) -> &::sce_rust_runtime::test::ComponentContext {".to_string(),
             format!("pub struct {machine}Component {{"),
-            format!("machine: Option<Engine<{machine}Policy>>,"),
+            format!("machine: Option<Box<Engine<{machine}Policy>>>,"),
             format!("impl ::sce_rust_runtime::test::ComponentMachine for {machine}Component {{"),
-            format!("{machine}Policy::new_with_session_id(context.name())"),
+            // The id and the incarnation are both given, so the component is
+            // built on a target with nothing to draw one from.
+            format!(
+                "{machine}Policy::new_with_identity_in_place(slot, context.name(), \
+                 ::sce_rust_runtime::test::COMPONENT_INCARNATION)"
+            ),
             "policy.test_context = Some(context.clone());".to_string(),
             "\"http://sce.dev/ext/test-port\",".to_string(),
             "\"http://sce.dev/ext/test-component\",".to_string(),
@@ -648,15 +653,15 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
         &code,
         "if !context.read_module_parameters(|given| policy.accept_module_parameters(given)) {",
     );
-    let built = at(&code, "let mut machine = Engine::new(policy);");
+    let built = at(&code, "let Ok(mut machine) = built else {");
     let started = at(&code, MACHINE_STARTS);
     assert!(
         bound < read && read < built && built < started,
         "the parameters are read after the context is bound and before the machine starts"
     );
     assert!(
-        code[read..built].contains("return;"),
-        "a refused read leaves the machine unbuilt"
+        code[read..built].contains("return Err(());") && code[built..started].contains("return;"),
+        "a refused read leaves the machine unbuilt and nothing started"
     );
     // The variable that is no module parameter starts at its `expr`.
     assert!(

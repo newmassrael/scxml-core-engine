@@ -61,7 +61,7 @@ pub use port::{message_value, Duration, Instant, Message, MessageValue, Port, Te
 pub use recorder::{Record, Recorded, RecordingAdapter};
 pub use run::{
     receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
-    MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun, MTC_NAME,
+    MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun, COMPONENT_INCARNATION, MTC_NAME,
 };
 pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
