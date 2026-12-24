@@ -44,9 +44,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// chain that states which entries it admits Swift prints too (docs/adr/0229); a field aligned to
 /// a DMA burst, which only an
 /// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); and a variant whose
-/// tag leaves flags out, the dispatch at an arm that imports one and the chain that imports one,
-/// which the other codec backends print and Swift refuses by name until its step of the landing
-/// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
+/// tag leaves flags out, the dispatch at an arm that imports one, the chain that imports one and
+/// the codecs that hold such a chain, which the other codec backends print and Swift refuses by
+/// name until its step of the landing order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
 /// docs/adr/0185, D8); a codec that narrows the values a frame holds (docs/adr/0100 §6),
 /// which Swift refuses by name until its step of the landing order; and a text to the end of its
@@ -166,8 +166,20 @@ const REFUSED: &[(&str, &str)] = &[
         "CodegenTextCodecNotServed",
     ),
     (
+        "tests/fixtures/test_profile/codec_message/codec_message_attr.scxml",
+        r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
+    ),
+    (
         "tests/fixtures/test_profile/codec_message/codec_message_batch.scxml",
         "may read to the end of the frame before another read",
+    ),
+    (
+        "tests/fixtures/test_profile/codec_message/codec_message_bundle.scxml",
+        "the codec `item` it imports is one the Swift backend refuses",
+    ),
+    (
+        "tests/fixtures/test_profile/codec_message/codec_message_item.scxml",
+        "the codec `attr` it imports is one the Swift backend refuses",
     ),
 ];
 
