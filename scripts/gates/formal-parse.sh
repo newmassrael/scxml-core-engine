@@ -30,7 +30,9 @@
 # formal-symbolic so from 2026-12-11, a lane audited after landing too
 # (docs/adr/0115, D15, "Labelled by the alias"). Reading and typing the
 # modules makes no run, which is seconds for each manifest and each pair of
-# documents where the runs are minutes, so a push judges this one.
+# documents where the runs are minutes. The builds around it are not seconds
+# where the landing queue judges, so this gate is audited after landing too
+# (docs/adr/0196).
 #
 # Runs in the host image, as formal-models does. The pinned Java runtime, TLC
 # and Apalache are fetched by `sce-codegen formal install` below and admitted by

@@ -24,9 +24,9 @@ name: Formal Models
 # ## Why `ci_only` in the registry
 #
 # Exploring the largest configuration whole takes minutes, and a push set has five
-# for everything. The job formal-parse is the gate of that name, which is not
-# `ci_only`: it reads every module the runs read with SANY alone and makes no
-# run, in seconds, so a push judges it before landing and this lane mirrors it.
+# for everything. The job formal-parse is the gate of that name, `ci_only` too:
+# it reads every module the runs read with SANY alone and makes no run, and the
+# builds around the readings take minutes (docs/adr/0196).
 
 on:
   push:
@@ -87,8 +87,8 @@ concurrency:
 
 jobs:
   # Every module the runs read, read by SANY alone and no run made: the gate
-  # formal-parse, which a push judges too, since it takes seconds where the
-  # runs take minutes (scripts/gates/formal-parse.sh).
+  # formal-parse, audited here after landing as formal-models is
+  # (docs/adr/0196, the amendment of 2026-12-24; scripts/gates/formal-parse.sh).
   formal-parse:
     name: Formal Parse
     runs-on: ubuntu-24.04

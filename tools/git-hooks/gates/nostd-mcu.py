@@ -17,7 +17,13 @@
     # landing runs in the integrator's timings.tsv (2026-11-28), the seat the
     # budget bounds ("The push budget" in gate_registry.py). It read
     # 9s warm on a developer's tree.
-    "cost_s": 32,
+    # 221s on 2026-12-24, by the same rule: the last ten runs of its unit in
+    # bx's timings.tsv read 20 192 214 227 188 212 420 349 457 608. The probes
+    # it builds grew with the codecs and the compiled machines it measures.
+    "ci_only": "221s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). sce-rust-runtime-no-std.yml runs it "
+               "on every push of main that changes what it builds.",
+    "cost_s": 221,
     "summary": "no_std MCU build + clippy + probes; std runtime without http-send",
     "cache": True,
     # Keyed on its triggers, which are its workflow's filter, and on what its
