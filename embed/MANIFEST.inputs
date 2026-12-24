@@ -1,17 +1,31 @@
 # The inputs embed/MANIFEST.json was emitted from: the git object id and path of
 # each file, and a dependency as the SHA-256 of its archive in
-# third_party/dependencies.json (scripts/embed_manifest.py).
+# third_party/dependencies.json; then the SHA-256 of the manifest they gave, and
+# a scan for each clang that gave it from them, as the SHA-256 of all that clang
+# read, system headers included (scripts/embed_manifest.py).
 # Written by scripts/emit_embed_manifest.sh; regenerate both with
 # `bx --action regen-embed-manifest`. A commit whose inputs differ from these
 # is refused (scripts/gates/embed-manifest-stamp.sh).
+3b09d519f761fdeffdeeeb1b1dc7c87fe0ce70c7 backends/c/runtime/include/sce/engine/engine.h
+105520f59453fe143932a2c9480daa07e1a1f97d backends/c/runtime/include/sce/engine/loop.h
+805dbad12f3cba4e46c8f221833d27602b7ce265 backends/c/runtime/include/sce/engine/procedures.h
+a7aaeaa7becbbcefecbe4685a87f62140787e12e backends/c/runtime/include/sce/engine/procedures_final_state.h
+91c31524b1f19519f08351f590912b68a06c6211 backends/c/runtime/include/sce/engine/procedures_general_walk.h
+f61f10def10dcb8d3c442d339ed80ecdfc316351 backends/c/runtime/include/sce/engine/procedures_history.h
+ebb9bba585284949a9fb05e70baf677ac93730b5 backends/c/runtime/include/sce/engine/procedures_microstep.h
+cd6112caba3462e4d0846f47e3af5b149a29e519 backends/c/runtime/include/sce/engine/procedures_parallel.h
+be41899ba01afbc52cffb7a822ed3008484b7574 backends/c/runtime/include/sce/engine/procedures_row_walk.h
+4a36ded655bd011bdf9816cf1e59cae160e96dc1 backends/c/runtime/include/sce/engine/tables.h
+15348c4694f92df97899c0cbc0759ddfbdd5b9cf backends/c/runtime/include/sce/engine/texts.h
+1faebc58a15e3d272713e51b61101869a98c32bd backends/c/runtime/include/sce/portability.h
 321033662b469ffb7a8c7949a76779d128f8d5b0 backends/cpp/forge-runtime/include/sce/forge/ProcedureServiceTypes.h
 a409c9d1c60b4128dc5c7d63b1047d9a21e1f2e6 backends/cpp/forge-runtime/include/sce/forge/ProcedureStateMachine.h
 0d22883ab69fe3533b51f367036ee293fa4ca49a backends/cpp/forge-runtime/include/sce/forge/algorithm.h
-1e1ee298d0f54622c88c06e9efad2a82a134d8cb backends/cpp/forge-runtime/include/sce/forge/bounded.h
+f027a2d2270f702e2e746eaff907447027b95413 backends/cpp/forge-runtime/include/sce/forge/bounded.h
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
 c89db24e1b5a3ae9d1137faa7c51f453c6c5259e backends/cpp/forge-runtime/include/sce/forge/broadcast_log_narrow.h
 6971319e774cf47389520a77e1ca81174a4cfd62 backends/cpp/forge-runtime/include/sce/forge/cbor.h
-7d9b077d649b753c34c923807456954196eb2b3a backends/cpp/forge-runtime/include/sce/forge/codec.h
+cc66bced92f217e9b9f63cc27249ba4ab668a578 backends/cpp/forge-runtime/include/sce/forge/codec.h
 08ab6c0575ff13911cc6289749c2ce70be41d419 backends/cpp/forge-runtime/include/sce/forge/content_line.h
 f90a6703548dfa558d7559f82b5001233ab27405 backends/cpp/forge-runtime/include/sce/forge/filter.h
 6683e655359f8961350c44f99a8168755da9e95f backends/cpp/forge-runtime/include/sce/forge/interpolation.h
@@ -143,7 +157,7 @@ ede428b7e2c8aef539742674c8480126c3e01aa1 sce/include/events/HttpEventReceiver.h
 582fb96c78de49e1a2578f78e813a5a02578c390 sce/include/events/HttpEventTarget.h
 75224033b97bd3653973b21e4d7aeb8609c9ccc4 sce/include/events/HttpResponseUtils.h
 d617bf7031846bdb24e6ff6da8c6e7aa45ad2a29 sce/include/events/IEventBridge.h
-3ca5b6899efb4f6f081ab20d02f284144a7a702b sce/include/events/IEventDispatcher.h
+1f37239f1223ffaf64f430525e38afb0eb9730b3 sce/include/events/IEventDispatcher.h
 5384229d5bc9bffceb78f8325b9e38f1a2d9f57c sce/include/events/IEventRaiserRegistry.h
 1870d000051ca2adadaabc1024fef24f7e0e737b sce/include/events/IEventReceiver.h
 1d500ef06e5e84ce7834c3e8a0f415a98a23a6a5 sce/include/events/IEventTarget.h
@@ -223,12 +237,14 @@ d8d13e4f457d980407c5a68a79e3e05a442dcb2b sce/include/static/EngineRunStore.h
 7cab4e480110db0874452c20f927576931763d84 sce/include/static/StaticExecutionEngine.h
 91380dfbe084a5fadde4f8ece93b297029677e60 sce/include/types.h
 35a5142372c19cc3fc3bc7f116fd30cc7c682bba sce/sce_base_sources.cmake
-e55b5cee00d40f8036b65623966b60e17da8b86a scripts/_embed_manifest_filter.py
-8b8d759817b4f76c2bee6e6eb6439db7b4a1762f scripts/embed_manifest.py
-d01d43bfd8e17d1c05769f0d31dc2ba5e61c0a84 scripts/emit_embed_manifest.sh
+c6a0e3b3f2989fc7a24e4f6d19e5ec2c8d82805c scripts/_embed_manifest_filter.py
+f94069e30e939c60339b90d2d049690222248b92 scripts/embed_manifest.py
+38e53fe53e760c08fc4dbb3c7d5f89e8d5802fbb scripts/emit_embed_manifest.sh
 c714e7627b0b047c0786d32bdd144c59775d91d4 scripts/lib/sce_third_party.py
-93cd3c98187ce4dee4d18c81ab089585de423659 scripts/package_embed.sh
+451829b1438ad4a09ecd80b0ea55839eef107ea3 scripts/package_embed.sh
 cb55d73ee789b27903f849973dc156e2ca1506d2087a5b8d5dae6a5640d90a19 third_party/dependencies.json#cpp-httplib
 d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d third_party/dependencies.json#nlohmann_json
 d82e28c844f46165bdb2c160466073087888ec81ea87fbe66e3dc7f36aa5c835 third_party/dependencies.json#pugixml
 50d3627a0df68a3a7f5da26a66e43c82a5700969903541b467ca0fc152f61af2 third_party/dependencies.json#quickjs
+manifest 0eba027f8d87788d9316c8ec4a80dbee44ec9ad749483f0f55d562f6a781fb08
+scan 33d8782ae10f87c5f325b6f3df2e21d2bde0482db6d6a4d890d8267df1f4e5bf Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)

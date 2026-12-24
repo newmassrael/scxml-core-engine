@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c03df08635172bbb8814f16210bbe02307cd6ad1840907109574461774dbfd3e
+// source-hash: c1115fc35f7c4089ac642d9a1f71264ca633c52764b13c4d4f7c5562288f7b30
 // source: link_refusal.scxml
 #![doc = "SCE-MAP: link_refusal.scxml:30 :: _forge_body"]
 // SCE-MAP: link_refusal.scxml:30 :: _forge_body
@@ -14,7 +14,7 @@ use super::refusal_reason;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0xc03df08635172bbb;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xc1115fc35f7c4089;
 /// The event this schema types (`sce:event-name`), as a host names it.
 #[allow(dead_code)]
 pub const EVENT_NAME: &str = "link.refused";
@@ -32,7 +32,7 @@ pub const SCHEMA_ID: &str = "urn:sce:schema:link_refusal:1";
 /// The payload as a JSON Schema (2020-12): one spelling of each value, every
 /// bound as this build resolved it, a text's in UTF-8 bytes in `x-sce-max-bytes`.
 #[allow(dead_code)]
-pub const JSON_SCHEMA: &str = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:link_refusal:1\",\"x-sce-source-hash\":\"c03df08635172bbb8814f16210bbe02307cd6ad1840907109574461774dbfd3e\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"reason\":{\"enum\":[\"oversize\",\"unmatched\",\"needMoreBytes\",\"lengthOutOfRange\",\"tooManyElements\",\"vleWidthOverflow\",\"invalidUtf8\",\"undeclaredEnumValue\",\"capacityExceeded\",\"variantArmNotBuilt\",\"fixedValueMismatch\",\"valueOutOfRange\",\"bytesAllZero\",\"cborMalformed\",\"cborWrongType\",\"cborDuplicateKey\",\"cborUnknownVariant\",\"cborUnionEntries\",\"cborRequiredKeyMissing\",\"cborWrongLength\",\"cborTooDeep\",\"cborOutOfRange\",\"lineMalformed\",\"lineRequiredMissing\",\"lineTooMany\",\"lineTooLong\",\"lineBadEscape\",\"lineBadValue\",\"other\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"closes\":{\"type\":\"boolean\"},\"untold\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295}},\"required\":[\"reason\",\"offset\",\"closes\",\"untold\"],\"additionalProperties\":false}";
+pub const JSON_SCHEMA: &str = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:link_refusal:1\",\"x-sce-source-hash\":\"c1115fc35f7c4089ac642d9a1f71264ca633c52764b13c4d4f7c5562288f7b30\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"reason\":{\"enum\":[\"oversize\",\"unmatched\",\"needMoreBytes\",\"lengthOutOfRange\",\"tooManyElements\",\"vleWidthOverflow\",\"invalidUtf8\",\"undeclaredEnumValue\",\"capacityExceeded\",\"variantArmNotBuilt\",\"fixedValueMismatch\",\"valueOutOfRange\",\"bytesAllZero\",\"cborMalformed\",\"cborWrongType\",\"cborDuplicateKey\",\"cborUnknownVariant\",\"cborUnionEntries\",\"cborRequiredKeyMissing\",\"cborWrongLength\",\"cborTooDeep\",\"cborOutOfRange\",\"lineMalformed\",\"lineRequiredMissing\",\"lineTooMany\",\"lineTooLong\",\"lineBadEscape\",\"lineBadValue\",\"other\",\"tagRefused\",\"tagUnmatched\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"closes\":{\"type\":\"boolean\"},\"untold\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295}},\"required\":[\"reason\",\"offset\",\"closes\",\"untold\"],\"additionalProperties\":false}";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LinkRefusalPayload {

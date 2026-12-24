@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8a2202a5acf274432adf59455dcba95f830c5b51bcc077f46ab39d204f87774c
+// source-hash: 92343e883e825f9bb49d3bbc5b11f1648377e0849b2f7a1449a3035ceb453845
 // source: refusal_reason.scxml
-#![doc = "SCE-MAP: refusal_reason.scxml:17 :: _forge_body"]
-// SCE-MAP: refusal_reason.scxml:17 :: _forge_body
+#![doc = "SCE-MAP: refusal_reason.scxml:22 :: _forge_body"]
+// SCE-MAP: refusal_reason.scxml:22 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -11,7 +11,7 @@
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x8a2202a5acf27443;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x92343e883e825f9b;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +46,8 @@ pub enum RefusalReason {
     LineBadEscape = 26,
     LineBadValue = 27,
     Other = 28,
+    TagRefused = 29,
+    TagUnmatched = 30,
 }
 
 #[allow(dead_code)]
@@ -88,6 +90,8 @@ impl RefusalReason {
             26 => Some(Self::LineBadEscape),
             27 => Some(Self::LineBadValue),
             28 => Some(Self::Other),
+            29 => Some(Self::TagRefused),
+            30 => Some(Self::TagUnmatched),
             _ => None,
         }
     }
@@ -124,6 +128,8 @@ impl RefusalReason {
             Self::LineBadEscape => "lineBadEscape",
             Self::LineBadValue => "lineBadValue",
             Self::Other => "other",
+            Self::TagRefused => "tagRefused",
+            Self::TagUnmatched => "tagUnmatched",
         }
     }
 }

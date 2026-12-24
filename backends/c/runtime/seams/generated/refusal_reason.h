@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8a2202a5acf274432adf59455dcba95f830c5b51bcc077f46ab39d204f87774c
+// source-hash: 92343e883e825f9bb49d3bbc5b11f1648377e0849b2f7a1449a3035ceb453845
 // source: refusal_reason.scxml
-// SCE-MAP: refusal_reason.scxml:17 :: _forge_body
+// SCE-MAP: refusal_reason.scxml:22 :: _forge_body
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum") */
 /* Runtime: none */
@@ -13,7 +13,7 @@
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
-#define SCE_DOCUMENT_DIGEST_REFUSAL_REASON 0x8a2202a5acf27443ULL
+#define SCE_DOCUMENT_DIGEST_REFUSAL_REASON 0x92343e883e825f9bULL
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -51,6 +51,8 @@ typedef enum {
     REFUSAL_REASON_LINE_BAD_ESCAPE = 26,
     REFUSAL_REASON_LINE_BAD_VALUE = 27,
     REFUSAL_REASON_OTHER = 28,
+    REFUSAL_REASON_TAG_REFUSED = 29,
+    REFUSAL_REASON_TAG_UNMATCHED = 30,
 } RefusalReason_t;
 
 /* The name the document declares for this value, or NULL for a value no
@@ -115,6 +117,10 @@ static inline const char *refusal_reason_declared_name(RefusalReason_t value) {
         return "lineBadValue";
     case REFUSAL_REASON_OTHER:
         return "other";
+    case REFUSAL_REASON_TAG_REFUSED:
+        return "tagRefused";
+    case REFUSAL_REASON_TAG_UNMATCHED:
+        return "tagUnmatched";
     }
     return NULL;
 }
@@ -216,6 +222,12 @@ static inline bool refusal_reason_from_underlying(uint8_t raw, RefusalReason_t *
         return true;
     case 28:
         *out = REFUSAL_REASON_OTHER;
+        return true;
+    case 29:
+        *out = REFUSAL_REASON_TAG_REFUSED;
+        return true;
+    case 30:
+        *out = REFUSAL_REASON_TAG_UNMATCHED;
         return true;
     default:
         return false;
