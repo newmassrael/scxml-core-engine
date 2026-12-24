@@ -1081,6 +1081,160 @@ fn main() {
 }
 "#;
 
+/// A set whose one chain that reads a body, over [`ENTRY`], keeps the body of
+/// 0x1, an identity it knows in every build, as [`BODY`]'s view, and whose
+/// codec no document of the set names but the arm of a variant that is compiled
+/// with [`BODY_FEATURE`]: a build without the feature reads no body of the chain
+/// for the set, and a consumer may compile the chain's module all the same. The
+/// arm every build compiles holds a chain of its own, so the variant borrows
+/// from the frame in both builds (docs/adr/0072).
+fn kept_body_of_a_gated_module() -> Vec<(String, String)> {
+    let mut set = documents(&[]);
+    let body = std::fs::read_to_string(resources().join(format!("{BODY}.scxml")))
+        .expect("the body's codec is a fixture of the tree");
+    set.push((BODY.to_string(), body));
+    set.push((
+        EVERY_ARM.to_string(),
+        arm_codec(
+            EVERY_ARM,
+            "0x01",
+            "",
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
+        ),
+    ));
+    set.push((
+        KEEPS_GATED.to_string(),
+        arm_codec(
+            KEEPS_GATED,
+            "0x02",
+            &format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="zint_body"/>"#),
+            r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="kept_one"/>"#,
+        ),
+    ));
+    set.push((
+        CARRIER.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{CARRIER}">
+  <sce:import src="{EVERY_ARM}.scxml" kind="codec" as="{EVERY_ARM}"/>
+  <sce:import src="{KEEPS_GATED}.scxml" kind="codec" as="{KEEPS_GATED}"/>
+  <datamodel>
+    <sce:variant tag="peek.kind">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="kind" bit="0" width="2"/>
+      </sce:peek-byte>
+      <sce:arm value="0x01" type="{EVERY_ARM}" default="true"/>
+      <sce:arm value="0x02" type="{KEEPS_GATED}" feature="{BODY_FEATURE}"/>
+      <sce:default type="{EVERY_ARM}"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+        ),
+    ));
+    set
+}
+
+/// [`chain_codec_importing`], its first byte the flags of a header that states
+/// the tag `tag` an arm of [`CARRIER`] selects the codec by.
+fn arm_codec(name: &str, tag: &str, imports: &str, known: &str) -> String {
+    let kind = r#"<sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+    let document = chain_codec_importing(name, imports, known);
+    assert!(document.contains(kind), "the kind byte of {document}");
+    document.replace(
+        kind,
+        &format!(
+            r#"<sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="2" value="{tag}"/>
+    </sce:flags>"#
+        ),
+    )
+}
+
+/// The arm of [`CARRIER`] every build compiles.
+const EVERY_ARM: &str = "codec_of_every_build";
+
+/// The codec of [`kept_body_of_a_gated_module`] whose view keeps a body.
+const KEEPS_GATED: &str = "codec_keeps_under_a_gate";
+
+/// The variant whose gated arm alone names [`KEEPS_GATED`].
+const CARRIER: &str = "codec_carries_a_gated_keep";
+
+/// A view that keeps a body shows it to the hook in the builds the set's
+/// bodies read its codec in and no other, and keeps it in every build: the
+/// hook of the bodies asks for the body's view only in the former
+/// (`numbered_bodies_item` of `rust_view.rs`), and the module that keeps the
+/// body may be compiled in the latter, as a consumer that names it in every
+/// build compiles it. So the set compiles whole with the feature off as with
+/// it on, and each build keeps the body of one frame, the one with the feature
+/// showing it to the hook (docs/adr/0180, D6, amendment of 2026-12-22;
+/// docs/adr/0225, D7).
+///
+/// Turns red where `kept_bodies_item` of `rust_view.rs` shows the view under no
+/// condition, which does not compile with the feature off, or where the
+/// condition covers the keep and not the show alone.
+#[test]
+fn a_kept_body_is_shown_only_in_the_builds_its_set_reads_it_in() {
+    if !shared_set::rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(dir.path(), &kept_body_of_a_gated_module(), true);
+    let all = [ENTRY, BODY, EVERY_ARM, KEEPS_GATED, CARRIER];
+    for (build, features, shown) in [
+        ("off", &[][..], "Some(5) []"),
+        ("on", &[BODY_FEATURE][..], "Some(5) [1]"),
+    ] {
+        if let Err(refusal) =
+            shared_set::compile_alone_with(&dir.path().join(build), &set, &all, features)
+        {
+            panic!("the set does not compile with the feature {build}:\n{refusal}");
+        }
+        let printed = probe_with(
+            &dir.path().join(format!("run_{build}")),
+            &set.modules(),
+            KEPT_UNDER_A_GATE_MAIN,
+            features,
+        );
+        assert_eq!(printed, [shown], "the feature {build}");
+    }
+}
+
+/// The read by [`KEEPS_GATED`] of a frame of one entry of 0x1 whose body is one
+/// ZInt: what the view keeps, and the identities whose bodies the hook is shown.
+const KEPT_UNDER_A_GATE_MAIN: &str = r#"
+use ::sce_forge_runtime::codec::{BodyHook, ChainHook, ChainSite, EntryRefused};
+use codec_keeps_under_a_gate::CodecKeepsUnderAGateView;
+
+type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
+
+/// The identities whose bodies the read showed, in order.
+struct Bodies(Vec<u64>);
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Bodies {
+    const SHOWS: bool = true;
+
+    fn body(&mut self, _site: ChainSite, id: u64, _body: &B, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.0.push(id);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, EntryView> for Bodies {
+    fn entry(&mut self, _site: ChainSite, _entry: &EntryView, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        Ok(())
+    }
+}
+
+fn main() {
+    let read = [0x02u8, 0x01, 0x05, 0x07];
+    let mut bodies = Bodies(Vec::new());
+    let mut view = CodecKeepsUnderAGateView::new();
+    CodecKeepsUnderAGateView::decode_with(&mut SceCursor::new(&read), &mut view, &mut bodies)
+        .expect("the frame is whole");
+    println!("{:?} {:?}", view.kept_one.as_option().map(|zint| zint.value), bodies.0);
+}
+"#;
+
 /// The chains of a set over [`ENTRY`] that read bodies by two codecs: the
 /// first reads the body of 0x1 by [`BODY`], the second the body of 0x2 by the
 /// empty codec `codec_zenoh_ext_unit`, each by its codec's name.

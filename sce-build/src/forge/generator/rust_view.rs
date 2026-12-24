@@ -1598,8 +1598,9 @@ pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> 
 /// the site's rule places its rank in, after the slots of the entries the view
 /// keeps ([`ChainNotes::slotted`]). A body read by the codec its field holds
 /// the view of is read once, its view shown to the hook where the hook looks
-/// at it and kept; one a set reads by another codec is read as the chain's
-/// bodies read it, which judges and shows it, and then by the codec of the
+/// at it and kept, shown in the builds the hook asks for that view in alone
+/// ([`ChainBodiesPlan::gate_of`]); one a set reads by another codec is read as
+/// the chain's bodies read it, which judges and shows it, and then by the codec of the
 /// field, whose view is kept where it reads it whole and none kept where it
 /// refuses it, so the field holds the view of the last entry's body by that
 /// codec under every set; a slot of no body of the view is read as the
@@ -1636,6 +1637,12 @@ pub(super) fn kept_bodies_item(notes: &ChainNotes<'_>, bodies: &ChainBodiesPlan)
             let walk = &body.codec.walk;
             let id = &kept.id;
             let read = format!("{RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)");
+            // The hook asks for the view only in the builds the bodies read
+            // the codec in, and a view keeps its body in every build.
+            let gate = bodies
+                .gate_of(&body.codec.document)
+                .map(|read_in| format!("                    #[cfg({read_in})]\n"))
+                .unwrap_or_default();
             [
                 format!("            {slot} => {{"),
                 format!("                const NUMBER: u8 = {RUNTIME_CODEC}::codec_number("),
@@ -1645,7 +1652,7 @@ pub(super) fn kept_bodies_item(notes: &ChainNotes<'_>, bodies: &ChainBodiesPlan)
                 "                if number == NUMBER {".to_string(),
                 format!("                    let view = {read}?;"),
                 format!(
-                    "                    {RUNTIME_CODEC}::show_body(frame, hook, entry_of, &view, body);"
+                    "{gate}                    {RUNTIME_CODEC}::show_body(frame, hook, entry_of, &view, body);"
                 ),
                 format!("                    self.{id}.set(view);"),
                 "                } else {".to_string(),
@@ -2718,6 +2725,22 @@ pub(super) struct ChainBodiesPlan {
     /// The codec's own type, printed with the first of its chains that reads
     /// by it.
     item: Option<String>,
+    /// The codecs the type reads a body by only in some builds, each by its
+    /// document's name with the predicate of the `cfg` of those builds
+    /// ([`NumberedBodies::codecs`]). The hook of the bodies asks for the view of
+    /// such a codec in those builds alone ([`numbered_bodies_item`]), so a read
+    /// outside the type that shows the view is under the same `cfg`
+    /// ([`Self::gate_of`]).
+    gated: Vec<(String, String)>,
+}
+
+/// The codecs `numbered` reads a body by only in some builds
+/// ([`ChainBodiesPlan::gated`]).
+fn gated_codecs(numbered: &NumberedBodies) -> Vec<(String, String)> {
+    numbered
+        .codecs()
+        .filter_map(|(document, read_in)| Some((document.to_string(), read_in.predicate()?)))
+        .collect()
 }
 
 /// How the bodies of the known identities of each chain of `m` that states an
@@ -2845,7 +2868,7 @@ pub(super) fn chain_bodies(
         .iter()
         .zip(shared)
         .zip(own_ranks)
-        .map(|(((f, _, reads), shared), own)| {
+        .map(|(((f, entry, reads), shared), own)| {
             let body_at = reads.as_ref().map_or(0, |reads| reads.body_at);
             let plan = |bodies: String, hook: Option<String>, at: Option<u16>| ChainBodiesPlan {
                 field: f.id.clone(),
@@ -2855,9 +2878,16 @@ pub(super) fn chain_bodies(
                 body_at,
                 own: false,
                 item: None,
+                gated: Vec::new(),
             };
             if let Some(read) = shared {
-                return plan(set_path.clone(), Some(set_hook.clone()), read);
+                return ChainBodiesPlan {
+                    gated: set
+                        .chain_bodies(&entry.document_name)
+                        .map(gated_codecs)
+                        .unwrap_or_default(),
+                    ..plan(set_path.clone(), Some(set_hook.clone()), read)
+                };
             }
             let Some(ranks) = own else {
                 return plan(NO_BODIES.to_string(), None, None);
@@ -2870,6 +2900,7 @@ pub(super) fn chain_bodies(
             ChainBodiesPlan {
                 own: true,
                 item: item.take(),
+                gated: gated_codecs(&numbered),
                 ..plan(
                     own_name.clone(),
                     Some(bodies_hook_name(&own_name)),
@@ -2881,6 +2912,15 @@ pub(super) fn chain_bodies(
 }
 
 impl ChainBodiesPlan {
+    /// The predicate of the `cfg` of the builds the hook of the bodies asks for
+    /// the view of the codec `document` in; `None` where it asks in every build.
+    fn gate_of(&self, document: &str) -> Option<&str> {
+        self.gated
+            .iter()
+            .find(|(gated, _)| gated == document)
+            .map(|(_, read_in)| read_in.as_str())
+    }
+
     /// The trait a hook of the bodies is asked to be at the lifetime
     /// `lifetime`; `None` where the bodies read none.
     pub(super) fn hook_at(&self, lifetime: &str) -> Option<String> {
@@ -3638,8 +3678,27 @@ mod tests {
             body_at: 1,
             own: false,
             item: None,
+            gated: Vec::new(),
         };
         let item = kept_bodies_item(&notes, &plan).expect("the view keeps a body");
+        // The view is shown in every build where the hook asks for it in every
+        // build, and under the hook's own condition where it asks in some.
+        let show = "                    ::sce_forge_runtime::codec::show_body(";
+        assert!(item.contains(&format!("?;\n{show}")), "{item}");
+        let gated = ChainBodiesPlan {
+            gated: vec![
+                ("other".to_string(), "feature = \"other\"".to_string()),
+                ("stamp".to_string(), "feature = \"stamps\"".to_string()),
+            ],
+            ..plan.clone()
+        };
+        let gated = kept_bodies_item(&notes, &gated).expect("the view keeps a body");
+        assert!(
+            gated.contains(&format!(
+                "?;\n                    #[cfg(feature = \"stamps\")]\n{show}"
+            )),
+            "{gated}"
+        );
         for said in [
             "struct CodecOneExtsKept<'k, 'a> {\n    \
              stamp: &'k mut ::sce_forge_runtime::codec::Maybe<super::stamp::StampView<'a>>,\n}",
