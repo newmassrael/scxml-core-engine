@@ -1315,6 +1315,18 @@ pub trait StatePolicy: Sized {
     /// nothing does nothing, which is what the default says.
     fn open_turn(&mut self, _now_ms: u64) {}
 
+    /// docs/adr/0116, "Amendment of 2026-12-25": the session has taken in an
+    /// entry at `position` of a journal its machine follows. Told between two
+    /// turns, as the host hands the entry (`Engine::took_entry`), and as it
+    /// restores the session, the greatest position it kept beside the saved
+    /// state (`Engine::restore_position`).
+    ///
+    /// A policy whose document reads `_x.position` holds the greatest position
+    /// it was told, so every read of a turn sees one value, and a later turn
+    /// never a lower one. A policy that reads none does nothing, which is what
+    /// the default says.
+    fn took_position(&mut self, _position: u64) {}
+
     /// §scxml-6.2 + §scxml-6.4: deliver a delayed `<send target="#_<invokeid>">`
     /// whose wait is over to that invocation, by name — a child need not
     /// declare every event its parent sends.

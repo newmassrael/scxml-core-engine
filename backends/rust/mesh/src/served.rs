@@ -315,4 +315,10 @@ where
     fn took_entry(&mut self, journal: &str, position: u64) {
         self.engine.took_entry(journal, position);
     }
+
+    /// The greatest position of the entries the checkpoint keeps (docs/adr/0116, "Amendment of
+    /// 2026-12-25").
+    fn restore_position(&mut self, position: u64) {
+        self.engine.restore_position(position);
+    }
 }

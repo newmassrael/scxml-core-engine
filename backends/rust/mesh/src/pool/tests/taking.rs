@@ -24,6 +24,10 @@ const TELLERS: &str = "tellers";
 struct Taker {
     taken: Vec<String>,
     taking: bool,
+    /// What was posted to its inbox, which it takes in before what a run hands it.
+    posted: Arc<Mutex<Posted>>,
+    /// The greatest position of the entries it was told it takes.
+    position: u64,
     /// How long after a fact it returns to its taking state by itself, as a machine whose delayed
     /// send comes due does; `None` for one that waits for the client.
     rests_ms: Option<u64>,
@@ -31,9 +35,25 @@ struct Taker {
     back_ms: Option<u64>,
 }
 
+/// An answer posted to a taker from another thread, as a call of a seam that waits posts one: it
+/// leaves the taking state, and says at which position of what it follows it did.
+#[derive(Default)]
+struct Posted {
+    leave: bool,
+    left_at: Vec<u64>,
+}
+
 impl SessionMachine for Taker {
     fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
         let mut stepped = false;
+        {
+            let mut posted = lock(&self.posted);
+            if core::mem::take(&mut posted.leave) {
+                posted.left_at.push(self.position);
+                self.taking = false;
+                stepped = true;
+            }
+        }
         if self.back_ms.is_some_and(|back| back <= wall_now_ms) {
             self.back_ms = None;
             self.taking = true;
@@ -51,6 +71,7 @@ impl SessionMachine for Taker {
             if event.name != SAID {
                 continue;
             }
+            assert!(self.taking, "an entry handed to a state that takes none");
             stepped = true;
             match json::parse(&event.metadata.data)
                 .ok()
@@ -99,6 +120,14 @@ impl SessionMachine for Taker {
     fn takes(&self, journal: &str) -> bool {
         journal != TELLERS || self.taking
     }
+
+    fn took_entry(&mut self, _journal: &str, position: u64) {
+        self.position = self.position.max(position);
+    }
+
+    fn restore_position(&mut self, position: u64) {
+        self.position = self.position.max(position);
+    }
 }
 
 /// What a saved taker took in.
@@ -115,9 +144,11 @@ fn taken_in(state: &SavedState) -> Vec<String> {
     }
 }
 
-/// The factory of takers, each returning to its taking state as `rests_ms` says.
+/// The factory of takers, each returning to its taking state as `rests_ms` says and taking in what
+/// is `posted`.
 struct Takers {
     rests_ms: Option<u64>,
+    posted: Arc<Mutex<Posted>>,
 }
 
 impl SessionFactory<Wire, Clock> for Takers {
@@ -132,6 +163,8 @@ impl SessionFactory<Wire, Clock> for Takers {
         Ok(Taker {
             taken: Vec::new(),
             taking: true,
+            posted: Arc::clone(&self.posted),
+            position: 0,
             rests_ms: self.rests_ms,
             back_ms: None,
         })
@@ -147,6 +180,8 @@ impl SessionFactory<Wire, Clock> for Takers {
         Ok(Taker {
             taken: taken_in(state),
             taking: state.current == "taking",
+            posted: Arc::clone(&self.posted),
+            position: 0,
             rests_ms: self.rests_ms,
             back_ms: None,
         })
@@ -186,6 +221,20 @@ fn takers_resting(
     metrics: &Arc<Recording>,
     rests_ms: Option<u64>,
 ) -> Pool<Takers, Wire, Clock> {
+    let factory = Takers {
+        rests_ms,
+        posted: Arc::default(),
+    };
+    takers_of(store, clock, metrics, factory)
+}
+
+/// [`takers`] whose machines `factory` builds.
+fn takers_of(
+    store: &MemoryStore,
+    clock: &Clock,
+    metrics: &Arc<Recording>,
+    factory: Takers,
+) -> Pool<Takers, Wire, Clock> {
     let pool = Pool::observed(
         TAKERS,
         PoolConfig {
@@ -193,7 +242,7 @@ fn takers_resting(
             lease_ttl_ms: LEASE_TTL_MS,
             renew_every_ms: 3_000,
         },
-        Takers { rests_ms },
+        factory,
         Arc::new(store.of_machine("takers")),
         Wire::default(),
         clock.clone(),
@@ -345,6 +394,59 @@ fn a_session_that_holds_an_entry_names_no_idle_moment() {
         next > clock.at(),
         "nothing is to be done now: woken at {next}, and it is {}",
         clock.at()
+    );
+    assert!(pool.take_errors().is_empty());
+}
+
+/// D5: what was posted to a session's machine before its entry is handed runs before the
+/// configuration is asked, so an answer that leaves the taking state leaves the entry waiting, unread
+/// and not passed, and reads the position the session had taken in, not the entry's (docs/adr/0116,
+/// "Amendment of 2026-12-25"). The next process tells the machine it restores that position. Red if
+/// the pool asks the configuration before that run (`Pool::serve_turn`), tells the machine the entry
+/// before it, or tells a restored machine no position (`SessionMachine::restore_position`).
+#[test]
+fn an_entry_waits_when_what_was_posted_before_it_leaves_the_taking_state() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b")]);
+    let posted: Arc<Mutex<Posted>> = Arc::default();
+    let process = |metrics: &Arc<Recording>| {
+        let factory = Takers {
+            rests_ms: None,
+            posted: Arc::clone(&posted),
+        };
+        takers_of(&store, &clock, metrics, factory)
+    };
+    let back = |pool: &Pool<Takers, Wire, Clock>, n: u32| {
+        let key = pool
+            .receive("client", from_client("back", r#"{"room":"r1"}"#, n, false))
+            .expect("placed in a session");
+        pool.run(&key);
+    };
+    let metrics = Arc::new(Recording::new());
+    let pool = process(&metrics);
+    lock(&posted).leave = true;
+    follow_all(&pool);
+    assert_eq!(lock(&posted).left_at, [0], "it left before the first fact");
+    assert_eq!(taker_of(&store, "r1"), (Vec::new(), None), "the fact waits");
+    assert_eq!(metrics.level(Gauge::HeldEntries), 2, "and the next with it");
+
+    back(&pool, 1);
+    follow_all(&pool);
+    assert_eq!(taker_of(&store, "r1"), (vec!["a".to_string()], Some(1)));
+    pool.stop(Instant::now() + Duration::from_secs(5));
+
+    let pool = process(&Arc::new(Recording::new()));
+    lock(&posted).leave = true;
+    back(&pool, 2);
+    assert_eq!(
+        lock(&posted).left_at,
+        [0, 1],
+        "the restored machine is told the position its checkpoint keeps"
+    );
+    follow_all(&pool);
+    assert_eq!(
+        taker_of(&store, "r1"),
+        (vec!["a".to_string(), "b".to_string()], Some(2))
     );
     assert!(pool.take_errors().is_empty());
 }

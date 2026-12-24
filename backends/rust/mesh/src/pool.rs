@@ -345,10 +345,20 @@ pub trait SessionMachine: Send {
     }
 
     /// It takes the entry at `position` of `journal` in its next run (docs/adr/0243, D6): the
-    /// generated machine's `EngineState::took_entry`, called before the run that raises the entry's
-    /// event, so that a call the entry's macrostep starts is made for that entry.
+    /// generated machine's `Engine::took_entry`, called before the run that raises the entry's
+    /// event and after every run before it, so that a call the entry's macrostep starts is made for
+    /// that entry, and `_x.position` reads its position from that macrostep on (docs/adr/0116,
+    /// "Amendment of 2026-12-25").
     fn took_entry(&mut self, journal: &str, position: u64) {
         let _ = (journal, position);
+    }
+
+    /// Hold `position`, the greatest position of the entries the checkpoint it was restored from
+    /// says its session took in, as what `_x.position` reads (docs/adr/0116, "Amendment of
+    /// 2026-12-25"): the generated machine's `Engine::restore_position`. Called before its first
+    /// run, of a session that took in any.
+    fn restore_position(&mut self, position: u64) {
+        let _ = position;
     }
 }
 
@@ -833,6 +843,13 @@ impl Inbox {
             Input::Followed(entry) => takes(&entry.journal),
             _ => true,
         })
+    }
+
+    /// Whether the oldest input [`Self::take`] takes at `mark`, of a session whose configuration
+    /// takes the journals `takes` says, is an entry of a followed journal.
+    fn next_is_entry(&self, mark: u64, takes: impl Fn(&str) -> bool) -> bool {
+        self.takeable(mark, takes)
+            .is_some_and(|index| matches!(self.queue[index], Input::Followed(_)))
     }
 
     /// Whether an envelope it holds waits for the reader to pass a position above `mark`.
@@ -2719,6 +2736,11 @@ where
         // docs/adr/0243, D2: the cursors the checkpoint keeps are the ones its next calls read.
         if let Some(loaded) = &loaded {
             machine.restore_cursors(loaded.checkpoint.pulled.clone());
+            // docs/adr/0116, "Amendment of 2026-12-25": and what `_x.position` reads is the
+            // greatest position of what it says the session took in.
+            if let Some(position) = loaded.checkpoint.followed.values().copied().max() {
+                machine.restore_position(position);
+            }
         }
         // docs/adr/0243, D6: a call made for an entry is named by the store the journal is in, the
         // machine and the position of the entry the session took last, which its checkpoint keeps.
@@ -3172,10 +3194,33 @@ where
         session: &mut Live<F::Machine, T, E>,
     ) -> Served {
         let key = slot.key.as_str();
+        // Whether what the machine was told before the next entry has run.
+        let mut settled = false;
         loop {
             if hold(&slot.lease).is_lost() {
                 return Served::Lost("its lease was not renewed".to_string());
             }
+            // docs/adr/0243, D5: an entry is handed in a run of its own, after what was posted to
+            // the machine, what came due and what its endpoint holds for it: they can leave the
+            // state that takes the entry's journal, and the entry then waits. Nor do they read the
+            // entry's position (docs/adr/0116, "Amendment of 2026-12-25"), which none of them
+            // knows of.
+            let entry_next = hold(&slot.inbox)
+                .next_is_entry(self.read_mark(), |journal| session.machine.takes(journal));
+            if entry_next && !settled {
+                settled = true;
+                let now = self.wall_now();
+                let calls = lock(&session.endpoint).take_calls();
+                if self.drive(key, session, calls, now) {
+                    session.last_active_ms = now;
+                    // It ended before the entry, which waits for the key's next session.
+                    if session.machine.finished() {
+                        return Served::Finished;
+                    }
+                }
+                continue;
+            }
+            settled = false;
             // docs/adr/0243, D5: an entry of a journal the configuration does not take waits, and
             // what waits so once the run took what it could is counted held.
             let next = {

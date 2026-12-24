@@ -873,7 +873,7 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    entries out names the states it takes them in.
 2. **The pool tells the machine the entry before the run that takes it.** The host names the store, the machine and the
    entries the checkpoint keeps when it loads the session (`EngineState::follow`), and each entry as it hands it
-   (`EngineState::took_entry`), so a call the entry's own macrostep starts is made for that entry. The engine puts the
+   (`Engine::took_entry`), so a call the entry's own macrostep starts is made for that entry. The engine puts the
    entry in the request of every start of the call, the document's and a restore's alike
    (`HostInvokeRequest::carried`), and `seam_call_identity` writes D6's array from it. No saved state holds it: the
    entry cannot move while the call runs, and the checkpoint keeps it beside the state. A child session is given none,

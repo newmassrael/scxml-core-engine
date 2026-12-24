@@ -1285,7 +1285,7 @@ pub struct EngineState<P: StatePolicy> {
     /// What names the calls this machine makes for the entries of the journals
     /// it follows (docs/adr/0243, D6): given by the host
     /// ([`EngineState::follow`]), with the entry of each journal the session took
-    /// last, moved as it takes another ([`EngineState::took_entry`]). `None` for
+    /// last, moved as it takes another ([`Engine::took_entry`]). `None` for
     /// a machine that follows none, and for a child session, whose journal its
     /// root follows. Not part of a saved state.
     #[cfg(feature = "std")]
@@ -1707,6 +1707,36 @@ impl<P: StatePolicy> Engine<P> {
             self.policy.follow_clock_in_children(self.state.core.clock);
         }
         opened
+    }
+
+    // ════════════════════════════════════════
+    // The journals the session follows (docs/adr/0114, D4)
+    // ════════════════════════════════════════
+
+    /// The session takes the entry at `position` of `journal` now: called by
+    /// the host between two turns, before it raises the entry's event. A call
+    /// the entry's macrostep starts is made for that entry (docs/adr/0243, D6),
+    /// and from the turn that takes it on `_x.position` reads the greatest
+    /// position the session took in (docs/adr/0116, "Amendment of 2026-12-25").
+    pub fn took_entry(&mut self, journal: &str, position: u64) {
+        #[cfg(feature = "std")]
+        {
+            if let Some(follower) = self.state.follower.as_mut() {
+                follower.taken.insert(journal.to_string(), position);
+            }
+        }
+        #[cfg(not(feature = "std"))]
+        let _ = journal;
+        self.policy.took_position(position);
+    }
+
+    /// Hold `position`, the greatest position of the entries the session took
+    /// in before the save this machine was restored from, which the host keeps
+    /// beside the saved state: what `_x.position` reads until the session takes
+    /// a later entry (docs/adr/0116, "Amendment of 2026-12-25"). Called by the
+    /// host that restored the machine, before it drives it.
+    pub fn restore_position(&mut self, position: u64) {
+        self.policy.took_position(position);
     }
 
     // ════════════════════════════════════════
@@ -4609,16 +4639,6 @@ impl<P: StatePolicy> EngineState<P> {
     #[cfg(feature = "std")]
     pub fn follow(&mut self, follower: crate::seam_call::Follower) {
         self.follower = Some(Box::new(follower));
-    }
-
-    /// The session takes the entry at `position` of `journal` now
-    /// (docs/adr/0243, D6): called by the host before it raises the entry's
-    /// event, so a call the entry's macrostep starts is made for that entry.
-    #[cfg(feature = "std")]
-    pub fn took_entry(&mut self, journal: &str, position: u64) {
-        if let Some(follower) = self.follower.as_mut() {
-            follower.taken.insert(journal.to_string(), position);
-        }
     }
 
     /// The entry a start of the call `waiting` is made for: the one the session

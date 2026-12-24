@@ -9291,3 +9291,16 @@ Landing: the commit that adds this section. `stdlib/engine/error_reason.scxml` g
 - A Rust pool with `sessions.position_from` judges what a machine bound over the store sends it by the same field as a
   request: it holds the envelope until its reader has passed the position, and refuses one that will not come. An
   envelope whose data hold that field for another meaning is now read for a position.
+
+## The host tells the policy the position a session took in (ADR 0116, amendment of 2026-12-25)
+
+Landing: the commit that adds this section, Rust alone.
+
+- `took_entry` is a method of `Engine` and no longer of `EngineState`: a host that names a call for a followed entry
+  itself calls `engine.took_entry(journal, position)` as before, on the engine. The pool and `Served` do.
+- `Engine::restore_position` hands a restored machine the greatest position its host kept beside the saved state.
+  `StatePolicy::took_position` and `SessionMachine::restore_position` are defaulted, so a policy and a session machine
+  written by hand compile as they are.
+- A pool hands a session a journal entry in a run of its own: what was posted to the machine, what came due and what its
+  endpoint held for it run first, and the entry then waits where they left the state that takes its journal (ADR 0243,
+  D5). A hand-written `SessionMachine` sees one more `run` with no calls before an entry.

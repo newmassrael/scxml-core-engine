@@ -141,7 +141,7 @@ pub struct WaitingSeamCall {
 /// the entry of each journal it took last. The host hands it to a machine it
 /// started or restored ([`EngineState::follow`](crate::EngineState::follow)),
 /// and then tells the machine of each entry before it hands it the entry
-/// ([`EngineState::took_entry`](crate::EngineState::took_entry)). Not part of
+/// ([`Engine::took_entry`](crate::Engine::took_entry)). Not part of
 /// a saved state: the host keeps the positions beside it, written with what
 /// each entry did.
 #[derive(Debug, Clone, PartialEq, Eq)]
