@@ -223,7 +223,7 @@ fn a_position_that_will_not_come_is_refused_to_the_session_that_asked() {
     for (n, after, detail) in [
         (1, "2", "above the journal's horizon, 1"),
         (2, "-1", "'after' is -1, which is no position"),
-        (3, r#""one""#, "'after' is no position"),
+        (3, r#""one""#, r#"'after' is "one", which is no position"#),
         (4, long.as_str(), "a number of 300000 characters"),
     ] {
         process.ask(&lobby, ("l1", n), ("deciders", "r1"), after);

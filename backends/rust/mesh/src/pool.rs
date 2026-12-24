@@ -4205,33 +4205,42 @@ fn remove_slot<M, T, E>(table: &mut Table<M, T, E>, slot: &Slot<M, T, E>) {
     }
 }
 
-/// The most characters of a number a refusal quotes it in: twice those of the last position.
+/// The most characters of what is no position a refusal quotes it in: twice those of the last one.
 const QUOTED_DIGITS: usize = 40;
 
 /// The position of a journal the field `field` of `text`, a JSON object, holds
 /// (docs/adr/0116, D5): `None` when it has no such field or holds `null` in it; refused when it
-/// holds anything but an unsigned integer that fits a position.
+/// holds anything but an unsigned integer that fits a position. The field is a `uint64`, which a
+/// machine writes as the text of its digits; a number is read too, as every payload's reader does.
 fn position_in(text: &str, field: &str) -> Result<Option<u64>, String> {
     let data = json::parse(text).map_err(|error| alloc::format!("its data is {error}"))?;
-    match data.member(field) {
-        None | Some(Value::Null) => Ok(None),
-        // Quoted only while it is short: a number is as long as its sender wrote it, and the
-        // refusal goes back to the sender in a text of its own bound.
-        Some(Value::Number(digits)) => digits.parse::<u64>().map(Some).map_err(|_| {
-            if digits.len() <= QUOTED_DIGITS {
-                alloc::format!("its field '{field}' is {digits}, which is no position of a journal")
-            } else {
-                alloc::format!(
-                    "its field '{field}' is a number of {} characters, which is no position of a \
-                     journal",
-                    digits.len()
-                )
-            }
-        }),
-        Some(_) => Err(alloc::format!(
-            "its field '{field}' is no position of a journal"
-        )),
+    let (digits, form) = match data.member(field) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Number(digits)) => (digits, "number"),
+        Some(Value::Text(digits)) => (digits, "text"),
+        Some(_) => {
+            return Err(alloc::format!(
+                "its field '{field}' is no position of a journal"
+            ))
+        }
+    };
+    // The parser takes a '+', which no writer of a 64-bit integer puts before its digits.
+    if let (Ok(position), false) = (digits.parse::<u64>(), digits.starts_with('+')) {
+        return Ok(Some(position));
     }
+    // Quoted only while it is short: a number and a text are as long as their sender wrote them,
+    // and the refusal goes back to the sender in a text of its own bound. A text is quoted with its
+    // control characters escaped, since the host writes the refusal in its log.
+    let held = if digits.len() > QUOTED_DIGITS {
+        alloc::format!("a {form} of {} characters", digits.chars().count())
+    } else if matches!(data.member(field), Some(Value::Text(_))) {
+        alloc::format!("{digits:?}")
+    } else {
+        digits.clone()
+    };
+    Err(alloc::format!(
+        "its field '{field}' is {held}, which is no position of a journal"
+    ))
 }
 
 /// The appends to queues `outgoing` makes (docs/adr/0182, D2), in its order.
@@ -5955,6 +5964,68 @@ mod tests {
             "saved once it released the reminder, the session waits for nothing"
         );
         assert!(second.due().is_empty());
+    }
+
+    /// docs/adr/0116, D5: a position is read as a 64-bit integer crosses, the text of its digits as
+    /// a machine writes one, or a number; absent and `null` are no position asked for, and anything
+    /// else is refused. Red for the first line if only a number is read: every request a generated
+    /// client sends with a position would be refused.
+    #[test]
+    fn a_position_is_read_as_a_64_bit_integer_crosses() {
+        let read = |after: &str| position_in(&alloc::format!(r#"{{"after":{after}}}"#), "after");
+        assert_eq!(read(r#""18446744073709551615""#), Ok(Some(u64::MAX)));
+        assert_eq!(read("7"), Ok(Some(7)));
+        assert_eq!(read("null"), Ok(None));
+        assert_eq!(position_in(r#"{"room":"r1"}"#, "after"), Ok(None));
+        for refused in [
+            r#""18446744073709551616""#,
+            r#""+7""#,
+            r#""""#,
+            r#""seven""#,
+            "-1",
+            "1.5",
+            "true",
+        ] {
+            assert!(read(refused).is_err(), "{refused}");
+        }
+    }
+
+    /// The refusal of a value that is no position quotes it while it is short, and names its length
+    /// past that, whichever form it came in. Red if either form is quoted whole, or a text as it
+    /// stands: a client would choose the length of what the host logs and of what it is answered,
+    /// or write a line of its own there.
+    #[test]
+    fn a_refused_position_is_quoted_only_while_it_is_short() {
+        let refused = |after: &str| {
+            position_in(&alloc::format!(r#"{{"after":{after}}}"#), "after")
+                .expect_err("no position of a journal")
+        };
+        let (short, long) = ("9".repeat(QUOTED_DIGITS), "9".repeat(QUOTED_DIGITS + 1));
+        for (value, quoted) in [
+            (short.clone(), short.clone()),
+            (
+                alloc::format!(r#""{short}""#),
+                alloc::format!(r#""{short}""#),
+            ),
+            (r#""7\n8""#.to_string(), r#""7\n8""#.to_string()),
+        ] {
+            assert_eq!(
+                refused(&value),
+                alloc::format!("its field 'after' is {quoted}, which is no position of a journal")
+            );
+        }
+        for (value, form) in [
+            (long.clone(), "number"),
+            (alloc::format!(r#""{long}""#), "text"),
+        ] {
+            assert_eq!(
+                refused(&value),
+                alloc::format!(
+                    "its field 'after' is a {form} of 41 characters, which is no position of a \
+                     journal"
+                )
+            );
+        }
     }
 
     /// An envelope whose key cannot be read names no session: a request is
