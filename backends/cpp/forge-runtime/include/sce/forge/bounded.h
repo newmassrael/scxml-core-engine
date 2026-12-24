@@ -76,12 +76,17 @@ struct MakesCopies<L, std::void_t<decltype(L(std::declval<std::size_t>(), std::d
     : std::true_type {};
 
 /// Whether `L` is made from the iterators of `M`: an owning list made as a
-/// copy of what another list holds.
+/// copy of what another list holds. The construction is asked of
+/// `std::is_constructible` and not written in the specialization: GCC 8 reports
+/// one a view refuses there as an error, and does not leave the specialization
+/// out.
 template <typename L, typename M, typename = void> struct CopiesFrom : std::false_type {};
 
 template <typename L, typename M>
-struct CopiesFrom<L, M, std::void_t<decltype(L(std::declval<const M &>().begin(), std::declval<const M &>().end()))>>
-    : std::true_type {};
+struct CopiesFrom<L, M,
+                  std::void_t<decltype(std::declval<const M &>().begin()), decltype(std::declval<const M &>().end())>>
+    : std::is_constructible<L, decltype(std::declval<const M &>().begin()), decltype(std::declval<const M &>().end())> {
+};
 
 /// Whether `L` is a text: a list of `char`, which a `Bounded` holds only where
 /// it is well-formed UTF-8, as a codec's `string` field is (docs/adr/0077 §3).

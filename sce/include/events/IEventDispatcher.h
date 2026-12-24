@@ -236,6 +236,4 @@ public:
     virtual size_t forcePoll() = 0;
 };
 
-;
-
 }  // namespace SCE
