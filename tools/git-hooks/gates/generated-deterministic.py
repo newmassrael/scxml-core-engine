@@ -13,6 +13,9 @@
 # `a_declared_tree_reproduces_its_committed_tree`.
 {
     "local": ["tools/codegen/**", "stdlib/**"],
+    # The generator that runs the actions is the one `codegen-build` leaves; the
+    # comparer is a build of the same crate this gate makes itself.
+    "deps": ["codegen-build"],
     "builds": ["sce-codegen"],
     "no_ci_reason": "it compares against the fleet's action cache, which no "
                     "hosted runner reaches (a site's REAPI instance, read "
@@ -34,10 +37,10 @@
     # 1s, the median of its last ten landing runs in the integrator's
     # timings.tsv (2026-11-28), when a plan still held the gate with nothing to
     # compare. No run that compares has been timed, since none can happen
-    # before a fleet cache does. It builds the generator twice (the comparer in
-    # a target directory of its own) and runs every declared tree's actions,
-    # about what `regen-reproduces` costs, which is `ci_only` for it; the first
-    # one read says whether this gate fits a push.
+    # before a fleet cache does. It builds the comparer in a target directory of
+    # its own beside the generator it depends on, and runs every declared tree's
+    # actions, about what `regen-reproduces` costs, which is `ci_only` for it;
+    # the first one read says whether this gate fits a push.
     "cost_s": 1,
     "summary": "every action agrees with the fleet's entry of its key",
     "cache": False,
@@ -45,8 +48,8 @@
                        "are when it runs, which move without any commit",
     "inputs": None,
     "commits": [],
-    # Both of the run that compares: it builds the generator, twice and one
-    # build after the other, each in a target of its own (`PEAK_GENERATOR_BUILD`
+    # Both of the run that compares: it builds the comparer, the generator's
+    # crate and one feature more, in a target of its own (`PEAK_GENERATOR_BUILD`
     # in gate_table.py).
     "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,

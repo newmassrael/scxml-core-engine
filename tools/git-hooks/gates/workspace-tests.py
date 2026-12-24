@@ -301,6 +301,12 @@
         # a repository of its own and runs.
         "scripts/generated_diff.sh",
         "scripts/lib/sce_codegen.sh",
+        # The build of the generator that is given to other runs, and the
+        # library that keeps a machine's paths out of it, which
+        # `codegen_binary_resolution` copies into a repository of its own and
+        # runs.
+        "scripts/build_codegen_product.sh",
+        "scripts/lib/reproducible_paths.sh",
         # The release pipeline's declaration of its packages and its
         # reader, which `a_release_declares_its_packages_by_their_trees`
         # holds to the tree manifests.

@@ -864,6 +864,147 @@ fn the_shell_locator_provides_the_built_generator_to_a_build_that_finds_its_own(
     }
 }
 
+/// What one run of `scripts/build_codegen_product.sh` left.
+struct ProductBuild {
+    ok: bool,
+    stderr: String,
+    /// What `bin/sce-codegen` holds afterwards, when there is one.
+    product: Option<String>,
+    /// What cargo was run with: its words, and `CARGO_INCREMENTAL`.
+    cargo: String,
+}
+
+/// Run the script that builds the generator to be given to other runs, in a
+/// checkout of its own that holds one from before. The stand-in for cargo
+/// records what it was run with and leaves a program that carries `names` and
+/// answers `verify-generator` with `status`; `<home>` and `<checkout>` in
+/// `names` stand for Cargo's home and the checkout.
+fn build_the_product(names: &str, status: i32) -> ProductBuild {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    // Links resolved, as git names the root it is asked for.
+    let scratch = std::fs::canonicalize(scratch.path()).expect("the scratch directory resolves");
+    let checkout = scratch.join("checkout");
+    let home = scratch.join("cargo-home");
+    let shims = scratch.join("shims");
+    let record = scratch.join("cargo-ran");
+    for dir in [
+        &checkout.join("scripts/lib"),
+        &checkout.join("bin"),
+        &checkout.join("target/debug"),
+        &home,
+        &shims,
+    ] {
+        std::fs::create_dir_all(dir).expect("create the checkout");
+    }
+    for file in [
+        "scripts/build_codegen_product.sh",
+        "scripts/lib/sce_codegen.sh",
+        "scripts/lib/reproducible_paths.sh",
+    ] {
+        std::fs::copy(repo_root().join(file), checkout.join(file)).expect("copy the script");
+    }
+    let made = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(&checkout)
+        .status()
+        .expect("git runs");
+    assert!(made.success(), "git made no repository of the checkout");
+    let product = checkout.join("bin/sce-codegen");
+    common::executable::install_executable(&product, "#!/bin/sh\n# from before\nexit 0\n")
+        .expect("install the product from before");
+    let carried = names
+        .replace("<home>", &home.display().to_string())
+        .replace("<checkout>", &checkout.display().to_string());
+    common::executable::install_executable(
+        &shims.join("cargo"),
+        format!(
+            "#!/bin/sh\necho \"$* incremental=$CARGO_INCREMENTAL\" > '{record}'\n\
+             printf '#!/bin/sh\\n# %s\\necho the witness said no >&2\\nexit {status}\\n' '{carried}' \
+             > '{built}'\nchmod 755 '{built}'\n",
+            record = record.display(),
+            built = checkout.join("target/debug/sce-codegen").display(),
+        ),
+    )
+    .expect("install the stand-in for cargo");
+
+    let out = std::process::Command::new("bash")
+        .arg("scripts/build_codegen_product.sh")
+        .current_dir(&checkout)
+        .env("CARGO_HOME", &home)
+        .env_remove("SCE_CARGO_HOME_MAPPED")
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                shims.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .output()
+        .expect("bash runs the script");
+    ProductBuild {
+        ok: out.status.success(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        product: std::fs::read_to_string(&product).ok(),
+        cargo: std::fs::read_to_string(&record).unwrap_or_default(),
+    }
+}
+
+/// The generator handed to other runs is the program cargo built from the lock
+/// file, linked without its debug info and compiled without the incremental
+/// partition, in the place a run looks for a given one.
+#[test]
+fn the_product_is_the_generator_built_without_what_rests_on_the_checkout() {
+    let built = build_the_product("compiled from registry/src", 0);
+    assert!(built.ok, "the product was not built:\n{}", built.stderr);
+    let product = built
+        .product
+        .expect("the product is where it is looked for");
+    assert!(
+        product.contains("compiled from registry/src"),
+        "the product is not what this build made:\n{product}"
+    );
+    for word in [
+        "--locked",
+        "--bin sce-codegen",
+        "-C strip=debuginfo",
+        "incremental=0",
+    ] {
+        assert!(
+            built.cargo.contains(word),
+            "cargo was not given {word}: {}",
+            built.cargo
+        );
+    }
+}
+
+/// A generator that names the machine it was built on is not handed out, nor is
+/// one its readers would pass over, and neither leaves the one from before in
+/// its place.
+#[test]
+fn a_product_that_names_a_machine_or_answers_for_other_sources_is_not_handed_out() {
+    for (names, status, said) in [
+        ("<home>/registry/src/a.rs", 0, "names "),
+        ("<checkout>/sce-build/src/lib.rs", 0, "names "),
+        ("nothing", 20, "the witness said no"),
+    ] {
+        let built = build_the_product(names, status);
+        assert!(
+            !built.ok,
+            "a generator that carries {names} and answers {status} was handed out"
+        );
+        assert!(
+            built.stderr.contains(said),
+            "the refusal of one that carries {names} and answers {status} does not say why:\n{}",
+            built.stderr
+        );
+        assert_eq!(
+            built.product, None,
+            "the refusal of one that carries {names} and answers {status} left a product"
+        );
+    }
+}
+
 /// The Python locator hands back no generator that answers it was not built from
 /// the checkout it locates in, whether it found one a download left or one cargo
 /// just built, and hands back one that answers it was.

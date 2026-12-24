@@ -28,10 +28,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sce_gate_requires_subject
 read -r -a RANGES <<<"$SCE_GATE_CHANGE_RANGES"
 
-# `target/debug/sce-codegen` is built by `codegen-build`, which the registry
-# names as this gate's dependency.
+# The generator `codegen-build` left, which the registry names as this gate's
+# dependency.
+codegen="$(sce_gate_codegen)" \
+    || sce_gate_fail "could not provide sce-codegen, which judges the commits"
 status=0
-target/debug/sce-codegen formal isolation "${RANGES[@]}" || status=$?
+"$codegen" formal isolation "${RANGES[@]}" || status=$?
 case "$status" in
     0) ;;
     20) sce_gate_cannot_run "the commits of ${RANGES[*]} could not be read: is the history there?" ;;

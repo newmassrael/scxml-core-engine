@@ -57,27 +57,18 @@ sce_gate_on_exit "rm -f '$stripped'"
 objcopy --strip-debug "$codegen" "$stripped" \
     || sce_gate_cannot_run "objcopy could not strip the debug info of $codegen"
 
-# Whether file $1 holds text $2: 0 when it does, 1 when it does not; a file
-# that cannot be read ends the gate as one that could not run.
-holds() {
-    local rc=0
-    grep -a -F -q -e "$2" -- "$1" || rc=$?
-    ((rc <= 1)) || sce_gate_cannot_run "could not read $1"
-    return "$rc"
-}
-
 found=0
 IFS=: read -r -a cargo_homes <<<"$SCE_CARGO_HOME_MAPPED"
-for home in "${cargo_homes[@]}"; do
-    if holds "$codegen" "$home/"; then
-        sce_gate_error "$codegen names Cargo's home $home/: a crate was compiled without the mapping of scripts/lib/reproducible_paths.sh"
-        found=1
-    fi
-done
-for root in "$SCE_REPO_ROOT" "$(pwd -P)"; do
-    if holds "$stripped" "$root/"; then
-        sce_gate_error "$codegen names the checkout $root/ outside its debug info: a path fixed at compile time (env!(\"CARGO_MANIFEST_DIR\"), file!() of a file outside the workspace, include!() of a build script's output) reached what it carries"
-        found=1
-    fi
-done
+named="$(sce_paths_named_in "$codegen" "${cargo_homes[@]}")" \
+    || sce_gate_cannot_run "could not read $codegen"
+if [[ -n "$named" ]]; then
+    sce_gate_error "$codegen names Cargo's home (${named//$'\n'/, }): a crate was compiled without the mapping of scripts/lib/reproducible_paths.sh"
+    found=1
+fi
+named="$(sce_paths_named_in "$stripped" "$SCE_REPO_ROOT" "$(pwd -P)")" \
+    || sce_gate_cannot_run "could not read $stripped"
+if [[ -n "$named" ]]; then
+    sce_gate_error "$codegen names the checkout (${named//$'\n'/, }) outside its debug info: a path fixed at compile time (env!(\"CARGO_MANIFEST_DIR\"), file!() of a file outside the workspace, include!() of a build script's output) reached what it carries"
+    found=1
+fi
 ((found == 0)) || exit 1

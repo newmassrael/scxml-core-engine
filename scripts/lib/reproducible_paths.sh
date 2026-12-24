@@ -98,4 +98,24 @@ sce_map_cargo_home() {
     export SCE_CARGO_HOME_MAPPED="$mapped"
 }
 
+# What holds a file a build wrote to the above: print each directory after the
+# first argument that the file it names holds the path of, once and one a line,
+# and nothing when it holds none; return 2 for a file that cannot be read, which
+# says nothing of what it holds.
+sce_paths_named_in() {
+    local file="$1" dir rc asked=$'\n'
+    shift
+    for dir in "$@"; do
+        [[ "$asked" != *$'\n'"$dir"$'\n'* ]] || continue
+        asked+="$dir"$'\n'
+        rc=0
+        grep -a -F -q -e "$dir/" -- "$file" || rc=$?
+        case "$rc" in
+            0) printf '%s\n' "$dir" ;;
+            1) ;;
+            *) return 2 ;;
+        esac
+    done
+}
+
 sce_map_cargo_home

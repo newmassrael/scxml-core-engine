@@ -21,16 +21,17 @@
 # `a_declared_tree_reproduces_its_committed_tree` in the workspace suite.
 #
 # Two programs: the generator as every action key names it (default features
-# and `cli`), which runs the actions, and the comparer, built with
-# `remote-cache` besides into a target directory of its own so that it never
-# replaces the generator other gates run.
+# and `cli`), which runs the actions and which `codegen-build`, this gate's
+# dependency, left; and the comparer, built here with `remote-cache` besides
+# into a target directory of its own so that it never replaces the generator
+# other gates run.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 sce_gate_requires_subject
 
-cargo build --bin sce-codegen --features cli -p sce-build \
-    || sce_gate_fail "sce-codegen build"
+codegen="$(sce_gate_codegen)" \
+    || sce_gate_fail "could not provide sce-codegen, which runs the actions"
 cargo build --bin sce-codegen --features cli,remote-cache -p sce-build \
     --target-dir target/fleet-compare \
     || sce_gate_fail "sce-codegen build with the fleet's client"
@@ -42,5 +43,5 @@ done
 [[ ${#trees[@]} -gt 0 ]] || sce_gate_cannot_run "no tree manifest under tools/codegen/trees"
 
 target/fleet-compare/debug/sce-codegen fleet-compare "${trees[@]}" \
-    --generator target/debug/sce-codegen \
+    --generator "$codegen" \
     || sce_gate_fail "an action's result differs from the fleet's entry of the same key"
