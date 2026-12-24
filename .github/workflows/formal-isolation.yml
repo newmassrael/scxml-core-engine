@@ -13,8 +13,13 @@ name: Formal Isolation
 # range therefore starts at the commit of the last run of this workflow on the
 # branch that reached a verdict (`success` or `failure`), as
 # mutation-rounds.yml's does, and at the push's own `before` only when there is
-# none. A pull request's range is its base to its head. A dispatch has no range,
-# and the gate says so and skips.
+# none. A pull request's range is its base to its head. A dispatch names the
+# commit its range starts after, as its input `base`.
+#
+# A run that resolves no range, or one that holds no commit, FAILS. The gate
+# handed no commit skips, which is right for a hand that named it with nothing
+# to judge and wrong for a lane: until 2026-12-24 such a run ended green having
+# judged nothing. Its error says how to judge the commits it could not name.
 #
 # ## Why it runs in the host image
 #
@@ -101,6 +106,13 @@ on:
       - 'scripts/gates/formal-isolation.sh'
       - '.github/workflows/formal-isolation.yml'
   workflow_dispatch:
+    inputs:
+      base:
+        description: >-
+          The commit before the first one to judge, by an id or a name this
+          repository holds. The run judges every commit after it, up to the ref
+          it is dispatched on.
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -131,31 +143,48 @@ jobs:
       # and is passed over, so its commits fall inside the next range. The
       # listing is not caught: a failed `gh api` fails the step, because falling
       # back to `before` silently would drop the commits of a replaced run.
+      #
+      # The script reads the event through `env` alone, never as an expression
+      # written into it: a dispatcher's words are then data and no shell, and
+      # the registry's self-test runs the script as it stands here
+      # (`a-lane-that-judges-commits-has-commits-or-is-red`).
       - name: Resolve the range
         id: range
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          TIP: ${{ github.sha }}
+          PUSHED_FROM: ${{ github.event.before }}
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          DISPATCHED_BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
           base=""
-          case "${{ github.event_name }}" in
+          case "$EVENT" in
             push)
-              base=$(gh api "repos/${{ github.repository }}/actions/workflows/formal-isolation.yml/runs?branch=${{ github.ref_name }}&event=push&status=completed&per_page=100" \
+              base=$(gh api "repos/$REPOSITORY/actions/workflows/formal-isolation.yml/runs?branch=$BRANCH&event=push&status=completed&per_page=100" \
                 --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | .head_sha][0] // empty')
-              [ -n "$base" ] || base='${{ github.event.before }}'
+              [ -n "$base" ] || base="$PUSHED_FROM"
               ;;
-            pull_request) base='${{ github.event.pull_request.base.sha }}' ;;
+            pull_request) base="$PULL_REQUEST_BASE" ;;
+            workflow_dispatch) base="$DISPATCHED_BASE" ;;
           esac
+          by_hand="gh workflow run formal-isolation.yml --ref $BRANCH -f base=<the commit before the first one to judge>"
           # A new branch's `before` is all-zeroes, and a force-push can name a
-          # commit this clone does not have: no range resolves, and the gate
-          # says it was handed none.
-          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
-             && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "range=$base..${{ github.sha }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "no resolvable range"
-            echo "range=" >> "$GITHUB_OUTPUT"
+          # commit this clone does not have.
+          if ! start=$(git rev-parse --verify --quiet --end-of-options "$base^{commit}"); then
+            echo "::error title=No range to judge::This $EVENT names no commit of this clone to start after ('$base'), so nothing was judged. Judge its commits by hand: $by_hand"
+            exit 1
           fi
+          # The commits the judge reads: a merge is judged by those it brings.
+          commits=$(git rev-list --count --no-merges "$start..$TIP")
+          if [ "$commits" -eq 0 ]; then
+            echo "::error title=No commit to judge::$start..$TIP holds no commit, so nothing was judged. To judge the commits up to $TIP: $by_hand"
+            exit 1
+          fi
+          echo "range=$start..$TIP" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust Toolchain
         uses: ./.github/actions/install-rust
@@ -171,19 +200,14 @@ jobs:
         uses: ./.github/actions/gate-image
 
       # The range goes in as `--change-set`, as a push's plan hands it to the
-      # unit, and the runner hands it on to the gate. With no range the gate is
-      # named alone and says it was handed no commits. Each call is written out
-      # so that the line names its one gate in words a reader of the workflow
+      # unit, and the runner hands it on to the gate. There always is one here:
+      # the step above fails without. The call is written out so that the line
+      # names its one gate in words a reader of the workflow
       # (gate_registry_contract.rs) can take apart without expanding the shell.
       - name: Formal isolation gate
         env:
           RANGE: ${{ steps.range.outputs.range }}
-        run: |
-          if [ -n "$RANGE" ]; then
-            scripts/gate formal-isolation --change-set "$RANGE"
-          else
-            scripts/gate formal-isolation
-          fi
+        run: scripts/gate formal-isolation --change-set "$RANGE"
 
       # What the compile cache answered of this job, and what it could not
       # (.github/actions/compile-cache).

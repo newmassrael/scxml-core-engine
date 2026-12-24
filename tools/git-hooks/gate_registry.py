@@ -1137,6 +1137,24 @@ def environment(names, values: dict[str, str]):
                 os.environ[name] = value
 
 
+def fixture_git_environment():
+    """`environment` for a repository a case makes of its own: none of the
+    caller's git variables (a hook's name its repository) and no
+    configuration but an identity."""
+    return environment(
+        [name for name in os.environ if name.startswith("GIT_")],
+        {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+         "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+         "GIT_COMMITTER_NAME": "fixture",
+         "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
+
+
+def fixture_git(repository: Path, *words: str) -> str:
+    """What git answers in a repository a case made."""
+    return subprocess.run(["git", *words], cwd=repository, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
 def plan_params(values: dict[str, str]):
     """`environment` with bx's plan parameters set to `values` alone, none
     when it is empty."""
@@ -3697,7 +3715,11 @@ def name_audited(repo_root: Path, slugs) -> None:
 #   * the commits of a change (`RANGES_VARIABLE`): the ranges of a plan or of
 #     the run. A landing is of commits, so one handed none keeps the gate, whose
 #     unit then ends 3: that caller lost what it had to say, and a landing that
-#     judged no commit is not one that had none to judge;
+#     judged no commit is not one that had none to judge.
+#     OPEN since 2026-12-24: `PREPUSH_FULL=1` on an update to main is such a
+#     caller. The hook then asks for `--all --landing` before it has read the
+#     ranges of its refs, so `formal-isolation` ends 3, and the full run with
+#     it, whatever the push holds. Handing it those ranges is the repair;
 #   * a name its unit takes from its caller (`caller_env`), by the environment, and to a plan by `--given NAME` too:
 #     bx runs a plan with an environment of its own, so the push hook reads what
 #     its environment sets and says it in the plan's words (`run_gates`). The
@@ -3705,7 +3727,8 @@ def name_audited(repo_root: Path, slugs) -> None:
 #
 # A gate named by hand runs and says why it judges nothing. A plan of it is a
 # unit whose result is known, "not measured", so nothing waits for a machine and
-# nothing passes.
+# nothing passes. A lane that names one hands it what it judges or fails, since a
+# lane that skips is green (`commitless_lane_failures`, for a gate of commits).
 #
 # Such a gate is nobody's dependency, discharges no obligation and judges no
 # action's check or oracle (`subject_failures`): each of those reads a gate that
@@ -3824,6 +3847,38 @@ def subject_failures(table, script_of, check_actions=None) -> list[str]:
                             f"may have nothing to judge, so the action would be "
                             f"judged by nothing")
     return failures
+
+
+def commitless_lane_failures(workflows: dict[str, list[str]],
+                             table) -> tuple[list[str], int]:
+    """Each line of `workflows` that runs a gate of `table` with nothing to
+    judge without the commits of a change and may leave it none, each one
+    sentence, and how many such lines there are. The gate skips there, and the
+    lane ends green having judged nothing."""
+    failures, calls = [], 0
+    for slug in sorted(s for s, spec in table.items() if RANGES_VARIABLE
+                       in spec.get("nothing_to_judge_without", {})):
+        for rel, lines in sorted(workflows.items()):
+            for i, line in enumerate(lines):
+                words = line.split()
+                if line.lstrip().startswith("#") or "scripts/gate" not in words:
+                    continue
+                words = words[words.index("scripts/gate") + 1:]
+                if slug not in words:
+                    continue
+                calls += 1
+                if "--change-set" not in words[:-1]:
+                    failures.append(
+                        f"{rel}:{i + 1} runs {slug} and hands it no commits "
+                        f"(--change-set <base>..<head>), so it skips and the "
+                        f"lane is green with nothing judged")
+                start, end = step_bounds(lines, i)
+                if step_values(lines[start:end], "if"):
+                    failures.append(
+                        f"{rel}:{i + 1} runs {slug} in a step with an `if:`, "
+                        f"which leaves the lane green where it is false; fail "
+                        f"the step that found no commits instead")
+    return failures, calls
 
 
 # ── A gate that ends early says which of two ends it is ───────────
@@ -6000,6 +6055,33 @@ def step_values(step: list[str], key: str) -> list[str]:
             values.append(nxt.strip())
         return values
     return []
+
+
+def step_script(lines: list[str], name: str) -> tuple[set[str], str]:
+    """The step `name` of a workflow as a shell is given it: the variables its
+    `env:` sets, and its `run: |` script. Raises `ValueError` where the
+    workflow has no such step or the step no such script."""
+    at = next((i for i, line in enumerate(lines)
+               if line.strip() == f"- name: {name}"), None)
+    if at is None:
+        raise ValueError(f"no step is named {name!r}")
+    start, end = step_bounds(lines, at)
+    step = lines[start:end]
+    opens = next((i for i, line in enumerate(step)
+                  if re.match(r"^\s*run:\s*\|\s*$", line)), None)
+    if opens is None:
+        raise ValueError(f"the step {name!r} has no `run: |` script")
+    outer = len(step[opens]) - len(step[opens].lstrip())
+    script = []
+    for line in step[opens + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= outer:
+            break
+        script.append(line)
+    indent = min((len(line) - len(line.lstrip()) for line in script
+                  if line.strip()), default=0)
+    variables = {value.split(":", 1)[0] for value in step_values(step, "env")
+                 if not value.startswith("#")}
+    return variables, "\n".join(line[indent:] for line in script) + "\n"
 
 
 HASHED_FILES = re.compile(r"hashFiles\(([^)]*)\)")
@@ -14160,17 +14242,11 @@ def self_test(repo_root: Path) -> int:
     # with none of the caller's git variables (a hook's name its repository);
     # and once through the command line, over this checkout's HEAD.
     cases += 1
-    with tempfile.TemporaryDirectory() as scratch, environment(
-            [name for name in os.environ if name.startswith("GIT_")],
-            {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-             "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
-             "GIT_COMMITTER_NAME": "fixture",
-             "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}):
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
         history = Path(scratch)
 
         def history_git(*words):
-            return subprocess.run(["git", *words], cwd=history, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return fixture_git(history, *words)
 
         history_git("init", "-q")
         empty_tree = history_git("write-tree")
@@ -14608,6 +14684,137 @@ def self_test(repo_root: Path) -> int:
                     f"nothing-to-judge: the gate library, for {slug} given "
                     f"{values}, ended {ran.returncode}, not {wanted}: "
                     f"{ran.stderr.strip()}")
+
+    # a-lane-that-judges-commits-has-commits-or-is-red. The lane of a gate with
+    # nothing to judge without the commits of a change hands it some or fails
+    # ("A gate with nothing to judge"). Two readings: the lines of every
+    # workflow that run such a gate, and lines of the case's own; and the step
+    # that resolves a lane's range, run as it stands in the workflow over a
+    # repository made here, with a `gh` that gives the listing's answer, for
+    # each event and each way its base can be missing. Red when a call hands the
+    # gate no commits or can be passed over, when a run that found no commit
+    # ends 0, or when the step takes a word of the event as shell.
+    cases += 1
+    lanes = workflow_texts(repo_root)
+    found, calls = commitless_lane_failures(lanes, GATES)
+    failures.extend(f"lane-commits: {f}" for f in found)
+    if calls < len(of_commits):
+        failures.append(f"lane-commits: the workflows run the gates of commits "
+                        f"{sorted(of_commits)} on {calls} line(s), so the scan "
+                        f"reads less than one lane of each")
+    for label, step, wanted in (
+            ("a gate handed commits",
+             ['run: scripts/gate probe --change-set "$RANGE"'], []),
+            ("a gate named alone", ["run: scripts/gate probe"], ["no commits"]),
+            ("an option with no commits after it",
+             ["run: scripts/gate probe --change-set"], ["no commits"]),
+            ("a step that may be passed over",
+             ["if: steps.range.outputs.range != ''",
+              'run: scripts/gate probe --change-set "$RANGE"'], ["an `if:`"]),
+            ("another gate", ["run: scripts/gate other"], []),
+            ("a comment", ["# scripts/gate probe skips", "run: true"], [])):
+        found, _ = commitless_lane_failures(
+            {"lane.yml": ["      - name: a step", *(f"        {s}" for s in step)]},
+            {"probe": ranges_gate, "other": {}})
+        if len(found) != len(wanted) \
+                or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"lane-commits: {label} gave {found}, not {wanted}")
+
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+        history, tools = Path(scratch, "history"), Path(scratch, "bin")
+        history.mkdir()
+        tools.mkdir()
+        listing = tools / "gh"
+        listing.write_text('#!/bin/sh\nprintf \'%s\' "$PROBE_LISTING"\n'
+                           'exit "$PROBE_GH_ENDS"\n', encoding="utf-8")
+        listing.chmod(0o755)
+        fixture_git(history, "init", "-q")
+        empty_tree = fixture_git(history, "write-tree")
+        root = fixture_git(history, "commit-tree", empty_tree, "-m", "root")
+        middle = fixture_git(history, "commit-tree", empty_tree, "-p", root,
+                             "-m", "middle")
+        tip = fixture_git(history, "commit-tree", empty_tree, "-p", middle,
+                          "-m", "tip")
+        fixture_git(history, "update-ref", "refs/heads/lane", tip)
+        taken = Path(scratch, "taken")
+        event = {"GH_TOKEN": "none", "REPOSITORY": "owner/name", "BRANCH": "lane",
+                 "TIP": tip, "EVENT": "", "PUSHED_FROM": "",
+                 "PULL_REQUEST_BASE": "", "DISPATCHED_BASE": ""}
+        no_range, no_commit = "No range to judge", "No commit to judge"
+        asked = (
+            ("a push after a verdict", {"EVENT": "push", "PROBE_LISTING": root,
+                                        "PUSHED_FROM": middle}, root, None),
+            ("a push with no verdict before it",
+             {"EVENT": "push", "PUSHED_FROM": middle}, middle, None),
+            ("a push of a new branch",
+             {"EVENT": "push", "PUSHED_FROM": "0" * 40}, None, no_range),
+            ("a push from a commit the clone lacks",
+             {"EVENT": "push", "PUSHED_FROM": "f" * 40}, None, no_range),
+            ("a push whose listing failed",
+             {"EVENT": "push", "PUSHED_FROM": middle, "PROBE_GH_ENDS": "4"},
+             None, ""),
+            ("a push of the commit already judged",
+             {"EVENT": "push", "PROBE_LISTING": tip}, None, no_commit),
+            ("a pull request",
+             {"EVENT": "pull_request", "PULL_REQUEST_BASE": root}, root, None),
+            ("a pull request that names no base", {"EVENT": "pull_request"}, None,
+             no_range),
+            ("a dispatch by a commit's id",
+             {"EVENT": "workflow_dispatch", "DISPATCHED_BASE": middle}, middle,
+             None),
+            ("a dispatch by a name",
+             {"EVENT": "workflow_dispatch", "DISPATCHED_BASE": "lane~2"}, root,
+             None),
+            ("a dispatch that names no base", {"EVENT": "workflow_dispatch"},
+             None, no_range),
+            ("a dispatch by an option",
+             {"EVENT": "workflow_dispatch", "DISPATCHED_BASE": "--all"}, None,
+             no_range),
+            ("a dispatch by a word of shell",
+             {"EVENT": "workflow_dispatch",
+              "DISPATCHED_BASE": f"$(touch {taken})'; touch {taken}; '"}, None,
+             no_range),
+            ("a dispatch from its own tip",
+             {"EVENT": "workflow_dispatch", "DISPATCHED_BASE": "lane"}, None,
+             no_commit),
+            ("an event the lane does not know",
+             {"EVENT": "schedule", "PUSHED_FROM": middle}, None, no_range))
+        for rel in sorted({f".github/workflows/{name}" for slug in of_commits
+                           for name in GATES[slug].get("workflows", [])}):
+            try:
+                variables, script = step_script(lanes.get(rel, []),
+                                                "Resolve the range")
+            except ValueError as exc:
+                failures.append(f"lane-commits: {rel}: {exc}, so nothing says "
+                                f"which commits it judges")
+                continue
+            if variables != set(event) or "${{" in script:
+                failures.append(
+                    f"lane-commits: {rel} resolves its range from "
+                    f"{sorted(variables)}, and this case gives {sorted(event)}; "
+                    f"its script reads an event through `env` alone")
+                continue
+            for label, values, base, said in asked:
+                resolved = Path(scratch, "resolved")
+                resolved.write_text("", encoding="utf-8")
+                ran = subprocess.run(
+                    ["bash", "-e", "-c", script], cwd=history, check=False,
+                    capture_output=True, text=True,
+                    env={**os.environ, **event, "PROBE_LISTING": "",
+                         "PROBE_GH_ENDS": "0", **values,
+                         "GITHUB_OUTPUT": str(resolved),
+                         "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+                wrote = resolved.read_text(encoding="utf-8")
+                right = (ran.returncode == 0 and wrote == f"range={base}..{tip}\n"
+                         if said is None else
+                         ran.returncode != 0 and not wrote and said in ran.stdout)
+                if not right or taken.exists():
+                    failures.append(
+                        f"lane-commits: {rel}, for {label}, ended "
+                        f"{ran.returncode} and resolved {wrote.strip()!r}, not "
+                        + (f"{base}..{tip}" if said is None else
+                           f"red with no range, saying {said!r}")
+                        + f": {(ran.stdout + ran.stderr).strip()}")
 
     # every-rust-toolchain-is-declared-pinned-and-named-by-its-units. The
     # tables, the pins, the packages' rust-version lines and the units that
