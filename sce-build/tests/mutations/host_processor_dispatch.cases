@@ -156,12 +156,16 @@ edit("backends/rust/runtime/src/host_processor.rs",
                 token,
                 request: request.clone(),
                 for_a_person: acting.is_some(),
+                _seam_call: (processor_type == SEAM_INVOKE_TYPE)
+                    .then(|| self.tree_invokers.seam_call_started()),
             },
         );""",
      """        let _ = StartedInvoke {
             token,
             request: request.clone(),
             for_a_person: acting.is_some(),
+            _seam_call: (processor_type == SEAM_INVOKE_TYPE)
+                .then(|| self.tree_invokers.seam_call_started()),
         };""")
 PY
 

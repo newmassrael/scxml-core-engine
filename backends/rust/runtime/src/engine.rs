@@ -4131,6 +4131,15 @@ impl<P: StatePolicy> EngineState<P> {
         self.tree_inboxes.taken()
     }
 
+    /// Whether a call of a seam that waits (docs/adr/0243, D1) that a session of
+    /// this machine's tree started is running: the runner answers it to this
+    /// engine alone, so a host that lets the engine go before the answer came
+    /// has the call start again where it restores the state.
+    #[cfg(feature = "std")]
+    pub fn runs_seam_calls(&self) -> bool {
+        self.host_processors.tree_invokers().running_seam_calls() > 0
+    }
+
     /// How many macrosteps ran on a scheduler-driven machine before any
     /// [`tick`](Engine::tick).
     ///

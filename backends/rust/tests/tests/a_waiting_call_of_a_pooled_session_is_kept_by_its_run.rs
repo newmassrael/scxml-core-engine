@@ -6,6 +6,8 @@
 //! answered reaches the machine through its inbox and not through the pool, so
 //! the pool learns of it from the run that takes it in. That run is saved as
 //! any other is, and with it the page a pull took and the cursor past it (D2).
+//! Until it, the pool keeps the session in memory, however long the call runs,
+//! since the answer reaches no other machine.
 //!
 //! The machine is the `watcher` of
 //! `a_pulled_page_is_taken_in_with_the_cursor_past_it.rs`, generated under
@@ -185,6 +187,10 @@ impl Clock {
     fn at(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
     }
+
+    fn advance(&self, ms: u64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+    }
 }
 
 impl Environment for Clock {
@@ -264,18 +270,19 @@ const DEPLOYED: Machine = Machine {
     }),
 };
 
-/// The pool, its store, the runner that holds its calls, and how often its key
-/// was to be run for what the inbox took.
+/// The pool, its store and clock, the runner that holds its calls, and how
+/// often its key was to be run for what the inbox took.
 struct Watched {
     pool: Pool<Served<Policy, Watching>, Silent, Clock>,
     store: MemoryStore,
+    clock: Clock,
     runner: Holding,
     woken: Arc<AtomicUsize>,
 }
 
 /// A pool of the watcher over a store of its own, its link up.
 fn watched() -> Watched {
-    let store = MemoryStore::new();
+    let (store, clock) = (MemoryStore::new(), Clock::new());
     let (runner, woken) = (Holding::default(), Arc::new(AtomicUsize::new(0)));
     let pool = Pool::new(
         DEPLOYED,
@@ -290,13 +297,14 @@ fn watched() -> Watched {
         }),
         Arc::new(store.of_machine(WATCHER)),
         Silent,
-        Clock::new(),
+        clock.clone(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
     Watched {
         pool,
         store,
+        clock,
         runner,
         woken,
     }
@@ -378,5 +386,39 @@ fn the_run_that_takes_a_calls_answer_in_is_saved_with_the_page_it_took() {
     // A run that takes nothing in writes nothing.
     watched.pool.run(KEY);
     assert_eq!(watched.saved().sequence, answered.sequence);
+    assert!(watched.pool.take_errors().is_empty());
+}
+
+/// docs/adr/0243, D1: a session whose call runs is not idle, so the pool keeps
+/// it past `idle_ms` and names no moment to let it go, and once the answer was
+/// taken in it is let go as any idle session is. Red if the pool lets the
+/// session go while its call runs (`Pool::is_quiet` not reading
+/// `runs_seam_calls`): the answer then finds no engine, and nothing brings the
+/// session back before the call's deadline. Red if `Pool::next_wake_ms` names
+/// the idle moment of a session `evict_idle` keeps, for a host that sleeps by it
+/// is woken without end.
+#[test]
+fn a_session_stays_in_memory_while_its_call_runs() {
+    let watched = watched();
+    let call = watched.ask(1);
+    watched.clock.advance(2 * IDLE_MS);
+    assert!(watched.pool.evict_idle().is_empty(), "its call runs");
+    assert!(watched.pool.is_live(KEY));
+    let next = watched.pool.next_wake_ms().expect("a lease to renew");
+    assert!(
+        next > watched.clock.at(),
+        "nothing is to be done now: woken at {next}, and it is {}",
+        watched.clock.at()
+    );
+
+    assert!(
+        call.run(),
+        "the inbox of the session it kept takes the answer"
+    );
+    watched.pool.run(KEY);
+    assert_eq!(watched.saved().state.current, "idle");
+    assert_eq!(watched.entries(), 1);
+    watched.clock.advance(IDLE_MS);
+    assert_eq!(watched.pool.evict_idle(), [KEY.to_string()], "idle now");
     assert!(watched.pool.take_errors().is_empty());
 }

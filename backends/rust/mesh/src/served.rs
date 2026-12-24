@@ -294,4 +294,10 @@ where
     fn takes(&self, journal: &str) -> bool {
         self.engine.takes(journal)
     }
+
+    /// Whether a call of a seam that waits, of any session of the engine's tree, is running
+    /// (docs/adr/0243, D1).
+    fn runs_seam_calls(&self) -> bool {
+        self.engine.runs_seam_calls()
+    }
 }

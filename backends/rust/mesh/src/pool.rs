@@ -315,6 +315,16 @@ pub trait SessionMachine: Send {
         let _ = journal;
         true
     }
+
+    /// Whether a call of a seam that waits, which a session of its tree started, is running
+    /// (docs/adr/0243, D1): the generated machine's `EngineState::runs_seam_calls`. What the call
+    /// answers reaches this machine alone, so the pool keeps the session in memory while one runs:
+    /// let go, it would leave the answer to a machine that is gone, and the call to a restore only
+    /// the call's deadline, or another input of the key, brings. A machine that makes no such call
+    /// has none running.
+    fn runs_seam_calls(&self) -> bool {
+        false
+    }
 }
 
 /// The endpoint a session's machine is registered with
@@ -2090,7 +2100,10 @@ where
             if let Some(due) = session.earliest_due {
                 at(due);
             }
-            if lock(&session.endpoint).is_quiet() {
+            // The session [`Self::evict_idle`] would let go of, and no other: a moment named for one
+            // it keeps (an entry of a followed journal that waits, docs/adr/0243, D5; a call that
+            // runs, D1) would wake the host again and again once it passed.
+            if self.is_quiet(&slot, session) {
                 at(session.last_active_ms.saturating_add(self.sessions.idle_ms));
             }
         }
@@ -2329,9 +2342,13 @@ where
     }
 
     /// Whether `session` holds nothing a later call acts on: its inbox is
-    /// empty and its endpoint is quiet ([`Endpoint::is_quiet`]).
+    /// empty, its endpoint is quiet ([`Endpoint::is_quiet`]), and no call of a
+    /// seam that waits runs whose answer only its machine would take
+    /// ([`SessionMachine::runs_seam_calls`]).
     fn is_quiet(&self, slot: &Slot<F::Machine, T, E>, session: &Live<F::Machine, T, E>) -> bool {
-        hold(&slot.inbox).is_empty() && lock(&session.endpoint).is_quiet()
+        hold(&slot.inbox).is_empty()
+            && lock(&session.endpoint).is_quiet()
+            && !session.machine.runs_seam_calls()
     }
 
     /// Tell what became of `input`, an envelope for `key` that no session

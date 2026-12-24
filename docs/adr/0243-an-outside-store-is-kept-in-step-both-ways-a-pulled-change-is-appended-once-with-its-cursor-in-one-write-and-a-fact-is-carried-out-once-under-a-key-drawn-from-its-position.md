@@ -741,6 +741,12 @@ What building the order of work decided that the decisions above leave open, eac
    `the_reference_hosts_threads_start_a_call_again_after_a_restore` saves a machine while its body waits on the world
    and restores it, and the threads start the call again under the identity it had;
    `a_call_cancelled_before_a_thread_begins_it_is_never_run` holds the cancel to the one session it names.
+8. **A pooled session stays in memory while its call runs.** The runner answers the engine that started the call and no
+   other, so a pool that let an idle session go would leave the answer to a machine that is gone, and the call to a
+   restore that only its deadline, or another input of the key, brings. So a session of a tree with such a call
+   running (`EngineState::runs_seam_calls`, counted by the marks its starts hold) is not idle, however long the call
+   runs, and `sessions.max_live` does not put it out either; a stop saves it with the call running, which the next
+   process starts again. `a_session_stays_in_memory_while_its_call_runs` in `sce-rust-tests` holds it.
 
 **Step 4, the pull** (`sce-build`'s seam reader, the call's judge and the Rust unit and machine; `sce-rust-runtime`'s
 `seam_call` and engine; `sce-rust-mesh`'s checkpoint and pool; held by
@@ -827,7 +833,9 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
    machine answers by `EngineState::takes` from its policy's `TAKES`). The inbox's bound holds the reader at the key
    as before (ADR 0116, D5).
 2. **A session that holds a waiting entry stays in memory.** A session is dropped from memory only with an empty
-   inbox, so one that holds an entry its configuration does not take keeps its place until it takes it; a stopping
+   inbox, so one that holds an entry its configuration does not take keeps its place until it takes it, and the
+   moment the host is to wake at (`Pool::next_wake_ms`) names no idle moment of it, since one that passed would wake
+   the host without end (`a_session_that_holds_an_entry_names_no_idle_moment`); a stopping
    pool does not run for such an entry, and the reader of the next process hands it again from the mark. Saving such
    a session and dropping it would need its checkpoint to say which journals its configuration takes, so that a
    reader could hold the entry without waking it; that is left for when a follower that waits long is measured.

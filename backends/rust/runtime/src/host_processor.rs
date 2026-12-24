@@ -648,12 +648,27 @@ impl std::error::Error for HostInvokeEndRefusal {}
 /// host gave the root its runner ([`crate::Engine::serve_seam_calls`]): each
 /// session that makes such a call is served by an invoker of its own over its
 /// own host, and every one hands its calls to that runner (docs/adr/0243, D1).
+/// It counts the starts of those calls still running, of any session of the
+/// tree ([`crate::EngineState::runs_seam_calls`]).
 ///
 /// [`EngineState::register_invoker`]: crate::EngineState::register_invoker
 #[derive(Clone, Default)]
 pub struct TreeInvokers {
     handlers: std::sync::Arc<std::sync::Mutex<HashMap<String, HostInvokeHandler>>>,
     seam_serving: SeamServingSlot,
+    seam_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// The mark of one start of a call of a seam that waits, counted among its
+/// tree's while it is held: kept beside the start it marks, so a start that
+/// ends in any way, its engine dropped with it, is counted no longer.
+#[derive(Debug)]
+pub(crate) struct RunningSeamCall(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for RunningSeamCall {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 /// Where a tree keeps the serving of its calls of seams that wait: empty until
@@ -687,6 +702,20 @@ impl TreeInvokers {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Count one more start of a call of a seam that waits, until its mark is
+    /// dropped.
+    fn seam_call_started(&self) -> RunningSeamCall {
+        self.seam_calls
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        RunningSeamCall(std::sync::Arc::clone(&self.seam_calls))
+    }
+
+    /// How many starts of calls of seams that wait run, of every session of
+    /// the tree.
+    pub(crate) fn running_seam_calls(&self) -> usize {
+        self.seam_calls.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -817,7 +846,7 @@ pub(crate) struct HostProcessorRegistry {
 
 /// A host-run invocation that was started and has neither completed nor been
 /// cancelled: the start's token and the request that made it.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct StartedInvoke {
     /// Which start this is ([`HostInvokeRequest::token`]).
     pub(crate) token: u64,
@@ -828,6 +857,9 @@ pub(crate) struct StartedInvoke {
     /// once it ends ([`crate::saved_state::save`]), and a restart is made for
     /// nobody.
     pub(crate) for_a_person: bool,
+    /// A start of a call of a seam that waits is counted among its tree's
+    /// while it runs; `None` for a start of any other type.
+    _seam_call: Option<RunningSeamCall>,
 }
 
 impl HostProcessorRegistry {
@@ -961,6 +993,8 @@ impl HostProcessorRegistry {
                 token,
                 request: request.clone(),
                 for_a_person: acting.is_some(),
+                _seam_call: (processor_type == SEAM_INVOKE_TYPE)
+                    .then(|| self.tree_invokers.seam_call_started()),
             },
         );
         let response = self

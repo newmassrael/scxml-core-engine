@@ -290,3 +290,34 @@ fn an_entry_that_waits_is_handed_again_by_the_next_process() {
     assert_eq!(next.level(Gauge::HeldEntries), 0, "nothing waits");
     assert!(pool.take_errors().is_empty());
 }
+
+/// D5: a session that holds an entry its configuration does not take is kept in memory past
+/// `idle_ms`, and the pool names no moment to let it go, while the session of another room, which
+/// holds nothing, is let go of. Red if `next_wake_ms` names the idle moment of the session it
+/// keeps: past it, a host that sleeps by the answer is woken without end.
+#[test]
+fn a_session_that_holds_an_entry_names_no_idle_moment() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b"), ("r2", "c")]);
+    let metrics = Arc::new(Recording::new());
+    let pool = takers(&store, &clock, &metrics);
+    follow_all(&pool);
+    assert_eq!(
+        metrics.level(Gauge::HeldEntries),
+        1,
+        "the second fact waits"
+    );
+    clock.advance(2_000);
+    assert_eq!(
+        pool.evict_idle(),
+        ["r2".to_string()],
+        "only r2 holds nothing"
+    );
+    let next = pool.next_wake_ms().expect("a lease to renew");
+    assert!(
+        next > clock.at(),
+        "nothing is to be done now: woken at {next}, and it is {}",
+        clock.at()
+    );
+    assert!(pool.take_errors().is_empty());
+}
