@@ -1,7 +1,0 @@
-value = "d92d927eb410f5b09a50bdbe56ba86bda2739d4e"
-at = 1798056260
-
-[[prefixes]]
-items = [987, 993, 990, 992, 994, 997, 1000]
-verdict = "derive-failed"
-said = "the derive actions regen-trees regen-embed-manifest: regen-trees was not measured; regen-embed-manifest failed (exit 1)"
