@@ -12,6 +12,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use sce_rust_crypto::ed25519::KeyPair;
 use sce_rust_crypto::keyring::Purpose;
 use sce_rust_crypto::Zeroizing;
 use sce_rust_host_features::destination::{AllowedDestination, DestinationPolicy, IpNetwork};
@@ -23,7 +24,7 @@ use sce_rust_host_http::{NetworkSettings, NetworkTransport};
 use sce_rust_mesh::https::server::{
     Authenticator, HttpsServer, KeyPins, Listening, PinStore, ServerSettings, StoredTokens,
 };
-use sce_rust_mesh::https::signature::{KeyPair, ResponseSigner};
+use sce_rust_mesh::https::signature::ResponseSigner;
 use sce_rust_mesh::peers::{HttpsAuthenticator, Machine, PeerLink};
 use sce_rust_mesh::pool::{Pool, PoolConfig, PoolConfigError};
 use sce_rust_mesh::queues::Queues;
@@ -250,6 +251,19 @@ impl Assembly {
             .sessions
             .is_some_and(|sessions| !sessions.subscribable.is_empty());
         let kept: Arc<dyn PoolStore> = store;
+        // A pool that publishes writes its values through a store of its own, which no point is
+        // wrapped around: a program asked to be watched there would say less than it did.
+        #[cfg(feature = "failpoints")]
+        if publishes && self.watched.is_some() {
+            return Err(Refusal::new(
+                exit::CONFIG,
+                format!(
+                    "{} publishes values, and no failpoint is on their store: unset {}",
+                    machine.name,
+                    crate::failpoints::VARIABLE
+                ),
+            ));
+        }
         #[cfg(feature = "failpoints")]
         let kept = crate::failpoints::watching(&self.watched, kept);
         let pool = if over_store {

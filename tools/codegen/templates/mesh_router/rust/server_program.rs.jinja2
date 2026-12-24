@@ -15,7 +15,11 @@
 //! GENERATED -- DO NOT EDIT. `sce-codegen orchestrate --deploy <deploy.yaml> --server {{ server }} --language rust`.
 //! Its one argument is the path of its configuration, whose JSON Schema is
 //! `{{ server }}.config.schema.json` beside this file.
-{% for module in modules %}
+
+// A machine, a codec and a peer table are written whole for whoever calls them, and a server calls
+// what its deployment reaches.
+{%- for module in modules %}
+#[allow(dead_code)]
 {%- if module.path %}
 #[path = "{{ module.path | escape_rust }}"]
 {%- endif %}
@@ -26,7 +30,7 @@ use sce_rust_server::declaration::Declaration;
 use sce_rust_server::{Assembly, Refusal};
 
 /// What the deployment declares of the server.
-static DECLARED: Declaration = Declaration {
+pub static DECLARED: Declaration = Declaration {
     name: "{{ server | escape_rust }}",
     lease_ttl_ms: {{ lease_ttl_ms }},
     renew_every_ms: {{ renew_every_ms }},
