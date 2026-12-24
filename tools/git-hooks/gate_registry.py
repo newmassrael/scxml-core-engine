@@ -915,10 +915,10 @@ def whole_tree_failures(table) -> list[str]:
 # covers what these gates read. `"CHANGES"`: the
 # commits the push publishes, for a gate that does its work per changed path
 # (it reads `SCE_GATE_CHANGED_FILE`). The plan puts each `--changed-in
-# <base>..<tip>` it was handed in the argv of every unit that runs such a gate,
-# and the runner hands the gate the set those ids name: two ids mean the same on
-# every machine the history reached, where the hook's path list is a file on
-# this one. A unit cannot find the set itself, since the checkout it runs in is
+# <base>..<tip>` it was handed, both ends as the ids they name (`plan_ranges`),
+# in the argv of every unit that runs such a gate, and the runner hands the
+# gate the set those ids name: two ids mean the same on every machine the
+# history reached, where the hook's path list is a file on this one. A unit cannot find the set itself, since the checkout it runs in is
 # a build machine's and its refs say nothing about the push. Measured
 # 2026-11-20: the first landing whose plan held `mutation-rounds` ran it as a
 # bare unit, the gate took its base from that checkout's upstream (a51553493c)
@@ -1117,12 +1117,12 @@ def land_plan_params(environ) -> tuple[str, str] | None:
 
 
 @contextlib.contextmanager
-def plan_params(values: dict[str, str]):
-    """This process's environment with bx's plan parameters set to `values`
-    alone (none when it is empty) while the block runs, and as it was after."""
-    saved = {name: os.environ.get(name) for name in LAND_PLAN_PARAMS}
+def environment(names, values: dict[str, str]):
+    """This process's environment with `values` set and every other name of
+    `names` unset while the block runs, and as it was after."""
+    saved = {name: os.environ.get(name) for name in {*names, *values}}
     try:
-        for name in LAND_PLAN_PARAMS:
+        for name in names:
             os.environ.pop(name, None)
         os.environ.update(values)
         yield
@@ -1132,6 +1132,13 @@ def plan_params(values: dict[str, str]):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def plan_params(values: dict[str, str]):
+    """`environment` with bx's plan parameters set to `values` alone, none
+    when it is empty."""
+    return environment(LAND_PLAN_PARAMS, values)
+
 
 # ── What `ci_only` means: audited after landing, never judged before ──
 #
@@ -4378,6 +4385,60 @@ def head_commit(repo_root: Path):
     return commit if done.returncode == 0 and COMMIT_ID.match(commit) else None
 
 
+# ── A plan names commits, never refs ──────────────────────────────
+#
+# A range reaches the plan as its caller names it, `origin/main..HEAD` as
+# readily as two ids, and what a unit carries (`--change-set`) is the ids those
+# names have where the plan is made. A name in a unit's argv is wrong twice.
+# The copy a unit runs in has the history and not the refs, so the unit ends 3
+# on every machine: measured 2026-12-24, `formal-isolation` planned from
+# `origin/main..HEAD` ended so on two machines ("origin/main is no commit this
+# checkout has"), and the set waited 80 minutes for a unit that could not pass.
+# And the argv is what the unit's kept pass is keyed under, so a pass kept for
+# `origin/main..HEAD` would be handed back once origin/main had moved, for
+# commits it never judged. The push hook names ids, so no landing was planned
+# so; a plan asked for by hand was. HEAD's id (`--at`, `head_commit`) is the
+# same rule, and `plan_units`, which writes both, refuses anything else.
+# `a-plan-names-commits-never-refs` in the self-test holds it.
+
+
+def commit_range(change: str) -> tuple[str, str]:
+    """The two ends of `<base>..<tip>`, as `change` spells them.
+
+    `ValueError` for any other shape: a missing end, a second `..`, and git's
+    `A...B`, which is what B changes since it left A and so another set than
+    `A..B`; `scripts/gate --plan --pre-land A..B` plans that one."""
+    base, dots, tip = change.partition("..")
+    if not (base and dots and tip) or tip.startswith(".") or ".." in tip:
+        raise ValueError(f"a range is <base>..<tip>, got {change!r}")
+    return base, tip
+
+
+def plan_ranges(repo_root: Path, changes) -> tuple[str, ...]:
+    """`changes`, each `<base>..<tip>` as a caller names it, with both ends as
+    the full ids of the commits they name in `repo_root` now.
+
+    `ValueError` for an end that names no commit there, with git's words for
+    why, and for what is no range (`commit_range`)."""
+    def git(*words):
+        return subprocess.run(["git", *words], cwd=repo_root, check=False,
+                              capture_output=True, text=True)
+
+    named = []
+    for change in changes:
+        ends = []
+        for end in commit_range(change):
+            found = git("rev-parse", "--verify", "--quiet", "--end-of-options",
+                        f"{end}^{{commit}}").stdout.strip()
+            if not COMMIT_ID.match(found):
+                why = git("cat-file", "-e", f"{end}^{{commit}}").stderr.strip()
+                raise ValueError(f"{change}: {end} names no commit of this "
+                                 f"checkout ({why})")
+            ends.append(found)
+        named.append("..".join(ends))
+    return tuple(named)
+
+
 # ── A gate planned as shards ──────────────────────────────────────
 #
 # A gate whose script runs one part of itself when a variable names `k/N`
@@ -4495,6 +4556,10 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     verdict may be kept"), and the flag is in the key, so a pass kept from a
     landing is never handed to a run that could have skipped, or back.
 
+    AN ARGV NAMES COMMITS BY THEIR IDS. `ValueError` for a `head` or an end of
+    a range in `changes` that is no full id ("A plan names commits, never
+    refs"); `head_commit` and `plan_ranges` are what name them.
+
     A GATE KEYED ON ITS TRIGGERS needs `triggers` (`gate_triggers`) and, when
     it names a build, `reads` (`gate_reads`), which the caller computes once;
     see `INPUTS_ARE_TRIGGERS`.
@@ -4513,6 +4578,11 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     reads an absent key.
     """
     table = GATES if table is None else table
+    for name in ([head] if head is not None else []) \
+            + [end for change in changes for end in commit_range(change)]:
+        if not COMMIT_ID.match(name):
+            raise ValueError(f"{name!r} is no full commit id, and a unit's argv "
+                             f"names commits by nothing else")
     chosen = set(selected)
     run_by_another: set[str] = set()
     for slug in chosen:
@@ -13084,6 +13154,88 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "plan-fixture: a gate that reads no change set carried the push's "
             "ranges, which would make its key a push's for nothing")
+    # a-plan-names-commits-never-refs ("A plan names commits, never refs"). A
+    # range asked for by names is in every argv as the ids the names have where
+    # the plan is made, so two plans asked by the same names at two values of a
+    # ref carry two ranges, which are two keys. An end that names no commit
+    # there, a word that is no range, and an argv handed a name are refused.
+    # On a repository made here, whose `upstream` moves between two plans,
+    # with none of the caller's git variables (a hook's name its repository);
+    # and once through the command line, over this checkout's HEAD.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch, environment(
+            [name for name in os.environ if name.startswith("GIT_")],
+            {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+             "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+             "GIT_COMMITTER_NAME": "fixture",
+             "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}):
+        history = Path(scratch)
+
+        def history_git(*words):
+            return subprocess.run(["git", *words], cwd=history, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        history_git("init", "-q")
+        empty_tree = history_git("write-tree")
+        first, second, topic = (history_git("commit-tree", empty_tree, "-m", name)
+                                for name in ("first", "second", "topic"))
+        history_git("update-ref", "refs/heads/topic", topic)
+        asked_at = []
+        for upstream in (first, second):
+            history_git("update-ref", "refs/heads/upstream", upstream)
+            try:
+                planned = plan_units(
+                    {"on-changes"}, rust="1.0.0", table=fixture, landing=True,
+                    changes=plan_ranges(history, ("upstream..topic",)))[0]
+            except ValueError as exc:
+                planned = {"argv": [str(exc)]}
+            asked_at.append(planned["argv"])
+            if f"{upstream}..{topic}" not in planned["argv"] \
+                    or planned.get("cache") is not True:
+                failures.append(
+                    f"plan-names-commits: `upstream..topic` with upstream at "
+                    f"{upstream} was planned as {planned}, not kept under the "
+                    f"two commits' ids")
+        if asked_at[0] == asked_at[1]:
+            failures.append(
+                f"plan-names-commits: `upstream..topic` was planned as "
+                f"{asked_at[0]} at two values of upstream, so a pass kept for "
+                f"one would be handed back for the other")
+        for asked, said in (("upstream..nowhere", "nowhere^{commit}"),
+                            ("upstream..topic^{tree}", "tree"),
+                            ("0" * 40 + "..topic", "0" * 40),
+                            ("upstream...topic", "<base>..<tip>"),
+                            ("upstream..", "<base>..<tip>"),
+                            ("..topic", "<base>..<tip>"),
+                            ("upstream..topic..first", "<base>..<tip>"),
+                            ("upstream", "<base>..<tip>")):
+            try:
+                failures.append(f"plan-names-commits: {asked!r} was resolved to "
+                                f"{plan_ranges(history, (asked,))}")
+            except ValueError as exc:
+                if said not in str(exc):
+                    failures.append(f"plan-names-commits: {asked!r} was refused "
+                                    f"by {str(exc)!r}, which does not say {said!r}")
+    for label, handed in (("a range", {"changes": ("origin/main..HEAD",)}),
+                          ("HEAD", {"head": "HEAD"})):
+        try:
+            failures.append(
+                f"plan-names-commits: {label} handed over by name was planned as "
+                f"{plan_units({'on-changes', 'at-head'}, rust='1.0.0', table=fixture, **handed)}")
+        except ValueError:
+            pass
+    here = head_commit(repo_root)
+    status, named_text, named_err = cli(
+        "--plan", "--rust", "1.0.0", "--landing", "--changed-in", "HEAD..HEAD",
+        "--changed", "docs/formal/InboxService.tla")
+    named_ranges = {argv[at + 1] for argv in (json.loads(ln).get("argv", [])
+                                              for ln in named_text.splitlines())
+                    for at, word in enumerate(argv) if word == "--change-set"}
+    if (status, named_ranges) != ((0, {f"{here}..{here}"}) if here else (2, set())):
+        failures.append(
+            f"plan-names-commits: --plan --changed-in HEAD..HEAD ended {status} "
+            f"with the ranges {sorted(named_ranges)} at HEAD {here}: "
+            f"{named_err.strip()}")
     for rust, clean, why in ((None, True, "no Rust release was named"),
                              ("1.0.0", False, "the tree differs from HEAD")):
         cases += 1
@@ -14013,7 +14165,11 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
         print(f"gate_registry: {exc}", file=sys.stderr)
         return 2
     landing = bool(args.landing)
-    changes = tuple(args.changed_in or ())
+    try:
+        changes = plan_ranges(repo_root, args.changed_in or ())
+    except ValueError as exc:
+        print(f"gate_registry: --changed-in {exc}", file=sys.stderr)
+        return 2
     # What a landing leaves to hosted CI, named on stderr below so the
     # judgment says which gates it did not measure.
     audited: list[str] = []
@@ -14112,8 +14268,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--changed", nargs="*", default=None)
     ap.add_argument("--changed-in", action="append", metavar="BASE..TIP",
                     help="with --plan: a range the change set was read from, "
-                         "carried in the argv of every unit whose gate reads "
-                         "the change set (`commits: [\"CHANGES\"]`)")
+                         "carried, by the ids its ends have here, in the argv "
+                         "of every unit whose gate reads the change set "
+                         "(`commits: [\"CHANGES\"]`)")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--list", action="store_true",
                     help="print every gate in run order")

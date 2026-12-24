@@ -287,9 +287,15 @@ fi
 # or a different one. Two commits mean the same thing everywhere the history
 # went, and bx sends the history, so the set is derived where the gates run.
 #
-# A range that does not resolve is refused, not widened to every gate: the
-# caller resolved both ends before handing them over, so a missing commit here
-# means the history did not arrive, and that is the thing to report.
+# Each end is read once, here, as the id of the commit it names, and everything
+# after this line has the ids: the paths, the plan's ranges, the unit's argv
+# and what a gate reads (`SCE_GATE_CHANGE_RANGES`). A name moves, and a copy of
+# the checkout has the history and not the refs ("A plan names commits, never
+# refs" in the registry).
+#
+# A range that does not resolve is refused, not widened to every gate: an end
+# that names no commit here is a name with a typo in it, or a history that did
+# not arrive, and that is the thing to report.
 #
 # `--change-set` ranges are resolved the same way; the two never meet, since
 # `--change-set` goes only with named gates and `--changed-in` selects.
@@ -333,13 +339,17 @@ if (( ${#RANGES[@]} )); then
     }
     CHANGED_FILE="$(mktemp)"
     GATE_TEMPORARY+=("$CHANGED_FILE")
-    for range in "${RANGES[@]}"; do
+    for at in "${!RANGES[@]}"; do
+        range="${RANGES[at]}"
         base="${range%%..*}"
         tip="${range#*..}"
-        if [[ "$range" != *..* || -z "$base" || -z "$tip" || "$tip" == *..* ]]; then
+        # `A...B` is git's name for another set (what B changes since it left
+        # A), which --pre-land plans; its tip reads here as `.B`.
+        if [[ "$range" != *..* || -z "$base" || -z "$tip" || "$tip" == *..* || "$tip" == .* ]]; then
             printf 'gate: %s takes <base>..<tip>, got %q\n' "$RANGE_FLAG" "$range" >&2
             exit 2
         fi
+        ids=()
         for end in "$base" "$tip"; do
             if ! missing="$(git cat-file -e "${end}^{commit}" 2>&1)"; then
                 # The history did not arrive: could not run, never a verdict
@@ -351,8 +361,11 @@ if (( ${#RANGES[@]} )); then
                 gate_report_objects "$missing"
                 exit 3
             fi
+            id="$(git rev-parse --verify "${end}^{commit}")" || exit 3
+            ids+=("$id")
         done
-        git diff --name-only "$base" "$tip" >>"$CHANGED_FILE"
+        RANGES[at]="${ids[0]}..${ids[1]}"
+        git diff --name-only "${ids[@]}" >>"$CHANGED_FILE"
     done
     sort -u "$CHANGED_FILE" -o "$CHANGED_FILE"
     printf 'gate: %s changed path(s) in %s\n' \
@@ -469,7 +482,7 @@ if (( PLAN )); then
             PLAN_ARGS+=(--changed-from "$CHANGED_FILE")
             # The ranges travel too: a unit whose gate reads the change set
             # carries them, since the file is this machine's alone.
-            for range in ${CHANGED_RANGES[@]+"${CHANGED_RANGES[@]}"}; do
+            for range in ${RANGES[@]+"${RANGES[@]}"}; do
                 PLAN_ARGS+=(--changed-in "$range")
             done
             ;;
@@ -582,7 +595,7 @@ PYEOF
         # its paths, as the `changed` branch above hands its gates theirs.
         if (( ${#CHANGE_SET_RANGES[@]} )); then
             export SCE_GATE_CHANGED_FILE="$CHANGED_FILE"
-            export SCE_GATE_CHANGE_RANGES="${CHANGE_SET_RANGES[*]}"
+            export SCE_GATE_CHANGE_RANGES="${RANGES[*]}"
         fi
         ;;
     *)
