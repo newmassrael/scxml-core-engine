@@ -41,27 +41,26 @@ REGISTRY="LICENSE-THIRD-PARTY.md"
     "$REGISTRY is missing — the registry this gate holds the tree to does not exist"
 
 # No vendor directory is a legitimate state (nothing vendored yet), and is
-# not the same as an empty one that a mistake produced.
-if [[ ! -d "$VENDOR_DIR" ]]; then
-    printf 'web-vendor-licenses: no %s — nothing vendored for the web, nothing to register.\n' \
-        "$VENDOR_DIR"
-    exit 0
-fi
-
+# not the same as an empty one that a mistake produced. It ends nothing: a
+# registry that names a library which is gone, and a page that loads a script
+# from another origin, are as wrong with no directory as with one, and until
+# 2026-12-24 the gate passed there having read neither.
 vendored=()
-while IFS= read -r dir; do
-    [[ -n "$dir" ]] && vendored+=("$(basename "$dir")")
-done < <(find "$VENDOR_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
+if [[ -d "$VENDOR_DIR" ]]; then
+    while IFS= read -r dir; do
+        [[ -n "$dir" ]] && vendored+=("$(basename "$dir")")
+    done < <(find "$VENDOR_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
 
-if [[ ${#vendored[@]} -eq 0 ]]; then
-    sce_gate_fail \
-        "$VENDOR_DIR exists but holds no library directory.
+    if [[ ${#vendored[@]} -eq 0 ]]; then
+        sce_gate_fail \
+            "$VENDOR_DIR exists but holds no library directory.
   A vendored library lives in its own directory beside its licence text; a bare
   file dropped here carries none and cannot be registered by this gate."
+    fi
 fi
 
 failures=0
-for name in "${vendored[@]}"; do
+for name in ${vendored[@]+"${vendored[@]}"}; do
     dir="$VENDOR_DIR/$name"
 
     # The licence text must travel with the code. For EPL-2.0 this is not

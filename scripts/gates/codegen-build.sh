@@ -43,9 +43,7 @@ sce_gate_tested -- cargo build --bin sce-codegen --features cli -p sce-build \
 # ELF only: `objcopy --strip-debug` is what separates the two readings, and the
 # generator a cache keeps is built on Linux.
 if [[ "$(uname -s)" != Linux ]]; then
-    printf 'NOTE gate[%s]: the build-path check reads an ELF file; this is %s\n' \
-        "$SCE_GATE_SLUG" "$(uname -s)" >&2
-    exit 0
+    sce_gate_skip "the generator is built, and the paths it names are not checked: the check reads an ELF file, and this host is $(uname -s)."
 fi
 [[ -n "${SCE_CARGO_HOME_MAPPED:-}" ]] \
     || sce_gate_fail "Cargo's home was not mapped for this build (scripts/lib/reproducible_paths.sh said why above), so sce-codegen carries it"

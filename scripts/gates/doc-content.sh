@@ -61,7 +61,7 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
     sce_gate_step "shard $SCE_DOC_CONTENT_SHARD: $units module(s), ${#names[@]} test(s)"
     if (( ${#names[@]} == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$units" --disabled 0
-        exit 0
+        sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD holds no test; the other shards run the suite"
     fi
     sce_gate_tested --log "$LOG" -- cargo test -p sce-build --features cli --lib -- --exact "${names[@]}" \
         || sce_gate_fail "sce-build library suite (compiled-in inputs), shard $SCE_DOC_CONTENT_SHARD"
@@ -76,8 +76,7 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
     (( passed + ignored == ${#names[@]} )) \
         || sce_gate_fail "shard $SCE_DOC_CONTENT_SHARD was given ${#names[@]} test(s) and libtest ran $passed and ignored $ignored"
     python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$units" --disabled 0
-    sce_gate_step "shard $SCE_DOC_CONTENT_SHARD: $passed test(s) passed, $ignored ignored"
-    exit 0
+    sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD: $passed test(s) passed, $ignored ignored"
 fi
 
 sce_gate_tested -- cargo test -p sce-build --features cli --lib \

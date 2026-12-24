@@ -147,7 +147,7 @@ if [[ "${1:-}" == "--staged" ]]; then
     # keep current. Non-text files cost nothing: the checker decides at the read.
     mapfile -t scoped < <(git diff --cached --name-only --diff-filter=ACMR)
     if [[ ${#scoped[@]} -eq 0 ]]; then
-        exit 0
+        sce_gate_judged "nothing is staged, so there is no citation to judge"
     fi
     work="$(mktemp -d)"
     sce_gate_on_exit "rm -rf '$work'"
@@ -274,7 +274,7 @@ if [[ "${1:-}" == "--staged" ]]; then
             sce_citation_run "$ws" validate-code-refs --paths "${abs[@]}"
         done
     fi
-    exit 0
+    sce_gate_judged "the staged files' citations are judged; what the ledgers claim of the tree is judged at the push"
 fi
 
 BIN="$(sce_citation_binary)"

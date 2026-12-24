@@ -1278,14 +1278,14 @@ fn lane_running_a_skip_capable_gate_requires_its_tools() {
                     continue;
                 }
                 // Found anywhere on the line, not only at its start. The
-                // call is a command whose status decides what follows, so
-                // `if sce_gate_requires_tool ...` and
-                // `sce_gate_requires_tool ... || exit 0` are the same
-                // statement in two shapes — and matching only the second
-                // dropped a gate's two tool requirements out of this test
-                // without failing anything. A collector that silently sees
-                // less than it claims is the defect this file exists to
-                // catch, so it must not be one.
+                // call ends the gate itself where the tool is missing, so
+                // it is a statement of its own, which the registry's
+                // self-test holds (`a-gate-ends-early-in-one-of-two-ways`).
+                // While its status decided what followed, matching one of
+                // the shapes that took dropped a gate's two tool
+                // requirements out of this test without failing anything.
+                // A collector that silently sees less than it claims is the
+                // defect this file exists to catch, so it must not be one.
                 let Some(rest) = line
                     .split_once("sce_gate_requires_tool ")
                     .map(|(_, rest)| rest)

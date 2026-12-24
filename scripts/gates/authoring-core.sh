@@ -100,7 +100,7 @@ PY
     sce_gate_step "shard $SCE_AUTHORING_CORE_SHARD: ${#modules[@]} test module(s)"
     if (( ${#modules[@]} == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        exit 0
+        sce_gate_judged "shard $SCE_AUTHORING_CORE_SHARD holds no test; the other shards run the suite"
     fi
     # `--durations 40` names the slowest tests of the part: the measurement that
     # replaces the per-module estimate the plan is spread by. unittest has it
@@ -112,7 +112,7 @@ PY
     ( cd tools/authoring && PYTHONPATH=. "$SCE_GATE_PYTHON" -m unittest ${durations[@]+"${durations[@]}"} "${modules[@]}" ) \
         || sce_gate_fail "authoring core regression (domain leak, or a refusal that no longer fires)"
     python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "${#modules[@]}" --disabled 0
-    exit 0
+    sce_gate_judged "shard $SCE_AUTHORING_CORE_SHARD: ${#modules[@]} test module(s) ran and passed"
 fi
 
 ( cd tools/authoring && PYTHONPATH=. "$SCE_GATE_PYTHON" -m unittest discover -s tests -t . ) \

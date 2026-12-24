@@ -160,7 +160,7 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
             || sce_gate_fail "cargo build --workspace --features cli,sce-rust-mesh/wss --examples"
         product_line_sets
     fi
-    exit 0
+    sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
 fi
 
 # `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on

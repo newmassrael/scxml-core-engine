@@ -311,15 +311,17 @@ lib_case() {
 }
 
 lib_case "14 in a landing, a missing tool is could not run (3), never a skip's 0" 3 \
-    "sce_gate_requires_tool $ABSENT some-package || exit 0" SCE_GATE_LANDING=1
-lib_case "15 outside a landing, the same missing tool is the skip it was (0)" 0 \
-    "sce_gate_requires_tool $ABSENT some-package || exit 0"
+    "sce_gate_requires_tool $ABSENT some-package; exit 9" SCE_GATE_LANDING=1
+lib_case "15 outside a landing, the same missing tool ends the gate as a skip (0)" 0 \
+    "sce_gate_requires_tool $ABSENT some-package; exit 9"
 lib_case "16 outside a landing, SCE_REQUIRE_TOOLS still makes it a failure (1)" 1 \
-    "sce_gate_requires_tool $ABSENT some-package || exit 0" SCE_REQUIRE_TOOLS=1
+    "sce_gate_requires_tool $ABSENT some-package; exit 9" SCE_REQUIRE_TOOLS=1
 lib_case "17 in a landing, a skip of the gate is could not run (3)" 3 \
     "sce_gate_skip 'the thing is not here.'" SCE_GATE_LANDING=1
 lib_case "18 outside a landing, a skip of the gate is a skip (0)" 0 \
     "sce_gate_skip 'the thing is not here.'"
+lib_case "43 in a landing, what the tree answers ends a gate as a pass (0)" 0 \
+    "sce_gate_judged 'the shard holds no test'; exit 9" SCE_GATE_LANDING=1
 lib_case "19 in a landing, a suite case that finds its tool missing is could not run (3)" 3 \
     "sce_gate_run_suite 'the suite' '$WORK/bin/suite-needs-a-tool'" SCE_GATE_LANDING=1
 lib_case "20 in a landing, a suite that fails on its own is the tree's failure (1)" 1 \

@@ -30,8 +30,8 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 sce_gate_activate_emsdk
-sce_gate_requires_tool emcmake emsdk || exit 0
-sce_gate_requires_tool node emsdk || exit 0
+sce_gate_requires_tool emcmake emsdk
+sce_gate_requires_tool node emsdk
 
 # The registered set includes the W3C runner, whose Node host starts the
 # BasicHTTP fixture listener on a port the kernel assigns and hands it to the
@@ -89,8 +89,7 @@ if [[ -n "${SCE_CPP_SUITE_WASM_SHARD:-}" ]]; then
     done <"$SHARD_PLAN/targets"
     if (( expected == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        sce_gate_step "shard $SCE_CPP_SUITE_WASM_SHARD holds no test; the other shards run the suite"
-        exit 0
+        sce_gate_judged "shard $SCE_CPP_SUITE_WASM_SHARD holds no test; the other shards run the suite"
     fi
     RUN_SELECTION=(-R "$(<"$SHARD_PLAN/run-regex")")
     fixture_regex="$(<"$SHARD_PLAN/fixture-regex")"

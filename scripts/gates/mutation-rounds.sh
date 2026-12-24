@@ -419,7 +419,7 @@ if [[ -n "${SCE_MUTATION_ROUNDS_DRY_RUN:-}" ]]; then
         printf '%s\t%s\t%s\n' "$casefile" "${RUNNER_OF[$casefile]}" \
             "$(mutation_rounds_shards_for "${CASES_OF[$casefile]:-0}" "${RUNNER_OF[$casefile]}")"
     done
-    exit 0
+    sce_gate_judged "a dry run: the ${#SELECTED[@]} casefile(s) selected are named on stdout, and none was run"
 fi
 
 # ── The rounds this gate's image runs ─────────────────────────────
@@ -498,8 +498,7 @@ cargo casefiles with SCE_MUTATION_ROUNDS."
 fi
 
 if (( ${#SELECTED[@]} == 0 )); then
-    sce_gate_step "no declared mutation target changed; the anchors are checked by mutation-cases"
-    exit 0
+    sce_gate_judged "no declared mutation target changed; the anchors are checked by mutation-cases"
 fi
 
 # The rev-pinned validator the citation suites need, which a round whose oracle

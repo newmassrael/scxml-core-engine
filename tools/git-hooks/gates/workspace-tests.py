@@ -76,6 +76,9 @@
         "scripts/gate",
         "scripts/lib/gate_end.sh",
         "scripts/mutate",
+        # The gate `a_gate_that_skips_is_no_pass` runs over a checkout that
+        # vendors nothing.
+        "scripts/gates/web-vendor-licenses.sh",
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",

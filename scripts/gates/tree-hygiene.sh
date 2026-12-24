@@ -389,7 +389,7 @@ if [[ -n "$SHARD_PLAN" ]]; then
     python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$ran" --disabled 0
     sce_gate_step "shard $SCE_TREE_HYGIENE_SHARD: $ran target(s) ran and passed"
     if (( SHARD_INDEX != 1 )); then
-        exit 0
+        sce_gate_judged "the checks that are no cargo target are shard 1's"
     fi
 fi
 

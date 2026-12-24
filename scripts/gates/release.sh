@@ -27,8 +27,7 @@ sce_gate_step "the release declaration holds"
 
 mapfile -t TAGS < <(git tag --points-at HEAD --list 'v*.*.*')
 if (( ${#TAGS[@]} == 0 )); then
-    sce_gate_step "no release tag names HEAD, so no release is made"
-    exit 0
+    sce_gate_judged "no release tag names HEAD, so no release is made"
 fi
 (( ${#TAGS[@]} == 1 )) \
     || sce_gate_fail "${#TAGS[@]} release tags name HEAD (${TAGS[*]}): one commit is released under one version"

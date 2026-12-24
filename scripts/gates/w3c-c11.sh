@@ -71,8 +71,7 @@ if [[ -n "${SCE_W3C_C11_SHARD:-}" ]]; then
     done <"$SHARD_PLAN/targets"
     if (( expected == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        sce_gate_step "shard $SCE_W3C_C11_SHARD holds no test; the other shards run the suite"
-        exit 0
+        sce_gate_judged "shard $SCE_W3C_C11_SHARD holds no test; the other shards run the suite"
     fi
     RUN_SELECTION=(-R "$(<"$SHARD_PLAN/run-regex")")
     fixture_regex="$(<"$SHARD_PLAN/fixture-regex")"

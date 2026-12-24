@@ -107,6 +107,9 @@ on:
       - 'scripts/gate'
       - 'scripts/lib/gate_end.sh'
       - 'scripts/mutate'
+      # The gate `a_gate_that_skips_is_no_pass` runs over a checkout that
+      # vendors nothing.
+      - 'scripts/gates/web-vendor-licenses.sh'
       # The Kotlin runtime jars the statechart smoke tests compile against
       # are built here with Gradle, whose version catalog, wrapper and
       # settings live at the root rather than under backends/.
@@ -417,6 +420,9 @@ on:
       - 'scripts/gate'
       - 'scripts/lib/gate_end.sh'
       - 'scripts/mutate'
+      # The gate `a_gate_that_skips_is_no_pass` runs over a checkout that
+      # vendors nothing.
+      - 'scripts/gates/web-vendor-licenses.sh'
       # The Kotlin runtime jars the statechart smoke tests compile against
       # are built here with Gradle, whose version catalog, wrapper and
       # settings live at the root rather than under backends/.

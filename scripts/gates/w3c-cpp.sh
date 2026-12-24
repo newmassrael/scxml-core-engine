@@ -84,8 +84,7 @@ if [[ -n "${SCE_W3C_CPP_SHARD:-}" ]]; then
     esac
     if (( $(grep -c . "$SHARD_PLAN/tests" || true) == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        sce_gate_step "shard $SCE_W3C_CPP_SHARD holds no test; the other shards run the suite"
-        exit 0
+        sce_gate_judged "shard $SCE_W3C_CPP_SHARD holds no test; the other shards run the suite"
     fi
 fi
 

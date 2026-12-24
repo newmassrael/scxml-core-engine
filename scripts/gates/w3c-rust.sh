@@ -81,8 +81,7 @@ if [[ -n "${SCE_W3C_RUST_SHARD:-}" ]]; then
     fi
     if (( ${#SHARD_UNITS[@]} == 0 )); then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        sce_gate_step "shard $SCE_W3C_RUST_SHARD holds no target; the other shards run the suite"
-        exit 0
+        sce_gate_judged "shard $SCE_W3C_RUST_SHARD holds no target; the other shards run the suite"
     fi
     told="shard $SCE_W3C_RUST_SHARD: $(( ${#SHARD_UNITS[@]} - CORE )) test target(s)"
     if (( W3C )); then
@@ -176,8 +175,7 @@ if [[ -n "$SHARD_PLAN" ]]; then
     if (( W3C )); then
         sce_gate_step "$cases Rust W3C case(s) passed, of $expected generated"
     fi
-    sce_gate_step "shard $SCE_W3C_RUST_SHARD: $ran unit(s) ran and passed"
-    exit 0
+    sce_gate_judged "shard $SCE_W3C_RUST_SHARD: $ran unit(s) ran and passed"
 fi
 
 sce_gate_step "$cases Rust W3C case(s) passed, of $expected generated"

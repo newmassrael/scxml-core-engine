@@ -122,7 +122,7 @@ check_casefile() {
 # stages.
 if [[ "${1:-}" == "--staged" ]]; then
     mapfile -t staged < <(git diff --cached --name-only --no-renames --diff-filter=ACMRD)
-    (( ${#staged[@]} )) || exit 0
+    (( ${#staged[@]} )) || sce_gate_judged "nothing is staged, so no anchor moves"
     declare -A STAGED=()
     for path in "${staged[@]}"; do
         STAGED["$path"]=1
@@ -133,7 +133,7 @@ if [[ "${1:-}" == "--staged" ]]; then
     while IFS= read -r casefile; do
         [[ -f "$casefile" ]] && CASEFILES+=("$casefile")
     done < <(git ls-files "$CORPUS/*.cases")
-    (( ${#CASEFILES[@]} )) || exit 0
+    (( ${#CASEFILES[@]} )) || sce_gate_judged "the corpus holds no case, so no anchor can move"
 
     # The answers are kept under a key of the harness that gave them: the bytes
     # of every file it is made of, as it names them itself (`--harness`), so
@@ -238,7 +238,7 @@ A casefile whose declaration cannot be read is one this stage cannot place."
             REACHED_BY["$casefile"]="$reached"
         fi
     done
-    (( ${#selected[@]} )) || exit 0
+    (( ${#selected[@]} )) || sce_gate_judged "no staged file is one a mutation case quotes"
 
     # The bytes the check reads, where they are not the bytes being committed.
     mapfile -t unstaged < <(git diff --name-only)
@@ -295,8 +295,7 @@ this commit. A case whose meaning is gone is reported, not deleted."
     if (( ${#left[@]} )); then
         sce_gate_step "NOT checked at the commit, as sce-codegen is not built from these sources to materialize the tree they read: ${left[*]} (the sweep in CI checks them; locally: scripts/mutate --check <casefile>)"
     fi
-    sce_gate_step "$(( ${#selected[@]} - ${#left[@]} )) casefile(s) that quote a staged file still apply: $cases case(s)"
-    exit 0
+    sce_gate_judged "$(( ${#selected[@]} - ${#left[@]} )) casefile(s) that quote a staged file still apply: $cases case(s)"
 fi
 
 # Lower bounds on the sweep, not on the corpus. They fail when the

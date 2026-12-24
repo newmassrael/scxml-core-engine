@@ -48,8 +48,8 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 sce_gate_activate_emsdk
-sce_gate_requires_tool emcmake emsdk || exit 0
-sce_gate_requires_tool node emsdk || exit 0
+sce_gate_requires_tool emcmake emsdk
+sce_gate_requires_tool node emsdk
 
 # The fixture listener is started by the program's own Node host
 # (tests/w3c/wasm_polyfill.js), for every program, on the port SCE_W3C_HTTP_PORT

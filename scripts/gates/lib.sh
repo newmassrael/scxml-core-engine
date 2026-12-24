@@ -146,12 +146,38 @@ sce_gate_landing() {
     esac
 }
 
+# ── A gate that ends early says which of two ends it is ────────────
+#
+# A gate script ends 0 before its last line for one of two causes, and a reader
+# of the status alone cannot tell them apart:
+#
+#   sce_gate_skip    a cause OUTSIDE THE TREE (a tool, a host, a variable) kept
+#                    the gate from the rest of what it was asked to judge. It is
+#                    no verdict: 3 in a landing, and 0 with the reason said
+#                    anywhere else;
+#   sce_gate_judged  an answer ABOUT THE TREE: what this run was asked for is
+#                    judged, or the tree holds none of it (a shard with no test,
+#                    a commit with nothing staged, a HEAD with no release tag).
+#
+# There is no third. A bare `exit 0` says neither, which is how
+# `generated-deterministic` said "skipped" and passed in every landing until
+# 2026-12-24, past the rule above. `a-gate-ends-early-in-one-of-two-ways` in the
+# self-test of tools/git-hooks/gate_registry.py refuses one in a gate script,
+# and a `sce_gate_judged` whose condition is a tool, a host or an unset variable.
+
 # Skip the rest of the gate for the reason given: exit 0 with the reason said,
 # or, in a landing, exit 3. The one way a gate skips a check it was asked for.
 sce_gate_skip() {
     sce_gate_landing \
         && sce_gate_cannot_run "$1 This run is a landing's, where a skip is not a pass."
     printf 'SKIP gate[%s]: %s\n' "$SCE_GATE_SLUG" "$1" >&2
+    exit 0
+}
+
+# End the gate with what this run was asked to judge judged, or none of it in
+# the tree, saying which: `sce_gate_judged <what was judged, or is not there>`.
+sce_gate_judged() {
+    sce_gate_step "$1"
     exit 0
 }
 
@@ -1755,8 +1781,8 @@ sce_prune_ctest_temporaries() {
 # `sce-build/src/toolchain.rs` uses on the Rust side, so both halves of
 # the harness answer to one setting.
 #
-# Without it: skip, saying so on stderr. With it: fail, naming the
-# package that supplies the binary.
+# Without it: skip the rest of the gate (`sce_gate_skip`). With it: fail,
+# naming the package that supplies the binary.
 #
 # `sce_gate_requires_tool` is the marker `hook_ci_parity.rs` scans for.
 # The pairing it enforces — a lane that runs a skip-capable gate must
@@ -1766,26 +1792,26 @@ sce_prune_ctest_temporaries() {
 # an uninstalled toolchain "would turn this job green without running
 # the assertion it exists for". Nothing acted on it.
 #
-# Returns 1 when the caller should skip, so a call site reads:
-#   sce_gate_requires_tool clang++-19 clang-19 || exit 0
+# It returns with the tool there and ends the gate without it, so a call site is
+# the call alone:
+#   sce_gate_requires_tool clang++-19 clang-19
+# Until 2026-12-24 it returned 1 for a skip and each caller wrote its own
+# `|| exit 0` or `|| return 0`, a second way out of a gate beside
+# `sce_gate_skip`.
 sce_gate_requires_tool() {
     local bin="$1" package="$2"
     if command -v "$bin" >/dev/null 2>&1; then
         return 0
     fi
     # A landing counts no skip as a pass, and a missing tool is the machine's
-    # fault, not the tree's: 3, which bx reports as not measured.
-    sce_gate_landing \
-        && sce_gate_cannot_run "${bin} is not on PATH (install ${package}). This run is a landing's, where a skip is not a pass."
-    case "${SCE_REQUIRE_TOOLS:-}" in
-        "" | 0 | false)
-            echo "SKIP: ${bin} not on PATH (install ${package}, or set SCE_REQUIRE_TOOLS=1 to make this a failure)" >&2
-            return 1
-            ;;
-        *)
-            sce_gate_fail "${bin} not on PATH and SCE_REQUIRE_TOOLS is set — install ${package}. A lane that sets this variable is claiming the check ran."
-            ;;
-    esac
+    # fault, not the tree's: 3, from the skip, whatever SCE_REQUIRE_TOOLS says.
+    if ! sce_gate_landing; then
+        case "${SCE_REQUIRE_TOOLS:-}" in
+            "" | 0 | false) ;;
+            *) sce_gate_fail "${bin} not on PATH and SCE_REQUIRE_TOOLS is set — install ${package}. A lane that sets this variable is claiming the check ran." ;;
+        esac
+    fi
+    sce_gate_skip "${bin} is not on PATH (install ${package}, or set SCE_REQUIRE_TOOLS=1 to make this a failure)."
 }
 
 # The major version a JDK home reports. `$1` empty means the `java` on PATH.

@@ -109,7 +109,7 @@ if (( LINT )); then
         || sce_gate_fail "cargo clippy -p $KIT_CRATE --target $TARGET --lib"
 fi
 if (( ! REPLAY )); then
-    exit 0
+    sce_gate_judged "part 1/2, the lints for $TARGET, passed; part 2/2 builds the module and replays it"
 fi
 
 command -v node >/dev/null 2>&1 \

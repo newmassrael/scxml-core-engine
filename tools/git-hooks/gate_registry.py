@@ -3826,6 +3826,421 @@ def subject_failures(table, script_of, check_actions=None) -> list[str]:
     return failures
 
 
+# ── A gate that ends early says which of two ends it is ───────────
+#
+# A gate script that ends 0 before its last line has judged what it was asked
+# for (or the tree holds none of it), or was kept from judging by a cause
+# outside the tree: a tool, a host, a variable. Only the second is no pass, and
+# the status is one 0 for both. So each is said by a function of the gate
+# library, `sce_gate_judged` and `sce_gate_skip` ("A gate that ends early says
+# which of two ends it is" in scripts/gates/lib.sh), and `gate_end_failures`
+# refuses, in every gate script and every other script that sources the library:
+#   * an `exit` whose status is not a literal other than 0, which says neither;
+#   * `sce_gate_judged` reached because a tool is not here, because of the host,
+#     or because a variable the script does not set is empty (`outside_cause`):
+#     that is a skip under a pass's name. A `return 0` out of a function for the
+#     tool or the host is the same skip of one part, and is refused too; for an
+#     empty variable it is not, since that is how a helper is told what to do;
+#   * `sce_gate_requires_tool` whose status decides something: it ends the gate
+#     itself, so what follows it is never reached or is a second way out;
+#   * any of the three where an `exit` ends a subshell and not the gate.
+# A shape it cannot read is refused too, and so never passed over.
+#
+# The conditions read are the ones written where the end is: a cause kept in a
+# variable first, a part of a script left out by an `if` with no end in it, and
+# what a program the gate starts leaves out are not seen here.
+# `a-gate-ends-early-in-one-of-two-ways` in the self-test holds it.
+GATE_ENDS = ("sce_gate_judged", "sce_gate_skip", "sce_gate_requires_tool")
+SOURCES_GATE_LIBRARY = re.compile(r"^\s*(?:source|\.)\s.*/lib\.sh\"?\s*$", re.M)
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_]\w*)\3")
+_SHELL_OPERATOR = re.compile(r";;&|;;|;&|;|&&|\|\||\|&|\||&|\(|\)")
+_HOST_ASKED = re.compile(r"\buname\b|\b(?:OSTYPE|HOSTTYPE|MACHTYPE)\b")
+_TOOL_ASKED = re.compile(r"\b(?:command\s+-v|type\s+-[pP]|which|hash)\s")
+_EXPANDED_NAME = re.compile(r"\$(?:\w+|.)?", re.S)
+_NAME_EMPTY = re.compile(r'-([zn])\s+"?\$\{?([A-Z][A-Z0-9_]*)\b')
+
+
+class UnreadShell(ValueError):
+    """Shell text a reader here cannot follow to its end."""
+
+
+def shell_tokens(text: str) -> list[tuple[str, int]]:
+    """The words and operators of the shell text `text`, each with its line.
+
+    Comments and here-documents are left out, and so is what a quote holds
+    literally: a quoted word keeps its quote marks and the expansions inside
+    them. A substitution is part of the word it stands in, its own quotes read
+    the same way. Text that ends inside a quote, an expansion or a
+    here-document, and a backquote, raise `UnreadShell`.
+    """
+    tokens: list[tuple[str, int]] = []
+    word: list[str] = []
+    word_line = 1
+    # What is open, innermost last: `"`, `}` (a parameter), `)` (a
+    # substitution, or a parenthesis inside one).
+    opened: list[str] = []
+    bodies: list[tuple[str, bool]] = []
+    i, line, n = 0, 1, len(text)
+
+    def keep(piece: str) -> None:
+        nonlocal word_line
+        if not word:
+            word_line = line
+        word.append(piece)
+
+    def end_word() -> None:
+        if word:
+            tokens.append(("".join(word), word_line))
+            word.clear()
+
+    while i < n:
+        c = text[i]
+        inner = opened[-1] if opened else ""
+        if c == "\\" and i + 1 < n:
+            if text[i + 1] == "\n":
+                line += 1
+            elif inner != '"':
+                keep(text[i:i + 2])
+            i += 2
+            continue
+        if c == "`":
+            raise UnreadShell(f"line {line}: a backquote")
+        if text.startswith("$(", i) or (
+                inner != '"' and inner != "}" and text[i:i + 2] in ("<(", ">(")):
+            keep(text[i:i + 2])
+            opened.append(")")
+            i += 2
+            continue
+        if text.startswith("${", i):
+            keep("${")
+            opened.append("}")
+            i += 2
+            continue
+        if inner == '"':
+            if c == '"':
+                keep(c)
+                opened.pop()
+            elif c == "$":
+                name = _EXPANDED_NAME.match(text, i).group()
+                if name.endswith(('"', "\\")):
+                    name = "$"
+                keep(name)
+                i += len(name)
+                line += name.count("\n")
+                continue
+            line += c == "\n"
+            i += 1
+            continue
+        if c == '"':
+            keep(c)
+            opened.append(c)
+            i += 1
+            continue
+        if c == "'":
+            escaped = i > 0 and text[i - 1] == "$"
+            end = i + 1
+            while end < n and text[end] != "'":
+                end += 2 if escaped and text[end] == "\\" else 1
+            if end >= n:
+                raise UnreadShell(f"line {line}: a quote that does not close")
+            keep("''")
+            line += text.count("\n", i, end)
+            i = end + 1
+            continue
+        if inner == "}":
+            if c == "}":
+                opened.pop()
+            keep(c)
+            line += c == "\n"
+            i += 1
+            continue
+        # Commands: the text itself, or a substitution's.
+        if c == "#" and (i == 0 or text[i - 1] in " \t\n;|&()"):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+            continue
+        heredoc = _HEREDOC.match(text, i) if c == "<" and text[i - 1:i] != "<" else None
+        if heredoc:
+            bodies.append((heredoc.group(4), bool(heredoc.group(1))))
+            keep("<<")
+            i = heredoc.end()
+            continue
+        if c == "\n":
+            if inner:
+                keep(" ")
+            else:
+                end_word()
+                tokens.append(("\n", line))
+            line += 1
+            i += 1
+            for name, tabs in bodies:
+                while True:
+                    if i >= n:
+                        raise UnreadShell(f"line {line}: no end of the "
+                                          f"here-document {name}")
+                    stop = text.find("\n", i)
+                    stop = n if stop < 0 else stop
+                    said = text[i:stop]
+                    i, line = stop + 1, line + 1
+                    if (said.lstrip("\t") if tabs else said) == name:
+                        break
+            bodies.clear()
+            continue
+        if inner == ")":
+            if c == "(":
+                opened.append(")")
+            elif c == ")":
+                opened.pop()
+            keep(c)
+            i += 1
+            continue
+        if c in " \t":
+            end_word()
+            i += 1
+            continue
+        if c == "&" and (text[i - 1:i] in ("<", ">") or text[i + 1:i + 2] == ">"):
+            keep(c)
+            i += 1
+            continue
+        operator = _SHELL_OPERATOR.match(text, i)
+        if operator:
+            end_word()
+            tokens.append((operator.group(), line))
+            i = operator.end()
+            continue
+        keep(c)
+        i += 1
+    if opened or bodies:
+        raise UnreadShell(f"line {line}: the text ends with {opened or bodies} open")
+    end_word()
+    tokens.append(("\n", line))
+    return tokens
+
+
+def shell_commands(text: str) -> list[dict]:
+    """The commands of the shell text `text`, in order, substitutions' own
+    left in the words they stand in. Each says its `line` and `words`, whether
+    its status is read by an `if` or a loop (`asked`) or by the operator after
+    it (`then`), whether it runs in a subshell or a pipeline (`apart`), and the
+    `guards` it is reached through: `(conditions, held)` pairs, where
+    `conditions` are lists of words and `held` is whether they held, or None
+    for the word of a `case`. An `a && b || c` before a command is read by its
+    last operator alone, for each of its parts. Text whose blocks do not close
+    raises `UnreadShell`."""
+    commands: list[dict] = []
+    frames: list[dict] = []
+    parts: list[tuple[list[str], str]] = []
+    words: list[str] = []
+    at = 0
+    in_test = in_array = False
+    last = ""
+
+    def before() -> list[tuple[list[list[str]], bool | None]]:
+        return [([w for w, _ in parts], parts[-1][1] != "||")] if parts else []
+
+    def end_command(operator: str) -> None:
+        nonlocal words
+        if words:
+            commands.append({
+                "line": at, "words": words, "then": operator,
+                "first": not parts,
+                "asked": any(f["asking"] for f in frames),
+                "apart": (any(f["kind"] == "(" for f in frames)
+                          or operator in ("|", "|&", "&")
+                          or any(op in ("|", "|&") for _, op in parts[-1:])),
+                "guards": [g for f in frames for g in f["guards"]] + before()})
+            parts.append((words, operator))
+            words = []
+
+    def end_statement() -> None:
+        end_command("")
+        if frames and frames[-1]["asking"]:
+            frames[-1]["asked_of"].extend(w for w, _ in parts)
+        parts.clear()
+
+    def open_frame(kind: str, asking: bool = False) -> None:
+        nonlocal words
+        frames.append({"kind": kind, "asking": asking, "asked_of": [],
+                       "guards": before(), "parts": list(parts)})
+        parts.clear()
+        words = []
+
+    def close_frame(*kinds: str) -> None:
+        nonlocal words
+        end_statement()
+        if not frames or frames[-1]["kind"] not in kinds:
+            raise UnreadShell(f"line {line}: a {kinds[0]!r} that does not close here")
+        parts[:] = frames.pop()["parts"]
+        words = ["()"]
+
+    for text_, line in shell_tokens(text):
+        after, last = last, text_ if text_ != "\n" else last
+        if in_array:
+            in_array = text_ != ")"
+            continue
+        if in_test:
+            if text_ in ("&&", "||"):
+                parts.append((words, text_))
+                words = []
+            elif text_ != "\n":
+                words.append(text_)
+                in_test = text_ != "]]"
+            continue
+        fresh = all(w == "!" for w in words)
+        top = frames[-1] if frames else {"kind": "", "asking": False}
+        if text_ == "\n":
+            if words or not parts:
+                end_statement()
+        elif text_ in (";", ";;", ";&", ";;&"):
+            end_statement()
+        elif text_ == "&":
+            end_command(text_)
+            end_statement()
+        elif text_ in ("&&", "||", "|", "|&"):
+            end_command(text_)
+        elif text_ == "(":
+            if top["kind"] == "case" and after in ("in", ";;", ";&", ";;&"):
+                pass  # it opens a pattern
+            elif fresh:
+                open_frame("(")
+            elif words[-1].endswith("="):
+                in_array = True
+        elif text_ == ")":
+            if top["kind"] == "(" and not (after == "(" and words):
+                close_frame("(")
+            else:
+                # The end of a `case` pattern, or of a function's `name()`.
+                parts.clear()
+                words = []
+        elif not fresh:
+            if text_ == "in" and top["kind"] == "case" and top["asking"]:
+                top["guards"].append(([words], None))
+                top["asking"] = False
+                words = []
+            else:
+                words.append(text_)
+        elif text_ in ("if", "while", "until"):
+            open_frame(text_, asking=True)
+        elif text_ == "case":
+            open_frame(text_, asking=True)
+        elif text_ in ("for", "select"):
+            open_frame("for", asking=True)
+        elif text_ == "{":
+            open_frame("{")
+        elif text_ in ("then", "do"):
+            end_statement()
+            if not top["asking"]:
+                raise UnreadShell(f"line {line}: a {text_!r} with nothing asked")
+            if top["kind"] != "for":
+                top["guards"].append((top["asked_of"], top["kind"] != "until"))
+            top["asking"], top["asked_of"] = False, []
+        elif text_ in ("elif", "else"):
+            end_statement()
+            if top["kind"] != "if" or top["asking"]:
+                raise UnreadShell(f"line {line}: an {text_!r} outside an if")
+            top["guards"][-1] = (top["guards"][-1][0], False)
+            top["asking"] = text_ == "elif"
+        elif text_ == "fi":
+            close_frame("if")
+        elif text_ == "done":
+            close_frame("while", "until", "for")
+        elif text_ == "esac":
+            close_frame("case")
+        elif text_ == "}":
+            close_frame("{")
+        else:
+            if not words:
+                at = line
+            words.append(text_)
+            in_test = text_ == "[["
+    if frames or in_test or in_array:
+        raise UnreadShell("the text ends inside "
+                          + repr([f["kind"] for f in frames] or "a test or a list"))
+    return commands
+
+
+def outside_cause(guards, own: set[str] | None) -> str:
+    """The cause outside the tree by which a command reached through `guards`
+    (`shell_commands`) runs, in words, or "" when none is written there. `own`
+    names the variables the script sets itself, and None asks after no
+    variable."""
+    for conditions, held in guards:
+        for words in conditions:
+            text = " ".join(words) + " "
+            true = None if held is None else held != bool(words.count("!") % 2)
+            if _HOST_ASKED.search(text):
+                return "of the host it runs on"
+            if true is False and _TOOL_ASKED.search(text):
+                return "a tool is not here"
+            for test, name in _NAME_EMPTY.findall(text):
+                if own is not None and name not in own and true is (test == "z"):
+                    return f"{name} is not set"
+    return ""
+
+
+def gate_end_failures(where: str, text: str) -> list[str]:
+    """What the ends of the gate script `where`, whose text is `text`, get
+    wrong ("A gate that ends early says which of two ends it is"), each a
+    sentence that names its line."""
+    try:
+        commands = shell_commands(text)
+    except UnreadShell as unread:
+        return [f"{where}: {unread}: how the script ends cannot be read"]
+    own = {name for name, value in re.findall(
+        r"^\s*(?:export |local |readonly |declare (?:-\w+ )*)?([A-Z][A-Z0-9_]*)="
+        r"(.*)$", text, re.M) if f"${{{name}" not in value}
+    failures = []
+    for command in commands:
+        words = [w for w in command["words"] if w != "!"]
+        while words and re.match(r"[A-Za-z_]\w*=", words[0]):
+            words = words[1:]
+        said = f"{where}:{command['line']}"
+        for word in command["words"]:
+            hidden = [end for end in GATE_ENDS
+                      if re.search(rf"[(;|&\s]{end}\b", word)]
+            failures.extend(f"{said}: {end} inside a substitution ends that and "
+                            f"not the gate" for end in hidden)
+        if not words:
+            continue
+        name, args = words[0], words[1:]
+        if name == "exit":
+            if not args or not re.fullmatch(r"0*[1-9]\d*", args[0]):
+                failures.append(
+                    f"{said}: `{' '.join(words)}` says neither end of a gate: "
+                    f"sce_gate_judged for what the tree answers, sce_gate_skip "
+                    f"for what this machine or this run cannot judge")
+        elif name in GATE_ENDS and command["apart"]:
+            failures.append(f"{said}: {name} in a subshell or a pipeline ends "
+                            f"that and not the gate")
+        elif name == "sce_gate_requires_tool":
+            if command["asked"] or command["then"] or not command["first"] \
+                    or "!" in command["words"]:
+                failures.append(f"{said}: sce_gate_requires_tool ends the gate "
+                                f"itself, so it is a statement of its own and "
+                                f"its status decides nothing")
+        elif name == "sce_gate_judged" or (
+                name == "return" and args[:1] in ([], ["0"])):
+            cause = outside_cause(command["guards"],
+                                  own if name == "sce_gate_judged" else None)
+            if cause:
+                failures.append(f"{said}: `{name}` is reached because {cause}, "
+                                f"which is no answer about the tree: that end is "
+                                f"sce_gate_skip")
+    return failures
+
+
+def scripts_with_gate_ends(repo_root: Path) -> list[str]:
+    """The scripts `gate_end_failures` reads: every one beside the gate library
+    and every other tracked one that sources it. The library's own ends are
+    the functions' and are not read."""
+    library = "scripts/gates/lib.sh"
+    return [path for path in tracked_paths(repo_root, "scripts/*.sh")
+            if path != library
+            and (path.startswith("scripts/gates/") or SOURCES_GATE_LIBRARY.search(
+                (repo_root / path).read_text(encoding="utf-8")))]
+
+
 def container_placement(order, table=None) -> list[tuple[str, str, str]]:
     """Where each gate of a run in `order` runs (`container_placement` in
     gate_table.py, which the runner asks)."""
@@ -13487,6 +13902,117 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             f"plan-empty: an empty selection is planned as {plan_units(set())} "
             f"and said as {empty}")
+
+    # a-gate-ends-early-in-one-of-two-ways ("A gate that ends early says which
+    # of two ends it is"). Two readings: every script the rule reads, as it is,
+    # and shapes of the case's own, each with what is wrong in it, so the rule
+    # refuses the class and not the one gate that broke it. Red when a script
+    # ends with a bare `exit 0`, when it calls judged what a tool, a host or an
+    # unset variable kept from it, or when the reader passes a shape over.
+    cases += 1
+    ends_read = scripts_with_gate_ends(repo_root)
+    ends_said = 0
+    for path in ends_read:
+        text = (repo_root / path).read_text(encoding="utf-8")
+        failures.extend(f"gate-ends: {f}" for f in gate_end_failures(path, text))
+        ends_said += len(re.findall(r"\bsce_gate_judged ", script_code(repo_root / path)))
+    unread = {f"scripts/gates/{gate_script(repo_root, slug).name}" for slug in GATES} \
+        - set(ends_read)
+    if unread or ends_said < 10 \
+            or "scripts/test_emit_manifest_fail_fast.sh" not in ends_read:
+        failures.append(f"gate-ends: {len(ends_read)} script(s) were read, without "
+                        f"{sorted(unread)}, and {ends_said} say what they judged; "
+                        f"the rule reads fewer scripts than the gates are")
+    for label, text, wanted in (
+            ("the two right ends",
+             'if (( ${#tests[@]} == 0 )); then\n'
+             '    sce_gate_judged "shard $SHARD holds no test"\nfi\n'
+             'if [[ "$(uname -s)" != Linux ]]; then\n'
+             '    sce_gate_skip "this host is $(uname -s)"\nfi\n', []),
+            ("a requirement alone, and in a function",
+             "sce_gate_requires_tool node emsdk\n"
+             "part() {\n    sce_gate_requires_tool emcc emsdk\n    build\n}\n"
+             "part\n", []),
+            ("a part this run was asked for",
+             'if [[ -n "${SCE_PROBE_SHARD:-}" ]]; then\n'
+             '    sce_gate_judged "the shard is judged"\nfi\n', []),
+            ("a variable the script sets, empty",
+             'FOUND="$(git diff --name-only)"\n'
+             '[[ -n "$FOUND" ]] || sce_gate_judged "nothing changed"\n', []),
+            ("a tool that is here ends a helper",
+             "tool() {\n    if command -v llvm-size >/dev/null 2>&1; then\n"
+             "        command -v llvm-size\n        return\n    fi\n"
+             "    sce_gate_fail none\n}\n", []),
+            ("a helper told nothing",
+             'hold() {\n    [[ -n "${TOLERANCE:-}" ]] || return 0\n    run\n}\n', []),
+            ("an exit that is a failure", "(( bad == 0 )) || exit 1\n", []),
+            ("words that end nothing",
+             "# exit 0\necho 'exit 0' \"then exit 0 || uname\"\n"
+             "cat <<EOF\nexit 0\nEOF\nawk '{ exit }' file\n", []),
+            ("a bare exit 0", 'echo "skipped"\nexit 0\n',
+             ["probe:2: `exit 0` says neither"]),
+            ("an exit with no status", "true\nexit\n", ["`exit` says neither"]),
+            ("a status a variable holds", 'exit "$status"\n', ["says neither"]),
+            ("an exit after a test",
+             '[[ -n "${SCE_FLEET_CACHE:-}" ]] || { echo skipped; exit 0; }\n',
+             ["`exit 0` says neither"]),
+            ("an exit in an arm of a case",
+             'case "$1" in\n    a | b) exit 0 ;;\n    *) run ;;\nesac\n',
+             ["probe:2: `exit 0` says neither"]),
+            ("a requirement with a way out of its own",
+             "sce_gate_requires_tool node emsdk || exit 0\n",
+             ["its status decides nothing", "`exit 0` says neither"]),
+            ("a requirement asked in an if",
+             "if ! sce_gate_requires_tool node emsdk; then\n    build\nfi\n",
+             ["its status decides nothing"]),
+            ("a requirement in a substitution",
+             'found="$(sce_gate_requires_tool node emsdk)"\n',
+             ["inside a substitution"]),
+            ("a skip in a subshell", "( cd part && sce_gate_skip none )\n",
+             ["sce_gate_skip in a subshell or a pipeline"]),
+            ("a skip in a pipeline", "sce_gate_skip none | cat\n",
+             ["sce_gate_skip in a subshell or a pipeline"]),
+            ("a tool that is not here, judged",
+             "command -v node >/dev/null 2>&1 \\\n"
+             '    || sce_gate_judged "there is no node"\n',
+             ["because a tool is not here"]),
+            ("a tool that is not here, in a block",
+             'if ! command -v node >/dev/null; then\n    if (( LOUD )); then\n'
+             '        sce_gate_judged "there is no node"\n    fi\nfi\n',
+             ["probe:3: `sce_gate_judged` is reached because a tool"]),
+            ("a tool that is not here, in the else",
+             "if command -v node; then\n    run\nelse\n"
+             '    sce_gate_judged "there is no node"\nfi\n',
+             ["because a tool is not here"]),
+            ("a tool that is not here ends a part",
+             "part() {\n    command -v node >/dev/null || return 0\n    run\n}\n",
+             ["probe:2: `return` is reached because a tool"]),
+            ("a host, judged",
+             'if [[ "$(uname -s)" != Linux ]]; then\n'
+             '    sce_gate_judged "this is no Linux"\nfi\n', ["because of the host"]),
+            ("a host in a case",
+             'case "$OSTYPE" in\n    linux*) ;;\n'
+             '    *) sce_gate_judged "this is no Linux" ;;\nesac\n',
+             ["because of the host"]),
+            ("an unset variable, judged",
+             'if [[ -z "${SCE_FLEET_CACHE:-}" ]]; then\n'
+             '    sce_gate_judged "no cache is named"\nfi\n',
+             ["because SCE_FLEET_CACHE is not set"]),
+            ("an unset variable, on one line",
+             '[[ -n "$SCE_FLEET_CACHE" ]] || sce_gate_judged "no cache is named"\n',
+             ["because SCE_FLEET_CACHE is not set"]),
+            ("a variable that defaults to itself",
+             'SCE_FLEET_CACHE="${SCE_FLEET_CACHE:-}"\n'
+             '[[ -n "$SCE_FLEET_CACHE" ]] || sce_gate_judged "no cache is named"\n',
+             ["because SCE_FLEET_CACHE is not set"]),
+            ("a quote that does not close", "echo 'said\n", ["cannot be read"]),
+            ("a block that does not close", "if true; then\n    run\n",
+             ["cannot be read"]),
+            ("a backquote", "echo `uname`\n", ["cannot be read"])):
+        found = gate_end_failures("probe", text)
+        if len(found) != len(wanted) \
+                or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"gate-ends: {label} gave {found}, not {wanted}")
 
     # a-gate-with-nothing-to-judge-is-no-unit-and-no-pass ("A gate with nothing
     # to judge"). Four readings: the declarations of the table, and of tables

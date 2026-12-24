@@ -44,7 +44,7 @@ fi
 # which is the state the case itself exists to prevent one layer down.
 CLANG="${CLANG:-clang++-19}"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gates/lib.sh"
-sce_gate_requires_tool "${CLANG}" clang-19 || exit 0
+sce_gate_requires_tool "${CLANG}" clang-19
 
 WORK="$(mktemp -d --suffix=.emit-fail-fast-tc)"
 trap 'rm -rf "${WORK}"' EXIT

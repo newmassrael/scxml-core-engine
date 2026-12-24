@@ -59,9 +59,11 @@ part_codegen() {
         || sce_gate_fail "codegen WASM build — the browser generator would ship broken or stale"
 }
 
-# Whether this machine has an emscripten to build the two emscripten parts
-# with. An emsdk that is installed and not active is found (lib.sh says why
-# this matters for a local run).
+# Returns where this machine has an emscripten to build the two emscripten
+# parts with, and skips the rest of the gate where it has none: the two are the
+# last parts, so nothing this machine could build is left out. An emsdk that is
+# installed and not active is found (lib.sh says why this matters for a local
+# run).
 emscripten_found() {
     sce_gate_activate_emsdk
     sce_gate_requires_tool emcmake emsdk
@@ -71,7 +73,7 @@ emscripten_found() {
 # without SharedArrayBuffer, on the host-driven engine (lib.sh, the two
 # emscripten trees).
 part_engine() {
-    emscripten_found || return 0
+    emscripten_found
     sce_gate_step "building the visualizer (emscripten, no threads)"
     sce_gate_configure_wasm_web_tree \
         || sce_gate_fail "visualizer emcmake configure"
@@ -89,7 +91,7 @@ part_engine() {
 # behind the engine's, which had put a generator in `target/` (job 154508040976:
 # "sce-codegen not found").
 part_doom() {
-    emscripten_found || return 0
+    emscripten_found
     local codegen
     sce_gate_prepare_wasm_rust OFF \
         || sce_gate_fail "the DOOM example builds the ECMAScript frontend for wasm32-unknown-emscripten, and the Rust it needs is missing (above)"

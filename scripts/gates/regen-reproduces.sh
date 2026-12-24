@@ -82,8 +82,7 @@ if [[ -n "${SCE_REGEN_SHARD:-}" ]]; then
     done <<<"$shard_steps"
     if (( ${#STEPS[@]} == 0 )); then
         python3 "$WT/scripts/lib/ctest_shards.py" report --out "$SHARD_PLAN" --executed 0 --disabled 0
-        sce_gate_step "shard $SCE_REGEN_SHARD holds no step; the other shards regenerate every tree"
-        exit 0
+        sce_gate_judged "shard $SCE_REGEN_SHARD holds no step; the other shards regenerate every tree"
     fi
     mapfile -t SHARD_OUTPUTS < "$SHARD_PLAN/outputs"
     sce_gate_step "shard $SCE_REGEN_SHARD: regenerating the trees of ${STEPS[*]} in a worktree of HEAD"
@@ -233,8 +232,7 @@ if [[ -n "$SHARD_PLAN" ]]; then
         sce_gate_fail "the procedure ran $ran of the ${#STEPS[@]} step(s) of shard $SCE_REGEN_SHARD"
     fi
     python3 "$WT/scripts/lib/ctest_shards.py" report --out "$SHARD_PLAN" --executed "$ran" --disabled 0
-    sce_gate_step "the trees of shard $SCE_REGEN_SHARD (${STEPS[*]}) reproduced byte for byte"
-    exit 0
+    sce_gate_judged "the trees of shard $SCE_REGEN_SHARD (${STEPS[*]}) reproduced byte for byte"
 fi
 
 sce_gate_step "every committed tree reproduced byte for byte"
