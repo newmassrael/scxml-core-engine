@@ -37,6 +37,13 @@ SCE_GATE_SLUG="$(basename "${BASH_SOURCE[1]:-unknown}" .sh)"
 # The script itself, as a command run from the repository root.
 _SCE_GATE_SCRIPT="${BASH_SOURCE[1]:-unknown}"
 _SCE_GATE_SCRIPT="${_SCE_GATE_SCRIPT#"$SCE_REPO_ROOT"/}"
+# Where the gate leaves the reason of a skip for the runner that started it
+# (`scripts/gate`, which counts the gate apart from a pass by it). Taken out of
+# the environment, so nothing the gate starts writes there unasked: the tests
+# of this library that a gate runs skip on purpose, and are no skip of that
+# gate. A gate that runs a script of its own that may skip hands it on by name.
+SCE_GATE_SKIP_NOTE_FILE="${SCE_GATE_SKIP_NOTE:-}"
+unset SCE_GATE_SKIP_NOTE
 
 # The mesh transport SDKs a build machine carries, put where CMake and the
 # loader look. `tests/CMakeLists.txt` registers the transport suites only where
@@ -154,7 +161,7 @@ sce_gate_landing() {
 #   sce_gate_skip    a cause OUTSIDE THE TREE (a tool, a host, a variable) kept
 #                    the gate from the rest of what it was asked to judge. It is
 #                    no verdict: 3 in a landing, and 0 with the reason said
-#                    anywhere else;
+#                    anywhere else, which the runner counts apart from a pass;
 #   sce_gate_judged  an answer ABOUT THE TREE: what this run was asked for is
 #                    judged, or the tree holds none of it (a shard with no test,
 #                    a commit with nothing staged, a HEAD with no release tag).
@@ -171,6 +178,9 @@ sce_gate_skip() {
     sce_gate_landing \
         && sce_gate_cannot_run "$1 This run is a landing's, where a skip is not a pass."
     printf 'SKIP gate[%s]: %s\n' "$SCE_GATE_SLUG" "$1" >&2
+    if [[ -n "$SCE_GATE_SKIP_NOTE_FILE" ]]; then
+        printf '%s\n' "$1" >>"$SCE_GATE_SKIP_NOTE_FILE"
+    fi
     exit 0
 }
 

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# How a gate ended, said by the runner that ran it (scripts/gate).
+# How a gate ended, said by the runner that ran it (scripts/gate): what a red one
+# ended with, and what a run whose gates all ended 0 came to.
 #
 # A red gate says why before it ends, and the runner prints its FAILED line
 # after that. Some ends leave the gate nothing to say: a signal (the kernel's
@@ -60,4 +61,50 @@ gate_end_report() {
             "$slug" "$log"
     fi
     return 0
+}
+
+# A gate that skipped is not one that passed.
+#
+# Outside a landing a gate that cannot run a check here skips it and ends 0
+# (`sce_gate_skip` in scripts/gates/lib.sh), so a developer without a tool can
+# still push. Its status is a pass's and it judged nothing, or not all: it
+# leaves the reason in the note the runner hands it (`SCE_GATE_SKIP_NOTE`), and
+# the runner counts it apart, by name. In a landing a skip is 3 and a red end.
+
+# gate_skip_note <notes directory> <slug>: the file that gate notes its skips in,
+# one reason a line, named on stdout.
+gate_skip_note() {
+    printf '%s/%s.skip\n' "$1" "$2"
+}
+
+# gate_skipped <notes directory> <slug>: whether the gate skipped.
+gate_skipped() {
+    [[ -s "$(gate_skip_note "$1" "$2")" ]]
+}
+
+# gate_run_account <notes directory> <words after "passed"> <slug>...: what a
+# run whose gates all ended 0 came to, on stdout: each gate that skipped, with
+# its reasons, and how many passed.
+gate_run_account() {
+    local notes="$1" words="$2" slug said passed=0 skipped=0
+    shift 2
+    for slug in "$@"; do
+        [[ -n "$slug" ]] || continue
+        if ! gate_skipped "$notes" "$slug"; then
+            passed=$(( passed + 1 ))
+            continue
+        fi
+        if (( skipped == 0 )); then
+            printf '\ngate: SKIPPED, which is no pass, for what this machine or this run lacks:\n'
+        fi
+        skipped=$(( skipped + 1 ))
+        while IFS= read -r said; do
+            printf '    %s: %s\n' "$slug" "$said"
+        done <"$(gate_skip_note "$notes" "$slug")"
+    done
+    if (( skipped )); then
+        printf '\ngate: %d gate(s) passed%s, and %d skipped.\n' "$passed" "$words" "$skipped"
+    else
+        printf '\ngate: %d gate(s) passed%s.\n' "$passed" "$words"
+    fi
 }

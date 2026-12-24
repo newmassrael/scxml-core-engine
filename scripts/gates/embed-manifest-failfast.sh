@@ -26,9 +26,11 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # The case sources the gate library itself, so its 3 is a machine without the
-# compiler (`sce_gate_requires_tool`) and never the tree's fault.
+# compiler (`sce_gate_requires_tool`) and never the tree's fault, and its skip
+# is this gate's.
 case_status=0
-bash scripts/test_emit_manifest_fail_fast.sh || case_status=$?
+SCE_GATE_SKIP_NOTE="$SCE_GATE_SKIP_NOTE_FILE" bash scripts/test_emit_manifest_fail_fast.sh \
+    || case_status=$?
 (( case_status != 3 )) \
     || sce_gate_cannot_run "the emit_embed_manifest fail-fast case could not run (above)"
 (( case_status == 0 )) \

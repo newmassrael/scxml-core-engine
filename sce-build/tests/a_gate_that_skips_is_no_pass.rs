@@ -10,6 +10,8 @@
 //   * a missing tool ends the gate itself, with the status its run asks for,
 //     so no caller writes an end of its own after it;
 //   * what the tree answers is a pass in a landing too;
+//   * a skip leaves its reason for the runner, which counts the gate apart from
+//     the ones that passed, and what a gate starts leaves none in its name;
 //   * `web-vendor-licenses`, which passed where nothing is vendored without
 //     reading the registry or the pages, reads both.
 #![cfg(unix)]
@@ -33,6 +35,7 @@ fn bash() -> Command {
         "SCE_REQUIRE_TOOLS",
         "SCE_GATE_REPRO_FILE",
         "SCE_GATE_BUILD_NOTE",
+        "SCE_GATE_SKIP_NOTE",
         "GITHUB_STEP_SUMMARY",
     ] {
         command.env_remove(name);
@@ -126,6 +129,169 @@ fn what_the_tree_answers_is_a_pass_in_a_landing_too() {
         assert!(
             stderr.contains("the shard holds no test") && !stderr.contains("SKIP"),
             "the end is not said, or is said as a skip:\n{stderr}"
+        );
+    }
+}
+
+/// A skip leaves its reason in the note the runner hands the gate, and a pass
+/// leaves none. What the gate starts is not handed the note, so a test of the
+/// library that skips on purpose is no skip of the gate that runs it, unless
+/// the gate hands it on; and a landing's skip, which is red, is noted nowhere.
+#[test]
+fn a_skip_leaves_its_reason_for_the_runner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let child = dir.path().join("child.sh");
+    std::fs::write(
+        &child,
+        format!(
+            "source '{}/scripts/gates/lib.sh'\nsce_gate_skip \"the child's reason.\"\n",
+            repo_root().display()
+        ),
+    )
+    .expect("write the child");
+    let starts_it = format!("bash '{}'\n", child.display());
+    let hands_it_on = format!("SCE_GATE_SKIP_NOTE=\"$SCE_GATE_SKIP_NOTE_FILE\" {starts_it}");
+    let landing = ("SCE_GATE_LANDING", "1");
+    for (what, body, env, wanted_code, wanted_note) in [
+        (
+            "a skip",
+            "sce_gate_skip \"the probe's reason.\"\n",
+            None,
+            0,
+            "the probe's reason.\n",
+        ),
+        (
+            "a skip in a landing",
+            "sce_gate_skip \"the probe's reason.\"\n",
+            Some(landing),
+            3,
+            "",
+        ),
+        (
+            "an answer about the tree",
+            "sce_gate_judged \"the shard holds no test\"\n",
+            None,
+            0,
+            "",
+        ),
+        ("a child that skips", starts_it.as_str(), None, 0, ""),
+        (
+            "a child handed the note",
+            hands_it_on.as_str(),
+            None,
+            0,
+            "the child's reason.\n",
+        ),
+    ] {
+        let note = dir.path().join("probe.skip");
+        std::fs::write(&note, "").expect("empty the note");
+        let named = note.display().to_string();
+        let mut set = vec![("SCE_GATE_SKIP_NOTE", named.as_str())];
+        set.extend(env);
+        let (code, stderr) = run_probe_gate(dir.path(), body, &set);
+        assert_eq!(code, Some(wanted_code), "{what} ended otherwise:\n{stderr}");
+        assert_eq!(
+            std::fs::read_to_string(&note).expect("read the note"),
+            wanted_note,
+            "{what} left another note:\n{stderr}"
+        );
+    }
+}
+
+/// The runner's account of a run whose gates all ended 0 names each gate that
+/// skipped, with its reasons, and counts it apart from the ones that passed.
+#[test]
+fn the_account_of_a_run_counts_a_skip_apart_from_a_pass() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (slug, note) in [
+        ("first", ""),
+        ("second", "no emcmake.\nno node.\n"),
+        ("third", ""),
+    ] {
+        std::fs::write(dir.path().join(format!("{slug}.skip")), note).expect("write a note");
+    }
+    let account = |words: &str, slugs: &[&str]| {
+        let out = bash()
+            .arg("-c")
+            .arg("set -euo pipefail; source scripts/lib/gate_end.sh; gate_run_account \"$@\"")
+            .arg("bash")
+            .arg(dir.path())
+            .arg(words)
+            .args(slugs)
+            .current_dir(repo_root())
+            .output()
+            .expect("run the account");
+        assert!(
+            out.status.success(),
+            "the account of {slugs:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert_eq!(
+        account("", &["first", "third"]),
+        "\ngate: 2 gate(s) passed.\n"
+    );
+    assert_eq!(
+        account(", but late", &["first", "second", "third"]),
+        "\ngate: SKIPPED, which is no pass, for what this machine or this run lacks:\n    \
+         second: no emcmake.\n    second: no node.\n\n\
+         gate: 2 gate(s) passed, but late, and 1 skipped.\n"
+    );
+    assert!(
+        account("", &["second"]).ends_with("gate: 0 gate(s) passed, and 1 skipped.\n"),
+        "a run whose one gate skipped is said to have passed"
+    );
+}
+
+/// The runner hands each gate a note of its own, reads back the one a run in an
+/// image fills, and makes its account, its measurements and its comparison of
+/// costs without the gates that skipped.
+#[test]
+fn the_runner_makes_its_account_from_the_notes() {
+    let runner =
+        std::fs::read_to_string(repo_root().join("scripts/gate")).expect("read scripts/gate");
+    for (wanted, times, why) in [
+        (
+            "SCE_GATE_SKIP_NOTE=\"$(gate_skip_note \"$GATE_REPRO_DIR\" \"$slug\")\"\n    export SCE_GATE_SKIP_NOTE\n",
+            1,
+            "a gate is not handed a note of its own",
+        ),
+        (
+            "-e SCE_GATE_SKIP_NOTE_HANDOFF=/sce-cache/skip-note",
+            1,
+            "a run in an image is not told where to hand its skips out",
+        ),
+        (
+            "cat \"$SCE_GATE_SKIP_NOTE\" >>\"$SKIP_NOTE_HANDOFF\"",
+            1,
+            "a run in an image does not hand its skips out",
+        ),
+        (
+            "cat \"$cache/skip-note\" >\"$SCE_GATE_SKIP_NOTE\" || return 2",
+            1,
+            "the runner outside an image does not read the skips back",
+        ),
+        (
+            "gate_skipped \"$GATE_REPRO_DIR\" \"$slug\"",
+            2,
+            "a skipped gate's time is taken for its cost, by --measure or the drift report",
+        ),
+        (
+            "gate_run_account \"$GATE_REPRO_DIR\" ",
+            2,
+            "a run's last word does not count the gates that skipped",
+        ),
+        (
+            "gate(s) passed",
+            0,
+            "the runner counts what passed itself, beside gate_run_account",
+        ),
+    ] {
+        assert_eq!(
+            runner.matches(wanted).count(),
+            times,
+            "scripts/gate: {why}: {wanted:?}"
         );
     }
 }

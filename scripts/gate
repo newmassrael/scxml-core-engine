@@ -1203,10 +1203,13 @@ gate_in_container() {
     # inside that ended with the build running is reported out here
     # (`gate_end_report`), where the runner inside could not report it.
     : >"$cache/build-note"
+    # And the skips of the gate inside, for the account made out here.
+    : >"$cache/skip-note"
     docker run --rm "${user[@]}" ${options[@]+"${options[@]}"} "${mounts[@]}" -w "$REPO_ROOT" \
         -e SCE_GATE_CONTAINER="$containerfile" \
         -e SCE_GATE_REPRO_HANDOFF=/sce-cache/repro.jsonl \
         -e SCE_GATE_BUILD_NOTE_HANDOFF=/sce-cache/build-note \
+        -e SCE_GATE_SKIP_NOTE_HANDOFF=/sce-cache/skip-note \
         -e HOME=/sce-cache/home -e CARGO_HOME=/sce-cache/cargo \
         -e GRADLE_USER_HOME=/sce-cache/home/.gradle \
         "${handed[@]}" \
@@ -1214,6 +1217,7 @@ gate_in_container() {
         "$tag" "${inner[@]}" || rc=$?
     cat "$cache/repro.jsonl" >>"$SCE_GATE_REPRO_FILE" 2>/dev/null || true
     cat "$cache/build-note" >"$SCE_GATE_BUILD_NOTE" 2>/dev/null || true
+    cat "$cache/skip-note" >"$SCE_GATE_SKIP_NOTE" || return 2
     case "$rc" in
         125|126|127)
             printf '\nERROR gate: docker could not start the image of %s (status %s)\n' "$slug" "$rc" >&2
@@ -1298,6 +1302,11 @@ gate_ms_as_s() { printf '%d.%03d\n' $(( $1 / 1000 )) $(( $1 % 1000 )); }
 # back out (`gate_in_container`); the run inside prints nothing of its own.
 GATE_REPRO_DIR="$(mktemp -d)"
 GATE_TEMPORARY+=("$GATE_REPRO_DIR")
+# Where a run inside an image hands out the skips of its gate. Taken out of the
+# environment, so a runner a gate starts (a test of this file) hands none out as
+# that gate's.
+SKIP_NOTE_HANDOFF="${SCE_GATE_SKIP_NOTE_HANDOFF:-}"
+unset SCE_GATE_SKIP_NOTE_HANDOFF
 
 # gate_repro_report <slug>: the heading, the commands the gate recorded and the
 # whole gate.
@@ -1346,6 +1355,13 @@ for slug in "${ORDER[@]}"; do
     # reads back (`gate_in_container`).
     export SCE_GATE_BUILD_NOTE="${SCE_GATE_BUILD_NOTE_HANDOFF:-$GATE_REPRO_DIR/$slug.build}"
     : >"$SCE_GATE_BUILD_NOTE"
+    # Where the gate leaves the reason of a skip, which is counted apart from a
+    # pass ("A gate that skipped is not one that passed" in
+    # scripts/lib/gate_end.sh). Inside an image it is copied to the file the
+    # runner outside reads back.
+    SCE_GATE_SKIP_NOTE="$(gate_skip_note "$GATE_REPRO_DIR" "$slug")"
+    export SCE_GATE_SKIP_NOTE
+    : >"$SCE_GATE_SKIP_NOTE"
     start_ms=$(gate_now_ms)
     if [[ -n "${CONTAINER_OF[$slug]:-}" ]]; then
         gate_cmd=(gate_in_container "$slug" "${CONTAINER_OF[$slug]}")
@@ -1401,12 +1417,20 @@ for slug in "${ORDER[@]}"; do
         exit "$rc"
     }
     ELAPSED["$slug"]=$(gate_ms_as_s $(( $(gate_now_ms) - start_ms )))
+    if [[ -n "$SKIP_NOTE_HANDOFF" ]]; then
+        cat "$SCE_GATE_SKIP_NOTE" >>"$SKIP_NOTE_HANDOFF"
+    fi
 done
 
 if (( MEASURE )); then
     printf '\ngate: measured wall clock (put these in gate_registry.py cost_s)\n' >&2
     for slug in "${ORDER[@]}"; do
         [[ -n "$slug" ]] || continue
+        # The time a gate took to skip is not what it costs.
+        if gate_skipped "$GATE_REPRO_DIR" "$slug"; then
+            printf '    # "%s": not measured, it skipped\n' "$slug" >&2
+            continue
+        fi
         printf '    "%s": %s,\n' "$slug" "${ELAPSED[$slug]}" >&2
     done
 fi
@@ -1432,10 +1456,12 @@ fi
 #
 # A unit (`--unit`) makes no report: the budget is a sum over every gate's
 # declared cost, a claim about the table that no unit's verdict rests on, and
-# making it would read the whole table into the unit's run.
+# making it would read the whole table into the unit's run. A gate that skipped
+# is left out: its time is no measurement of what it costs.
 DRIFT_ARGS=()
 for slug in "${ORDER[@]}"; do
     [[ -n "$slug" ]] || continue
+    ! gate_skipped "$GATE_REPRO_DIR" "$slug" || continue
     DRIFT_ARGS+=("${slug}=${ELAPSED[$slug]}")
 done
 drift_rc=0
@@ -1445,9 +1471,9 @@ if (( ! UNIT && ${#DRIFT_ARGS[@]} > 1 )); then
 fi
 
 if (( drift_rc != 0 )); then
-    printf '\ngate: %d gate(s) passed, but the push budget above is breached.\n' \
-        "${#ORDER[@]}" >&2
+    gate_run_account "$GATE_REPRO_DIR" ", but the push budget above is breached" \
+        "${ORDER[@]}" >&2
     exit "$drift_rc"
 fi
 
-printf '\ngate: %d gate(s) passed.\n' "${#ORDER[@]}" >&2
+gate_run_account "$GATE_REPRO_DIR" "" "${ORDER[@]}" >&2
