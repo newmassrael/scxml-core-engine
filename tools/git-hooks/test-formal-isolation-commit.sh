@@ -19,6 +19,9 @@
 #   8. a `fixup!` commit is not judged: the gate judges the commit it folds into
 #   9. where no generator is built from the tree's sources, a commit of case 1
 #      is made, and the hook says it was not judged
+#  10. a commit that takes a premise on trust in the seams manifest is refused,
+#      naming it, though it changes nothing else and gives a reason
+#      (docs/adr/0238, D3), and one that takes it off again is made
 #
 # The generator is the one built from this checkout's sources: SCE_CODEGEN when it
 # is set (the gate tree-hygiene sets it), else the shell locator's
@@ -229,8 +232,34 @@ elif [[ "$out" != *"formal isolation NOT judged at the commit"* ]]; then
     fail "9: the hook did not say the commit was not judged: $out"
 fi
 
+# 10. What the repository takes on trust is a list that only shrinks.
+export FIXTURE_CODEGEN="$GENERATOR"
+# assuming <act>...: a seams manifest that takes each act of one statechart on
+# trust.
+assuming() {
+    local act entries=""
+    for act in "$@"; do
+        entries+="${entries:+, }{\"statechart\": \"a.scxml\", \"act\": \"$act\", \"reason\": \"the host does it\"}"
+    done
+    printf '{"v": 1, "implementations": [], "statecharts": ["a.scxml"], "assumed": [%s]}\n' "$entries" \
+        >docs/formal/seams.json
+    git add -A
+}
+assuming log
+commit "$(plain 12)" || fail "10: a first list of assumptions was refused: $out"
+before="$(git rev-parse HEAD)"
+assuming log notify
+if commit "$(reasoned 13)"; then
+    fail "10: a commit that takes a premise on trust was made"
+elif [[ "$out" != *"a.scxml: the act notify"* || "$out" == *"a.scxml: the act log:"* ]]; then
+    fail "10: the refusal does not name the new assumption alone: $out"
+fi
+[[ "$(git rev-parse HEAD)" == "$before" ]] || fail "10: HEAD moved"
+assuming
+commit "$(plain 14)" || fail "10: a commit that takes an assumption off was refused: $out"
+
 if (( failures )); then
     printf 'test-formal-isolation-commit: %d case(s) failed\n' "$failures" >&2
     exit 1
 fi
-printf 'test-formal-isolation-commit: 9 cases passed\n'
+printf 'test-formal-isolation-commit: 10 cases passed\n'

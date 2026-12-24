@@ -15,6 +15,10 @@
 //! (D8). Whether a premise no assumption names refuses the judgement is the
 //! policy of the run (`--refuse-premises`, the one a deployment's build asks
 //! for); what the judge finds is the same either way.
+//!
+//! The list only shrinks ([`grown`]): a build has no base to compare a manifest
+//! with, so the judge a landing runs over the candidate's commits holds it to
+//! the base's (`super::super::isolation`).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -374,6 +378,24 @@ pub fn stale(assumption: &Assumption) -> String {
     )
 }
 
+/// Each assumption of `candidate` whose premise none of `base` names, in the
+/// order of the candidate's manifest, as a refusal says it: the list only
+/// shrinks, as a grandfather list does (docs/adr/0169, D9). An assumption is its
+/// premise, so one whose reason is reworded is not a new one.
+pub fn grown(candidate: &[Assumption], base: &[Assumption]) -> Vec<String> {
+    let held: BTreeSet<&Named> = base.iter().map(|assumption| &assumption.named).collect();
+    candidate
+        .iter()
+        .filter(|assumption| !held.contains(&assumption.named))
+        .map(|assumption| {
+            format!(
+                "{}: assumed here ({}) and not at the base: the list of assumptions only shrinks",
+                assumption.named, assumption.reason
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +568,27 @@ mod tests {
             stale,
             ["charts/acting.scxml: the act erase: assumed, and the judge finds no such premise: take the assumption off"]
         );
+    }
+
+    /// Turns red if an assumption the base does not have is let through, if one
+    /// it has is refused (for a reason reworded, or for another place in the
+    /// list), or if one taken off is.
+    #[test]
+    fn an_assumption_the_base_does_not_have_is_new_and_a_reason_reworded_is_not() {
+        let assumed = |name: &str, reason: &str| Assumption {
+            named: act(name).named(),
+            reason: reason.to_string(),
+        };
+        let base = [assumed("notify", "the host logs"), assumed("erase", "r")];
+        assert_eq!(
+            grown(
+                &[assumed("record", "it is asked"), assumed("notify", "the host logs it")],
+                &base
+            ),
+            ["charts/acting.scxml: the act record: assumed here (it is asked) and not at the base: the list of assumptions only shrinks"]
+        );
+        assert_eq!(grown(&base, &base), Vec::<String>::new());
+        assert_eq!(grown(&[], &base), Vec::<String>::new());
     }
 
     /// Turns red if a C11 body is not listed as admitted under its premise,

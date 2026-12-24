@@ -61,6 +61,12 @@
 //! that run it is that repository's. Nothing but documents may come beside a
 //! check, so a judge changed beside one is refused as any file is.
 //!
+//! What a repository takes on trust is a list that only shrinks, and that is
+//! asked of a candidate and not of each of its commits: an assumption of the
+//! seams manifest at the head of a range that the manifest its commits leave the
+//! base from does not have is refused, for whatever reason its commit gives
+//! (docs/adr/0238, D3), as an entry of a grandfather list is (docs/adr/0169, D9).
+//!
 //! Judged commit by commit over the ranges it is given, and only where the
 //! commit's parent declares a check (holds the models, the proofs or the seams
 //! manifest): a rule judges what comes after it. A merge is judged by the commits
@@ -175,7 +181,8 @@ impl Declared {
 #[derive(Debug)]
 pub enum Failure {
     /// A commit changes what a check says otherwise than by itself and for a
-    /// reason (`formal/isolation`).
+    /// reason (`formal/isolation`), or a range takes a premise on trust its
+    /// base does not (`formal/assumption-grew`).
     Refused(FormalError),
     /// A range could not be read, which is no verdict about it.
     Unreadable(String),
@@ -233,6 +240,17 @@ impl Repository {
             .then(|| String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
+    /// A file as `commit` holds it, or None where it holds none: a commit git
+    /// cannot read is an error here, and never a file that is not there.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn held(&self, commit: &str, path: &str) -> Result<Option<String>, String> {
+        let listed = self.git(&["ls-tree", "--full-tree", "--name-only", commit, "--", path])?;
+        if listed.trim().is_empty() {
+            return Ok(None);
+        }
+        self.git(&["show", &format!("{commit}:{path}")]).map(Some)
+    }
+
     /// The commits of `range`, oldest first, without merges.
     pub(crate) fn commits(&self, range: &str) -> Result<Vec<String>, String> {
         Ok(self
@@ -270,14 +288,19 @@ pub(crate) fn names_its_reason(message: &str) -> bool {
     REASON.is_match(message)
 }
 
-/// Parse a range: `<base>..<head>`, both ends named.
-pub fn range_spec(text: &str) -> Result<String, String> {
+/// The two ends of a range, `<base>..<head>`, both named.
+fn ends(text: &str) -> Result<(&str, &str), String> {
     match text.split_once("..") {
         Some((base, head)) if !base.is_empty() && !head.is_empty() && !head.starts_with('.') => {
-            Ok(text.to_string())
+            Ok((base, head))
         }
         _ => Err(format!("a range is <base>..<head>, got {text:?}")),
     }
+}
+
+/// Parse a range: `<base>..<head>`, both ends named.
+pub fn range_spec(text: &str) -> Result<String, String> {
+    ends(text).map(|_| text.to_string())
 }
 
 /// A manifest, or an empty one: a file that does not parse says nothing here,
@@ -1091,9 +1114,73 @@ pub fn judged_ranges(
     Ok(refused)
 }
 
-/// Judge every commit of `ranges` in the work tree that holds `root`. Each refused
-/// commit's lines go to `report`, and the judge leaves with
-/// `formal/isolation` when there is one.
+/// Hold the premises the seams manifest takes on trust at the head of `range` to
+/// the ones it took where the range's commits leave the base (docs/adr/0238, D3):
+/// `formal/assumption-grew` where there is a new one, naming each, and None
+/// where there is none. The two ends are compared through the commit they share,
+/// so an assumption the base took off after the commits left it is not theirs. A
+/// manifest the base does not hold is introduced by the range, and what it takes
+/// on trust is its first list. One whose `assumed` cannot be read names nothing
+/// to compare, and is `formal/declaration`.
+///
+/// What reads a seams manifest is a native build's (`super::seams`), as the
+/// judge of its bodies is.
+#[cfg(not(target_arch = "wasm32"))]
+fn assumptions_held(
+    repository: &Repository,
+    declared: &Declared,
+    range: &str,
+    report: &mut Report<'_>,
+) -> Result<Option<FormalError>, String> {
+    use super::seams::{self, premises};
+    let (base, head) = ends(range)?;
+    let shown = &declared.seams;
+    let Some(text) = repository.held(head, shown)? else {
+        return Ok(None);
+    };
+    let undeclarable = |problems: Vec<String>| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems,
+    };
+    let manifest = match seams::parse(&text) {
+        Ok(manifest) => manifest,
+        Err(problem) => return Ok(Some(undeclarable(vec![problem]))),
+    };
+    let problems = premises::problems(&manifest);
+    if !problems.is_empty() {
+        return Ok(Some(undeclarable(problems)));
+    }
+    let assumed = premises::assumptions(&manifest);
+    let shared = repository.git(&["merge-base", base, head])?;
+    let Some(before) = repository.held(shared.trim(), shown)? else {
+        (report.out)(&format!(
+            "{shown}: introduced by {range}, with {} assumption(s)",
+            assumed.len()
+        ));
+        return Ok(None);
+    };
+    // A base that cannot be read takes nothing on trust that can be compared, so
+    // everything the head assumes is new.
+    let held = seams::parse(&before)
+        .map(|manifest| premises::assumptions(&manifest))
+        .unwrap_or_default();
+    (report.out)(&format!(
+        "{shown}: {} assumption(s) at the head of {range}, and {} at its base",
+        assumed.len(),
+        held.len()
+    ));
+    let grown = premises::grown(&assumed, &held);
+    Ok((!grown.is_empty()).then(|| FormalError::AssumptionGrew {
+        manifest: shown.clone(),
+        assumptions: grown,
+    }))
+}
+
+/// Judge every commit of `ranges` in the work tree that holds `root`, and what
+/// each range takes on trust (`assumptions_held`). Each refused commit's lines
+/// and each assumption refused go to `report`, and the judge leaves with every
+/// refusal: `formal/isolation` for the commits, `formal/assumption-grew` for
+/// a range.
 pub fn check(
     root: &Path,
     declared: &Declared,
@@ -1101,13 +1188,49 @@ pub fn check(
     report: &mut Report<'_>,
 ) -> Result<(), Failure> {
     let repository = Repository::new(root);
-    let refused = judged_ranges(&repository, declared, ranges).map_err(Failure::Unreadable)?;
+    let mut refusals: Vec<FormalError> = isolated(&repository, declared, ranges, report)?
+        .into_iter()
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    for range in ranges {
+        let refused =
+            assumptions_held(&repository, declared, range, report).map_err(Failure::Unreadable)?;
+        if let Some(FormalError::AssumptionGrew {
+            assumptions: lines, ..
+        })
+        | Some(FormalError::Declaration {
+            problems: lines, ..
+        }) = &refused
+        {
+            for line in lines {
+                (report.out)(&format!("FAIL {}: {line}", declared.seams));
+            }
+        }
+        refusals.extend(refused);
+    }
+    match refusals.len() {
+        0 => Ok(()),
+        1 => Err(Failure::Refused(refusals.remove(0))),
+        _ => Err(Failure::Refused(FormalError::Judged { refusals })),
+    }
+}
+
+/// Judge every commit of `ranges` by itself: `formal/isolation` where one
+/// changes what a check says otherwise than by itself and for a reason, and None
+/// where none does.
+fn isolated(
+    repository: &Repository,
+    declared: &Declared,
+    ranges: &[String],
+    report: &mut Report<'_>,
+) -> Result<Option<FormalError>, Failure> {
+    let refused = judged_ranges(repository, declared, ranges).map_err(Failure::Unreadable)?;
     let range = ranges.join(" ");
     if refused.is_empty() {
         (report.out)(&format!(
             "every commit of {range} changes what a check says by itself and for a reason"
         ));
-        return Ok(());
+        return Ok(None);
     }
     for refusal in &refused {
         (report.out)(&format!("FAIL {}", refusal.commit));
@@ -1119,7 +1242,7 @@ pub fn check(
         "Change the check in a commit of its own, with nothing beside it but documents, \
          and name the reason in a bullet of its message: - Spec: <why>",
     );
-    Err(Failure::Refused(FormalError::Isolation {
+    Ok(Some(FormalError::Isolation {
         range,
         commits: refused.into_iter().map(|refusal| refusal.commit).collect(),
     }))
@@ -1747,6 +1870,202 @@ mod tests {
         let f = Fixture::new();
         let ranges = ["0000000000000000000000000000000000000001..HEAD".to_string()];
         assert!(judged_ranges(&f.repository, &f.declared, &ranges).is_err());
+    }
+
+    /// A manifest of one statechart and no implementation that takes on trust,
+    /// of that statechart, each act of `assumed` for the reason beside it.
+    fn assuming(assumed: &[(&str, &str)]) -> String {
+        let assumed: Vec<Value> = assumed
+            .iter()
+            .map(|(act, reason)| {
+                serde_json::json!({"statechart": "charts/a.scxml", "act": act, "reason": reason})
+            })
+            .collect();
+        serde_json::json!({
+            "v": 1,
+            "implementations": [],
+            "statecharts": ["charts/a.scxml"],
+            "assumed": assumed
+        })
+        .to_string()
+    }
+
+    /// What [`check`] says of `range`, and the refusal it leaves with, if any.
+    fn checked(f: &Fixture, range: &str) -> (Vec<String>, Option<FormalError>) {
+        let mut said: Vec<String> = Vec::new();
+        let ended = check(
+            f.root(),
+            &f.declared,
+            &[range.to_string()],
+            &mut Report {
+                out: &mut |line: &str| said.push(line.to_string()),
+                detail: &mut |_line: &str| {},
+            },
+        );
+        match ended {
+            Ok(()) => (said, None),
+            Err(Failure::Refused(refused)) => (said, Some(refused)),
+            Err(Failure::Unreadable(why)) => panic!("the range is read: {why}"),
+        }
+    }
+
+    /// The premises an `formal/assumption-grew` refusal names.
+    fn grown(refused: Option<FormalError>) -> Vec<String> {
+        match refused {
+            Some(FormalError::AssumptionGrew {
+                manifest,
+                assumptions,
+            }) => {
+                assert_eq!(manifest, DEFAULT_SEAMS);
+                assumptions
+            }
+            other => panic!("refused for what it takes on trust, not {other:?}"),
+        }
+    }
+
+    /// docs/adr/0238, D3: a candidate that takes a premise on trust its base
+    /// does not is refused naming it, though the commit that adds it changes
+    /// nothing else and gives its reason. Turns red if the seams manifest of a
+    /// range's head is not held to its base's, or an assumption already there is
+    /// refused with the new one.
+    #[test]
+    fn a_candidate_that_adds_an_assumption_is_refused_naming_it() {
+        let f = Fixture::new();
+        f.put(DEFAULT_SEAMS, &assuming(&[("log", "the host logs")]));
+        f.commit("feat: Assume one premise");
+        let base = f.commit_head();
+        f.put(
+            DEFAULT_SEAMS,
+            &assuming(&[("log", "the host logs"), ("notify", "the host asks")]),
+        );
+        f.commit("docs: Assume another\n\n- Spec: the host is trusted with it");
+        let (said, refused) = checked(&f, &format!("{base}..HEAD"));
+        let named = "charts/a.scxml: the act notify: assumed here (the host asks) and not at the \
+                     base: the list of assumptions only shrinks";
+        assert_eq!(grown(refused), [named]);
+        assert!(
+            said.contains(&format!("FAIL {DEFAULT_SEAMS}: {named}")),
+            "{said:?}"
+        );
+        assert!(
+            said.contains(&format!(
+                "{DEFAULT_SEAMS}: 2 assumption(s) at the head of {base}..HEAD, and 1 at its base"
+            )),
+            "the count and its change are said with every landing: {said:?}"
+        );
+    }
+
+    /// Turns red if an assumption taken off, a reason reworded or the first
+    /// manifest of a repository is refused, or if a premise one commit of a range
+    /// assumes and a later one takes off again is: the range is judged by its
+    /// two ends.
+    #[test]
+    fn a_list_of_assumptions_that_shrinks_and_the_first_one_are_clean() {
+        let f = Fixture::new();
+        let before = f.commit_head();
+        f.put(
+            DEFAULT_SEAMS,
+            &assuming(&[("log", "the host logs"), ("notify", "r")]),
+        );
+        f.commit("feat: Declare the seams");
+        let (said, refused) = checked(&f, &format!("{before}..HEAD"));
+        assert!(refused.is_none(), "{refused:?}");
+        assert!(
+            said.contains(&format!(
+                "{DEFAULT_SEAMS}: introduced by {before}..HEAD, with 2 assumption(s)"
+            )),
+            "{said:?}"
+        );
+        let base = f.commit_head();
+        f.put(
+            DEFAULT_SEAMS,
+            &assuming(&[("log", "the host logs"), ("ask", "r")]),
+        );
+        f.commit("feat: Assume a premise");
+        f.put(
+            DEFAULT_SEAMS,
+            &assuming(&[("log", "the host writes a log")]),
+        );
+        f.commit("feat: Take it off again");
+        let (_, refused) = checked(&f, &format!("{base}..HEAD"));
+        assert!(refused.is_none(), "{refused:?}");
+    }
+
+    /// Turns red if the head of a range is compared with a base that moved on
+    /// after the range's commits left it: what the base took off since is not
+    /// theirs.
+    #[test]
+    fn an_assumption_the_base_took_off_since_is_not_the_candidates() {
+        let f = Fixture::new();
+        f.put(DEFAULT_SEAMS, &assuming(&[("log", "r"), ("notify", "r")]));
+        f.commit("feat: Assume two premises");
+        f.repository
+            .git(&["checkout", "-q", "-b", "candidate"])
+            .expect("a branch");
+        f.put("code.rs", "fn f() {}");
+        let head = f.commit("feat: Code");
+        f.repository
+            .git(&["checkout", "-q", "-b", "base", "HEAD^"])
+            .expect("a branch");
+        f.put(DEFAULT_SEAMS, &assuming(&[("log", "r")]));
+        let base = f.commit("feat: Take one off");
+        let (_, refused) = checked(&f, &format!("{base}..{head}"));
+        assert!(refused.is_none(), "{refused:?}");
+    }
+
+    /// Turns red if a list that cannot be read is taken for one that did not
+    /// grow: an entry with no reason names no assumption the base could have.
+    #[test]
+    fn a_list_of_assumptions_that_cannot_be_read_is_refused() {
+        let f = Fixture::new();
+        f.put(DEFAULT_SEAMS, &assuming(&[]));
+        f.commit("feat: Declare the seams");
+        let base = f.commit_head();
+        f.put(DEFAULT_SEAMS, &assuming(&[("notify", " ")]));
+        f.commit("feat: Assume a premise for no reason");
+        let (_, refused) = checked(&f, &format!("{base}..HEAD"));
+        match refused {
+            Some(FormalError::Declaration { manifest, problems }) => {
+                assert_eq!(manifest, DEFAULT_SEAMS);
+                assert!(
+                    problems.len() == 1 && problems[0].contains("gives no reason"),
+                    "{problems:?}"
+                );
+            }
+            other => panic!("the declaration is refused, not {other:?}"),
+        }
+    }
+
+    /// Turns red if a range that both changes a check beside code and grows the
+    /// list is refused for one of the two alone: no red hides another.
+    #[test]
+    fn a_range_refused_twice_says_both() {
+        let f = seamed();
+        let base = f.commit_head();
+        f.swap("stdlib/tx.scxml", "name=\"tx\"", "name=\"send\"");
+        f.swap(
+            DEFAULT_SEAMS,
+            r#"{"v": 1, "#,
+            r#"{"v": 1, "statecharts": ["a.scxml"], "assumed": [{"statechart": "a.scxml", "act": "log", "reason": "r"}], "#,
+        );
+        f.put("code.rs", "fn f() {}");
+        f.commit(PLAIN);
+        let (_, refused) = checked(&f, &format!("{base}..HEAD"));
+        match refused {
+            Some(FormalError::Judged { refusals }) => {
+                assert!(
+                    matches!(
+                        refusals.as_slice(),
+                        [
+                            FormalError::Isolation { .. },
+                            FormalError::AssumptionGrew { .. }
+                        ]
+                    ),
+                    "{refusals:?}"
+                );
+            }
+            other => panic!("both are refused, not {other:?}"),
+        }
     }
 
     #[test]

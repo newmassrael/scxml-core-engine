@@ -1084,7 +1084,9 @@ name is read with the directories `formal seams --include-dir` names, as its bui
 What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
 to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
-which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
+which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge. The same command holds what the seams
+manifest takes on trust to a list that only shrinks: an entry of its `assumed` at the head of a range that its base's
+does not have is refused naming it, `formal/assumption-grew` (docs/adr/0238, D3).
 
 The obligations the generator derives of a set of documents are listed by `sce-codegen formal obligations <document>...`
 (docs/adr/0169, D5, and its amendment of 2026-12-07), at the limits `sce-codegen model` takes (`--outside`,

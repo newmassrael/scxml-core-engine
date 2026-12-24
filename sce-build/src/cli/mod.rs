@@ -19076,6 +19076,12 @@ enum FormalCommand {
     /// the contracts of a proved file, and a seam document an implementation is
     /// held to. A commit whose parent declares no check is not judged. Refused with `formal/isolation` (exit 1); a range git
     /// cannot read is no verdict (`cli/usage`, exit 20).
+    ///
+    /// Each range is also held to its base as a whole: a premise the seams
+    /// manifest takes on trust (`assumed`) at its head and not where its
+    /// commits leave the base is refused, naming it, as
+    /// `formal/assumption-grew` (exit 1), since that list only shrinks
+    /// (docs/adr/0238, D3).
     Isolation {
         /// The commits to judge, each `<base>..<head>`; a commit two ranges
         /// share is judged once.

@@ -7,6 +7,10 @@
 # D11). Sourced by `commit-msg` (`formal_isolation_gate_commit`, over the
 # commit being made).
 #
+# The same command holds what a repository takes on trust to a list that only
+# shrinks (docs/adr/0238, D3), so a commit that adds an assumption to the seams
+# manifest is refused here too.
+#
 # The rule is one commit's own: its files and its message. So it is judged where
 # that commit is made, and not first hours later, when the landing queue runs
 # the gate `formal-isolation` over the push (2026-12-18: four queue items were
@@ -92,11 +96,13 @@ formal_isolation_gate_commit() {
             return 1
             ;;
         *)
-            printf '\nERROR commit-msg: the commit being made (named %s above) changes what a formal\n' \
+            printf '\nERROR commit-msg: the commit being made (%s) is refused as the lines above say.\n' \
                 "${candidate:0:11}" >&2
-            printf '  check says beside what it judges, or gives no reason (docs/adr/0115, D11).\n' >&2
-            printf '  Change the check in a commit of its own, with nothing beside it but documents,\n' >&2
-            printf '  and name the reason in a bullet of its message: - Spec: <why>\n' >&2
+            printf '  One that changes what a formal check says beside what it judges, or gives no reason\n' >&2
+            printf '  (docs/adr/0115, D11): change the check in a commit of its own, with nothing beside\n' >&2
+            printf '  it but documents, and name the reason in a bullet of its message: - Spec: <why>\n' >&2
+            printf '  One that takes a premise on trust in docs/formal/seams.json (docs/adr/0238, D3):\n' >&2
+            printf '  that list only shrinks, for whatever reason; write the seam that judges it.\n' >&2
             printf '  Bypass with SKIP_COMMIT_MSG=1 for genuine emergencies; the gate still judges it.\n' >&2
             return 1
             ;;

@@ -7,13 +7,14 @@
 # Every commit of the change set changes what a formal check says by itself, with
 # nothing beside it but documents, and names its reason in a bullet
 # `- Spec: <why>` (docs/adr/0115, D11), so that no check is made to pass by
-# changing the check.
+# changing the check. And a premise the seams manifest takes on trust at the head
+# of a range is one its base took: that list only shrinks (docs/adr/0238, D3).
 #
 # The judge is `sce-codegen formal isolation` (docs/adr/0146, order step 5), the
 # command a consumer runs over its own commits. Its own checks are its unit
 # tests, which the Rust lanes run.
 #
-# The unit is the commit, so the gate reads commits and not the tree: the ranges
+# The gate reads commits and not the tree: the ranges
 # it judges are the ones the runner hands it (`SCE_GATE_CHANGE_RANGES`), which
 # a push's plan carries to its unit (`--change-set`, `commits: ["CHANGES"]` in
 # the registry) and the lane resolves from the last run that reached a verdict.
@@ -35,5 +36,5 @@ target/debug/sce-codegen formal isolation "${RANGES[@]}" || status=$?
 case "$status" in
     0) ;;
     20) sce_gate_cannot_run "the commits of ${RANGES[*]} could not be read: is the history there?" ;;
-    *) sce_gate_fail "a commit changes what a check says beside what it judges, or gives no reason (docs/adr/0115, D11)" ;;
+    *) sce_gate_fail "a commit changes what a check says beside what it judges, or gives no reason (docs/adr/0115, D11), or the candidate takes a premise on trust its base does not (docs/adr/0238, D3)" ;;
 esac

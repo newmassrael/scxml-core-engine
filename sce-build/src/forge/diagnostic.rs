@@ -3859,6 +3859,10 @@ pub enum DiagnosticCode {
     /// D3).
     #[serde(rename = "formal/premise-unjudged")]
     FormalPremiseUnjudged,
+    /// A seams manifest that takes a premise on trust which the base's does
+    /// not: the list of assumptions only shrinks (docs/adr/0238, D3).
+    #[serde(rename = "formal/assumption-grew")]
+    FormalAssumptionGrew,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5678,6 +5682,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalDerivationNarrowed,
         FormalObligationUndischarged,
         FormalPremiseUnjudged,
+        FormalAssumptionGrew,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6173,7 +6178,7 @@ impl DiagnosticCode {
             FormalDischargeUnattested => Some("ADR 0169 D6"),
             FormalDerivationNarrowed => Some("ADR 0169 D7"),
             FormalObligationUndischarged => Some("ADR 0169 D7"),
-            FormalPremiseUnjudged => Some("ADR 0238 D3"),
+            FormalPremiseUnjudged | FormalAssumptionGrew => Some("ADR 0238 D3"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7814,6 +7819,7 @@ impl DiagnosticCode {
             | FormalDerivationNarrowed
             | FormalObligationUndischarged
             | FormalPremiseUnjudged
+            | FormalAssumptionGrew
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8689,6 +8695,7 @@ impl DiagnosticCode {
             FormalDerivationNarrowed => "formal/derivation-narrowed",
             FormalObligationUndischarged => "formal/obligation-undischarged",
             FormalPremiseUnjudged => "formal/premise-unjudged",
+            FormalAssumptionGrew => "formal/assumption-grew",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26776,6 +26783,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:12c056bf127eb9af","code":"formal/premise-unjudged","stage":"formal","spec":"ADR 0238 D3","message":"docs/formal/seams.json: 1 premise(s) no seam judges and no assumption names: charts/acting.scxml: <sce:action name=\"notify\"> in the state waiting: a host operation no seam covers","actual":"docs/formal/seams.json"}"#,
             ),
+            (
+                "formal/assumption-grew",
+                FormalError::AssumptionGrew {
+                    manifest: "docs/formal/seams.json".into(),
+                    assumptions: vec!["charts/acting.scxml: the act notify: assumed here (the host logs it) and not at the base: the list of assumptions only shrinks".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:b694b853c3c541c0","code":"formal/assumption-grew","stage":"formal","spec":"ADR 0238 D3","message":"docs/formal/seams.json: 1 premise(s) taken on trust that the base's manifest does not take: charts/acting.scxml: the act notify: assumed here (the host logs it) and not at the base: the list of assumptions only shrinks","actual":"docs/formal/seams.json"}"#,
+            ),
         ]
     }
 
@@ -28450,6 +28465,9 @@ mod tests {
             // The repair is the repository's: a seam that judges the premise,
             // or an assumption that names it with its reason: no candidate list.
             | FormalPremiseUnjudged
+            // The repair is the repository's: a seam that judges the premise,
+            // and the assumption taken off: no candidate list.
+            | FormalAssumptionGrew
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -29562,6 +29580,7 @@ mod tests {
                 | FormalDerivationNarrowed
                 | FormalObligationUndischarged
                 | FormalPremiseUnjudged
+                | FormalAssumptionGrew
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -30915,6 +30934,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | FormalDerivationNarrowed
             | FormalObligationUndischarged
             | FormalPremiseUnjudged
+            | FormalAssumptionGrew
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.

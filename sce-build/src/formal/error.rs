@@ -220,6 +220,20 @@ pub enum FormalError {
         premises: Vec<String>,
     },
 
+    /// A premise a seams manifest takes on trust that the base's does not
+    /// (`formal/assumption-grew`; docs/adr/0238, D3): the list of assumptions
+    /// only shrinks, as a grandfather list does. `assumptions` names each, in
+    /// the order of the manifest.
+    #[error(
+        "{manifest}: {} premise(s) taken on trust that the base's manifest does not take: {}",
+        assumptions.len(),
+        assumptions.join("; ")
+    )]
+    AssumptionGrew {
+        manifest: String,
+        assumptions: Vec<String>,
+    },
+
     /// An import of a models manifest that resolves to no manifest the judge
     /// may read (`formal/import-unresolved`; docs/adr/0220, D4): no file at
     /// the path it names, a file outside the folder the judge is confined to,
@@ -463,6 +477,7 @@ impl ToDiagnostics for FormalError {
             | FormalError::SeamHarnessIncomplete { .. }
             | FormalError::Allowlist { .. }
             | FormalError::PremiseUnjudged { .. }
+            | FormalError::AssumptionGrew { .. }
             | FormalError::ImportUnresolved { .. }
             | FormalError::ImportUndeclared { .. }
             | FormalError::ImportClash { .. }
@@ -586,6 +601,14 @@ impl SingleDiagnostic for FormalError {
             FormalError::PremiseUnjudged { manifest, premises } => (
                 DiagnosticCode::FormalPremiseUnjudged,
                 premises.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::AssumptionGrew {
+                manifest,
+                assumptions,
+            } => (
+                DiagnosticCode::FormalAssumptionGrew,
+                assumptions.clone(),
                 Some(manifest.clone()),
             ),
             FormalError::ImportUnresolved { manifest, findings } => (

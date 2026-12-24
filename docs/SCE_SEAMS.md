@@ -1385,6 +1385,13 @@ Run with `--refuse-premises`, the judge refuses the judgement while a premise no
 is admitted: `formal/premise-unjudged` (exit 1), each premise said. That is the judge the build of a deployment runs;
 without the option a premise is listed and judges nothing.
 
+**The list of assumptions only shrinks.** A build has no base to compare a manifest with, so the judge a landing runs
+does it: `sce-codegen formal isolation <base>..<head>` (section 6.5) refuses an assumption the manifest at the head
+holds and the one its commits left the base with does not, naming it, `formal/assumption-grew` (exit 1), whatever
+reason the commit gives (docs/adr/0238, D3). A reason reworded is the same assumption, one taken off is what the rule is
+for, and the manifest a range introduces is the first list. A consumer's landing gate runs the same command over the
+candidate's range, with `--seams <manifest>` where its manifest is not `docs/formal/seams.json`.
+
 A statechart is read as its build reads it. A fragment it splices by name (`<xi:include href>`, `<sce:use template>`)
 is searched in the statechart's own directory and then in each directory `formal seams -I/--include-dir <DIR>` names,
 in the order given, as `generate --include-dir` searches it, so a premise a fragment holds is listed as one written in
