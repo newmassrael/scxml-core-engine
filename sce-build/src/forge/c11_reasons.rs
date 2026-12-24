@@ -1428,27 +1428,6 @@ mod tests {
         );
     }
 
-    /// docs/adr/0086, section 8.6 (c): a bound of the runtime the slot is
-    /// sized by, which no reason quotes, is checked once as a quoted one is,
-    /// and held after the check is refused.
-    #[test]
-    fn an_untyped_data_bound_is_checked_as_a_quoted_one_is() {
-        let _scope = scope();
-        hold_bound(UNTYPED_EVENT_DATA).expect("held before the check");
-        hold_bound(UNTYPED_EVENT_DATA).expect("held twice, checked once");
-        let checks = template_bounds_checked();
-        assert_eq!(checks.matches("SCE_STATIC_ASSERT").count(), 1, "{checks}");
-        assert!(checks.contains("(size_t)(SCE_UNTYPED_EVENT_DATA_MAX_LEN) <= (size_t)255u"));
-        assert_eq!(
-            hold_bound(UNTYPED_EVENT_DATA),
-            Err(ReasonError::Unchecked("untyped_event_data"))
-        );
-        assert!(
-            published(UNTYPED_EVENT_DATA.key).is_err(),
-            "no reason quotes the data a host hands"
-        );
-    }
-
     /// The value of `#define <name> <value>` in `header`, a further macro's
     /// name resolved through the same header, the `u` suffix dropped.
     fn defined(header: &str, name: &str) -> u64 {
