@@ -8,7 +8,9 @@
   and D6 (a seam's interface, the completeness condition, the one judge); ADR 0212 (a standard seam of the host); ADR
   0214 (a property of a deployment); ADR 0226 (a judgement addressed by unit); ADR 0237 (the build graph is Bazel's).
 - Amends, as the steps below land: `docs/SCE_SERVER_DEPLOY.md` ("SCE builds no server program", step 7); ADR 0237 Q3's
-  last bullet, for a consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record).
+  last bullet, for a consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record) and
+  sections 6.1 and 6.3 (step 2).
+- Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2").
 
 ## Context
 
@@ -232,6 +234,9 @@ Each step lands with the test that is red without it.
    judgement reads (held by a run that traces what the judge reads, as a plan's `--reads` is held), each unit's key
    moves when one of its files moves and only then, and the judge reaches the same verdicts in a copy of the declared
    files with no `.git`.
+   Tests: the unit tests of `sce-build/src/formal/seams.rs` and `sce-build/src/formal/seams/inputs.rs`,
+   `a_copy_of_the_files_the_units_of_the_seams_name_is_judged_as_this_tree_is` of `sce-build/tests/formal_judge.rs`, and
+   `the_seams_lane_is_started_by_every_file_a_judgement_reads` of `sce-build/tests/workflow_trigger_coverage.rs`.
 3. **The tools as inputs, and the list that only shrinks** (D3, sixth and seventh bullets). A repository rule installs
    Kani, CBMC and Verus by the digests `toolchain.json` pins, through `formal install`'s one implementation; the landing
    judge refuses an assumption its base did not have. *Accepted when*: a verdict action runs with no tool outside its
@@ -255,6 +260,48 @@ Each step lands with the test that is red without it.
    deployment whose property holds only when a seam answers one value is reported `formal/seam-decision` naming the
    seam, the call and the value; with the decision moved into a document it holds; and it runs as a test of the
    deployment's target.
+
+## Decided while building step 2 (2026-12-24)
+
+1. **One account of what a judgement reads.** `sce-build/src/formal/seams/inputs.rs` computes the files of an
+   implementation once, and that account is the unit's inputs in the list, the directory the unit is judged in, and the
+   sources of the key its discharge is kept under. The three cannot disagree, as ADR 0226 D3 has it for a models
+   manifest. The line and its key are written by the one writer of ADR 0226 (`formal/units.rs`); the scheme word stays,
+   since its definition gained a kind and no field changed what it means.
+2. **`--list-units`, beside `--list`.** `--list` already answers another question, which seam documents the tree holds
+   and which have no implementation, in a text ADR 0169 D14's checker reads. The unit list has its own option, and
+   prints ADR 0226's line: the declaration first, then each implementation, of kind `implementation` and weight one for
+   the body and one for each mutant. Limits a run gives an implementation that names none are what it is judged at, so
+   they are part of its entry.
+3. **The root is given and never found.** `--root` is the directory every path of the manifest is from, the current
+   directory when absent. Git is asked nothing, neither for the root nor for a list of files. A path that leads out of
+   the root (a dependency's, a `#[path]`, an `include_str!`) is a problem of the declaration, because no list from the
+   root can name it.
+4. **A judgement runs over a directory that holds the unit's files and no other.** What the generator reads of a
+   document is traced as it reads (`query::reads_of`, the trace a plan's `--reads` is written from), and a read the unit
+   lacks refuses the judgement. What Kani, Verus and CBMC read cannot be traced from the generator, so it is confined:
+   the directory holds copies of the declared files, and a file the declaration lacks is not there, so the body does not
+   build. Links to the tree would have let such a read through.
+5. **What a Rust body is built from is read from the manifests, not asked of cargo.** The list is wanted where no tool
+   is installed (when a repository is fetched), and `cargo metadata` needs one and a resolved registry. The account follows
+   every dependency by a path, of every kind, target and feature, what a workspace, a patch or cargo's configuration
+   puts in its place, and what a source names outside its package. It takes the package whole and every optional
+   dependency, so it may name a file a build does not read and never lacks one; the test holds that against rustc's
+   own record of what it read. A package of a registry is held by its checksum in `Cargo.lock`; its sources become
+   declared inputs with the tools, in step 3.
+6. **The copy's workspace lists the packages the body is built from.** Cargo reads the manifest of every member, so the
+   workspace's own list would have made each member's manifest an input of every body. The copy of the root manifest
+   names the members that are in the account and leaves the rest of the file as it is; the key holds the file as the
+   tree has it.
+7. **A C11 body reads whole directories.** Its unit holds every file of the body's own directory and of each `include`
+   directory, since which header a name reaches is the preprocessor's answer and a header added earlier in the search
+   order changes it. An `include` directory that holds no file is refused.
+8. **A discharge key names no place.** The key of a C11 body held the path of the directory it was judged in, which is
+   another on each run, so its discharge was never found again; and a seam's documents were named by where the checkout
+   stands. Both are named from the root now. Every discharge kept before is judged once more.
+9. **What is left of the acceptance to the gate.** The named tests hold the reads, the keys and the judgement up to the
+   first tool. That Kani, Verus and CBMC say of the copy what they say of the tree is shown by running the judge in
+   both, with the tools installed.
 
 ## Consequences
 
