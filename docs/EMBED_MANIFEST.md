@@ -15,23 +15,31 @@ sce/include/**/*.h                       (canonical source)
        ▼
 scripts/package_embed.sh                 (regenerates embed/)
        │
-       ├── copy headers + sources
+       ├── copy headers (scripts/embed_manifest.py) + sources
        └── run scripts/emit_embed_manifest.sh
               │
               ├── clang++-19 -Xclang -ast-dump=json … per header
               ├── scripts/_embed_manifest_filter.py   (JSON → per-symbol lines)
               ├── write embed/MANIFEST.json          (sorted, deterministic)
-              └── write embed/MANIFEST.inputs        (what it was emitted from)
+              └── write embed/MANIFEST.inputs        (what it was made from)
 ```
 
 `scripts/embed_manifest.py` is the one place that says what the manifest is
-made of: the headers `package_embed.sh` copies (`sce/include/*.h`, each
-directory `SCE_BASE_INCLUDE_DIRS` names in `sce/sce_base_sources.cmake`, and
-the Forge C++ runtime's headers), the third-party dependencies whose trees the
-emitter reads (each the tree `third_party/dependencies.json` names, populated
-into the store by `cmake/SCEThirdParty.cmake`, docs/adr/0176), and the tools. `package_embed.sh` reads `SCE_BASE_INCLUDE_DIRS` through
-it and the emitter its include roots, so the files copied, the files parsed
-and the files the stamp records are one list.
+made of: the headers the package carries (`sce/include/*.h`, each directory
+`SCE_BASE_INCLUDE_DIRS` names in `sce/sce_base_sources.cmake`, the Forge C++
+runtime's headers, and those of the C runtime's one engine), the third-party
+dependencies whose trees the emitter reads (each the tree
+`third_party/dependencies.json` names, populated into the store by
+`cmake/SCEThirdParty.cmake`, docs/adr/0176), and the tools. `package_embed.sh`
+has it copy the headers, and the emitter takes the headers to parse and clang's
+flags from it, so the files copied, the files parsed and the files the stamp
+records are one list.
+
+The headers are parsed as many at once as the run may use cores
+(`scripts/lib/sce_build_jobs.sh`: what bx granted the action; `JOBS`
+overrides it). The filter reads a dump one declaration at a time and parses only
+those that name a packaged header, so a header takes under half a gigabyte,
+where the largest took 3 GB while its dump was loaded whole.
 
 The manifest and its stamp live inside the otherwise-gitignored `embed/` tree
 and are un-ignored by `.gitignore`, so that consumers receive the manifest with
@@ -50,11 +58,46 @@ bx --action regen-embed-manifest   # the embed-manifest step, on a build machine
 git add embed/MANIFEST.json embed/MANIFEST.inputs
 ```
 
-The stage packages into a scratch directory and emits there. The label fields
+The step packages into a scratch directory and works there. The label fields
 (`embed_version`, `clang_version`) change with every emit, so where the rest of
-the manifest is unchanged the committed bytes are kept; the stamp holds no
-label and is taken as emitted. The emitter needs `clang++-19`, which every
-build machine has.
+the manifest is unchanged the committed bytes are kept. The emitter needs
+`clang++-19`, which every build machine has.
+
+**A scan that would read nothing new is not run.** The landing queue runs this
+step on every candidate that reaches the generator, and most leave every public
+header as it was. So the step first asks `scripts/embed_manifest.py unmoved`,
+which answers from the stamp, embed/MANIFEST.inputs:
+
+| Line of the stamp | What it records |
+|---|---|
+| `<object id> <path>` | Each header, and each tool, by its content. |
+| `<archive SHA-256> third_party/dependencies.json#<name>` | Each dependency clang reads. |
+| `manifest <SHA-256>` | The manifest those gave, label fields aside. |
+| `scan <SHA-256> <clang>` | For each clang that gave it, all that clang read. |
+
+The last is what no file of the repository says: the command the clang driver
+runs (its version, its target, every directory it searches, what a configuration
+file or `CPATH` added), the preprocessed text of every header, the bytes of
+every system header that text came from, and the Python of the tools. To compare
+it, clang preprocesses each header and parses none, which takes seconds. Where
+the inputs, the committed manifest and the scan are all as recorded, the step
+keeps the committed files and prints why:
+
+```
+embed/MANIFEST.json kept without a scan: none of its 240 inputs moved, and what
+Ubuntu clang version 19.1.7 (...) reads here is what a recorded scan of them read
+```
+
+Anything else is a scan, and the step prints what moved: an input, a clang no
+scan is recorded for, a system header, a manifest that is not the stamp's, or a
+stamp that is missing or cannot be read. A second clang that gives the same
+manifest is added to the stamp, so machines that carry different ones do not
+scan in turns; an input that moves starts the list again.
+
+`SCE_EMBED_MANIFEST_SCAN=1` has the step scan whatever the stamp says, and
+leave the committed files as they are where the scan agrees with them. Nothing
+that judges the manifest takes its stamp's word: `regen-reproduces` sets it,
+and the drift guards below emit the manifest themselves.
 
 ## Schema
 
@@ -149,9 +192,10 @@ Two questions, asked at different costs:
 - **Was the manifest emitted from the inputs it is committed with?**
   `embed/MANIFEST.inputs` lists the git object id and path of each file, and
   of each dependency the SHA-256 of the archive its record entry names, which
-  is what its tree is made from: no other edit of the record moves the stamp. `scripts/embed_manifest.py check` compares
-  a snapshot's inputs with the stamp in it, with no clang and in well under a
-  second, and names each input that differs. The pre-commit hook asks it of
+  is what its tree is made from: no other edit of the record moves the stamp.
+  `scripts/embed_manifest.py check` compares a snapshot's inputs and its
+  manifest with the stamp in it, with no clang and in well under a second, and
+  names each that differs; a stamp it cannot read is refused too. The pre-commit hook asks it of
   the index (`check --staged`), so the commit that edits a public header
   carries the regenerated manifest or is refused; the gate
   `embed-manifest-stamp` asks it of the checked-out tree at the push and in
@@ -164,9 +208,10 @@ Two questions, asked at different costs:
   aside; any mismatch exits non-zero with the diff. It runs in the CI lane
   `embed-vendor`, and `regen-reproduces` asks the same of the regeneration.
 
-The stamp answers the first from git alone, so a header edit, even to a
-comment, asks for a regeneration; a regeneration that changes nothing but the
-stamp keeps the manifest's bytes.
+The stamp answers the first from the files' content alone, so a header edit,
+even to a comment, asks for a regeneration; a regeneration that changes nothing
+but the stamp keeps the manifest's bytes. It does not ask which clang scanned
+last: that is the second question's, and a scan answers it.
 
 ## Limitations
 

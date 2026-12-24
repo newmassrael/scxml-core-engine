@@ -1316,6 +1316,54 @@ forty-five each. Every lane of a language builds its runtime first. A reader tha
 write its tree before, or it fails on a missing file that has nothing to do with what it tests. That is the larger part
 of the work, and it buys a landing a second or less for each tree.
 
+## Amendment (2026-12-24): the embed manifest is scanned for only when something a scan reads has moved
+
+In landing 1023 the action `regen-embed-manifest` took 695 s: 468 s building the generator, 6 s writing the C++
+engines' standard engine tree, and 221 s having clang parse 225 public headers, four at a time, to write a manifest
+that differed in nothing. Every candidate that reaches the generator pays the scan, since the generator writes one of
+those headers, and most leave that header as it was. This amendment is about the 221 s.
+
+- **The decision.** After the generator has written the tree, the step asks whether a scan would read anything the
+  committed manifest was not made from, and where it would not, keeps the committed manifest and its stamp and prints
+  why. The stamp, `embed/MANIFEST.inputs`, records what makes that answer sound: beside each header and tool by its
+  content and each dependency by its archive, the manifest those gave, and for each clang that gave it a digest of all
+  that clang read. `docs/EMBED_MANIFEST.md`, "Regenerating", has the lines.
+- **What the stamp left out.** It named the headers and the tools, and not the clang, the directories it searches or
+  the system headers it opens, so a comparison of it alone would have kept a manifest this machine's compiler does not
+  write. It did not name the headers of the C runtime's engine either, which the package carries for ADR 0224 and 0242:
+  `package_embed.sh` copied them by commands of its own, beside the list the stamp is made from, and `bx.toml` did
+  not name them, so an edit of one moved neither the action nor the gate. `scripts/embed_manifest.py` now copies the
+  package's headers itself, and a stamp is refused for a package whose headers are not that list's, byte for byte.
+- **The digest is of what clang says it read, not of a list of what it should.** The driver's command, the preprocessed
+  text of each header with its macros, and the bytes of each system file that text came from. A list of toolchain
+  packages would have to be kept true by hand; this is taken from the compiler, and a header that appears where an
+  `__has_include` or the search order finds it moves it. For the 225 headers it cost 24 s of processor time on a
+  workstation.
+- **More than one clang.** The manifest has been committed from two releases of clang-19. The stamp keeps a digest for
+  each clang that gave the committed manifest from these inputs, so machines that differ do not scan in turns, and
+  starts again when an input or the manifest moves. A digest is evidence of a scan that ran: a machine that reads
+  anything else scans.
+- **What it does not cover**, by choice: the compiler is told apart by the version it prints, with its distribution's
+  package revision, and not by the bytes of its libraries; and the shell that runs the emitter is not recorded.
+- **What still scans.** Whatever is not known to be unmoved: a stamp that is missing, cut short, of a merge or of the
+  form before this one, a manifest changed by hand, a clang that fails. A gate that judges the committed manifest never
+  asks. `embed-vendor` runs the emitter itself, and `regen-reproduces` runs the step with
+  `SCE_EMBED_MANIFEST_SCAN=1`, since the short way would compare the committed file with itself.
+- **A scan that does run is shorter.** Four at a time was a bound on memory: the filter loaded a header's whole dump,
+  932 MB of text and 3.1 GB of memory for the largest. It reads one declaration at a time and parses the few that name
+  a packaged header, in a tenth of the memory, so the emitter parses as many headers at once as bx granted the action
+  cores (`scripts/lib/sce_build_jobs.sh`).
+- **Not taken: a scan of only the headers whose own inputs moved.** A public header is read by three of the 225 at the
+  median and by 70 at most, so this would shorten a scan further. It needs what each header gave the manifest kept
+  beside what it read, since the manifest holds only their union: one more committed file. It waits for a measurement
+  of the scan on the cores the action is granted.
+- **What holds it.** `the-embed-manifest-is-kept-only-where-a-scan-would-agree` of the registry's self-test moves each
+  thing a scan reads, one at a time, in a small tree with a stand-in for clang, and requires a scan that names it; it
+  holds the step to its order, the two gates to a scan, and the action's inputs to every file the package carries.
+
+*Rollback*: revert the step's question, which scans on every run again; the stamp's new lines are then read by the gate
+`embed-manifest-stamp` alone.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
