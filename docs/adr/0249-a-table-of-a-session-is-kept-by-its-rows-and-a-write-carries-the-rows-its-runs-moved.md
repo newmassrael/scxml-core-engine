@@ -286,10 +286,12 @@ damaged medium is a question about the whole file, and is not answered for one o
 
 `docs/formal/SessionTables.tla`: a session with a table in memory, its places, what moved and what was removed; a store
 with a checkpoint, a version and rows; a run, a write, a write whose answer is lost made or not made, a crash, a
-restore, a second process that takes the lease, and the change of form of D5. Its theorem is a **refinement**: with the
-store's checkpoint and rows read together as one state, every behaviour is one of a session whose state is written
-whole, in the order of its entries too. `CheckpointWrite.tla` and the models under it take a session's state as one
-value written at once, so what they prove holds of a session kept by rows by that refinement, and none of them changes.
+restore, a second process that restores the session while the first still runs it, and the change of form of D5. The
+lease is not in it: the version alone refuses the first process's write, and what the lease's fence refuses beyond that
+is `EventJournal.tla`'s. Its theorem is a **refinement** of `docs/formal/WholeSession.tla`: with the store's checkpoint
+and rows read together as one state, every behaviour is one of a session whose state is written whole, in the order of
+its entries too. `CheckpointWrite.tla` and the models under it take a session's state as one value written at once, so
+what they prove holds of a session kept by rows by that refinement, and none of them changes.
 
 The sealed store is the same protocol with a hand in it, which at any moment puts back a record the medium once held, of
 a row or of the session, takes a row out, moves one to another place, or puts back an earlier version whole. The
@@ -306,6 +308,10 @@ of the item; the digest read again at a write; the machine's count not compared.
 Two things it says that this record did not. Where no row moved between two versions, the session's record of the
 earlier one is that version whole, so one act of a hand is enough to put it back. And a write that leaves a removed row
 behind is found by the count alone, sealed or not: the session is refused, and nothing false is given.
+
+TLC judged the sixteen runs: the five that hold each explored every state within their bounds, 122 111 to 955 431 of
+them, and the eleven with a part taken out each found what they say. That is a check at small bounds, two keys, two
+values and three writes at the most, and no proof beyond them.
 
 The new storage carries the contracts the map's other storages carry (ADR 0169), and one of its own: what it says moved,
 applied to the map as it was last settled, is the map as it is, in its order.
