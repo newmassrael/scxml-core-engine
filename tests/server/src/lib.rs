@@ -37,6 +37,10 @@
 //! * `group_commit_throughput` (docs/adr/0109, D15): ignored, a measurement: the inputs a pool
 //!   takes in a second on the reference store, and the inputs a transaction holds, as the
 //!   clients that send at once grow; its numbers are recorded in docs/SCE_SERVER_DEPLOY.md.
+//! * `the_measure_of_lease_renewals_runs` (docs/adr/0248, D3): the program
+//!   `src/bin/measure_lease_renewals.rs`, which says what a pool gains by renewing many leases in one
+//!   transaction and what a checkpoint beside it waits, run small; its procedure is recorded there
+//!   too.
 //! * `the_https_binding_reaches_a_pool`: a pool reached over the HTTPS binding through an explicit
 //!   proxy, through a proxy that inspects TLS under an authority the client trusts, with a
 //!   response lost on purpose, and with the store refusing a checkpoint, which no `200`

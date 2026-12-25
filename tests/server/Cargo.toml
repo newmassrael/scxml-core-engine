@@ -19,7 +19,8 @@ publish = false
 # the parent's handle on a process of one and its client, and the drivers the scenarios share. A
 # binary `serve_<server>` (src/bin, which Cargo finds by itself) is one of those programs, which a
 # scenario starts, kills with SIGKILL and starts again; each scenario is a test target of its own
-# under `tests/`.
+# under `tests/`. The other binary, `measure_lease_renewals`, is a measurement
+# (docs/SCE_SERVER_DEPLOY.md section 3.1).
 
 [lib]
 path = "src/lib.rs"

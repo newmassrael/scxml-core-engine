@@ -262,14 +262,17 @@ Beside them, in the crates themselves:
 
 ## What is measured before this is accepted
 
-The number of leases a transaction renews, by a measurement over a store on a disk, once D3 stands. It is a test target
-of its own in `tests/server`, run by its name and by no other run of the suite, so that nothing else pays for it. Its
-procedure and its table go into `docs/SCE_SERVER_DEPLOY.md` beside those of the group commit (ADR 0109, D15). A pool
-renews 100,000 leases while sessions are saved through it, and while another process saves sessions into the same file.
-For 1, 100, 1,000 and 10,000 leases a transaction it reports:
+The number of leases a transaction renews, by a measurement over a store on a disk, once D3 stands. It is a program of
+its own in `tests/server`, `measure_lease_renewals`, so that no run of the suite pays for it; a test runs it small, for
+what holds on any machine. Its procedure is in `docs/SCE_SERVER_DEPLOY.md` beside that of the group commit (ADR 0109,
+D15), and its table goes there. It says first what a pass of a pool takes that holds 1, 100 and 1,000 sessions, in
+memory and on a disk, with a transaction for each lease and with one for all. Then it renews 100,000 leases again and
+again while sessions are saved through the same store, and while another process saves sessions into the same file. For
+1, 100, 300, 1,000, 3,000 and 10,000 leases a transaction it reports:
 
-- how much longer a checkpoint takes than with no renewal beside it, in the pool's process and in the other: the median,
-  the 99th of a hundred, and the longest;
+- what a transaction takes with nothing beside it;
+- what a checkpoint takes, against the same with no renewal beside it, in the pool's process and in the other: the
+  median, the 99th of a hundred, and the longest;
 - the leases renewed in a second.
 
 How the number is chosen is said before it is measured. It is the largest whose transaction lasts no more than twice as

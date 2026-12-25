@@ -764,6 +764,23 @@ stay near what the disk syncs in the run's time while each commit holds more inp
 | 16 | 3200 | 411 | 7.79 | 992 |
 | 64 | 12800 | 401 | 31.92 | 2539 |
 
+**Measuring the renewal of leases** (ADR 0248, D3). A pool renews the leases that are due a thousand at a time. How long
+such a transaction keeps a checkpoint waiting, and how many leases are renewed in a second, depends on the disk as well.
+The suite has a program that says both:
+
+```sh
+cargo run --release -p sce-server-suite --bin measure_lease_renewals
+```
+
+It runs for some seven minutes and prints two tables, each for a store in memory and for one on the disk, which is the
+system's temporary directory (`TMPDIR`) as above. The first is a pass over the leases of a pool that holds 1, 100 and
+1,000 sessions, renewed each in a transaction of its own and all together. The second is of 100,000 leases, for 1 to
+10,000 of them a transaction: what a transaction takes with nothing beside it, the leases renewed in a second, and what
+a save waits, in the same process and in another one, against its first row, which renews none. Under the disk's rows it
+names the most leases whose transaction lasts no more than twice as long as one of a single lease, which is what ADR
+0248 chooses by. `--held`, `--together`, `--leases`, `--row-ms` and `--places` ask for other counts, and a wrong
+argument is answered with what each means.
+
 ### 3.2 The key ring and its key-encryption key
 
 ADR 0109, D7 and D8; docs/SCE_HOST_FEATURES.md section 13. Every key a server keeps in its store is a row of the
