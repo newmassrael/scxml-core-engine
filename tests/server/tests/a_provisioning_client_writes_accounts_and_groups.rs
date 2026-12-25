@@ -10,17 +10,18 @@
 //! What it holds is each operation of the protocol a client needs, with its preconditions, its
 //! refusals and its bounds; that what a request changed is said as the difference it made, each
 //! fact once, in an order every reader of the stream can follow
-//! ([`sce_server_suite::directory`]); and that a server killed at any stage of its work leaves the
-//! stream, the state and what its client was answered in agreement.
+//! ([`sce_server_suite::directory`]); that whoever acts for a person is out with the request that ends
+//! the person; and that a server killed at any stage of its work leaves the stream, the state and
+//! what its client was answered in agreement.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use sce_rust_crypto::secret_file;
-use sce_rust_session_store::SqliteStore;
+use sce_rust_session_store::{Admission, Delegation, MembershipStore, SqliteStore, Terms};
 use sce_server_suite::api::{Answer, Api};
 use sce_server_suite::clock::wall_ms;
-use sce_server_suite::directory::{read_facts, Directory, Fact, Said, ADDRESS};
+use sce_server_suite::directory::{read_facts, Directory, Fact, Said, ADDRESS, ISSUER};
 use sce_server_suite::draw::{seed_for, Draw};
 use sce_server_suite::process::{Program, ServerOptions, ServerProcess};
 use sce_server_suite::protocol::{Halt, Report, Stage, TRANSPORT};
@@ -510,6 +511,119 @@ fn members_come_and_go_as_the_difference_of_one_request() {
             ),
         ]
     );
+}
+
+/// An account that is made inactive, given another subject or removed is no longer the word of who
+/// its person is, so every incarnation that acts for that person, of whichever open machine keeps
+/// its members in the store, stands no more once the client is answered; one that acts for another
+/// person, or for the same subject of another issuer, does. Red if the document leaves one of the
+/// three out, says it of a change that ends nobody, or names the subject the account has now for
+/// the one it had.
+#[test]
+fn whoever_acts_for_a_person_is_out_with_the_request_that_ends_them() {
+    /// Longer than the scenario takes.
+    const TERMS: Terms = Terms {
+        lease_ms: 600_000,
+        provisional_ms: 600_000,
+        max_members: 32,
+    };
+    let endpoint = Endpoint::new("persons-out");
+    let store = SqliteStore::open(endpoint.scratch.store()).expect("the store the server writes");
+    // A member of an open machine that acts for a person, as the server that proved them keeps one
+    // in the store the endpoint writes: its incarnation.
+    let join = |member: &str, issuer: &str, subject: &str| -> u64 {
+        let now = wall_ms();
+        let offered = store
+            .offer(member, "n1", TERMS.provisional_ms, now)
+            .expect("a join is answered");
+        let delegation = Delegation {
+            person: sce_rust_session_store::Person {
+                issuer: text(issuer),
+                subject: text(subject),
+                proved_ms: now,
+                method: text("pwd"),
+            },
+            until_ms: now + TERMS.lease_ms,
+            sealed: Vec::new(),
+        };
+        let admitted = store
+            .admit_as(
+                member,
+                offered.incarnation,
+                1,
+                Some(&delegation),
+                TERMS,
+                now,
+            )
+            .expect("an offer is judged");
+        assert!(
+            matches!(admitted, Admission::Confirmed { .. }),
+            "{member}: {admitted:?}"
+        );
+        offered.incarnation
+    };
+    let stands = |member: &str, incarnation: u64| -> bool {
+        let judged = store
+            .admit(member, incarnation, 1, TERMS, wall_ms())
+            .expect("an exchange is judged");
+        match judged {
+            Admission::Current { .. } => true,
+            Admission::Fenced { current: None } => false,
+            other => panic!("{member}: {other:?}"),
+        }
+    };
+
+    let kept = endpoint.person("kept");
+    let kept_phone = join("phone/k", ISSUER, "ext-kept");
+    let elsewhere = join("phone/e", "https://login.example/other", "ext-off");
+
+    // Made inactive: every device is out with the answer, and only then.
+    let off = format!("/Users/{}", endpoint.person("off"));
+    let (phone, desk) = (
+        join("phone/o", ISSUER, "ext-off"),
+        join("desk/o", ISSUER, "ext-off"),
+    );
+    let titled = json!([{"op": "replace", "path": "title", "value": "Dr"}]);
+    assert_eq!(endpoint.patch(&off, &titled).status, 204);
+    assert!(stands("phone/o", phone) && stands("desk/o", desk));
+    let active = |to: bool| json!([{"op": "replace", "path": "active", "value": to}]);
+    assert_eq!(endpoint.patch(&off, &active(false)).status, 204);
+    assert!(!stands("phone/o", phone) && !stands("desk/o", desk));
+
+    // Made active again: nobody is let in by it, and who signs in anew stands, whatever else is
+    // changed of the account.
+    assert_eq!(endpoint.patch(&off, &active(true)).status, 204);
+    assert!(!stands("phone/o", phone));
+    let anew = join("phone/o", ISSUER, "ext-off");
+    let titled = json!([{"op": "replace", "path": "title", "value": "Prof"}]);
+    assert_eq!(endpoint.patch(&off, &titled).status, 204);
+    assert!(stands("phone/o", anew));
+
+    // Given another subject: who the account was is out, and who it is now is not.
+    let moved = format!("/Users/{}", endpoint.person("moved"));
+    let (was, is) = (
+        join("phone/m", ISSUER, "ext-moved"),
+        join("desk/m", ISSUER, "ext-married"),
+    );
+    let mut renamed = account("moved");
+    renamed["externalId"] = json!("ext-married");
+    assert_eq!(endpoint.ask("PUT", &moved, &renamed).status, 200);
+    assert!(!stands("phone/m", was) && stands("desk/m", is));
+
+    // Removed.
+    assert_eq!(endpoint.ask("DELETE", &moved, &Value::Null).status, 204);
+    assert!(!stands("desk/m", is));
+
+    // Never active: an account that is made so vouches for nobody.
+    let late = join("phone/l", ISSUER, "ext-late");
+    let mut inactive = account("late");
+    inactive["active"] = json!(false);
+    endpoint.made("/Users", &inactive);
+    assert!(!stands("phone/l", late));
+
+    assert!(stands("phone/k", kept_phone), "of the account {kept}");
+    assert!(stands("phone/e", elsewhere), "a person of another issuer");
+    endpoint.facts();
 }
 
 /// Each request that comes again is answered, changes nothing and says nothing, whatever a client

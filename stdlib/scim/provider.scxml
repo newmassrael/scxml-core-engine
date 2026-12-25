@@ -19,6 +19,12 @@
   membership stands before what removes its account or its group, and what begins
   one after what says them.
 
+  Whoever acts for a person in the deployment is out with the request that ends
+  the person (docs/adr/0116, D6): the write that keeps an account removed, made
+  inactive or given another subject ends every delegation of the subject the
+  account no longer vouches for. An account made active again gives none back:
+  the person signs in anew.
+
   It serves the Users with the enterprise extension and the Groups: create, read,
   replace, patch, remove, a query by `eq` and `and`, `attributes` and
   `excludedAttributes`, entity tags, and the endpoints that describe it. It does
@@ -38,6 +44,7 @@
   <sce:import kind="event-schema" src="sce:std/http/http_request.scxml" as="HttpRequest"/>
   <sce:import kind="event-schema" src="sce:std/http/http_answer.scxml" as="HttpAnswer"/>
   <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <sce:import kind="event-schema" src="sce:std/auth/person_revoked.scxml" as="PersonRevoked"/>
   <sce:import kind="event-schema" src="sce:std/directory/person_changed.scxml" as="PersonChanged"/>
   <sce:import kind="event-schema" src="sce:std/directory/person_removed.scxml" as="PersonRemoved"/>
   <sce:import kind="event-schema" src="sce:std/directory/group_changed.scxml" as="GroupChanged"/>
@@ -2369,6 +2376,12 @@
             <param name="subject" expr="person"/>
             <param name="at" expr="request.at"/>
           </send>
+          <if cond="w.old_chosen !== ''">
+            <send type="sce:revocation" event="person.revoked">
+              <param name="issuer" expr="issuer"/>
+              <param name="subject" expr="w.old_chosen"/>
+            </send>
+          </if>
         <elseif cond="w.task === scim_task.remove"/>
           <foreach array="ends" item="ended">
             <sce:remove target="memberships" key="ended"/>
@@ -2403,6 +2416,20 @@
               <param name="active" expr="w.active === 'true'"/>
               <param name="at" expr="request.at"/>
             </send>
+            <!-- The subject the account had and has no longer, and the one it
+                 has once it is inactive: neither is vouched for. -->
+            <if cond="w.old_chosen !== '' &amp;&amp; w.new_chosen !== w.old_chosen">
+              <send type="sce:revocation" event="person.revoked">
+                <param name="issuer" expr="issuer"/>
+                <param name="subject" expr="w.old_chosen"/>
+              </send>
+            </if>
+            <if cond="w.active !== 'true' &amp;&amp; w.new_chosen !== ''">
+              <send type="sce:revocation" event="person.revoked">
+                <param name="issuer" expr="issuer"/>
+                <param name="subject" expr="w.new_chosen"/>
+              </send>
+            </if>
           </if>
         <else/>
           <sce:put target="groups" key="w.id" expr="made"/>
