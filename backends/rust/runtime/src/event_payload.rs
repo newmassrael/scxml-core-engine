@@ -465,6 +465,54 @@ fn log_lift<T>(what: &str, schema: &str, lifted: &Result<T, PayloadRefusal>) {
 /// room of the refusal record's `path`. The bound is `depth`. The scan keeps
 /// one entry per open container, at most `depth` of them.
 pub fn lift_too_deep(text: &str, depth: u32, path_bound: u32) -> Option<PayloadRefusal> {
+    scan_too_deep(text, depth as usize, path_bound).map(|pointer| {
+        PayloadRefusal::new(
+            RefusalCode::TooDeep,
+            pointer,
+            format!(
+                "the text opens a container deeper than the {depth} levels a value of its \
+                 schema holds"
+            ),
+        )
+        .with_bound(depth as usize)
+    })
+}
+
+/// The most UTF-8 bytes of the pointer a delivery refused for its nesting
+/// names the container by: the room the standard refusal's `path` has
+/// (`stdlib/lift/refusal.scxml`), since the names on the way are the sender's.
+const DELIVERY_PATH_BOUND: u32 = 256;
+
+/// The refusal of a delivery that opens a container past the depth any JSON
+/// text is read to ([`crate::json::MAX_DEPTH`]), or `None` when it opens none:
+/// `tooDeep` with that bound, named as a lift names one ([`lift_too_deep`]) and
+/// decided over the brackets alone as a lift's is, so a text that breaks the
+/// grammar as well is refused for its nesting on every runtime
+/// (docs/adr/0087, "Amendment (2026-12-25)").
+///
+/// A key no schema of this machine declares counts as any other does: the bound
+/// is the reader's and no type's, so it refuses nothing a sender of a later
+/// revision may write (docs/adr/0044), whose own type is held to it when that
+/// sender is built.
+fn delivery_too_deep(data: &str) -> Option<PayloadRefusal> {
+    use crate::json::MAX_DEPTH;
+    scan_too_deep(data, MAX_DEPTH, DELIVERY_PATH_BOUND).map(|pointer| {
+        PayloadRefusal::new(
+            RefusalCode::TooDeep,
+            pointer,
+            format!(
+                "the event's data opens a container deeper than the {MAX_DEPTH} levels a JSON \
+                 text is read to"
+            ),
+        )
+        .with_bound(MAX_DEPTH)
+    })
+}
+
+/// The pointer to the first container `text` opens past `depth`, held to
+/// `path_bound` bytes, or `None` when it opens none: the walk
+/// [`lift_too_deep`] describes.
+fn scan_too_deep(text: &str, depth: usize, path_bound: u32) -> Option<String> {
     let bytes = text.as_bytes();
     let mut open: Vec<ScanLevel<'_>> = Vec::new();
     let mut at = 0;
@@ -496,18 +544,8 @@ pub fn lift_too_deep(text: &str, depth: u32, path_bound: u32) -> Option<PayloadR
                 }
             }
             b'{' | b'[' => {
-                if open.len() >= depth as usize {
-                    return Some(
-                        PayloadRefusal::new(
-                            RefusalCode::TooDeep,
-                            scan_pointer(&open, path_bound),
-                            format!(
-                                "the text opens a container deeper than the {depth} levels a \
-                                 value of its schema holds"
-                            ),
-                        )
-                        .with_bound(depth as usize),
-                    );
+                if open.len() >= depth {
+                    return Some(scan_pointer(&open, path_bound));
                 }
                 open.push(ScanLevel {
                     array: bytes[at] == b'[',
@@ -526,7 +564,7 @@ pub fn lift_too_deep(text: &str, depth: u32, path_bound: u32) -> Option<PayloadR
     None
 }
 
-/// One container [`lift_too_deep`] stands in: whether it is an array, the
+/// One container [`scan_too_deep`] stands in: whether it is an array, the
 /// elements it has passed, the last text closed in it, and the member a `:`
 /// after that text named.
 struct ScanLevel<'t> {
@@ -574,7 +612,19 @@ impl PayloadFields {
     /// The JSON read is §scxml-B-2-8-1's second rung, the same one the
     /// script engine takes for the same string — through the runtime's one
     /// JSON reader.
+    ///
+    /// A delivery that opens a container past the depth a JSON text is read to
+    /// is refused whole for that before anything else is said of its text
+    /// (`tooDeep`, [`crate::json::MAX_DEPTH`]). A text the reader takes opens
+    /// none, since it reads to the same depth, so only one it refuses is
+    /// scanned for it.
     pub fn decode(data: &str) -> Result<Self, PayloadRefusal> {
+        Self::read_object(data).map_err(|refusal| delivery_too_deep(data).unwrap_or(refusal))
+    }
+
+    /// The fields the one JSON object `data` holds, or why it is not one: what
+    /// [`Self::decode`] answers of a text that nests within the reader's bound.
+    fn read_object(data: &str) -> Result<Self, PayloadRefusal> {
         // Only the whitespace RFC 8259 has: any other is a text that is not JSON.
         let trimmed = data.trim_matches(crate::json::is_json_whitespace);
         if trimmed.is_empty() {
@@ -611,6 +661,13 @@ impl PayloadFields {
                 "",
                 format!("the event's data is not JSON ({what})"),
             ),
+            // [`Self::decode`] says where: the place is the scan's to name.
+            JsonError::TooDeep { bound } => PayloadRefusal::new(
+                RefusalCode::TooDeep,
+                "",
+                format!("the event's data is {}", JsonError::TooDeep { bound }),
+            )
+            .with_bound(bound),
         })?;
         let Value::Object(fields) = value else {
             unreachable!("a text that starts with '{{' and parses is an object")
@@ -1938,6 +1995,49 @@ mod tests {
             .expect("a text with a field from the defaults");
         assert_eq!(read.unsigned::<u8>("w"), Ok(7));
         assert_eq!(read.unsigned::<u8>("v"), Ok(1));
+    }
+
+    /// A delivery of nothing but opening brackets, a megabyte of them among
+    /// what a host takes by default, is refused as data: `tooDeep` with the
+    /// reader's bound, at the first container past it, on an eighth of the
+    /// stack a Rust thread has unless it is told another. The same through a
+    /// schema's defaults, and through a lift handed a depth past the reader's.
+    /// Red, by the end of the process, if the JSON reader descends without its
+    /// bound; red by its answer if [`PayloadFields::decode`] leaves the scan
+    /// out.
+    #[test]
+    fn a_delivery_of_brackets_is_refused_as_data_and_spends_no_stack() {
+        use crate::json::MAX_DEPTH;
+        const SMALL_STACK: usize = 256 * 1024;
+        let answer = |read: Result<PayloadFields, PayloadRefusal>| {
+            let refusal = read.expect_err("a text past the bound");
+            (
+                refusal.code(),
+                refusal.pointer().to_string(),
+                refusal.bound(),
+            )
+        };
+        let bound = u32::try_from(MAX_DEPTH).ok();
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(move || {
+                for (opened, token) in [("[", "/0"), (r#"{"a":"#, "/a")] {
+                    let text = opened.repeat(200_000);
+                    let refused = (RefusalCode::TooDeep, token.repeat(MAX_DEPTH), bound);
+                    assert_eq!(answer(PayloadFields::decode(&text)), refused);
+                    assert_eq!(
+                        answer(PayloadFields::decode_with_defaults(&text, r#"{"w":7}"#)),
+                        refused
+                    );
+                    assert_eq!(
+                        answer(PayloadFields::lift(&text, 1_000_000, 256, None)),
+                        refused
+                    );
+                }
+            })
+            .expect("a thread of a small stack")
+            .join()
+            .expect("the deliveries were answered");
     }
 
     /// The codes are the variants `sce:std/lift/refusal_code.scxml` declares,

@@ -138,4 +138,29 @@ mod tests {
             Err("its key is 2 bytes, more than the 1 a key of this pool holds".to_string())
         );
     }
+
+    /// An envelope whose data is nothing but opening brackets names no key, and is refused as one
+    /// that is no JSON is, on an eighth of the stack a Rust thread has unless it is told another:
+    /// the pool reads a sender's data for its key before any machine does. Red, by the end of the
+    /// process, if `key_in` reads it by a reader with no bound.
+    #[test]
+    fn data_of_brackets_names_no_key_and_spends_no_stack() {
+        const SMALL_STACK: usize = 256 * 1024;
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                for text in ["[".repeat(200_000), r#"{"room":"#.repeat(200_000)] {
+                    assert_eq!(
+                        key_in(&text, "room"),
+                        Err(
+                            "its data is nested deeper than the 64 levels a JSON text is read to"
+                                .to_string()
+                        )
+                    );
+                }
+            })
+            .expect("a thread of a small stack")
+            .join()
+            .expect("the data was answered");
+    }
 }

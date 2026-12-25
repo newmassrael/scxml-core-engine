@@ -256,6 +256,31 @@ fn a_position_that_will_not_come_is_refused_to_the_session_that_asked() {
     assert!(lobby.take_errors().is_empty() && deciders.take_errors().is_empty());
 }
 
+/// An envelope whose data is nothing but opening brackets carries no position and is refused as
+/// one whose data is no JSON is, on an eighth of the stack a Rust thread has unless it is told
+/// another: the pool reads a sender's data for its position before its machine does. Red, by the
+/// end of the process, if `position_in` reads it by a reader with no bound.
+#[test]
+fn data_of_brackets_carries_no_position_and_spends_no_stack() {
+    const SMALL_STACK: usize = 256 * 1024;
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(|| {
+            for text in ["[".repeat(200_000), r#"{"after":"#.repeat(200_000)] {
+                assert_eq!(
+                    position_in(&text, "after"),
+                    Err(
+                        "its data is nested deeper than the 64 levels a JSON text is read to"
+                            .to_string()
+                    )
+                );
+            }
+        })
+        .expect("a thread of a small stack")
+        .join()
+        .expect("the data was answered");
+}
+
 /// Item 2: a pool given no journal passes no position of one, and refuses as its own failure. Red
 /// if the envelope waits for a reader that never reads.
 #[test]

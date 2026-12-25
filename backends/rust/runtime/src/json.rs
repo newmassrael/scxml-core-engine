@@ -13,6 +13,12 @@
 //! whole number stays exact until the one who reads it chooses its width — a
 //! 64-bit value never passes through an `f64`.
 //!
+//! A text is read to a stated depth ([`crate::json::MAX_DEPTH`]), judged as each container
+//! opens, so no caller has to scan a text before it hands it over: the reader
+//! descends by recursion, and so do the clone, the comparison, the writing and
+//! the drop of the value it answers, and none of them goes deeper than the
+//! reader went (docs/adr/0087, "Amendment (2026-12-25)").
+//!
 //! ⚠ `std` only, like both of its readers: a `no_std` build has neither an
 //! event data wire nor a saved state.
 
@@ -37,7 +43,39 @@ pub enum Value {
     Object(Vec<(String, Value)>),
 }
 
+/// The most containers a JSON text nests that any runtime reads: an object or an
+/// array that would stand in `MAX_DEPTH` others is refused as it opens
+/// ([`JsonError::TooDeep`]). RFC 8259 (section 9) lets a reader set the limit.
+///
+/// It is one number on every runtime, since a state one saves another reads and
+/// a delivery one refuses every other refuses, and 64 because a C11 machine
+/// writes and reads its state with one bit of a `uint64_t` for each container
+/// it stands in (`SCE_JSON_MAX_DEPTH`, `sce/saved_json.h`). The shared cases
+/// at the bound and one past it (tests/json_text/payload_refusal.json) hold
+/// each runtime to it.
+///
+/// The generator reads it by this name: a type a document declares whose value
+/// would stand past it where a machine reads one back, in a delivery or in a
+/// saved state, is refused when the document is read, so no machine is built
+/// whose values this reader refuses for their type
+/// (`sce_build::forge::value_type`).
+pub const MAX_DEPTH: usize = 64;
+
 impl Value {
+    /// How many containers the value nests: 0 for a value that is none, 1 for
+    /// an object or an array that holds none, and one more for each inside
+    /// another.
+    pub fn depth(&self) -> usize {
+        match self {
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Text(_) => 0,
+            Value::Array(items) => 1 + items.iter().map(Value::depth).max().unwrap_or(0),
+            Value::Object(members) => {
+                let deepest = members.iter().map(|(_, value)| value.depth()).max();
+                1 + deepest.unwrap_or(0)
+            }
+        }
+    }
+
     /// The member `name` of an object, or `None` for a missing member or a
     /// value that is not an object.
     pub fn member(&self, name: &str) -> Option<&Value> {
@@ -55,6 +93,12 @@ pub enum JsonError {
     Malformed(String),
     /// One value is followed by more text.
     Trailing,
+    /// The text opens a container that stands in `bound` others, the most this
+    /// reader descends ([`MAX_DEPTH`]).
+    TooDeep {
+        /// The most containers the text may nest.
+        bound: usize,
+    },
 }
 
 impl fmt::Display for JsonError {
@@ -62,6 +106,10 @@ impl fmt::Display for JsonError {
         match self {
             JsonError::Malformed(what) => write!(f, "not JSON ({what})"),
             JsonError::Trailing => f.write_str("more than one JSON value"),
+            JsonError::TooDeep { bound } => write!(
+                f,
+                "nested deeper than the {bound} levels a JSON text is read to"
+            ),
         }
     }
 }
@@ -72,9 +120,24 @@ pub fn is_json_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
-/// Read `text` as exactly one JSON value, surrounding whitespace aside.
+/// Read `text` as exactly one JSON value, surrounding whitespace aside, of at
+/// most [`MAX_DEPTH`] containers one inside another.
 pub fn parse(text: &str) -> Result<Value, JsonError> {
-    let mut reader = Reader { text, at: 0 };
+    parse_around(text, 0)
+}
+
+/// [`parse`] for a text that holds, `above` containers below its root, a value
+/// another text held at its own root: a checkpoint holds a session's saved
+/// state one below, and a trace the data of a delivery three below. It is read
+/// to [`MAX_DEPTH`] and `above` more, so a value read where it stood is read
+/// where it was put.
+pub fn parse_around(text: &str, above: usize) -> Result<Value, JsonError> {
+    let mut reader = Reader {
+        text,
+        at: 0,
+        open: 0,
+        bound: MAX_DEPTH + above,
+    };
     let value = reader.read_value()?;
     reader.skip_whitespace();
     if reader.at < text.len() {
@@ -264,6 +327,10 @@ pub fn float32_text(value: f32) -> String {
 struct Reader<'a> {
     text: &'a str,
     at: usize,
+    /// The containers the reader stands in.
+    open: usize,
+    /// The most it stands in.
+    bound: usize,
 }
 
 impl Reader<'_> {
@@ -299,8 +366,8 @@ impl Reader<'_> {
         self.skip_whitespace();
         match self.peek() {
             None => Err(Self::malformed("it ends where a value was expected")),
-            Some('{') => self.read_object(),
-            Some('[') => self.read_array(),
+            Some('{') => self.within(Self::read_object),
+            Some('[') => self.within(Self::read_array),
             Some('"') => Ok(Value::Text(self.read_string()?)),
             Some('t') => self.read_keyword("true").map(|()| Value::Bool(true)),
             Some('f') => self.read_keyword("false").map(|()| Value::Bool(false)),
@@ -308,6 +375,21 @@ impl Reader<'_> {
             Some(c) if c == '-' || c.is_ascii_digit() => Ok(Value::Number(self.read_number()?)),
             Some(c) => Err(Self::malformed(&format!("unexpected '{c}'"))),
         }
+    }
+
+    /// The container the reader stands before, read by `read`: refused where it
+    /// would stand in more than `bound` others, before anything of it is read.
+    fn within(
+        &mut self,
+        read: fn(&mut Self) -> Result<Value, JsonError>,
+    ) -> Result<Value, JsonError> {
+        if self.open >= self.bound {
+            return Err(JsonError::TooDeep { bound: self.bound });
+        }
+        self.open += 1;
+        let value = read(self);
+        self.open -= 1;
+        value
     }
 
     fn read_object(&mut self) -> Result<Value, JsonError> {
@@ -630,6 +712,82 @@ mod tests {
             Ok(Value::Text("\u{1f600}".to_string()))
         );
         assert_eq!(parse(" \t\r\n1 \t\r\n"), Ok(Value::Number("1".to_string())));
+    }
+
+    /// `depth` arrays, one inside another.
+    fn nested(depth: usize) -> String {
+        "[".repeat(depth) + &"]".repeat(depth)
+    }
+
+    /// A text at the bound is read, and one container more is refused as it
+    /// opens, whatever stands after it and whichever container it is. Red if
+    /// `Reader::within` lets one more open, or judges a container after its
+    /// members.
+    #[test]
+    fn a_text_is_read_to_the_bound_and_refused_one_container_past_it() {
+        let too_deep = Err(JsonError::TooDeep { bound: MAX_DEPTH });
+        let value = parse(&nested(MAX_DEPTH)).expect("a text at the bound");
+        assert_eq!(value.depth(), MAX_DEPTH);
+        assert_eq!(write(&value), nested(MAX_DEPTH));
+        assert_eq!(parse(&nested(MAX_DEPTH + 1)), too_deep);
+        assert_eq!(parse(&"[".repeat(MAX_DEPTH + 1)), too_deep);
+        let objects = |depth: usize| r#"{"a":"#.repeat(depth) + "1" + &"}".repeat(depth);
+        assert_eq!(
+            parse(&objects(MAX_DEPTH)).map(|value| value.depth()),
+            Ok(MAX_DEPTH)
+        );
+        assert_eq!(parse(&objects(MAX_DEPTH + 1)), too_deep);
+        // Containers side by side nest nothing.
+        let side_by_side = format!("[{}]", vec!["[[1]]"; 200].join(","));
+        assert_eq!(parse(&side_by_side).map(|value| value.depth()), Ok(3));
+        assert_eq!(
+            JsonError::TooDeep { bound: MAX_DEPTH }.to_string(),
+            "nested deeper than the 64 levels a JSON text is read to"
+        );
+    }
+
+    /// A text that holds a value of another text some containers below its root
+    /// is read as much deeper. Red if `parse_around` leaves `above` out.
+    #[test]
+    fn a_text_around_another_is_read_as_much_deeper() {
+        let around = format!(r#"{{"state":{}}}"#, nested(MAX_DEPTH));
+        assert_eq!(parse(&around), Err(JsonError::TooDeep { bound: MAX_DEPTH }));
+        assert_eq!(
+            parse_around(&around, 1).map(|value| value.depth()),
+            Ok(MAX_DEPTH + 1)
+        );
+        assert_eq!(
+            parse_around(&nested(MAX_DEPTH + 2), 1),
+            Err(JsonError::TooDeep {
+                bound: MAX_DEPTH + 1
+            })
+        );
+    }
+
+    /// A text of nothing but opening brackets is refused as data, and a value
+    /// at the bound is read, cloned, compared, written both ways and dropped,
+    /// on an eighth of the stack a Rust thread has unless it is told another
+    /// (2 MiB) and a quarter of the one a `wasm32-unknown-unknown` module is
+    /// linked with (1 MiB). Red, by the end of the process, if the reader does
+    /// not hold the bound as a container opens.
+    #[test]
+    fn a_text_of_brackets_spends_no_stack() {
+        const SMALL_STACK: usize = 256 * 1024;
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                let too_deep = Err(JsonError::TooDeep { bound: MAX_DEPTH });
+                assert_eq!(parse(&"[".repeat(200_000)), too_deep);
+                assert_eq!(parse(&r#"{"a":"#.repeat(200_000)), too_deep);
+                assert_eq!(parse(&nested(200_000)), too_deep);
+                let value = parse(&nested(MAX_DEPTH)).expect("a text at the bound");
+                assert_eq!(value.clone(), value);
+                assert_eq!(write(&value), nested(MAX_DEPTH));
+                assert_eq!(write_canonical(&value), Ok(nested(MAX_DEPTH)));
+            })
+            .expect("a thread of a small stack")
+            .join()
+            .expect("the reads answered");
     }
 
     fn text(s: &str) -> Value {
