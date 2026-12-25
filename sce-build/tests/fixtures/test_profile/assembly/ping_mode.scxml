@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.8: the mode the system under test is in, an
+     enum a value handed to a test may be of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="ping_mode" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="quiet" value="0"/>
+      <sce:variant name="chatty" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -41,13 +41,14 @@ use std::path::{Path, PathBuf};
 use crate::forge::error::{
     ForgeError, ImportError, Located, SourceLocation, TestProfileRule, ValidationError,
 };
-use crate::forge::import_source::ImportSource;
+use crate::forge::import_source::{type_scope, ImportSource};
 use crate::forge::model::{
     FeaturesModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestCaseModel,
     TestCodecBinding, TestConfigurationModel, TestExecute, TestPortTypeModel, TestSuiteModel,
 };
 use crate::forge::record_view::message_scope;
 use crate::forge::stdlib;
+use crate::forge::test_profile;
 use crate::forge::value_type::{declaration_key, TypeOf, TypeScope, ValueType};
 use crate::model::{SCXMLModel, Variable};
 use crate::presence_condition::PresenceCondition;
@@ -1039,7 +1040,8 @@ fn check_test_case(
 /// §11.8: refuse a suite whose `<sce:execute>` names no test case
 /// (`import/kind-mismatch`), or one that breaks a rule of §11.6 or §11.7;
 /// whose selection names a feature its feature model does not declare
-/// (`validation/feature-undeclared`, ADR 0057 §3); or that does not declare,
+/// (`validation/feature-undeclared`, ADR 0057 §3); one of whose module
+/// parameters defaults to no variant of its enum (`test-profile/literal`); or that does not declare,
 /// with its type, a module parameter a component of a test case it runs reads
 /// (`test-profile/module-parameter`); or whose codec bindings break a rule of
 /// docs/adr/0102, section 1.3 (`test-profile/codec-binding`,
@@ -1062,6 +1064,7 @@ fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<Fo
             Some(model.document)
         }
     };
+    check_enum_defaults(suite, site)?;
     let mut configured: Vec<Configured> = Vec::new();
     for execute in &suite.executes {
         if let (Some(condition), Some(features)) = (&execute.requires, &features) {
@@ -1085,6 +1088,34 @@ fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<Fo
         configured.push(reached);
     }
     check_codec_bindings(suite, site, &configured)
+}
+
+/// §11.4, §11.8: the default of a module parameter of an enum is the name of one
+/// of its variants, the rule of a literal that the enum's document decides
+/// (`test-profile/literal`); the parser held each default to the rest of its
+/// type.
+fn check_enum_defaults(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<ForgeError>> {
+    let scope = type_scope(site.imports, site.dir);
+    for parameter in &suite.module_parameters {
+        let Some(value) = &parameter.value else {
+            continue;
+        };
+        test_profile::variant_of(&parameter.parameter_type, &scope, value).map_err(|rule| {
+            site.profile_refusal(
+                parameter.source_line,
+                TestProfileRule::Literal,
+                ForgeKind::TestSuite,
+                &suite.name,
+                value,
+                format!(
+                    "<sce:module-parameter id=\"{}\"> value '{value}' is not a value of {}: \
+                     expected {rule}",
+                    parameter.id, parameter.parameter_type
+                ),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// ADR 0057 §3, docs/SCE_TEST_PROFILE.md §11.8: the selection `condition` of

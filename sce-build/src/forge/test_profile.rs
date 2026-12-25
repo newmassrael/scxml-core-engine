@@ -240,7 +240,8 @@ pub fn holds_float(ty: &ValueType) -> bool {
 /// record, a list, a union) is refused with its own rule.
 ///
 /// Whether a name is a variant of its enum needs the enum's document, and is
-/// asked where the imports are read; here a variant is any name.
+/// asked where the imports are read ([`variant_of`]); here a variant is any
+/// name.
 pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
     match ty {
         TypeOf::Scalar(scalar) => scalar_literal(scalar, text),
@@ -287,6 +288,30 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
+}
+
+/// Whether `text`, a literal [`literal_of`] takes as one of `ty`, names a
+/// variant where `ty` is an enum `scope` holds: the part of the rule the
+/// enum's document decides. The `Err` is the rule, phrased as [`literal_of`]'s.
+///
+/// An enum `scope` does not hold is one whose import was not read, which the
+/// import's own refusal says.
+pub fn variant_of(ty: &ValueType, scope: &TypeScope, text: &str) -> Result<(), String> {
+    let TypeOf::Scalar(SceType::Enum(reference)) = present(ty) else {
+        return Ok(());
+    };
+    let Some(declared) = scope.enums.get(&reference.alias) else {
+        return Ok(());
+    };
+    if declared.variants.iter().any(|v| v.name == text.trim()) {
+        return Ok(());
+    }
+    let names: Vec<&str> = declared.variants.iter().map(|v| v.name.as_str()).collect();
+    Err(format!(
+        "the name of a variant of the enum {} ({})",
+        reference.alias,
+        names.join(", ")
+    ))
 }
 
 /// [`literal_of`] for a scalar.

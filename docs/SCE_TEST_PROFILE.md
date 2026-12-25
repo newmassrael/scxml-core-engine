@@ -1363,7 +1363,8 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
   the control part (`if (…) { execute(…) }`, -1 §26.1, §26.2); a test case document carries none.
 - A test case is listed once.
 - `<sce:module-parameter id type value description secret>` declares a module parameter (-1 §8.2.1). Its type is a
-  scalar, `string[N]` or `bytes[N]` type, and `value`, its default, is a literal of §11.4. Every
+  scalar, `string[N]` or `bytes[N]` type, and `value`, its default, is a literal of §11.4 (`test-profile/literal`),
+  of an enum the name of one of its variants. Every
   `<data sce:module-parameter="true">` of a component reached from the suite has a declaration here with its `id` and
   type.
   - `value` may be left out: the document then has no value for it, and whoever runs a test case that reads it gives

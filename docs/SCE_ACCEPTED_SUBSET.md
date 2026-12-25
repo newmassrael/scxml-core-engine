@@ -1084,9 +1084,10 @@ no `<invoke>` of the configuration's components or of more than one, whose `<inv
 starts a document other than its type, or that no chain of invocations from the MTC
 creates, and an `<invoke>` of a component that names no declared PTC, are
 `test-profile/ptc-invocation`. A suite's selection that names a feature its feature
-model does not declare is `validation/feature-undeclared` (ADR 0057 §3), and a module
-parameter a component of one of its test cases reads that the suite does not declare,
-or declares of another type, is `test-profile/module-parameter`. A message type is an
+model does not declare is `validation/feature-undeclared` (ADR 0057 §3), the default of
+a module parameter of an enum that names none of its variants is `test-profile/literal`,
+and a module parameter a component of one of its test cases reads that the suite does not
+declare, or declares of another type, is `test-profile/module-parameter`. A message type is an
 event schema or a codec, whose value is its record view (docs/adr/0102, section 1.1): a
 codec whose value is not read from octets alone (a flag input, a caller's tag) or one
 of whose entries has no type of the profile is `generate/unsupported-feature`, named.

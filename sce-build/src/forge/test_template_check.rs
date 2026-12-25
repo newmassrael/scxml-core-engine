@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, Located, TestProfileRule, ValidationError};
 use crate::forge::model::{
-    ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestMatcher, TestMatcherForm,
+    ForgeDocument, ForgeImport, ForgeKind, ParsedForge, TestMatcher, TestMatcherForm,
     TestTemplateModel, TestValue,
 };
 use crate::forge::record_view::message_scope;
@@ -556,29 +556,18 @@ impl Checker<'_> {
         scope: &TypeScope,
         text: &str,
     ) -> Result<(), Located<ForgeError>> {
-        let ValueType::Scalar(SceType::Enum(reference)) = test_profile::present(ty) else {
-            return Ok(());
-        };
-        let Some(declared) = scope.enums.get(&reference.alias) else {
-            return Ok(());
-        };
-        if declared.variants.iter().any(|v| v.name == text.trim()) {
-            return Ok(());
-        }
-        let names: Vec<&str> = declared.variants.iter().map(|v| v.name.as_str()).collect();
-        Err(self.refused(
-            line,
-            MatcherRefusal {
-                rule: TestProfileRule::Literal,
-                actual: text.to_string(),
-                detail: format!(
-                    "<sce:specific> value '{text}' is not a value of {ty}: expected the name of \
-                     a variant of the enum {} ({})",
-                    reference.alias,
-                    names.join(", ")
-                ),
-            },
-        ))
+        test_profile::variant_of(ty, scope, text).map_err(|rule| {
+            self.refused(
+                line,
+                MatcherRefusal {
+                    rule: TestProfileRule::Literal,
+                    actual: text.to_string(),
+                    detail: format!(
+                        "<sce:specific> value '{text}' is not a value of {ty}: expected {rule}"
+                    ),
+                },
+            )
+        })
     }
 
     /// A `record-match` (B.1.1) where a value of `ty` is matched: one matcher
@@ -813,7 +802,7 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::model::EnumRef;
+    use crate::forge::model::{EnumRef, SceType};
     use crate::forge::value_type::{Bound, ScopedEnum, ScopedVariant, TypeOf};
 
     fn color(variants: &[&str]) -> ScopedEnum {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: the default of the module parameter 'mode' is the name of no
+     variant of its enum (docs/SCE_TEST_PROFILE.md §11.4, §11.8). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="refused_suite_enum_default">
+  <sce:import kind="enum" src="ping_mode.scxml" as="Mode"/>
+  <sce:import kind="test-case" src="ping_case.scxml" as="PingCase"/>
+  <sce:module-parameter id="limit" type="uint32" value="500"/>
+  <sce:module-parameter id="mode" type="enum:Mode" value="loud"/>
+  <sce:execute test-case="PingCase"/>
+</scxml>

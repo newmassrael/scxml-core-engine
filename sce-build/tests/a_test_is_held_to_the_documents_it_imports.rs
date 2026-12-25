@@ -290,6 +290,13 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>, &str)] = &[
         Some("uint16"),
         "refused_suite_module_parameter_type.scxml",
     ),
+    // The variants of an enum are written in its document.
+    (
+        "refused_suite_enum_default.scxml",
+        DiagnosticCode::TestProfileLiteral,
+        Some("loud"),
+        "refused_suite_enum_default.scxml",
+    ),
     // A suite reaches its test cases' configurations: the refusal of one is
     // the configuration's, placed in it.
     (
@@ -383,6 +390,7 @@ fn each_refusal_is_placed_on_the_row_that_holds_it() {
         ("refused_port_type_event_name_twice.scxml", 11),
         ("refused_configuration_ptc_not_invoked.scxml", 13),
         ("refused_suite_module_parameter_type.scxml", 8),
+        ("refused_suite_enum_default.scxml", 10),
         ("refused_configuration_connect_lists.scxml", 15),
         ("refused_configuration_endpoint_port_undeclared.scxml", 16),
         ("refused_configuration_port_unjoined.scxml", 10),
