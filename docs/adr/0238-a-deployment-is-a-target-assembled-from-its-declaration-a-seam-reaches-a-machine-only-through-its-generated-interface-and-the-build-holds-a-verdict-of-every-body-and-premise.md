@@ -448,6 +448,14 @@ Each step lands with the test that is red without it.
     of a name: the digest of an installation's secret (`install`) or a key (`key`). A peer bound by both to machines of
     one server is therefore refused by one of the two at every run, whichever was pinned first. The build refuses the
     declaration (`mesh/deploy-invalid-server`). `bearer` and `mtls` keep no pin, and stand beside either.
+15. **The suite keeps its stores in memory.** Its fault is a process that ends, and what a process wrote stays with the
+    kernel when it does, synced to a disk or not; a loss of power, which alone asks what a sync reached, no scenario
+    makes. On one machine scenarios that keep a store took up to four hundred times as long as on another, those that
+    keep none at most two seconds longer, and nine of twenty-three targets failed: leases ran out under servers that
+    were well, and waits passed their bound. One helper of the suite puts every store on the file system in memory where
+    a machine has one with room, and on the disk otherwise (`tests/server/src/scratch.rs`). The store is opened as a
+    deployment opens it, WAL mode and `synchronous=FULL` read back, and the measurement of what a commit costs stays on
+    the disk. No bound was raised.
 
 ## Consequences
 

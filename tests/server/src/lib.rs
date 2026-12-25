@@ -6,7 +6,8 @@
 //! tests/server/deployments (docs/adr/0238, step 7), and, where sessions must meet at a point no
 //! document has, against the Rust host core's keyed session pool (`sce_rust_mesh::pool`) in the
 //! scenario's own process; both on the reference session store
-//! (`sce_rust_session_store::SqliteStore`).
+//! (`sce_rust_session_store::SqliteStore`), in a file that is in memory where the machine has a file
+//! system there: the suite kills processes, and what one wrote outlives it on either ([`scratch`]).
 //!
 //! A server program is watched through the points its crate offers a test
 //! (`sce_rust_server::failpoints`): it halts where a scenario says, stalls when it is asked, and

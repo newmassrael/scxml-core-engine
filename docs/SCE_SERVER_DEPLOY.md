@@ -737,8 +737,9 @@ SCE_SERVER_SUITE_CLIENTS=1,4,16,64 SCE_SERVER_SUITE_REQUESTS=200 \
 ```
 
 It prints, for each count of clients, the inputs, the transactions they cost, the inputs a transaction held and the
-inputs taken in a second. Its scratch store is under the system's temporary directory; point `TMPDIR` at the disk the
-store will live on. Record the result here, with the machine, the file system and the date:
+inputs taken in a second. Its scratch store is under the system's temporary directory, and not in memory as the stores
+of the suite's scenarios are; point `TMPDIR` at the disk the store will live on. Record the result here, with the
+machine, the file system and the date:
 
 Measured 2026-11-20 on a build machine, not a server's: 32 cores (Intel Core i9-14900KF), the store on btrfs over a
 SATA SSD (Samsung 870 EVO), with other builds running on the machine. The shape is what carries over: the commits

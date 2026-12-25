@@ -98,7 +98,8 @@ struct Measured {
 /// `clients` clients, each sending `requests` requests to a key of its own, against a pool on a
 /// reference store of its own.
 fn run(clients: u64, requests: u64) -> Measured {
-    let scratch = Scratch::new(&format!("throughput-{clients}"));
+    // On the disk: what a sync costs there is what is measured.
+    let scratch = Scratch::on_disk(&format!("throughput-{clients}"));
     let store = Arc::new(Counted {
         inner: SqliteStore::open(scratch.store()).expect("the reference store"),
         transactions: AtomicU64::new(0),

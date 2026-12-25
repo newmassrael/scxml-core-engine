@@ -7,9 +7,9 @@
 //!
 //! The program is the one a deployment runs, and is watched as one is not: its environment sets
 //! [`failpoints::VARIABLE`], so it reports each checkpoint on its standard output, stops at the
-//! halt the parent chose, and stalls and goes on as its standard input says. A thread reads its reports into
-//! the client's sequence, so that a report is timed when it is read and not when the parent gets to
-//! it, and the two kinds of report keep the order they were read in.
+//! halt the parent chose, and stalls and goes on as its standard input says. A thread reads its
+//! reports into the client's sequence, so that a report is timed when it is read and not when the
+//! parent gets to it, and the two kinds of report keep the order they were read in.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::SocketAddr;
