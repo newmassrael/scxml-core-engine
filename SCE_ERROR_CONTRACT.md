@@ -846,6 +846,7 @@ references against a real document and drift silently.
 | `codegen/feature-lifting-mismatch` | `generate` | no |  |
 | `codegen/feature-selection-required` | `generate` | no |  |
 | `codegen/generic-kind-backend-emit-missing` | `generate` | no |  |
+| `codegen/inline-chain-not-walkable` | `generate` | no | ADR 0225 D7 |
 | `codegen/inline-decode-codec-ambiguous` | `generate` | no | ADR 0140 |
 | `codegen/inline-decode-codec-not-in-set` | `generate` | no | ADR 0139 |
 | `codegen/inline-value-over-stack-budget` | `generate` | no | ADR 0086 §16.11 |

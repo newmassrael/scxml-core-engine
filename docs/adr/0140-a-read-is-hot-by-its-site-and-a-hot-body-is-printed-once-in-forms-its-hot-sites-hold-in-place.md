@@ -24,6 +24,9 @@
   `{Codec}ColdScanWalk` is withdrawn, and a hot body's form held in place scans a chain by a walk held in place and
   reads it by a rule held in place, which no list and no public type names (section "Amendment, 2026-11-26: a cold
   read of a hot body expands no hot body").
+- Amended by: ADR 0225, D7, eleventh amendment (2026-12-25): the form held in place of a hot body scans a chain by the
+  list's one walk, as its entry point does, and by a walk held in place only where the build names the chain
+  (`generate --inline-chain`), or where the chain is scanned by a rule of its own type.
 
 ## Context
 
@@ -290,14 +293,16 @@ and of the codec again in the entry point and in the walk.
    read of a hot body. A walk of a list's own (`{Codec}{Field}Walk`) reads the same way. `{Codec}ColdScanWalk` is
    withdrawn: the walk is cold itself. The count of ADR 0137 keeps the walk of a list as a site of its entry's view, and
    no hot body holds it, so it places the entry point with the cold sites (`BodyReadSites::count`).
-3. **A hot body's form held in place reads its chains held in place by items no list names.** Its scan of a chain
-   reads by a walk held in place: `{Codec}HeldWalk`, which the module of a hot codec writes beside its walk,
-   `pub(super)`, where the list shares its entry's walk; `{Codec}{Field}HeldWalk`, private to the holder's module,
-   where the list has a walk of its own. Its eager read of a chain reads by `{Codec}{Field}HeldChain`, private to the
-   holder's module. Each is the item it is held in place of but for the read of an entry, the entry's form held in
-   place: a walk held in place carries from one entry to the next by its walk's own `advance`, and a rule held in place
-   ends, carries and asks the kinds of an entry by the chain's rule, so the two of one chain say these by one text. The
-   chain's rule `{Codec}{Field}Chain` reads an entry by its entry point at every site.
+3. **A hot body's form held in place reads its chains held in place by items no list names.** (Amended by ADR 0225,
+   D7, eleventh amendment, for the scan of a chain: only of one the build names, or one scanned by a rule of its own
+   type.) Its scan of a chain reads by a walk held in place: `{Codec}HeldWalk`, which the module of a hot codec writes
+   beside its walk, `pub(super)`, where the list shares its entry's walk; `{Codec}{Field}HeldWalk`, private to the
+   holder's module, where the list has a walk of its own. Its eager read of a chain reads by
+   `{Codec}{Field}HeldChain`, private to the holder's module. Each is the item it is held in place of but for the read
+   of an entry, the entry's form held in place: a walk held in place carries from one entry to the next by its walk's
+   own `advance`, and a rule held in place ends, carries and asks the kinds of an entry by the chain's rule, so the
+   two of one chain say these by one text. The chain's rule `{Codec}{Field}Chain` reads an entry by its entry point at
+   every site.
 4. **Public types stay identical with and without hot roots.** Every item this amendment adds is `pub(super)` or
    private; the first amendment's test of the public face holds unchanged.
 

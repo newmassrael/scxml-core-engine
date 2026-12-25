@@ -2552,13 +2552,14 @@ struct GenerateArgs {
     )]
     printed: Vec<String>,
     /// Rust only, with `--inline-decode-for`: the form of each codec outside
-    /// the hot closure that `--printed` does not name: a table of its value's
-    /// layout where its forms allow (`tables`, docs/adr/0180, D1), printed,
-    /// each field read and written out of line (`printed`), or the smaller of
-    /// the two by the size model (`smaller`, docs/adr/0203), whose figures the
-    /// codec's unit says. A tree of `printed` states no layout and asks nothing
-    /// of a profile's containers. No form changes a codec's types or what it
-    /// reads and writes; ignored for other languages.
+    /// the hot closure that neither `--printed` nor `--inline-chain` keeps
+    /// printed: a table of its value's layout where its forms allow (`tables`,
+    /// docs/adr/0180, D1), printed, each field read and written out of line
+    /// (`printed`), or the smaller of the two by the size model (`smaller`,
+    /// docs/adr/0203), whose figures the codec's unit says. A tree of `printed`
+    /// states no layout and asks nothing of a profile's containers. No form
+    /// changes a codec's types or what it reads and writes; ignored for other
+    /// languages.
     #[arg(
         long,
         value_enum,
@@ -2567,6 +2568,27 @@ struct GenerateArgs {
         requires = "inline_decode_for"
     )]
     cold_codecs: ColdCodecsArg,
+    /// Rust only, with `--inline-decode-for`: the chains the build walks in
+    /// place (docs/adr/0225, D7), each `<codec>.<chain>`: a codec of the set,
+    /// named as `--inline-decode-for` names one, on the hot path or off it, and
+    /// a chain field of it. The reads of that codec's own view by the
+    /// document's own set (`ByDocument`) then hold the walk's loop themselves,
+    /// whoever calls them, rather than the call of the one walk every chain
+    /// over its entry codec shares. No codec that holds it need be named and
+    /// none grows, no chain is walked so that no build names, one of a hot
+    /// codec included, and a codec off the hot path is kept printed, as
+    /// `--printed` keeps one, whatever form `--cold-codecs` gives the others.
+    /// Measure it on the target before keeping it. A name that is no chain of a
+    /// codec's view is refused before anything is written
+    /// (`codegen/inline-chain-not-walkable`); the flag takes a list separated
+    /// by commas and may be given again; ignored for other languages.
+    #[arg(
+        long,
+        value_name = "CODEC.CHAIN",
+        value_delimiter = ',',
+        requires = "inline_decode_for"
+    )]
+    inline_chain: Vec<String>,
     /// Rust only: the lowering of each codec's crossing of an arm a build
     /// leaves out (docs/adr/0072, amendment of 2026-12-15, section H): a
     /// function per routine of its program (`printed`), the program's words
@@ -9281,9 +9303,10 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // refused before any document of it is generated (docs/adr/0139).
     let documents: Vec<String> = units.iter().map(|unit| unit.document.clone()).collect();
     let sites = BodyReadSites::of_documents(&documents, &include_dirs, |_| args.views);
-    // A build that gives its list of hot roots declares both its lists, one
-    // that names no codec among them (docs/adr/0180, D1); an empty name is
-    // what `--inline-decode-for=` gives, and names no codec.
+    // A build that gives its list of hot roots declares its lists, one that
+    // names no codec among them (docs/adr/0180, D1), and the chains it walks
+    // in place (docs/adr/0225, D7); an empty name is what
+    // `--inline-decode-for=` gives, and names no codec.
     let hot = args.inline_decode_for.as_ref().map(|roots| {
         let named = |names: &[String]| -> Vec<String> {
             names
@@ -9294,6 +9317,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         };
         sites
             .build_lists(named(roots), named(&args.printed))
+            .and_then(|lists| sites.inline_chains(lists, named(&args.inline_chain)))
             .unwrap_or_else(|refusal| error_format.emit_and_exit(&refusal, "Forge codegen error: "))
     });
     let body_reads = SetBodyReads { sites, hot };
@@ -9568,9 +9592,10 @@ fn write_set_files(
 /// What the set a document is generated in says of the reads of its codecs'
 /// bodies: the sites of the set that read each body (docs/adr/0137), and the
 /// codecs whose reads the build names as on its hot path, each checked to be a
-/// codec of the set (`--inline-decode-for`, docs/adr/0139). The default is a
-/// document generated alone, a set of one: no body of it read by a site of the
-/// set, and no codec named.
+/// codec of the set (`--inline-decode-for`, docs/adr/0139), with the chains of
+/// them it names to be walked in place (`--inline-chain`, docs/adr/0225, D7).
+/// The default is a document generated alone, a set of one: no body of it read
+/// by a site of the set, and no codec named.
 #[derive(Debug, Clone, Default)]
 struct SetBodyReads {
     sites: BodyReadSites,
@@ -9779,10 +9804,11 @@ fn cmd_generate(
         with_imports: _,
         children: _,
         // Checked against the set by `cmd_generate_with_imports`, and handed
-        // here as `set.hot` (docs/adr/0139, docs/adr/0180).
+        // here as `set.hot` (docs/adr/0139, docs/adr/0180, docs/adr/0225).
         inline_decode_for: _,
         printed: _,
         cold_codecs,
+        inline_chain: _,
         // A forge document's alone, which `forge_compile_options` reads.
         cross_lowering: _,
     } = args;

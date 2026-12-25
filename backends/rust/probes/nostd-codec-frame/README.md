@@ -128,7 +128,7 @@ entry codec and the set's bodies:
 |---|---|---|
 | `sce_codec_frame_sole_walked_decode` | the hook's own walk, the walker's | read out of line |
 | `sce_codec_frame_sole_by_document_decode` | `ByDocument` | read out of line |
-| `sce_codec_frame_sole_straight_decode` | `ByDocument` | read in place (`Straight`), as a codec its build declares hot |
+| `sce_codec_frame_sole_straight_decode` | `ByDocument` | read in place (`Straight`), as a chain its build names (`--inline-chain`) |
 
 The script prints the three with their bytes among the walks, and their disassembly where it is asked for, and holds
 that the last two reach no walker and no judgement of a set, which the first reaches, and that the last reaches no

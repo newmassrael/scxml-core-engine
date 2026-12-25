@@ -184,16 +184,16 @@ body, 60 in `cold::read_u8` and 61 in `memcpy`. It asked that a first head which
 flag that says another follows clear, be answered at once, and that every other head go to the walker, with the same
 answers.
 
-- **It is one more use of the straight read, and no second path beside the walker.** At a site its build declares hot,
-  a read by the document's own set holds the loop in place with the chain's rule a constant (ADR 0225, D7, ninth
-  amendment). The case asked for is that loop's first turn, and every other head is its later turns, so the answers are
-  the walker's by one text. A test of the head before the loop would need the entry's first byte apart from the read of
-  the entry, which an entry codec does not state (its identifier is a field at a place, not a byte of the frame), and
-  would be a second text to hold equal to the first.
+- **It is one more use of the straight read, and no second path beside the walker.** At a site its build names to be
+  walked in place, a read by the document's own set holds the loop there with the chain's rule a constant (ADR 0225,
+  D7, ninth and eleventh amendments). The case asked for is that loop's first turn, and every other head is its later
+  turns, so the answers are the walker's by one text. A test of the head before the loop would need the entry's first
+  byte apart from the read of the entry, which an entry codec does not state (its identifier is a field at a place,
+  not a byte of the frame), and would be a second text to hold equal to the first.
 - **The property is that the document states one identity**, whatever the codec, the body or the keep. In such a chain
   an entry after the first is a repeat or one the chain does not know, so the frame of one entry is the ordinary frame,
   and its rank is known once its identity is. In a chain of several identities the rank says which entry it is, the
-  place of its slot and of its body's codec, so it has to be found. That chain is read in place at a hot site as well
+  place of its slot and of its body's codec, so it has to be found. That chain is read in place at such a site as well
   and gains nothing further here.
 - **The rank is one comparison.** At a site held in place, `ChainAdmit::rank_held` compares the identity with the one
   the document states (`ChainAdmit::sole`), both constants of the site, where it shifted and tested a word of bits and
@@ -205,17 +205,17 @@ answers.
   chain with no call: those are the cases in which `close_chain` can refuse. The judgement is handed three values and
   not the scan, so no walk keeps its scan in memory for that call. This is every walk's, one of a table's chain among
   them, not a site's of one identity alone.
-- **What a consumer states to get it.** Its build names the codec among its hot roots (`InlineDecode::Codecs`), and its
-  read names the document's own set as a type (`ByDocument`). Both exist, and there is no new option. A codec it leaves
-  cold, and a read by `BySet`, by an observer or by a hook that names no admission, is walked by the walker, one
-  instance for its sites as before. A cold site does not get the comparison in place of its walk: every cold unit would
-  hold it, and a cold codec is one its build asked to keep small.
-- **What it costs.** A hot site holds the loop in place, one copy for each chain the hot codecs read, which is the cost
-  of the ninth amendment and not of this one. Neither the bytes of such a site, nor what the close's test adds to each
-  walk, nor the instructions of the read as it is now have been measured. `scripts/codec_frame_probe.sh` reads one chain
-  of one identity three ways, by the walker, by the straight read out of line and by the one in place
-  (`sce_codec_frame_sole_*_decode`), and prints the bytes of each. The figures are recorded here when they are taken,
-  on it and on the consumer's images.
+- **What a consumer states to get it.** Its build names the chain to be walked in place (`BodyReadSites::inline_chains`,
+  `--inline-chain`; ADR 0225, D7, eleventh amendment, before which naming the codec hot gave it), and its read names the
+  document's own set as a type (`ByDocument`). A chain it does not name is walked by one instance for its sites: the
+  straight read's for a read by `ByDocument`, the walker's for one by `BySet`, by an observer or by a hook that names
+  no admission. A site not named does not get the comparison in place of its walk: every unit would hold it, and
+  nobody asked for its bytes.
+- **What it costs.** A named site holds the loop in place, which is the cost of the name and not of this amendment.
+  Neither the bytes of such a site, nor what the close's test adds to each walk, nor the instructions of the read as
+  it is now have been measured. `scripts/codec_frame_probe.sh` reads one chain of one identity three ways, by the
+  walker, by the straight read out of line and by the one in place (`sce_codec_frame_sole_*_decode`), and prints the
+  bytes of each. The figures are recorded here when they are taken, on it and on the consumer's images.
 - **What the other two counts are.** The runtime the consumer counted at lacks ADR 0227's amendment of 2026-12-22, by
   which a view that keeps an entry is read where its place stands; before it, such a view was built apart and copied
   whole, as one its set reads by a table or by a body it shares still is. Read from the code, that copy is the

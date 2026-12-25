@@ -123,14 +123,14 @@ pub(super) fn entry_walk_name(type_name: &str) -> String {
 
 /// The name of the walk the module of a codec whose body is on the build's hot path writes
 /// beside [`entry_walk_name`]: `{Codec}HeldWalk`, which reads each entry by its form held in
-/// place, the walk the scan of a chain of the codec in a hot body reads by. No list names it as
-/// its type, and it is visible to the modules of the set alone (docs/adr/0140).
+/// place, the walk the scan of a chain of the codec held in place reads by ([`scan_walk`]). No
+/// list names it as its type, and it is visible to the modules of the set alone (docs/adr/0140).
 pub(super) fn entry_held_walk_name(type_name: &str) -> String {
     format!("{type_name}HeldWalk")
 }
 
-/// The name of the walk the scan of list field `field` of codec `codec` reads by in the form
-/// held in place of a hot body, where the list has a walk of its own ([`walk_name`]):
+/// The name of the walk the scan of list field `field` of codec `codec` held in place reads by
+/// ([`scan_walk`]), where the list has a walk of its own ([`walk_name`]):
 /// `{Codec}{Field}HeldWalk`, both in Pascal case. No list names it as its type, and it is
 /// private to the codec's module (docs/adr/0140).
 pub(super) fn held_walk_name(codec: &str, field: &str) -> String {
@@ -775,15 +775,19 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
     }
 }
 
-/// The walk the scan of the chain `list` reads its entries by in a body read at `site`
-/// (docs/adr/0140). At a cold site, an entry point's, it is the list's walk
-/// ([`list_walk`]), which reads each entry by its entry point. At a hot one it reads each
-/// entry by its form held in place, as every read of a hot body does: the walk held in place
-/// the entry's module writes ([`entry_held_walk_name`]) where the list shares its entry's
-/// walk, the entry of a hot body being hot; and where the list has a walk of its own, one the
-/// parent's module writes beside it ([`held_walk_name`]), which carries from one entry to the
-/// next what the list's walk carries, by that walk's own `advance`.
-pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
+/// The walk the scan of the chain `list` reads its entries by, `held` where the body that
+/// scans it holds both itself and the loop of the scan in place: a form held in place of a hot
+/// body (docs/adr/0140) and a chain the build names to be walked in place (docs/adr/0225, D7,
+/// eleventh amendment), or one scanned by a rule of its own type, whose loop is its site's.
+/// Every other scan reads by the list's walk ([`list_walk`]), which reads each entry by its
+/// entry point: the loop is then the walk its set shares, one instance for every site only
+/// where every site names one walk. A held one reads each entry by its form held in place, as
+/// every read of a hot body does: by the walk held in place the entry's module writes
+/// ([`entry_held_walk_name`]) where the list shares its entry's walk, the entry of a hot body
+/// being hot; and where the list has a walk of its own, by one the parent's module writes
+/// beside it ([`held_walk_name`]), which carries from one entry to the next what the list's
+/// walk carries, by that walk's own `advance`.
+pub(super) fn scan_walk(list: &WalkedList<'_>, held: bool) -> ScanWalk {
     let WalkedList {
         codec,
         field,
@@ -794,19 +798,19 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
         inputs,
         ..
     } = *list;
-    match (site, shared) {
-        (ReadSite::Entry | ReadSite::Cold, _) => ScanWalk {
+    match (held, shared) {
+        (false, _) => ScanWalk {
             name: list_walk(list).ty,
             item: None,
         },
-        (ReadSite::Hot, Some(imp)) => ScanWalk {
+        (true, Some(imp)) => ScanWalk {
             name: format!("{}::{}", imp.module, entry_held_walk_name(&imp.type_name)),
             item: None,
         },
-        (ReadSite::Hot, None) => {
-            let held = held_walk_name(codec, field);
+        (true, None) => {
+            let name = held_walk_name(codec, field);
             let item = held_walk_item(&HeldWalk {
-                held: &held,
+                held: &name,
                 walk: &walk_name(codec, field),
                 entry,
                 entry_ty,
@@ -815,7 +819,7 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
                 vis: "",
             });
             ScanWalk {
-                name: held,
+                name,
                 item: Some(item),
             }
         }
@@ -831,8 +835,8 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
 /// entry by its entry point: a walk is a read a consumer makes of a list after the frame is
 /// read, and no read of a hot body (docs/adr/0140). A codec whose body is read on the build's
 /// hot path (`hot`) writes beside it `{Codec}HeldWalk` ([`entry_held_walk_name`]), which
-/// reads each entry by its form held in place: the walk the scan of a chain of the codec in a
-/// hot body reads by ([`scan_walk`]). No list names it, so it is visible to the modules of the
+/// reads each entry by its form held in place: the walk the scan of a chain of the codec held in
+/// place reads by ([`scan_walk`]). No list names it, so it is visible to the modules of the
 /// set alone.
 pub(super) fn entry_walk_item(
     struct_name: &str,
@@ -866,9 +870,10 @@ pub(super) fn entry_walk_item(
     }
     format!(
         "{shared}\n\
-         /// How the scan of a chain of `{struct_name}` in a body on the build's hot path reads\n\
-         /// its entries: each by its form held in place, where the walk of its lists reads each\n\
-         /// by its entry point (docs/adr/0140). No list names it as its type.\n\
+         /// How a chain of `{struct_name}` whose loop a body on the build's hot path holds in\n\
+         /// place reads its entries (docs/adr/0140; docs/adr/0225, D7): each by its form held\n\
+         /// in place, where the walk of its lists, which every other scan reads by, reads each\n\
+         /// by its entry point. No list names it as its type.\n\
          {}",
         held_walk_item(&HeldWalk {
             held: &entry_held_walk_name(struct_name),
@@ -971,8 +976,8 @@ struct HeldWalk<'a> {
 
 /// The walk `of.walk` held in place (docs/adr/0140): the same entry, read by its form held in
 /// place, `read_with_inline`, and carried from one entry to the next by that walk's own
-/// `advance`, so the two walks of one list carry by one text. The walk a hot body's scan of a
-/// chain reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s is; no list names it.
+/// `advance`, so the two walks of one list carry by one text. The walk a chain's scan held in
+/// place reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s is; no list names it.
 fn held_walk_item(of: &HeldWalk<'_>) -> String {
     let HeldWalk {
         held,
@@ -1389,10 +1394,10 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
 
 /// What a `<sce:tlv-chain>` view scan needs beyond the list itself.
 pub(super) struct ViewChain<'a> {
-    /// The walk the scan reads an entry by ([`scan_walk`]): the list's walk in the
-    /// entry point, and the walk held in place in the form held in place of a hot
-    /// body (docs/adr/0140). Either carries from one entry to the next what a walk of
-    /// the list carries.
+    /// The walk the scan reads an entry by ([`scan_walk`]): the list's walk, or the
+    /// walk held in place where the scan's loop is held in place in the form held in
+    /// place of a hot body (docs/adr/0140). Either carries from one entry to the next
+    /// what a walk of the list carries.
     pub walk: &'a str,
     /// How the scan reads the chain's rule.
     pub by: ScanBy<'a>,
@@ -2270,13 +2275,13 @@ pub(super) fn chain_site_rule_param(field: &str) -> String {
 /// ([`ChainBodiesPlan::bodies`]), by none where it is `None`, where its
 /// document states which entries it admits (`states_admission`), and the
 /// runtime's admission of every entry otherwise ([`scan_admission`]); that
-/// admission read straight where the site is of a codec its build declares hot
-/// (`straight`, [`straight_admission`]).
+/// admission wrapped where the build names the chain to be walked in place
+/// (`in_place`, [`site_admission`]).
 pub(super) fn chain_site_rule_ty(
     states_admission: bool,
     bodies: Option<&ChainBodiesPlan>,
     tables: &str,
-    straight: bool,
+    in_place: bool,
 ) -> String {
     let admit = if states_admission {
         format!(
@@ -2286,7 +2291,7 @@ pub(super) fn chain_site_rule_ty(
     } else {
         format!("{RUNTIME_CODEC}::AdmitsEvery<{tables}>")
     };
-    let admit = if straight {
+    let admit = if in_place {
         format!("{RUNTIME_CODEC}::Straight<{admit}>")
     } else {
         admit
@@ -2294,17 +2299,18 @@ pub(super) fn chain_site_rule_ty(
     format!("{RUNTIME_CODEC}::ChainSiteRule<{admit}>")
 }
 
-/// The admission `admit` of the rule of a chain's site, read straight where
-/// `straight` holds (docs/adr/0225, D7, amendment of 2026-12-22 and ninth
-/// amendment): the site is of a codec its build declares hot, so a read by the
-/// document's own set (the runtime's `ByDocument`) walks the chain by the
-/// straight read held in place at the site (`Straight`), and a read by a set
-/// named at run time (`BySet`), or with a hook that names no admission, by
-/// the walker every site shares. A build that declares no codec hot holds the
-/// straight read in place at no site: a read by the document's set walks each
-/// chain by its one instance out of line.
-fn straight_admission(admit: String, straight: bool) -> String {
-    if straight {
+/// The admission `admit` of the rule of a chain's site, the runtime's
+/// `Straight` of it where `in_place` holds (docs/adr/0225, D7, eleventh
+/// amendment): the build names the chain to be walked in place
+/// ([`crate::forge::body_reads::BodyReadSites::inline_chains`]), so a read by
+/// the document's own set (the runtime's `ByDocument`) walks it by the
+/// straight read's loop held at the site, and a read by a set named at run time
+/// (`BySet`), or with a hook that names no admission, by the walker every site
+/// shares. A chain no build names, one of a hot codec included, holds no loop:
+/// a read by the document's set walks it by the straight read's one instance
+/// out of line.
+fn site_admission(admit: String, in_place: bool) -> String {
+    if in_place {
         format!("{RUNTIME_CODEC}::Straight::of({admit})")
     } else {
         admit
@@ -2324,24 +2330,34 @@ fn straight_admission(admit: String, straight: bool) -> String {
 /// entries by, those named `at.2` ([`ChainNotes::rule_places`]). A value of
 /// the site and of places, which the view's read hands, and nothing else of
 /// the site, to the walk of its hook (`ChainHook::walk`): no `static` holds
-/// it, so no image relocates it. Its admission is read straight where the
-/// site is of a codec its build declares hot (`straight`,
-/// [`straight_admission`]).
+/// it, so no image relocates it. Where the build names the chain to be walked
+/// in place (`in_place`, [`site_admission`]), the rule's admission says so, and
+/// the constant's own words with it: what the name costs, a copy of the walk's
+/// loop in each function that reads the view, stands in the source of the site
+/// that holds it and of no other.
 pub(super) fn chain_site_rule_item(
     (codec, field): (&str, &str),
     tables: &str,
     at: (&str, Option<&str>, (Option<&str>, Option<&str>)),
     bodies: Option<&ChainBodiesPlan>,
-    straight: bool,
+    in_place: bool,
 ) -> String {
     let (scan, admission, places) = at;
-    let admit = straight_admission(scan_admission(tables, admission, places), straight);
-    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables, straight);
+    let admit = site_admission(scan_admission(tables, admission, places), in_place);
+    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables, in_place);
+    let held = if in_place {
+        "/// The build names this chain to be walked in place (`--inline-chain`): each\n\
+         /// function that reads the view by the document's own set holds the walk's\n\
+         /// loop, where every other chain is walked by the one walk its set shares.\n"
+    } else {
+        ""
+    };
     format!(
         "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
          /// its entries are shown to a hook at, and the places of its scan, of what\n\
          /// it admits and of the slot and the kind its view keeps and notes the\n\
          /// entry of each rank by, which the view's read hands the walk of its hook.\n\
+         {held}\
          const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, {tables}::{scan}, {admit});\n",
         name = chain_site_rule_name(codec, field),
         site = chain_site_name(codec, field),
@@ -3898,27 +3914,30 @@ mod tests {
     use crate::forge::model::ForgeDocument;
     use crate::DocumentLabel;
 
-    /// docs/adr/0225, D7, amendment of 2026-12-22: the rule of the site of a
-    /// chain of a codec its build declares hot names its admission read
-    /// straight, in its type and in its value, whether the chain states an
-    /// admission or none; the rule of any other site names its admission
-    /// alone, as before.
+    /// docs/adr/0225, D7, eleventh amendment: the rule of the site of a chain
+    /// its build names to be walked in place wraps its admission in
+    /// `Straight`, in its type and in its value, whether the chain states an
+    /// admission or none, and says what the loop costs in its own words; the
+    /// rule of any other site names its admission alone and says nothing of a
+    /// loop.
     ///
-    /// Turns red where `chain_site_rule_ty` or `straight_admission` prints
-    /// `Straight` for a site no build declares hot, or leaves it out of a hot
-    /// one's type or value, so the two disagree and the constant does not
-    /// compile.
+    /// Turns red where `chain_site_rule_ty` or `site_admission` prints
+    /// `Straight` for a site no build names, or leaves it out of a named one's
+    /// type or value, so the two disagree and the constant does not compile, or
+    /// where `chain_site_rule_item` names no cost beside the loop.
     #[test]
-    fn a_site_its_build_declares_hot_names_its_admission_read_straight() {
-        let item = |admission: Option<&str>, straight: bool| {
+    fn a_site_its_build_names_to_be_walked_in_place_says_so_in_its_rule() {
+        let item = |admission: Option<&str>, in_place: bool| {
             chain_site_rule_item(
                 ("codec_x", "exts"),
                 "XChains",
                 ("SCAN_0", admission, (None, None)),
                 None,
-                straight,
+                in_place,
             )
         };
+        let cost =
+            "/// The build names this chain to be walked in place (`--inline-chain`): each\n";
         let reading = format!(
             "const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<\
              {RUNTIME_CODEC}::Straight<{RUNTIME_CODEC}::AdmitsReading<XChains, {NO_BODIES}>>> = \
@@ -3939,9 +3958,14 @@ mod tests {
         assert!(item(None, true).contains(&every), "{}", item(None, true));
         for admission in [Some("ADMIT_0"), None] {
             assert!(
-                !item(admission, false).contains("Straight"),
+                item(admission, true).contains(cost),
                 "{}",
-                item(admission, false)
+                item(admission, true)
+            );
+            let shared = item(admission, false);
+            assert!(
+                !shared.contains("Straight") && !shared.contains("walked in place"),
+                "{shared}"
             );
         }
         assert_eq!(

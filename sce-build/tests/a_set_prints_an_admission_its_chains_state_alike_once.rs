@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::shared_set;
-use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
+use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, HotCodecs, InlineDecode};
 use sce_build::ForgeCompileOptions;
 
 /// The tree's fixtures, where the entry codec is.
@@ -1739,21 +1739,52 @@ fn main() {
     );
 }
 
+/// What a build says of the codecs whose chain `extensions` a test reads: the
+/// one thing of the three that holds the loop of a chain at its site is its
+/// name (docs/adr/0225, D7, eleventh amendment).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// Nothing: no codec of the set is on its hot path.
+    Nothing,
+    /// Each codec is read on the hot path.
+    Hot,
+    /// Each codec is read on the hot path and its chain walked in place.
+    HotAndItsChain,
+}
+
+impl Said {
+    /// What a build may say, each.
+    const EACH: [Self; 3] = [Self::HotAndItsChain, Self::Hot, Self::Nothing];
+
+    /// The lists of the set `sites` a build that says this of `codecs` gives.
+    fn lists(self, sites: &BodyReadSites, codecs: &[(&str, &str)]) -> HotCodecs {
+        let named = |said: bool, name: fn(&str) -> String| -> Vec<String> {
+            codecs
+                .iter()
+                .filter(|_| said)
+                .map(|(codec, _)| name(codec))
+                .collect()
+        };
+        sites
+            .hot_codecs(named(self != Self::Nothing, str::to_string))
+            .and_then(|lists| {
+                let chains = named(self == Self::HotAndItsChain, |codec| {
+                    format!("{codec}.extensions")
+                });
+                sites.inline_chains(lists, chains)
+            })
+            .unwrap_or_else(|e| panic!("the chains are of codecs of the set: {e:?}"))
+    }
+}
+
 /// The set of [`reading_documents`] as a build that names its hot roots and
 /// makes tables of its cold codecs generates it (docs/adr/0180, D1 and D3):
-/// each chain's codec read on the hot path where `hot`, printed beside the
-/// layout of its view, which it states for a table that holds it; and a table
-/// of its value's layout, its view read by that table, where not.
-fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
+/// each chain's codec as `said`, one read on the hot path printed beside the
+/// layout of its view, which it states for a table that holds it; and one off
+/// it a table of its value's layout, its view read by that table.
+fn reading_by_tables(dir: &Path, said: Said) -> shared_set::GeneratedSet {
     shared_set::generated_with(dir, &reading_documents(), |sites| {
-        let roots: Vec<&str> = if hot {
-            READING.iter().map(|(name, _)| *name).collect()
-        } else {
-            Vec::new()
-        };
-        let lists = sites
-            .hot_codecs(roots)
-            .unwrap_or_else(|e| panic!("the chains are codecs of the set: {e:?}"));
+        let lists = said.lists(&sites, &READING);
         ForgeCompileOptions {
             views: true,
             inline_decode: InlineDecode::Codecs(lists),
@@ -1784,9 +1815,9 @@ fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
 /// `generator.rs`).
 #[test]
 fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
-    for hot in [true, false] {
+    for (hot, said) in [(true, Said::Hot), (false, Said::Nothing)] {
         let dir = tempfile::tempdir().expect("a scratch folder");
-        let set = reading_by_tables(dir.path(), hot);
+        let set = reading_by_tables(dir.path(), said);
         let module = shared_set::flat(&set.shared);
         assert_eq!(
             module.matches("ChainAdmit::new(").count(),
@@ -1891,37 +1922,37 @@ fn main() {
     }
 }
 
-/// docs/adr/0225, D7, amendment of 2026-12-22 and ninth amendment: the chain
-/// of a view its build declares hot names its rule's admission `Straight`,
-/// so a read by the document's own set reads it straight in place, and a view
-/// no build declares hot names none, so that read walks it by the straight
-/// read's one instance out of line; either way the straight read answers what
-/// the walker answers. Twenty thousand frames of each view, drawn from a fixed
-/// generator over the bytes its entries are made of, are read by the
-/// document's own set as a type (`ByDocument`), by that set named at run time
-/// (`BySet`), whose read is the walker's, and by a cursor that names no set:
-/// each frame gives one view, one verdict and one refused entry every way.
+/// docs/adr/0225, D7, ninth and eleventh amendment: the chain its build names
+/// to be walked in place names its rule's admission `Straight`, so a read by
+/// the document's own set reads it straight in place, and one no build names,
+/// of a codec on the hot path or off it, names none, so that read walks it by
+/// the straight read's one instance out of line; every way the straight read
+/// answers what the walker answers. Twenty thousand frames of each view, drawn
+/// from a fixed generator over the bytes its entries are made of, are read by
+/// the document's own set as a type (`ByDocument`), by that set named at run
+/// time (`BySet`), whose read is the walker's, and by a cursor that names no
+/// set: each frame gives one view, one verdict and one refused entry every way.
 ///
 /// Turns red where `chain_site_rule_item` of `rust_view.rs` prints
-/// `Straight` for a site no build declares hot or leaves it out of a hot one,
-/// where `generator.rs` hands it another codec's hotness, or where the
-/// runtime's straight read, in place or out of line, answers a frame
-/// otherwise than its walker.
+/// `Straight` for a site no build names or leaves it out of a named one,
+/// where `generator.rs` hands it whether the codec is hot, or another chain's
+/// name, in the place of the chain's own, or where the runtime's straight
+/// read, in place or out of line, answers a frame otherwise than its walker.
 #[test]
-fn a_hot_view_reads_its_chain_straight_and_answers_what_its_walker_answers() {
-    for hot in [true, false] {
+fn a_chain_named_in_place_is_read_straight_there_and_answers_what_its_walker_answers() {
+    for said in Said::EACH {
         let dir = tempfile::tempdir().expect("a scratch folder");
-        let set = reading_by_tables(dir.path(), hot);
+        let set = reading_by_tables(dir.path(), said);
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));
-            for said in [
+            for printed in [
                 "::sce_forge_runtime::codec::Straight<",
                 "::sce_forge_runtime::codec::Straight::of(",
             ] {
                 assert_eq!(
-                    code.contains(said),
-                    hot,
-                    "hot {hot}: {name} and `{said}`:\n{code}"
+                    code.contains(printed),
+                    said == Said::HotAndItsChain,
+                    "{said:?}: {name} and `{printed}`:\n{code}"
                 );
             }
         }
@@ -1999,7 +2030,7 @@ fn main() {
         assert_eq!(
             printed,
             ["frames 40000 differ 0", "read true refused true"],
-            "hot {hot}"
+            "{said:?}"
         );
     }
 }
@@ -2026,8 +2057,8 @@ const SOLE: [(&str, &str); 3] = [
 
 /// docs/adr/0173, decision 4, amendment of 2026-12-25: a chain whose document
 /// states one identity, read by the document's own set, answers what its walker
-/// answers, whether its build declares its codec hot, so the read is held in
-/// place and reads the rank by one comparison, or not. Each of the three
+/// answers, whether its build names the chain to be walked in place, so the
+/// read reads the rank by one comparison, or not. Each of the three
 /// chains of [`SOLE`] is read by a cursor of the document's set, by that set
 /// as a type (`ByDocument`) and by it named at run time (`BySet`), with a hook
 /// that is shown every entry and every body: one view, one verdict, one
@@ -2042,7 +2073,7 @@ const SOLE: [(&str, &str); 3] = [
 /// than the one the document states, where `ChainAdmit::rank_held` answers a
 /// rank of another entry, where `RuleScan::close` leaves a chain unjudged that
 /// its frame cuts short, or where the generator prints `Straight` for a site
-/// no build declares hot or leaves it out of a hot one.
+/// no build names or leaves it out of a named one.
 #[test]
 fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
     let mut set = documents(&[]);
@@ -2062,17 +2093,10 @@ fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
             chain_codec_importing(name, &imports, known),
         ));
     }
-    for hot in [true, false] {
+    for build in Said::EACH {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let codes = shared_set::generated_with(dir.path(), &set, |sites| {
-            let roots: Vec<&str> = if hot {
-                SOLE.iter().map(|(name, _)| *name).collect()
-            } else {
-                Vec::new()
-            };
-            let lists = sites
-                .hot_codecs(roots)
-                .unwrap_or_else(|e| panic!("the chains are codecs of the set: {e:?}"));
+            let lists = build.lists(&sites, &SOLE);
             ForgeCompileOptions {
                 views: true,
                 inline_decode: InlineDecode::Codecs(lists),
@@ -2085,8 +2109,8 @@ fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
             let code = shared_set::flat(codes.code(name));
             assert_eq!(
                 code.contains("::sce_forge_runtime::codec::Straight::of("),
-                hot,
-                "hot {hot}: {name}:\n{code}"
+                build == Said::HotAndItsChain,
+                "{build:?}: {name}:\n{code}"
             );
         }
         if !shared_set::rustc_present() {
@@ -2217,7 +2241,7 @@ fn main() {
         assert_eq!(
             printed,
             [said("keeps_body"), said("marked"), said("keeps_entry")],
-            "hot {hot}"
+            "{build:?}"
         );
     }
 }

@@ -45,6 +45,11 @@
 //   - `--cold-codecs` gives each codec off the hot path the form the library's
 //     `ColdCodecs` gives it, tables where the run names none, and is refused
 //     of a run that names no hot roots;
+//   - a chain named by `--inline-chain` is walked in place at its site and no
+//     other is, whether its codec is hot or not, and a name of no chain of a
+//     view is refused before anything is written;
+//   - a run that names both keeps the codec of a chain it names printed, and
+//     gives every other codec off the hot path the form it names;
 //   - `orchestrate --document` takes a standard document by its library name;
 //   - `orchestrate --with-imports` generates, beside a deploy, every document
 //     the set reaches, a document named and reached, or named twice, once,
@@ -1281,6 +1286,13 @@ fn a_name_that_is_no_codec_of_the_set_is_refused_before_anything_is_written() {
     );
 }
 
+/// What the unit of a codec holds where its value states its layout to a table
+/// (docs/adr/0180, D3), where it is written by one (D1), and where the size
+/// model chose its form (docs/adr/0203).
+const LAYOUT: &str = "::sce_forge_runtime::table::TableType for";
+const TABLE_WRITE: &str = "::sce_forge_runtime::table::write";
+const NOTE: &str = "by the size model (docs/adr/0203):";
+
 /// `--cold-codecs` hands the set's build the form of its codecs off the hot path
 /// (docs/adr/0180, D1; docs/adr/0203): a run that gives none writes what
 /// `tables` writes; `printed` writes no codec by a table and no unit that states
@@ -1289,9 +1301,6 @@ fn a_name_that_is_no_codec_of_the_set_is_refused_before_anything_is_written() {
 #[test]
 fn the_form_of_the_codecs_off_the_hot_path_is_the_runs_to_name() {
     const HOT: &str = "codec_zenoh_msg_put";
-    const TABLE_WRITE: &str = "::sce_forge_runtime::table::write";
-    const LAYOUT: &str = "::sce_forge_runtime::table::TableType for";
-    const NOTE: &str = "by the size model (docs/adr/0203):";
     let request = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/forge/resources/codec_zenoh_request.scxml");
     let tmp = tempfile::tempdir().expect("temp dir");
@@ -1371,6 +1380,168 @@ fn a_form_of_the_cold_codecs_is_refused_of_a_run_that_names_no_hot_roots() {
         stderr(&run)
     );
     assert!(!out.exists() || tree(&out).is_empty());
+}
+
+/// `--inline-chain` names a chain, and that chain alone has its loop at its
+/// site, whether `--inline-decode-for` names its codec or none: a run that
+/// names the codec hot and not the chain prints the rule of a chain walked by
+/// the one walk of its set (docs/adr/0225, D7, eleventh amendment). A chain the
+/// codec has not, and one of a codec generated without its view, are refused by
+/// a code of their own and before anything is written.
+///
+/// Turns red where the run drops a name `--inline-chain` gives, asks its codec
+/// to be hot, or takes a name that holds no loop anywhere.
+#[test]
+fn a_chain_is_walked_in_place_only_where_the_run_names_it() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let envelope = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/resources/codec_zenoh_ext_envelope.scxml");
+    let run_with = |place: &str, extra: &[&str]| {
+        let out = tmp.path().join(place);
+        let run = generate_documents(std::slice::from_ref(&envelope), &out, "rust", extra);
+        (out, run)
+    };
+    let hot = ["--views", "--inline-decode-for", "codec_zenoh_ext_envelope"];
+    let chain = "codec_zenoh_ext_envelope.extensions";
+
+    let (out, run) = run_with("hot", &hot);
+    succeeded(&run, "the run that names the codec");
+    let shared = rust_of(&out, "codec_zenoh_ext_envelope");
+    assert!(
+        !shared.contains("Straight"),
+        "a chain the run does not name has its loop at its site:\n{shared}"
+    );
+
+    let named = ["--inline-chain", chain];
+    let no_root = ["--views", "--inline-decode-for"];
+    for (place, extra) in [
+        ("named_hot", [&hot[..], &named].concat()),
+        ("named_cold", [&no_root[..], &named].concat()),
+    ] {
+        let (out, run) = run_with(place, &extra);
+        succeeded(&run, "the run that names the chain");
+        let in_place = rust_of(&out, "codec_zenoh_ext_envelope");
+        assert!(
+            in_place.contains("::Straight::of(")
+                && in_place.contains("walked in place (`--inline-chain`)"),
+            "the chain the run names has no loop at its site, or does not say so \
+             ({place}):\n{in_place}"
+        );
+    }
+
+    for (place, extra, says) in [
+        (
+            "no_chain",
+            [
+                &hot[..],
+                &["--inline-chain", "codec_zenoh_ext_envelope.entries"],
+            ]
+            .concat(),
+            "extensions",
+        ),
+        (
+            "no_view",
+            vec!["--inline-decode-for", "--inline-chain", chain],
+            "without its view",
+        ),
+    ] {
+        let (out, run) = run_with(place, &extra);
+        assert!(
+            !run.status.success(),
+            "a run naming no chain to hold in place succeeded: {}",
+            stderr(&run)
+        );
+        let refusal = record(&run);
+        assert_eq!(
+            refusal["code"], "codegen/inline-chain-not-walkable",
+            "{refusal}"
+        );
+        let message = refusal["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(extra[extra.len() - 1]) && message.contains(says),
+            "the refusal names the chain and why: {refusal}"
+        );
+        assert!(
+            !out.exists() || tree(&out).is_empty(),
+            "the refused run wrote {:?}",
+            tree(&out).keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A run that names both (docs/adr/0225, D7; docs/adr/0203): the codec of a
+/// chain `--inline-chain` names is printed, the loop at its site, whatever form
+/// `--cold-codecs` gives the others, and each of the others is written as in the
+/// run that keeps that codec printed by its own name (`--printed`). Its form is
+/// none the size model chooses, so its unit states no size.
+///
+/// Turns red where a form `--cold-codecs` names reaches the codec of a named
+/// chain, or where the name of a chain changes the form of a codec beside it.
+#[test]
+fn a_chain_walked_in_place_leaves_the_other_cold_codecs_the_form_the_run_names() {
+    const CODEC: &str = "codec_zenoh_ext_envelope";
+    const OTHERS: [&str; 4] = [
+        "codec_zenoh_ext_entry",
+        "codec_zenoh_ext_unit",
+        "codec_zenoh_ext_zbuf",
+        "codec_zenoh_ext_zint",
+    ];
+    let chain = format!("{CODEC}.extensions");
+    let envelope = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../tests/forge/resources/{CODEC}.scxml"));
+    let tmp = tempfile::tempdir().expect("temp dir");
+    for (form, laid_out, sized) in [
+        ("tables", true, false),
+        ("printed", false, false),
+        ("smaller", true, true),
+    ] {
+        let written = |list: &str, name: &str| -> PathBuf {
+            let out = tmp.path().join(form).join(list);
+            let run = generate_documents(
+                std::slice::from_ref(&envelope),
+                &out,
+                "rust",
+                &[
+                    "--views",
+                    "--inline-decode-for=",
+                    "--cold-codecs",
+                    form,
+                    list,
+                    name,
+                ],
+            );
+            succeeded(&run, &format!("{list} {name} of a tree of {form}"));
+            out
+        };
+        let named = written("--inline-chain", &chain);
+        let kept = written("--printed", CODEC);
+
+        let unit = rust_of(&named, CODEC);
+        assert!(
+            unit.contains("::Straight::of("),
+            "{form}: the chain the run names has no loop at its site:\n{unit}"
+        );
+        for absent in [LAYOUT, TABLE_WRITE, NOTE] {
+            assert!(
+                !unit.contains(absent),
+                "{form}: the codec of the chain the run names holds `{absent}`:\n{unit}"
+            );
+        }
+        for other in OTHERS {
+            assert_eq!(
+                rust_of(&named, other),
+                rust_of(&kept, other),
+                "{form}: {other} is written otherwise where {CODEC} is kept printed for its \
+                 chain than where the run keeps it printed by name"
+            );
+        }
+        let other = rust_of(&named, "codec_zenoh_ext_zbuf");
+        assert_eq!(
+            (other.contains(LAYOUT), other.contains(NOTE)),
+            (laid_out, sized),
+            "{form}: a codec off the hot path is not in the form the run names:\n{other}"
+        );
+    }
 }
 
 #[test]

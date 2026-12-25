@@ -2683,14 +2683,19 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     }
 }
 
-/// The admission `A` of the chain of a site its build reads in place, a site
-/// of a codec the build declares hot (docs/adr/0225, D7, amendment of
-/// 2026-12-22, as the ninth amendment amends it): a read by the document's
-/// own set ([`ByDocument`]) walks the chain by the straight read held in
-/// place at the site, and a read by a set named at run time ([`BySet`]), or
-/// by a hook that names no admission, by the walker every site shares, at
-/// `A`. What it admits, keeps and reads is `A`'s; it says only where the
-/// walk is held.
+/// The admission `A` of the chain of a site its build names to be walked in
+/// place (docs/adr/0225, D7, amendment of 2026-12-22, as the ninth and the
+/// eleventh amendment amend it): a read by the document's own set
+/// ([`ByDocument`]) walks the chain by the straight read held in place at the
+/// site, and a read by a set named at run time ([`BySet`]), or by a hook that
+/// names no admission, by the walker every site shares, at `A`. What it admits,
+/// keeps and reads is `A`'s; it says only where the walk is held.
+///
+/// It is a copy of the walk's loop in each function that reads the site by the
+/// document's own set, so a site has it by this name alone and by no other
+/// thing said of it: a chain of a codec on a build's hot path whose rule does
+/// not name it is walked by the straight read's one instance, as every other
+/// chain is (`walk_chain_by_document`).
 #[derive(Debug, Clone, Copy)]
 pub struct Straight<A>(A);
 
@@ -3652,7 +3657,8 @@ impl<'f, B: ?Sized, S, H: ?Sized + BodyHook<'f, B>> BodyHook<'f, B> for JudgedBy
 }
 
 /// The straight read of the chain at `rule` for a read by the document's own
-/// set ([`ByDocument`]) at a site no build declares hot: the loop of
+/// set ([`ByDocument`]) at every site whose rule names no loop held in place
+/// ([`Straight`]), on a build's hot path or off it: the loop of
 /// [`walk_chain_with`], each entry judged by that set held in place
 /// (`ChainAdmit::admit_by_document`), one instance out of line that every
 /// such site of the rule's admission shares, as the walker is. The straight

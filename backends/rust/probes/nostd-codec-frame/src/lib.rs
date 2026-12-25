@@ -1293,12 +1293,14 @@ const SOLE_SITE: ChainSite = ChainSite {
 const SOLE_ADMITS: AdmitsReading<SoleChains, SetBodies> =
     AdmitsReading::new(0).placing(0, NO_PLACES);
 
-/// The rule of the chain's site in a build that declares its codec hot nowhere.
-const SOLE_COLD: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
+/// The rule of the chain's site in a build that does not name the chain, which
+/// is walked by the instance every such site shares.
+const SOLE_SHARED: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
     ChainSiteRule::new(&SOLE_SITE, 0, SOLE_ADMITS);
 
-/// The rule of the chain's site in a build that declares its codec hot.
-const SOLE_HOT: ChainSiteRule<Straight<AdmitsReading<SoleChains, SetBodies>>> =
+/// The rule of the chain's site in a build that names the chain to be walked in
+/// place (docs/adr/0225, D7, eleventh amendment).
+const SOLE_NAMED: ChainSiteRule<Straight<AdmitsReading<SoleChains, SetBodies>>> =
     ChainSiteRule::new(&SOLE_SITE, 0, Straight::of(SOLE_ADMITS));
 
 /// The hook of the reads of the chain of one identity: shown each entry and no
@@ -1377,12 +1379,12 @@ pub unsafe extern "C" fn sce_codec_frame_sole_walked_decode(
     let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
     let out = &mut *out.cast::<SoleView<'static>>();
     let mut hook = Sole::default();
-    let read = SceCursor::new(frame).read_frame(|reader| sole(reader, out, &mut hook, SOLE_COLD));
+    let read = SceCursor::new(frame).read_frame(|reader| sole(reader, out, &mut hook, SOLE_SHARED));
     lent(read, hook.shown)
 }
 
 /// [`sce_codec_frame_sole_walked_decode`] by the document's own set
-/// (`ByDocument`), at a site no build declares hot: its chain is walked by the
+/// (`ByDocument`), at the site of a chain no build names: it is walked by the
 /// straight read out of line.
 ///
 /// # Safety
@@ -1398,13 +1400,13 @@ pub unsafe extern "C" fn sce_codec_frame_sole_by_document_decode(
     let out = &mut *out.cast::<SoleView<'static>>();
     let mut hook = Sole::default();
     let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
-        sole(reader, out, hook, SOLE_COLD)
+        sole(reader, out, hook, SOLE_SHARED)
     });
     lent(read, hook.shown)
 }
 
-/// [`sce_codec_frame_sole_by_document_decode`] at a site a build declares hot:
-/// the straight read of its chain is held in place here.
+/// [`sce_codec_frame_sole_by_document_decode`] at the site of a chain a build
+/// names to be walked in place: the straight read of it is held here.
 ///
 /// # Safety
 ///
@@ -1419,7 +1421,7 @@ pub unsafe extern "C" fn sce_codec_frame_sole_straight_decode(
     let out = &mut *out.cast::<SoleView<'static>>();
     let mut hook = Sole::default();
     let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
-        sole(reader, out, hook, SOLE_HOT)
+        sole(reader, out, hook, SOLE_NAMED)
     });
     lent(read, hook.shown)
 }

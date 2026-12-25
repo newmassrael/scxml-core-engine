@@ -43,7 +43,8 @@
   hands the walk, of one type for the set's bodies, in place of the eighth amendment's keeper type for each view; at a
   downstream consumer's request, whose images that type grew by 5,792 to 8,048 bytes).
 - Amended: 2026-12-25 (D7, eleventh amendment: what the ninth and the tenth amendment cost the images of the same
-  consumer, read off their listings part by part, and the parts of it that bought nothing taken back).
+  consumer, read off their listings part by part, and the parts of it that bought nothing taken back; the loop of a
+  chain is held in place where its build names the chain, and no longer wherever its codec is hot).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -867,17 +868,18 @@ for that loop.
   amendment made, would be made twice. The compiler's specialization of the one loop over constant inputs is the
   program such a print would be, and the source keeps one walker. Its equality with the walker holds by
   construction, and the tests below hold it as well.
-- **Where it is held, and the rule of size.** A site of a codec its build declares hot, one of the hot roots the
-  build states (`InlineDecode::Codecs`, docs/adr/0140), holds the straight read in place. The generator prints its
-  rule's admission as `Straight<A>` (`Straight::of(..)`). A read by `ByDocument` walks it from `ChainHook::walk` down
-  (`#[inline(always)]`), so the loop stands in the view's read that calls it, its locals in that read's frame, and no
-  frame is stacked for the walk. Every other site read by `ByDocument` walks by the straight read's one instance out
-  of line (`walk_chain_by_document`), which the sites of one admission share as they share the walker. Whether a site
-  is held is a type too: `Straight<A>`'s sealed walk by the document is the loop in place, and every other
-  admission's is the call out of line. A build that declares no codec hot prints no `Straight`. A hot site's image
-  grows by its loop, held in place once for each chain site the hot codecs read. The rule is the hot list the build
-  already states, so there is no new option. Whether the consumer's images grow is measured on them with the probe of
-  its images, and the measurement is recorded here when it is taken.
+- **Where it is held, and the rule of size** (replaced by the eleventh amendment: a codec declared hot holds no loop,
+  and a build names the chain whose loop is held in place). A site of a codec its build declares hot, one of the hot
+  roots the build states (`InlineDecode::Codecs`, docs/adr/0140), holds the straight read in place. The generator
+  prints its rule's admission as `Straight<A>` (`Straight::of(..)`). A read by `ByDocument` walks it from
+  `ChainHook::walk` down (`#[inline(always)]`), so the loop stands in the view's read that calls it, its locals in
+  that read's frame, and no frame is stacked for the walk. Every other site read by `ByDocument` walks by the straight
+  read's one instance out of line (`walk_chain_by_document`), which the sites of one admission share as they share the
+  walker. Whether a site is held is a type too: `Straight<A>`'s sealed walk by the document is the loop in place, and
+  every other admission's is the call out of line. A build that declares no codec hot prints no `Straight`. A hot
+  site's image grows by its loop, held in place once for each chain site the hot codecs read. The rule is the hot list
+  the build already states, so there is no new option. Whether the consumer's images grow is measured on them with the
+  probe of its images, and the measurement is recorded here when it is taken.
 - **What the straight read does not serve.** A read by `BySet`, an observer's read and a read whose hook names no
   admission are walked by `walk_chain_with`, out of line, each entry judged by the set the reader carries.
   `Straight<A>` is walked by them at `A` (`Admits::Walked`, `ChainSiteRule::walked`), so a hot site's walker is the
@@ -911,9 +913,10 @@ for that loop.
     crate). It reads the corpus of `codec_admission_push` and `codec_admission_request`, and each frame cut short and
     with each byte changed: by `ByDocument`, and by `BySet` under every set. Each read is held to a cursor's read
     of the same set, with equal views, kept bodies, refused entries, and entries and bodies shown.
-  - `a_hot_view_reads_its_chain_straight_and_answers_what_its_walker_answers` (the generator) holds that a hot build
-    prints `Straight` and a cold one does not. It compiles the set and reads 40,000 frames by `ByDocument`, by
-    `BySet` and by a plain cursor.
+  - `a_chain_named_in_place_is_read_straight_there_and_answers_what_its_walker_answers` (the generator) holds that a
+    build prints `Straight` for the chain it names in place and for no other (the eleventh amendment; it held a hot
+    build to print it). It compiles the set and reads 40,000 frames by `ByDocument`, by `BySet` and by a plain
+    cursor.
   - `scripts/codec_frame_probe.sh` holds the object: its two reads by `ByDocument`
     (`sce_codec_frame_bodies_*_by_document_decode`) link two instances of `walk_chain_by_document` and none of
     `walk_chain_with` over their hook. Neither reaches `walk_chain_with` or `admit_judged`, which the same chains
@@ -1053,10 +1056,76 @@ again on them.
   `static`. The consumer's pin held each as an anonymous constant whose address the site passes, 23 rules of 16 bytes
   in the relocated read-only data, 29 in its other images, and that is the form this amendment returns to: 16 bytes
   and 7 at the site against 39 to 54 at the site.
+- **The loop of a chain is held in place only where its build names the chain.** This replaces the ninth amendment's
+  rule of size, by which every chain of a codec the build declares hot held it. Hot says that a read is made for every
+  message, and what it buys is a call less and the reads below held where they are made. A loop in place is a second
+  copy of the walk in each read that holds it, and the consumer's hot list of three names had bought four: 738 bytes
+  in the read of its put, 620 in its delete's, 673 in its push's and 467 in that of the frame header, beside the 1,337
+  bytes of the straight walk its other sites share. Nobody had asked for them by name, and no source line said so. So a
+  codec declared hot holds none of its chains' loops: each is walked by the one instance its set shares, as a cold
+  one's is.
+- **What the loop buys, counted and estimated.** Along the read of the consumer's delete (its own read, which the
+  image calls directly, `read_into_with`), for a chain of one entry its document knows, kept, whose body no codec
+  reads, and with what the entry's own view executes left out, the listings show 465 instructions at the pin and 191
+  with the loop in place, both counted. By the walk its set shares it is about 328, an estimate: the walk and its close
+  are counted, 244, and what the read around them would then be is not, since no such image was built. A further entry
+  costs 282 at the pin, 98 in place and 145 by the shared walk. A frame with no chain costs 61 at the pin and 52 with
+  either.
+- **Where the name is said.** A build lists the chains it walks in place, each `<codec>.<chain>`
+  (`BodyReadSites::inline_chains`, `generate --inline-chain`), and names none by default. It could be said by the type
+  of the read's admission, where the caller already says who judges (`ByDocument`). But a read hands its hook to every
+  chain below it, so a loop asked for at the read of a push would stand in the put, the delete and each body they
+  hold too, at sites nobody named; and each view so read would have two instances of its read where a caller that asks
+  stands beside one that does not. A name in the list reaches one chain of one codec. The rule of that chain's site is
+  printed with `Straight` and with a comment that says what the name costs, so the price stands in the source of the
+  site that pays it. `hot` has no part in it, in either direction.
+- **Which reads hold the loop.** Those of the chain's codec itself, `read_with` and `read_into_with`, of which one is
+  the body and the other its call, whoever calls them: a codec that holds this one, a dispatcher or the consumer. No
+  parent need be named, and none grows, nor does an arm beside it. The codec need not be hot and is not made so.
+  Where it is hot, by its own name or because a hot body holds it, its form held in place (`read_with_inline`) is by
+  that alone a second copy of its read in each hot site, and that copy holds the loop as well, over the walk held in
+  place (`{Codec}HeldWalk`, docs/adr/0140). At the pin the walk held in place stood in that form alone, so a codec
+  named hot as a root, whose parent was not hot, gained nothing by it: its own read called the shared walk. The
+  consumer measured that at 0, 0, 0 and 32 bytes less over four images.
+- **What a name costs besides the loop.** An arm read by the one body of its shape (D4) leaves it for a body of its
+  own, since the one body is handed rules of one type; the arms left share theirs as before. A codec off the hot path
+  is kept printed, as `--printed` keeps one (docs/adr/0180, D1): a table is read by an interpreter, which has no site a
+  loop could stand at. The form the build gives its other cold codecs (`--cold-codecs`, docs/adr/0203) does not reach
+  it: under `tables` and `smaller` it is printed, states no layout and is priced in no form, and each of the others is
+  written as where the build lists this codec under `--printed`.
+- **What stays of the one walker.** The loop in place is the runtime's one loop with its inputs constant, no text of
+  its own, so the ninth amendment's reason holds. A chain not named, of a hot codec too, is walked over its list's own
+  walk (`{Codec}Walk`), so the hot sites that held a loop of their own are now callers of the one instance. A read of
+  a named chain's codec by `BySet`, or by a hook that names no admission, walks at `Admits::Walked`, the instance the
+  other sites share. One door stays, and it is said here: such a read, where it reaches the form held in place of a
+  codec that is hot and named, walks over `{Codec}HeldWalk`, an instance of its own, as every hot chain did under
+  docs/adr/0140. An image whose reads name `ByDocument` holds none.
+- **What a hot site pays.** The form held in place of a hot codec whose chain is not named now calls the shared walk,
+  and that walk reads each entry by the entry's entry point, where the loop in place read it held in place. This is
+  not measured: no read of the consumer's image reaches such a form.
+- **Tests of the name.**
+  - `a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone` reads the units of a dispatcher and four arms:
+    with no codec hot, with the arm hot and with the dispatcher hot, the named arm's own read walks at the rule that
+    says `Straight`, the dispatcher holds no walk, the two arms of its shape hold no loop and share one body that
+    calls the shared walk, and the set compiles.
+  - `a_chain_of_one_identity_read_straight_answers_what_its_walker_answers` reads the frames of three chains in a build
+    that says nothing of them, one that names their codecs hot and one that names the chains too, by the document's set
+    as a type, by `BySet` and by a plain cursor: one answer in every way.
+  - `a_chain_named_to_be_walked_in_place_is_one_its_sites_rule_walks` holds each refusal
+    (`codegen/inline-chain-not-walkable`) and that a name asks no codec to be hot.
+  - `a_chain_walked_in_place_leaves_the_other_cold_codecs_the_form_the_run_names` runs the command with both flags, in
+    each of the three forms, beside the run that keeps the chain's codec printed by its own name.
 
 No verdict moves, and no byte a codec reads or writes.
 
 ## Alternatives
+
+- **Hold the loop in place at every chain of a codec declared hot (D7, ninth amendment).** Replaced by the eleventh:
+  measured, it grew a consumer's image by the loops of four chains, of which it wanted none.
+- **Say it by the type of the read's admission (D7, eleventh amendment).** Rejected: the type reaches every chain below
+  the read, and the loop would stand at sites the caller did not name.
+- **Hold it in place where the generator finds it the smaller or the hotter.** Rejected: which chain a build's traffic
+  passes is the build's to know, and the generator would decide a price its author does not see.
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
   2026-12-20).** Rejected: held in each it is a copy per arm, which saves nothing, and called it adds a call where a
@@ -1134,8 +1203,8 @@ No verdict moves, and no byte a codec reads or writes.
 - **Look for the place before the codec is chosen, once for every arm (D7, tenth amendment).** Rejected there: a body
   no view keeps, and a chain that keeps none, would pay the lookup. Taken by the eleventh amendment, once a listing
   showed what each arm paid in place of it.
-- **Read a kept view that is a value into its place as well, by one form of the arm (D7, eleventh amendment).** Rejected:
-  its read into a place stores its value whole over a default the place was made holding first, the store
+- **Read a kept view that is a value into its place as well, by one form of the arm (D7, eleventh amendment).**
+  Rejected: its read into a place stores its value whole over a default the place was made holding first, the store
   docs/adr/0227, amendment of 2026-12-18, removed everywhere else.
 - **Hand the arm the place through `ListWalk`, by a read into a place beside its read (D7, eleventh amendment).**
   Rejected: every walk of every codec would print one more function, for the few codecs whose views keep a body by

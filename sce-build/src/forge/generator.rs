@@ -18292,9 +18292,10 @@ fn rust_shares_with(
 /// ([`crate::forge::body_reads::BodyReadSites::view_shape_group`]) that its
 /// build prints alike share the body: none of them read by a table or inlined
 /// at every site, each printed in this unit's crate and their fields read in
-/// one form. Each part is a fact of the set, so every view of the shape
-/// answers it alike. A codec whose build merges a feature's two texts shares
-/// none.
+/// one form, and the same chains of each named to be walked in place, whose
+/// loop the one body then holds (docs/adr/0225, D7, eleventh amendment). Each
+/// part is a fact of the set, so every view of the shape answers it alike. A
+/// codec whose build merges a feature's two texts shares none.
 ///
 /// A codec is read by a table where its build makes it one and a table states
 /// its forms: one whose forms no table states, such as one its caller hands
@@ -18327,6 +18328,8 @@ fn rust_view_shared(
             && other.cold_fields == own.cold_fields
             && other.model_printed == own.model_printed
             && other.every == own.every
+            && options.inline_decode.inline_chains_of(name)
+                == options.inline_decode.inline_chains_of(&m.name)
     };
     rust_shares_with(group, options, alike, &m.name)
 }
@@ -19847,13 +19850,6 @@ fn render_codec(
                             };
                             let walk = rust_view::list_walk(&walked);
                             obj.insert("view_walk_item".into(), walk.item.into());
-                            // The walk the body read at `site` scans the chain by
-                            // (docs/adr/0140), and its definition where this module
-                            // writes it for the form held in place.
-                            let scan = rust_view::scan_walk(&walked, site);
-                            if let Some(item) = scan.item {
-                                obj.insert("view_held_walk_item".into(), item.into());
-                            }
                             // The scan reads the chain's rule as data where every
                             // part of it is a bit range of a carrier its entry
                             // answers (docs/adr/0173 decision 4): a `static` the
@@ -19866,6 +19862,24 @@ fn render_codec(
                                 &entry_import.codec_fields,
                                 entry_thread.inputs.len(),
                             );
+                            // docs/adr/0225, D7, eleventh amendment: whether the
+                            // build names the chain to be walked in place, the
+                            // one thing that puts the walk's loop at its site.
+                            let in_place = options.inline_decode.walks_in_place(&m.name, &f.id);
+                            // The walk the body read at `site` scans the chain by
+                            // (docs/adr/0140), and its definition where this module
+                            // writes it for the form held in place. A scan by the
+                            // rule of its site is the call of the walk its set
+                            // shares unless the build names the chain, so every
+                            // site then names the one walk of its list; a scan by
+                            // a rule of its own type is its site's.
+                            let scan = rust_view::scan_walk(
+                                &walked,
+                                site == ReadSite::Hot && (in_place || scan_plan.is_err()),
+                            );
+                            if let Some(item) = scan.item {
+                                obj.insert("view_held_walk_item".into(), item.into());
+                            }
                             // docs/adr/0199, D6: the site the chain's entries are
                             // shown to a hook at, a public constant of the module
                             // that the rule of the site and a view's table name.
@@ -20026,11 +20040,7 @@ fn render_codec(
                                             (slots.as_deref(), kinds.as_deref()),
                                         ),
                                         bodies,
-                                        // docs/adr/0225, D7, amendment of
-                                        // 2026-12-22: a site of a codec the
-                                        // build declares hot reads its chain
-                                        // straight.
-                                        body_read.hot,
+                                        in_place,
                                     )
                                     .into(),
                                 );
@@ -23475,7 +23485,7 @@ fn render_codec(
                                 ),
                                 chain_bodies.iter().find(|plan| plan.field == f.id),
                                 &tables_path,
-                                body_read.hot,
+                                options.inline_decode.walks_in_place(&m.name, &f.id),
                             ),
                             "value": rust_view::chain_site_rule_name(&m.name, &f.id),
                         })

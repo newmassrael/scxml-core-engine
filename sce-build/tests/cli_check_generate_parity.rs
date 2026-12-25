@@ -408,6 +408,28 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          set, or names two, is refused before anything is written, which is a \
          refusal of the build's argument, not of a document",
     ),
+    // The probe names the chain of a codec generated with its view, which
+    // alone walks one, and a list of hot roots that names no codec
+    // (docs/adr/0225, D7).
+    f(
+        "--inline-chain",
+        Reach::Emission,
+        Some(&[
+            "--with-imports",
+            "--views",
+            "--inline-decode-for",
+            "--inline-chain",
+            "codec_zenoh_ext_envelope.extensions",
+            "tests/forge/resources/codec_zenoh_ext_envelope.scxml",
+        ]),
+        "rust",
+        "holds the walk's loop of a chain a Rust set names at its site instead of \
+         in the one walk its set shares (docs/adr/0225, D7); what is written \
+         changes and what is accepted does not, and it is ignored for other \
+         languages, so `check` needs no counterpart. A name that is no chain of a \
+         codec's view is refused before anything is written, as a name of the hot \
+         roots is",
+    ),
     // The probe gives the list of hot roots naming no codec, which is a list
     // too, and keeps the one codec of the set printed (docs/adr/0180, D1).
     f(

@@ -5865,6 +5865,13 @@ pub struct ForgeCompileOptions {
     /// held in place of a hot body reads its chain by a rule held in place,
     /// which calls the entry's form held in place, where its entry point reads
     /// it by the chain's rule, which calls the entry's entry point.
+    ///
+    /// A view's walk of a chain stays out of line too, one for every chain over
+    /// its entry codec, those of the hot codecs among them. A build that wants
+    /// the walk's loop held where a hot codec's view is read by the document's
+    /// own set names that chain
+    /// ([`forge::body_reads::BodyReadSites::inline_chains`],
+    /// `--inline-chain`; docs/adr/0225, D7).
     pub inline_decode: forge::body_reads::InlineDecode,
     /// Rust only: the sites of the generated set that read each codec's body
     /// (docs/adr/0137), counted from the set's import graph by

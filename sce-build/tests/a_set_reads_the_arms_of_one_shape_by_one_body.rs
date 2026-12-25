@@ -374,17 +374,24 @@ fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
     }
 }
 
+/// The call of the extension entry's one walk, which a body that scans a chain
+/// of it by the rule of its site makes.
+const SCANS_BY_THE_ONE_WALK: &str =
+    "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk,";
+
 /// In every build, the three undeclarations of one shape read by one body of
 /// the module of shared bodies, each handing it the rule of its own chain's
 /// site; the body walks the chain and keeps the key expression's entry, and no
 /// arm walks it in the body of its entry points. In the build whose hot root
 /// is the dispatcher, each arm still holds its own form held in place, which
-/// walks by the entry's form held in place; the key expression's
-/// undeclaration, of a narrower identifier, reads by its own.
+/// walks by the entry's one walk and holds no loop: naming a codec hot holds
+/// none of its chains' (docs/adr/0225, D7, eleventh amendment). The key
+/// expression's undeclaration, of a narrower identifier, reads by its own.
 ///
 /// Turns red where `rust_view_shared` of `generator.rs` refuses a hot body, or
 /// a codec the build lists as a table whose forms no table states (`own.table`
-/// in place of the form it is read by).
+/// in place of the form it is read by), or where it holds the loop of a chain
+/// at a hot site no build names.
 #[test]
 fn the_arms_of_one_shape_share_one_body_in_every_build() {
     for (build, options) in builds() {
@@ -418,16 +425,19 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             assert!(
                 code.contains(&format!(
                     "super::shared_bodies::{body}::read_with(cursor, z, {site}, _hook)"
-                )) && !code.contains(
-                    "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk,"
-                ),
+                )),
                 "{name} does not read by the body of its shape with the rule of its own site \
                  ({build}):\n{code}"
             );
             assert_eq!(
-                code.contains("CodecZenohExtEntryHeldWalk"),
-                build == "the dispatcher hot",
-                "{name} holds a form in place otherwise than it is hot ({build}):\n{code}"
+                code.matches(SCANS_BY_THE_ONE_WALK).count(),
+                usize::from(build == "the dispatcher hot"),
+                "{name} scans its chain itself otherwise than in the form held in place of a \
+                 hot body ({build}):\n{code}"
+            );
+            assert!(
+                !code.contains("Straight") && !code.contains("HeldWalk"),
+                "{name} holds the loop of a chain no build names ({build}):\n{code}"
             );
         }
         let narrow = flat(set.code("codec_arm_undecl_kexpr"));
@@ -436,6 +446,122 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             "codec_arm_undecl_kexpr, of another shape, does not read by its own body \
              ({build}):\n{narrow}"
         );
+    }
+}
+
+/// The chain of one arm its build names to be walked in place holds its loop in
+/// that arm's own reads, whoever calls them (docs/adr/0225, D7, eleventh
+/// amendment): in the build that names no codec hot, in the one that names the
+/// arm and not its dispatcher, whose dispatcher reads it by those reads, and in
+/// the one that names the dispatcher, whose arms are read held in place and
+/// hold the loop there as well, a second copy of the arm's reads by that alone.
+/// The dispatcher holds no loop, and the two arms of the named one's shape hold
+/// none: they read by one body, which walks by the walk their set shares, and
+/// the named arm leaves it, since the one body is handed a rule of one type.
+/// The set compiles in each build.
+///
+/// Turns red where `generator.rs` holds the loop in the form held in place
+/// alone, or in the arms no build names, or where its `rust_view_shared`
+/// compares no named chain, so the named arm hands the one body a rule of
+/// another type.
+#[test]
+fn a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone() {
+    let [named, others @ ..] = SHAPED_ARMS;
+    let documents = dispatcher_set();
+    let names: Vec<&str> = documents.iter().map(|(name, _)| name.as_str()).collect();
+    let rule = format!("{}_EXTENSIONS_SITE_RULE", named.to_ascii_uppercase());
+    for (build, roots) in [
+        ("no codec hot", &[][..]),
+        ("the arm hot", &[named][..]),
+        ("the dispatcher hot", &[DISPATCHER][..]),
+    ] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = generated_with(dir.path(), &documents, |sites| {
+            let lists = sites
+                .hot_codecs(roots)
+                .and_then(|lists| sites.inline_chains(lists, [format!("{named}.extensions")]))
+                .unwrap_or_else(|e| {
+                    panic!("{roots:?} and the chain of {named} are the set's: {e}")
+                });
+            ForgeCompileOptions {
+                views: true,
+                inline_decode: InlineDecode::Codecs(lists),
+                cold_codecs: ColdCodecs::Tables,
+                body_reads: sites,
+                ..ForgeCompileOptions::default()
+            }
+        });
+        let code = flat(set.code(named));
+        assert!(
+            code.contains(&format!("const {rule}: ")) && code.contains("::Straight::of("),
+            "the rule of {named}'s chain does not say it is walked in place ({build}):\n{code}"
+        );
+        // The arm holds no body, so the body of its reads is its value read,
+        // which the read into a place stores whole. It scans by the walk its
+        // list names at that rule, and its form held in place, where the build
+        // prints one, by the walk held in place at the same.
+        let read = |name: &str| {
+            let head = format!("fn {name}<");
+            let at = code
+                .find(&head)
+                .unwrap_or_else(|| panic!("{named} prints no `{head}` ({build}):\n{code}"));
+            let body = &code[at..];
+            body[..body[1..].find("fn ").map_or(body.len(), |next| next + 1)].to_string()
+        };
+        let own = read("read_with");
+        assert!(
+            shaped_views(&code).is_empty()
+                && own.contains(SCANS_BY_THE_ONE_WALK)
+                && own.contains(&rule),
+            "{named}'s own read does not walk its chain itself ({build}):\n{own}"
+        );
+        assert!(
+            read("read_into_with").contains("*_out = Self::read_with("),
+            "{named}'s read into a place is another body ({build}):\n{code}"
+        );
+        assert_eq!(
+            code.contains("fn read_with_inline<"),
+            !roots.is_empty(),
+            "{named} is read held in place otherwise than it is hot ({build}):\n{code}"
+        );
+        if !roots.is_empty() {
+            let held = read("read_with_inline");
+            assert!(
+                held.contains("::CodecZenohExtEntryHeldWalk,") && held.contains(&rule),
+                "{named}'s form held in place does not hold the loop ({build}):\n{held}"
+            );
+        }
+        let parent = flat(set.code(DISPATCHER));
+        assert!(
+            !parent.contains("Straight") && !parent.contains("ChainHook::walk::<"),
+            "the dispatcher holds the loop of an arm's chain ({build}):\n{parent}"
+        );
+        let body = one_body_of(&set, &others, build);
+        assert_eq!(
+            declared_types(&set.shared),
+            [body],
+            "the module of shared bodies holds other than the read of the two arms \
+             ({build}):\n{}",
+            set.shared
+        );
+        assert!(
+            flat(&set.shared).contains(SCANS_BY_THE_ONE_WALK),
+            "the read of the two arms does not call the walk their set shares ({build}):\n{}",
+            set.shared
+        );
+        for name in others {
+            let code = flat(set.code(name));
+            assert!(
+                !code.contains("Straight") && !code.contains("HeldWalk"),
+                "{name}, whose chain no build names, holds its loop ({build}):\n{code}"
+            );
+        }
+        if !rustc_present() {
+            continue;
+        }
+        if let Err(refusal) = compile_alone(&dir.path().join("build"), &set, &names) {
+            panic!("the set does not compile ({build}):\n{refusal}");
+        }
     }
 }
 

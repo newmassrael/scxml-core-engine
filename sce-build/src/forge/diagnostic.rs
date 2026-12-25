@@ -1979,6 +1979,11 @@ pub enum DiagnosticCode {
     /// [`GenerateError::CodegenInlineDecodeCodecAmbiguous`].
     #[serde(rename = "codegen/inline-decode-codec-ambiguous")]
     CodegenInlineDecodeCodecAmbiguous,
+    /// A chain a build names to be walked in place that is no chain of a codec
+    /// of its set, or one no rule of its site walks (docs/adr/0225, D7) — see
+    /// [`GenerateError::CodegenInlineChainNotWalkable`].
+    #[serde(rename = "codegen/inline-chain-not-walkable")]
+    CodegenInlineChainNotWalkable,
     /// A machine that holds a text codec (`<sce:print>`) written for a lane,
     /// or lowered for the Interpreter, whose runtime holds no printer
     /// (docs/adr/0185, D8) — see [`GenerateError::CodegenTextCodecNotServed`].
@@ -5423,6 +5428,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenInlineDecodeCodecNotInSet,
         // ADR 0140: a name of a hot codec that names two codecs of the set
         CodegenInlineDecodeCodecAmbiguous,
+        // ADR 0225, D7: a chain named to be walked in place that no hot site is
+        CodegenInlineChainNotWalkable,
         // ADR 0185, D8: a text codec on a lane that holds no printer
         CodegenTextCodecNotServed,
         // ADR 0175, D11: a C11 value with no place to be built, and an
@@ -6404,6 +6411,7 @@ impl DiagnosticCode {
             // ── The codecs a build names hot (docs/adr/0139) ──
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
             CodegenInlineDecodeCodecAmbiguous => Some("ADR 0140"),
+            CodegenInlineChainNotWalkable => Some("ADR 0225 D7"),
 
             // ── A text codec on a lane that holds no printer (docs/adr/0185) ──
             CodegenTextCodecNotServed => Some("ADR 0185 D8"),
@@ -7691,6 +7699,7 @@ impl DiagnosticCode {
             | CodegenStandardHostBoundRelation
             | CodegenInlineDecodeCodecNotInSet
             | CodegenInlineDecodeCodecAmbiguous
+            | CodegenInlineChainNotWalkable
             | CodegenTextCodecNotServed
             | CodegenC11UnkeptValueHasNoPlace
             | CodegenC11WideAssignmentAliasesArgument
@@ -8481,6 +8490,7 @@ impl DiagnosticCode {
             CodegenStandardHostBoundRelation => "codegen/standard-host-bound-relation",
             CodegenInlineDecodeCodecNotInSet => "codegen/inline-decode-codec-not-in-set",
             CodegenInlineDecodeCodecAmbiguous => "codegen/inline-decode-codec-ambiguous",
+            CodegenInlineChainNotWalkable => "codegen/inline-chain-not-walkable",
             CodegenTextCodecNotServed => "codegen/text-codec-not-served",
             CodegenC11UnkeptValueHasNoPlace => "codegen/c11-unkept-value-has-no-place",
             CodegenC11WideAssignmentAliasesArgument => {
@@ -16414,6 +16424,17 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![name.clone()],
         },
+        // docs/adr/0225, D7: as a codec's name, the chain's is a build's
+        // argument and the record carries no `actual` and no `fix`; the name
+        // keys it, and what it lacks is the message's.
+        GenerateError::CodegenInlineChainNotWalkable { chain, why: _ } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenInlineChainNotWalkable,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![chain.clone()],
+        },
         // docs/adr/0185, D8: the statement may stand on a row after the one its
         // element opens on, so it is no `actual`; the repair is the build's
         // choice of lane, which no `Fix` of the document spells. The lanes
@@ -22244,6 +22265,19 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:8eeb08b0dbe192b7","code":"codegen/inline-decode-codec-ambiguous","stage":"generate","spec":"ADR 0140","message":"the build names 'ext_entry' for its body reads to be inlined (--inline-decode-for), and it names more than one codec of the set being generated: ext_entry, ext_entry_v2; name the codec by its document's stem"}"#,
+            ),
+            (
+                // A build names a chain of a codec it generates without its
+                // view to be walked in place (docs/adr/0225, D7).
+                "codegen/inline-chain-not-walkable",
+                GenerateError::CodegenInlineChainNotWalkable {
+                    chain: "declare.extensions".into(),
+                    why: crate::forge::body_reads::InlineChainRefused::WithoutView {
+                        codec: "declare".into(),
+                    },
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:37a54994adb3ffe4","code":"codegen/inline-chain-not-walkable","stage":"generate","spec":"ADR 0225 D7","message":"the build names the chain 'declare.extensions' to be walked in place (--inline-chain), and the codec 'declare' is generated without its view, whose read alone walks a chain by the rule of its site"}"#,
             ),
             (
                 // A print generated for a lane whose runtime holds no printer
@@ -28574,6 +28608,8 @@ mod tests {
             // ADR 0140: the same, and the message names the codecs the name
             // names.
             | CodegenInlineDecodeCodecAmbiguous
+            // ADR 0225, D7: the same, and the message says what the chain lacks.
+            | CodegenInlineChainNotWalkable
             // ADR 0185, D8: the repair is the build's choice of lane, not a closed
             // candidate set.
             | CodegenTextCodecNotServed
@@ -29712,6 +29748,7 @@ mod tests {
                 | CodegenStandardHostBoundRelation
                 | CodegenInlineDecodeCodecNotInSet
                 | CodegenInlineDecodeCodecAmbiguous
+                | CodegenInlineChainNotWalkable
                 | CodegenTextCodecNotServed
                 | CodegenC11UnkeptValueHasNoPlace
                 | CodegenC11WideAssignmentAliasesArgument
@@ -30185,9 +30222,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            769,
+            770,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 769 distinct variants to match the DiagnosticCode \
+             expected 770 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -31035,6 +31072,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodegenInlineDecodeCodecNotInSet
             // The same, for a name of two codecs (docs/adr/0140).
             | CodegenInlineDecodeCodecAmbiguous
+            // The same, for a chain named to be walked in place (docs/adr/0225).
+            | CodegenInlineChainNotWalkable
             // Located on the `<sce:print>` through `locate_codegen_error`; no
             // scenario builds a print for a lane that holds no printer
             // (docs/adr/0185, D8).
