@@ -56,8 +56,11 @@ add_library(sce_quickjs_jni SHARED
     quickjs_jni.cpp
 )
 
+# The limits every QuickJS session of the repository is held to
+# (scripting/QuickJSLimits.h, header-only), shared with the C++ engine.
 target_include_directories(sce_quickjs_jni PRIVATE
     ${SCE_JNI_INCLUDE_DIRS}
+    ${SCE_REPO_ROOT}/sce/include
 )
 
 target_link_libraries(sce_quickjs_jni PRIVATE qjs)

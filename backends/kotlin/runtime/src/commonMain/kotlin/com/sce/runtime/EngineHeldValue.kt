@@ -25,6 +25,10 @@ interface EngineHeldValue {
      * matter: the writer of `_event.data` reads this text and writes it again
      * with the members in the order every engine writes (ARCHITECTURE.md,
      * "JSON Object Key Order"). It does have to be JSON.
+     *
+     * @throws ScriptEngineException when the engine will not write the value: one
+     *   that holds itself, or a `toJSON` of the author's that throws. The value
+     *   was not read, which is not the value `null`.
      */
     fun toJson(): String
 }

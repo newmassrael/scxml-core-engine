@@ -259,7 +259,7 @@
                 )
         }
         return try {
-            engine.evaluateExpr(sid, serialized)?.toString() ?: ""
+            carriedOutJson(engine.evaluateExpr(sid, serialized)?.toString() ?: "")
         } catch (e: Exception) {
             raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "an expression could not be serialised to JSON")
             ""

@@ -8,6 +8,7 @@
 // Session isolation and W3C SCXML builtins are handled in Kotlin.
 
 #include "quickjs.h"
+#include "scripting/QuickJSLimits.h"
 #include <jni.h>
 
 #include <climits>
@@ -38,10 +39,16 @@ struct QJSSession {
 // fails with "Maximum call stack size exceeded" for no reason the document
 // gave. So every entry says which stack it is on: the caller may be a different
 // thread each time, and the answer is the same wherever it stands.
+//
+// And how much of it is left. A thread of the JVM has 1 MiB in all by default,
+// of which its Java frames have taken some, so an engine that allowed itself
+// 1 MiB from here ran past the end: a script that recursed without end, or a
+// `JSON.stringify` of a value nested by a loop, ended the JVM and no
+// `error.execution` was raised (docs/adr/0246, D3).
 static inline QJSSession *toSession(jlong handle) {
     auto *session = reinterpret_cast<QJSSession *>(handle);
     if (session != nullptr && session->rt != nullptr) {
-        JS_UpdateStackTop(session->rt);
+        SCE::QuickJSLimits::holdToThreadStack(session->rt);
     }
     return session;
 }
@@ -126,10 +133,20 @@ JNIEXPORT jlong JNICALL JNI_METHOD(createContext)(JNIEnv *, jclass) {
 
     // W3C SCXML tests are lightweight; 32MB memory limit is generous
     JS_SetMemoryLimit(session->rt, 32 * 1024 * 1024);
-    JS_SetMaxStackSize(session->rt, 1024 * 1024);
+    SCE::QuickJSLimits::holdToThreadStack(session->rt);
 
     session->ctx = JS_NewContext(session->rt);
     if (!session->ctx) {
+        JS_FreeRuntime(session->rt);
+        delete session;
+        return 0;
+    }
+
+    // Before any script of a document, so the function a document reads, keeps
+    // or replaces is the bounded one. A session without it is not created
+    // (docs/adr/0096).
+    if (!SCE::QuickJSLimits::boundJsonParse(session->ctx)) {
+        JS_FreeContext(session->ctx);
         JS_FreeRuntime(session->rt);
         delete session;
         return 0;

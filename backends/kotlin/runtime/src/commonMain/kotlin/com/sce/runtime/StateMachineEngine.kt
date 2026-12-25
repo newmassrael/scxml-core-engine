@@ -5956,17 +5956,17 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * top-level `<datamodel>`, given where its start declares each `<data>`
      * ([declareHandedValue]); this machine does not filter them.
      *
-     * A value is copied out of this machine's session here, while that session
-     * is the one holding it, so the child is handed the value whole, structure
-     * included, and not a handle into a session it cannot read
-     * ([handedAcrossSessions]). Called by generated code between the child's
-     * construction and [startInvoke].
+     * Each value was copied out of this machine's session where it was
+     * evaluated ([carriedOut]), so the child is handed the value whole,
+     * structure included, and not a handle into a session it cannot read.
+     * Called by generated code between the child's construction and
+     * [startInvoke].
      *
      * @param child Child state machine instance
      * @param params Each name the `<invoke>` evaluated, with its value
      */
     protected fun setInvokeParams(child: StateMachineEngine<*, *>, params: Map<String, Any?>) {
-        child.pendingInvokeParams = params.mapValues { (_, value) -> handedAcrossSessions(value) }
+        child.pendingInvokeParams = params
     }
 
     /**
@@ -6023,11 +6023,16 @@ abstract class StateMachineEngine<S : State, E : Event>(
     }
 
     /**
-     * [value], which this machine's engine evaluated, as a copy another
-     * session can be given and holds as its own (docs/adr/0098, decision 3),
-     * for [setInvokeParams]: a child never shares an object with this machine,
-     * so a change either makes to it is not seen by the other, whichever
-     * engine both run on.
+     * [value], which this machine's engine evaluated, as a copy that has left
+     * the engine: a value on its way into an event, or one another session can
+     * be given and holds as its own (docs/adr/0098, decision 3). A child never
+     * shares an object with this machine, so a change either makes to it is not
+     * seen by the other, whichever engine both run on.
+     *
+     * Generated code calls it where it evaluates a `<param>` or reads a name of
+     * a `namelist`, inside that expression's own `try`: a value that does not
+     * leave is an expression that failed (docs/adr/0246, D2), and the text
+     * written of it later, outside every `try`, is written of a value that did.
      *
      *  - A value the engine keeps inside itself ([EngineHeldValue], as QuickJS
      *    keeps an object) is a handle into this machine's session, which a
@@ -6043,16 +6048,51 @@ abstract class StateMachineEngine<S : State, E : Event>(
      *    `CharSequence` that is not one).
      *
      * Anything else (null, a boolean, a number, a function) is handed as it is.
+     *
+     * @throws ScriptEngineException when the value nests past [Json.MAX_DEPTH],
+     *   which one that holds itself does, or its engine will not write it.
      */
-    private fun handedAcrossSessions(value: Any?): Any? = when (value) {
-        is EngineHeldValue -> handedAcrossSessions(Json.parseHeld(value.toJson()))
+    protected fun carriedOut(value: Any?): Any? = copiedOut(value, 0)
+
+    /** [carriedOut] of a value that stands in [standsIn] containers of the one that leaves. */
+    private fun copiedOut(value: Any?, standsIn: Int): Any? = when (value) {
+        is EngineHeldValue -> copiedOut(readBack(value, standsIn), standsIn)
         is Json.Number -> value.text.toLongOrNull() ?: value.text.toDouble()
         is CharSequence -> value.toString()
-        is Map<*, *> -> value.entries.associate { (key, member) ->
-            key.toString() to handedAcrossSessions(member)
+        is Map<*, *> -> {
+            val inside = oneDeeper(standsIn)
+            value.entries.associate { (key, member) -> key.toString() to copiedOut(member, inside) }
         }
-        is List<*> -> value.map { handedAcrossSessions(it) }
+        is List<*> -> {
+            val inside = oneDeeper(standsIn)
+            value.map { copiedOut(it, inside) }
+        }
         else -> value
+    }
+
+    /**
+     * [json], which a script engine wrote of a value that leaves it, held to the
+     * depth [carriedOut] holds a value to.
+     */
+    protected fun carriedOutJson(json: String): String {
+        if (Json.nestsTooDeep(json)) throw ScriptEngineException(VALUE_NESTS_TOO_DEEP)
+        return json
+    }
+
+    /** How many containers a member stands in, whose own stands in [standsIn] of the value that leaves. */
+    private fun oneDeeper(standsIn: Int): Int {
+        if (standsIn >= Json.MAX_DEPTH) throw ScriptEngineException(VALUE_NESTS_TOO_DEEP)
+        return standsIn + 1
+    }
+
+    /**
+     * What the engine that keeps [value] writes of it, read back where it stands
+     * in [standsIn] containers of the value that leaves.
+     */
+    private fun readBack(value: EngineHeldValue, standsIn: Int): Any? = try {
+        Json.parseInside(value.toJson(), standsIn)
+    } catch (tooDeep: Json.Error.TooDeep) {
+        throw ScriptEngineException(VALUE_NESTS_TOO_DEEP, tooDeep)
     }
 
     /**
@@ -6450,14 +6490,19 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     protected fun buildJsonFromParams(params: Map<String, Any?>): String {
         if (params.isEmpty()) return ""
-        return objectToJson(params)
+        // Each param is a value of its own, judged where it was evaluated, and
+        // the object that names them is none of its containers.
+        return objectToJson(params, 0)
     }
 
-    /** An object as JSON text, its members in [Json.compareKeys] order. */
-    private fun objectToJson(members: Map<*, *>): String = members.entries
+    /**
+     * An object as JSON text, its members in [Json.compareKeys] order, each of
+     * which stands in [standsIn] containers of the value that is written.
+     */
+    private fun objectToJson(members: Map<*, *>, standsIn: Int): String = members.entries
         .map { (key, value) -> key.toString() to value }
         .sortedWith { left, right -> Json.compareKeys(left.first, right.first) }
-        .joinToString(",", "{", "}") { (key, value) -> Json.quote(key) + ":" + valueToJson(value) }
+        .joinToString(",", "{", "}") { (key, value) -> Json.quote(key) + ":" + jsonOf(value, standsIn) }
 
     /**
      * Record one `<send>` `<param>`, where a name may repeat.
@@ -6482,11 +6527,21 @@ abstract class StateMachineEngine<S : State, E : Event>(
         }
     }
 
-    protected fun valueToJson(value: Any?): String = when (value) {
+    /**
+     * A value an expression gave, as the JSON text that leaves with it.
+     *
+     * @throws ScriptEngineException when the value nests past [Json.MAX_DEPTH],
+     *   which one that holds itself does, or its engine will not write it
+     *   (docs/adr/0246, D2). A value [carriedOut] is neither.
+     */
+    protected fun valueToJson(value: Any?): String = jsonOf(value, 0)
+
+    /** [valueToJson] of a value that stands in [standsIn] containers of the one that leaves. */
+    private fun jsonOf(value: Any?, standsIn: Int): String = when (value) {
         null -> "null"
         // The engine says what the value is; the order of its members is the
         // runtime's to say, so the text is read back and written again.
-        is EngineHeldValue -> Json.writeCanonical(Json.parseHeld(value.toJson()))
+        is EngineHeldValue -> Json.writeCanonical(readBack(value, standsIn))
         is Boolean -> value.toString()
         // A whole-number type is its digits, which no double can carry past
         // 2^53; a float is spelled as ECMAScript spells it, and JSON has no
@@ -6498,17 +6553,21 @@ abstract class StateMachineEngine<S : State, E : Event>(
             if (d.isFinite()) Json.numberText(d) else "null"
         }
         is String -> Json.quote(value)
-        is Map<*, *> -> objectToJson(value)
+        is Map<*, *> -> objectToJson(value, oneDeeper(standsIn))
+        // The list is the send's and not the document's: each of its values
+        // was judged as the `<param>` it is.
         is RepeatedParam -> {
-            val items = value.values.joinToString(",") { valueToJson(it) }
+            val items = value.values.joinToString(",") { jsonOf(it, standsIn) }
             "[$items]"
         }
         is List<*> -> {
-            val items = value.joinToString(",") { valueToJson(it) }
+            val inside = oneDeeper(standsIn)
+            val items = value.joinToString(",") { jsonOf(it, inside) }
             "[$items]"
         }
         is Array<*> -> {
-            val items = value.joinToString(",") { valueToJson(it) }
+            val inside = oneDeeper(standsIn)
+            val items = value.joinToString(",") { jsonOf(it, inside) }
             "[$items]"
         }
         else -> Json.quote(value.toString())

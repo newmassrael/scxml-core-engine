@@ -55,7 +55,10 @@ class QuickJSScriptEngine : ScxmlScriptEngine {
         override fun toJson(): String {
             val encoded = QuickJSNative.evalExpression(
                 originHandle, "JSON.stringify(__sce_refs[$refId])")
-            return if (encoded != null && encoded.startsWith("S")) encoded.substring(1) else "null"
+                ?: throw ScriptEngineException(
+                    "the value was not written as JSON: " +
+                        (QuickJSNative.getLastError(originHandle) ?: "unknown error"))
+            return if (encoded.startsWith("S")) encoded.substring(1) else "null"
         }
     }
 

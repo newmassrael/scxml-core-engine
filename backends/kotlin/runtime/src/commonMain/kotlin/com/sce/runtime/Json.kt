@@ -89,11 +89,11 @@ object Json {
     fun parseAround(text: String, above: Int): Any? = read(text, MAX_DEPTH + above)
 
     /**
-     * [parse] for the text this machine's own script engine has just written of a
-     * value it holds: read as deep as the engine wrote it. The value stands in
-     * this process already, and no sender chose how deep.
+     * [parse] for the text a script engine has just written of a value it holds,
+     * which stands in [standsIn] containers of the value that is copied out of
+     * the engine: read to what [MAX_DEPTH] leaves it there (docs/adr/0246, D2).
      */
-    internal fun parseHeld(text: String): Any? = read(text, Int.MAX_VALUE)
+    internal fun parseInside(text: String, standsIn: Int): Any? = read(text, MAX_DEPTH - standsIn)
 
     private fun read(text: String, bound: Int): Any? {
         val reader = Reader(text, bound)

@@ -17,6 +17,11 @@
     # one of them (`script-read-coverage`).
     "extra": ["backends/kotlin/**", "tools/codegen/templates/**",
               "sce-build/src/**",
+              # The limits a QuickJS session is held to, which the JNI bridge
+              # includes of the C++ engine, and the header those name
+              # (docs/adr/0246).
+              "sce/include/scripting/QuickJSLimits.h",
+              "sce/include/common/JsonText.h",
               # How both suite modules run their tests and take a row's
               # overlay, applied by each (it was the tests module's own
               # build file until the W3C suite became a module).

@@ -54,7 +54,12 @@
                             return@deferInvoke
                         }
 {% for var_name in inv.namelist.split() %}
-                        invokeParams["{{ var_name | escape_kotlin }}"] = engineInv.getVariable(sidInv, "{{ var_name | escape_kotlin }}")
+                        try {
+                            invokeParams["{{ var_name | escape_kotlin }}"] = carriedOut(engineInv.getVariable(sidInv, "{{ var_name | escape_kotlin }}"))
+                        } catch (_: Exception) {
+                            raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> namelist entry '{{ var_name | escape_kotlin }}' could not be read")
+                            return@deferInvoke
+                        }
 {% endfor %}
 {% endif %}
 {% for param in inv.params %}
@@ -72,7 +77,7 @@
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["{{ param.name | escape_kotlin }}"] = engineInv.evaluateExpr(sidInv, {{ (param.expr or param.location) | to_script_source_expr }})
+                            invokeParams["{{ param.name | escape_kotlin }}"] = carriedOut(engineInv.evaluateExpr(sidInv, {{ (param.expr or param.location) | to_script_source_expr }}))
                         } catch (_: Exception) {
                             raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='{{ param.name | escape_kotlin }}'> could not be read")
                         }
@@ -434,7 +439,7 @@
                             return@deferInvoke
                         }
                         try {
-                            val namelistValue = hostEngine.getVariable(hostSid, "{{ var_name }}")
+                            val namelistValue = carriedOut(hostEngine.getVariable(hostSid, "{{ var_name }}"))
                             hostInvokeParams["{{ var_name }}"] =
                                 (hostInvokeParams["{{ var_name }}"] ?: emptyList()) + valueToWireString(namelistValue)
                             putParam(hostInvokePayload, "{{ var_name }}", namelistValue)
@@ -598,14 +603,14 @@
 {% endif %}
 {% elif param.expr is not none and param.expr %}
                     try {
-                        doneParams["{{ param.name | escape_kotlin }}"] = engineDD.evaluateExpr(sidDD, {{ param.expr | to_script_source_expr }})
+                        doneParams["{{ param.name | escape_kotlin }}"] = carriedOut(engineDD.evaluateExpr(sidDD, {{ param.expr | to_script_source_expr }}))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='{{ param.name | escape_kotlin }}'> failed to evaluate")
                     }
 {% elif param.expr is none and param.location %}
                     try {
-                        doneParams["{{ param.name | escape_kotlin }}"] = engineDD.evaluateExpr(sidDD, {{ param.location | to_script_source_expr }})
+                        doneParams["{{ param.name | escape_kotlin }}"] = carriedOut(engineDD.evaluateExpr(sidDD, {{ param.location | to_script_source_expr }}))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='{{ param.name | escape_kotlin }}'> failed to evaluate")

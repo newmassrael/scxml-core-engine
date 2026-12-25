@@ -161,8 +161,8 @@ PY
 
 mutation_case "an engine-held value is handed as its handle" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     "        child.pendingInvokeParams = params.mapValues { (_, value) -> handedAcrossSessions(value) }\n",
-     "        child.pendingInvokeParams = params\n")
+     "    protected fun carriedOut(value: Any?): Any? = copiedOut(value, 0)\n",
+     "    protected fun carriedOut(value: Any?): Any? = if (value is Number) copiedOut(value, 0) else value\n")
 PY
 
 # ── A number inside a copied value crosses as its text ──────────────
@@ -185,8 +185,8 @@ PY
 
 mutation_case "an object handed as a map is shared, not copied" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     "        is Map<*, *> -> value.entries.associate { (key, member) ->\n            key.toString() to handedAcrossSessions(member)\n        }\n",
-     "        is Map<*, *> -> value\n")
+     "            value.entries.associate { (key, member) -> key.toString() to copiedOut(member, inside) }\n",
+     "            value.also { check(inside > 0) }\n")
 PY
 
 # ── A copied object reaches a Rhino child as a Java map ─────────────

@@ -26,6 +26,12 @@ dependencies {
 // not a source path, are the inputs that name it.
 val thirdPartyRecord = rootProject.file("third_party/dependencies.json")
 val thirdPartyModule = rootProject.file("cmake/SCEThirdParty.cmake")
+// What the bridge includes of the C++ engine: the limits both hold a session to
+// (docs/adr/0246), and the header those name.
+val sharedHeaders = files(
+    rootProject.file("sce/include/scripting/QuickJSLimits.h"),
+    rootProject.file("sce/include/common/JsonText.h"),
+)
 // Read at configuration time and carried as a plain string, so no Gradle
 // project object leaks into task state.
 val rootProjectDirPath: String = rootProject.projectDir.absolutePath
@@ -99,6 +105,7 @@ val buildNativeLib by tasks.registering(Exec::class) {
     // QuickJS's tree is the one the record names by its hash.
     inputs.file(thirdPartyRecord).withPropertyName("thirdPartyRecord")
     inputs.dir(nativeSrcDir).withPropertyName("jniSources")
+    inputs.files(sharedHeaders).withPropertyName("sharedHeaders")
     outputs.dir(nativeLibDir).withPropertyName("nativeLib")
 
     workingDir(nativeBuildDir)

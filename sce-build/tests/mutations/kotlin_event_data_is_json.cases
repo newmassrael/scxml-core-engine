@@ -27,8 +27,8 @@ mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/S
 
 mutation_case "a member name inside an object value is written raw" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     r'''Json.quote(key) + ":" + valueToJson(value)''',
-     r'''"\"" + key + "\":" + valueToJson(value)''')
+     r'''Json.quote(key) + ":" + jsonOf(value, standsIn)''',
+     r'''"\"" + key + "\":" + jsonOf(value, standsIn)''')
 PY
 
 mutation_case "a string value escapes only the quote and the backslash" <<'PY'

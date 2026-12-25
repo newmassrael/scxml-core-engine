@@ -566,6 +566,15 @@ open class ScriptEngineException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
 /**
+ * Why a value was not copied out of the script engine that holds it: it opens a
+ * container inside [Json.MAX_DEPTH] others, which one that holds itself does
+ * too. The bound is that of a JSON text, which is what a value leaves its engine
+ * to become (docs/adr/0246, D2).
+ */
+const val VALUE_NESTS_TOO_DEEP: String =
+    "the value nests deeper than the ${Json.MAX_DEPTH} levels a value leaves its script engine at, or holds itself"
+
+/**
  * Thrown by an executable-content element that has already raised its own
  * error.execution, to end the block it sits in (§scxml-4.9) from inside an
  * [ScxmlScriptEngine.executeForeach] body — a lambda a `return` cannot leave.

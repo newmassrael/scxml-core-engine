@@ -66,4 +66,8 @@ add_library(sce_quickjs_jni SHARED
     ${QUICKJS_JNI_DIR}/quickjs_jni.cpp
 )
 
+# scripting/QuickJSLimits.h, header-only, as the desktop JNI build takes it.
+target_include_directories(sce_quickjs_jni PRIVATE
+    ${SCE_REPO_ROOT}/sce/include
+)
 target_link_libraries(sce_quickjs_jni PRIVATE qjs log)

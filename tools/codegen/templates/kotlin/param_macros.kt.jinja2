@@ -78,7 +78,7 @@
 {{ indent }}try {
 {{ indent }}    // The param crosses as text, and `toString()` is the platform's
 {{ indent }}    // spelling of the value; this is the document's.
-{{ indent }}    val v = {{ eng }}.evaluateExpr({{ sid }}, {% if param.expr %}{{ param.expr | to_script_source_expr }}{% else %}{{ param.location | to_script_source_expr }}{% endif %})
+{{ indent }}    val v = carriedOut({{ eng }}.evaluateExpr({{ sid }}, {% if param.expr %}{{ param.expr | to_script_source_expr }}{% else %}{{ param.location | to_script_source_expr }}{% endif %}))
 {{ indent }}    {{ map }}["{{ param.name | escape_kotlin }}"] =
 {{ indent }}        ({{ map }}["{{ param.name | escape_kotlin }}"] ?: emptyList()) + valueToWireString(v)
 {% if typed and not param.envelope_metadata %}
@@ -150,7 +150,7 @@
 {% endif %}
 {% elif (param.expr or param.location) and model.needs_script_engine %}
 {{ indent }}try {
-{{ indent }}    val v = {{ eng }}.evaluateExpr({{ sid }}, {% if param.expr %}{{ param.expr | to_script_source_expr }}{% else %}{{ param.location | to_script_source_expr }}{% endif %})
+{{ indent }}    val v = carriedOut({{ eng }}.evaluateExpr({{ sid }}, {% if param.expr %}{{ param.expr | to_script_source_expr }}{% else %}{{ param.location | to_script_source_expr }}{% endif %}))
 {{ indent }}    {{ map }}["{{ param.name | escape_kotlin }}"] =
 {{ indent }}        ({{ map }}["{{ param.name | escape_kotlin }}"] ?: emptyList()) +
 {{ indent }}            TypedRequest.wire(v, "{{ param.name | escape_kotlin }}", {{ field_type }}, ::valueToWireString)

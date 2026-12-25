@@ -23,7 +23,7 @@
 {% macro param_expr_arm(param, map, eng, sid, machine_name, indent) %}
 {% if param.expr or param.location %}
 {{ indent }}try {
-{{ indent }}    putParam({{ map }}, "{{ param.name | escape_kotlin }}", {{ eng }}.evaluateExpr({{ sid }}, {{ (param.expr if param.expr else param.location) | to_script_source_expr }}))
+{{ indent }}    putParam({{ map }}, "{{ param.name | escape_kotlin }}", carriedOut({{ eng }}.evaluateExpr({{ sid }}, {{ (param.expr if param.expr else param.location) | to_script_source_expr }})))
 {{ indent }}} catch (_: Exception) {
 {{ indent }}    raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='{{ param.name | escape_kotlin }}'> could not be read")
 {{ indent }}    paramFailed = true
@@ -367,7 +367,7 @@
                 return@send true
             }
             try {
-                sendNamelist.add("{{ var_name | escape_kotlin }}" to argEngine.getVariable(argSid, "{{ var_name | escape_kotlin }}"))
+                sendNamelist.add("{{ var_name | escape_kotlin }}" to carriedOut(argEngine.getVariable(argSid, "{{ var_name | escape_kotlin }}")))
             } catch (_: Exception) {
                 raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> namelist entry '{{ var_name | escape_kotlin }}' could not be read", {{ send_id_kt }})
                 return@send true

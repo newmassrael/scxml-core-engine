@@ -17,8 +17,17 @@ One for each script engine.
 - **C++, QuickJS**: `IScriptEngine::evaluateExpression` and `getVariable` answer such a value with an error whose
   message is `JsonText::valueNestsTooDeep()`. `executeScript` answers a script that ran with a success whose value is
   undefined where its completion value cannot be copied: `<script>a.self = a</script>` is a script and not the end of
-  the program. A function given to `registerGlobalFunction` is not called with an argument that cannot be copied; the script
-  that called it meets a `RangeError`.
+  the program. A function given to `registerGlobalFunction` is not called with an argument that cannot be copied; the
+  script that called it meets a `RangeError`.
 - **C++, QuickJS, a thread with a small stack**: a recursion of a script is refused with the engine's `RangeError` where
   the thread ends, at most 1 MiB of it as before. On a platform that gives a thread less (macOS, musl, Emscripten) it
   ended the process, so a script that recursed further there than now stands was never safe.
+- **Kotlin**: a value a `<param>`, a `namelist` name or a `<donedata>` carries is copied out of the engine where it is
+  evaluated, by `StateMachineEngine.carriedOut`, which generated machines now call: compile a regenerated machine with
+  the runtime of the same release. An `<invoke namelist>` name whose value does not leave starts no child, as one that
+  names no location starts none.
+- **Kotlin, an engine of your own**: `EngineHeldValue.toJson` throws `ScriptEngineException` for a value the engine will
+  not write, and no longer answers the text `null` for it. `null` stays the answer for a value JSON cannot express.
+- **Kotlin, QuickJS**: a value the engine would not write as JSON (one that holds itself, a `toJSON` that throws) went
+  out as `null`; its expression now fails. A recursion of a script, and a `JSON.stringify` of a value nested past the
+  stack, ended the JVM; each is a `RangeError` the script may catch, else a failed evaluation.

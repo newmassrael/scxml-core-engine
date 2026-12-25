@@ -48,6 +48,12 @@ internal class SendProbe : StateMachineEngine<OrderState, OrderEvent>() {
 
     /** What an untyped `<param>` writes for one value on a form-encoded wire. */
     fun valueWire(value: Any?): String = valueToWireString(value)
+
+    /** [value] as generated code takes it out of the engine that evaluated it. */
+    fun carried(value: Any?): Any? = carriedOut(value)
+
+    /** The JSON an engine wrote of a value, as generated code takes it out. */
+    fun carriedJson(json: String): String = carriedOutJson(json)
 }
 
 /** A value a script engine keeps to itself; all it can say is its own JSON. */
