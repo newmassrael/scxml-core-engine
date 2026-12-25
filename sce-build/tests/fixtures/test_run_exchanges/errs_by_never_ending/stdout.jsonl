@@ -1,0 +1,7 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"boundary_suite","source_hash":"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"}}
+{"clock":"virtual","kind":"started","test_case":"never_ends"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"stalled_listener"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"verdict-set","verdict":"error"}}
+{"kind":"record","record":{"at":"0","kind":"test-case-ended","verdict":"error"}}
+{"crossings":"0","error":{"cause":"never-ends","detail":"no branch can fire and no instant is left to wait for"},"kind":"end","outcome":"verdict","records":"4","verdict":"error"}

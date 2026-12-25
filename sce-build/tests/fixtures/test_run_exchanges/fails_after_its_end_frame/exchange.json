@@ -1,0 +1,11 @@
+{
+  "says": "The `end` frame says `pass` and the process then ends with status 3. The two witnesses disagree, so there is no verdict.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 3 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "exit-disagrees" }
+}

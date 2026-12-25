@@ -1,0 +1,11 @@
+{
+  "says": "The suite speaks a later protocol only. The manager writes no request and closes its end, and says which protocols the two speak.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [],
+  "input_ends_after": 1,
+  "exit": { "status": 2 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "other-protocol" }
+}

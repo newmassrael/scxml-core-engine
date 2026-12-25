@@ -1,0 +1,2 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"bench_suite","source_hash":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","version":"1.2.0"}}
+{"kind":"end","outcome":"accepted"}

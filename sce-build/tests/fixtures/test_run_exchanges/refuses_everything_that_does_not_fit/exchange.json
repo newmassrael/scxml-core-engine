@@ -1,0 +1,11 @@
+{
+  "says": "A world, a list of test cases and a set of values with a mistake of every kind are refused with all of them at once: features, then test cases, then module parameters, each in the suite's order with what the suite does not declare last.",
+  "suite": "bench_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "refused" }
+}

@@ -1,0 +1,11 @@
+{
+  "says": "A test case fails: the system under test answered another job.",
+  "suite": "boundary_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "verdict", "verdict": "fail" }
+}

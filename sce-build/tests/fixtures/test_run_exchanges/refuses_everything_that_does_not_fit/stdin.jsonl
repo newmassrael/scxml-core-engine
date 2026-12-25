@@ -1,0 +1,1 @@
+{"parameters":{"access_key":"0AF","answer_limit_ms":"-1","device_addres":"bench-3","expected_mode":"sleeping"},"protocol":"sce-test-run.v1","request":"check","test_cases":["answers_in_time","retries_once","measures"],"world":["retry-twice","turbo"]}

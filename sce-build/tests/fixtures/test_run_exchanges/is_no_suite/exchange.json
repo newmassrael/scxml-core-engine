@@ -1,0 +1,11 @@
+{
+  "says": "The program that was started is no test suite.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 2 },
+  "refused_lines": { "stdin": [], "stdout": [1] },
+  "concludes": { "outcome": "failed", "failure": "no-hello" }
+}

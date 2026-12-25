@@ -1,0 +1,11 @@
+{
+  "says": "The suite's own program, which links no adapter, is asked for a run without a trace to replay.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "adapter-missing" }
+}

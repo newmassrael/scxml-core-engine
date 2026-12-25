@@ -1,0 +1,11 @@
+{
+  "says": "A link to the system under test cannot be opened, which names the system port it is of.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "The factory of adapters returns the failure `test-link-unavailable` of the system port `sut`.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "test-link-unavailable" }
+}

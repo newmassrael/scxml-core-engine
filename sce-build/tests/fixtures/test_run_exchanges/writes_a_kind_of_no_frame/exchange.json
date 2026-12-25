@@ -1,0 +1,11 @@
+{
+  "says": "A line of a kind the agreed version does not have.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [5] },
+  "concludes": { "outcome": "failed", "failure": "stream-broken" }
+}

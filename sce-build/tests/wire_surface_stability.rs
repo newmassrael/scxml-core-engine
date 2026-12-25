@@ -63,6 +63,8 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-ttcn3-witness.v1.schema.json",
     "schemas/sce-test-log.v1.schema.json",
     "schemas/sce-test-trace.v1.schema.json",
+    "schemas/sce-test-run-frame.v1.schema.json",
+    "schemas/sce-test-run-request.v1.schema.json",
     "schemas/sce-mesh-checkpoint.v1.schema.json",
     "schemas/sce-formal-models.v1.schema.json",
     "schemas/sce-formal-proofs.v1.schema.json",
@@ -414,6 +416,16 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/tests/a_test_trace_is_held_to_its_wire_schema.rs",
     ),
     (
+        "schemas/sce-test-run-frame.v1.schema.json",
+        "every_frame_of_the_exchanges_validates_against_the_wire_schema",
+        "sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs",
+    ),
+    (
+        "schemas/sce-test-run-request.v1.schema.json",
+        "every_request_of_the_exchanges_validates_against_the_wire_schema",
+        "sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs",
+    ),
+    (
         "schemas/sce-mesh-checkpoint.v1.schema.json",
         "every_shared_checkpoint_is_a_checkpoint",
         "sce-build/tests/mesh_checkpoint_schema.rs",
@@ -704,6 +716,16 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-test-trace.v1.schema.json",
         "the_trace_schema_rejects_what_the_reader_does_not_accept",
         "sce-build/tests/a_test_trace_is_held_to_its_wire_schema.rs",
+    ),
+    (
+        "schemas/sce-test-run-frame.v1.schema.json",
+        "the_frame_schema_rejects_what_no_executable_writes",
+        "sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs",
+    ),
+    (
+        "schemas/sce-test-run-request.v1.schema.json",
+        "the_request_schema_rejects_what_no_executable_takes",
+        "sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs",
     ),
     (
         "schemas/sce-mesh-checkpoint.v1.schema.json",
@@ -1028,6 +1050,20 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          and both sides of a comparison replay the one file, so a stamp of \
          either side would name a producer the other is not.",
         "recorded input trace deliberately does",
+    ),
+    (
+        "schemas/sce-test-run-frame.v1.schema.json",
+        "a frame of an exchange whose first frame, `hello`, carries the stamp: \
+         one process writes every frame of a stream, so the stamp on each \
+         record of a run would say the same thing again at every line.",
+        "test run frame deliberately does",
+    ),
+    (
+        "schemas/sce-test-run-request.v1.schema.json",
+        "written by a test manager, a program separate from SCE, and never \
+         emitted by SCE: there is no SCE run to stamp, and the executable that \
+         reads it needs only the protocol it is of, which it names.",
+        "test run request deliberately does",
     ),
     (
         "schemas/sce-mesh-checkpoint.v1.schema.json",

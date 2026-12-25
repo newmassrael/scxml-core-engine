@@ -1,0 +1,11 @@
+{
+  "says": "While the run waits, the manager writes a line that is no stop. What it asked for cannot be done and is not passed over in silence.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the request, never answers, and wakes when the run is ended.",
+  "stdin_after": [1, 7],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [2], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "request-broken" }
+}

@@ -1,0 +1,7 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"keepalive_suite","source_hash":"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"}}
+{"clock":"virtual","kind":"started","test_case":"divides_by_zero"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"zero_divisor_tester"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"verdict-set","verdict":"error"}}
+{"kind":"record","record":{"at":"0","kind":"test-case-ended","verdict":"error"}}
+{"crossings":"0","error":{"cause":"dynamic-error","detail":"a duration of the MTC divides by zero"},"kind":"end","outcome":"verdict","records":"4","verdict":"error"}

@@ -1,0 +1,11 @@
+{
+  "says": "A test case that sets no verdict ends with `none`, which is a verdict and no pass.",
+  "suite": "boundary_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "verdict", "verdict": "none" }
+}

@@ -1,0 +1,2 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"job_suite","source_hash":"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"}}
+{"kind":"end","outcome":"refused","refusals":[{"detail":"a uint32 is at most 4294967295","name":"elapsed_limit","reason":"out-of-range","subject":"module-parameter"},{"detail":"a string[8] holds at most 8 characters","name":"run_label","reason":"too-long","subject":"module-parameter"}]}

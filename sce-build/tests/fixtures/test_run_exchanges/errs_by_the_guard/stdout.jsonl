@@ -1,0 +1,10 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}
+{"clock":"virtual","kind":"started","test_case":"answers_before_the_guard"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"param_asker"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_request","value":{"job":"7"}}}
+{"crossing":{"at":"0","port":"sut","type":"job_request","value":{"job":"7"}},"direction":"output","kind":"crossing"}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"1000000","kind":"timer-started","timer":"deadline"}}
+{"kind":"record","record":{"at":"100","component":"mtc","kind":"verdict-set","verdict":"error"}}
+{"kind":"record","record":{"at":"100","kind":"test-case-ended","verdict":"error"}}
+{"crossings":"1","error":{"cause":"guard","detail":"the test case did not end within 100 microseconds"},"kind":"end","outcome":"verdict","records":"6","verdict":"error"}

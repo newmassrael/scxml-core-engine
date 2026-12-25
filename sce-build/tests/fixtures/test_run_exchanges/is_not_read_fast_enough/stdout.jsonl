@@ -1,0 +1,4 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}
+{"clock":"real","kind":"started","test_case":"answers_the_job"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"at":"0","crossings":"0","failure":{"class":"frames-not-taken","detail":"the manager had not taken the frames that fill the bound of 103 bytes"},"kind":"end","lost":"4","outcome":"failed","records":"1"}

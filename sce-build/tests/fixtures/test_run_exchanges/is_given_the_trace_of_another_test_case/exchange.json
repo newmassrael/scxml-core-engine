@@ -1,0 +1,11 @@
+{
+  "says": "The trace to replay is of another test case of the suite.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "trace-unfit" }
+}

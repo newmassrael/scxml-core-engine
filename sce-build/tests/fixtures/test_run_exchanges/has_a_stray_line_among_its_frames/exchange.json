@@ -1,0 +1,11 @@
+{
+  "says": "Something printed a line of its own on the standard output.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [5] },
+  "concludes": { "outcome": "failed", "failure": "stream-broken" }
+}

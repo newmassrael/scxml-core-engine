@@ -1,0 +1,11 @@
+{
+  "says": "A frame is missing from the middle of the stream: each line is a frame, and the counts of the `end` frame are not those of the stream.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "stream-broken" }
+}

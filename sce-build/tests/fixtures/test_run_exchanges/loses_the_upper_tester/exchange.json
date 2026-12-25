@@ -1,0 +1,11 @@
+{
+  "says": "The upper tester is lost in the middle of a test case: what was recorded until then stands, and there is no verdict, though a component had set one.",
+  "suite": "job_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the first message, hands the run the input of the trace of `completes_in_time` at 1000, and answers its next wait with the failure `upper-tester-lost`.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "upper-tester-lost" }
+}

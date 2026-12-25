@@ -1,0 +1,1 @@
+{"parameters":{},"protocol":"sce-test-run.v1","replay":{"inputs":[],"schema":"sce-test-trace.v1","suite":"boundary_suite","test_case":"sets_no_verdict"},"request":"run","test_case":"sets_no_verdict","world":[]}

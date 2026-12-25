@@ -1,0 +1,11 @@
+{
+  "says": "The adapter faults in the program, which the main catches and says.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the request and faults (a panic, an exception nothing takes) in its first wait.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "program-fault" }
+}

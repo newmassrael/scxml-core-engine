@@ -1,0 +1,11 @@
+{
+  "says": "The adapter does not reach the upper tester, so the test case never starts.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "The factory of adapters returns the failure `upper-tester-unreachable`.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "upper-tester-unreachable" }
+}

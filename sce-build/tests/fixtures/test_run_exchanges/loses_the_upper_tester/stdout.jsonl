@@ -1,0 +1,18 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"job_suite","source_hash":"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"}}
+{"clock":"real","kind":"started","test_case":"completes_in_time"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"job_tester"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}}}
+{"crossing":{"at":"0","port":"sut","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}},"direction":"output","kind":"crossing"}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"2000000","kind":"timer-started","timer":"deadline"}}
+{"kind":"record","record":{"at":"0","component":"helper","kind":"component-created","type":"helper"}}
+{"crossing":{"at":"1000","port":"sut","type":"job_status","value":{"codes":["3","9","4"],"count":"1","elapsed_ms":"120","tag":"2"}},"direction":"input","kind":"crossing"}
+{"kind":"record","record":{"at":"1000","component":"mtc","kind":"message-detected","port":"sut","type":"job_status","value":{"codes":["3","9","4"],"count":"1","elapsed_ms":"120","tag":"2"}}}
+{"kind":"record","record":{"at":"1000","component":"mtc","kind":"message-received","port":"sut","type":"job_status","value":{"codes":["3","9","4"],"count":"1","elapsed_ms":"120","tag":"2"}}}
+{"kind":"record","record":{"at":"1000","component":"mtc","kind":"timer-stopped","timer":"deadline"}}
+{"kind":"record","record":{"at":"1000","component":"mtc","kind":"message-sent","port":"ctl","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}}}
+{"kind":"record","record":{"at":"1000","component":"mtc","duration_us":"500000","kind":"timer-started","timer":"settle"}}
+{"kind":"record","record":{"at":"1000","component":"helper","kind":"message-received","port":"ctl","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}}}
+{"kind":"record","record":{"at":"1000","component":"helper","kind":"verdict-set","verdict":"pass"}}
+{"kind":"record","record":{"at":"1000","component":"helper","kind":"component-done","verdict":"pass"}}
+{"at":"1000","crossings":"2","failure":{"class":"upper-tester-lost","detail":"the upper tester closed its connection"},"kind":"end","lost":"0","outcome":"failed","records":"13"}

@@ -1,0 +1,15 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}
+{"clock":"virtual","kind":"started","test_case":"keeps_a_ptc"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"ptc_keeper"}}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"10000","kind":"timer-started","timer":"patience"}}
+{"kind":"record","record":{"at":"0","component":"idler","kind":"component-created","type":"idler"}}
+{"kind":"record","record":{"at":"0","component":"idler","kind":"verdict-set","verdict":"inconc"}}
+{"kind":"record","record":{"at":"10000","component":"mtc","kind":"timer-timed-out","timer":"patience"}}
+{"kind":"record","record":{"at":"10000","component":"idler","kind":"component-killed"}}
+{"kind":"record","record":{"at":"10000","component":"mtc","duration_us":"5000","kind":"timer-started","timer":"linger"}}
+{"kind":"record","record":{"at":"15000","component":"mtc","kind":"timer-timed-out","timer":"linger"}}
+{"kind":"record","record":{"at":"15000","component":"mtc","kind":"verdict-set","verdict":"pass"}}
+{"kind":"record","record":{"at":"15000","component":"mtc","kind":"component-done","verdict":"pass"}}
+{"kind":"record","record":{"at":"15000","kind":"test-case-ended","verdict":"inconc"}}
+{"crossings":"0","kind":"end","outcome":"verdict","records":"12","verdict":"inconc"}

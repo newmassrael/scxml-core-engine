@@ -1,0 +1,11 @@
+{
+  "says": "A suite says its features, its module parameters and its test cases, and the manager has closed its end of the input before the answer: nothing runs, so nothing is stopped.",
+  "suite": "job_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": 1,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "described" }
+}

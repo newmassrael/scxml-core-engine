@@ -1,0 +1,11 @@
+{
+  "says": "The stream ends cleanly and the process ends with status 0, after a record that says the test case ended with `pass`. No `end` frame: no verdict.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "no-end-frame" }
+}

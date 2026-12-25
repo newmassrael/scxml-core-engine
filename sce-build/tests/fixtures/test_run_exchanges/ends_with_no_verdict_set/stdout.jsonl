@@ -1,0 +1,8 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"boundary_suite","source_hash":"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"}}
+{"clock":"virtual","kind":"started","test_case":"sets_no_verdict"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"no_verdict_setter"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"verdict-set","verdict":"none"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-done","verdict":"none"}}
+{"kind":"record","record":{"at":"0","kind":"test-case-ended","verdict":"none"}}
+{"crossings":"0","kind":"end","outcome":"verdict","records":"5","verdict":"none"}

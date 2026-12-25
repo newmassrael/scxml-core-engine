@@ -1,0 +1,11 @@
+{
+  "says": "The `end` frame says `pass` and the process does not end, so the manager kills it.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "signal": "SIGKILL", "by": "manager" },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "exit-disagrees" }
+}

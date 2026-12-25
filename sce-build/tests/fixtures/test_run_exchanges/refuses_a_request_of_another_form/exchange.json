@@ -1,0 +1,11 @@
+{
+  "says": "A request with a member of no request, one left out and one of another form is refused by name and nothing was started: an instruction is not ignored.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [1], "stdout": [] },
+  "concludes": { "outcome": "refused" }
+}

@@ -1,0 +1,11 @@
+{
+  "says": "A run on the real clock whose bound is one byte short of its second record: the record finds no room whatever the manager reads, the run ends at the next boundary of a round, and the four frames it made from there on are counted and not written.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the request and never answers.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "frames-not-taken" }
+}

@@ -1,0 +1,11 @@
+{
+  "says": "The input of a waiting run ends, as it does when the manager dies: the run is stopped.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the request, never answers, and wakes when the run is ended.",
+  "stdin_after": [1],
+  "input_ends_after": 7,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "stopped" }
+}

@@ -1,0 +1,11 @@
+{
+  "says": "The adapter cannot hand on what the test case sends. The macrostep that sent it runs to its end, and the run ends at the next boundary of a round.",
+  "suite": "runtime_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Returns the failure `adapter-failed` of the system port `sut` from the first send.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "adapter-failed" }
+}

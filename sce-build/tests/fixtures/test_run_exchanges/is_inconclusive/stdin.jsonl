@@ -1,0 +1,1 @@
+{"parameters":{},"protocol":"sce-test-run.v1","replay":{"inputs":[],"schema":"sce-test-trace.v1","suite":"runtime_suite","test_case":"keeps_a_ptc"},"request":"run","test_case":"keeps_a_ptc","world":["ptcs","removal"]}

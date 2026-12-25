@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-test-run-request.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE test run request (wire schema v1)",
+  "description": "One line of the protocol sce-test-run.v1 (docs/adr/0247) that a test manager writes on the standard input of a test suite's executable. The place of the operations TCI's test management interface has the manager call (ETSI ES 201 873-6). The other direction, what the executable writes on its standard output, is schemas/sce-test-run-frame.v1.schema.json. One process serves one request: the first line is a `describe`, a `check` or a `run`, and the only line that may follow it is a `stop`, while a `run` is on. The end of the standard input during a `run` is a stop as well, so a manager keeps its end open until it has read the `end` frame. A line is one JSON object of UTF-8 ended by a line feed, in any spelling JSON allows, and holds no number: an integer is the text of its decimal digits. Unlike a frame, a request is read whole or refused: a member the executable does not know is an instruction it cannot obey, so it refuses the request and names the member. Values travel here and never on a command line or in the environment, which other processes can read. Whether a world, a test case or a value fits the suite is judged by the executable, which answers with every refusal at once. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "oneOf": [
+    { "$ref": "#/definitions/describe" },
+    { "$ref": "#/definitions/check" },
+    { "$ref": "#/definitions/run" },
+    { "$ref": "#/definitions/stop" }
+  ],
+  "definitions": {
+    "protocol": {
+      "description": "The protocol the request is of, one of those the executable's `hello` names.",
+      "const": "sce-test-run.v1"
+    },
+    "name": {
+      "description": "The name of a test case, a feature or a module parameter, as the `suite` frame gives it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "world": {
+      "description": "The features that hold of the system under test, each once; the empty list where none does. A feature stands with every feature it requires (docs/adr/0057).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/name" }
+    },
+    "parameters": {
+      "description": "The values given in place of the module parameters' defaults, by name, each in the canonical form of the profile's types (docs/SCE_TEST_PROFILE.md section 12.5): an integer the text of its digits, a bool a truth value, a value of an enum the name of its variant, a text a text, a byte string its octets in upper-case hex. The empty object where every default stands. A value of a declared parameter the test case does not read is judged like any other and is not a mistake.",
+      "type": "object",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "type": ["string", "boolean"] }
+    },
+    "describe": {
+      "description": "Asks for the `suite` frame, each test case marked as the world selects it.",
+      "type": "object",
+      "required": ["protocol", "request", "world"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "$ref": "#/definitions/protocol" },
+        "request": { "const": "describe" },
+        "world": { "$ref": "#/definitions/world" }
+      }
+    },
+    "check": {
+      "description": "Asks whether a `run` of each of these test cases with this world and these values would be refused, and starts nothing. A campaign is judged by one check before its first test case.",
+      "type": "object",
+      "required": ["protocol", "request", "world", "test_cases", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "$ref": "#/definitions/protocol" },
+        "request": { "const": "check" },
+        "world": { "$ref": "#/definitions/world" },
+        "test_cases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/name" }
+        },
+        "parameters": { "$ref": "#/definitions/parameters" }
+      }
+    },
+    "run": {
+      "description": "Runs one test case. The request is judged as a `check` judges it before anything is started.",
+      "type": "object",
+      "required": ["protocol", "request", "world", "test_case", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "$ref": "#/definitions/protocol" },
+        "request": { "const": "run" },
+        "world": { "$ref": "#/definitions/world" },
+        "test_case": { "$ref": "#/definitions/name" },
+        "parameters": { "$ref": "#/definitions/parameters" },
+        "replay": {
+          "description": "A recorded trace of the test case, which a trace player hands the run in place of the executable's own system adapter, on the virtual clock. One that does not fit the test case is a failure of the test system, not a refusal: it stands where the test bed does.",
+          "$ref": "sce-test-trace.v1.schema.json"
+        },
+        "buffer_bytes": {
+          "description": "The most bytes of record and crossing frames that may wait for the manager to read them, as the text of its digits. 16777216 where it is left out.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "stop": {
+      "description": "Ends the run before its test case ends. Obeyed at the next place the run looks for a stop (docs/SCE_TEST_PROFILE.md section 12.4); a test case that has ended by then has its verdict.",
+      "type": "object",
+      "required": ["request"],
+      "additionalProperties": false,
+      "properties": {
+        "request": { "const": "stop" }
+      }
+    }
+  }
+}
