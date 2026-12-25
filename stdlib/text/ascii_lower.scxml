@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/text/ascii_lower.scxml: a text of at most N bytes with each of its
+  letters A-Z in lower case and every other character as it stands.
+
+  Two texts are one without regard to the case of their ASCII letters exactly
+  when this gives one text for both, which is how a protocol compares a name it
+  calls case insensitive. A letter outside ASCII keeps its case: folding those
+  needs the Unicode data, and a protocol that asks for them names its own
+  profile.
+
+  Generic over the bound N (docs/adr/0166, docs/adr/0192): an import names it with
+  &lt;sce:bound-arg name="N"/&gt;. The text returned holds as many bytes as the one
+  taken, so none is cut. The text is read by its UTF-8 bytes, each character put
+  together from its lead byte and those that follow.
+
+  "" is "", "userName" is "username", "ÅB" is "Åb".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="ascii_lower" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="text" type="string[$N]"/>
+    <sce:return type="string[$N]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[$N]"/>
+    <sce:var name="n" type="uint32" init="len(text)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <!-- A pass for each character: at most N (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; n" max-iter="$N">
+      <sce:var name="lead" type="uint32" init="text[i]"/>
+      <!-- How many bytes follow the lead, and the bits it gives itself. -->
+      <sce:var name="more" type="uint32" init="lead &lt; 192 ? 0 : (lead &lt; 224 ? 1 : (lead &lt; 240 ? 2 : 3))"/>
+      <sce:var name="c" type="uint32" init="more === 0 ? lead : (more === 1 ? lead &amp; 31 : (more === 2 ? lead &amp; 15 : lead &amp; 7))"/>
+      <sce:while cond="more &gt; 0" max-iter="3">
+        <sce:assign target="i" expr="i + 1"/>
+        <sce:var name="next" type="uint32" init="text[i]"/>
+        <sce:assign target="c" expr="(c &lt;&lt; 6) | (next &amp; 63)"/>
+        <sce:assign target="more" expr="more - 1"/>
+      </sce:while>
+      <sce:if cond="c &gt;= 65 &amp;&amp; c &lt;= 90">
+        <sce:assign target="c" expr="c + 32"/>
+      </sce:if>
+      <sce:append target="out" expr="c"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
