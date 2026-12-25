@@ -72,6 +72,11 @@ fn a_wire_param_reads_the_same_whoever_sent_it() {
             "{\"k\":\"v\"}",
         ), // was "{[\"k\"] = \"v\"}"
         (ScriptValue::Dom("<r><c/></r>".into()), "<r><c/></r>"),
+        // The text of the value itself, whose digits no number type of the enum holds.
+        (
+            ScriptValue::Json("{\"n\":1234567890123456789012345}".into()),
+            "{\"n\":1234567890123456789012345}",
+        ),
     ];
 
     for (value, expected) in rows {

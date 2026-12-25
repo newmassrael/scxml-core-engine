@@ -284,6 +284,9 @@ fn script_value_to_lua(lua: &Lua, val: &ScriptValue) -> LuaResult<LuaValue> {
         ScriptValue::Dom(xml) => {
             Ok(push_xml_as_userdata(lua, xml.as_str())?.unwrap_or(LuaValue::Nil))
         }
+        // A JSON value by its text is read as event data is, by the engine's
+        // one reader of JSON, each number the number the script would read.
+        ScriptValue::Json(text) => Ok(json_to_lua_value(lua, text).unwrap_or(LuaValue::Nil)),
     }
 }
 

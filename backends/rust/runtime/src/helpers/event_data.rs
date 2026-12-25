@@ -88,6 +88,8 @@ pub fn script_value_to_json(value: &ScriptValue) -> String {
         // The data model reads XML into a DOM at the *receiving* end, from
         // the document text — so a DOM that reaches here crosses as that text.
         ScriptValue::Dom(xml) => format!("\"{}\"", escape_json_string(xml)),
+        // Already the JSON of the value, each number in its own digits.
+        ScriptValue::Json(text) => text.clone(),
     }
 }
 
@@ -139,7 +141,9 @@ pub fn script_value_to_wire_string(value: &ScriptValue) -> String {
         // The receiving end reads XML from document text (§scxml-B-2), so a
         // DOM crosses as that text rather than as a quoted JSON string.
         ScriptValue::Dom(xml) => xml.clone(),
-        ScriptValue::Array(_) | ScriptValue::Object(_) => script_value_to_json(value),
+        ScriptValue::Array(_) | ScriptValue::Object(_) | ScriptValue::Json(_) => {
+            script_value_to_json(value)
+        }
     }
 }
 

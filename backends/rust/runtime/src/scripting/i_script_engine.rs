@@ -43,6 +43,11 @@ pub enum ScriptValue {
     /// Opaque DOM reference (§scxml-B-2 — XML datamodel support).
     /// Stored as the original XML string; the script engine parses on demand.
     Dom(String),
+    /// A JSON value by its own text, which is written where it stands as it is: what a machine
+    /// holds of a value whose shape no schema declares (docs/adr/0163, "Amendment (2026-12-25)",
+    /// A6), whose numbers no other variant holds every digit of. The text is one JSON value; a
+    /// script engine that is handed one parses it.
+    Json(String),
 }
 
 impl ScriptValue {
@@ -56,6 +61,11 @@ impl ScriptValue {
             ScriptValue::Double(f) => *f != 0.0 && !f.is_nan(),
             ScriptValue::String(s) => !s.is_empty(),
             ScriptValue::Array(_) | ScriptValue::Object(_) | ScriptValue::Dom(_) => true,
+            // What the value it says is: ECMAScript reads the text's one value.
+            ScriptValue::Json(text) => match text.trim() {
+                "null" | "false" | "\"\"" => false,
+                text => !text.parse::<f64>().is_ok_and(|number| number == 0.0),
+            },
         }
     }
 }
