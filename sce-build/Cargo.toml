@@ -2920,5 +2920,12 @@ name = "a_compiled_machine_is_printed_with_its_slots_and_its_in_answers"
 path = "tests/a_compiled_machine_is_printed_with_its_slots_and_its_in_answers.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate --extern` for each crate it compiles (docs/adr/0174,
+# amended 2026-12-22), so it carries the `cli` gate.
+[[test]]
+name = "a_codec_of_another_crate_is_named_by_its_path"
+path = "tests/a_codec_of_another_crate_is_named_by_its_path.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

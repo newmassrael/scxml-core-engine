@@ -110,12 +110,20 @@ struct Coincidence {
     why: &'static str,
 }
 
-const COINCIDENCES: &[Coincidence] = &[Coincidence {
-    path: "tools/reference-oracles/davx5_sync.py",
-    line_contains: "statuses = [",
-    why: "the HTTP status codes a CalDAV client is answered with; several of them are \
+const COINCIDENCES: &[Coincidence] = &[
+    Coincidence {
+        path: "tools/reference-oracles/davx5_sync.py",
+        line_contains: "statuses = [",
+        why: "the HTTP status codes a CalDAV client is answered with; several of them are \
               also W3C test numbers",
-}];
+    },
+    Coincidence {
+        path: "backends/rust/host-features/src/exchange.rs",
+        line_contains: "for status in [200, 400,",
+        why: "the HTTP status codes an exchange is not repeated for (docs/adr/0150, D6); \
+              several of them are also W3C test numbers",
+    },
+];
 
 /// One run of registry ids: where it starts and the ids it names.
 #[derive(Debug)]
