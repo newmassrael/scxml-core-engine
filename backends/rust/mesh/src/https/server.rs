@@ -56,8 +56,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::convert::Infallible;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -65,13 +64,10 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::Full;
 use hyper::body::Incoming;
-use hyper::header::{
-    HeaderName, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE as CONTENT_TYPE_NAME, HOST,
-};
+use hyper::header::{HeaderName, HeaderValue, CONTENT_TYPE as CONTENT_TYPE_NAME, HOST};
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, Semaphore};
@@ -81,8 +77,10 @@ use sce_rust_crypto::ed25519::PUBLIC_KEY_BYTES;
 use sce_rust_metrics::{AuthenticatorKind, Counter, Gauge, Metrics, ResponseStatus, ServerShed};
 
 use super::freshness::{Freshness, FRESH_HEADER, USE_FRESH};
+pub use super::front::address_key;
+use super::front::{self, credential, declares_more, unix_millis, whole_body, Came, Front, NoBody};
 use super::principal::{Confirming, Edge as PersonEdge, IdentityProof, Login, Proved};
-use super::rate::{client_address, is_trusted, retry_seconds, Cidr, Edge, Verdict};
+use super::rate::{retry_seconds, Cidr, Edge, Verdict};
 pub use super::signature::ResponseSigner;
 use super::signature::{
     content_digest, digest_matches, key_of_offer, target_uri, Answered, Field, RequestSignature,
@@ -181,6 +179,21 @@ pub struct ServerSettings {
 
 /// deploy.yaml's `max_clients` when the binding sets none (docs/adr/0109, D1).
 pub const DEFAULT_MAX_CLIENTS: usize = 100_000;
+
+impl ServerSettings {
+    /// What the server's front holds its connections and exchanges to ([`super::front`]).
+    fn front(&self) -> front::Bounds {
+        front::Bounds {
+            handshake_timeout: self.handshake_timeout,
+            header_timeout: self.header_timeout,
+            max_connections: self.max_connections,
+            max_connections_per_address: self.max_connections_per_address,
+            max_exchanges: self.max_exchanges,
+            rates: self.rates,
+            trusted_proxies: self.trusted_proxies.clone(),
+        }
+    }
+}
 
 impl Default for ServerSettings {
     fn default() -> Self {
@@ -873,22 +886,13 @@ struct Shared {
     is_bound: Box<dyn Fn(&str) -> bool + Send + Sync>,
     host: Arc<dyn ServerHost>,
     mailboxes: Arc<Mailboxes>,
-    exchanges: AtomicUsize,
+    /// What it accepts and from whom: its connections, the exchanges in flight, the edge's
+    /// limiters, its stop and what it reports to ([`super::front`]).
+    front: Arc<Front>,
     /// The last checkpoint the host reported durable ([`HttpsServer::durable`]), and the signal
     /// an exchange waiting for one wakes on.
     durable_through: AtomicU64,
     durable_reported: Notify,
-    /// The connections open, and how many come from each address ([`address_key`]).
-    connections: Mutex<Connections>,
-    /// The edge's limiters (docs/adr/0109, D2), and the moment their clock counts from.
-    edge: Mutex<Edge>,
-    started: Instant,
-    /// Set by [`HttpsServer::stop`] (docs/adr/0109, D10): every new exchange is answered `503`
-    /// with `Retry-After`, and the signal ends the accept loop and every held exchange.
-    stopping: AtomicBool,
-    stopped: Notify,
-    /// What the server reports to (docs/adr/0109, D16).
-    metrics: Arc<dyn Metrics>,
     /// The members of the open machines the server binds the instances of
     /// ([`HttpsServer::keep_members`]).
     members: OnceLock<OpenMembers>,
@@ -918,22 +922,17 @@ struct Principals {
 }
 
 impl Shared {
-    /// Milliseconds since the server started: the clock the edge's limiters read.
-    fn now_ms(&self) -> i64 {
-        i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)
-    }
-
     /// Load shed for `reason` (SCE_MESH.md section 22.4): `status`, a `429` or `503`, with
     /// `Retry-After` asking for `wait`, reported as a shed of its reason (docs/adr/0109, D16).
     fn shed(&self, reason: ServerShed, status: ResponseStatus, wait: Duration) -> Answer {
-        self.metrics.count(Counter::ServerSheds { reason }, 1);
+        self.front.shed(reason);
         shed(status, wait)
     }
 
     /// A `401` naming the authenticator's scheme, reported as a failure of the authenticator
     /// (docs/adr/0109, D16).
     fn unauthorized(&self) -> Answer {
-        self.metrics.count(
+        self.front.metrics().count(
             Counter::AuthenticationFailures {
                 authenticator: self.authenticator.kind(),
             },
@@ -966,86 +965,7 @@ impl Shared {
 
     /// Ask the edge `judge` at the server's clock.
     fn edge<T>(&self, judge: impl FnOnce(&mut Edge, i64) -> T) -> T {
-        let now = self.now_ms();
-        judge(&mut self.edge.lock().expect(HELD), now)
-    }
-}
-
-/// The connections a server holds open (docs/adr/0109, D1).
-#[derive(Default)]
-struct Connections {
-    open: usize,
-    by_address: HashMap<IpAddr, usize>,
-}
-
-/// The key a remote address is counted and limited by (docs/adr/0109, D1 and D2): an IPv4
-/// address as it is, an IPv6 address by its /64, the block one subscriber is given, so a client
-/// does not escape a bound by moving within its own block. An IPv4 address mapped into IPv6 is
-/// the IPv4 address.
-pub fn address_key(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V4(_) => address,
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => {
-                let mut segments = v6.segments();
-                segments[4..].fill(0);
-                IpAddr::V6(std::net::Ipv6Addr::from(segments))
-            }
-        },
-    }
-}
-
-/// A connection counted open, released when it closes.
-struct Open {
-    shared: Arc<Shared>,
-    /// The address it is counted under, `None` for a trusted proxy's.
-    address: Option<IpAddr>,
-}
-
-impl Open {
-    /// Count a connection from `address` open, unless the server holds `max_connections`, or
-    /// `max_connections_per_address` from its address ([`address_key`]): the bound it met then.
-    fn admit(shared: &Arc<Shared>, address: IpAddr) -> Result<Open, ServerShed> {
-        let settings = &shared.settings;
-        // A trusted proxy carries many clients on its connections: it is held to the server's
-        // bound alone.
-        let counted =
-            (!is_trusted(&settings.trusted_proxies, address)).then(|| address_key(address));
-        let mut connections = shared.connections.lock().expect(HELD);
-        let from_address = counted
-            .and_then(|key| connections.by_address.get(&key).copied())
-            .unwrap_or(0);
-        if connections.open >= settings.max_connections {
-            return Err(ServerShed::MaxConnections);
-        }
-        if counted.is_some() && from_address >= settings.max_connections_per_address {
-            return Err(ServerShed::MaxConnectionsPerAddress);
-        }
-        connections.open += 1;
-        if let Some(key) = counted {
-            connections.by_address.insert(key, from_address + 1);
-        }
-        Ok(Open {
-            shared: Arc::clone(shared),
-            address: counted,
-        })
-    }
-}
-
-impl Drop for Open {
-    fn drop(&mut self) {
-        let mut connections = self.shared.connections.lock().expect(HELD);
-        connections.open = connections.open.saturating_sub(1);
-        let Some(address) = self.address else {
-            return;
-        };
-        if let Entry::Occupied(mut count) = connections.by_address.entry(address) {
-            *count.get_mut() -= 1;
-            if *count.get() == 0 {
-                count.remove();
-            }
-        }
+        self.front.edge(judge)
     }
 }
 
@@ -1095,7 +1015,7 @@ impl HttpsServer {
             clients: Mutex::new(HashMap::new()),
             durable: OnceLock::new(),
         });
-        let settings_rates = settings.rates;
+        let front = Arc::new(Front::new(settings.front(), metrics));
         Ok(HttpsServer {
             shared: Arc::new(Shared {
                 settings,
@@ -1105,15 +1025,9 @@ impl HttpsServer {
                 is_bound: Box::new(is_bound),
                 host: Arc::new(host),
                 mailboxes,
-                exchanges: AtomicUsize::new(0),
+                front,
                 durable_through: AtomicU64::new(0),
                 durable_reported: Notify::new(),
-                connections: Mutex::new(Connections::default()),
-                edge: Mutex::new(Edge::new(&settings_rates)),
-                started: Instant::now(),
-                stopping: AtomicBool::new(false),
-                stopped: Notify::new(),
-                metrics,
                 members: OnceLock::new(),
                 principals: OnceLock::new(),
                 subscriptions: OnceLock::new(),
@@ -1131,7 +1045,7 @@ impl HttpsServer {
     /// (`tokio::task::spawn_blocking`).
     pub fn health(&self) -> Health {
         let shared = &self.shared;
-        let stopping = shared.stopping.load(Ordering::SeqCst);
+        let stopping = shared.front.is_stopping();
         let outboxes = shared
             .mailboxes
             .durable
@@ -1145,7 +1059,7 @@ impl HttpsServer {
             .is_none_or(|pins| pins.pinned("").is_ok());
         Health {
             accepting: !stopping,
-            stopping: stopping && shared.exchanges.load(Ordering::Acquire) > 0,
+            stopping: stopping && shared.front.in_flight() > 0,
             store_reachable: outboxes && pins,
         }
     }
@@ -1231,18 +1145,7 @@ impl HttpsServer {
     /// carried is still handed to the host, which answers it as it stands; the host stops its
     /// pool after this (`Pool::stop`).
     pub async fn stop(&self, within: Duration) -> bool {
-        self.shared.stopping.store(true, Ordering::SeqCst);
-        self.shared.stopped.notify_waiters();
-        let until = tokio::time::Instant::now() + within;
-        loop {
-            if self.shared.exchanges.load(Ordering::Acquire) == 0 {
-                return true;
-            }
-            if tokio::time::Instant::now() >= until {
-                return false;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        self.shared.front.stop(within).await
     }
 
     /// The transport the host builds its endpoint on.
@@ -1295,72 +1198,7 @@ impl HttpsServer {
             let server = self.clone();
             async move { server.watch_absence().await }
         }));
-        let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
-        // The scheme a request's target URI is read in (`@target-uri`, SCE_MESH.md section
-        // 22.9): `http` only for the loopback test that serves without TLS.
-        let scheme = if acceptor.is_some() { "https" } else { "http" };
-        let handshake_timeout = self.shared.settings.handshake_timeout;
-        let error = loop {
-            // docs/adr/0109, D10: a stop ends the accept loop; the signal is enabled before the
-            // flag is read, so a stop between the two is not missed.
-            let stopped = self.shared.stopped.notified();
-            tokio::pin!(stopped);
-            stopped.as_mut().enable();
-            if self.shared.stopping.load(Ordering::SeqCst) {
-                break std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "the server was stopped",
-                );
-            }
-            let accepted = tokio::select! {
-                accepted = listener.accept() => accepted,
-                _ = &mut stopped => continue,
-            };
-            let (stream, remote) = match accepted {
-                Ok(accepted) => accepted,
-                Err(error) => break error,
-            };
-            let open = match Open::admit(&self.shared, remote.ip()) {
-                Ok(open) => open,
-                Err(reason) => {
-                    // docs/adr/0109, D16: a connection closed at accept is a shed of its bound.
-                    self.shared
-                        .metrics
-                        .count(Counter::ServerSheds { reason }, 1);
-                    drop(stream);
-                    continue;
-                }
-            };
-            let server = self.clone();
-            let acceptor = acceptor.clone();
-            tokio::spawn(async move {
-                // Held for as long as the connection is served.
-                let _open = open;
-                match acceptor {
-                    Some(acceptor) => {
-                        let handshake =
-                            tokio::time::timeout(handshake_timeout, acceptor.accept(stream)).await;
-                        let Ok(Ok(stream)) = handshake else {
-                            return;
-                        };
-                        let certificate = stream
-                            .get_ref()
-                            .1
-                            .peer_certificates()
-                            .and_then(|chain| chain.first())
-                            .map(|certificate| certificate.as_ref().to_vec());
-                        server
-                            .serve_from(stream, certificate, Some(remote.ip()), scheme)
-                            .await;
-                    }
-                    None => {
-                        server
-                            .serve_from(stream, None, Some(remote.ip()), scheme)
-                            .await
-                    }
-                }
-            });
-        };
+        let error = front::serve(self.clone(), listener, tls).await;
         drop(watcher);
         error
     }
@@ -1382,7 +1220,7 @@ impl HttpsServer {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        self.serve_from(stream, certificate, None, "https").await;
+        self.serve_from(stream, certificate, None).await;
     }
 
     /// [`serve_connection`](Self::serve_connection) for a connection from `remote`: its
@@ -1392,46 +1230,19 @@ impl HttpsServer {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        self.serve_from(stream, certificate, Some(remote), "https")
-            .await;
+        self.serve_from(stream, certificate, Some(remote)).await;
     }
 
-    async fn serve_from<S>(
-        &self,
-        stream: S,
-        certificate: Option<Vec<u8>>,
-        remote: Option<IpAddr>,
-        scheme: &'static str,
-    ) where
+    async fn serve_from<S>(&self, stream: S, certificate: Option<Vec<u8>>, remote: Option<IpAddr>)
+    where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let shared = Arc::clone(&self.shared);
-        let certificate = certificate.map(Arc::new);
-        let service = hyper::service::service_fn(move |request| {
-            let shared = Arc::clone(&shared);
-            let certificate = certificate.clone();
-            async move {
-                let metrics = Arc::clone(&shared.metrics);
-                let answered = exchange(shared, request, certificate, remote, scheme).await;
-                // docs/adr/0109, D16: every exchange the server answers, by the status of its
-                // answer, counted before the answer leaves.
-                metrics.count(
-                    Counter::ServerExchanges {
-                        status: answered.status,
-                    },
-                    1,
-                );
-                Ok::<_, Infallible>(answered.response)
-            }
-        });
-        let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
-        builder
-            .http1()
-            .timer(TokioTimer::new())
-            .header_read_timeout(self.shared.settings.header_timeout);
-        let _ = builder
-            .serve_connection(TokioIo::new(stream), service)
-            .await;
+        let came = Came {
+            certificate: certificate.map(Arc::new),
+            remote,
+            scheme: "https",
+        };
+        front::serve_stream(self.clone(), stream, came).await;
     }
 
     /// Tell the host, once per edge, of every ready client whose last exchange ended longer ago
@@ -1485,6 +1296,26 @@ impl HttpsServer {
                 subscriptions.keep_only(&present);
             }
         }
+    }
+}
+
+impl front::Behind for HttpsServer {
+    fn front(&self) -> &Arc<Front> {
+        &self.shared.front
+    }
+
+    async fn answer(self, request: Request<Incoming>, came: Came) -> Response<Full<Bytes>> {
+        let front = Arc::clone(&self.shared.front);
+        let answered = exchange(self.shared, request, came).await;
+        // docs/adr/0109, D16: every exchange the server answers, by the status of its answer,
+        // counted before the answer leaves.
+        front.metrics().count(
+            Counter::ServerExchanges {
+                status: answered.status,
+            },
+            1,
+        );
+        answered.response
     }
 }
 
@@ -1561,15 +1392,6 @@ impl Holding {
 impl Drop for Holding {
     fn drop(&mut self) {
         self.0.adjust(Gauge::HeldExchanges, -1);
-    }
-}
-
-/// Counts an exchange in flight, server-wide, for as long as it lives.
-struct Counted<'a>(&'a AtomicUsize);
-
-impl Drop for Counted<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -1782,7 +1604,7 @@ fn offered(shared: &Shared, incarnation: u64, answered: Option<&Answered>) -> An
 /// the error `invalid_proof`, reported as a failed authentication. Nothing was written, and the
 /// offer stands, until it runs out, for a good one.
 fn unproved(shared: &Shared) -> Answer {
-    shared.metrics.count(
+    shared.front.metrics().count(
         Counter::AuthenticationFailures {
             authenticator: shared.authenticator.kind(),
         },
@@ -1832,13 +1654,6 @@ fn epoch_header(request: &Request<Incoming>) -> Option<Option<String>> {
     }
 }
 
-/// The credential text after `scheme` in the `Authorization` header.
-fn credential<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let (given, text) = value.split_once(' ')?;
-    given.eq_ignore_ascii_case(scheme).then(|| text.trim())
-}
-
 /// The value of the request header `name` as a signature covers it (RFC 9421 section 2.1):
 /// every line of it, each trimmed, joined by `", "`. `None` when there is none, or a line is not
 /// text.
@@ -1874,15 +1689,6 @@ fn request_target(request: &Request<Incoming>, scheme: &str) -> Option<String> {
         &authority,
         path_and_query,
     )
-}
-
-/// The milliseconds since the Unix epoch on the server's clock: what an outbox is opened and
-/// acknowledged at.
-fn unix_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
 }
 
 /// The seconds since the Unix epoch on the server's clock, which a request's `created` is held
@@ -2012,16 +1818,10 @@ fn admit_key(keys: &KeyPins, claim: &Claim) -> Admission {
 /// One exchange, in the order §mesh-22.3 gives: refused if a status of §mesh-22.4 says so, the
 /// acknowledgement taken, the request's envelopes taken in, then answered with what the mailbox
 /// holds.
-async fn exchange(
-    shared: Arc<Shared>,
-    request: Request<Incoming>,
-    certificate: Option<Arc<Vec<u8>>>,
-    remote: Option<IpAddr>,
-    scheme: &'static str,
-) -> Answer {
+async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -> Answer {
     // docs/adr/0109, D10: a server that is stopping takes nothing in; the client carries what it
     // sent again, to the server that serves next.
-    if shared.stopping.load(Ordering::SeqCst) {
+    if shared.front.is_stopping() {
         return shared.shed(
             ServerShed::Stopping,
             ResponseStatus::ServiceUnavailable,
@@ -2033,18 +1833,7 @@ async fn exchange(
     //
     // docs/adr/0109, D2: every exchange is held to the rate of its remote address, read from
     // `Forwarded` only on a connection from a trusted proxy, before anything else is read of it.
-    let address = remote.map(|peer| {
-        let forwarded = request
-            .headers()
-            .get_all("forwarded")
-            .iter()
-            .filter_map(|value| value.to_str().ok());
-        address_key(client_address(
-            peer,
-            forwarded,
-            &shared.settings.trusted_proxies,
-        ))
-    });
+    let address = shared.front.address(came.remote, request.headers());
     if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.exchange(address, now)) {
         return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
     }
@@ -2064,15 +1853,13 @@ async fn exchange(
     if !(shared.is_bound)(&name) {
         return answer(ResponseStatus::NotFound);
     }
-    if shared.exchanges.fetch_add(1, Ordering::AcqRel) >= settings.max_exchanges {
-        shared.exchanges.fetch_sub(1, Ordering::AcqRel);
+    let Some(_counted) = shared.front.enter() else {
         return shared.shed(
             ServerShed::Concurrency,
             ResponseStatus::ServiceUnavailable,
             settings.retry_after,
         );
-    }
-    let _counted = Counted(&shared.exchanges);
+    };
     // docs/adr/0109, D2: while the failed authentications of the name or of the address are past
     // their rate, the authenticator is not run, so a guess costs the guesser the rate and the
     // server no check. Asked once the exchange has its place among the names being proved, so that
@@ -2082,13 +1869,13 @@ async fn exchange(
         .await
         .expect("the places are never closed");
     if let Verdict::Refused { wait } =
-        shared.edge(|edge, now| edge.may_authenticate(&name, address, now))
+        shared.edge(|edge, now| edge.may_authenticate(Some(&name), address, now))
     {
         return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
     }
     // §mesh-22.9: what a signature covers of the request, read before its body
     // takes it: the target URI, and the acknowledgement and nonce a response's signature answers.
-    let target = request_target(&request, scheme);
+    let target = request_target(&request, came.scheme);
     let answered = match (
         &target,
         header_field(request.headers(), ACK_HEADER),
@@ -2108,7 +1895,7 @@ async fn exchange(
     let claim = Claim {
         name: name.clone(),
         headers: request.headers().clone(),
-        certificate,
+        certificate: came.certificate,
         target,
         max_skew: settings.max_skew,
     };
@@ -2122,7 +1909,7 @@ async fn exchange(
             let _place = place;
             let admission = admit(&shared.authenticator, &claim);
             if matches!(admission, Admission::Refused) {
-                shared.edge(|edge, now| edge.failed(&claim.name, address, now));
+                shared.edge(|edge, now| edge.failed(Some(&claim.name), address, now));
             }
             admission
         }
@@ -2172,12 +1959,7 @@ async fn exchange(
     let Ok(asked) = asked(&request, &name) else {
         return answer(ResponseStatus::BadRequest);
     };
-    let declared = request
-        .headers()
-        .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > settings.max_body_bytes as u64) {
+    if declares_more(request.headers(), settings.max_body_bytes) {
         return answer(ResponseStatus::PayloadTooLarge);
     }
     let typed = request
@@ -2229,19 +2011,17 @@ async fn exchange(
 
     // docs/adr/0109, D1: a body that takes longer than `body_timeout` to arrive whole is answered
     // `408` (RFC 9110, section 15.5.9), and its connection is free again.
-    let collected = tokio::time::timeout(
+    let arrived = whole_body(
+        request.into_body(),
+        settings.max_body_bytes,
         settings.body_timeout,
-        Limited::new(request.into_body(), settings.max_body_bytes).collect(),
     )
     .await;
-    let body = match collected {
-        Err(_) => return answer(ResponseStatus::RequestTimeout),
-        Ok(Ok(collected)) => collected.to_bytes(),
-        Ok(Err(error)) if error.downcast_ref::<LengthLimitError>().is_some() => {
-            return answer(ResponseStatus::PayloadTooLarge);
-        }
-        // The connection ended or broke before the body was whole; nobody reads the answer.
-        Ok(Err(_)) => return answer(ResponseStatus::BadRequest),
+    let body = match arrived {
+        Ok(body) => body,
+        Err(NoBody::TooSlow) => return answer(ResponseStatus::RequestTimeout),
+        Err(NoBody::TooLarge) => return answer(ResponseStatus::PayloadTooLarge),
+        Err(NoBody::Broken) => return answer(ResponseStatus::BadRequest),
     };
     if !body.is_empty() && typed.as_deref() != Some(CONTENT_TYPE) {
         return answer(ResponseStatus::UnsupportedMediaType);
@@ -2251,7 +2031,7 @@ async fn exchange(
     if matches!(shared.authenticator, Authenticator::Key(_))
         && !signed_digest.is_some_and(|digest| digest_matches(&digest, &body))
     {
-        shared.edge(|edge, now| edge.failed(&name, address, now));
+        shared.edge(|edge, now| edge.failed(Some(&name), address, now));
         return shared.unauthorized();
     }
     // §mesh-22.5: the name is pinned to the installation secret's SHA-256, or to the key whose
@@ -2269,7 +2049,7 @@ async fn exchange(
         match held {
             Some(true) => {}
             Some(false) => {
-                shared.edge(|edge, now| edge.failed(&name, address, now));
+                shared.edge(|edge, now| edge.failed(Some(&name), address, now));
                 return shared.unauthorized();
             }
             None => {
@@ -2648,7 +2428,7 @@ async fn exchange(
         notified.as_mut().enable();
         // docs/adr/0109, D10: a stop answers a held exchange at once, with what its mailbox
         // holds.
-        let stopped = shared.stopped.notified();
+        let stopped = shared.front.stopped();
         tokio::pin!(stopped);
         stopped.as_mut().enable();
         let waiting = match &durable_outboxes {
@@ -2674,15 +2454,11 @@ async fn exchange(
             owes = read;
         }
         let owing = !ends.is_empty() || !owes.is_empty();
-        if waiting
-            || owing
-            || shared.stopping.load(Ordering::SeqCst)
-            || tokio::time::Instant::now() >= until
-        {
+        if waiting || owing || shared.front.is_stopping() || tokio::time::Instant::now() >= until {
             break;
         }
         if holding.is_none() {
-            holding = Some(Holding::new(Arc::clone(&shared.metrics)));
+            holding = Some(Holding::new(Arc::clone(shared.front.metrics())));
         }
         tokio::select! {
             _ = &mut notified => {}
@@ -2885,6 +2661,8 @@ pub fn server_tls(
 
 #[cfg(test)]
 mod tests {
+    use core::sync::atomic::{AtomicBool, AtomicUsize};
+
     use super::*;
 
     mod waiting;
@@ -5131,7 +4909,7 @@ mod tests {
     }
 
     /// docs/adr/0109, D16: a connection past `max_connections_per_address` is closed at accept
-    /// and counted as a shed of that bound. Red if `Open::admit` refuses without the bound it met.
+    /// and counted as a shed of that bound. Red if the front refuses without the bound it met.
     #[test]
     fn a_connection_closed_at_accept_is_reported_as_a_shed_of_its_bound() {
         let (
@@ -5204,7 +4982,7 @@ mod tests {
         // A connection the server accepted before its stop, served after it.
         let mut open = std::net::TcpStream::connect(address).expect("a connection");
         assert!(within_five_seconds(|| {
-            server.shared.connections.lock().expect(HELD).open >= 2
+            server.shared.front.connections() >= 2
         }));
 
         assert!(_runtime.block_on(server.stop(Duration::from_secs(5))));
@@ -5297,11 +5075,7 @@ mod tests {
                 let _ = tx.send(port.exchange(request_to(address, alloc::vec![0x01])));
             }
         });
-        assert!(within_five_seconds(|| server
-            .shared
-            .exchanges
-            .load(Ordering::Acquire)
-            == 1));
+        assert!(within_five_seconds(|| server.shared.front.in_flight() == 1));
         assert!(
             !_runtime.block_on(server.stop(Duration::from_millis(100))),
             "the exchange in flight did not end"

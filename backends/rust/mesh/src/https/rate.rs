@@ -156,7 +156,7 @@ impl Edge {
         }
     }
 
-    /// Every exchange, from `address` (an [`super::server::address_key`]), before it is
+    /// Every exchange, from `address` (as `https::server::address_key` names it), before it is
     /// authenticated.
     pub fn exchange(&mut self, address: Option<IpAddr>, now_ms: i64) -> Verdict {
         spend_on(&mut self.address, address.as_ref(), now_ms)
@@ -164,14 +164,19 @@ impl Edge {
 
     /// Whether an exchange of `name` from `address` may reach the authenticator: refused while
     /// the failed authentications of the name or of the address are past their rate, so that a
-    /// guess costs the guesser the rate and the server no check. Spends nothing.
-    pub fn may_authenticate(&self, name: &str, address: Option<IpAddr>, now_ms: i64) -> Verdict {
-        let by_name = self
-            .failed_by_name
-            .as_ref()
-            .map_or(Answer::Admitted, |limiter| {
-                limiter.answer(&String::from(name), now_ms)
-            });
+    /// guess costs the guesser the rate and the server no check. Spends nothing. A client that
+    /// gives no name (`http_api`, whose token is the endpoint's and names nobody) is held by its
+    /// address alone.
+    pub fn may_authenticate(
+        &self,
+        name: Option<&str>,
+        address: Option<IpAddr>,
+        now_ms: i64,
+    ) -> Verdict {
+        let by_name = match (&self.failed_by_name, name) {
+            (Some(limiter), Some(name)) => limiter.answer(&String::from(name), now_ms),
+            _ => Answer::Admitted,
+        };
         let by_address = match (&self.failed_by_address, address) {
             (Some(limiter), Some(address)) => limiter.answer(&address, now_ms),
             _ => Answer::Admitted,
@@ -180,9 +185,11 @@ impl Edge {
     }
 
     /// An exchange of `name` from `address` failed authentication (a `401`): it spends a permit
-    /// of both, so that a run of failures is refused before the authenticator.
-    pub fn failed(&mut self, name: &str, address: Option<IpAddr>, now_ms: i64) {
-        spend_on(&mut self.failed_by_name, Some(&String::from(name)), now_ms);
+    /// of both, so that a run of failures is refused before the authenticator; of the address
+    /// alone where the client gave no name.
+    pub fn failed(&mut self, name: Option<&str>, address: Option<IpAddr>, now_ms: i64) {
+        let name = name.map(String::from);
+        spend_on(&mut self.failed_by_name, name.as_ref(), now_ms);
         spend_on(&mut self.failed_by_address, address.as_ref(), now_ms);
     }
 
@@ -418,23 +425,26 @@ mod tests {
         let elsewhere: IpAddr = "203.0.113.9".parse().unwrap();
         for n in 0..3 {
             assert_eq!(
-                edge.may_authenticate("victim", Some(guesser), n),
+                edge.may_authenticate(Some("victim"), Some(guesser), n),
                 Verdict::Admitted
             );
-            edge.failed("victim", Some(guesser), n);
+            edge.failed(Some("victim"), Some(guesser), n);
         }
-        assert!(edge.may_authenticate("victim", Some(guesser), 10).refused());
+        assert!(edge
+            .may_authenticate(Some("victim"), Some(guesser), 10)
+            .refused());
         assert!(
-            edge.may_authenticate("other", Some(guesser), 10).refused(),
+            edge.may_authenticate(Some("other"), Some(guesser), 10)
+                .refused(),
             "the address is past its rate"
         );
         assert!(
-            edge.may_authenticate("victim", Some(elsewhere), 10)
+            edge.may_authenticate(Some("victim"), Some(elsewhere), 10)
                 .refused(),
             "the name is past its rate"
         );
         assert_eq!(
-            edge.may_authenticate("phone", Some(elsewhere), 10),
+            edge.may_authenticate(Some("phone"), Some(elsewhere), 10),
             Verdict::Admitted,
             "an established client elsewhere is served"
         );
@@ -442,6 +452,33 @@ mod tests {
             edge.client("phone", 10),
             Verdict::Admitted,
             "its rate is off"
+        );
+    }
+
+    /// docs/adr/0238, step 8: a client that gives no name is held by its address alone, and its
+    /// failures spend nothing of a name's. Red if a failure without a name is counted under some
+    /// name every such client shares: one guesser then refuses them all.
+    #[test]
+    fn a_client_without_a_name_is_held_by_its_address_alone() {
+        let rates = EdgeRates {
+            failed_auth: Some(EdgeRate {
+                interval_ms: 60_000,
+                burst: 1,
+            }),
+            ..EdgeRates::NONE
+        };
+        let mut edge = Edge::new(&rates);
+        let guesser: IpAddr = "198.51.100.7".parse().unwrap();
+        let elsewhere: IpAddr = "203.0.113.9".parse().unwrap();
+        edge.failed(None, Some(guesser), 0);
+        assert!(edge.may_authenticate(None, Some(guesser), 1).refused());
+        assert_eq!(
+            edge.may_authenticate(None, Some(elsewhere), 1),
+            Verdict::Admitted
+        );
+        assert_eq!(
+            edge.may_authenticate(Some("phone"), Some(elsewhere), 1),
+            Verdict::Admitted
         );
     }
 

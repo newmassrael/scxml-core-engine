@@ -46,6 +46,8 @@ mod fresh_step;
 #[cfg(test)]
 mod fresh_step_corpus;
 pub mod freshness;
+#[cfg(feature = "https")]
+pub(crate) mod front;
 pub mod principal;
 pub mod principal_conformance;
 pub mod rate;
