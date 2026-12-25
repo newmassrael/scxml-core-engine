@@ -245,6 +245,10 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // variable, made of a text and handed to an algorithm
         // (docs/adr/0149, D3).
         "static_regexp",
+        // ... and a list of a payload that may be absent, measured, indexed and
+        // walked where a test proves it present (docs/adr/0055, section 3;
+        // docs/adr/0086, section 6).
+        "static_optional_list_payload",
     ] {
         assert!(
             lowered.iter().any(|lowered_name| lowered_name == name),

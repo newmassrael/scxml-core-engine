@@ -4605,6 +4605,43 @@ pub(crate) fn optional_form(expr: &TypedExpr) -> Option<OptionalForm<'_>> {
     }
 }
 
+/// The present value of `held`, an optional value a place holds, where the
+/// build has proven it present (docs/adr/0055, section 3), as `target` reads
+/// `x.value` ([`OptionalForm::Proven`]): how a place a walk spells by its path,
+/// the list of a `<foreach>` or a value taken whole, reads one, printed as one
+/// operand the fields read after it stand on.
+///
+/// It is read as a present record is, in place: the walk copies what it is
+/// handed, so the read copies nothing. Rust answers a reference to it, and
+/// every other target the value.
+pub(crate) fn present_place(
+    held: &str,
+    target: ExprTarget,
+) -> Result<crate::forge::composed_lowering::Held, Refusal> {
+    use crate::forge::composed_lowering::Held;
+    let optional = TypedExpr {
+        ty: InferredType::Optional(OptionalElem::Record),
+        ..TypedExpr::new(ExprKind::Raw(held.to_string()))
+    };
+    let read = TypedExpr::new(ExprKind::Member {
+        object: Box::new(optional),
+        property: OPTIONAL_VALUE.to_string(),
+    });
+    let standing = InferredType::Unknown;
+    Ok(match target {
+        ExprTarget::Rust => Held::reference(emit_rust(&read, standing)?.as_operand()),
+        ExprTarget::Cpp => Held::place(emit_cpp(&read, standing)?.as_operand()),
+        ExprTarget::Kotlin => Held::place(kotlin_expr(&read, standing)?.as_operand()),
+        ExprTarget::Go => Held::place(go_expr(&read, standing)?.as_operand()),
+        ExprTarget::C => Held::place(emit_c(&read, standing)?.as_operand()),
+        // A call of the runtime in Swift, and the held value itself in Python
+        // and ECMAScript: each one operand as it is printed.
+        ExprTarget::Swift => Held::place(swift::emit(&read, standing)?.to_string()),
+        ExprTarget::Python => Held::place(emit_python(&read, standing)?.to_string()),
+        ExprTarget::Js => Held::place(emit_js(&read, standing)?.to_string()),
+    })
+}
+
 /// Whether a value of type `got` may stand where `slot` is declared.
 ///
 /// Extended SCXML is typed and admits no implicit coercion, so a value
@@ -15877,12 +15914,25 @@ fn rust_element_by_reference(ty: InferredType) -> Option<RustElement> {
     }
 }
 
+/// Whether the present value of an optional value of type `ty` is read by
+/// reference where the build has proven it present, through the runtime's
+/// `proven_ref`: a record's and a list's, which are not `Copy` and stay with
+/// what holds them. Any other present value is read as it is
+/// ([`rust_optional::proven`]).
+fn rust_present_by_reference(ty: InferredType) -> bool {
+    matches!(
+        ty,
+        InferredType::Optional(OptionalElem::Record | OptionalElem::List(_))
+    )
+}
+
 /// The list `left` an index reads, as the reference `at` and `at_ref` take: a
 /// borrow of the list, or, for a list that is itself an element read by
-/// reference ([`RustElement::Operand`]), that reference.
+/// reference ([`RustElement::Operand`]) or the present value of an optional
+/// list ([`rust_present_by_reference`]), that reference.
 fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
     let emitted = emit_rust(left, InferredType::Unknown)?;
-    let by_reference = matches!(
+    let element = matches!(
         &left.kind,
         ExprKind::Checked {
             op: CheckedOp::Index,
@@ -15890,7 +15940,11 @@ fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
             ..
         }
     ) && rust_element_by_reference(left.ty) == Some(RustElement::Operand);
-    Ok(if by_reference {
+    let present = matches!(
+        optional_form(left),
+        Some(OptionalForm::Proven { subject }) if rust_present_by_reference(subject.ty)
+    );
+    Ok(if element || present {
         emitted
     } else {
         emitted.prefixed(RustUnOp::Ref)
@@ -16249,12 +16303,11 @@ fn rust_optional_form(form: OptionalForm<'_>, whole: &TypedExpr) -> Result<RustE
                 rust_optional::is_absent(view)
             }
         }
-        // A record is read in place, through a borrow, and the member `.f` of the
-        // field read is taken of it: the record that owns text is not `Copy`, and
-        // `x.value` taken whole is no expression (docs/adr/0055, step 9).
-        OptionalForm::Proven { subject }
-            if subject.ty == InferredType::Optional(OptionalElem::Record) =>
-        {
+        // A record and a list are read in place, through a borrow, and the field
+        // `.f`, the length or the element read is taken of it: neither is `Copy`,
+        // and `x.value` taken whole is no expression (docs/adr/0055, step 9;
+        // docs/adr/0086, section 6.1).
+        OptionalForm::Proven { subject } if rust_present_by_reference(subject.ty) => {
             rust_optional::proven_ref_expr(read(subject)?)
         }
         OptionalForm::Proven { subject } => rust_optional::proven(read(subject)?),
@@ -26270,6 +26323,77 @@ mod tests {
         // A place that holds an optional record keeps its own: another takes a copy.
         assert_eq!(owned("other", record), "other.clone()");
         assert_eq!(owned("null", record), "None");
+    }
+
+    /// Rust reads the present list of an optional list through the same borrow, as a
+    /// present record: its length and an element of it are taken of the borrow, so
+    /// the list, which is no `Copy` value, stays in what holds it, and an index
+    /// borrows it no second time (docs/adr/0086, section 6). Turns red if
+    /// `rust_present_by_reference` names a record alone, which takes the list out.
+    #[test]
+    fn rust_measures_and_indexes_a_present_list_through_a_borrow() {
+        let elem = crate::forge::types::ListElem::of(&crate::forge::model::SceType::Uint8)
+            .expect("a list holds a uint8");
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("spare", InferredType::Optional(OptionalElem::List(elem)));
+        // A machine's content receives the failure of an index outside its list.
+        ctx.receives_failures = true;
+        let ctx = ctx.proving(crate::forge::narrowing::proves_written(
+            "spare !== null",
+            true,
+        ));
+        let rust = |expr: &str, expected: InferredType| {
+            transpile_into(expr, ExprTarget::Rust, &ctx, &empty_renames(), expected)
+                .unwrap_or_else(|e| panic!("{expr} lowers for Rust: {e:?}"))
+        };
+        assert_eq!(
+            rust("spare !== null", InferredType::Bool),
+            "spare.is_some()"
+        );
+        assert_eq!(
+            rust("len(spare.value) > 0", InferredType::Bool),
+            "sce_forge_runtime::optional::proven_ref(&spare).len() > 0"
+        );
+        assert_eq!(
+            rust("spare.value[0]", int(false, 8)),
+            "sce_forge_runtime::algorithm::checked::at(\
+             sce_forge_runtime::optional::proven_ref(&spare), 0)?"
+        );
+    }
+
+    /// A place a walk spells by its path, the list of a `<foreach>`, is read present
+    /// as each target reads `x.value` in an expression, printed as one operand a
+    /// field read after it stands on; Rust answers a reference to it, which the walk
+    /// copies from, and every other target the value itself (docs/adr/0055, section
+    /// 3). Turns red if a target's proven read and the walk's come apart.
+    #[test]
+    fn a_place_a_walk_spells_is_read_present_as_an_expression_reads_it() {
+        for (target, text, by_reference) in [
+            (
+                ExprTarget::Rust,
+                "sce_forge_runtime::optional::proven_ref(&at.spare)",
+                true,
+            ),
+            (ExprTarget::Cpp, "(*at.spare)", false),
+            (
+                ExprTarget::Kotlin,
+                "com.sce.forge.runtime.SceOptional.proven(at.spare)",
+                false,
+            ),
+            (ExprTarget::Go, "at.spare.Proven()", false),
+            (ExprTarget::Swift, "SceOptional.proven(at.spare)", false),
+            (ExprTarget::C, "at.spare.value", false),
+            (ExprTarget::Python, "at.spare", false),
+            (ExprTarget::Js, "at.spare", false),
+        ] {
+            let held = present_place("at.spare", target)
+                .unwrap_or_else(|e| panic!("{target:?} reads a present value: {e:?}"));
+            assert_eq!(
+                (held.text.as_str(), held.by_reference),
+                (text, by_reference),
+                "{target:?}"
+            );
+        }
     }
 
     /// C11 spells each construct of an optional value over `sce_optional_<elem>_t`

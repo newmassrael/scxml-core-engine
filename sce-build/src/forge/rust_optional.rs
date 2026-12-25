@@ -105,13 +105,13 @@ pub(crate) fn proven(view: RustExpr) -> RustExpr {
     RustExpr::path_call(format!("{RUNTIME}::proven"), vec![view])
 }
 
-/// `x.value` where the build has proven the optional record `held` present,
-/// read as the record's own place (`&T`) and not moved out
+/// `x.value` where the build has proven the optional record, list or text
+/// `held` present, read as its own place (`&T`) and not moved out
 /// (docs/adr/0055, step 9): the runtime's `proven_ref` over a borrow of `held`,
-/// over which the member `.f` of the field read is spelled. A record that owns
-/// text is not `Copy`, and what holds it keeps it, so [`proven`], which takes the
-/// value, is for an element that is. `held` is a place or a postfix expression
-/// (`self.pick`, `x`).
+/// over which the member `.f` of the field read, the length or the loop over the
+/// list is spelled. None of them is `Copy`, and what holds one keeps it, so
+/// [`proven`], which takes the value, is for an element that is. `held` is a
+/// place or a postfix expression (`self.pick`, `x`).
 pub fn proven_ref(held: &str) -> String {
     proven_ref_expr(RustExpr::atom(held)).to_string()
 }

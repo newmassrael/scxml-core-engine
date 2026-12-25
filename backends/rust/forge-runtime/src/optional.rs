@@ -18,7 +18,8 @@
 //!   optional (`x.value.f`, docs/adr/0055, step 9), borrowed and not moved out:
 //!   a record that owns text is not `Copy`, and the optional stays where it is
 //!   held, so a field is read through [`proven_ref`] and written through
-//!   [`proven_mut`].
+//!   [`proven_mut`]. A list is read through [`proven_ref`] too: its length, an
+//!   element of it and the copy a loop walks are each taken of the borrow.
 //! - [`logged`]: the form a `<log>` prints, an absent value as `null`, as
 //!   every engine logs one.
 //!
@@ -47,10 +48,11 @@ pub fn proven<T>(value: Option<T>) -> T {
 }
 
 /// The value `value` holds, borrowed, where the build has proven it present:
-/// [`proven`] for an optional whose present value is a record, which a read
-/// takes a field of and never moves out of the place that holds it.
+/// [`proven`] for an optional whose present value is a record, a list or a
+/// text, which a read takes a field, the length, an element or a copy of and
+/// never moves out of the place that holds it.
 ///
-/// The build refuses a read of `x.value.f` that no test proves
+/// The build refuses a read of `x.value` that no test proves
 /// (`expression/optional-read-unproven`), so the absent arm is one no run
 /// reaches.
 #[inline]
@@ -59,7 +61,7 @@ pub fn proven_ref<T>(value: &Option<T>) -> &T {
     match value {
         Some(present) => present,
         None => crate::stop::broken(
-            "an optional record read where the build proved it present was absent \
+            "an optional value read where the build proved it present was absent \
              (docs/adr/0055, section 3)",
         ),
     }
@@ -138,6 +140,21 @@ mod tests {
         assert_eq!(proven_ref(&held).title, "alpha");
         // Read twice, and still held: the read borrowed it.
         assert_eq!(proven_ref(&held).count, 2);
+        assert!(held.is_some());
+    }
+
+    /// A list is not `Copy` either, and what holds it may be a borrow itself (a
+    /// payload the machine is handed): its length, its element and the copy a
+    /// loop walks are read through the reference. Turns red, as a build error,
+    /// if the read takes the list out of what holds it.
+    #[test]
+    fn a_proven_list_is_read_in_place_and_not_moved_out() {
+        let held = Some(std::vec!["alpha".to_string(), "beta".to_string()]);
+        let lent = &held;
+        assert_eq!(proven_ref(lent).len(), 2);
+        assert_eq!(proven_ref(lent)[1], "beta");
+        let walked: std::vec::Vec<String> = proven_ref(lent).clone().into_iter().collect();
+        assert_eq!(walked, ["alpha", "beta"]);
         assert!(held.is_some());
     }
 

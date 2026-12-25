@@ -4119,8 +4119,12 @@ pub trait StaticTarget {
     /// element itself, [`Self::record_at`], where the target reads one whole by
     /// value; a target that reads an element that owns its parts by reference
     /// (Rust) spells its own. `None` for a target that reads no element whole.
-    fn element_at(&self, list: &str, index: &str) -> Option<crate::forge::composed_lowering::Held> {
-        self.record_at(list, index)
+    fn element_at(
+        &self,
+        list: &crate::forge::composed_lowering::Held,
+        index: &str,
+    ) -> Option<crate::forge::composed_lowering::Held> {
+        self.record_at(&list.text, index)
             .map(crate::forge::composed_lowering::Held::place)
     }
     /// The element at `index` of the list the fields `fields` (`.shapes`, or
@@ -4139,7 +4143,8 @@ pub trait StaticTarget {
         fields: &str,
         index: &str,
     ) -> Option<crate::forge::composed_lowering::Held> {
-        self.element_at(&format!("{}{fields}", outer.text), index)
+        let list = crate::forge::composed_lowering::Held::place(format!("{}{fields}", outer.text));
+        self.element_at(&list, index)
     }
     /// [`Self::receiving_write`] of a value that is a record of the type `held`,
     /// for a target that names the type of the local the value is computed into.
@@ -8354,9 +8359,14 @@ impl StaticTarget for RustTarget<'_> {
     // An element of a list of composed values (a union, docs/adr/0099, section
     // 5.3) owns its parts, so it is read by reference through the runtime's
     // checked read and the copy clones it out of the list.
-    fn element_at(&self, list: &str, index: &str) -> Option<crate::forge::composed_lowering::Held> {
+    fn element_at(
+        &self,
+        list: &crate::forge::composed_lowering::Held,
+        index: &str,
+    ) -> Option<crate::forge::composed_lowering::Held> {
         Some(crate::forge::composed_lowering::Held::reference(format!(
-            "sce_forge_runtime::algorithm::at_ref(&{list}, {index})?"
+            "sce_forge_runtime::algorithm::at_ref({}, {index})?",
+            list.borrowed()
         )))
     }
     // The outer element is a reference already, so a list of lists is read
@@ -36384,12 +36394,12 @@ fn lower_action(
                     .map_err(|why| unlowered(&why))?;
             let statement = PrintStatement {
                 machine: rewrites.machine,
-                value: &value,
+                value: &value.text,
                 payload,
                 alias,
                 binding: &binding,
                 presented: &presented,
-                location: &location_text,
+                location: &location_text.text,
                 refusal,
             };
             let printed = target
@@ -37938,8 +37948,11 @@ fn walked_place(
     let list_ty = typed(&place.ty).map_err(|why| refused(format!(": {why}")))?;
     let name = match nested {
         Some(walked) => walked,
-        None => place_text(&path, ctx, renames, target, &*spelling)
-            .map_err(|why| refused(format!(": {why}")))?,
+        None => {
+            place_text(&path, ctx, renames, target, &*spelling)
+                .map_err(|why| refused(format!(": {why}")))?
+                .text
+        }
     };
     Ok(WalkedList {
         name,
@@ -38167,7 +38180,7 @@ fn place_copy(
                 &names.records,
                 &names.enums,
                 &*spelling,
-                &composed::Held::place(held),
+                &held,
             )
         })
         .map(|copied| written_apart(copied, location, path))
@@ -38221,7 +38234,7 @@ fn record_field_copy(
                 &names.records,
                 &names.enums,
                 &*spelling,
-                &composed::Held::place(held),
+                &held,
             )
         })
         .map(Some)
@@ -38461,7 +38474,7 @@ fn whole_composed_copy(
         (element, Some(ty))
     } else {
         let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
-        (composed::Held::place(held), None)
+        (held, None)
     };
     held_place(&from)
         .and_then(|from| {
@@ -38546,7 +38559,7 @@ fn union_field_place(
     );
     let holder_text = place_text(holder, ctx, renames, target, &*spelling).map_err(refused)?;
     let written = spelling
-        .union_member_write(&holder_text, union, &left, member.trim())
+        .union_member_write(&holder_text.text, union, &left, member.trim())
         .map_err(refused)?;
     Ok(Some((written, field)))
 }
@@ -38588,15 +38601,21 @@ fn record_fields_text(
 /// item), and each field after it as the target spells a record's field. A
 /// member of a union (docs/adr/0092, section 6.1) is spelled as `spelling`
 /// reads it where the facts of `ctx` leave the union in its cases: its tag, or
-/// a field of the cases left. `Err` names a member of a union the spelling
-/// does not read.
+/// a field of the cases left. The present value of an optional value
+/// (`_event.data.spare.value`, docs/adr/0055) is the read every expression of
+/// the target makes of it ([`crate::forge::expr::present_place`]), never the
+/// `.value` the author wrote, which names a member of the held value on C11
+/// alone; the judge admitted it only where a test proves it present. `Err`
+/// names a member of a union the spelling does not read.
 fn place_text(
     path: &str,
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     target: &dyn StaticTarget,
     spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
-) -> Result<String, String> {
+) -> Result<crate::forge::composed_lowering::Held, String> {
+    use crate::forge::composed_lowering::Held;
+    use crate::forge::value_type::ValueType;
     let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
     let (base, root, rest) = match path.strip_prefix(payload) {
         Some(rest) if rest.is_empty() || rest.starts_with('.') => (
@@ -38618,10 +38637,20 @@ fn place_text(
             )
         }
     };
-    let mut text = base;
+    let mut held = Held::place(base);
     let mut walked = root.to_string();
     for field in rest.split('.').filter(|field| !field.is_empty()) {
-        let union = ctx.value_of(&walked).and_then(|place| {
+        let holder = ctx.value_of(&walked);
+        let optional = holder
+            .as_ref()
+            .is_some_and(|place| matches!(place.ty, ValueType::Optional { .. }));
+        if optional && field == crate::forge::expr::OPTIONAL_VALUE {
+            held = crate::forge::expr::present_place(&held.text, target.expr_target())
+                .map_err(|refusal| refusal.error.to_string())?;
+            walked = format!("{walked}.{field}");
+            continue;
+        }
+        let union = holder.and_then(|place| {
             crate::forge::value_path::union_of(ctx.value_scope, &place).map(|(union, _)| union)
         });
         let member = match union {
@@ -38636,10 +38665,10 @@ fn place_text(
             }
             None => target.record_field(field),
         };
-        text = format!("{text}.{member}");
+        held = Held::place(format!("{}.{member}", held.text));
         walked = format!("{walked}.{field}");
     }
-    Ok(text)
+    Ok(held)
 }
 
 /// The whole value `expr` gives `place`, an optional variable or an optional
@@ -39520,7 +39549,7 @@ fn composed_wire_value(
             sent.within.as_deref(),
             &names.records,
             &*spelling,
-            &composed::Held::place(held.clone()),
+            &held,
         )
         .map_err(refused)?,
     );
@@ -39531,12 +39560,7 @@ fn composed_wire_value(
         None => (wired, false),
         Some(least) => {
             let counted = spelling
-                .send_counted(
-                    &composed::Held::place(held.clone()),
-                    param.name,
-                    least,
-                    wired,
-                )
+                .send_counted(&held, param.name, least, wired)
                 .ok_or_else(|| {
                     refused(format!(
                         "a list sent where its field asks at least {least} elements, which the \
@@ -39553,13 +39577,13 @@ fn composed_wire_value(
     if target.lowers_host_action_arguments() {
         rewrites.note(written, param.spelling, &wired);
     } else {
-        rewrites.note(written, param.spelling, &held);
+        rewrites.note(written, param.spelling, &held.text);
     }
     Ok(Some(ComposedWire {
         text: wired,
         fails,
         least,
-        held: least.map(|_| held),
+        held: least.map(|_| held.text),
     }))
 }
 

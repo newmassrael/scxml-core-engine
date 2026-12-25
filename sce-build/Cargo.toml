@@ -1283,6 +1283,15 @@ name = "a_value_is_proven_present_only_where_tested"
 path = "tests/a_value_is_proven_present_only_where_tested.rs"
 required-features = ["cli"]
 
+# A <foreach> over the present value of an optional list walks what every other
+# read of that value reads, on each lane, and one nothing proves is refused
+# (docs/adr/0055, section 3; docs/adr/0086, section 6). It runs
+# `sce-codegen check`, so it carries the `cli` gate.
+[[test]]
+name = "a_list_that_may_be_absent_is_walked_by_its_present_value_on_every_lane"
+path = "tests/a_list_that_may_be_absent_is_walked_by_its_present_value_on_every_lane.rs"
+required-features = ["cli"]
+
 # An algorithm holds a value that may be absent (docs/adr/0055, step 8): its
 # parameter, return, local and record's field, each backend's spelling of them,
 # and a statechart's call that hands one over and takes one back. It runs

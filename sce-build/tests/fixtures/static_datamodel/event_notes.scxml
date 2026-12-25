@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Notes sent as one event (docs/adr/0086, section 14.1), each list of which may be
+  absent where an optional value may hold a list: a list of texts, a list of
+  records, and a list of records each of which holds a list that may be absent
+  (`event_note_row.scxml`). Every bound is written in the type it bounds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_notes"
+       sce:event-name="notes.sent">
+  <sce:import src="event_note_row.scxml" kind="event-schema" as="NoteRow"/>
+  <datamodel>
+    <data id="names" sce:type="optional&lt;list&lt;string[64]&gt;[64]&gt;" sce:direction="in"/>
+    <data id="rows" sce:type="list&lt;record:NoteRow&gt;[3]" sce:direction="in"/>
+    <data id="spare_rows" sce:type="optional&lt;list&lt;record:NoteRow&gt;[2]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

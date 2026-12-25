@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  One row of the notes sent as one event (docs/adr/0086, section 14.1): a number,
+  and a list of bounded texts that may be absent, so an optional list is held
+  inside a record that is an element of a list. Every bound is written in the type
+  it bounds. Held by `event_notes.scxml`'s `rows` and `spare_rows`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_note_row"
+       sce:event-name="note.row">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="maybe_tags" sce:type="optional&lt;list&lt;string[8]&gt;[4]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

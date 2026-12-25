@@ -427,6 +427,15 @@ impl CppExpr {
         }
     }
 
+    /// This expression printed to stand where a fragment is spliced as it is
+    /// ([`super::ExprKind::Raw`]): grouped unless it is one operand that no
+    /// operator or postfix read around it can take apart.
+    pub(crate) fn as_operand(&self) -> String {
+        let mut out = String::new();
+        self.write(Slot::Postfix, &mut out);
+        out
+    }
+
     fn write(&self, slot: Slot, out: &mut String) {
         if self.needs_parentheses(slot) {
             out.push('(');
@@ -514,15 +523,6 @@ mod tests {
         CppExpr::binary(op, left, right)
     }
 
-    /// The text `tree` is printed as where one operand is spliced, which a
-    /// postfix read, a prefix operator and a binary operator around it could
-    /// each take apart.
-    fn operand(tree: &CppExpr) -> String {
-        let mut out = String::new();
-        tree.write(Slot::Postfix, &mut out);
-        out
-    }
-
     /// An operator groups an operand that binds more loosely than itself, and a
     /// right operand that binds as tightly, since every binary operator of C++
     /// associates to the left; a prefix operator groups an operand below a
@@ -596,7 +596,7 @@ mod tests {
             op(CppBinOp::Add, at("x"), choice.clone()).to_string(),
             "x + (g ? a : b)"
         );
-        assert_eq!(operand(&choice), "(g ? a : b)");
+        assert_eq!(choice.as_operand(), "(g ? a : b)");
     }
 
     /// The operands GCC and Clang flag under `-Wparentheses` are grouped on
@@ -1094,7 +1094,7 @@ mod tests {
             let tree = tree(&mut draw, 5);
             let text = tree.to_string();
             assert_eq!(Reader::read(&text), tree, "`{text}` read as an expression");
-            let spliced = operand(&tree);
+            let spliced = tree.as_operand();
             assert_eq!(
                 Reader::read(&format!("{spliced}.m * -{spliced}")),
                 op(

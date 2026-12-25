@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A statechart that reads the lists of a composed payload that may be absent
+  (docs/adr/0055, section 3; docs/adr/0086, section 6), and takes none of them into
+  a variable of its own: a test against `null` proves one present, and inside the
+  proof its present value is measured, read at an index and walked by a loop, and
+  walked again by a loop inside that loop. It does so for a list of numbers and a
+  list of texts the payload holds, for a list of texts each element of a list of
+  records holds, and for a list of records, whose elements hold one each. Where the
+  test proves it absent, a counter says so: an absent list and an empty one are two
+  values. Every out variable is what a host reads back of the delivery.
+
+  It reads the schemas beside it: event_batch.scxml (batch.sent, whose `spare` is
+  a list of numbers that may be absent), event_batch_item.scxml and
+  enum_signal_level.scxml, which event_batch.scxml holds, event_notes.scxml
+  (notes.sent, whose `names` and `spare_rows` may be absent) and
+  event_note_row.scxml (the record each element of `rows` and `spare_rows` is,
+  whose `maybe_tags` may be absent).
+
+  It names no backend. Which backends lower it, and the harness that compiles
+  and runs its machine on each, are listed once, in docs/SCE_ACCEPTED_SUBSET.md
+  section 2.15 ("Which backend lowers a composed value"), whose rows a test
+  renders from the one table of what each backend lowers
+  (ComposedLowering::of, sce-build/src/forge/event_schema_check.rs).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       initial="idle"
+       datamodel="sce-static"
+       name="static_optional_list_payload">
+  <sce:import kind="event-schema" src="event_batch.scxml" as="Batch"/>
+  <sce:import kind="event-schema" src="event_batch_item.scxml" as="Item"/>
+  <sce:import kind="enum" src="enum_signal_level.scxml" as="SignalLevel"/>
+  <sce:import kind="event-schema" src="event_notes.scxml" as="Notes"/>
+  <sce:import kind="event-schema" src="event_note_row.scxml" as="NoteRow"/>
+  <datamodel>
+    <data id="absent" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="spare_len" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="spare_first" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="spare_sum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="spare_indexed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="spare_pairs" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="nameless" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="name_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="name_bytes" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="first_name" sce:type="string[64]" expr="''" sce:direction="out"/>
+    <data id="last_name" sce:type="string[64]" expr="''" sce:direction="out"/>
+    <data id="untagged" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="tag_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="tag_bytes" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="extra_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="extra_first" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="extra_ids" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="extra_tags" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="batch.sent" type="internal">
+      <if cond="_event.data.spare !== null">
+        <assign location="spare_len" expr="len(_event.data.spare.value)"/>
+        <if cond="len(_event.data.spare.value) &gt; 0">
+          <assign location="spare_first" expr="_event.data.spare.value[0]"/>
+        </if>
+        <foreach array="_event.data.spare.value" item="v" index="i">
+          <assign location="spare_sum" expr="spare_sum + v"/>
+          <assign location="spare_indexed" expr="spare_indexed + _event.data.spare.value[i]"/>
+          <foreach array="_event.data.spare.value" item="other">
+            <assign location="spare_pairs" expr="spare_pairs + 1"/>
+          </foreach>
+        </foreach>
+      <else/>
+        <assign location="absent" expr="absent + 1"/>
+      </if>
+    </transition>
+    <transition event="notes.sent" type="internal">
+      <if cond="_event.data.names !== null">
+        <assign location="name_count" expr="len(_event.data.names.value)"/>
+        <if cond="len(_event.data.names.value) &gt; 0">
+          <assign location="first_name" expr="_event.data.names.value[0]"/>
+        </if>
+        <foreach array="_event.data.names.value" item="each">
+          <assign location="name_bytes" expr="name_bytes + len(each)"/>
+          <assign location="last_name" expr="each"/>
+        </foreach>
+      <else/>
+        <assign location="nameless" expr="nameless + 1"/>
+      </if>
+      <foreach array="_event.data.rows" item="row">
+        <if cond="row.maybe_tags !== null">
+          <assign location="tag_count" expr="tag_count + len(row.maybe_tags.value)"/>
+          <foreach array="row.maybe_tags.value" item="tag">
+            <assign location="tag_bytes" expr="tag_bytes + len(tag)"/>
+          </foreach>
+        <else/>
+          <assign location="untagged" expr="untagged + 1"/>
+        </if>
+      </foreach>
+      <if cond="_event.data.spare_rows !== null">
+        <assign location="extra_count" expr="len(_event.data.spare_rows.value)"/>
+        <if cond="len(_event.data.spare_rows.value) &gt; 0">
+          <assign location="extra_first" expr="_event.data.spare_rows.value[0].id"/>
+        </if>
+        <foreach array="_event.data.spare_rows.value" item="extra">
+          <assign location="extra_ids" expr="extra_ids + extra.id"/>
+          <if cond="extra.maybe_tags !== null">
+            <foreach array="extra.maybe_tags.value" item="word">
+              <assign location="extra_tags" expr="extra_tags + 1"/>
+            </foreach>
+          </if>
+        </foreach>
+      </if>
+    </transition>
+    <!-- A delivery outside its type is refused whole: none of the content above
+         runs, and error.execution says so once. The count saturates: an add
+         that could overflow would raise error.execution again from the handler
+         that takes it, which no queue of fixed depth holds. -->
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
+    </transition>
+  </state>
+</scxml>
