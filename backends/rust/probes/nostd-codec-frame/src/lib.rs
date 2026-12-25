@@ -130,6 +130,17 @@
 //! the walker, the judgements and the reads of a body, with their bytes, at
 //! both profiles, and their disassembly where it is asked for.
 //!
+//! Three more read one chain that knows one identity (`sole`, docs/adr/0173,
+//! decision 4, amendment of 2026-12-25), the shape a message's one extension
+//! it may leave out takes: its entry kept, its body read by a codec. No golden
+//! holds a site its build reads in place, so the chain is stated here as
+//! generated code states a set's, over the walks set's entry codec and the
+//! set's bodies: once at a site read out of line, by the walker and by the
+//! straight read, and once at a site read in place (`Straight`). The script
+//! holds that the last reaches no walk out of line and no judgement of a set,
+//! and prints the three with their bytes, and their disassembly where it is
+//! asked for.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -140,9 +151,11 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use sce_forge_runtime::codec::{
-    BodyHook, Bounded, ByDocument, ChainHook, ChainSite, CodecError, Copying, CountSink,
-    EntryRefused, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, OnBytes, RunWalk, SceBytes,
-    SceCursor, SliceSink, Unfilled,
+    codec_number, places_of, Admits, AdmitsReading, BodyHook, Bounded, ByDocument, ChainAdmit,
+    ChainBodies, ChainBodiesShown, ChainEnd, ChainHook, ChainRules, ChainScanTable, ChainSite,
+    ChainSiteRule, ChainTable, ChainTables, CodecError, Copying, CountSink, EntryRefused, FrameRun,
+    HoldsBytes, HoldsList, Kept, Lent, Maybe, OnBytes, Repeat, RunWalk, SceBytes, SceCursor,
+    SceReader, SliceSink, Span, Straight, Unfilled, NO_PLACE, NO_PLACES,
 };
 use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
@@ -171,7 +184,9 @@ use codec_repeat_unconditional_count::{
     CodecRepeatUnconditionalCount, CodecRepeatUnconditionalCountLinksField,
     CodecRepeatUnconditionalCountOwned,
 };
-use codec_walks_entry::{CodecWalksEntryView, CodecWalksEntryViewVariant};
+use codec_walks_entry::{
+    CodecWalksEntryHook, CodecWalksEntryView, CodecWalksEntryViewVariant, CodecWalksEntryWalk,
+};
 use codec_walks_handed_entry::{CodecWalksHandedEntryView, CodecWalksHandedEntryViewVariant};
 use codec_zenoh_err::CodecZenohErrExtensionsField;
 use codec_zenoh_ext_entry::{
@@ -180,6 +195,7 @@ use codec_zenoh_ext_entry::{
 use codec_zenoh_ext_zbuf::CodecZenohExtZbufParts;
 use codec_zenoh_reply::CodecZenohReplyExtensionsField;
 use codec_zenoh_response::{CodecZenohResponseExtensionsField, CodecZenohResponseIn};
+use shared_bodies::SetBodies;
 
 /// The profile every entry point decodes at: bytes borrowed from the frame,
 /// lists inline at the bound each document states.
@@ -1225,6 +1241,188 @@ walks_decode!(
     codec_walks_two_d::CodecWalksTwoDView,
     "Read as a `codec_walks_two_d` view, its chain over `codec_walks_handed_entry`."
 );
+
+/// The tables of the set of the one chain below, as the module of a set's
+/// shared bodies states its own: the scan of a chain that ends on its entry's
+/// flag; the admission of the one identity 0x4F, a mandatory one whose entry
+/// holds its body by a length, the encoding 0b11 reserved, its body read by the
+/// codec the set numbers for [`STAMP_AT`]; and the one slot its view keeps
+/// that entry in.
+pub struct SoleChains;
+
+impl ChainTables for SoleChains {
+    const SCANS: &'static [ChainScanTable] = &[ChainScanTable::new(
+        ChainTable::new(ChainEnd::Flag, None, Span::range(7, 1), &[], 0),
+        0,
+    )];
+    const ADMITS: &'static [ChainAdmit] = &[ChainAdmit::new(
+        &[(0x4F, Repeat::Last)],
+        Span {
+            shift: 0,
+            mask: 0x7F,
+        },
+        Span::range(4, 1),
+    )
+    .ruled(&ChainRules::new().reserving(Span::range(5, 2), 0x3))
+    .reading(STAMP_AT, 1)];
+    const PLACES: &'static [u8] =
+        &places_of::<1>(&[&Self::ADMITS[0].kept_by_rank::<1>(&[(0x4F, 0)])]);
+}
+
+/// Where the table of the bodies of the walks set numbers `codec_walks_stamp`,
+/// a body that holds its length and a value of that many bytes: the run of
+/// numbers of an admission of one identity whose body that codec reads.
+const STAMP_AT: u16 = {
+    let numbers = <SetBodies as ChainBodies>::NUMBERS;
+    let stamp = codec_number(<SetBodies as ChainBodies>::CODECS, "codec_walks_stamp");
+    assert!(stamp != NO_PLACE, "the set's bodies read the stamp");
+    let mut at = 0;
+    while numbers[at] != stamp {
+        at += 1;
+    }
+    at as u16
+};
+
+/// The site of the chain of one identity.
+const SOLE_SITE: ChainSite = ChainSite {
+    codec: "sole",
+    field: "extensions",
+};
+
+/// What the chain of one identity admits.
+const SOLE_ADMITS: AdmitsReading<SoleChains, SetBodies> =
+    AdmitsReading::new(0).placing(0, NO_PLACES);
+
+/// The rule of the chain's site in a build that declares its codec hot nowhere.
+const SOLE_COLD: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
+    ChainSiteRule::new(&SOLE_SITE, 0, SOLE_ADMITS);
+
+/// The rule of the chain's site in a build that declares its codec hot.
+const SOLE_HOT: ChainSiteRule<Straight<AdmitsReading<SoleChains, SetBodies>>> =
+    ChainSiteRule::new(&SOLE_SITE, 0, Straight::of(SOLE_ADMITS));
+
+/// The hook of the reads of the chain of one identity: shown each entry and no
+/// body, a type of its own so that the walks of the reads handed it are told
+/// apart.
+#[derive(Default)]
+pub struct Sole {
+    /// What the hook was shown, folded into one number.
+    shown: u32,
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Sole {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, CodecWalksEntryView<'f>> for Sole {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecWalksEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+/// A message whose one extension it may leave out, as a view of it holds it.
+pub struct SoleView<'a> {
+    header: u8,
+    id: u64,
+    entries: u32,
+    kept: Maybe<CodecWalksEntryView<'a>>,
+}
+
+/// Read the message from `reader` into `out`, as a generated view's read into
+/// place reads one: its header, its number, and where the header says so its
+/// chain, by the site rule `rule`, walked through `hook`.
+#[inline(always)]
+fn sole<'f, A, H>(
+    reader: &mut SceReader<'f>,
+    out: &mut SoleView<'f>,
+    hook: &mut H,
+    rule: ChainSiteRule<A>,
+) where
+    A: Admits,
+    A::Bodies: ChainBodiesShown<'f, H>,
+    H: ChainHook<'f, CodecWalksEntryView<'f>> + CodecWalksEntryHook<'f>,
+{
+    let header = reader.take_array::<1>()[0];
+    out.header = header;
+    out.id = reader.read_vle_u64();
+    out.entries = 0;
+    out.kept = Maybe::none();
+    if header & 0x80 != 0 {
+        let mut slots = [&mut out.kept];
+        let mut keep = Kept::new([]).keeping(&mut slots);
+        out.entries = hook.walk::<CodecWalksEntryWalk, _, 0>(reader, rule, &mut keep);
+    }
+}
+
+/// Read the message of one extension at `bytes` into `out`, its chain walked by
+/// the walker every site shares, and answer what [`lent`] answers of what the
+/// hook was shown.
+///
+/// # Safety
+///
+/// `bytes` points at `len` readable bytes, which outlive every use of `out`,
+/// and `out` at a [`SoleView`] this call may write.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_sole_walked_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<SoleView<'static>>();
+    let mut hook = Sole::default();
+    let read = SceCursor::new(frame).read_frame(|reader| sole(reader, out, &mut hook, SOLE_COLD));
+    lent(read, hook.shown)
+}
+
+/// [`sce_codec_frame_sole_walked_decode`] by the document's own set
+/// (`ByDocument`), at a site no build declares hot: its chain is walked by the
+/// straight read out of line.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_sole_walked_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_sole_by_document_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<SoleView<'static>>();
+    let mut hook = Sole::default();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
+        sole(reader, out, hook, SOLE_COLD)
+    });
+    lent(read, hook.shown)
+}
+
+/// [`sce_codec_frame_sole_by_document_decode`] at a site a build declares hot:
+/// the straight read of its chain is held in place here.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_sole_walked_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_sole_straight_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<SoleView<'static>>();
+    let mut hook = Sole::default();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
+        sole(reader, out, hook, SOLE_HOT)
+    });
+    lent(read, hook.shown)
+}
 
 /// The control of the projections' reading: an index into a slice whose
 /// length the caller gives, which nothing in the call bounds, so the bounds
