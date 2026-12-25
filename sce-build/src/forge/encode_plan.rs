@@ -127,9 +127,9 @@ pub struct EncodePlan<'m> {
     /// chain's id.
     pub entry_ids: BTreeMap<String, EntryId>,
     /// The flags a parent may set in place of the ones the value presents: a
-    /// one-bit flag the value presents of a fixed carrier it presents. A chain
-    /// sets the flag its entries end on this way, as an entry cannot know where
-    /// it stands.
+    /// one-bit flag the value presents of a carrier it presents. A chain sets
+    /// the flag its entries end on this way, as an entry cannot know where it
+    /// stands.
     pub overridable: Vec<(&'m CodecField, &'m FlagDef)>,
     /// The writes of the encode, in wire order.
     pub program: Vec<Write<'m>>,
@@ -1648,14 +1648,16 @@ fn entry_ids(model: &CodecModel, imports: &[ImportContext]) -> BTreeMap<String, 
         .collect()
 }
 
-/// The one-bit flags the value presents of the fixed carriers it presents.
+/// The one-bit flags the value presents of the carriers it presents, whatever
+/// form the carrier's number is written in: a chain's entries may end on a flag
+/// of a `vle` or a `quic-varint` as on one of a fixed size ([`ListWrite::ends`]).
 fn overridable<'m>(
     model: &'m CodecModel,
     roles: &CodecRoles,
 ) -> Vec<(&'m CodecField, &'m FlagDef)> {
     let mut out = Vec::new();
     for carrier in &model.fields {
-        if carrier.fixed_bits().is_none() || !codec_totality::presented(roles, carrier) {
+        if !codec_totality::presented(roles, carrier) {
             continue;
         }
         for def in &carrier.flags {
@@ -3194,5 +3196,39 @@ mod tests {
             ]
         );
         assert_eq!(entry_key_order(&m.cbor_entries), vec![1, 2, 0]);
+    }
+
+    /// A parent may set each one-bit flag the value presents, whatever form the
+    /// number of its carrier is written in: a chain names the flag its entries
+    /// end on among them ([`ListWrite::ends`]). A flag of more bits is none.
+    #[test]
+    fn a_one_bit_flag_of_a_carrier_of_any_size_is_one_a_parent_may_set() {
+        for size in ["16", "vle", "quic-varint"] {
+            let label = crate::DocumentLabel {
+                identifier: "t",
+                diagnostic_label: ".scxml-fixture",
+            };
+            let xml = format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                          sce:kind="codec" sce:default-endian="big" name="t"><datamodel>
+                     <sce:flags id="head" sce:type="uint16" sce:byte="0" sce:bit-size="{size}">
+                       <sce:flag name="code" bit="0" width="7"/>
+                       <sce:flag name="Z" bit="7"/>
+                     </sce:flags>
+                   </datamodel></scxml>"#
+            );
+            let Ok(Some(crate::forge::model::ForgeDocument::Codec(m))) =
+                crate::forge::parser::parse_forge(&xml, label)
+            else {
+                panic!("{size}: the fixture is a codec document")
+            };
+            let plan = EncodePlan::of(&m, &[]);
+            let settable: Vec<(&str, &str)> = plan
+                .overridable
+                .iter()
+                .map(|(carrier, flag)| (carrier.id.as_str(), flag.name.as_str()))
+                .collect();
+            assert_eq!(settable, [("head", "Z")], "{size}");
+        }
     }
 }

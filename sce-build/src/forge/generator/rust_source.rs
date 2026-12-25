@@ -3387,7 +3387,7 @@ impl<'a> Plan<'a> {
     }
 
     /// The flags of this codec a parent may set in place of the ones a value
-    /// presents: a one-bit flag of a fixed carrier that the codec presents. A
+    /// presents: a one-bit flag of a carrier that the codec presents. A
     /// chain derives the flag that says an entry is not the last, and the entry
     /// it writes cannot present that flag, as it cannot know where it stands.
     fn overridable(&self) -> Vec<(&CodecField, &FlagDef)> {

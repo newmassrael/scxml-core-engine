@@ -957,3 +957,9 @@ one with a bit left unnamed, which it refuses as before.
 variable-length integer is as long as its value makes it, so a derived bit can lengthen it: the encode folds every
 derived bit, and the bit a chain sets on its entries, into the carrier first, and holds its checks, finds the length a
 parent states of it and writes it from that one value.
+
+**The flag a chain sets on its entries** may be a bit of a carrier of any of the three sizes. The encode plan named it
+as one the entry's encode takes from the chain, and the entry's encode took only the flags of a carrier of a fixed
+size, so the code generated for a chain of entries that end on a flag of a variable-length integer named a member its
+entries do not have, in every language. The flags a parent may set are now the one-bit flags the value presents,
+whatever the size of their carrier.

@@ -9382,3 +9382,12 @@ Landing: the commit that adds this section. No codec of the repository changes a
   the encoding does not derive as a field of its own, as for a carrier of a fixed size. A port type that names such a
   codec was refused with `generate/unsupported-feature`. A `vle` holds the bits of its type, and a `quic-varint` those
   of its type and sixty-two at most; a carrier of a derived flag with a bit no flag names is refused as before.
+- **A codec that presents a one-bit flag of a `vle` or a `quic-varint` carrier takes that flag from a chain that holds
+  it**, as one of a fixed carrier does: its unit gains the type of the flags a parent sets (`{Codec}Overrides` on Rust)
+  and the forms of its encode that take one. A Rust type that implements `{Codec}Write` of such a codec by hand
+  implements `write_form_in`, by which `write_form` is now provided. A chain whose entries end on such a flag was
+  generated naming a member its entries did not have; it now has it. Every other function a consumer calls keeps its
+  name and its arguments, and a frame that uses none of this has no call more to its body: the form without an override
+  is a forward that hands the one body an override with nothing set, which the body tests once for each such flag. The
+  head of such a codec is written by its own function, and no longer by one the codecs of its set share
+  (docs/adr/0225, D5).

@@ -3630,8 +3630,8 @@ fn override_property(l: &LangCtx, carrier: &str, flag: &str) -> String {
 
 /// The class [`overrides_class`] names for `plan`, whose data class is
 /// `struct_name`, or nothing where the value presents no one-bit flag of a
-/// fixed carrier: each flag a `Boolean?`, `null` where the parent leaves the
-/// value's own.
+/// carrier: each flag a `Boolean?`, `null` where the parent leaves the value's
+/// own.
 fn overrides_declaration(plan: &EncodePlan<'_>, l: &LangCtx, struct_name: &str) -> String {
     if plan.overridable.is_empty() {
         return String::new();
