@@ -216,6 +216,13 @@ What one touched file recompiles, in MB of the 14.0:
 | `lower`, `check`, `read` | 14.0 | 14.0 | 14.0 | 8.9, 10.7, 12.1 |
 | `text`, `diagnostic`, `model` | 14.0 | 14.0 | 14.0 | 14.0 |
 
+**After a change of `forge` the cuts save little.** Of the last 399 commits of main that changed a source under
+`sce-build/src/forge` (counted 2026-12-26 at 60a205970e), 323 touch a file of `lower` or of a layer below it. Such a
+change recompiles every byte of the 14.0 MB after landing 1 and after landing 2 as it does today, and 8.9 MB or more
+after landing 3. The other 76 touch printers and the emitter alone, and landing 2 is what they gain from. Landing 1
+takes no CPU second from any change of `forge`; it takes wall time, where the machine has cores to compile what was cut
+beside the core, and on two cores next to none.
+
 Splitting `text`, `diagnostic` and `model` from each other moves the shares by one hundredth. It is not a landing of
 this order; the map keeps the three apart so that the checker holds their direction, and they are one crate.
 
@@ -313,14 +320,15 @@ stages, so an edit of one recompiles `formal` and the top. All three read `gener
 4. The golden table of `formal` moves beside its error. `layers.toml` closes `build`, `formal` and `ttcn3`.
 5. The 179 names are opened, the tests of `formal` ask for what is public in place of two helpers, and the unit tests
    name the package's directory by one constant.
-6. The cut, in four commits, the command line first:
+6. The cut, in four commits in the order of this table, the command line first and the judges after it (the letters
+   are names, given before the order was settled):
 
 | Commit | Files moved | Lines the script rewrites | Left to a person | Ledger bindings |
 |---|---|---|---|---|
 | 6a. `sce-gen-core` beside the command line | 16 | 166 in 47 files | 141 lines | 50 |
+| 6d. `sce-gen-formal` | 92 | 329 in 86 files | none | 0 |
 | 6b. `sce-gen-ttcn3` | 14 | 14 in 7 files | none | 0 |
 | 6c. `sce-gen-diagram` | 26 | 14 in 7 files | none | 5 |
-| 6d. `sce-gen-formal` | 92 | 329 in 86 files | none | 0 |
 
 1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2. With them goes one that no layer
 asks for and the cut needs: the checks that walk the generator's sources take them from its packages.
@@ -338,7 +346,10 @@ as long as they are not cut. After it only the facade names each of the three, a
 6a leaves was made on a copy: there `--cut` finds no back reference for `ttcn3`, for `diagram` or for `formal`, each
 asked alone, and manifests drafted for each of the four resolve offline with no package from outside that the lock did
 not hold. So 6b, 6c and 6d go in any order, and one that is not ready holds up none of the others. What this does not
-show is that the compiler agrees; the first check of each does.
+show is that the compiler agrees; the first check of each does. The judges go first of the three because they are the
+most: of the 45 s the model takes off a cold build on 8 cores, about 32 are theirs, 8 the command line's and 5 those of
+the two others together (the 45 shared out by the code each moves, 1.85, 0.45 and 0.3 MB), and so is most of the fall
+in the peak of one compiler.
 
 What a person writes in each commit:
 
