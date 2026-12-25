@@ -20,7 +20,8 @@
 # fleet: before landing only fast, deterministic gates, no automatic revert,
 # and a red found after landing repaid by a follow-up commit (ADR 0120,
 # amendment of 2026-11-25). The refs of the queue itself keep
-# bx-land-refs.sh's rules (a genuine item is not gated at all).
+# bx-land-refs.sh's rules (a genuine item runs none of the gates this file hands
+# on; submission_gates.py asks it the few cheap ones that read text alone).
 #
 # The flag is all this file decides. WHICH gates are selected is the
 # registry's (`select` in gate_registry.py), so the hook, the runner and the

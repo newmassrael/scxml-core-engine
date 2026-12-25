@@ -64,10 +64,12 @@ cd "$REPO_ROOT"
 # A ref under refs/bx-land/ asks for a test of its CONTENT, and only passing it
 # narrows what the ref meets: genuine bookkeeping (the record, the lease, the
 # early marks) meets the term check alone, a genuine item every check of what a
-# push publishes and no gate. Anything else, whatever it is named, is checked as
-# any push, as is every such ref when bx cannot describe its kinds. The kinds
-# are bx's description; the tests and their reasons are bx-land-refs.sh's. PUBLISHED_REFS and GATED_REFS are the
-# lists the checks below walk; the term check walks every pushed ref.
+# push publishes and the few gates that are asked as an item is submitted (below):
+# the queue judges every gate its change reaches. Anything else, whatever it is
+# named, is checked as any push, as is every such ref when bx cannot describe its
+# kinds. The kinds are bx's description; the tests and their reasons are
+# bx-land-refs.sh's. PUBLISHED_REFS and GATED_REFS are the lists the checks below
+# walk; the term check walks every pushed ref.
 # shellcheck source=tools/git-hooks/bx-land-refs.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bx-land-refs.sh"
 bx_land_classify <<<"$PUSHED_REFS"
@@ -151,7 +153,8 @@ fi
 # `bx --land` pushes it, in seconds and before the queue holds it; left to the
 # queue, stale modules are written again in its one derived commit, which
 # `formal-isolation` refuses where a check changes with them. It takes a hash
-# and no build, so it is no gate of the registry: an item runs none here.
+# and no build and reads a commit and not a checkout, so it is no gate of the
+# registry, whose cheap ones an item meets next.
 # shellcheck source=tools/git-hooks/formal-modules-gate.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/formal-modules-gate.sh"
 modules_push_failed=0
@@ -162,6 +165,29 @@ while read -r _mref mlocal mrref _mremote; do
 done <<<"$PUBLISHED_REFS"
 if (( modules_push_failed )); then
     exit 1
+fi
+
+# The gates of an item's change that are cheap and read text alone, asked in this
+# checkout before the queue holds the item (docs/adr/0196, "Amended 2026-12-26").
+# The lines are those of the items: what a push publishes and no gate below is
+# run for. submission_gates.py says which gates these are and when it leaves them
+# to the queue, which judges them all; only a gate that found this change wrong
+# refuses the push, so a stage that could not ask is said and lets it go.
+SUBMITTED_REFS=""
+while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    grep -Fxq -- "$line" <<<"$GATED_REFS" || SUBMITTED_REFS+="$line"$'\n'
+done <<<"$PUBLISHED_REFS"
+if [[ -n "$SUBMITTED_REFS" ]]; then
+    submission_rc=0
+    python3 "$REPO_ROOT/tools/git-hooks/submission_gates.py" \
+        <<<"$SUBMITTED_REFS" >&2 || submission_rc=$?
+    if (( submission_rc == 1 )); then
+        exit 1
+    elif (( submission_rc != 0 )); then
+        printf 'pre-push: the gates asked as an item is submitted gave no answer (status %s): the queue judges them\n' \
+            "$submission_rc" >&2
+    fi
 fi
 
 # What a formal check says is changed by a commit of its own, with its reason

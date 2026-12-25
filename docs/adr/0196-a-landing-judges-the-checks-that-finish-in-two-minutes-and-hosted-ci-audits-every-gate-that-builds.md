@@ -4,8 +4,8 @@
   옮겨" (isn't pre-push too heavy? move every heavy one to CI), under the standing rule: the most long-term correct,
   textbook structure, recommended and decided.
 - Amends: ADR 0160 D1 and D2 (which gates a landing judges, and the ceiling that says so). D3 to D7 stand.
-- Related: ADR 0120 (a landing is judged by every gate its change reaches), bx RFC 0024 (the landing queue),
-  bx RFC 0084 (a verdict reused by what it read).
+- Related: ADR 0120 (a landing is judged by every gate its change reaches), ADR 0097 (the trees the landing queue
+  derives), bx RFC 0024 (the landing queue), bx RFC 0084 (a verdict reused by what it read).
 
 ## Context
 
@@ -305,3 +305,53 @@ makes it before the judge starts, since `regen-trees` reads it. `judged_by` in t
   derive reads, its inputs and its bootstrap hold everything the generator compiles in, and its own script runs the
   prerequisite's cargo command. What it sources is not counted: every script that locates the generator sources a
   file that holds the command, for a run that is given none.
+
+## Amendment, 2026-12-26: the push that submits an item asks the cheap text gates of its change
+
+Item 1032 was submitted at 01:03 and came back red at 02:19. The gate was `http-endpoint-ssot`, a search of the tree
+that takes a fifth of a second in a checkout, and one file spelled the port. For those 76 minutes the queue judged a
+candidate that could not land. Nothing before the queue asks a gate of the registry: `pre-commit` has checks of its
+own, an item's push ran what is asked of anything a push publishes and no gate, and the pre-land set of 2026-12-23
+costs what a landing does.
+
+**The push that submits an item asks them.** After the checks of what it publishes, `pre-push` runs, in the checkout
+the push is made from, the gates of the item's change that are cheap and read text alone, and refuses the push with the
+gate's own words where one is red (`tools/git-hooks/submission_gates.py`). The queue judges the same gates on the
+candidate as before. This stage decides nothing about main; it spares the round.
+
+**Membership is the gate's to say.** Its entry carries `at_submission`: the seconds it takes in a warm checkout, and
+why it is worth asking there. The self-test (`a-gate-asked-at-submission-is-cheap-and-reads-text`) holds a member to
+five things:
+
+- it is one process that stands alone, with no dependency, product, image, package or commit in its entry, and every
+  landing its change reaches judges it;
+- its script, and what that sources and runs, starts bash, git, awk, sed, grep, python3 and the utilities POSIX puts
+  beside a shell, asks git for the tree and neither for history nor for a remote, and imports nothing in Python that
+  opens a connection. This is read off the text, and a shape the reader cannot follow is refused;
+- it takes at most 5 s, and all of them together 20 s, which is also what the stage may take of a push;
+- where it reads a tree the queue's derive writes (ADR 0097), it says why a branch that leaves that tree to the queue
+  is judged as the candidate will be;
+- a gate that could be a member and is not says why (`not_at_submission`). Silence is refused, so a new gate is asked
+  the question when it is written.
+
+Five gates are asked it:
+
+| gate | warm | at submission |
+|---|---|---|
+| `http-endpoint-ssot` | 0.2 s | asked. It reads the trees the derive writes, and one not written yet is main's, which names no such number |
+| `web-vendor-licenses` | under 1 s | asked |
+| `embed-manifest-stamp` | under 1 s | not asked: it compares the headers with a manifest the derive writes, and would refuse every branch that commits a header and leaves the manifest to the queue, as it should |
+| `license-ssot` | under 1 s | not asked: it asks cmake where each dependency's tree is, which fetches one the store lacks |
+| `spec-snapshot` | 13 s | not asked: over 5 s |
+
+**What is asked is what the change reaches,** by the members' own triggers, from the commit it shares with the target
+as the checkout knows it to the commit submitted. The rule that a path no gate classifies selects every gate is not
+applied: telling such a path takes the triggers of every gate, about ten seconds, and a member whose trigger it is not
+in does not read it.
+
+**Where there is no verdict the push goes, and the hook says why.** The commit submitted is not the one checked out, or
+the checkout differs from it; the checkout does not know the target; a gate could not run (3), ended in another way, or
+was not done in time. Only a violation refuses.
+
+**What it does not find.** A red that comes of main having moved since the branch left it, or of the trees the derive
+writes, is still found in the queue.

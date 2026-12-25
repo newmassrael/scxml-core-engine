@@ -57,6 +57,25 @@
 #  46. a push of main at the same commit is refused before any gate is asked
 #  47. the item whose module was written again is pushed
 #
+# An item is asked the cheap text gates of its change as it is submitted (submission_gates.py, the whole
+# hook, with gates of the fixture's own):
+#  48. a gate that finds the change wrong refuses the push
+#  49. and the refusal names the gate and holds the gate's own words, the file among them
+#  50. gates that pass let it go, the cheapest asked first
+#  51. and the seconds of each are said
+#  52. a red gate does not keep the next one from being asked
+#  53. a change no such gate reads asks none, and neither does a gate that is not one of them
+#  54. a file moved out of what a gate reads asks that gate
+#  55-58. a tracked edit, an untracked file, a commit that is not HEAD and a branch this checkout does not
+#         know ask none; each is said and the push goes
+#  59. a gate that could not run (3) is said, with its words, and refuses nothing
+#  60. neither does a gate that ended in another way
+#  61. a gate that is not done in the time of all of them is stopped and the next ones are named
+#  62. and nothing it started is left running
+#  63. a registry that cannot be read is said and refuses nothing
+#  64. a push that is no item asks none of them, and says nothing of them
+#  65. nor does an item bx does not describe, which every gate its change reaches is run for
+#
 # Usage: tools/git-hooks/test-prepush-gates.sh   (no network, no build; a few seconds)
 
 set -euo pipefail
@@ -102,6 +121,11 @@ REPO="$WORK/repo"
 LOG="$WORK/asked"
 mkdir -p "$REPO/tools/git-hooks" "$REPO/scripts" "$WORK/bin"
 cp -R "$HERE"/. "$REPO/tools/git-hooks/"
+# The gates an item is asked as it is submitted are cases 48 to 65, with entries of their own: without
+# these here, an item asks the stand-ins nothing.
+for entry in "$REPO"/tools/git-hooks/gates/*.py; do
+    if grep -q '"at_submission"' "$entry"; then rm -- "$entry"; fi
+done
 cat >"$REPO/scripts/gate" <<'STUB'
 #!/usr/bin/env bash
 printf 'runner %s\n' "$*" >>"$PREPUSH_TEST_LOG"
@@ -329,6 +353,141 @@ commit_semantics "the module written again"
 hook_case "47 the item whose module was written again is pushed" 0 \
     "" "refs/heads/formal $COMMITTED refs/bx-land/main/items/0000000003-fed $Z" \
     BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=1
+
+# ── The cheap text gates of an item's change, as it is submitted ────────────────────────────────
+#
+# The gates are the fixture's: `words` and `tables` are asked at submission, `apart` reads what they
+# read and is not. The stand-in runner says what each does (`PREPUSH_TEST_UNITS`, `<slug>=<status>` or
+# `<slug>=hangs`, a pass otherwise), and all of them together have three seconds. Each case turns red on
+# the hook without the stage, or on a stage that:
+#   48 goes on after a red; 49 keeps the gate's words to itself; 50 asks in another order; 51 times
+#   none; 52 stops at the first red; 53 asks every member, or every gate the change reaches; 54 reads
+#   the paths of a rename as git's default does, the new one alone; 55 to 57 judges a checkout that is
+#   not the commit; 58 takes a branch it does not know for a change of nothing, unsaid; 59, 60 and 63
+#   refuses where it has no verdict; 61 waits for the gate; 62 stops the gate alone and not what it
+#   started; 64 and 65 is handed what the gates are run for anyway.
+fixture_git checkout -q -b submitted main
+rm -- "$REPO"/tools/git-hooks/gates/*.py
+sed -i 's/^SUBMISSION_STAGE_S = .*/SUBMISSION_STAGE_S = 3/' "$REPO/tools/git-hooks/gate_registry.py"
+cat >"$REPO/scripts/gate" <<'STUB'
+#!/usr/bin/env bash
+printf 'runner %s\n' "$*" >>"$PREPUSH_TEST_LOG"
+[[ "$1" == --unit ]] || exit 0
+for does in ${PREPUSH_TEST_UNITS:-}; do
+    [[ "${does%%=*}" == "$2" ]] || continue
+    if [[ "${does#*=}" == hangs ]]; then
+        sleep 60 &
+        printf '%s\n' "$!" >"$PREPUSH_TEST_LOG.child"
+        wait
+    fi
+    echo "words/a.txt:7: what $2 says"
+    exit "${does#*=}"
+done
+STUB
+# entry <slug> <trigger> <what it says of a submission>
+entry() {
+    cat >"$REPO/tools/git-hooks/gates/$1.py" <<PY
+{
+    "local": ["$2"],
+    "summary": "a gate of the fixture",
+    "cost_s": 1,
+    "commits": [],
+    "peak_gb": 1,
+    "parallelism": PARALLELISM_SCRIPT,
+    $3,
+}
+PY
+}
+entry words 'words/**' '"at_submission": {"warm_s": 2, "why": "of the fixture"}'
+entry tables '*/*.txt' '"at_submission": {"warm_s": 1, "why": "of the fixture"}'
+entry apart 'words/**' '"not_at_submission": "of the fixture"'
+mkdir -p "$REPO/words" "$REPO/other"
+printf 'a text no change here touches\n' >"$REPO/words/moved.md"
+commit_semantics "the gates of the fixture"
+fixture_git update-ref refs/remotes/origin/main "$COMMITTED"
+UPON="$COMMITTED"
+printf 'a\n' >"$REPO/words/a.txt"
+commit_semantics "a text both gates read"
+BOTH="$COMMITTED"
+# submitted_case <name> <want status> <want asked> <commit> <want said, a grep pattern or -> [VAR=value...]
+submitted_case() {
+    local name="$1" want_rc="$2" want_asked="$3" commit="$4" want_said="$5" before="$fails"
+    shift 5
+    hook_case "$name" "$want_rc" "$want_asked" \
+        "refs/heads/submitted $commit refs/bx-land/${SUBMITTED_TO:-main}/items/0000000004-abc $Z" "$@"
+    if [[ "$fails" == "$before" && "$want_said" != - ]] && ! grep -q -e "$want_said" "$WORK/hook.out"; then
+        fail "$name" "it did not say '$want_said'; its output:"
+        sed 's/^/      /' "$WORK/hook.out"
+    fi
+}
+ASKED_BOTH=$'runner --unit tables\nrunner --unit words'
+submitted_case "48 an item whose change a cheap text gate refuses is refused" 1 \
+    "$ASKED_BOTH" "$BOTH" - PREPUSH_TEST_UNITS="words=1"
+if grep -q 'not submitted: words refuses this change' "$WORK/hook.out" \
+    && grep -q '^words/a\.txt:7: what words says$' "$WORK/hook.out"; then
+    pass "49 and the refusal names the gate and holds its words"
+else
+    fail "49 and the refusal names the gate and holds its words" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
+submitted_case "50 gates that pass let it go, the cheapest asked first" 0 "$ASKED_BOTH" "$BOTH" -
+if grep -Eq '  tables  [0-9]+\.[0-9] s  passed$' "$WORK/hook.out" \
+    && grep -Eq '  words  [0-9]+\.[0-9] s  passed$' "$WORK/hook.out"; then
+    pass "51 and the seconds of each are said"
+else
+    fail "51 and the seconds of each are said" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
+submitted_case "52 a red gate does not keep the next one from being asked" 1 \
+    "$ASKED_BOTH" "$BOTH" 'not submitted: tables words refuses' PREPUSH_TEST_UNITS="tables=1 words=1"
+printf 'an edit\n' >>"$REPO/words/a.txt"
+submitted_case "55 a tracked edit asks none, and is said" 0 "" "$BOTH" \
+    'left to the queue: the checkout differs from the commit submitted (words/a\.txt)' PREPUSH_TEST_UNITS="words=1"
+fixture_git checkout -q -- words/a.txt
+printf 'new\n' >"$REPO/words/untracked.txt"
+submitted_case "56 an untracked file asks none, and is said" 0 "" "$BOTH" \
+    'the checkout differs from the commit submitted (words/untracked\.txt)' PREPUSH_TEST_UNITS="words=1"
+rm -- "$REPO/words/untracked.txt"
+SUBMITTED_TO=release/1.x submitted_case "58 a branch this checkout does not know asks none, and is said" 0 "" \
+    "$BOTH" 'this checkout knows no commit release/1\.x shares with' PREPUSH_TEST_UNITS="words=1"
+submitted_case "59 a gate that could not run is said and refuses nothing" 0 "$ASKED_BOTH" "$BOTH" \
+    '  words  .* could not run here' PREPUSH_TEST_UNITS="words=3"
+submitted_case "60 a gate that ended in another way refuses nothing" 0 "$ASKED_BOTH" "$BOTH" \
+    '  words  .* ended 2 with no verdict' PREPUSH_TEST_UNITS="words=2"
+submitted_case "61 a gate that is not done in time is stopped, and the next ones are named" 0 \
+    "runner --unit tables" "$BOTH" 'left to the queue, the 3 s .* being over: words$' \
+    PREPUSH_TEST_UNITS="tables=hangs"
+if [[ -s "$LOG.child" ]] && ! kill -0 "$(cat "$LOG.child")" 2>/dev/null; then
+    pass "62 and nothing it started is left running"
+else
+    fail "62 and nothing it started is left running" "its child is $(cat "$LOG.child" 2>/dev/null || echo unknown)"
+fi
+hook_case "64 a push that is no item asks none of them" 0 "runner --changed-in $UPON..$BOTH" \
+    "refs/heads/submitted $BOTH refs/heads/submitted $UPON" PREPUSH_TEST_UNITS="words=1"
+if grep -q 'asked as an item is submitted' "$WORK/hook.out"; then
+    fail "64 and says nothing of them" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+else
+    pass "64 and says nothing of them"
+fi
+submitted_case "65 an item bx does not describe asks none of them apart" 0 \
+    "runner --changed-in $UPON..$BOTH" "$BOTH" 'its kind cannot be told' \
+    PREPUSH_TEST_UNITS="words=1" BX_LAND_REFS_DESCRIPTION="$WORK/no-description.tsv"
+fixture_git checkout -q -b unread "$UPON"
+printf 'b\n' >"$REPO/other/b.md"
+commit_semantics "a text no gate reads"
+submitted_case "53 a change no such gate reads asks none" 0 "" "$COMMITTED" \
+    'no gate asked as an item is submitted reads any of its 1 changed path' PREPUSH_TEST_UNITS="words=1"
+submitted_case "57 a commit that is not HEAD asks none, and is said" 0 "" "$BOTH" \
+    'is submitted from a checkout of another commit' PREPUSH_TEST_UNITS="words=1"
+fixture_git mv words/moved.md other/moved.md
+commit_semantics "a text moved out of what a gate reads"
+submitted_case "54 a file moved out of what a gate reads asks that gate" 1 "runner --unit words" \
+    "$COMMITTED" - PREPUSH_TEST_UNITS="words=1"
+printf '{\n' >"$REPO/tools/git-hooks/gates/words.py"
+commit_semantics "an entry nothing can read"
+submitted_case "63 a registry that cannot be read is said and refuses nothing" 0 "" "$COMMITTED" \
+    'gave no answer (status 3): the queue judges them' PREPUSH_TEST_UNITS="words=1"
 
 # ── A landing counts no skip as a pass (scripts/gates/lib.sh) ────────────────────────────────────
 #
