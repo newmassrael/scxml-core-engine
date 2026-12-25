@@ -29,6 +29,9 @@ One for each script engine.
   `register_global_function` or `bind_native_object` is not called with one; the script that called it meets an error.
 - **Go**: `EvaluateExpression` and `GetVariable` of the Lua engine answer an error for such a value. Before, one the Lua
   stack held came back at any depth.
+- **Python**: `evaluate_expression` and `get_variable` of the Lua engine raise `ScriptError` for such a value, where it was
+  a `RecursionError` out of the machine, and `execute_script` answers `undefined` for a script that ran and completed with
+  one. A function given to `register_global_function` is not called with one; the script that called it meets an error.
 - **Kotlin**: a value a `<param>`, a `namelist` name or a `<donedata>` carries is copied out of the engine where it is
   evaluated, by `StateMachineEngine.carriedOut`, which generated machines now call: compile a regenerated machine with
   the runtime of the same release. An `<invoke namelist>` name whose value does not leave starts no child, as one that

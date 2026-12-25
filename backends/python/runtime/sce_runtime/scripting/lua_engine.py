@@ -47,6 +47,7 @@ from typing import Any, Callable, Dict, List, Optional
 from ..event_payload import json_nests_too_deep
 from ..io_processors import IoProcessorDescriptor
 from ..payload_reading import PayloadReading, payload_reading_of_text
+from ..saved_json import JSON_MAX_DEPTH
 
 # Lua 5.4, named rather than lupa's default. `import lupa` hands out whatever
 # Lua the installed lupa makes its default, and that differs by install.
@@ -470,7 +471,12 @@ class LuaScriptEngine(IScriptEngine):
             result = session.runtime.execute(script)
         except lupa.LuaError as exc:
             raise _script_error_of(exc) from exc
-        return _lua_to_script_value(session, result)
+        # The script ran. What it completes with is read by no attribute of a
+        # document, so a value that cannot be copied out is no failure of it.
+        try:
+            return _lua_to_script_value(session, result)
+        except ScriptError:
+            return ScriptValue.undefined()
 
     def evaluate_expression(self, session_id: str, expression: str) -> ScriptValue:
         """W3C SCXML 5.3 — evaluate a single expression. Empty input
@@ -1134,11 +1140,19 @@ def _script_value_to_lua(session: _LuaSession, value: ScriptValue) -> Any:
     return None
 
 
-def _lua_to_script_value(session: _LuaSession, value: Any) -> ScriptValue:
+def _lua_to_script_value(
+    session: _LuaSession, value: Any, stands_in: int = 0
+) -> ScriptValue:
     """Convert whatever lupa hands back into a `ScriptValue`. Tables are
     detected via the lupa-specific type — keyed tables become OBJECT,
     array-shaped tables become ARRAY (best-effort heuristic mirrors how
-    the C++ engine round-trips Lua values into `ScriptValue`)."""
+    the C++ engine round-trips Lua values into `ScriptValue`).
+
+    A value that opens a table inside `JSON_MAX_DEPTH` others, `stands_in`
+    of them around it already, is a `ScriptError`, and so is one that holds
+    itself: a value leaves its session to become JSON text or another
+    session's data, and no runtime reads either back past the bound
+    (docs/adr/0246, D2)."""
     if value is None:
         return ScriptValue.null()
     if isinstance(value, bool):
@@ -1154,6 +1168,11 @@ def _lua_to_script_value(session: _LuaSession, value: Any) -> ScriptValue:
     # metatable. lupa walks a table raw, so a Lua table is first copied out
     # through `pairs`, which the proxy answers.
     if lupa.lua_type(value) == "table":
+        if stands_in >= JSON_MAX_DEPTH:
+            raise ScriptRuntimeError(
+                f"the value nests deeper than the {JSON_MAX_DEPTH} levels a "
+                "value leaves its script engine at, or holds itself"
+            )
         value = session.entries(value)
     # lupa exposes Lua tables as objects answering to `.keys()` /
     # iteration. Test if every key is an integer 1..N (array shape) or
@@ -1171,10 +1190,14 @@ def _lua_to_script_value(session: _LuaSession, value: Any) -> ScriptValue:
         return ScriptValue(
             kind=ScriptValueKind.ARRAY,
             array_val=[
-                _lua_to_script_value(session, value[i]) for i in sorted(keys)
+                _lua_to_script_value(session, value[i], stands_in + 1)
+                for i in sorted(keys)
             ],
         )
     return ScriptValue(
         kind=ScriptValueKind.OBJECT,
-        object_val={str(k): _lua_to_script_value(session, value[k]) for k in keys},
+        object_val={
+            str(k): _lua_to_script_value(session, value[k], stands_in + 1)
+            for k in keys
+        },
     )
