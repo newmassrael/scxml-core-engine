@@ -316,12 +316,17 @@ read `generator_witness.rs`, whose lists gain `sce-build/crates` and the new man
 
 | Commit | Files moved | Lines the script rewrites | Left to a person | Ledger bindings |
 |---|---|---|---|---|
-| 6a. `sce-gen-core` beside the command line | 16 | 166 in 47 files | 148 lines, 7 joins | 50 |
+| 6a. `sce-gen-core` beside the command line | 16 | 166 in 47 files | 141 lines | 50 |
 | 6b. `sce-gen-ttcn3` | 14 | 14 in 7 files | none | 0 |
 | 6c. `sce-gen-diagram` | 26 | 14 in 7 files | none | 5 |
 | 6d. `sce-gen-formal` | 92 | 329 in 86 files | none | 0 |
 
-1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2.
+1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2. With them goes one that no layer
+asks for and the cut needs: the checks that walk the generator's sources take them from its packages.
+`tests/common/generator_sources.rs` reads the members of the workspace under `sce-build/` and the directory of each
+one's library, and a package that gives no file ends the walk. Twelve places walked a directory by its name, seven of
+them as a `join("src")` that no search for the path finds. Such a walk does not fail when files leave its directory, it
+reads fewer, and nine of the twelve would have passed so.
 
 **Why four, and why each builds alone.** The change of the package's name is the one step that cannot be divided, and it
 comes first. `cli` names `formal` 299 times, `diagram` 37 and `ttcn3_export` 6, so while it stands in the package of the
@@ -338,21 +343,21 @@ What a person writes in each commit:
 
 - **6a**: `sce-build/src/Cargo.toml` and `build.rs`, the facade's `lib.rs`, the split of the package's own manifest and
   build script, a `BUILD.bazel` for the core, the two packages' tables of features, the profile table of the core, the
-  witness's lists, and `sce-build/crates/**` beside each filter, glob and walk of `sce-build/src`: 57 lines of 30
-  workflows, 25 of 22 gate entries, 7 build files, the scripts, the enrolled paths of the ledgers and 11 tests. Seven
-  more places walk the sources through a `join("src")`, which no search for the path finds: one in the unit tests of
-  `toolchain.rs`, and six in the tests `option_serde_convention`, `document_files_pass_through_confine`,
-  `workflow_trigger_coverage`, `the_conformance_cmake_route_declares_what_the_generator_plans` and
-  `a_backend_is_decided_at_every_site_and_listed_once` (twice). A walk that is missed passes and reads less, so the
-  tests take the roots from one function of `tests/common`. The integration tests link by their own package's manifest,
-  so `minijinja`, `quote`, `regex`, `roxmltree`, `sce-rust-regexp` and `serde_yaml_ng` become development dependencies
-  of `sce-build`.
+  witness's lists, and `sce-build/crates/**` beside each filter and glob of `sce-build/src`: 57 lines of 30
+  workflows, 25 of 22 gate entries, 7 build files, the scripts, the enrolled paths of the ledgers and 7 tests. The
+  integration tests link by their own package's manifest, so `minijinja`, `quote`, `regex`, `roxmltree`,
+  `sce-rust-regexp` and `serde_yaml_ng` become development dependencies of `sce-build`. One name is missed quietly:
+  `workflow_trigger_coverage` follows a read of the tree through the linked libraries by the name each crate has in its
+  manifest, and a test names what the facade re-exports, as `sce_build::x`, while a cut crate names a module of the core
+  as `crate::x`. Every package of the generator is to be read there under the facade's name, with a case for a function
+  at the root of the core and one for a call from a crate above it.
 - **6b, 6c, 6d**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, the line of the core's
   `lib.rs` that leaves and the `pub use` in the facade that takes its place. 6d has `formal`'s build script,
   `seam_contract_module_file`, the feature `cli` that leaves the core, and the macro `checkout_file`, which the core
-  exports and hides from its documentation.
+  exports and hides from its documentation. `toml` stays a development dependency of the core, for the unit test that
+  finds the packages.
 - The bindings, through Mnemosyne's primitives. The crate that is cut leaves `layers.toml`, since cargo refuses a back
-  reference between packages by itself. Both lock files of the repository gain the package.
+  reference between packages by itself. The lock file of the workspace gains the package.
 
 **Redone, not kept.** Main moves under a cut, so no list of its moves is kept: `layers.toml` says where each of the four
 crates goes, and `crate_layers.py --moves CRATE` reads the tree at hand and prints every file with its new place, every

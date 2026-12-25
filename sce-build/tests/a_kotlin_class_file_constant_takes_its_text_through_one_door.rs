@@ -383,11 +383,8 @@ fn read_rust(root: &Path, reading: &mut Reading) {
         Regex::new(r"const\s+val\s+(\S+?)\s*(?::\s*([^=]+?))?\s*=\s*(.*)").expect("static regex");
     let annotation =
         Regex::new(r"@(?:[a-z]+:)?([A-Za-z_][A-Za-z0-9_.]*)\(([^()]*)\)").expect("static regex");
-    for path in files_under(&root.join("sce-build/src")) {
+    for path in common::generator_sources::files(root) {
         let rel = relative(root, &path);
-        if !rel.ends_with(".rs") {
-            continue;
-        }
         let src = std::fs::read_to_string(&path).expect("a Rust file reads as UTF-8");
         reading.rust_files += 1;
         for (line, text) in production_lines(&src) {
@@ -474,7 +471,7 @@ fn every_text_a_class_file_attribute_takes_goes_through_the_door() {
     );
     assert!(
         reading.rust_files >= 100,
-        "read only {} Rust file(s) under sce-build/src",
+        "read only {} Rust file(s) of the generator",
         reading.rust_files
     );
     let unbounded: Vec<String> = reading

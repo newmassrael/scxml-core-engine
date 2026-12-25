@@ -72,6 +72,7 @@ modules = [
     "target_atomics",
     "template_lexing",
     "test_executable",
+    "test_generator_sources",
     "timings",
     "toolchain",
 ]

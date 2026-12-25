@@ -24,6 +24,8 @@
 // `workflow_trigger_coverage`'s gate list and runs from the same
 // unfiltered workflow.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -789,21 +791,9 @@ fn the_test_profile_keeps_debug_assertions_on() {
 #[test]
 fn every_package_of_the_generator_is_built_alike() {
     let workspace: toml::Table = read("Cargo.toml").parse().expect("Cargo.toml is TOML");
-    let packages: Vec<String> = workspace["workspace"]["members"]
-        .as_array()
-        .expect("the workspace lists its members")
-        .iter()
-        .filter_map(|member| member.as_str())
-        .filter(|member| Path::new(member).starts_with("sce-build"))
-        .map(|member| {
-            let manifest: toml::Table = read(&format!("{member}/Cargo.toml"))
-                .parse()
-                .unwrap_or_else(|e| panic!("{member}/Cargo.toml is TOML: {e}"));
-            manifest["package"]["name"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{member}/Cargo.toml names its package"))
-                .to_string()
-        })
+    let packages: Vec<String> = common::generator_sources::packages(&repo_root())
+        .into_iter()
+        .map(|package| package.name)
         .collect();
     assert!(
         packages.iter().any(|name| name == "sce-build"),

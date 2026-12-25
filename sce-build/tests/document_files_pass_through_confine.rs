@@ -28,8 +28,10 @@
 //! `canonicalize` is not among the ways of looking: it is used for keys (a cycle, a set of files
 //! already read) and what it returns is not said. A file is opened or looked for by the others.
 
+mod common;
+
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// How a file is opened or looked for, past `confine`.
 const RAW: [&str; 11] = [
@@ -887,31 +889,24 @@ fn opens_in(source: &str) -> Vec<Open> {
     found
 }
 
-/// The sources of the generator, as `src/...` and their text.
+/// The sources of the generator and their text, each named from the directory
+/// of the package `sce-build` (`src/...`).
 fn sources() -> Vec<(String, String)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut found = Vec::new();
-    let mut pending: Vec<PathBuf> = vec![root.join("src")];
-    while let Some(folder) = pending.pop() {
-        for entry in fs::read_dir(&folder)
-            .unwrap_or_else(|e| panic!("{} cannot be read: {e}", folder.display()))
-            .flatten()
-        {
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found: Vec<(String, String)> =
+        common::generator_sources::files(&common::repository::root())
+            .into_iter()
+            .map(|path| {
                 let name = path
-                    .strip_prefix(root)
+                    .strip_prefix(package)
                     .unwrap()
                     .components()
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join("/");
-                found.push((name, fs::read_to_string(&path).unwrap()));
-            }
-        }
-    }
+                (name, fs::read_to_string(&path).unwrap())
+            })
+            .collect();
     found.sort();
     found
 }

@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 mod common;
+use common::generator_sources::{rust_files_under, source_root};
 use common::rust_source::{code_mask, code_only, continues_ident};
 
 /// Test targets whose input set outgrows any path filter.
@@ -1888,21 +1889,21 @@ fn every_tree_wide_read_in_the_shared_module_sits_inside_a_helper() {
     }
 }
 
-/// The `src/` of every crate an integration target here can call into.
+/// The directory of every crate an integration target here can call into.
 ///
-/// This crate's own library, plus each in-repository crate its manifest
+/// This crate's own, plus that of each in-repository crate its manifest
 /// depends on by path — derived from the manifest rather than listed,
 /// because a third such dependency is exactly the arrival a list written
 /// today cannot name. A dependency entry is a line binding a NAME to a
 /// table carrying `path`; the bare `path =` lines belong to `[[bin]]` and
 /// `[[test]]` targets and name a file, not a crate.
-fn linked_crate_roots() -> Vec<PathBuf> {
+fn linked_crates() -> Vec<PathBuf> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest_path = manifest_dir.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e));
 
-    let mut roots = vec![manifest_dir.join("src")];
+    let mut crates = vec![manifest_dir.to_path_buf()];
     let mut bound = 0usize;
     for line in manifest.lines() {
         let t = line.trim();
@@ -1929,7 +1930,7 @@ fn linked_crate_roots() -> Vec<PathBuf> {
              is not being read the way cargo reads it",
             name.trim()
         );
-        roots.push(crate_dir.join("src"));
+        crates.push(crate_dir);
     }
     assert!(
         bound > 0,
@@ -1937,40 +1938,19 @@ fn linked_crate_roots() -> Vec<PathBuf> {
          the manifest — a crate this target links would then go unexamined",
         manifest_path.display()
     );
-    // One root per bound dependency, plus this crate's own. Written as an
+    // One crate per bound dependency, plus this one. Written as an
     // equality against what the scan COUNTED rather than as a number,
     // because a number would have to be edited every time the manifest
     // grows and would then be the thing that is stale.
     assert_eq!(
-        roots.len(),
+        crates.len(),
         bound + 1,
-        "the manifest bound {bound} path dependenc(ies) and {} root(s) came \
+        "the manifest bound {bound} path dependenc(ies) and {} crate(s) came \
          back; a crate the scan recognised and did not collect is a library \
          this suite links and never examines",
-        roots.len()
+        crates.len()
     );
-    roots
-}
-
-/// Every `.rs` file under a directory.
-fn rust_sources_under(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(here) = stack.pop() {
-        for entry in fs::read_dir(&here)
-            .unwrap_or_else(|e| panic!("read {}: {}", here.display(), e))
-            .flatten()
-        {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().and_then(|x| x.to_str()) == Some("rs") {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    out
+    crates
 }
 
 // ── Library functions, named the way the language names them ────────
@@ -2491,11 +2471,8 @@ fn library_helpers(sources: &[LibrarySource]) -> BTreeSet<LibraryFn> {
 
 /// The name a crate's library is linked by: its `[lib] name`, or its
 /// package name with `-` read as `_`, as cargo derives it.
-fn library_name(src: &Path) -> String {
-    let manifest_path = src
-        .parent()
-        .unwrap_or_else(|| panic!("{} has no parent directory", src.display()))
-        .join("Cargo.toml");
+fn library_name(crate_dir: &Path) -> String {
+    let manifest_path = crate_dir.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e));
     let mut section = "";
@@ -2616,16 +2593,17 @@ fn canonical(path: &Path) -> PathBuf {
 ///
 /// The module path is read off the file path (`module_of`), except where a
 /// `#[path]` attribute places a file: there it is the declaring module's
-/// path and the declared name. A file placed outside `src` (a
+/// path and the declared name. A file placed outside the crate's source root (a
 /// specification beside the crate, a generated tree) is read as well, with
 /// every module it declares in turn. Without that, a read in such a file
 /// would be keyed by a name no caller spells, or not read at all.
 fn library_sources() -> Vec<LibrarySource> {
     let mut out: Vec<LibrarySource> = Vec::new();
-    let roots: BTreeSet<PathBuf> = linked_crate_roots().into_iter().collect();
-    for root in &roots {
-        let krate = library_name(root);
-        let files = rust_sources_under(root);
+    let crates: BTreeSet<PathBuf> = linked_crates().into_iter().collect();
+    for crate_dir in &crates {
+        let krate = library_name(crate_dir);
+        let root = source_root(crate_dir);
+        let files = rust_files_under(&root);
         // Every arm carries its own floor: a root that yields nothing has
         // stopped contributing to the sweep, and the sweep as a whole would
         // still look busy on the strength of the others.
@@ -2639,7 +2617,7 @@ fn library_sources() -> Vec<LibrarySource> {
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
             let relative = path
-                .strip_prefix(root)
+                .strip_prefix(&root)
                 .unwrap_or_else(|_| panic!("{} is not under {}", path.display(), root.display()));
             let module = module_of(relative, &krate);
             by_rule.push((path, text, module));
@@ -2663,7 +2641,7 @@ fn library_sources() -> Vec<LibrarySource> {
                 text,
             });
         }
-        // What is left was placed outside `src`.
+        // What is left was placed outside the source root.
         let mut queue: Vec<(PathBuf, Vec<String>)> = placed.into_iter().collect();
         while let Some((path, module)) = queue.pop() {
             let text = fs::read_to_string(&path)

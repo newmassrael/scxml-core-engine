@@ -165,37 +165,25 @@ fn renders_for_several_backends(source: &str) -> bool {
 /// minijinja call is not counted.
 #[test]
 fn every_template_enters_through_the_one_door() {
-    let src = repo_root().join("sce-build/src");
-    let mut pending = vec![src.clone()];
     let mut calls: Vec<String> = Vec::new();
     let mut door_holds_it = false;
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).expect("read sce-build/src") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
+    for path in common::generator_sources::files(&repo_root()) {
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let code = code_only(&text);
+        let door = code
+            .find("pub fn register_template_in(")
+            .map(|start| (start, start + code[start..].find("\n}\n").unwrap_or(0)));
+        let mut from = 0usize;
+        while let Some(found) = code[from..].find("add_template") {
+            let at = from + found;
+            let inside_the_door = door.is_some_and(|(start, end)| at > start && at < end);
+            if inside_the_door {
+                door_holds_it = true;
+            } else {
+                let line = code[..at].matches('\n').count() + 1;
+                calls.push(format!("  {}:{line}", relative(&repo_root(), &path)));
             }
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).expect("read source");
-            let code = code_only(&text);
-            let door = code
-                .find("pub fn register_template_in(")
-                .map(|start| (start, start + code[start..].find("\n}\n").unwrap_or(0)));
-            let mut from = 0usize;
-            while let Some(found) = code[from..].find("add_template") {
-                let at = from + found;
-                let inside_the_door = door.is_some_and(|(start, end)| at > start && at < end);
-                if inside_the_door {
-                    door_holds_it = true;
-                } else {
-                    let line = code[..at].matches('\n').count() + 1;
-                    calls.push(format!("  {}:{line}", relative(&repo_root(), &path)));
-                }
-                from = at + "add_template".len();
-            }
+            from = at + "add_template".len();
         }
     }
     assert!(

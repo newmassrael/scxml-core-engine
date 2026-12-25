@@ -2692,28 +2692,14 @@ const ENVIRONMENT_NO_PLAN_DEPENDS_ON: &[(&str, &str)] = &[
 /// Every `SCE_` environment variable the generator's sources read
 /// ([`environment_read_by`]).
 ///
-/// The generator is what `src` compiles into outside the crate's tests. An
+/// The generator is what its packages compile into outside their tests. An
 /// item a `cfg` compiles only into the tests is built by `cargo test` alone,
 /// so no plan's answer depends on what it reads: its lines are left out
 /// ([`lines_compiled_outside_tests`]), and so is each file such an item
 /// declares a module of ([`modules_compiled_only_into_tests`]). Both are read
 /// as syntax, because a `cfg` governs an item and not a line.
 fn environment_the_generator_reads() -> std::collections::BTreeSet<String> {
-    fn sources(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("read a source directory") {
-            let path = entry.expect("a directory entry").path();
-            if path.is_dir() {
-                sources(&path, found);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                found.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    sources(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
+    let files = common::generator_sources::files(&common::repository::root());
     let parsed: Vec<(std::path::PathBuf, String, syn::File)> = files
         .into_iter()
         .map(|path| {

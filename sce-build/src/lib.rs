@@ -500,6 +500,12 @@ pub mod test_component;
 #[cfg(test)]
 #[path = "../tests/common/executable.rs"]
 mod test_executable;
+/// Where a unit test that walks the generator's sources finds them: the
+/// integration tests' `common::generator_sources`, so that both halves of the
+/// crate's tests read the sources of every package of the generator.
+#[cfg(test)]
+#[path = "../tests/common/generator_sources.rs"]
+mod test_generator_sources;
 /// The directory of the package `sce-build`, which holds the fixtures a unit
 /// test reads and stands at the root of the checkout. A test names it here
 /// and not by `env!("CARGO_MANIFEST_DIR")`, which is the directory of the

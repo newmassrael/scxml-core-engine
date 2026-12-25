@@ -29,11 +29,12 @@ use std::path::{Path, PathBuf};
 
 use sce_build::generator::Language;
 
-/// Directories scanned for citations. Every file git tracks under them is
+/// Directories scanned for citations, with the source roots of the generator's
+/// packages (`common::generator_sources`). Every file git tracks under them is
 /// read, rather than a list of files — a gate that reads a hand-kept file
 /// list reports full coverage while checking whatever the author had open
 /// (measured, in this repo, at 8%).
-const SCAN_ROOTS: &[&str] = &["sce-build/src", "sce/include", "tools", "tests", "backends"];
+const SCAN_ROOTS: &[&str] = &["sce/include", "tools", "tests", "backends"];
 
 /// Extensions scanned that belong to no one backend; each backend's own
 /// source extensions are [`backend_source_extensions`].
@@ -105,13 +106,26 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Every tracked source under `SCAN_ROOTS` carrying one of `EXTENSIONS` or
-/// a backend's source extension.
+/// Every tracked source under `SCAN_ROOTS` and under the generator's source
+/// roots carrying one of `EXTENSIONS` or a backend's source extension.
 ///
 /// Tracked rather than walked: a citation in a file nobody committed is
 /// nobody's citation, and a walk judged whatever lay beside the sources.
 fn source_files(root: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = common::repository::paths_git_tracks(SCAN_ROOTS)
+    let generator: Vec<String> = common::generator_sources::packages(root)
+        .into_iter()
+        .map(|package| {
+            package
+                .root
+                .strip_prefix(root)
+                .expect("a package of the workspace is in the checkout")
+                .display()
+                .to_string()
+        })
+        .collect();
+    let mut roots = SCAN_ROOTS.to_vec();
+    roots.extend(generator.iter().map(String::as_str));
+    let mut found: Vec<PathBuf> = common::repository::paths_git_tracks(&roots)
         .into_iter()
         .filter(|rel| {
             let (dirs, _) = rel.rsplit_once('/').unwrap_or(("", rel));

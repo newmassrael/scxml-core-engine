@@ -132,9 +132,9 @@ PY
 
 mutation_case "a bound path dependency is counted and not collected" <<'PY'
 edit("sce-build/tests/workflow_trigger_coverage.rs",
-     '''        roots.push(crate_dir.join("src"));''',
+     '''        crates.push(crate_dir);''',
      '''        if !crate_dir.is_dir() {
-            roots.push(crate_dir.join("src"));
+            crates.push(crate_dir);
         }''')
 PY
 

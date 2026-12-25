@@ -33,6 +33,8 @@
 // coverage given how few constraints the schema actually carries
 // beyond `additionalProperties: true` at inner-shape level).
 
+mod common;
+
 use sce_build::forge::ast_export::{
     write_envelope, ForgeAstEnvelope, FORGE_AST_SCHEMA_STATUS, FORGE_AST_WIRE_VERSION,
 };
@@ -1435,20 +1437,6 @@ fn a_type_schema_written_by_hand_names_what_its_serializer_writes() {
     holds_the_type_schema_to_its_serializer(&schema, "ValueType", &values);
 }
 
-/// Every Rust source of `sce-build/src` (where the forge-AST types live), as
-/// paths, however deep.
-fn rust_sources_under(dir: &Path, into: &mut Vec<PathBuf>) {
-    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
-    for entry in entries {
-        let path = entry.expect("a directory entry reads").path();
-        if path.is_dir() {
-            rust_sources_under(&path, into);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
 /// The attribute lines around line `at` of `lines`: the attributes of the
 /// item that line marks, the item itself left out.
 fn item_attributes(lines: &[&str], at: usize) -> String {
@@ -1536,9 +1524,7 @@ fn schema_only_words(lines: &[&str], at: usize) -> Vec<String> {
 fn a_field_the_schema_leaves_out_is_written_for_a_template_alone() {
     let left_out = "schemars(skip)";
     let for_templates = "skip_serializing_if = \"for_templates::";
-    let mut sources = Vec::new();
-    rust_sources_under(&repo_root().join("sce-build/src"), &mut sources);
-    sources.sort();
+    let sources = common::generator_sources::files(&repo_root());
     let (mut left_out_count, mut for_templates_count) = (0usize, 0usize);
     let mut wrong: Vec<String> = Vec::new();
     for path in &sources {

@@ -23,6 +23,8 @@
 //! writes Swift is read whole, so a template that comes to call one more of them
 //! bare fails here by its file and line.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -219,15 +221,10 @@ fn no_swift_emitter_calls_a_function_of_the_standard_library_bare() {
         .collect();
     // Every other source may write several languages, so only a function Swift
     // alone has is read as Swift's.
-    let mut sources = Vec::new();
-    files_under(&source, &mut sources);
     let only = bare_call(SWIFT_ONLY_FUNCTIONS);
-    for path in sources
-        .iter()
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-    {
-        let text = fs::read_to_string(path).expect("read a source");
-        bare.extend(bare_calls_in(path, &text, &only));
+    for path in common::generator_sources::files(&repo_root()) {
+        let text = fs::read_to_string(&path).expect("read a source");
+        bare.extend(bare_calls_in(&path, &text, &only));
     }
     assert!(
         bare.is_empty(),

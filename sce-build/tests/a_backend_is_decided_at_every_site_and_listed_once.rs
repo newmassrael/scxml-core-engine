@@ -42,10 +42,13 @@
 // how a backend joins it; that is the shape this check exempts, and the only
 // one.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use common::generator_sources::rust_files_under;
 use sce_build::generator::Language;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
@@ -62,23 +65,8 @@ fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let entries =
-            fs::read_dir(&next).unwrap_or_else(|e| panic!("read {}: {e}", next.display()));
-        for entry in entries {
-            let path = entry.expect("directory entry").path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                found.push(path);
-            }
-        }
-    }
-    found.sort();
-    found
+fn generator_sources() -> Vec<PathBuf> {
+    common::generator_sources::files(&common::repository::root())
 }
 
 fn parse(path: &Path) -> syn::File {
@@ -455,15 +443,15 @@ fn the_scanners_tell_a_decision_from_a_fall_through() {
 /// decides for every backend: no `_` or binding catches one it does not name.
 #[test]
 fn no_backend_falls_through_a_catch_all() {
-    let sources = rust_files(&crate_root().join("src"));
+    let sources = generator_sources();
     assert!(
         sources.len() >= MIN_SOURCE_FILES,
-        "found only {} source files under sce-build/src, so this check is not reading the generator",
+        "found only {} source files of the generator, so this check is not reading it",
         sources.len()
     );
     // The tests too: a test that matches on the backend to say what it
     // expects would hand a new backend the catch-all's expectation.
-    let tests = rust_files(&crate_root().join("tests"));
+    let tests = rust_files_under(&crate_root().join("tests"));
     let (mut fall_throughs, _) = scan(&sources, true);
     fall_throughs.extend(scan(&tests, false).0);
     assert!(
@@ -481,14 +469,14 @@ fn no_backend_falls_through_a_catch_all() {
 /// from `Language::ALL`, or from it less a named exception.
 #[test]
 fn no_list_of_every_backend_is_written_by_hand() {
-    let tests = rust_files(&crate_root().join("tests"));
+    let tests = rust_files_under(&crate_root().join("tests"));
     assert!(
         tests.len() >= MIN_TEST_FILES,
         "found only {} test files under sce-build/tests, so this check is not reading them",
         tests.len()
     );
     let (_, mut hand_lists) = scan(&tests, false);
-    hand_lists.extend(scan(&rust_files(&crate_root().join("src")), true).1);
+    hand_lists.extend(scan(&generator_sources(), true).1);
     assert!(
         hand_lists.is_empty(),
         "{} list(s) name every backend, or every backend but one, by hand. A backend added to \

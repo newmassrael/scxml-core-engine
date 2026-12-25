@@ -932,29 +932,18 @@ mod tests {
         );
     }
 
-    /// Every `.rs` file in this crate, recursively.
+    /// Every `.rs` file of the generator and of its integration tests.
     ///
     /// The source-scanning gates below are only as good as this list:
     /// a scan that silently found nothing would satisfy them without
     /// reading a line, so this asserts it walked a plausible tree
     /// rather than trusting that it did.
     fn crate_sources() -> Vec<PathBuf> {
-        let root = PathBuf::from(crate::PACKAGE_DIR);
-        let mut out = Vec::new();
-        let mut stack = vec![root.join("src"), root.join("tests")];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-                    out.push(path);
-                }
-            }
-        }
+        use crate::test_generator_sources::{files, rust_files_under};
+
+        let root = Path::new(crate::PACKAGE_DIR);
+        let mut out = files(root.parent().expect("sce-build has a parent"));
+        out.extend(rust_files_under(&root.join("tests")));
         out.sort();
 
         assert!(

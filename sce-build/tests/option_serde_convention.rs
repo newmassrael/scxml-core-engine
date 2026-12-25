@@ -15,6 +15,8 @@
 // under `is [not] none` carries `skip_serializing_if = "Option::is_none"`
 // in a file that is NOT documented as wire-format-only.
 
+mod common;
+
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::fs;
@@ -124,23 +126,13 @@ fn is_wire_format_exempt(rs_file: &Path, repo_root: &Path) -> bool {
 
 #[test]
 fn option_is_none_fields_must_not_skip_serializing() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest_dir
-        .parent()
-        .expect("workspace root is the parent of sce-build")
-        .to_path_buf();
+    let repo_root = common::repository::root();
     let templates_dir = repo_root.join("tools/codegen/templates");
-    let src_dir = manifest_dir.join("src");
 
     assert!(
         templates_dir.is_dir(),
         "templates directory missing: {}",
         templates_dir.display()
-    );
-    assert!(
-        src_dir.is_dir(),
-        "src directory missing: {}",
-        src_dir.display()
     );
 
     // Step 1: collect every `\.X is [not] none` probe from every template.
@@ -167,10 +159,9 @@ fn option_is_none_fields_must_not_skip_serializing() {
         templates_dir.display()
     );
 
-    // Step 2: walk sce-build/src and flag any `pub <X>: Option<...>` whose
+    // Step 2: walk the generator's sources and flag any `pub <X>: Option<...>` whose
     // preceding attribute block contains `skip_serializing_if = "Option::is_none"`.
-    let mut rs_files = Vec::new();
-    collect_with_ext(&src_dir, "rs", &mut rs_files);
+    let rs_files = common::generator_sources::files(&repo_root);
 
     // A serde attribute applies only to the field whose declaration it
     // immediately precedes. Walk UP from the `pub X:` line and stop at
