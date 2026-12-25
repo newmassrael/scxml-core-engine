@@ -12,7 +12,7 @@
 #   regen-reproduces  the regeneration's steps              SCE_REGEN_SHARD       regen-reproduces.yml
 #   tree-hygiene      the targets its `cargo test` names     SCE_TREE_HYGIENE_SHARD tree-hygiene.yml
 #   authoring-core    the suite's unittest modules           SCE_AUTHORING_CORE_SHARD authoring-core.yml
-#   doc-content       sce-build's library tests, by module   SCE_DOC_CONTENT_SHARD doc-content-gate.yml
+#   doc-content       the generator's library tests, by module SCE_DOC_CONTENT_SHARD doc-content-gate.yml
 #
 # Unset, each gate runs its whole suite, which is what the build machines and a
 # developer run. (scripts/lib/ctest_shards.py is the same for a ctest suite.)
@@ -26,7 +26,7 @@
 #   scripts/lib/workspace_shards.py --unittest-modules <dir> <k>/<N>
 #                                     the test modules unittest discovers under <dir>
 #   scripts/lib/workspace_shards.py --lib-list <file> --out <dir> <k>/<N>
-#                                     a library's tests by top module, from its --list
+#                                     libraries' tests by top module, from their --list
 #   scripts/lib/workspace_shards.py ... --out <dir> <k>/<N>     and write the plan there
 #   scripts/lib/workspace_shards.py --measure <job log>         the costs a run measured
 #   scripts/lib/workspace_shards.py --self-test
@@ -45,9 +45,9 @@
 # `--unittest-modules`, `module <name>` is a module `python -m unittest
 # discover` loads from the directory, named from the directory's parent, which
 # is the top level the suite is discovered from. For `--lib-list`, `module
-# <name>` is every test of a library's unit-test binary under that top-level
+# <name>` is every test of the libraries' unit-test binaries under that top-level
 # module (or the one test of that name at the crate root), read from what the
-# binary's `--list` printed; the part's exact test names are written beside
+# binaries' `--list` printed; the part's exact test names are written beside
 # the plan (`libtest-names`), because libtest matches a filter anywhere in a
 # name, so `tests::` would select every nested `tests` module of the crate.
 #
@@ -233,7 +233,7 @@ GATE_UNMEASURED_SECONDS = 1.0
 # generator built (job 139000500233, 2026-11-25), and its runner prints dots, so
 # no module's time is in a log; the job runs each part with `--durations`, which
 # names the slowest tests, for the measurement that replaces this.
-# Seconds per top module of sce-build's library tests, from the whole run
+# Seconds per top module of the generator's library tests, from the whole run
 # (job 139036333453, 2026-11-25: 3730 tests in 463 s on the runner's threads).
 # Two modules hold the tests that ran longest, one each, and set the run's
 # length: `forge` (`payload_schema`'s fixture test ended at 463 s) and
@@ -467,11 +467,17 @@ def unittest_modules(directory: Path) -> dict[str, float]:
 
 
 def lib_tests(listing: str) -> list[str]:
-    """The tests a libtest binary's `--list` printed (`<name>: test`), sorted.
-    Refused when it printed none, which is a list that was not read."""
-    names = sorted({m.group(1) for m in re.finditer(r"^(\S+): test$", listing, re.M)})
+    """The tests the libtest binaries' `--list` printed (`<name>: test`), sorted.
+    Refused when it printed none, which is a list that was not read, and when it
+    names one twice: a part runs its tests by their names, in every binary, so a
+    name of two crates would run twice where the part counts it once."""
+    names = sorted(m.group(1) for m in re.finditer(r"^(\S+): test$", listing, re.M))
     if not names:
         raise SystemExit("workspace_shards: the --list names no test")
+    for name, after in zip(names, names[1:]):
+        if name == after:
+            raise SystemExit(f"workspace_shards: two libraries have a test named {name}; name one "
+                             "of them for what its crate asks")
     return names
 
 
@@ -665,11 +671,12 @@ def self_test() -> int:
               f"{count}: the parts' exact names are every test once: {exact}")
     check(lib_names(names, ["module tests"]) == ["tests::a"],
           "a top module named `tests` holds its own tests and no nested one")
-    try:
-        lib_tests("running 0 tests\n")
-        check(False, "a list naming no test is refused")
-    except SystemExit:
-        check(True, "refused")
+    for refused in ("running 0 tests\n", "tests::a: test\n\n1 test, 0 benchmarks\ntests::a: test\n"):
+        try:
+            lib_tests(refused)
+            check(False, f"a list naming no test, or one twice, is refused: {refused!r}")
+        except SystemExit:
+            check(True, "refused")
 
     authoring = REPO_ROOT / "tools/authoring/tests"
     if authoring.is_dir():
@@ -792,7 +799,7 @@ def main() -> int:
     parser.add_argument("--regen", action="store_true",
                         help="the regeneration's steps, not a cargo suite")
     parser.add_argument("--lib-list", metavar="FILE",
-                        help="a library's tests, from what its test binary's --list "
+                        help="libraries' tests, from what their test binaries' --list "
                              "printed")
     parser.add_argument("--unittest-modules", metavar="DIR",
                         help="the unittest modules discovered under DIR, a package "
@@ -825,7 +832,7 @@ def main() -> int:
         parser.error("--unittest-modules spreads a Python suite; it takes no other suite")
     if args.lib_list and (args.unittest_modules or args.gate_targets or args.regen
                           or args.package or args.features):
-        parser.error("--lib-list spreads a library's tests; it takes no other suite")
+        parser.error("--lib-list spreads libraries' tests; it takes no other suite")
     names: list[str] = []
     if args.lib_list:
         names = lib_tests(Path(args.lib_list).read_text(encoding="utf-8", errors="replace"))

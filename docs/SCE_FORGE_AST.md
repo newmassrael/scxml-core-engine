@@ -469,7 +469,7 @@ re-implement the platform-event taxonomy.
   [`sce-build/src/forge/model.rs`](../sce-build/src/forge/model.rs)
 * Wire schema (mechanically derived from the IR via schemars; do
   not hand-edit — regenerate with
-  `UPDATE_EXPECT=1 cargo test -p sce-build schema_drift`):
+  `UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift`):
   [`apis/forge-ast.v1.schema.json`](../apis/forge-ast.v1.schema.json)
 * Drift guards (schema ↔ Rust type-tree invariant + per-kind
   round-trip coverage):

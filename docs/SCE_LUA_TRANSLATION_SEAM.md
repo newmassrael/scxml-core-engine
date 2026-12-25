@@ -140,7 +140,7 @@ exists because "a consumer reading only the flag, and the document's
 (`sce-build/src/manifest.rs:199`).
 
 It is derived from the flag alone
-(`sce-build/src/cli/mod.rs`, then `src/bin/sce_codegen.rs`) and the constant is hard-coded
+(`sce-build/crates/facade/cli/mod.rs`, then `src/bin/sce_codegen.rs`) and the constant is hard-coded
 `"lua"` (`manifest.rs:45`), justified by a claim this table refutes: *"Not
 per-backend: the lowering happens in `sce-build`, before any backend renders,
 so every language's generated machine evaluates the same Lua."* That holds for
@@ -2574,7 +2574,7 @@ rather than invented.** There are two, and both are already built in this tree:
 * **Build time** — the `--script-engine lua` codegen target. C++ reaches it
   because both of its scan lists are empty.
 * **Run time** — a C ABI over the same frontend: **9** `extern "C"` entry
-  points in `sce-build/src/ffi.rs` (`sce_scope_new`, `sce_scope_declare`,
+  points in `sce-build/crates/facade/ffi.rs` (`sce_scope_new`, `sce_scope_declare`,
   `sce_scope_declare_chunk`, `sce_scope_free`, `sce_lower_value`,
   `sce_lower_condition`, `sce_lower_script`, `sce_lower_location`,
   `sce_lower_free`), built as a staticlib by `cmake/SCEBuildLowering.cmake` and
@@ -2589,7 +2589,7 @@ JVM loads. The seat is reachable from there by the route the C++ side used; it
 is empty, not absent.
 
 ```sh
-grep -c '^pub unsafe extern "C" fn' sce-build/src/ffi.rs
+grep -c '^pub unsafe extern "C" fn' sce-build/crates/facade/ffi.rs
 grep -rl 'sce_lower_value' --include='*.kt' --include='*.cpp' --include='*.c' .
 grep -o 'Java_com_sce_[A-Za-z0-9_]*' backends/kotlin/lua/src/main/cpp/lua_jni.cpp
 ```

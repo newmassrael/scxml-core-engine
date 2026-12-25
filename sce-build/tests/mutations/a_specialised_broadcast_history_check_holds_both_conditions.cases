@@ -50,7 +50,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test broadcast_history_differential --test broadcast_history_format
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test broadcast_history_differential --test broadcast_history_format
 mutation_targets sce-build/src/broadcast_history/specialised.rs sce-build/src/broadcast_history.rs
 mutation_oracles sce-build/src/broadcast_history/specialised.rs sce-build/tests/broadcast_history_differential.rs sce-build/tests/broadcast_history_format.rs
 

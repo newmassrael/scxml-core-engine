@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-"""Holds the modules of sce-build to the crates docs/adr/0245 cuts it into.
+"""Holds the modules of the generator's core to the crates docs/adr/0245 cuts it into.
 
 `layers.toml` beside this file says which crate each module goes to and at which step of the order each crate stands.
 A module may name its own crate and the crates of a lower step. Every other reference is a back reference: it has to be
@@ -11,7 +11,7 @@ A crate marked `closed` is one nothing below may name any more. A back reference
 a unit test of a crate below that names a crate above cannot stay where it is once they are two crates. The crates not
 yet closed are counted and refuse nothing, so a branch in flight is held to what is done and not to what is planned.
 
-A crate of this repository beside sce-build that a source names is declared too (`linked`), with the crates that may link
+A crate of this repository beside the core that a source names is declared too (`linked`), with the crates that may link
 it (`by`) where not every one may: a crate is compiled again when one it links changes, and so is all that is above it.
 
 The directory of the manifest a source is compiled by is another one after a cut, and no compiler says so: the constant
@@ -19,6 +19,9 @@ PACKAGE_DIR of the root alone reads it, and a test that names that constant find
 
 A file outside the package is compiled in from the copy its build script makes and never from its place in the checkout.
 cargo writes down the absolute path of such a file, so a copy of the checkout at another path compiles the crate again.
+
+These last two are asked of the crates already cut out as well: every member of the workspace beside the core. What such
+a crate may name, cargo holds, so the layers say nothing of it.
 
     crate_layers.py                     the check
     crate_layers.py --report            the size of each crate and what is left in the way
@@ -49,8 +52,10 @@ from rust_modules import Crate, Unreadable  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 
 
-# How the crates of this repository are named in Rust, sce-build's own among them.
+# How the crates of this repository are named in Rust, the generator's own among them.
 BESIDE = "sce_"
+# The directory the members of the workspace that make the generator stand in.
+GENERATOR = "sce-build"
 # What reads the directory of the manifest a source is compiled by, and the one constant that may.
 OWN_MANIFEST = '"CARGO_MANIFEST_DIR"'
 PACKAGE_DIR = "PACKAGE_DIR"
@@ -215,6 +220,22 @@ def package_of(root):
             raise Unreadable(f"{root}: no manifest stands in a directory above it")
         at = above
     return at
+
+
+def read_manifest(at):
+    with open(os.path.join(at, "Cargo.toml"), "rb") as file:
+        return tomllib.load(file)
+
+
+def cut_out(core, manifest):
+    """The root files of the crates of the generator beside the core: of each member of the workspace that stands in
+    the generator's directory, the file its manifest names."""
+    for member in manifest(".")["workspace"]["members"]:
+        if member.split("/")[0] != GENERATOR:
+            continue
+        root = os.path.normpath(os.path.join(member, manifest(member).get("lib", {}).get("path", "src/lib.rs")))
+        if root != core:
+            yield root
 
 
 def place_faults(crate):
@@ -553,6 +574,12 @@ def self_test():
             file.write(CASE_PLACES)
         said = [fault.removeprefix(f"{placed}:").split(":")[0] for fault in place_faults(Crate(placed))]
         assert said == ["6", "7", "8"], said
+        # The crates cut out are the members of the workspace in the generator's directory, but for the core.
+        members = {".": {"workspace": {"members": ["sce-build", "sce-build-far", "sce-build/src", "sce-build/crates/a"]}},
+                   "sce-build": {"lib": {"path": "crates/top/lib.rs"}}, "sce-build/src": {"lib": {"path": "lib.rs"}},
+                   "sce-build/crates/a": {"package": {}}}
+        said = list(cut_out("sce-build/src/lib.rs", members.__getitem__))
+        assert said == ["sce-build/crates/top/lib.rs", "sce-build/crates/a/src/lib.rs"], said
         # An entry of a module that is gone, and a module no entry places.
         said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))
         assert "`gone` is placed" in said and "`placed` is placed in no crate" in said, said
@@ -607,19 +634,23 @@ def main():
     if asked.moves:
         moves = cut_moves.Moves(crate, layers, crates_named(layers, asked.moves), tracked(), read_text)
         if asked.apply is None:
-            package = os.path.dirname(os.path.dirname(layers.root))
-            return cut_moves.show(moves, dependencies(os.path.join(package, "Cargo.toml")), sys.stdout)
+            manifest = os.path.join(package_of(layers.root), "Cargo.toml")
+            return cut_moves.show(moves, dependencies(manifest), sys.stdout)
         if os.path.realpath(asked.apply) == os.path.realpath(REPO):
             sys.exit("the moves are made in another copy of the tree they are read from, never in it")
         moved, changed = cut_moves.apply(moves, asked.apply)
         print(f"{moved} files moved and {changed} texts rewritten in {asked.apply}")
         return None
     faults, remain = check(crate, layers)
+    beside = [Crate(root) for root in cut_out(layers.root, read_manifest)]
+    for each in beside:
+        faults += [*manifest_faults(each), *place_faults(each)]
     if faults:
         sys.exit("\n".join(faults))
     code = sum(not s.test for s in remain)
     print(f"{len(crate.sources)} files in {len(layers.step)} crates, {len(layers.closed)} of them closed; "
-          f"{code} back references remain, and {len(remain) - code} in tests")
+          f"{code} back references remain, and {len(remain) - code} in tests; {len(beside)} crates cut out, with "
+          f"{sum(len(each.sources) for each in beside)} files")
     return None
 
 

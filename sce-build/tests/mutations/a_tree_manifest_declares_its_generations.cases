@@ -18,35 +18,35 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --lib action::tree
-mutation_targets sce-build/src/action/tree.rs
-mutation_oracles sce-build/src/action/tree.rs
+mutation_targets sce-build/crates/facade/action/tree.rs
+mutation_oracles sce-build/crates/facade/action/tree.rs
 
 mutation_case "a named engine is overwritten too" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      r'''            let names_its_engine = arguments.iter().any(|a| {''',
      r'''            let names_its_engine = false && arguments.iter().any(|a| {''')
 PY
 
 mutation_case "a variant gives no engine to a generation that names none" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      r'''            if !names_its_engine {''',
      r'''            if names_its_engine {''')
 PY
 
 mutation_case "an except pattern is read as a literal path" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      r'''            .any(|pattern| matches_components(pattern, dir))''',
      r'''            .any(|pattern| pattern == dir)''')
 PY
 
 mutation_case "a document set is never handed to its generation" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      r'''                arguments.extend(set.iter().cloned());''',
      r'''                let _ = &set;''')
 PY
 
 mutation_case "a document holding a later text of several is left out" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      r'''            Containing::Any(texts) => texts.iter().any(|text| content.contains(text.as_str())),''',
      r'''            Containing::Any(texts) => texts.first().is_some_and(|text| content.contains(text.as_str())),''')
 PY

@@ -28,7 +28,7 @@
                "generator, the W3C fixtures it generates from and the "
                "build fixtures its hand-written tests compile in.",
     "extra": ["backends/rust/**", "tools/codegen/templates/**",
-              "sce-build/src/**", "resources/**", "tests/w3c/**",
+              "sce-build/src/**", "sce-build/crates/**", "resources/**", "tests/w3c/**",
               "sce-build/tests/fixtures/**",
               # The shared Lua the Lua crate loads, and the shared tables
               # its readers ask.

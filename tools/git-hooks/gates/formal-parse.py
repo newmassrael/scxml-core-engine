@@ -34,7 +34,7 @@
     # the runner and the pins of the judge (sce-build/src/formal). The gate
     # reads formal-models.sh too, for the pairs of documents that gate judges,
     # each of which it reads.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**",
+    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
               "sce-build/tests/fixtures/formal_consumer/**",
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",

@@ -4,26 +4,25 @@
 # `scripts/mutate sce-build/tests/mutations/a_chain_past_its_depth_is_a_list_past_its_count.cases`.
 #
 # A chain's `max-depth` is a bound of the language, so a frame past it is
-# malformed, `TooManyElements`, and a document states no policy for what a node
-# does past what it holds (docs/adr/0077 §7). The first case has an entry past
-# the depth read as a short frame, which a caller could resume by appending
+# malformed, `TooManyElements` (docs/adr/0077 §7). The first case has an entry
+# past the depth read as a short frame, which a caller could resume by appending
 # bytes; the second unbraces the guard, so the return of a C++ or Kotlin refusal
-# runs on every frame; the third has the grammar take `on-overflow` again, so a
-# document saying `truncate` compiles to a chain that refuses.
+# runs on every frame. That a document states no policy for what a node does
+# past what it holds is
+# `a_chain_states_no_policy_for_what_a_node_cannot_hold.cases`.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-# The filter is `chain`: every test that kills a case below names the chain it
-# holds (`tlv_chain_guard_answers_each_termination` and
-# `a_chain_past_its_depth_answers_its_kind_in_one_branch` in the library,
-# `a_chain_states_no_policy_for_what_a_node_cannot_hold` and the chain codecs'
-# vectors in `forge_conformance`). The whole library ran 274 to 332 seconds on a
-# hosted runner against the 300 a binary may run, so the round's baseline never
-# came back (Mutation Rounds jobs 137852541202, 138446041529, 138659849678).
-mutation_tests -p sce-build --features cli --lib --test forge_conformance chain
-mutation_targets sce-build/src/forge/generator.rs schemas/sce-forge-ext.xsd
-mutation_oracles sce-build/src/forge/generator.rs sce-build/tests/forge_conformance.rs
+# The filter is `chain`: both tests that kill a case below name the chain they
+# hold (`tlv_chain_guard_answers_each_termination` and
+# `a_chain_past_its_depth_answers_its_kind_in_one_branch`). The whole library
+# ran 274 to 332 seconds on a hosted runner against the 300 a binary may run, so
+# the round's baseline never came back (Mutation Rounds jobs 137852541202,
+# 138446041529, 138659849678).
+mutation_tests -p sce-gen-core --features cli --lib chain
+mutation_targets sce-build/src/forge/generator.rs
+mutation_oracles sce-build/src/forge/generator.rs
 
 mutation_case "an entry past the depth is called a short frame" <<'PY'
 edit("sce-build/src/forge/generator.rs",
@@ -35,11 +34,4 @@ mutation_case "a refusal of two statements is not one branch" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''            format!("\n{indent}if ({cond}) {{ {bail} }}")''',
      r'''            format!("\n{indent}if ({cond}) {bail}")''')
-PY
-
-mutation_case "a chain states a policy the grammar takes and nothing reads" <<'PY'
-edit("schemas/sce-forge-ext.xsd",
-     r'''      <xs:attribute name="max-depth" type="sce:positiveBoundType"/>''',
-     r'''      <xs:attribute name="max-depth" type="sce:positiveBoundType"/>
-      <xs:attribute name="on-overflow" type="xs:string"/>''')
 PY

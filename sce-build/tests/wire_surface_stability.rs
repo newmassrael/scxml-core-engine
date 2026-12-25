@@ -513,7 +513,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-allowlist.v1.schema.json",
         "an_allowlist_validates_against_the_wire_schema",
-        "sce-build/src/formal/allowlist.rs",
+        "sce-build/crates/facade/formal/allowlist.rs",
     ),
     (
         "schemas/sce-limits.v1.schema.json",
@@ -815,7 +815,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-allowlist.v1.schema.json",
         "the_allowlist_schema_rejects_what_the_judge_refuses",
-        "sce-build/src/formal/allowlist.rs",
+        "sce-build/crates/facade/formal/allowlist.rs",
     ),
     (
         "schemas/sce-limits.v1.schema.json",

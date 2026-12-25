@@ -37,7 +37,7 @@
     # tests named in `ignored_tests` below, and what runs them by name.
     "extra": ["docs/formal/models.json",
               "docs/formal/*.tla",
-              "sce-build/src/formal/**",
+              "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",
               "sce-build/tests/formal_judge.rs",

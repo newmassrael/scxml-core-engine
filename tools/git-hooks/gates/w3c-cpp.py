@@ -29,7 +29,7 @@
                "the set for a README edit.",
     "extra": ["sce/**", "tests/w3c/**", "tests/CMakeLists.txt",
               "resources/**", "tools/codegen/templates/**",
-              "sce-build/src/**",
+              "sce-build/src/**", "sce-build/crates/**",
               # The modules the route registers and plans its fixtures
               # through, and the one the test tree takes the warning
               # classes its test programs turn off from.

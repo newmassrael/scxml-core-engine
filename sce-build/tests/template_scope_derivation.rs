@@ -120,7 +120,7 @@ fn foreign_prefixes_cover_every_other_backend() {
 #[test]
 fn depfile_writer_holds_no_hand_kept_language_list() {
     let src = std::fs::read_to_string(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/cli/mod.rs"),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/facade/cli/mod.rs"),
     )
     .expect("the command line's source is readable");
 

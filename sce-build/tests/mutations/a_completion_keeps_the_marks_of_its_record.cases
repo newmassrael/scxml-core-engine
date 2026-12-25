@@ -23,7 +23,7 @@
 # Anchors are literal slices of the source as `rustfmt` keeps it; an edit that
 # moves one is reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test a_statechart_calls_a_seam --lib
+mutation_tests -p sce-build -p sce-gen-core --features cli --test a_statechart_calls_a_seam --lib
 mutation_targets sce-build/src/forge/seam.rs sce-build/src/forge/seam_call.rs
 mutation_oracles sce-build/tests/a_statechart_calls_a_seam.rs sce-build/src/forge/seam_call.rs
 

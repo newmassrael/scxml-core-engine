@@ -17,7 +17,7 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test c3_no_std_template
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test c3_no_std_template
 mutation_oracles sce-build/src/internal_queue_bound.rs sce-build/tests/c3_no_std_template.rs
 mutation_targets sce-build/src/internal_queue_bound.rs sce-build/src/bound_reading.rs sce-build/src/generator.rs tools/codegen/templates/rust/state_machine.rs.jinja2
 

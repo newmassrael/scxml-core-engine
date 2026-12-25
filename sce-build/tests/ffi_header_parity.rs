@@ -3,7 +3,7 @@
 //
 //! The C surface and the header that declares it are held to each other.
 //!
-//! `sce-build/src/ffi.rs` exports the entry points; C++ reaches them
+//! `sce-build/crates/facade/ffi.rs` exports the entry points; C++ reaches them
 //! through `sce/include/scripting/SceLowering.h`, which is hand written.
 //! Two hand-written halves of one contract drift, and this drift is the
 //! expensive kind: a header promising a function the library no longer
@@ -28,7 +28,7 @@
 
 use std::path::{Path, PathBuf};
 
-const SURFACE: &str = "sce-build/src/ffi.rs";
+const SURFACE: &str = "sce-build/crates/facade/ffi.rs";
 const HEADER: &str = "sce/include/scripting/SceLowering.h";
 
 fn repo_root() -> PathBuf {

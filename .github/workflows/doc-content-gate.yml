@@ -51,6 +51,7 @@ on:
       - 'sce-build/Cargo.toml'
       - 'sce-build/build.rs'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       # The semantics a document's model extends, which the generator compiles
@@ -144,6 +145,7 @@ on:
       - 'sce-build/Cargo.toml'
       - 'sce-build/build.rs'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       # The semantics a document's model extends, which the generator compiles
@@ -235,19 +237,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The library's tests in three parts, one job each, and a last job,
+  # The unit tests of the generator's libraries in three parts, one job each, and a last job,
   # `doc-content`, that holds them together. Whole, the job took 14 minutes
   # (job 139036333453, 2026-11-25): a 283 s build of the test binary and 463 s
   # of tests, whose length two tests set, one in `forge` (ended at 463 s) and
   # one in `conformance` (ended at 421 s), while every other module had finished
   # by 240 s. Each part runs the doc-content gate with `SCE_DOC_CONTENT_SHARD`,
-  # which builds the binary, lists its tests and runs its part of them by top
+  # which builds the binaries, lists their tests and runs its part of them by top
   # module (scripts/lib/workspace_shards.py `--lib-list`). Three, one for each
   # of the two modules that hold a long test and one for the rest: a fourth
   # would split the rest, which is not what sets a part's length, for another
   # build of the binary.
   doc-content-shard:
-    name: cargo test -p sce-build --features cli --lib (part ${{ matrix.shard }} of 3)
+    name: the generator libraries' unit tests (part ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -270,7 +272,7 @@ jobs:
 
     # Delegates to the gate runner rather than restating the command, so
     # the scope has one spelling for both callers.
-    - name: cargo test -p sce-build --features cli --lib
+    - name: cargo test -p sce-gen-core -p sce-build --features cli --lib
       env:
         SCE_DOC_CONTENT_SHARD: ${{ matrix.shard }}/3
       run: scripts/gate doc-content
@@ -291,11 +293,11 @@ jobs:
       if: always() && steps.compile-cache.outcome == 'success'
       run: sccache --show-stats
 
-  # The verdict of the library's tests: every part planned the modules alike
+  # The verdict of the libraries' tests: every part planned the modules alike
   # and ran every module of its part (`ctest_shards.py verify`). It keeps the
-  # job's id and name, so the lane's readers find it where the unsplit job was.
+  # job's id, so the lane's readers find it where the unsplit job was.
   doc-content:
-    name: cargo test -p sce-build --features cli --lib
+    name: the generator libraries' unit tests
     needs: doc-content-shard
     if: always()
     runs-on: ubuntu-24.04

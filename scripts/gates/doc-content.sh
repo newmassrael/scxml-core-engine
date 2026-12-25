@@ -4,8 +4,8 @@
 #
 # Mirrors: doc-content-gate.yml
 #
-# The sce-build library suite, run because a compiled-in INPUT changed
-# rather than because its Rust did.
+# The unit tests of the generator's libraries, run because a compiled-in INPUT
+# changed rather than because their Rust did.
 #
 # `sce-build/src/` `include_str!`s documents, schemas, headers and Lua into
 # the test binary, so editing one changes what the suite asserts without
@@ -15,19 +15,24 @@
 # filter it has.
 #
 # `--lib` rather than a list of test names: every input this lane exists
-# for is read from `sce-build/src/`, so the library suite is exactly the
-# set of assertions that see them. A named list would be a hand-kept list
+# for is read from the generator's libraries (`LIBRARIES`, the packages of
+# `sce-build/src/` and `sce-build/crates/`), so their unit tests are exactly
+# the set of assertions that see them. A named list would be a hand-kept list
 # of the same shape as the one `include-str-coverage` exists to retire.
 # `--features cli` because a target whose `required-features` are unmet is
 # excluded silently, without building and without reporting a skip.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# The generator's packages with unit tests. A part runs them in one command, so
+# no two of them have a test of one name (workspace_shards.py refuses that).
+LIBRARIES=(-p sce-gen-core -p sce-build)
+
 # ONE PART OF THE SUITE, when `SCE_DOC_CONTENT_SHARD=k/N` asks for one: the CI
 # lane runs the library's tests as N jobs (doc-content-gate.yml, ADR 0120 D3).
 # Whole, they ran 3730 tests in 463 s after a 283 s build (job 139036333453,
 # 2026-11-25), and two tests set that length, one in `forge` and one in
-# `conformance`. Every part builds the one test binary and asks it for its
+# `conformance`. Every part builds the test binaries and asks them for their
 # tests (`--list`); scripts/lib/workspace_shards.py (`--lib-list`) spreads them
 # by top-level module and writes the part's exact names, which the part runs
 # with `--exact`: libtest matches a filter anywhere in a name, so a module
@@ -43,9 +48,9 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
     LIST="$(mktemp)"
     LOG="$(mktemp)"
     sce_gate_on_exit "rm -f '$LIST' '$LOG'"
-    sce_gate_step "building the library's test binary and listing its tests"
-    cargo test -p sce-build --features cli --lib -- --list >"$LIST" 2>"$LOG" \
-        || { tail -40 "$LOG" >&2; sce_gate_fail "the sce-build library's test binary did not build"; }
+    sce_gate_step "building the libraries' test binaries and listing their tests"
+    cargo test "${LIBRARIES[@]}" --features cli --lib -- --list >"$LIST" 2>"$LOG" \
+        || { tail -40 "$LOG" >&2; sce_gate_fail "the generator libraries' test binaries did not build"; }
     shard_units="$(python3 scripts/lib/workspace_shards.py \
         --lib-list "$LIST" --out "$SHARD_PLAN" "$SCE_DOC_CONTENT_SHARD")" \
         || sce_gate_cannot_run "scripts/lib/workspace_shards.py could not name shard $SCE_DOC_CONTENT_SHARD"
@@ -63,21 +68,25 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$units" --disabled 0
         sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD holds no test; the other shards run the suite"
     fi
-    sce_gate_tested --log "$LOG" -- cargo test -p sce-build --features cli --lib -- --exact "${names[@]}" \
-        || sce_gate_fail "sce-build library suite (compiled-in inputs), shard $SCE_DOC_CONTENT_SHARD"
+    sce_gate_tested --log "$LOG" -- cargo test "${LIBRARIES[@]}" --features cli --lib -- --exact "${names[@]}" \
+        || sce_gate_fail "the generator libraries' unit tests (compiled-in inputs), shard $SCE_DOC_CONTENT_SHARD"
     # Every test the part was given ran or was ignored, as it would have been in
     # the whole run, and none other: a name libtest did not match would leave
-    # the part green over a test it never ran.
-    result="$(grep -E '^test result: ' "$LOG" | tail -1)"
-    passed="$(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")"
-    ignored="$(sed -nE 's/.* ([0-9]+) ignored;.*/\1/p' <<<"$result")"
-    [[ -n "$passed" && -n "$ignored" ]] \
-        || sce_gate_fail "libtest printed no result line for shard $SCE_DOC_CONTENT_SHARD"
+    # the part green over a test it never ran. Each library's binary prints a
+    # result line of its own, and the part is their sum.
+    results=0 passed=0 ignored=0
+    while IFS= read -r result; do
+        results=$((results + 1))
+        passed=$((passed + $(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")))
+        ignored=$((ignored + $(sed -nE 's/.* ([0-9]+) ignored;.*/\1/p' <<<"$result")))
+    done < <(grep -E '^test result: ' "$LOG" || true)
+    (( results * 2 == ${#LIBRARIES[@]} )) \
+        || sce_gate_fail "libtest printed $results result line(s) for ${LIBRARIES[*]}, shard $SCE_DOC_CONTENT_SHARD"
     (( passed + ignored == ${#names[@]} )) \
         || sce_gate_fail "shard $SCE_DOC_CONTENT_SHARD was given ${#names[@]} test(s) and libtest ran $passed and ignored $ignored"
     python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$units" --disabled 0
     sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD: $passed test(s) passed, $ignored ignored"
 fi
 
-sce_gate_tested -- cargo test -p sce-build --features cli --lib \
-    || sce_gate_fail "sce-build library suite (compiled-in inputs)"
+sce_gate_tested -- cargo test "${LIBRARIES[@]}" --features cli --lib \
+    || sce_gate_fail "the generator libraries' unit tests (compiled-in inputs)"

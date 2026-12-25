@@ -509,57 +509,6 @@ fn a_dep_info_line_is_read_path_by_path() {
 // in, which rustc writes into the binary for code that can panic; a build
 // that must match across machines pins those beside the sources.
 
-/// The instructions the build script printed for the compilation this test
-/// belongs to, as `(instruction, value)` pairs: `cargo:rustc-env=K=V` reads as
-/// `("rustc-env", "K=V")`.
-///
-/// The script writes each instruction it prints to `build_instructions.txt`
-/// in `OUT_DIR` as well (`instruct!` in `build.rs`), because the file cargo
-/// keeps them in is in cargo's own build directory, whose layout moved between
-/// releases. They are the whole of what the script can tell the compiler; the
-/// other files it writes into `OUT_DIR` are copies of files of the tree and
-/// the registries that compile the templates and the standard library in from
-/// those copies, which the dep-info test above holds to the witness.
-fn build_script_instructions() -> Vec<(String, String)> {
-    let output = Path::new(env!("OUT_DIR")).join("build_instructions.txt");
-    let text = std::fs::read_to_string(&output).unwrap_or_else(|e| {
-        panic!(
-            "the build script keeps its instructions at {}, and it could not \
-             be read: {e}",
-            output.display()
-        )
-    });
-    text.lines()
-        .filter_map(|line| {
-            let rest = line
-                .strip_prefix("cargo::")
-                .or_else(|| line.strip_prefix("cargo:"))?;
-            let (instruction, value) = rest.split_once('=')?;
-            Some((instruction.to_string(), value.to_string()))
-        })
-        .collect()
-}
-
-/// Whether `path` (canonical) is a file or directory of this checkout that
-/// the generator is built or run from: a member of the witness, inside one of
-/// its trees, inside the template tree a run reads, or a schema a run reads.
-fn is_an_input_of_the_tree(root: &Path, path: &Path) -> bool {
-    use sce_build::generator_witness::{
-        RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
-    };
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
-    WITNESS_FILES
-        .iter()
-        .chain(RUN_TIME_SCHEMAS)
-        .any(|file| relative == Path::new(file))
-        || WITNESS_TREES
-            .iter()
-            .chain(std::iter::once(&RUN_TIME_TREE))
-            .any(|tree| relative.starts_with(tree))
-}
-
 /// The build script hands the compiler the digest of the witness and
 /// watches files of the tree, and nothing else.
 ///
@@ -570,70 +519,31 @@ fn is_an_input_of_the_tree(root: &Path, path: &Path) -> bool {
 /// variable the script sets is named here with what it is derived from, and
 /// every path it watches has to be an input of the tree; a watch on a git ref
 /// is what the commit stamp needed, and it re-ran the script on every commit.
+///
+/// This is the script of `sce-build` alone. The core has its own, which says
+/// the run-time digest, and asks the same of it
+/// (`generator_witness::tests::the_cores_build_script_hands_the_compiler_only_what_the_tree_determines`).
 #[test]
 fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
-    let root = repo_root()
-        .canonicalize()
-        .expect("the checkout has a canonical path");
-    let instructions = build_script_instructions();
-    assert!(
-        instructions.iter().any(|(kind, _)| kind == "rustc-env"),
-        "the build script's output sets no variable at all, so it is not the \
-         output of this build: {instructions:?}"
-    );
-
-    // Each variable the script may set, with the value this tree gives it.
-    let digest = sce_build::generator_witness::digest_hex(&root)
-        .expect("the witness set of this checkout is readable");
-    let run_time = sce_build::generator_witness::run_time_digest_hex(&root)
-        .expect("the run-time files of this checkout are readable");
-    let derived = [
-        ("SCE_GENERATOR_SOURCE_DIGEST", digest.as_str()),
-        ("SCE_GENERATOR_RUN_TIME_DIGEST", run_time.as_str()),
-    ];
-
-    let mut stray = Vec::new();
-    for (kind, value) in &instructions {
-        match kind.as_str() {
-            "rustc-env" => {
-                let (name, set) = value.split_once('=').unwrap_or((value.as_str(), ""));
-                match derived.iter().find(|(known, _)| *known == name) {
-                    Some((_, expected)) => assert_eq!(
-                        set, *expected,
-                        "the build script set {name} to a value this tree does not give it"
-                    ),
-                    None => stray.push(format!("rustc-env {value}")),
-                }
-            }
-            "rerun-if-changed" => {
-                // Relative to the package, which cargo reads it against, so
-                // the watch names the same file in a copy of the tree at
-                // another path (`watch` in build.rs).
-                if Path::new(value).is_absolute() {
-                    stray.push(format!("rerun-if-changed {value} (an absolute path)"));
-                    continue;
-                }
-                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join(value)
-                    .canonicalize()
-                    .unwrap_or_else(|e| {
-                        panic!("the build script watches {value}, which is not on disk: {e}")
-                    });
-                if !is_an_input_of_the_tree(&root, &path) {
-                    stray.push(format!("rerun-if-changed {}", path.display()));
-                }
-            }
-            _ => stray.push(format!("{kind} {value}")),
-        }
+    use sce_build::generator_witness::{
+        digest_hex, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
+    };
+    let root = repo_root();
+    let digest = digest_hex(&root).expect("the witness set of this checkout is readable");
+    common::build_instructions::BuildScript {
+        out_dir: Path::new(env!("OUT_DIR")),
+        package: Path::new(env!("CARGO_MANIFEST_DIR")),
+        root: &root,
+        derived: &[("SCE_GENERATOR_SOURCE_DIGEST", &digest)],
+        inputs: &[
+            WITNESS_FILES,
+            WITNESS_TREES,
+            RUN_TIME_SCHEMAS,
+            &[RUN_TIME_TREE],
+        ]
+        .concat(),
     }
-    assert!(
-        stray.is_empty(),
-        "the build script hands the compiler something this tree does not \
-         determine, so two builds of the same sources can differ by it. Derive \
-         it from the sources (and name it in `derived` above with what it is \
-         derived from), or leave it out of the build:\n  {}",
-        stray.join("\n  ")
-    );
+    .says_only_what_the_tree_determines();
 }
 
 /// The commit `HEAD` names in this checkout.

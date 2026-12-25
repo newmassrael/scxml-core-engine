@@ -23,7 +23,10 @@ members = [
     "backends/rust/runtime",
     "backends/rust/lua",
     "backends/rust/tests",
+    # The generator (docs/adr/0245): `sce-build` is its command line and the name it is taken by, and
+    # each other member under that directory is a crate cut out of it.
     "sce-build",
+    "sce-build/src",
     # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
     # build.rs runs the generator's command line through it, and links nothing of sce-build.
     "sce-codegen-build",
@@ -148,11 +151,12 @@ opt-level = 3
 [profile.test]
 opt-level = 1
 
-# The generator, `sce-build`, is built without debug information, here and in
-# the test profile, which inherits this table: with none, building it took 706
-# CPU s in place of 881 and a peak of 8.8 GB in place of 10.0 (measured
-# 2026-12-25, every crate of the build without it). A backtrace then names this
-# package's functions and not their files and lines; a panic says where it was
+# The generator, `sce-build` and each package under it, is built without debug
+# information, here and in the test profile, which inherits these tables: with
+# none, building it took 706 CPU s in place of 881 and a peak of 8.8 GB in place
+# of 10.0 (measured 2026-12-25, every crate of the build without it and the
+# generator still one crate). A backtrace then names the functions of these
+# packages and not their files and lines; a panic says where it was
 # raised either way. A package's own table is read after
 # CARGO_PROFILE_DEV_DEBUG, so a run that asks for more gets it of every other
 # crate. A wildcard would not reach here: `"*"` leaves out the members of the
@@ -171,6 +175,9 @@ opt-level = 1
 # in both from 2026-09-24, when a plain build's generator read every template
 # again at each start and that was 94% of the time it took.
 [profile.dev.package.sce-build]
+debug = false
+
+[profile.dev.package.sce-gen-core]
 debug = false
 
 # The scenario replay's machines are compiled as the wasm32 lane compiles them,

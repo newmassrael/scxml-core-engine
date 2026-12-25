@@ -3566,8 +3566,9 @@ mutation_check_targets_exist() {
     (( missing == 0 ))
 }
 
-# A run-time target is a file the tests READ WHILE THEY RUN. A Rust `src/bin`
-# source is not one: it is compiled into a binary, and for a cargo casefile
+# A run-time target is a file the tests READ WHILE THEY RUN. A Rust source of a
+# `bin` directory (`src/bin`, or the one of a package whose manifest places its
+# binaries elsewhere) is not one: it is compiled into a binary, and for a cargo casefile
 # that binary is one this runner now hashes (`MUTATION_COMPANIONS`), so the
 # reach check has real evidence about it and the file belongs in
 # `mutation_targets`.
@@ -3580,7 +3581,7 @@ mutation_check_targets_exist() {
 # comes back SURVIVED rather than INCONCLUSIVE — sending a reader to
 # strengthen a test when the defect is reach.
 #
-# Measured 2026-09-09: six casefiles declared `sce-build/src/bin/sce_codegen.rs`
+# Measured 2026-09-09: six casefiles declared `sce-build/crates/facade/bin/sce_codegen.rs`
 # this way, all six on a cargo selector that builds that very binary. It is
 # the same defect `conformance_suite_standalone` was repaired for the same day
 # from the other side — there the reach check READ a binary the mutation could
@@ -3592,19 +3593,19 @@ mutation_check_targets_exist() {
 # companion is resolved for it and the run-time declaration is still the
 # honest answer there. A ctest casefile resolves companions only from what its
 # tests are handed through `ENVIRONMENT` (`mutation_ctest_resolve`), not from
-# a build of `src/bin`, so what this refusal reads is not what its runner
+# a build of a `bin` directory, so what this refusal reads is not what its runner
 # hashes.
 mutation_check_runtime_targets_are_read_not_compiled() {
     [[ "$MUTATION_RUNNER" == "cargo" ]] || return 0
     local bad=0 f
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
-        [[ "$f" == */src/bin/*.rs || "$f" == src/bin/*.rs ]] || continue
+        [[ "$f" == */bin/*.rs || "$f" == bin/*.rs ]] || continue
         red "declared by mutation_runtime_targets, but it is compiled: $f"
         bad=$((bad + 1))
     done < <(printf '%s\n' ${MUTATION_RUNTIME_FILES[@]+"${MUTATION_RUNTIME_FILES[@]}"})
     if (( bad > 0 )); then
-        red "A 'src/bin' source is compiled into a binary this cargo build produces,"
+        red "A source of a 'bin' directory is compiled into a binary this cargo build produces,"
         red "and the runner hashes those beside the test executables, so the reach"
         red "check can see it. Declaring it at run time turns that check off: the"
         red "case is never asked whether the mutation reached what ran, and one"
@@ -3616,7 +3617,7 @@ mutation_check_runtime_targets_are_read_not_compiled() {
 
 # And the selector this build uses can actually PRODUCE that binary.
 #
-# The check above forces a `src/bin` source to be `mutation_targets`, which
+# The check above forces a source of a `bin` directory to be `mutation_targets`, which
 # switches the reach check on for it. That is only safe if the round's own
 # build produces the binary whose hash the check reads, and for cargo that is
 # not automatic: `cargo test --lib` builds the library's test and no bins,
@@ -3633,7 +3634,7 @@ mutation_check_runtime_targets_are_read_not_compiled() {
 # round to find out.
 #
 # Measured 2026-09-09: all six casefiles that declare
-# `sce-build/src/bin/sce_codegen.rs` carry a `--test` target, so this refuses
+# `sce-build/crates/facade/bin/sce_codegen.rs` carry a `--test` target, so this refuses
 # nothing today. It exists because the refusal above is what makes the mistake
 # reachable — a guard for a hole its own neighbour opens.
 mutation_check_bin_targets_are_reachable() {
@@ -3641,7 +3642,7 @@ mutation_check_bin_targets_are_reachable() {
     local f has_bin=0
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
-        [[ "$f" == */src/bin/*.rs || "$f" == src/bin/*.rs ]] && has_bin=1
+        [[ "$f" == */bin/*.rs || "$f" == bin/*.rs ]] && has_bin=1
     done < <(mutation_compiled_targets)
     (( has_bin )) || return 0
 
@@ -3650,8 +3651,8 @@ mutation_check_bin_targets_are_reachable() {
         [[ "$a" == "--test" ]] && return 0
     done
 
-    red "this casefile mutates a 'src/bin' source, but its selector names no"
-    red "--test target: ${MUTATION_RUNNER_ARGS[*]}"
+    red "this casefile mutates a source of a 'bin' directory, but its selector"
+    red "names no --test target: ${MUTATION_RUNNER_ARGS[*]}"
     red "cargo builds a package's binaries for an INTEGRATION test, not for"
     red "'--lib'. Without one, no companion executable is resolved, the reach"
     red "check sees every artifact unchanged, and every case here reports"
@@ -3691,7 +3692,7 @@ mutation_check_oracles() {
 # The package whose build script embeds the template tree into every binary
 # that links it.
 #
-# Established by `sce-build/build.rs`, which walks `tools/codegen/templates/`
+# Established by `sce-build/src/build.rs`, which walks `tools/codegen/templates/`
 # and writes `embedded_templates.rs`, and read back by
 # `sce-build/src/template_registry.rs` — whose own test refuses an empty
 # registry, so this fact cannot quietly stop being true. A test binary that
@@ -3699,7 +3700,7 @@ mutation_check_oracles() {
 # binary, and the mutation reaches the tests with nothing else declared.
 # Seven casefiles in the corpus mutate templates in a cargo round on exactly
 # that basis and are right to.
-MUTATION_TEMPLATE_EMBEDDING_PACKAGE=sce-build
+MUTATION_TEMPLATE_EMBEDDING_PACKAGE=sce-gen-core
 
 # A template target the tests can actually be reached from.
 #

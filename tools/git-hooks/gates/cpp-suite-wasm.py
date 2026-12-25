@@ -37,7 +37,7 @@
               "scripts/lib/ctest_registered_commands.cmake",
               "sce/**", "tests/**", "cmake/**", "CMakeLists.txt",
               "resources/**", "integration_resources/**",
-              "tools/codegen/templates/**", "sce-build/src/**"],
+              "tools/codegen/templates/**", "sce-build/src/**", "sce-build/crates/**"],
     "deps": ["codegen-build"],
     "ci_only": "the whole emscripten tree, each suite linked with "
                "ASYNCIFY, and every case run under Node. Its first run "

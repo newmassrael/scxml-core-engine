@@ -20,7 +20,9 @@
 //   the package that holds it
 //   (`crate_universe_is_given_every_member_of_the_cargo_workspace`);
 // - the generator's build script is given every member of its witness
-//   (`the_build_script_is_given_every_member_of_the_witness`).
+//   (`the_build_script_is_given_every_member_of_the_witness`), and the core's
+//   everything its library compiles in from outside its package
+//   (`the_cores_build_script_is_given_every_file_it_copies`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,7 +31,9 @@ use std::process::Command;
 
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
 use sce_build::action::tree::{tree, PlacedGeneration};
-use sce_build::generator_witness::{RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES};
+use sce_build::generator_witness::{
+    compiled_in_files, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
+};
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use serde::Deserialize;
 
@@ -45,9 +49,11 @@ const JSON_CLOSES: &str = "\"\"\"";
 const SOURCE: &str = "{src}";
 const STEM: &str = "{stem}";
 
-/// The root package of the module, and the package of the generator.
+/// The root package of the module, the package of the generator and that of its
+/// core.
 const ROOT_BUILD: &str = "BUILD.bazel";
 const GENERATOR_BUILD: &str = "sce-build/BUILD.bazel";
+const CORE_BUILD: &str = "sce-build/src/BUILD.bazel";
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -612,59 +618,117 @@ fn package_of(root: &Path, path: &str) -> String {
     String::new()
 }
 
+/// The label the package that holds `member` gives it by as a member of the
+/// generator's witness, and a finding when it gives none.
+fn witness_label(root: &Path, member: &str, report: &mut Vec<String>) -> String {
+    let package = package_of(root, member);
+    let build = if package.is_empty() {
+        ROOT_BUILD.to_string()
+    } else {
+        format!("{package}/BUILD.bazel")
+    };
+    let text = read(&build);
+    // From the package's directory, which a tree may be itself.
+    let relative = Path::new(member)
+        .strip_prefix(&package)
+        .expect("a member is in its package")
+        .to_str()
+        .expect("a path of text");
+    let whole = format!("\"{}/**\"", relative.split('/').next().unwrap_or(relative));
+    let named = ["\"**\"".to_string(), format!("\"{relative}\""), whole]
+        .iter()
+        .any(|given| text.contains(given));
+    if !text.contains("name = \"witness\"") || !named {
+        report.push(format!(
+            "{member}: the filegroup witness of {build} does not give it"
+        ));
+    }
+    format!("//{package}:witness")
+}
+
+/// The `data` of the build script of the BUILD file `build`, each label as it
+/// reads from anywhere and a file of the package by its path.
+fn given_to_the_build_script(build: &str) -> BTreeSet<String> {
+    let text = read(build);
+    let package = build
+        .strip_suffix("/BUILD.bazel")
+        .expect("the package has a directory");
+    let script = &text[text
+        .find("cargo_build_script(")
+        .unwrap_or_else(|| panic!("{build} declares a build script"))..];
+    // With the space before it, which the name `compile_data` has not.
+    let data = &script[script
+        .find(" data = [")
+        .unwrap_or_else(|| panic!("{build}: the build script is given data"))..];
+    let data = &data[..data.find(']').expect("the data is closed")];
+    regex::Regex::new(r#""([^"]+)""#)
+        .expect("a pattern")
+        .captures_iter(data)
+        .map(|found| match (&found[1], found[1].strip_prefix(':')) {
+            (_, Some(name)) => format!("//{package}:{name}"),
+            (label, None) if label.starts_with("//") => label.to_string(),
+            (path, None) => format!("{package}/{path}"),
+        })
+        .collect()
+}
+
 #[test]
 fn the_build_script_is_given_every_member_of_the_witness() {
     let root = repo_root();
-    let generator = read(GENERATOR_BUILD);
+    let given = given_to_the_build_script(GENERATOR_BUILD);
     let mut report = Vec::new();
     for member in WITNESS_FILES.iter().chain(WITNESS_TREES) {
-        let package = package_of(&root, member);
-        let (build, given_as) = if package.is_empty() {
-            (ROOT_BUILD.to_string(), "\"//:witness\"".to_string())
-        } else if package == "sce-build" {
-            (GENERATOR_BUILD.to_string(), "\":witness\"".to_string())
-        } else {
-            (
-                format!("{package}/BUILD.bazel"),
-                format!("\"//{package}:witness\""),
-            )
-        };
-        let text = read(&build);
-        let relative = member
-            .strip_prefix(package.as_str())
-            .and_then(|rest| rest.strip_prefix('/'))
-            .unwrap_or(member);
-        let first = relative.split('/').next().unwrap_or(relative);
-        let named =
-            text.contains(&format!("\"{relative}\"")) || text.contains(&format!("\"{first}/**\""));
-        if !text.contains("name = \"witness\"") || !named {
+        let label = witness_label(&root, member, &mut report);
+        if !given.contains(&label) {
             report.push(format!(
-                "{member}: the filegroup witness of {build} does not give it"
-            ));
-        }
-        if !generator.contains(&given_as) {
-            report.push(format!(
-                "{member}: the build script of {GENERATOR_BUILD} is not given {given_as}"
+                "{member}: the build script of {GENERATOR_BUILD} is not given {label}"
             ));
         }
     }
-    // The run-time files the script compiles in beside the witness.
-    let root_build = read(ROOT_BUILD);
-    for needed in RUN_TIME_SCHEMAS
-        .iter()
-        .map(|schema| format!("\"{schema}\""))
-        .chain(std::iter::once(format!("\"{RUN_TIME_TREE}/**")))
-    {
-        if !root_build.contains(&needed) {
+    assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// The core's script copies each file outside its package the library compiles
+/// in, and a file it is not given is one the library cannot find.
+#[test]
+fn the_cores_build_script_is_given_every_file_it_copies() {
+    let root = repo_root();
+    let given = given_to_the_build_script(CORE_BUILD);
+    let mut report = Vec::new();
+    for file in compiled_in_files().chain(std::iter::once("stdlib")) {
+        if given.contains(file) {
+            continue;
+        }
+        let label = witness_label(&root, file, &mut report);
+        if !given.contains(&label) {
             report.push(format!(
-                "{ROOT_BUILD} does not give the run-time file {needed}"
+                "{file}: the build script of {CORE_BUILD} is not given {label}"
             ));
         }
     }
-    if !generator.contains("\"//:run_time\"") {
-        report.push(format!(
-            "the build script of {GENERATOR_BUILD} is not given //:run_time"
-        ));
+    // The kind examples and the run-time files, each by a filegroup of its own.
+    for (label, build, needed) in [(
+        "//sce-build:kind_examples",
+        GENERATOR_BUILD,
+        "kind-examples",
+    )]
+    .into_iter()
+    .map(|(label, build, tree)| (label, build, format!("\"{tree}/**\"")))
+    .chain(
+        RUN_TIME_SCHEMAS
+            .iter()
+            .map(|schema| format!("\"{schema}\""))
+            .chain(std::iter::once(format!("\"{RUN_TIME_TREE}/**")))
+            .map(|needed| ("//:run_time", ROOT_BUILD, needed)),
+    ) {
+        if !given.contains(label) {
+            report.push(format!(
+                "the build script of {CORE_BUILD} is not given {label}"
+            ));
+        }
+        if !read(build).contains(&needed) {
+            report.push(format!("{build} does not give {needed} as {label}"));
+        }
     }
     assert!(report.is_empty(), "{}", report.join("\n"));
 }

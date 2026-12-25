@@ -120,6 +120,7 @@ paths = [
     # bound under Section.implementations, so the same hallucination /
     # binding gates that cover the C++ engine now cover the Rust codegen.
     "sce-build/src",
+    "sce-build/crates",
     # no_std Rust runtime. Its 236 prose "W3C SCXML <n>" cites were migrated to
     # §scxml- form and bound below, so the same hallucination / binding gates
     # that cover the C++ engine and the Rust codegen now cover the runtime.

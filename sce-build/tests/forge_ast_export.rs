@@ -267,7 +267,7 @@ fn schema_kind_discriminator_matches_forge_kind() {
          1. add the variant to `enum ForgeKind` (model.rs)\n  \
          2. append to `ALL_ATTR_NAMES`\n  \
          3. add a `ForgeDocument` variant — the schema regenerates from there\n  \
-         4. run `UPDATE_EXPECT=1 cargo test -p sce-build schema_drift` \
+         4. run `UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift` \
          and commit the regenerated schema"
     );
 }

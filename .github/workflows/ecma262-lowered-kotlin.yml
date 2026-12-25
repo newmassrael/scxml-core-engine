@@ -53,6 +53,7 @@ on:
       - 'backends/kotlin/runtime/**'
       - 'backends/kotlin/lua/**'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/Cargo.toml'
       - 'sce-build/build.rs'
       - 'sce-build/kind-examples/**'

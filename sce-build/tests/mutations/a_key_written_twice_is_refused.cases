@@ -24,7 +24,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --lib --test a_key_written_twice_is_refused --test a_sidecar_is_refused_unless_it_is_its_manifests_own
+mutation_tests -p sce-build -p sce-gen-core --lib --test a_key_written_twice_is_refused --test a_sidecar_is_refused_unless_it_is_its_manifests_own
 mutation_targets sce-build/src/strict_json.rs sce-build/src/scenario_set.rs sce-build/src/scenario_judge.rs sce-build/src/authoring_profile.rs sce-build/src/acceptance_record.rs sce-build/src/requirement_manifest.rs sce-build/src/requirement_sidecar.rs
 mutation_oracles sce-build/src/strict_json.rs sce-build/tests/a_key_written_twice_is_refused.rs sce-build/tests/a_sidecar_is_refused_unless_it_is_its_manifests_own.rs
 

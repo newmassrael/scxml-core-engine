@@ -46,7 +46,7 @@
     # which `ci-only-coverage` holds.
     "extra": ["CMakeLists.txt", "cmake/**", "sce/**",
               "backends/cpp/forge-runtime/**", "tools/codegen/**",
-              "sce-build/src/**", "sce-codegen-build/**",
+              "sce-build/src/**", "sce-build/crates/**", "sce-codegen-build/**",
               "tests/install_tree_consumer/**",
               "tests/subproject_consumer/**",
               "tests/codegen_build_consumer/**",

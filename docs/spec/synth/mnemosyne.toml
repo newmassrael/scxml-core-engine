@@ -74,6 +74,7 @@ severity = "warn"
 paths = [
     "tools/codegen/templates",
     "sce-build/src",
+    "sce-build/crates",
     "sce-build/tests",
     # Generator identity is resolved at build time, so `build.rs` is part of
     # the authored cite-bearing surface even though it sits beside `src/`

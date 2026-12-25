@@ -6,6 +6,11 @@
 # Build-time helper: parses SCXML files and generates Rust code
 # implementing `sce_rust_runtime::StatePolicy`. Drop into build.rs
 # to eliminate the Python codegen dependency.
+#
+# This package is the generator as a consumer takes it: its command line, its
+# action store, its C interface (crates/facade) and the name of all the rest.
+# The rest is the package `sce-gen-core`, whose manifest is src/Cargo.toml
+# (docs/adr/0245).
 
 [package]
 name = "sce-build"
@@ -22,96 +27,27 @@ description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 
 # The generator's crate is read by its own developers, so the rustdoc gate
 # (scripts/gates/rustdoc-links.sh) documents it with its private items, and
-# its docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+# its docs link to them (crates/facade/lib.rs allows rustdoc::private_intra_doc_links).
 [package.metadata.sce]
 document-private-items = true
 
 [dependencies]
-# XML parsing — read-only DOM, zero-copy, fast
-roxmltree = "0.20"
-# The one Appendix D core every Rust machine runs on (docs/adr/0064). The
-# TTCN-3 export asks it which states a branch of a test component exits and
-# enters, rather than computing them a second time
-# (`ttcn3_export::macrostep`, docs/SCE_TEST_PROFILE.md §9.5). The check of a
-# recorded input trace against its suite (`ttcn3_export::trace_check`,
-# docs/SCE_TTCN3_LANE.md §10.2) reads the trace with the runtime's own reader
-# of it and of each form of its values (`sce_rust_runtime::test`), so the
-# check and a replay refuse one trace alike; that module is the `std` profile's,
-# and `std` is the one feature asked for. Not the defaults: the BasicHTTP
-# processor and the macrostep report are nothing this crate reads. No cycle
-# forms, since the runtime depends on nothing of this crate.
-sce-rust-runtime = { path = "../backends/rust/runtime", default-features = false, features = ["std"] }
-# The JSON text every engine writes and reads (docs/adr/0163, D13): the build reads the depth a
-# runtime reads one to from it (`MAX_DEPTH`, docs/adr/0087) and refuses a type whose value stands
-# past it (`forge::json_depth`). A leaf that depends on nothing, so the number needs no runtime.
-sce-json-text = { path = "../backends/rust/json-text" }
-# The proved arithmetic of decimals (docs/adr/0162, D3, D6, D12): the build computes the
-# type of a decimal operation's result from its operands' extremes with the arithmetic a
-# machine runs (`forge::decimal_result`), so there is no second arithmetic.
-sce-decimal = { path = "../backends/rust/decimal" }
-# The reference evaluator of a view (docs/adr/0151, D11): `view eval` answers a view by it, a
-# plan's expressions are handed to it as its trees, and the build's check of a plan holds the rule
-# it proves T1 of (`lifted::admits`). It depends on nothing of this crate.
-sce-view-reference = { path = "../backends/rust/view-reference" }
-# The reference evaluator of a tensor graph (docs/adr/0177, D9): a document of the kind
-# `tensor-graph` is held to each operator's check by it, the one statement of what TOSA 1.1.0's
-# integer profile admits and refuses, which every lane's lowering is judged against. It depends
-# on nothing of this crate.
-sce-tensor-graph-reference = { path = "../backends/rust/tensor-graph-reference" }
-# A regular expression a document writes is compiled when the machine is built (docs/adr/0149,
-# D2): read and counted by the reader a machine reads a value of `regexp[N]` with, its classes
-# expanded from the pinned Unicode data, determinised and made minimal by the construction behind
-# the crate's `build` feature, so the build and a run hold one language.
-sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
-# libxml2 FFI for XSD schema validation. Used at the parser entry point
-# to validate the sce: extension namespace against schemas/sce-forge.xsd
-# before any structural parsing runs. Build dependency: libxml2-dev
-# (Debian/Ubuntu) / libxml2 (macOS Homebrew) / libxml2 (Windows vcpkg).
-#
-# Optional, and ON by default via the `xsd` feature, because libxml2 is a
-# native C library that cannot cross-compile to wasm32 — its build script
-# panics looking for a target sysroot through pkg-config. The browser
-# bindings in `sce-build-wasm` therefore take this crate with
-# `default-features = false`. That does not silently drop validation:
-# `xsd_validator::validate_or_skip` returns `NotValidated(FeatureDisabled)` and
-# the parser reports it.
-#
-# 0.3.26 at least: the first release with `SchemaParserContext::try_from_file`,
-# which returns the errors `from_file` panicked with, and which deprecated
-# `from_file` (`xsd_validator::with_compiled_schema`).
-libxml = { version = "0.3.26", optional = true }
-# Jinja2-compatible template engine (renders existing .jinja2 templates).
-# `loader` lets an environment read a template when a render first names it,
-# so a backend pays for the templates it renders rather than for the tree —
-# see `generator::load_templates`. It adds no dependency.
-minijinja = { version = "2", features = ["builtins", "loader"] }
-# Serialization for template context
+# The generator but its command line (docs/adr/0245): the readers, the checks, the lowerings, the
+# printers, the diagrams, the TTCN-3 export and the formal judges. This library re-exports what it
+# offers, so a path `sce_build::a::b` names what it always named. Its features are forwarded to it
+# by the table below, and its defaults with them, so a consumer that takes this package with
+# `default-features = false` takes the core without them too.
+sce-gen-core = { path = "src", default-features = false }
+# Serialization of what the commands and the action store write
 serde = { version = "1", features = ["derive"] }
-# `float_roundtrip`: the C harness bakes the reference file's reals into its
-# source (conformance.rs `c_literal_for`), and serde_json's default parser can
-# land one unit in the last place off the nearest double, so 0.9999999999999999
-# was baked as 1.0. See backends/rust/forge-conformance/Cargo.toml.
+# `float_roundtrip` as the core asks for it, whose manifest says why.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# YAML parsing for deploy.yaml (SCE Mesh topology configuration).
-# serde_yaml_ng is the actively-maintained successor to the deprecated serde_yaml.
-serde_yaml_ng = "0.9"
-# The marked reading of the same deploy.yaml text: a YAML event parser that
-# reports where each key was written, consulted when a deployment is refused
-# so the refusal names the row and column of the key it is about
-# (docs/adr/0106, #76). serde_yaml_ng keeps no marks. MSRV 1.65; the text is
-# already a `&str`, so the input-encoding feature is not taken.
-yaml-rust2 = { version = "0.11", default-features = false }
-# ECMAScript→Lua regex transformations
-regex = "1"
-# Derive macros for std::error::Error — structured error hierarchy
+# Derive macros for std::error::Error — the errors of the action store
 thiserror = "2"
 # A resolved path without Windows' verbatim prefix, so a generator's listed
 # reads compare with the checkout's root (`action::generation::canonical`).
 dunce = "1"
-# Python Jinja2 compatibility (dict.items(), str.strip(), etc.)
-minijinja-contrib = { version = "2", features = ["pycompat"] }
-# SHA-256 for spec §6.2.6 generated-source drift detection. See
-# `forge::drift` — computes `source-hash` over input SCXML + deploy.yaml.
+# SHA-256 of an action's key and of every blob of the content store (ADR 0097).
 sha2 = { workspace = true }
 # Protobuf encoding of the REAPI messages an action key is the digest of
 # (ADR 0097, `action::reapi`). The key has to be the digest a REAPI server
@@ -127,13 +63,9 @@ clap = { version = "4", features = ["derive"], optional = true }
 # the crate that reads it, so the program and its build-script client state one number. It
 # depends on nothing, and only the `cli` feature takes it.
 sce-codegen-build = { path = "../sce-codegen-build", optional = true }
-# The one Ed25519 of the workspace's hosts, which checks the signature of a discharge an executor
-# of the integrator attests (docs/adr/0169, D6, `formal::attestation`), and RustCrypto's base64
-# its envelope is written in. Only the `cli` feature takes them: the judge is the command
-# line's, and the crypto crate draws the operating system's randomness, which a browser build of
-# this crate has none of.
-sce-rust-crypto = { path = "../backends/rust/crypto", optional = true }
-base64ct = { version = "1.8", features = ["alloc"], optional = true }
+# The reference evaluator of a view (docs/adr/0151, D11), which `view eval` answers a view by. The
+# core links it too, for the check of a plan.
+sce-view-reference = { path = "../backends/rust/view-reference" }
 # ELF symbol-table reader for `addr2sce --pc` / `--hardfault`
 # (SCE Protocol-Synthesis RFC §synth-5-O). The spec's
 # resolution contract is PC -> function symbol -> sourcemap; the
@@ -146,34 +78,12 @@ object = { version = "0.36", default-features = false, features = [
     "elf",
     "std",
 ], optional = true }
-# The archive a registry serves of a package, a gzipped tar, unpacked where a
-# judgement of seams is given its packages as declared inputs
-# (`formal::seams::packages`, docs/adr/0238, order step 3), by the two crates cargo
-# itself packs and unpacks one with. Of the command alone (`cli`), so no build
-# script that links this crate builds them. `rust_backend` is flate2 with no C, and
-# tar without the extended attributes no package's archive holds.
-flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
-tar = { version = "0.4", default-features = false, optional = true }
-# The translation validation of a lifted Rust machine (ADR 0057 §9): the output
-# that keeps every configuration is read as Rust, each variant's `#[cfg]` is
-# resolved on it, and what is left is compared token for token with the
-# machine generated from that variant alone. Read as syntax rather than as
-# text, because a `#[cfg]` governs a syntax node, not a line. The tests use the
-# same `visit` to walk the generator's own sources for the `Language` sites a
-# new backend must be decided at (a_backend_is_decided_at_every_site_and_listed_once).
+# The body of a seam, read as Rust and held to the forms an implementation may be written in
+# (`formal::allowlist`, docs/adr/0169, D13). The tests use the same `visit` to walk the
+# generator's own sources for the `Language` sites a new backend must be decided at
+# (a_backend_is_decided_at_every_site_and_listed_once).
 syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
-quote = "1"
-# Where each member of a generated source starts and ends, so the merge of the
-# variants' Rust sources (`variant_dialect::rust`) cuts and joins their own text and leaves
-# every comment where the variant wrote it.
 proc-macro2 = { version = "1", features = ["span-locations"] }
-# The reader of the variants' Swift sources (`variant_dialect::swift`, ADR 0057
-# §10): Swift's parser reads a `#if`, so where one may stand is Swift's grammar,
-# read with tree-sitter-swift. Optional, and ON by default via `swift-reader`,
-# because the grammar is C, which `sce-build-wasm` does not build; a build
-# without it generates a gated document for Swift one variant at a time.
-tree-sitter = { version = "0.25", optional = true }
-tree-sitter-swift = { version = "0.7.4", optional = true }
 # The fleet's action cache (ADR 0097, answer 3): a plain REAPI v2 client of a
 # site's instance, `action::store::RemoteStore`, speaking gRPC over HTTP/2.
 # Optional, behind `remote-cache`, so that a default build, every build script
@@ -196,42 +106,32 @@ http = { version = "1", optional = true }
 # from the WASM build, which materializes nothing.
 jobserver = "0.1.34"
 
-[target.'cfg(unix)'.dependencies]
-# A judge of `formal` that a signal ends leaves no directory of a run and no
-# process of a tool behind (`formal::ending`): `signal-hook` takes the signal
-# on a thread of its own, where removing them may run, and then ends the
-# process as the signal would have; `rustix` gives each tool its own process
-# group, ends it, and locks a run's directory, so another judge never removes
-# one whose run is still going.
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
-rustix = { version = "1", features = ["process", "fs"] }
-
 [build-dependencies]
-# The build script `include!`s `src/generator_witness.rs` to embed the
+# The build script reads `src/generator_witness.rs` to embed the
 # content witness that binds this binary to the sources it was compiled
 # from. Same crate as the library uses, so the digest the script writes and
 # the digest `sce-codegen verify-generator` recomputes come from one
 # implementation of one algorithm.
 sha2 = { workspace = true }
-# It reads the names the templates and the runtimes write into a generated type
-# by the patterns `src/template_names.rs` holds, which the library reads a
-# rendered file by.
-regex = "1"
 
 [features]
 # `xsd` is on by default so every native build validates at the parser entry
 # point; a build that opts out says so at runtime rather than reporting the same
 # success as a validating one.
-default = ["xsd", "swift-reader"]
-xsd = ["libxml"]
-cli = ["clap", "object", "sce-codegen-build", "sce-rust-crypto", "base64ct", "flate2", "tar"]
+#
+# The defaults of the core are named beside this package's own, although they are
+# the same two, so that a build of either package with its defaults compiles one
+# core: cargo tells a crate built with a feature `default` from one without it.
+default = ["xsd", "swift-reader", "sce-gen-core/default"]
+xsd = ["sce-gen-core/xsd"]
+cli = ["clap", "object", "sce-codegen-build", "sce-gen-core/cli"]
 # The Swift output for every build of a product line (ADR 0057 §10).
-swift-reader = ["tree-sitter", "tree-sitter-swift"]
+swift-reader = ["sce-gen-core/swift-reader"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)
 # and the commands that read it (`sce-codegen fleet-compare`).
 remote-cache = ["tonic", "tokio", "tokio-stream", "http"]
 
-# The C-callable lowering surface — see `src/ffi.rs`. It began as a
+# The C-callable lowering surface — see `crates/facade/ffi.rs`. It began as a
 # measurement probe; the owner's 2026-08-29 decision to link the frontend
 # and retire `EcmaScriptToLuaTransformer` made it the surface, and the
 # name follows the fact rather than its history.
@@ -243,11 +143,6 @@ remote-cache = ["tonic", "tokio", "tokio-stream", "http"]
 # row.
 ffi = []
 
-# JSON Schema derivation for the conformance manifest. Dev-only so release
-# builds and downstream consumers don't pick up the extra dependency — the
-# schema is a CI drift guard, not runtime data. The `drift_guard` test in
-# `conformance.rs` generates the schema from the types and fails if the
-# checked-in `tests/forge/conformance/fixtures.schema.json` diverges.
 [dev-dependencies]
 # The Lua engine a generated Rust state machine runs on. The ECMAScript
 # frontend's gate evaluates the Lua it emits *in this engine* rather than in
@@ -256,13 +151,13 @@ ffi = []
 # production ones and cannot drift from what the assertions describe.
 # Dev-only, and no cycle: the engine depends on the runtime, not on codegen.
 sce-rust-lua = { path = "../backends/rust/lua" }
+# With its defaults, which the machines a test compiles take.
 sce-rust-runtime = { path = "../backends/rust/runtime" }
 # The validator of a suite's TTCN-3 export (docs/adr/0091 answer 12,
 # docs/SCE_TEST_PROFILE.md section 9.4), which holds every export the tests
 # make to its witness. Dev-only and one way: the validator depends on no crate
 # of SCE, so it shares no code with the exporter it checks.
 sce-ttcn3-validator = { path = "../sce-ttcn3-validator" }
-schemars = "0.8"
 # Full JSON Schema validator. Drives the AST export drift guard's
 # round-trip assertions through the same code path a real consumer
 # would use — catches issues that serde_json::Value structural
@@ -282,9 +177,9 @@ jsonschema = { version = "0.18", default-features = false, features = ["draft202
 # instead of re-implementing one, so the check cannot drift from the
 # grammar it is asserting about. Dev-only: codegen never links Lua.
 mlua = { workspace = true }
-# Sandboxed directories for XInclude expansion tests. Lets each
-# `#[test]` build a transient file tree without touching the crate's
-# own files (avoids race conditions under `cargo test -- --test-threads`).
+# Sandboxed directories, so that each `#[test]` builds a transient file tree
+# without touching the crate's own files (avoids race conditions under
+# `cargo test -- --test-threads`).
 tempfile = "3"
 # ELF writer — synthesises the fixture binaries the `addr2sce --pc`
 # tests resolve against, so the suite carries no checked-in blob and
@@ -295,8 +190,18 @@ object = { version = "0.36", default-features = false, features = [
     "elf",
     "std",
 ] }
+# What the tests read of a document, of a printed source and of a deployment with, and what
+# they hold a regular expression of a document to: the crates the core itself reads them by.
+roxmltree = "0.20"
+regex = "1"
+quote = "1"
+minijinja = { version = "2", features = ["builtins", "loader"] }
+serde_yaml_ng = "0.9"
+sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
 
 [lib]
+# The core has `src`, and every crate cut out of the generator a directory of `crates`.
+path = "crates/facade/lib.rs"
 # `rlib` only for native builds. Native consumers (workspace runtime
 # crates, downstream `build.rs` users like backends/rust/forge-conformance)
 # link as a regular Rust library, so producing a `cdylib` here in
@@ -311,7 +216,7 @@ crate-type = ["rlib"]
 
 [[bin]]
 name = "sce-codegen"
-path = "src/bin/sce_codegen.rs"
+path = "crates/facade/bin/sce_codegen.rs"
 required-features = ["cli"]
 
 # End-to-end CLI contract test. Depends on the sce-codegen binary being

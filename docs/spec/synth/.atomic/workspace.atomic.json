@@ -1615,21 +1615,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_list_fixtures",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "ListFixturesArgs",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "present_if_decode_varint",
           "kind": "implements"
@@ -1657,6 +1642,21 @@
         {
           "file": "backends/c/forge-runtime/include/sce/c/forge/codec.h",
           "symbol": "sce_forge_writer_write_vle_inner",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "cmd_list_fixtures",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "ListFixturesArgs",
           "kind": "implements"
         }
       ]
@@ -2216,11 +2216,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/error.rs",
           "symbol": "WorkerSharedStateReason",
           "kind": "references"
@@ -2229,6 +2224,11 @@
           "file": "sce-build/src/forge/model.rs",
           "symbol": "WorkerModel",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
         }
       ]
     },
@@ -2858,12 +2858,12 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "GenerateArgs",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "OrchestrateArgs",
           "kind": "references"
         }
@@ -3540,16 +3540,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "GenerateArgs",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
@@ -3558,6 +3548,16 @@
           "file": "sce-build/src/forge/error.rs",
           "symbol": "ValidationError",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "GenerateArgs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "cmd_generate",
+          "kind": "implements"
         }
       ]
     },
@@ -3689,7 +3689,7 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_list_fixtures",
           "kind": "implements"
         }
@@ -4075,26 +4075,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_orchestrate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "OrchestrateArgs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_check_document_set",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/mesh/deploy.rs",
           "symbol": "StageCopyPolicy",
           "kind": "references"
@@ -4133,6 +4113,26 @@
           "file": "sce-build/src/mesh/deploy.rs",
           "symbol": "scheduler_cooperative_with_budget_parses",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "cmd_orchestrate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "OrchestrateArgs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "cmd_check_document_set",
+          "kind": "implements"
         }
       ]
     },
@@ -4689,29 +4689,29 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "validate_partitions_schema",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "Commands",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_orchestrate",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "OrchestrateArgs",
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_check_document_set",
           "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/mesh/deploy.rs",
-          "symbol": "validate_partitions_schema",
-          "kind": "references"
         }
       ]
     },
@@ -5177,36 +5177,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "finalize",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "generate_w3c_unified",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "post_write_parent",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
-          "symbol": "SymbolAccumulator",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/sourcemap.rs",
           "symbol": "SourceSymbol",
           "kind": "references"
@@ -5216,7 +5186,37 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "cmd_generate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "finalize",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "generate_w3c_unified",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "post_write_parent",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "symbol": "SymbolAccumulator",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "check_one_document",
           "kind": "implements"
         }
@@ -5733,10 +5733,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/c/forge-runtime/include/sce/c/forge/queue.h",
           "kind": "implements"
         },
@@ -5750,6 +5746,10 @@
         },
         {
           "file": "backends/c/forge-runtime/include/sce/c/forge/queue_segmented.h",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ]
@@ -6073,12 +6073,12 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/c/forge-runtime/include/sce/c/forge/broadcast_log.h",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
         }
       ]
     },
@@ -6330,77 +6330,77 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "Cli",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "Commands",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "GenerateArgs",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_generate",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_generate_conformance",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_orchestrate",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "finalize",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "generate_w3c_unified",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "post_write_parent",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "process_child",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "SymbolAccumulator",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "apply_drift_header",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "drift_hash_failure",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "locate_workspace_root",
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "write_drift_aware",
           "kind": "implements"
         }
@@ -8260,6 +8260,252 @@
       "target_kind": "section",
       "target_id": "synth-5-O",
       "reason": "c9c75ac9156 took the SCE-MAP marker out of this template: the policy methods it renders are written in the class body of state_machine.jinja2, and each method opens with its own marker from entry_exit_actions.jinja2 and process_transition.jinja2, which cite and bind this section"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-D",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-F",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-F",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-2",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-2",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-4",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-S",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
     }
   ],
   "frames": {},

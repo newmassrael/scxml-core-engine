@@ -15,17 +15,17 @@
 # Each is refused by a test in `generate_with_imports.rs`.
 
 mutation_tests -p sce-build --features cli --test generate_with_imports
-mutation_targets sce-build/src/cli/mod.rs
+mutation_targets sce-build/crates/facade/cli/mod.rs
 mutation_oracles sce-build/tests/generate_with_imports.rs
 
 mutation_case "a set run writes each document as it generates it" <<'PY'
-edit("sce-build/src/cli/mod.rs",
+edit("sce-build/crates/facade/cli/mod.rs",
      "    let _ = OUTPUT_MODE.set(OutputMode::WriteWhole);\n",
      "")
 PY
 
 mutation_case "a set run is taken for one that writes no depfile" <<'PY'
-edit("sce-build/src/cli/mod.rs",
+edit("sce-build/crates/facade/cli/mod.rs",
      "    if output_mode().writes_nothing() {",
      "    if output_mode().holds_in_memory() {")
 PY

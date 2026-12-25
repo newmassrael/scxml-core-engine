@@ -56,6 +56,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/src/run_trace.rs'
       - 'sce-build/src/observed_run.rs'
       - 'sce-build/tests/fixtures/formal_events/**'
@@ -71,6 +72,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/src/run_trace.rs'
       - 'sce-build/src/observed_run.rs'
       - 'sce-build/tests/fixtures/formal_events/**'

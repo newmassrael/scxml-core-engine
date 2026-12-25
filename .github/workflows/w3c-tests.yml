@@ -138,7 +138,7 @@ jobs:
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: build/sce-codegen-plans
-        key: ${{ runner.os }}-sce-codegen-plans-w3c-cpp-${{ hashFiles('sce-build/src/**', 'tools/codegen/templates/**', 'cmake/**', '**/CMakeLists.txt', 'resources/**', 'integration_resources/**', 'tests/mesh/**') }}
+        key: ${{ runner.os }}-sce-codegen-plans-w3c-cpp-${{ hashFiles('sce-build/src/**', 'sce-build/crates/**', 'tools/codegen/templates/**', 'cmake/**', '**/CMakeLists.txt', 'resources/**', 'integration_resources/**', 'tests/mesh/**') }}
         restore-keys: |
           ${{ runner.os }}-sce-codegen-plans-w3c-cpp-
 

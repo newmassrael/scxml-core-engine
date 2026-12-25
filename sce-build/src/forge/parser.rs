@@ -13873,7 +13873,7 @@ pub(crate) fn refuse_variant_past_its_bits<'e>(
 /// which is accepted with exit 0 and does not compile.
 ///
 /// ⚠ The fence is `text` because rustdoc reads an INDENTED block as a Rust
-/// doctest and tried to compile this C++ as Rust — `cargo test -p sce-build`
+/// doctest and tried to compile this C++ as Rust — `cargo test -p sce-gen-core`
 /// was red on it while `cargo test --lib`, which does not run doctests,
 /// stayed green. Found 2026-09-18 alongside the same mistake in
 /// `forge::expr::reject_unknown_callees`. That is a refusal

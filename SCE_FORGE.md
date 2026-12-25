@@ -3447,7 +3447,7 @@ Both files are consumed by all five per-language harnesses. When any language dr
 **Schema drift guard (automated).** `fixtures.schema.json` is no longer hand-maintained. `sce-build/src/conformance.rs` derives `schemars::JsonSchema` on every manifest type under `#[cfg_attr(test, derive(...))]`, and a dedicated test (`conformance::tests::schema_drift_guard`) re-derives the schema on every run and fails with a diff if the checked-in file has drifted from the Rust types. To refresh after a type change:
 
 ```sh
-UPDATE_EXPECT=1 cargo test -p sce-build schema_drift_guard
+UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift_guard
 ```
 
 The reviewer inspects the regenerated schema and commits alongside the type change that triggered it. This replaces a prior pattern where schema updates could be silently forgotten for an entire session — a failure mode that actually happened once during the validator kind rollout.

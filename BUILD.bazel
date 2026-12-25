@@ -11,7 +11,7 @@ load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
 # which sce-build's build script reads to name the generator by its sources and
-# copies for the library to compile in. A member the script is not given would
+# the core's (//sce-build/src) copies for its library to compile in. A member the script is not given would
 # leave the binary unnamed (`unavailable`), so the parity test
 # (sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs) holds
 # every member to a filegroup that gives it.
@@ -70,10 +70,13 @@ filegroup(
         "sce/src/parsing/scxml_content_model.json",
         "tools/codegen/default.clang-format",
     ] + glob(["stdlib/**"]),
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/src:__pkg__",
+    ],
 )
 
-# The run-time files the build script compiles in beside the witness: the
+# The run-time files the core's build script compiles in beside the witness: the
 # template tree (`RUN_TIME_TREE`) and the schemas a run validates against
 # (`RUN_TIME_SCHEMAS`).
 filegroup(
@@ -82,7 +85,7 @@ filegroup(
         "schemas/sce-forge-ext.xsd",
         "schemas/sce-forge.xsd",
     ],
-    visibility = ["//sce-build:__pkg__"],
+    visibility = ["//sce-build/src:__pkg__"],
 )
 
 # The C11 runtime's generated headers (tools/codegen/trees/runtime-c.toml):

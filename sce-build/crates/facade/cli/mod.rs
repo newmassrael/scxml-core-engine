@@ -9667,19 +9667,25 @@ fn check_extern_units(
     let generates_a_statechart = units
         .iter()
         .any(|unit| matches!(unit.kind, crate::import_closure::UnitKind::Statechart));
+    // Each check's refusal becomes the error of the run where it is met: that
+    // boxes it, and outside the core's crate `clippy::result_large_err` holds a
+    // `GenerateError` to its whole size and not to its largest variant.
     let checked = crate::forge::extern_unit::check(&externs, lang)
-        .and_then(|()| crate::forge::extern_unit::check_set(&externs, units))
+        .map_err(ForgeError::from)
+        .and_then(|()| {
+            crate::forge::extern_unit::check_set(&externs, units).map_err(ForgeError::from)
+        })
         .and_then(|()| {
             if generates_a_statechart
                 && !crate::forge::extern_unit::STATECHART_LANES.contains(&lang)
             {
-                Err(crate::forge::extern_unit::statechart_refused(lang))
+                Err(crate::forge::extern_unit::statechart_refused(lang).into())
             } else {
                 Ok(())
             }
         });
     if let Err(refusal) = checked {
-        error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
+        error_format.emit_and_exit(&refusal, "Forge codegen error: ");
     }
 }
 

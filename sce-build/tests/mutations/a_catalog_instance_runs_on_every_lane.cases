@@ -31,27 +31,27 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib catalog_instance
-mutation_targets sce-build/src/action/tree.rs sce-build/src/conformance.rs
-mutation_oracles sce-build/src/action/tree.rs sce-build/src/conformance.rs
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib catalog_instance
+mutation_targets sce-build/crates/facade/action/tree.rs sce-build/src/conformance.rs
+mutation_oracles sce-build/crates/facade/action/tree.rs sce-build/src/conformance.rs
 
 # Two instances of one generic become one member, the generic given nothing.
 mutation_case "a catalog member drops the flags of its fixture's arguments" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      "            arguments: fixture.argument_flags(),\n",
      "            arguments: Vec::new(),\n")
 PY
 
 # The tree generates the generic, which `generate` refuses as uninstantiated.
 mutation_case "a member's generation is not handed its flags" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      "                arguments.extend(member.arguments.iter().cloned());\n",
      "")
 PY
 
 # The rule over the instances' records generates every record of the catalog.
 mutation_case "a set of instances keeps every fixture" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      "                documents.retain(|member| !member.arguments.is_empty());\n",
      "                documents.retain(|_| true);\n")
 PY
@@ -80,7 +80,7 @@ PY
 # The member of an instance is `tests/forge/resources/../../../sce-build/...`,
 # which names no place under the root, and the catalog is refused.
 mutation_case "a catalog member keeps the .. of its document's path" <<'PY'
-edit("sce-build/src/action/tree.rs",
+edit("sce-build/crates/facade/action/tree.rs",
      "            let document = crate::confine::lexical(&fixture.document_path(&resources));\n",
      "            let document = fixture.document_path(&resources);\n")
 PY

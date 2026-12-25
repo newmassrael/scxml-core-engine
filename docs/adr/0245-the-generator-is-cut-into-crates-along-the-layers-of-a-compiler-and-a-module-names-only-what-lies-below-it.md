@@ -297,9 +297,10 @@ determines, so that the same sources make the same binary wherever they stand
 28 relative includes of moved files gain the steps their file goes down: two in a cut crate, one in the facade.
 
 **The build script** divides with what it does. `sce-build/build.rs` keeps the witness digest. The core's copies the
-files the core compiles in and embeds the templates, the schemas and the standard library with the run-time digest;
-`formal`'s copies the modules of `docs/formal` it stages, so an edit of one recompiles `formal` and the top. All three
-read `generator_witness.rs`, whose lists gain `sce-build/crates` and the new manifests.
+files the core compiles in, embeds the templates, the schemas and the standard library with the run-time digest, and
+reads off the templates the names they write (docs/adr/0097); `formal`'s copies the modules of `docs/formal` it
+stages, so an edit of one recompiles `formal` and the top. All three read `generator_witness.rs`, whose lists gain
+`sce-build/crates` and the new manifests.
 
 **Commits**, each building and passing alone:
 
@@ -346,11 +347,16 @@ What a person writes in each commit:
   witness's lists, and `sce-build/crates/**` beside each filter and glob of `sce-build/src`: 57 lines of 30
   workflows, 25 of 22 gate entries, 7 build files, the scripts, the enrolled paths of the ledgers and 7 tests. The
   integration tests link by their own package's manifest, so `minijinja`, `quote`, `regex`, `roxmltree`,
-  `sce-rust-regexp` and `serde_yaml_ng` become development dependencies of `sce-build`. One name is missed quietly:
+  `sce-rust-regexp` and `serde_yaml_ng` become development dependencies of `sce-build`. The unit tests go
+  with their crate, so 61 casefiles, the gate `doc-content`, the ignored tests `formal-models` names and the commands
+  written in a dozen texts select `-p sce-gen-core`, or both packages. One name is missed quietly:
   `workflow_trigger_coverage` follows a read of the tree through the linked libraries by the name each crate has in its
-  manifest, and a test names what the facade re-exports, as `sce_build::x`, while a cut crate names a module of the core
-  as `crate::x`. Every package of the generator is to be read there under the facade's name, with a case for a function
-  at the root of the core and one for a call from a crate above it.
+  manifest, and a test names what the facade re-exports, as `sce_build::x`, while the facade names a module of the core
+  as `crate::x`. Every package of the generator is read there under the facade's name
+  (`the_generators_crates_are_read_under_the_name_a_caller_has_for_them`), and so are the crates only the core links
+  (`a_crate_only_the_generators_core_binds_is_linked_here`). A package that stands inside another one's directory was
+  also new to the reader of what a build script reads: the `..` its paths start from named the outer package, and every
+  gate that builds the generator was keyed on the whole tree.
 - **6b, 6c, 6d**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, the line of the core's
   `lib.rs` that leaves and the `pub use` in the facade that takes its place. 6d has `formal`'s build script,
   `seam_contract_module_file`, the feature `cli` that leaves the core, and the macro `checkout_file`, which the core
@@ -410,11 +416,11 @@ resolves every path, import and `impl` to the item it names, and holds them to `
 
 It is a gate (`crate-layers`, with its workflow) and not a test of `sce-build`: a test would have to compile the crate,
 15 CPU minutes and 10 GB, to ask a question of its text, and it would belong to one crate where this order makes many.
-It runs in landings and in hosted CI when a source of `sce-build/src`, the map or the reader changes, and before them
-as an item is submitted (ADR 0196): a branch that adds a module and the map of another conflict in no line. When a
-crate is cut its entries leave the map, and cargo holds the direction from then on. After the third landing the map
-holds the three layers of the remainder. The same map and reader plan each cut (`--cut`, `--moves`), and the gate runs
-the cases of both.
+It runs in landings and in hosted CI when a source or a manifest of the generator's packages, the map or the reader
+changes, and before them as an item is submitted (ADR 0196): a branch that adds a module and the map of another conflict
+in no line. When a crate is cut its entries leave the map, and cargo holds the direction from then on. After the third
+landing the map holds the three layers of the remainder. The same map and reader plan each cut (`--cut`, `--moves`),
+and the gate runs the cases of both.
 
 ## What must not change, and what holds it
 

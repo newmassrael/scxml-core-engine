@@ -2777,7 +2777,7 @@ pub fn harness_layout(language: Language) -> HarnessLayout {
 }
 
 /// Backwards-compatible wrapper. Kept so existing call sites in
-/// `sce-build/src/cli/mod.rs` and `backends/rust/forge-conformance/build.rs`
+/// `sce-build/crates/facade/cli/mod.rs` and `backends/rust/forge-conformance/build.rs`
 /// continue to compile; new code should call [`harness_layout`] directly.
 pub fn harness_filename(language: Language) -> &'static str {
     harness_layout(language).output_filename
@@ -6786,7 +6786,7 @@ mod tests {
     /// dependency stays in dev-deps), and this test re-derives the schema on
     /// every run and fails with a diff if the checked-in file drifts.
     ///
-    /// Bootstrap / refresh: run `UPDATE_EXPECT=1 cargo test -p sce-build
+    /// Bootstrap / refresh: run `UPDATE_EXPECT=1 cargo test -p sce-gen-core
     /// schema_drift_guard` to rewrite the file from the current types. The
     /// reviewer inspects the diff and commits alongside whatever type change
     /// triggered the update — the invariant is *not* that the schema is
@@ -6815,7 +6815,7 @@ mod tests {
             checked_in, generated,
             "\nfixtures.schema.json is out of sync with the Rust types in \
              sce-build/src/conformance.rs. Run:\n    \
-             UPDATE_EXPECT=1 cargo test -p sce-build schema_drift_guard\n\
+             UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift_guard\n\
              and commit the regenerated file.\n"
         );
     }

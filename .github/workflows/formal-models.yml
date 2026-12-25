@@ -34,6 +34,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/tests/fixtures/formal_consumer/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
       - 'sce-build/tests/fixtures/formal_houdini/**'
@@ -54,6 +55,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/tests/fixtures/formal_consumer/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
       - 'sce-build/tests/fixtures/formal_houdini/**'

@@ -137,21 +137,18 @@
 //!   statechart of a set of documents costs at most, its term and its value
 //!   at the build's limits beside its budgets: `sce-codegen formal costs`
 //!   (ADR 0169, D2 item 5).
-//! - `allowlist` (a native build's): what a downstream repository may hold
-//!   beside its documents, generated, a seam's body or exempted with its
-//!   reason, judged at the revision of SCE it pins: `sce-codegen formal
-//!   allowlist` (ADR 0169, D13 and D14).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
+//!
+//! One more judge reads the action cache, which this crate does not have, and
+//! is the library `sce-build`'s: `sce_build::formal::allowlist`, of what a
+//! downstream repository may hold beside its documents.
 
+// The judges of a seam's implementations read what only a native build
+// writes: a seam's harnesses and its readers (`crate::forge::generator`'s
+// seam modules). Every other module compiles on every target, the model of a
+// document among them, which the generators of every lane ask.
 mod algorithm_terms;
-// The judges of a seam's implementations and of a downstream allowlist read
-// what only a native build writes and holds: a seam's harnesses and its
-// readers (`crate::forge::generator`'s seam modules) and the action cache
-// (`crate::action`). Every other module compiles on every target, the
-// model of a document among them, which the generators of every lane ask.
-#[cfg(not(target_arch = "wasm32"))]
-pub mod allowlist;
 pub mod apalache;
 #[cfg(feature = "cli")]
 pub mod attestation;

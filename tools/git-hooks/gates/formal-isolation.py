@@ -28,7 +28,7 @@
     # (`formal-isolation-sees-every-proved-file`).
     # The judge's own source selects it too; a commit may change a judge beside a
     # check no more than any other file.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**",
+    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
               "backends/rust/mesh/src/https/**", "backends/rust/mesh/src/outbound.rs",
               "backends/rust/mesh/src/outbound/**", "backends/rust/runtime/src/inbox.rs",
               "backends/rust/runtime/src/inbox/**", "backends/rust/session-store/src/rules.rs",

@@ -180,7 +180,7 @@ fn the_repository_holds_each_tool_the_judge_of_seams_runs() {
             .collect();
         assert_eq!(
             runs,
-            [format!("//sce-build:src/formal/install/{tool}.sh")],
+            [format!("//sce-build/src:formal/install/{tool}.sh")],
             "the installer runs the procedure of the tool, and that one runs no other file"
         );
         same(&runs[0], procedure(&format!("install/{tool}.sh")));

@@ -327,7 +327,7 @@ pub struct Judgement {
     /// [`VERSION`].
     pub v: u32,
     /// The digest of the sources of the generator that judged
-    /// ([`crate::GENERATOR_SOURCE_DIGEST`]), or `unavailable` on a build
+    /// (`sce_build::GENERATOR_SOURCE_DIGEST`), or `unavailable` on a build
     /// that could not read them: a record read apart from the run that wrote
     /// it names its producer (`SCE_WIRE_CONTRACTS.md`, policy 1).
     pub generator: String,

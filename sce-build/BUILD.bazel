@@ -3,7 +3,9 @@
 #
 # The generator as a target (docs/adr/0237, D2 and step b): `sce-codegen`, the
 # binary every generation of a tree runs, and the library and build script it is
-# built from. The features are the ones cargo resolves for this package in
+# built from. The library is the topmost crate of the generator
+# (docs/adr/0245), its command line; the rest is //sce-build/src. The features
+# are the ones cargo resolves for this package in
 # `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
 # dependency is taken from crate_universe's reading of Cargo.lock.
 
@@ -12,19 +14,12 @@ load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 
 _FEATURES = [
-    "base64ct",
     "clap",
     "cli",
     "default",
-    "flate2",
-    "libxml",
     "object",
     "sce-codegen-build",
-    "sce-rust-crypto",
     "swift-reader",
-    "tar",
-    "tree-sitter",
-    "tree-sitter-swift",
     "xsd",
 ]
 
@@ -35,31 +30,35 @@ filegroup(
         "Cargo.toml",
         "build.rs",
     ] + glob([
+        "crates/**",
         "kind-examples/**",
-        "src/**",
     ]),
 )
 
-# The build script names the generator by the digest of its witness, compiles in
-# the templates, the schemas and the standard library, and reads off the
-# templates and the runtimes the names they write, each from the copy it is
-# given here: the witness of every package that holds a member of it, and the
-# run-time files. `CARGO_MANIFEST_DIR` is this package in the directory those
-# files are laid out in, so the script finds them where it finds them in a
-# checkout.
+# The kind examples, which the core's build script copies for its library to
+# compile in.
+filegroup(
+    name = "kind_examples",
+    srcs = glob(["kind-examples/**"]),
+    visibility = ["//sce-build/src:__pkg__"],
+)
+
+# The build script names the generator by the digest of its witness: the witness
+# of every package that holds a member of it. `CARGO_MANIFEST_DIR` is this
+# package in the directory those files are laid out in, so the script finds them
+# where it finds them in a checkout.
 cargo_build_script(
     name = "build_script",
-    srcs = ["build.rs"],
-    # The modules of the library the script compiles by path.
-    compile_data = [
-        "src/generator_witness.rs",
-        "src/language.rs",
-        "src/template_lexing.rs",
-        "src/template_names.rs",
+    srcs = [
+        "build.rs",
+        "//sce-build/src:build_support.rs",
     ],
+    compile_data = ["//sce-build/src:generator_witness.rs"],
     crate_features = _FEATURES,
+    crate_root = "build.rs",
     data = [
         ":witness",
+        "//sce-build/src:witness",
         "//:witness",
         "//backends/rust/runtime:witness",
         "//backends/rust/portable-bytes:witness",
@@ -73,83 +72,49 @@ cargo_build_script(
         "//backends/rust/crypto:witness",
         "//backends/rust/session-store:witness",
         "//sce-codegen-build:witness",
-        "//:run_time",
     ],
     edition = "2021",
     pkg_name = "sce-build",
     version = "0.1.0",
-    deps = crate_deps([
-        "regex",
-        "sha2",
-    ]),
+    deps = crate_deps(["sha2"]),
 )
 
 rust_library(
     name = "sce_build",
     srcs = glob(
-        ["src/**/*.rs"],
-        exclude = ["src/bin/**"],
-    ),
-    # What the library compiles in by a path rather than as a module: the files
-    # of src and kind-examples that are not Rust. A file outside the package is
-    # compiled in from the copy the build script makes.
-    compile_data = glob(
-        [
-            "kind-examples/**",
-            "src/**",
-        ],
-        exclude = ["src/**/*.rs"],
+        ["crates/facade/**/*.rs"],
+        exclude = ["crates/facade/bin/**"],
     ),
     crate_features = _FEATURES,
-    crate_root = "src/lib.rs",
+    crate_root = "crates/facade/lib.rs",
     edition = "2021",
     version = "0.1.0",
     deps = [
         ":build_script",
-        "//backends/rust/crypto:sce_rust_crypto",
-        "//backends/rust/decimal:sce_decimal",
-        "//backends/rust/json-text:sce_json_text",
-        "//backends/rust/regexp:sce_rust_regexp",
-        "//backends/rust/runtime:sce_rust_runtime",
-        "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
         "//backends/rust/view-reference:sce_view_reference",
+        "//sce-build/src:sce_gen_core",
         "//sce-codegen-build:sce_codegen_build",
     ] + crate_deps([
-        "base64ct",
         "clap",
         "dunce",
-        "flate2",
         "jobserver",
-        "libxml",
-        "minijinja",
-        "minijinja-contrib",
         "object",
         "proc-macro2",
         "prost",
-        "quote",
-        "regex",
-        "roxmltree",
-        "rustix",
         "serde",
         "serde_json",
-        "serde_yaml_ng",
         "sha2",
-        "signal-hook",
         "syn",
-        "tar",
         "thiserror",
         "toml",
-        "tree-sitter",
-        "tree-sitter-swift",
-        "yaml-rust2",
     ]),
 )
 
 rust_binary(
     name = "sce-codegen",
-    srcs = ["src/bin/sce_codegen.rs"],
+    srcs = ["crates/facade/bin/sce_codegen.rs"],
     crate_features = _FEATURES,
-    crate_root = "src/bin/sce_codegen.rs",
+    crate_root = "crates/facade/bin/sce_codegen.rs",
     edition = "2021",
     version = "0.1.0",
     visibility = ["//visibility:public"],

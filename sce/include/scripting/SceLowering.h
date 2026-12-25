@@ -9,7 +9,7 @@
  * @file SceLowering.h
  * @brief The C surface over `sce-build`'s ECMAScript frontend.
  *
- * The other half of this contract is `sce-build/src/ffi.rs`. The two are
+ * The other half of this contract is `sce-build/crates/facade/ffi.rs`. The two are
  * hand-written and therefore able to drift, which is why
  * `ffi_header_matches_surface` compares them: a header that promises an
  * entry point the library no longer exports is a clean compile and a

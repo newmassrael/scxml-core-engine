@@ -12,7 +12,7 @@
 # breaks one rule: an optional return bounds nothing, and a list's element
 # count is taken for a text's bytes.
 
-mutation_tests -p sce-build --lib forge::static_imports
+mutation_tests -p sce-gen-core --lib forge::static_imports
 mutation_targets sce-build/src/forge/static_imports.rs
 mutation_oracles sce-build/src/forge/static_imports.rs
 

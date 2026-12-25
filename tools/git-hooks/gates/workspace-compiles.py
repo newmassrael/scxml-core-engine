@@ -87,11 +87,11 @@
     # scripts/measure_compile_peaks.py.
     #
     # The need grows with the compilers that run at once (`parallelism` below),
-    # which decide what stands beside what, and with sce-build, whose library is
-    # the largest compile of the workspace: as that crate grows, and at once if it
-    # were built with debug information again (the root Cargo.toml says why it is
-    # not). A need read above 12 GiB is the time to look at what stands at its
-    # peak, before a landing is ended at the figure.
+    # which decide what stands beside what, and with sce-gen-core, the generator's
+    # core, whose library is the largest compile of the workspace: as that crate
+    # grows, and at once if it were built with debug information again (the root
+    # Cargo.toml says why it is not). A need read above 12 GiB is the time to look
+    # at what stands at its peak, before a landing is ended at the figure.
     "peak_gb": 13,
     "parallelism": PARALLELISM_COMPILE,
     # Its unit writes into `target/` alone, which cargo locks for the build: beside

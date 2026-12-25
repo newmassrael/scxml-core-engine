@@ -4,8 +4,9 @@
 //
 // Content witness binding the `sce-codegen` binary to the sources it was
 // built from. The module's documentation lives on its `pub mod`
-// declaration in `lib.rs`, because `sce-build/build.rs` `include!`s this
-// file and an inner doc comment cannot survive that expansion.
+// declaration in `lib.rs`, because the build scripts of the generator's
+// crates `include!` this file and an inner doc comment cannot survive that
+// expansion.
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -14,9 +15,12 @@ use std::path::{Path, PathBuf};
 
 /// Individual files in the witness set, relative to the workspace root.
 ///
-/// `build.rs` is here because it *is* generator behaviour: it derives the
-/// embedded template registry and the provenance stamps, so editing it
-/// changes emitted output without touching a single file under `src/`.
+/// `build.rs` is here because it *is* generator behaviour: it hands the
+/// compiler the name every record carries, so editing it changes emitted
+/// output without touching a single file under `src/`. The build script of the
+/// core, which derives the embedded template registry, stands in `src` beside
+/// its manifest, as those of the other crates of the generator stand in
+/// `crates`: trees of [`WITNESS_TREES`].
 ///
 /// So are the manifests of the local packages the generator links (listed in
 /// [`WITNESS_TREES`] by their sources): the features a manifest declares
@@ -39,14 +43,15 @@ use std::path::{Path, PathBuf};
 /// `Iteration` are named although each is in a witness tree, because this list
 /// is also what the build script copies.
 ///
-/// The build script copies every member into `$OUT_DIR/` [`OUT_DIR_TREE`],
-/// and the library compiles one in from there (`checkout_file!` in
-/// `lib.rs`), never by its place in the checkout. Cargo records a file
-/// outside the package by its absolute path, so a file compiled in from the
-/// checkout ties the build to where the checkout is: a copy of the same tree
-/// at another path, which is where a landing judges a unit (bx RFC 0026),
-/// compiled the whole crate again, 84s measured 2026-11-29. A file under
-/// the build directory is recorded relative to it.
+/// The build script of the core copies each of those the library compiles in
+/// ([`compiled_in_files`]) into `$OUT_DIR/` [`OUT_DIR_TREE`], and the library
+/// compiles one in from there (`checkout_file!` in `lib.rs`), never by its
+/// place in the checkout. Cargo records a file outside the package by its
+/// absolute path, so a file compiled in from the checkout ties the build to
+/// where the checkout is: a copy of the same tree at another path, which is
+/// where a landing judges a unit (bx RFC 0026), compiled the whole crate
+/// again, 84s measured 2026-11-29. A file under the build directory is
+/// recorded relative to it.
 pub const WITNESS_FILES: &[&str] = &[
     "Cargo.lock",
     "sce-build/Cargo.toml",
@@ -122,8 +127,12 @@ pub const WITNESS_FILES: &[&str] = &[
 /// the Rust sources cannot enter the binary through `include_str!` without
 /// entering the witness too.
 ///
+/// `sce-build/src` is the core of the generator, with its manifest and its
+/// build script, and `sce-build/crates` the crates cut out of it, the command
+/// line's among them (docs/adr/0245).
+///
 /// `stdlib` is here because it IS in the binary: an `sce:std/...` import is
-/// resolved from the copy `build.rs` embeds, never from disk, so an edited
+/// resolved from the copy `src/build.rs` embeds, never from disk, so an edited
 /// standard document changes what this generator emits. So are the kind
 /// examples, which the generator compiles in as the example of each kind.
 ///
@@ -148,6 +157,7 @@ pub const WITNESS_FILES: &[&str] = &[
 /// (`sce_codegen_build::reads`) the generator writes.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
+    "sce-build/crates",
     "sce-build/kind-examples",
     "stdlib",
     "backends/rust/runtime/src",
@@ -165,6 +175,23 @@ pub const WITNESS_TREES: &[&str] = &[
     "sce-codegen-build/src",
 ];
 
+/// The members of [`WITNESS_FILES`] a library of the generator compiles in, each
+/// from the copy its build script makes: all but the lock file, the manifests
+/// and the build script, which say what is compiled and how.
+///
+/// A build script copies, and so watches, these and not the whole list. Cargo
+/// compiles a crate again when its build script ran again, and a script that
+/// watched the manifest of a crate its own does not link would compile it again
+/// for that crate's change (docs/adr/0245, D5).
+pub fn compiled_in_files() -> impl Iterator<Item = &'static str> {
+    WITNESS_FILES.iter().copied().filter(|file| {
+        !matches!(
+            file.rsplit('/').next(),
+            Some("Cargo.lock" | "Cargo.toml" | "build.rs")
+        )
+    })
+}
+
 /// The directory of the run-time files the binary compiles in without the
 /// witness covering them, relative to the workspace root: the Jinja2 template
 /// tree. [`RUN_TIME_SCHEMAS`] are the others.
@@ -174,7 +201,7 @@ pub const WITNESS_TREES: &[&str] = &[
 /// `crate::locate_template_base`). So a template is an input of each
 /// generation that renders it, named in that generation's depfile, and never
 /// of the generator: folding the tree in here would make every template edit
-/// demand a rebuild that changes nothing. The copy `build.rs` embeds serves a
+/// demand a rebuild that changes nothing. The copy `src/build.rs` embeds serves a
 /// run that has no such checkout: the WASM build, which has no filesystem, and
 /// a run on a checkout that does not hold the generator's sources
 /// (`crate::run_time_files`), whose actions name the copy by
@@ -184,7 +211,7 @@ pub const WITNESS_TREES: &[&str] = &[
 pub const RUN_TIME_TREE: &str = "tools/codegen/templates";
 
 /// The extension of the files of [`RUN_TIME_TREE`] a run reads, and the ones
-/// `build.rs` embeds: a template.
+/// `src/build.rs` embeds: a template.
 pub const RUN_TIME_TEMPLATE_EXTENSION: &str = "jinja2";
 
 /// The forge schema a run validates a document against
@@ -196,7 +223,7 @@ pub const FORGE_EXTENSION_SCHEMA: &str = "schemas/sce-forge-ext.xsd";
 
 /// The schemas a run reads, relative to the workspace root: run-time files
 /// as the template tree is, read from the checkout when it holds the
-/// generator's sources and from the copies `build.rs` embeds otherwise, and
+/// generator's sources and from the copies `src/build.rs` embeds otherwise, and
 /// so no witness members either. Named one by one because `schemas` holds
 /// much else no run reads.
 pub const RUN_TIME_SCHEMAS: &[&str] = &[FORGE_SCHEMA, FORGE_EXTENSION_SCHEMA];
@@ -219,11 +246,11 @@ pub fn holds_generator_sources(workspace_root: &Path) -> bool {
 
 /// The directory of `$OUT_DIR` the build script copies the files of the
 /// checkout the library compiles in to, each at its path from the workspace
-/// root: the members of [`WITNESS_FILES`], the standard library, the
-/// template tree and the run-time schemas (`sce-build/build.rs`).
+/// root: [`compiled_in_files`], the kind examples, the standard library, the
+/// template tree and the run-time schemas (`sce-build/src/build.rs`).
 pub const OUT_DIR_TREE: &str = "tree";
 
-/// Value [`crate::GENERATOR_SOURCE_DIGEST`] carries when the build could
+/// Value `sce_build::GENERATOR_SOURCE_DIGEST` carries when the build could
 /// not read the witness set — a vendored crate or a release tarball with
 /// no workspace `Cargo.lock` beside it. Distinct from any real digest, so
 /// a consumer can tell "this binary cannot be checked" apart from "this
@@ -270,8 +297,8 @@ impl std::error::Error for WitnessError {}
 
 /// Every file in the witness set, as paths under `workspace_root`, sorted.
 ///
-/// `build.rs` turns this into one `cargo:rerun-if-changed` line per entry.
-/// Watching the set file-by-file is not optional: cargo watches a
+/// `sce-build/build.rs` turns this into one `cargo:rerun-if-changed` line per
+/// entry. Watching the set file-by-file is not optional: cargo watches a
 /// *directory* by its mtime, which moves when a file is added or removed
 /// and not when one is edited — so a directory watch would leave the
 /// embedded digest describing a tree that had since changed, and the check
@@ -292,7 +319,7 @@ pub fn digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
 /// [`RUN_TIME_TREE`] and each of [`RUN_TIME_SCHEMAS`], folded as the witness
 /// is, by their paths relative to `workspace_root`.
 ///
-/// It is the digest of what `build.rs` embeds of them, which it hands the
+/// It is the digest of what `src/build.rs` embeds of them, which it hands the
 /// compiler as `SCE_GENERATOR_RUN_TIME_DIGEST`: a run that reads the embedded
 /// copies reads exactly these bytes, so an action of such a run names them by
 /// this value, as it names the generator's sources by [`digest_hex`].
@@ -649,6 +676,44 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, b"").unwrap();
             assert!(holds_generator_sources(partial.path()), "{marker}");
+        }
+    }
+
+    /// The core's own build script hands the compiler the digest of the
+    /// run-time files and watches files of the tree, and nothing else: what
+    /// `the_build_script_hands_the_compiler_only_what_the_tree_determines` of
+    /// `tests/generator_source_witness.rs` asks of the script of `sce-build`.
+    #[test]
+    fn the_cores_build_script_hands_the_compiler_only_what_the_tree_determines() {
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
+        let run_time = run_time_digest_hex(&root).expect("the run-time files are readable");
+        crate::test_build_instructions::BuildScript {
+            out_dir: Path::new(env!("OUT_DIR")),
+            package: &Path::new(crate::PACKAGE_DIR).join("src"),
+            root: &root,
+            derived: &[("SCE_GENERATOR_RUN_TIME_DIGEST", &run_time)],
+            inputs: &[
+                WITNESS_FILES,
+                WITNESS_TREES,
+                RUN_TIME_SCHEMAS,
+                &[RUN_TIME_TREE],
+            ]
+            .concat(),
+        }
+        .says_only_what_the_tree_determines();
+    }
+
+    /// A build script copies, and so watches, what a library compiles in, and
+    /// not the files that say what is compiled and how.
+    #[test]
+    fn a_build_script_copies_no_manifest() {
+        let copied: Vec<&str> = compiled_in_files().collect();
+        assert!(copied.contains(&"docs/formal/AppendixD.tla"), "{copied:?}");
+        for file in WITNESS_FILES {
+            let says_how = ["Cargo.lock", "/Cargo.toml", "/build.rs"]
+                .iter()
+                .any(|end| file.ends_with(end));
+            assert_eq!(copied.contains(file), !says_how, "{file}");
         }
     }
 

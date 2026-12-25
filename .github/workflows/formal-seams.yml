@@ -39,6 +39,7 @@ on:
     paths:
       - 'docs/formal/seams.json'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/src/forge/generator/seam_contract.rs'
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_harness_c11.rs'
@@ -93,6 +94,7 @@ on:
     paths:
       - 'docs/formal/seams.json'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'sce-build/src/forge/generator/seam_contract.rs'
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_harness_c11.rs'

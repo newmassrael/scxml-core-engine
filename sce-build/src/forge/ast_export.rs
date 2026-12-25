@@ -224,7 +224,7 @@ mod schema_drift {
     //!
     //! Bootstrap / refresh: run
     //!
-    //!     UPDATE_EXPECT=1 cargo test -p sce-build schema_drift
+    //!     UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift
     //!
     //! and inspect the regenerated file. Commit alongside whatever
     //! type change forced the update — the contract is *not* that the
@@ -384,7 +384,7 @@ mod schema_drift {
             panic!(
                 "\napis/forge-ast.v1.schema.json is out of sync with the Rust \
                  IR types in sce-build/src/forge/. Run:\n  \
-                 UPDATE_EXPECT=1 cargo test -p sce-build schema_drift\n\
+                 UPDATE_EXPECT=1 cargo test -p sce-gen-core schema_drift\n\
                  and commit the regenerated file alongside the type change \
                  that triggered the drift.\n\
                  {}\n\

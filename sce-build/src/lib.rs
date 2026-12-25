@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// sce-build — SCXML code generator for sce-rust-runtime.
+// sce-gen-core — the generator but its command line (docs/adr/0245).
 //
-// Parses SCXML files and generates Rust code implementing
-// `sce_rust_runtime::StatePolicy`. Drop into build.rs to
-// eliminate the Python codegen dependency.
-//
-// Usage:
-//   // build.rs
-//   fn main() {
-//       sce_build::compile_scxml(&["src/traffic_light.scxml"]);
-//   }
-//
-//   // main.rs
-//   include!(concat!(env!("OUT_DIR"), "/traffic_light_sm.rs"));
+// Everything between a document and the files generated of it: the readers,
+// the checks, the lowerings, the printers of every language, the diagrams, the
+// TTCN-3 export and the formal judges. The library `sce-build` (its root is
+// `crates/facade/lib.rs`) re-exports all of it beside the command line and the
+// action store, and is what a consumer names: `sce_build::compile_scxml` is
+// this crate's `compile_scxml`.
 
-// This is the generator's internal crate, and its documentation is built with
+// This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
 // readers follow, not a broken link. The package takes its lints from the
 // workspace (`[lints] workspace = true`), so this attribute is the one place
@@ -31,10 +25,11 @@
 /// file by its absolute path, and a copy of the tree at another path then
 /// compiles this crate again (`generator_witness::WITNESS_FILES` says when
 /// that was measured). What is copied is what a digest of the generator
-/// covers: the members of `WITNESS_FILES`, and the standard library, the
-/// templates and the schemas the build script embeds. So no other file of the
-/// checkout compiles in. `tools/crate-layers/crate_layers.py` refuses an
-/// `include_str!` of any file outside the package.
+/// covers: the members of `WITNESS_FILES`, and the kind examples, the standard
+/// library, the templates and the schemas the build script lays beside them. So
+/// no other file of the checkout compiles in.
+/// `tools/crate-layers/crate_layers.py` refuses an `include_str!` of any file
+/// outside the package.
 macro_rules! checkout_file {
     ($path:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/tree/", $path))
@@ -53,11 +48,6 @@ pub mod acceptance_record;
 // What a requirement's evidence depends on, as a closure over the IR
 // rather than the nodes carrying its id — Requirement-closure RFC §7a.
 pub mod acceptance_report;
-// Generated code as a build output, kept in an action cache under the
-// digest of its inputs (ADR 0097). Absent from the WASM build, which has no
-// filesystem to keep a cache in or to materialize a tree into.
-#[cfg(not(target_arch = "wasm32"))]
-pub mod action;
 pub mod analyzer;
 // The innermost-enclosing-anchor lookup behind
 // `SCE_ERROR_CONTRACT.md` §2.1.2 — source location to the
@@ -89,12 +79,6 @@ pub mod broadcast_history;
 // The file-scope C names the documents of one unit write, and the refusal of
 // two documents that write one identifier (docs/adr/0213, step 8d).
 pub mod c_unit_names;
-// The `sce-codegen` command line and its commands, so that any program
-// linking this library can serve as the generator (ADR 0097). Only with the
-// `cli` feature, which brings the argument parser, and never in the WASM
-// build, which has no process to run it in.
-#[cfg(all(feature = "cli", not(target_arch = "wasm32")))]
-pub mod cli;
 pub mod cli_error;
 pub mod cli_language;
 // Text placed inside a comment in generated source — the one encoding
@@ -140,21 +124,14 @@ pub mod feature_model;
 // The predicates a generator writes to select code by a build's features
 // (ADR 0057 §9).
 pub mod feature_selector;
-// The C-callable lowering surface, behind an off-by-default feature.
-// `sce_scripting` links it beside `lua54` so `LuaEngine` can send an
-// expression to the frontend's parser instead of to
-// `EcmaScriptToLuaTransformer`'s text rewrite. See `src/ffi.rs` and
-// `sce/include/scripting/SceLowering.h`, which is the other half of the
-// same contract.
-#[cfg(feature = "ffi")]
-pub mod ffi;
 pub mod filters;
 pub mod forge;
 // The formal judges of ADR 0115 and the model of a document they judge. No
 // generator asks it anything: which events' data a run trace says, the one
 // thing a lane must know of that model, is `forge::held_kinds`'s. Every build
-// holds it, a wasm build too; only the judges of a seam's harnesses and of a
-// downstream allowlist are native (`formal`'s own list).
+// holds it, a wasm build too; only the judges of a seam's harnesses are native
+// (`formal`'s own list), and the one of a downstream allowlist, which reads the
+// action store, is the library `sce-build`'s.
 pub mod formal;
 pub mod formatter;
 pub mod generator;
@@ -213,7 +190,7 @@ pub mod generator;
 /// # How the two halves are compared
 ///
 /// `build.rs` calls [`generator_witness::digest_hex`] at compile time and
-/// embeds the result as [`GENERATOR_SOURCE_DIGEST`]. `sce-codegen
+/// embeds the result as `sce_build::GENERATOR_SOURCE_DIGEST`. `sce-codegen
 /// verify-generator` calls the *same* function against the tree in front of
 /// it and compares. One implementation answers both halves, so the
 /// comparison cannot fail because two spellings of the algorithm drifted
@@ -501,6 +478,11 @@ pub mod template_names;
 pub mod template_registry;
 // What a statechart of `sce:kind="test-component"` declares and writes of
 // the test profile (docs/adr/0091, docs/SCE_TEST_PROFILE.md §11.5).
+/// What the core's own build script may tell cargo, held to by the rule the
+/// integration tests hold the one of `sce-build` to.
+#[cfg(test)]
+#[path = "../tests/common/build_instructions.rs"]
+mod test_build_instructions;
 pub mod test_component;
 /// How a unit test installs an executable stand-in it is about to run — the
 /// integration tests' `common::executable`, included here by path so both
@@ -518,12 +500,25 @@ mod test_generator_sources;
 /// The directory of the package `sce-build`, which holds the fixtures a unit
 /// test reads and stands at the root of the checkout. A test names it here
 /// and not by `env!("CARGO_MANIFEST_DIR")`, which is the directory of the
-/// manifest its own crate is built by: each crate cut out of this one
+/// manifest its own crate is built by: each crate of the generator
 /// (docs/adr/0245, D7) says at its root where this directory is from there,
-/// and no test changes. Only a test build has it, so no build that ships
-/// holds the path of a checkout.
+/// and no test changes. This crate's manifest stands in the package's `src`.
+/// Only a test build has it, so no build that ships holds the path of a checkout.
 #[cfg(test)]
-pub(crate) const PACKAGE_DIR: &str = env!("CARGO_MANIFEST_DIR");
+pub(crate) const PACKAGE_DIR: &str = directory_above(env!("CARGO_MANIFEST_DIR"));
+/// The directory that holds `directory`, a path as cargo writes one.
+#[cfg(test)]
+const fn directory_above(directory: &str) -> &str {
+    let bytes = directory.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 {
+        end -= 1;
+        if bytes[end] == b'/' || bytes[end] == b'\\' {
+            return directory.split_at(end).0;
+        }
+    }
+    panic!("the directory of a manifest is a directory of a checkout")
+}
 // Where a generation's time goes, by phase and by document
 // (`sce-codegen generate --timings`).
 pub mod timings;
@@ -584,55 +579,6 @@ pub mod w3c_suite;
 /// AOT hard-errors).
 pub mod xinclude;
 
-/// Digest of the sources this generator was compiled from, or
-/// [`generator_witness::DIGEST_UNAVAILABLE`] when the build could not read
-/// them (a vendored crate, a release tarball).
-///
-/// This is the generator's identity, and the only one it states. Every wire
-/// surface that names its producer (`generator` on the stdout manifest, on
-/// every diagnostic record and symbol-lookup record, on the forge-AST
-/// export, the kind catalog and the transition table's header) carries
-/// *this* constant, and `--version` reports it in parentheses, so two
-/// surfaces cannot name the generator differently. (`--version` and the
-/// last line of a failed diagnostic, `LAST_LINE` of the command line, spell
-/// `env!` because `concat!` takes literals, not constants; they read the
-/// same build-script variable in the same compilation, and
-/// `manifest_generator_matches_version_output` and
-/// `the_last_line_is_the_record_serde_would_write` hold them to it.)
-///
-/// A record does not take it by itself. What makes a record is a stage of the
-/// generator, and the digest covers every stage and the writer: it is handed
-/// to the record where the record is written
-/// ([`forge::diagnostic::Diagnostic::written_by`], and the `generator`
-/// argument of the others), by the command line, the browser's generator or a
-/// caller of this library.
-///
-/// A function of the bytes in [`generator_witness::WITNESS_FILES`] and
-/// [`generator_witness::WITNESS_TREES`] and of nothing else, recomputable at
-/// any later moment by `sce-codegen verify-generator`: two builds of the
-/// same sources carry the same value whatever commit, worktree or machine
-/// they were made at, and an edit to any of those sources moves it. That is
-/// all a stamp in a build output may carry, a value derived from the inputs
-/// that made it, and it is what lets the binary itself come out the same
-/// bytes when its sources are. The commit this replaced changed the binary
-/// on every commit, and named the committed state rather than the tree the
-/// build compiled, so two binaries could agree on it and differ in every
-/// line the generator runs.
-///
-/// Why the surfaces need it: while a surface is `pre-release`,
-/// `SCE_WIRE_CONTRACTS.md` policy 1 requires a consumer to pin the SCE it
-/// reads rather than rely on the schema version, because a non-additive
-/// shape change may land without a version bump. A payload naming this
-/// digest is what lets the consumer check a record against its pin: the
-/// pinned build's `--version` reports the same value, and
-/// `sce-codegen verify-generator --root <checkout>` says whether a checkout
-/// is the one it came from.
-///
-/// It is also the generator's part of an action key (ADR 0097). See
-/// [`generator_witness`] for the failure that made it necessary and for why
-/// a timestamp cannot stand in for it.
-pub const GENERATOR_SOURCE_DIGEST: &str = env!("SCE_GENERATOR_SOURCE_DIGEST");
-
 /// The digest of the generator's run-time files as this binary carries them:
 /// [`generator_witness::run_time_digest_hex`] of the templates and schemas
 /// `build.rs` compiled in, taken when it compiled them.
@@ -640,7 +586,7 @@ pub const GENERATOR_SOURCE_DIGEST: &str = env!("SCE_GENERATOR_SOURCE_DIGEST");
 /// A run on a checkout of the generator's own sources reads those files from
 /// the checkout, each an input of the generation that reads it. A run on any
 /// other checkout reads the compiled-in copies ([`run_time_files`]), so its
-/// action names them by this value beside [`GENERATOR_SOURCE_DIGEST`]
+/// action names them by this value beside `sce_build::GENERATOR_SOURCE_DIGEST`
 /// (`action::identity::RunTime`, ADR 0097, amendment of 2026-11-29).
 pub const GENERATOR_RUN_TIME_DIGEST: &str = env!("SCE_GENERATOR_RUN_TIME_DIGEST");
 
@@ -23002,8 +22948,7 @@ int main(void) { (void)0; return 0; }
     /// the build fixes otherwise than a bound of the same value.
     #[test]
     fn every_fixture_codec_states_the_largest_frame_its_one_size_answers() {
-        // A unit test runs from the directory of its crate.
-        let base_dir = Path::new("../tests/forge/resources");
+        let base_dir = &Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let mut documents: Vec<PathBuf> = std::fs::read_dir(base_dir)
             .expect("the fixtures' directory")
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -23148,8 +23093,7 @@ int main(void) { (void)0; return 0; }
     fn every_fixture_codec_is_sized_by_a_term_of_its_limits() {
         use forge::term::Atom;
 
-        // A unit test runs from the directory of its crate.
-        let base_dir = Path::new("../tests/forge/resources");
+        let base_dir = &Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let mut documents: Vec<PathBuf> = std::fs::read_dir(base_dir)
             .expect("the fixtures' directory")
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -24161,8 +24105,8 @@ void _start(void) {
     /// (`tests/forge/resources/tests/forge/resources/...`).
     #[test]
     fn a_known_arms_held_codec_is_found_from_a_relative_directory() {
-        // A unit test runs from the directory of its crate.
-        let base_dir = Path::new("../tests/forge/resources");
+        // A unit test runs from the directory of its package.
+        let base_dir = Path::new("../../tests/forge/resources");
         let entry = base_dir.join("codec_variant_tag_except.scxml");
         assert!(
             entry.is_relative() && entry.is_file(),

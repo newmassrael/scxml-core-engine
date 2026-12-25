@@ -5,7 +5,7 @@
 # the Cache Directory Tagging Specification (https://bford.info/cachedir/): a
 # file named `CACHEDIR.TAG` whose first line is the signature below, the file
 # cargo writes into `target/`. sce-build's action store tags its root the same
-# way (`CACHEDIR_TAG_SIGNATURE` in sce-build/src/action/store.rs).
+# way (`CACHEDIR_TAG_SIGNATURE` in sce-build/crates/facade/action/store.rs).
 #
 # Two readers act on the tag:
 #   * bx links the checkout's tagged ignored directories into the copy a

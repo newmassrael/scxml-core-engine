@@ -62,6 +62,7 @@ paths = [
     # Rust code generator: its `§wire-W<n>` cites were outside every ledger's
     # scan set until R783 coverage surfaced them. Gated here, bound below.
     "sce-build/src",
+    "sce-build/crates",
     "sce-build/tests",
 ]
 # Mnemosyne R783 scan coverage: every Rust source under [workspace] root must be

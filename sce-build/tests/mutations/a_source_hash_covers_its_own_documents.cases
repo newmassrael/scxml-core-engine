@@ -11,7 +11,7 @@
 # the staged copy that hashes as a copy. A case that SURVIVES means the closure
 # can drift from what a generation reads with no test saying so.
 
-mutation_tests -p sce-build --features cli --lib
+mutation_tests -p sce-gen-core --features cli --lib
 mutation_targets sce-build/src/import_closure.rs sce-build/src/forge/drift.rs
 # The unit tests that red each case live in drift.rs (the closure tests) and
 # import_closure.rs (`reads_follow_every_reference_and_leave_out_what_names_nothing`).

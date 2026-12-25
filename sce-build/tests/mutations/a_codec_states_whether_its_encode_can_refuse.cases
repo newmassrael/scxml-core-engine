@@ -15,7 +15,7 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test codec_totality
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test codec_totality
 mutation_targets sce-build/src/forge/codec_totality.rs
 mutation_oracles sce-build/src/forge/codec_totality.rs sce-build/tests/codec_totality.rs
 

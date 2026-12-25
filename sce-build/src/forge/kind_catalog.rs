@@ -162,7 +162,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "transform, lookup, condition and codec may also be declared inline, on a \
                  <data> element inside a statechart",
             ],
-            example: Example::Document(include_str!("../../kind-examples/statechart.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/statechart.scxml")),
         },
         K::Transform => KindGuide {
             role: KindRole::Computation,
@@ -193,7 +193,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "an output that reads previous(x) keeps values between activations; the \
                  manifest's holder then names the object the host must drive",
             ],
-            example: Example::Document(include_str!("../../kind-examples/transform.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/transform.scxml")),
         },
         K::Lookup => KindGuide {
             role: KindRole::Computation,
@@ -224,7 +224,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "without sce:default the first entry's value answers every key the table \
                  does not list; that fallback is a policy the source has to state",
             ],
-            example: Example::Document(include_str!("../../kind-examples/lookup.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/lookup.scxml")),
         },
         K::Condition => KindGuide {
             role: KindRole::Computation,
@@ -252,7 +252,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  but naming it in a transition guard does not call it; the host supplies \
                  the value (SCE_FORGE.md 4.4)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/condition.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/condition.scxml")),
         },
         K::Codec => KindGuide {
             role: KindRole::DataFormat,
@@ -279,7 +279,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "byte order defaults to big-endian; the source has to state the byte \
                  order rather than leave it to the default",
             ],
-            example: Example::Document(include_str!("../../kind-examples/codec.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/codec.scxml")),
         },
         K::Procedure => KindGuide {
             role: KindRole::Behavior,
@@ -308,7 +308,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  sce:subfunc, sce:payload and sce:addr, which the runtime's client \
                  interface carries out (SCE_FORGE.md 4.5)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/procedure.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/procedure.scxml")),
         },
         K::Validator => KindGuide {
             role: KindRole::Computation,
@@ -331,7 +331,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &["a rate-of-change rule keeps the previous accepted value between calls"],
-            example: Example::Document(include_str!("../../kind-examples/validator.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/validator.scxml")),
         },
         K::Filter => KindGuide {
             role: KindRole::Computation,
@@ -358,7 +358,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &[],
-            example: Example::Document(include_str!("../../kind-examples/filter.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/filter.scxml")),
         },
         K::Interpolation => KindGuide {
             role: KindRole::Computation,
@@ -381,7 +381,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "outside the table the output is clamped unless the document says \
                  extrapolate or error; the source has to say which",
             ],
-            example: Example::Document(include_str!("../../kind-examples/interpolation.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/interpolation.scxml")),
         },
         K::Timer => KindGuide {
             role: KindRole::Behavior,
@@ -401,7 +401,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "periodic is the only schedule this kind has; there is no one-shot form \
                  (SCE_FORGE.md 4.10)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/timer.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/timer.scxml")),
         },
         K::Observer => KindGuide {
             role: KindRole::Behavior,
@@ -424,7 +424,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &[],
-            example: Example::Document(include_str!("../../kind-examples/observer.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/observer.scxml")),
         },
         K::Algorithm => KindGuide {
             role: KindRole::Computation,
@@ -445,7 +445,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 apart!(K::Codec, "a fixed field layout is a codec",),
             ],
             notes: &[],
-            example: Example::Document(include_str!("../../kind-examples/algorithm.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/algorithm.scxml")),
         },
         K::Link => KindGuide {
             role: KindRole::PlatformResource,
@@ -471,7 +471,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "names its framer codec and its stage pool by reference; each is a \
                  document of its own",
             ],
-            example: Example::Document(include_str!("../../kind-examples/link.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/link.scxml")),
         },
         K::BufferPool => KindGuide {
             role: KindRole::PlatformResource,
@@ -488,7 +488,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  slots that hardware reads and writes",
             )],
             notes: &[],
-            example: Example::Document(include_str!("../../kind-examples/buffer-pool.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/buffer-pool.scxml")),
         },
         K::Worker => KindGuide {
             role: KindRole::PlatformResource,
@@ -514,7 +514,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  names with <sce:inbox ref>; the queue declares one consumer, the \
                  worker, and owns the capacity and the algorithm",
             ],
-            example: Example::Document(include_str!("../../kind-examples/worker.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/worker.scxml")),
         },
         K::BoundedCollection => KindGuide {
             role: KindRole::PlatformResource,
@@ -533,8 +533,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &["names its element type by reference; the element is declared elsewhere"],
-            example: Example::Document(include_str!(
-                "../../kind-examples/bounded-collection.scxml"
+            example: Example::Document(checkout_file!(
+                "sce-build/kind-examples/bounded-collection.scxml"
             )),
         },
         K::Queue => KindGuide {
@@ -583,7 +583,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "exactly one storage: bounded (a fixed capacity), segmented (grows from an \
                  allocator) or intrusive (the caller owns every node)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/queue.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/queue.scxml")),
         },
         K::BroadcastLog => KindGuide {
             role: KindRole::PlatformResource,
@@ -634,7 +634,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  frame of fixed-width integers, and refuses any other element by naming the \
                  codec and the construct (generate/unsupported-feature)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/broadcast-log.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/broadcast-log.scxml")),
         },
         K::FeatureModel => KindGuide {
             role: KindRole::Variability,
@@ -667,7 +667,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "a feature name is lower-case letters and digits in words joined by single \
                  hyphens, the spelling Cargo takes as written",
             ],
-            example: Example::Document(include_str!("../../kind-examples/feature-model.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/feature-model.scxml")),
         },
         K::Enum => KindGuide {
             role: KindRole::DataFormat,
@@ -689,7 +689,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &[],
-            example: Example::Document(include_str!("../../kind-examples/enum.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/enum.scxml")),
         },
         K::EventSchema => KindGuide {
             role: KindRole::DataFormat,
@@ -714,7 +714,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  <datamodel> marked sce:unresolved, with the reason, when the text does not \
                  say — never an invented field; an empty <datamodel> with neither is refused",
             ],
-            example: Example::Document(include_str!("../../kind-examples/event-schema.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/event-schema.scxml")),
         },
         K::TextTemplate => KindGuide {
             role: KindRole::Computation,
@@ -750,7 +750,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  <sce:set name expr> per hole, into a string variable whose bound is at least \
                  the template's MAX_LEN",
             ],
-            example: Example::Document(include_str!("../../kind-examples/text-template.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/text-template.scxml")),
         },
         K::Union => KindGuide {
             role: KindRole::DataFormat,
@@ -791,7 +791,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  generate the union and a field that holds it, and every other backend refuses \
                  both by name",
             ],
-            example: Example::Document(include_str!("../../kind-examples/union.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/union.scxml")),
         },
         K::TestTemplate => KindGuide {
             role: KindRole::Verification,
@@ -833,7 +833,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  an enum named by the document; Rust and Kotlin also over a union, which C++, \
                  Go, Python, C11 and Swift refuse by name",
             ],
-            example: Example::Document(include_str!("../../kind-examples/test-template.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/test-template.scxml")),
         },
         K::TestPortType => KindGuide {
             role: KindRole::Verification,
@@ -866,7 +866,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "no backend writes a file for it: the units of the components and \
                  configurations that read it hold what they need of it by name",
             ],
-            example: Example::Document(include_str!("../../kind-examples/test-port-type.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/test-port-type.scxml")),
         },
         K::TestComponent => KindGuide {
             role: KindRole::Verification,
@@ -907,7 +907,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  profile's runtime drives, which reads each module parameter from the run \
                  before the machine starts",
             ],
-            example: Example::Document(include_str!("../../kind-examples/test-component.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/test-component.scxml")),
         },
         K::TestConfiguration => KindGuide {
             role: KindRole::Verification,
@@ -949,8 +949,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  storage the caller places, <name>_module_parameters()) and as members of \
                  an enum named by the document on Swift",
             ],
-            example: Example::Document(include_str!(
-                "../../kind-examples/test-configuration.scxml"
+            example: Example::Document(checkout_file!(
+                "sce-build/kind-examples/test-configuration.scxml"
             )),
         },
         K::TestCase => KindGuide {
@@ -978,7 +978,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  test_case(), Go: TestCase(), C11: <name>_test_case(), Swift: a member of an \
                  enum named by the document) is the entry the suite's runner reads",
             ],
-            example: Example::Document(include_str!("../../kind-examples/test-case.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/test-case.scxml")),
         },
         K::TestSuite => KindGuide {
             role: KindRole::Verification,
@@ -1024,7 +1024,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  sce_test_run_suite, SceTestProfile.runSuite) runs in a world of the \
                  features",
             ],
-            example: Example::Document(include_str!("../../kind-examples/test-suite.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/test-suite.scxml")),
         },
         K::Properties => KindGuide {
             role: KindRole::Specification,
@@ -1092,7 +1092,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  assumption of one machine that a guarantee of another discharges; an \
                  exploration that writes <sce:composed/> judges by it (docs/adr/0214, D9)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/properties.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/properties.scxml")),
         },
         K::Exploration => KindGuide {
             role: KindRole::Specification,
@@ -1141,7 +1141,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  discharges written there compose the verdicts (docs/adr/0214, D9)",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
-            example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/exploration.scxml")),
         },
         K::View => KindGuide {
             role: KindRole::Computation,
@@ -1188,7 +1188,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "no backend lowers a view yet: Rust is its lane, and every other backend \
                  refuses it by name (view/backend-unsupported)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/view.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/view.scxml")),
         },
         K::Inductive => KindGuide {
             role: KindRole::DataFormat,
@@ -1233,7 +1233,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "no backend lowers a value of a member yet, so generation refuses it by name; \
                  Rust and C11 are its lanes (docs/adr/0164, D13)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/inductive.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/inductive.scxml")),
         },
         K::Seam => KindGuide {
             role: KindRole::Specification,
@@ -1290,7 +1290,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "Rust and C11 generate its interface; every other backend refuses it by name \
                  (docs/adr/0170, D2)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/seam.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/seam.scxml")),
         },
         K::TensorGraph => KindGuide {
             role: KindRole::Computation,
@@ -1355,7 +1355,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  entry and reports one outside the domain as a precondition failure, held bit \
                  for bit to the reference evaluator (docs/adr/0177, D9)",
             ],
-            example: Example::Document(include_str!("../../kind-examples/tensor-graph.scxml")),
+            example: Example::Document(checkout_file!("sce-build/kind-examples/tensor-graph.scxml")),
         },
     }
 }

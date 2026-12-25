@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 mod common;
-use common::generator_sources::{rust_files_under, source_root};
+use common::generator_sources::{packages, rust_files_under, source_root};
 use common::rust_source::{code_mask, code_only, continues_ident};
 
 /// Test targets whose input set outgrows any path filter.
@@ -1891,20 +1891,37 @@ fn every_tree_wide_read_in_the_shared_module_sits_inside_a_helper() {
 
 /// The directory of every crate an integration target here can call into.
 ///
-/// This crate's own, plus that of each in-repository crate its manifest
-/// depends on by path — derived from the manifest rather than listed,
-/// because a third such dependency is exactly the arrival a list written
-/// today cannot name. A dependency entry is a line binding a NAME to a
-/// table carrying `path`; the bare `path =` lines belong to `[[bin]]` and
-/// `[[test]]` targets and name a file, not a crate.
-fn linked_crates() -> Vec<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest_path = manifest_dir.join("Cargo.toml");
+/// This crate's own, each in-repository crate its manifest depends on by path,
+/// and each one that a crate of the generator among those does: this crate
+/// offers every crate of the generator whole (docs/adr/0245), so a target
+/// calls into what that crate links as it calls into what this one does.
+/// Derived from the manifests rather than listed, because one more such
+/// dependency is exactly the arrival a list written today cannot name.
+fn linked_crates() -> BTreeSet<PathBuf> {
+    let own = canonical(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let mut crates = BTreeSet::from([own.clone()]);
+    let mut pending = vec![own.clone()];
+    while let Some(package) = pending.pop() {
+        for linked in crates_bound_by(&package) {
+            let linked = canonical(&linked);
+            if crates.insert(linked.clone()) && linked.starts_with(&own) {
+                pending.push(linked);
+            }
+        }
+    }
+    crates
+}
+
+/// The directory of each in-repository crate the manifest of `package` depends
+/// on by path. A dependency entry is a line binding a NAME to a table carrying
+/// `path`; the bare `path =` lines belong to `[lib]`, `[[bin]]` and `[[test]]`
+/// targets and name a file, not a crate.
+fn crates_bound_by(package: &Path) -> Vec<PathBuf> {
+    let manifest_path = package.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e));
 
-    let mut crates = vec![manifest_dir.to_path_buf()];
-    let mut bound = 0usize;
+    let mut crates = Vec::new();
     for line in manifest.lines() {
         let t = line.trim();
         if t.starts_with('#') {
@@ -1922,8 +1939,7 @@ fn linked_crates() -> Vec<PathBuf> {
         let Some((raw, _)) = after.1.split_once('"') else {
             continue;
         };
-        bound += 1;
-        let crate_dir = manifest_dir.join(raw);
+        let crate_dir = package.join(raw);
         assert!(
             crate_dir.join("Cargo.toml").is_file(),
             "`{}` binds path {raw:?}, which holds no Cargo.toml — the manifest \
@@ -1933,24 +1949,35 @@ fn linked_crates() -> Vec<PathBuf> {
         crates.push(crate_dir);
     }
     assert!(
-        bound > 0,
+        !crates.is_empty(),
         "no path dependency was found in {}; the manifest scan is broken, not \
          the manifest — a crate this target links would then go unexamined",
         manifest_path.display()
     );
-    // One crate per bound dependency, plus this one. Written as an
-    // equality against what the scan COUNTED rather than as a number,
-    // because a number would have to be edited every time the manifest
-    // grows and would then be the thing that is stale.
-    assert_eq!(
-        crates.len(),
-        bound + 1,
-        "the manifest bound {bound} path dependenc(ies) and {} crate(s) came \
-         back; a crate the scan recognised and did not collect is a library \
-         this suite links and never examines",
-        crates.len()
-    );
     crates
+}
+
+/// What a crate below this one is linked for: a dependency that only the
+/// manifest of another crate of the generator binds is among the linked ones.
+///
+/// Red when the walk stops at this crate's own manifest, which since the core
+/// was cut out binds none of what the core alone links.
+#[test]
+fn a_crate_only_the_generators_core_binds_is_linked_here() {
+    let own = canonical(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let bound: BTreeSet<PathBuf> = crates_bound_by(&own)
+        .iter()
+        .map(|dir| canonical(dir))
+        .collect();
+    let below: Vec<PathBuf> = linked_crates()
+        .into_iter()
+        .filter(|dir| !dir.starts_with(&own) && !bound.contains(dir))
+        .collect();
+    assert!(
+        below.iter().any(|dir| dir.ends_with("json-text")),
+        "the JSON reader the generator's core links is no crate this suite is \
+         read as linking: {below:?}"
+    );
 }
 
 // ── Library functions, named the way the language names them ────────
@@ -2503,6 +2530,21 @@ fn library_name(crate_dir: &Path) -> String {
         .replace('-', "_")
 }
 
+/// The name a caller here names what the crate at `crate_dir` holds by: this
+/// library's for each crate of the generator, which it offers whole under its
+/// own name (`pub use sce_gen_core::*`, docs/adr/0245), and the crate's own for
+/// any other. Keyed by the core's name, a reader of the core would be named by
+/// no path the facade writes from `crate`, and lost with every function there
+/// that calls it.
+fn offered_as(crate_dir: &Path) -> String {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if canonical(crate_dir).starts_with(canonical(own)) {
+        library_name(own)
+    } else {
+        library_name(crate_dir)
+    }
+}
+
 /// The module path of the file at `relative` under a crate's `src`, by the
 /// default rule: `formal/seams.rs` is `formal::seams`, a `mod.rs` is its
 /// directory, `lib.rs` and `main.rs` are the crate, and `bin/NAME.rs` (or
@@ -2588,8 +2630,8 @@ fn canonical(path: &Path) -> PathBuf {
         .unwrap_or_else(|e| panic!("canonicalize {}: {}", path.display(), e))
 }
 
-/// Every source of every crate this suite links, with the module path the
-/// compiler gives it.
+/// Every source of every crate this suite links, with the module path a caller
+/// here names it by.
 ///
 /// The module path is read off the file path (`module_of`), except where a
 /// `#[path]` attribute places a file: there it is the declaring module's
@@ -2599,9 +2641,8 @@ fn canonical(path: &Path) -> PathBuf {
 /// would be keyed by a name no caller spells, or not read at all.
 fn library_sources() -> Vec<LibrarySource> {
     let mut out: Vec<LibrarySource> = Vec::new();
-    let crates: BTreeSet<PathBuf> = linked_crates().into_iter().collect();
-    for crate_dir in &crates {
-        let krate = library_name(crate_dir);
+    for crate_dir in &linked_crates() {
+        let krate = offered_as(crate_dir);
         let root = source_root(crate_dir);
         let files = rust_files_under(&root);
         // Every arm carries its own floor: a root that yields nothing has
@@ -2741,6 +2782,47 @@ fn every_tree_wide_read_in_a_linked_library_sits_inside_a_named_function() {
          follows a read only through the function that holds it. Move the read \
          into a function; do not delete it, and do not exempt the file."
     );
+}
+
+/// Each crate of the generator is read under the one name a caller has for all
+/// of them, so a path the facade writes from `crate` names a function of the
+/// core as the compiler reads it.
+///
+/// Red when a crate of the generator is keyed by its own name: the command line
+/// then reaches no reader of the core, and a test that calls into it is not
+/// asked to register what it reads.
+#[test]
+fn the_generators_crates_are_read_under_the_name_a_caller_has_for_them() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let name = library_name(own);
+    for package in packages(&repo_root()) {
+        let root = canonical(&package.root);
+        let mut read = 0;
+        for source in &library().sources {
+            if !canonical(Path::new(&source.file)).starts_with(&root) {
+                continue;
+            }
+            read += 1;
+            let first = source.module.first();
+            assert!(
+                first == Some(&name) || source.file.contains("/bin/"),
+                "{} is read as {:?}, and a caller names it through `{name}`",
+                source.file,
+                source.module
+            );
+        }
+        assert!(read > 0, "no source of `{}` was read", package.name);
+    }
+    // One of each side of the cut, by the path a test spells.
+    let modules: BTreeSet<String> = library()
+        .sources
+        .iter()
+        .map(|source| source.module.join("::"))
+        .collect();
+    for module in ["formal::seams", "formal::allowlist", "cli"] {
+        let module = format!("{name}::{module}");
+        assert!(modules.contains(&module), "no source is read as {module}");
+    }
 }
 
 /// A small library, written out, so that every way of reaching a reader from

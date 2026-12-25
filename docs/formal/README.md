@@ -842,7 +842,7 @@ memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate, and what such a repository writes is "A repository's own models and runs" below. The judge's own checks are
-the unit tests of `sce-build/src/formal`.
+the unit tests of `sce-build/src/formal` and `sce-build/crates/facade/formal`.
 
 A judgement is made of units (docs/adr/0226): the declaration of the manifest, judged every time over every file beside it
 and every file its imports read, and each run of TLC, inductive run, Houdini entry and symbolic run, each judged over

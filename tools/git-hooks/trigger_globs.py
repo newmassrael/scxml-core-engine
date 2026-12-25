@@ -13,9 +13,9 @@
 # cargo commands read"). What those commands read that does change their
 # answers is derived beside it: the trigger of a gate whose verdict is that
 # answer (`cargo_answered_by`), and what the registry's self-test holds the
-# trigger of a narrowed gate to. A gate whose program follows the module tree of
-# a crate is given both the same way (`modules_followed_from`, "What a reader of
-# a crate's modules opens").
+# trigger of a narrowed gate to. A gate whose program follows the module trees of
+# the crates in a directory is given its trigger the same way
+# (`modules_followed_from`, "What a reader of the crates in a directory opens").
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -495,18 +495,12 @@ def cargo_build_targets(repo_root: Path, crate: str):
     is a gate's own command. Read by its lines, as the registry reads every
     TOML file. Paths are from the repository root.
     """
-    try:
-        text = (repo_root / crate / "Cargo.toml").read_text(encoding="utf-8")
-    except OSError:
+    lines = cargo_manifest_lines(repo_root, crate)
+    if lines is None:
         return None, []
-    table = ""
     script = "build.rs"
     declared: list[str] = []
-    for line in text.splitlines():
-        header = _CARGO_TABLE.match(line.strip())
-        if header:
-            table = header.group(1)
-            continue
+    for table, line in lines:
         if table == "package" and _CARGO_BUILD_OFF.match(line):
             script = None
             continue
@@ -523,6 +517,34 @@ def cargo_build_targets(repo_root: Path, crate: str):
         if not (repo_root / script).is_file():
             script = None
     return script, declared
+
+
+def cargo_manifest_lines(repo_root: Path, crate: str):
+    """Each line of the manifest of `crate` that heads no table, with the name of
+    the table it is in, and `None` where the manifest cannot be read."""
+    try:
+        text = (repo_root / crate / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    table = ""
+    lines = []
+    for line in text.splitlines():
+        header = _CARGO_TABLE.match(line.strip())
+        if header:
+            table = header.group(1)
+        else:
+            lines.append((table, line))
+    return lines
+
+
+def cargo_library_root(repo_root: Path, crate: str) -> str:
+    """The root file of the library of `crate`: the `path` of its `[lib]` table,
+    and `src/lib.rs`, where cargo looks for it, when the table names none."""
+    for table, line in cargo_manifest_lines(repo_root, crate) or ():
+        value = _CARGO_STRING_VALUE.match(line)
+        if table == "lib" and value and value.group(1) == "path":
+            return posixpath.normpath(f"{crate}/{value.group(2)}")
+    return f"{crate}/src/lib.rs"
 
 
 def rust_package_of(repo_root: Path, source: str) -> str:
@@ -736,7 +758,10 @@ def rust_module_walk(repo_root: Path, roots, test: bool = False,
 #   * a string of the script, or of a module of it, that is a tracked file, or
 #     a directory that holds one (`<dir>/**`), from the crate's directory, where
 #     cargo runs the script, or from the root. A string in a module no build
-#     script compiles (`#[cfg(test)]`) names nothing;
+#     script compiles (`#[cfg(test)]`) names nothing, and neither does one of
+#     `..` alone, which is where a script's paths start: the directory above a
+#     crate that stands inside another one is that crate, and read as a tree it
+#     made the key of every gate that builds the generator the whole of it;
 #   * a string that is the name of a tree (docs/adr/0097), whose manifest is
 #     `tools/codegen/trees/<name>.toml`: every manifest, since the generator
 #     reads them all to find one, and what each generation of the tree's own
@@ -1100,6 +1125,8 @@ def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[st
             continue
         writes_trees |= _WRITES_TREES in code
         for word in dict.fromkeys(_RUST_PATH_LITERAL.findall(code)):
+            if not set(word.split("/")) - {"", ".", ".."}:
+                continue
             if f"{TREE_MANIFESTS}/{word}.toml" in tracked:
                 trees.append(word)
             for base in (crate, ""):
@@ -1267,11 +1294,11 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 #     directory it walks whole ("Change Detection" again), listing every
 #     directory below and asking every file there. A script that writes trees
 #     tells it the directories its trees find their members in (`watched_paths`
-#     in sce-build/src/action/build_script.rs), so each of those is read whole
-#     (`<dir>/**`), whatever pattern the members are found by. Measured
-#     2026-12-26: in the first landing of `workspace-compiles` as two commands bx
-#     named 78 listings its key did not give, which are the directories of
-#     `integration_resources/`: the key held their documents as
+#     in sce-build/crates/facade/action/build_script.rs), so each of those is
+#     read whole (`<dir>/**`), whatever pattern the members are found by.
+#     Measured 2026-12-26: in the first landing of `workspace-compiles` as two
+#     commands bx named 78 listings its key did not give, which are the
+#     directories of `integration_resources/`: the key held their documents as
 #     `integration_resources/*/*.scxml`, which gives no listing. The run was no
 #     verdict, and the unit ran again in the whole tree, 1390 s.
 # Measured 2026-11-24 with `bx --checks prepush --learn` (bx 340e9f9e):
@@ -1814,22 +1841,22 @@ def _declared_reads(repo_root: Path, program: str):
         + [f"{directory}/" if directory else "./" for directory in listed]))
 
 
-# ── What a reader of a crate's modules opens: `modules_followed_from` ──
+# ── What a reader of the crates in a directory opens: `modules_followed_from` ──
 #
-# A gate whose program reads the module tree of a crate as text
-# (`crate-layers`) opens every source rustc would for a test build, and no
-# compiler tells it where they are: it starts at the crate's root file and
-# follows each `mod`. A source under the root's directory is given by one
-# pattern, and one a `#[path]` names can stand anywhere. So the entry names the
-# root file in `modules_followed_from`, and the sources outside that directory
-# are read off the declarations on every call (`module_source_globs`), never
-# listed: a `#[path]` written tomorrow is read on the commit that writes it.
+# A gate whose program reads the module trees of some crates as text
+# (`crate-layers`, of the generator's) opens every source rustc would for a test
+# build, and no compiler tells it where they are: it takes the packages from the
+# workspace's manifest, the root file of each from the package's own, and
+# follows each `mod` from there. A source under a root's directory is given by
+# one pattern, and one a `#[path]` names can stand anywhere. So the entry names
+# the directory the packages stand in, in `modules_followed_from`, and the rest
+# is read on every call (`module_source_globs`), never listed: a crate cut out
+# tomorrow, or a `#[path]` written in one, is read on the commit that writes it.
 #
-# What such a source says is judged, so these are the gate's trigger. Beside
-# them the program asks which directory the package's manifest is in and never
-# opens it (`module_package_reads`): an edit of it changes no answer, so it
-# joins the key alone. The workflow's own `paths:` cannot derive, so CI starts
-# the lane for fewer paths than a push selects the gate for.
+# What such a source says is judged, and what a manifest says decides which
+# sources are, so all of these are the gate's trigger and nothing is left that
+# would join its key alone. The workflow's own `paths:` cannot derive, so CI
+# starts the lane for fewer paths than a push selects the gate for.
 #
 # Measured 2026-12-26 on the landing queue: `crate-layers` was keyed on its
 # workflow's filter, `sce-build/src/**/*.rs`, and sce-build/src/lib.rs names two
@@ -1838,26 +1865,31 @@ def _declared_reads(repo_root: Path, program: str):
 # edit of either file had not selected the gate at all.
 
 
-def module_source_globs(repo_root: Path, root_file: str) -> list[str]:
-    """The sources of the crate whose root module is `root_file`, as trigger
-    globs: every Rust source under its directory, and each one outside it that
-    the module tree reaches, the modules of its tests among them
-    (`rust_module_walk`). The whole tree where the root cannot be read. See
-    "What a reader of a crate's modules opens"."""
-    if _rust_source(repo_root, root_file) is None:
+def followed_roots(repo_root: Path, directory: str) -> dict[str, str]:
+    """The root file of the library of each member of the workspace that stands
+    in `directory` or below it, by the member's manifest."""
+    return {manifest: cargo_library_root(repo_root, posixpath.dirname(manifest))
+            for manifest in cargo_workspace_manifests(repo_root)
+            if manifest.startswith(f"{directory}/")}
+
+
+def module_source_globs(repo_root: Path, directory: str) -> list[str]:
+    """What a reader of the crates in `directory` opens, as trigger globs: the
+    workspace's manifest and that of each of them (`followed_roots`), every Rust
+    source under the directory of a root file, and each one outside it that the
+    module tree reaches, the modules of its tests among them
+    (`rust_module_walk`). The whole tree where no crate stands there or a root
+    cannot be read. See "What a reader of the crates in a directory opens"."""
+    roots = followed_roots(repo_root, directory)
+    if not roots or any(_rust_source(repo_root, r) is None for r in roots.values()):
         return ["**"]
-    folder = posixpath.dirname(root_file)
-    walked = rust_module_walk(repo_root, [root_file], test=True, texts=False)[1]
-    return [f"{folder}/**/*.rs"] + [
-        path for path in walked if not path.startswith(f"{folder}/")]
-
-
-def module_package_reads(repo_root: Path, root_file: str):
-    """What a reader of that crate asks for beside its sources, as input
-    patterns: the manifest of the package they are in (`rust_package_of`).
-    `None` where no manifest stands above the root."""
-    package = rust_package_of(repo_root, root_file)
-    return [f"{package}/Cargo.toml"] if package else None
+    globs = ["Cargo.toml", *roots]
+    for root_file in roots.values():
+        folder = posixpath.dirname(root_file)
+        walked = rust_module_walk(repo_root, [root_file], test=True, texts=False)[1]
+        globs += [f"{folder}/**/*.rs"] + [
+            path for path in walked if not path.startswith(f"{folder}/")]
+    return list(dict.fromkeys(globs))
 
 
 # ── What a gate's cargo commands read ─────────────────────────────
@@ -2762,8 +2794,9 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # answer, where that answer is the gate's verdict.
         globs.extend(cargo_answer_globs(repo_root, spec["cargo_answered_by"]))
     if spec.get("modules_followed_from"):
-        # The sources a program that follows a crate's module tree opens
-        # ("What a reader of a crate's modules opens").
+        # The manifests and sources a program that follows the module trees of
+        # the crates in a directory opens ("What a reader of the crates in a
+        # directory opens").
         globs.extend(module_source_globs(repo_root, spec["modules_followed_from"]))
     return list(dict.fromkeys(globs))
 
@@ -2777,12 +2810,10 @@ def reads_of(repo_root: Path, spec: dict):
     `reads_declared_by` reads (`declared_reads`, "What a gate's program says
     it reads"), what cargo reads for the commands of the script it names
     in `cargo_run_by` beside what changes their answers (`cargo_run_reads`,
-    "What a gate's cargo commands read"), the directories the test of the
-    action it names in `oracles_written_by` lists (`oracle_listings`), and the
-    manifest of the crate it names in `modules_followed_from`
-    (`module_package_reads`). A gate keyed on its triggers is
-    keyed on these too, and a gate keyed on its reads is keyed on these and
-    not on its triggers (`gate_inputs` in gate_table.py).
+    "What a gate's cargo commands read"), and the directories the test of the
+    action it names in `oracles_written_by` lists (`oracle_listings`). A gate
+    keyed on its triggers is keyed on these too, and a gate keyed on its reads
+    is keyed on these and not on its triggers (`gate_inputs` in gate_table.py).
 
     `None` when the entry names a script or a program whose reads cannot be
     derived: what the gate reads is then not known, and its key is the whole
@@ -2805,5 +2836,4 @@ READS_DERIVED_FROM = {
     "reads_declared_by": declared_reads,
     "cargo_run_by": cargo_run_reads,
     "oracles_written_by": oracle_listings,
-    "modules_followed_from": module_package_reads,
 }

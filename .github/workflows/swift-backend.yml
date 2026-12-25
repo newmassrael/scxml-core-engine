@@ -46,6 +46,7 @@ on:
     paths:
       - 'backends/swift/**'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/build.rs'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'

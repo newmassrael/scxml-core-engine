@@ -16,7 +16,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported INCONCLUSIVE with the
 # anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli \
+mutation_tests -p sce-build -p sce-gen-core --features cli \
     --lib --test a_statechart_sends_a_composed_value_by_its_name
 mutation_targets sce-build/src/forge/value_type.rs sce-build/src/forge/static_lowering.rs
 mutation_targets tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2

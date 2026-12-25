@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The crates docs/adr/0245 cuts sce-build into, and the module that goes to each. crate_layers.py beside this file
+# The crates docs/adr/0245 cuts sce-gen-core into, and the module that goes to each. crate_layers.py beside this file
 # holds the sources to it and says what each field does. A module may name its own crate and those of a lower step.
 #
 # An entry places a module and all below it, or one item of a module; the longest entry decides. `crate` is the root
@@ -73,6 +73,7 @@ modules = [
     "target_atomics",
     "template_lexing",
     "template_names",
+    "test_build_instructions",
     "test_executable",
     "test_generator_sources",
     "timings",
@@ -514,29 +515,8 @@ modules = [
     "seam_contract_module_file",
 ]
 
-# The crate sce-build is: the command line, the action store, the generator's own digest.
-[[crate]]
-name = "build"
-step = 12
-closed = true
-package = "sce-build"
-at = "sce-build"
-sources = "crates/facade"
-files = ["bin"]
-modules = [
-    "GENERATOR_SOURCE_DIGEST",
-    "action",
-    "cli",
-    "ffi",
-    "formal::allowlist",
-]
-
 # The other crates of this repository the sources name. `by` says which crates may link one: those that need it for what
 # they are for, so that a change of it leaves the rest compiled. One with no `by` is a leaf that any crate may link.
-[[linked]]
-name = "sce_codegen_build"
-by = ["build"]
-
 [[linked]]
 name = "sce_decimal"
 

@@ -11,7 +11,7 @@
     # The shared Lua is copied under backends/go; the shared tables its
     # readers ask are not.
     "extra": ["backends/go/**", "tools/codegen/templates/**",
-              "sce-build/src/**", "tests/ecmascript/**",
+              "sce-build/src/**", "sce-build/crates/**", "tests/ecmascript/**",
               # The integration machines the suite compiles are written
               # before it runs (backends/go/tests/integration/generate.sh,
               # docs/adr/0097, the amendment of 2026-12-17): the manifests

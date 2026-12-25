@@ -1170,7 +1170,7 @@ impl crate::generated::link_tx::LinkTxAbstraction for CountingLinkTx {
 
     fn schema() -> Value {
         serde_json::from_str(include_str!(
-            "../../../schemas/sce-formal-allowlist.v1.schema.json"
+            "../../../../schemas/sce-formal-allowlist.v1.schema.json"
         ))
         .expect("the allowlist schema is JSON")
     }
@@ -1321,7 +1321,8 @@ impl crate::generated::link_tx::LinkTxAbstraction for CountingLinkTx {
     /// not the ones the template of a seam's Rust unit declares.
     #[test]
     fn the_abstraction_methods_are_the_ones_the_template_declares() {
-        let template = include_str!("../../../tools/codegen/templates/forge/rust/seam.rs.jinja2");
+        let template =
+            include_str!("../../../../tools/codegen/templates/forge/rust/seam.rs.jinja2");
         for method in ABSTRACTION_METHODS {
             assert!(
                 template.contains(&format!("fn {method}(&self)")),

@@ -1101,6 +1101,7 @@ fn no_entry_exempts_more_than_a_part_of_the_tree() {
         "/",
         "sce-build/",
         "sce-build/src/",
+        "sce-build/crates/",
         "sce/",
         "sce/src/",
         "sce/include/",

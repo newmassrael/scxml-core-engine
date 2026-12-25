@@ -33,7 +33,7 @@
 
 SEAM_TOOLS = json.decode("""
 {
-    "pins": "//sce-build:src/formal/toolchain.json",
+    "pins": "//sce-build/src:formal/toolchain.json",
     "kept": ".local",
     "releases": {
         "of": ["kani", "verus"],
@@ -45,8 +45,8 @@ SEAM_TOOLS = json.decode("""
     },
     "tools": {
         "of": ["kani", "verus", "cbmc"],
-        "script": "//sce-build:src/formal/install_tool.sh",
-        "runs": ["//sce-build:src/formal/install/{tool}.sh"],
+        "script": "//sce-build/src:formal/install_tool.sh",
+        "runs": ["//sce-build/src:formal/install/{tool}.sh"],
         "place": "{tool}/{version}",
         "arguments": ["{tool}", "{place}", "{scratch}"],
         "environment": {"HOME": "{home}"}

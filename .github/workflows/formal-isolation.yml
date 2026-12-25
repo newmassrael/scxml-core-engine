@@ -32,6 +32,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'
@@ -71,6 +72,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'

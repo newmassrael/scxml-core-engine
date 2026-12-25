@@ -32,6 +32,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+pub mod build_instructions;
 pub mod c_engine;
 pub mod cmake_text;
 pub mod composed_lowering;

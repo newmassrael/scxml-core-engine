@@ -10,11 +10,15 @@ load("@crates//:defs.bzl", "crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_library")
 
 # This package's members of the generator's witness (sce-build/src/generator_witness.rs),
-# which sce-build's build script reads.
+# which sce-build's build script reads, and the core's (//sce-build/src) for the
+# one its library compiles in.
 filegroup(
     name = "witness",
     srcs = ["Cargo.toml"] + glob(["src/**", "generated/**"]),
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/src:__pkg__",
+    ],
 )
 
 rust_library(

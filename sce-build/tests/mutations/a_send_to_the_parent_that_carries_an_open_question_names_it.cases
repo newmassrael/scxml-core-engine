@@ -27,7 +27,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test a_machine_that_sends_to_its_parent_says_so
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test a_machine_that_sends_to_its_parent_says_so
 mutation_targets sce-build/src/parent_send_analyzer.rs sce-build/src/scenario_judge.rs
 mutation_oracles sce-build/src/scenario_judge.rs sce-build/tests/a_machine_that_sends_to_its_parent_says_so.rs
 

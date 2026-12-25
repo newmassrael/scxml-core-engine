@@ -15,7 +15,7 @@
 # document bounds is written past its bound, the build's bound drifts from the
 # header's.
 
-mutation_tests -p sce-build --lib forge::c11_reasons
+mutation_tests -p sce-gen-core --lib forge::c11_reasons
 mutation_targets sce-build/src/forge/c11_reasons.rs
 mutation_oracles sce-build/src/forge/c11_reasons.rs
 

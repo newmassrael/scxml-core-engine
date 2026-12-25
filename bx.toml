@@ -1658,6 +1658,7 @@ inputs = [
     "backends/rust/portable-bytes/tests/an_inline_list_moves_onto_the_heap_in_a_stack_of_twice_its_size.rs",
     # the crates it is compiled from
     "sce-build/src/**",
+    "sce-build/crates/**",
     "sce-codegen-build/src/**",
     "backends/rust/contract-observer/src/**",
     "backends/rust/crypto/src/**",

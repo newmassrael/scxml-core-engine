@@ -1592,10 +1592,11 @@ variable of the document may not take in any of the seven languages, and each te
 to encode the values it writes.
 
 - **The names are read when the generator is built.** They are a function of the templates and of four runtime sources,
-  which are all compiled in, so `sce-build/build.rs` reads them and compiles the names in. It reads them by the code
-  the library reads a rendered file by: `language.rs`, `template_lexing.rs` and `template_names.rs` name nothing else
-  of the crate, and the build script compiles them by their paths. A runtime source is read from the copy of a member of
-  the generator's witness, so an edit of one builds the generator again as an edit of a template does.
+  which are all compiled in, so the core's build script, `sce-build/src/build.rs`, reads them and compiles the names
+  in. It reads them by the code the library reads a rendered file by: `language.rs`, `template_lexing.rs` and
+  `template_names.rs` name nothing else of the crate, and the build script compiles them by their paths. A runtime
+  source is read from the copy of a member of the generator's witness, so an edit of one builds the generator again as
+  an edit of a template does.
 - **A template is read once when it is loaded.** The pass that encodes a value written into a comment and the pass that
   encodes one written into a literal choose their places from one reading. The reading asks its rules only at a
   character one of them can open with.

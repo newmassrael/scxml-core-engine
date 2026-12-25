@@ -85,9 +85,9 @@ sce_grep() {
 # subset already records as the defect.
 row_C1() {
     sce_grep -qE 'fn [a-z_]*(ncname|event_token|id_grammar|identifier_grammar)' \
-        sce-build/src/ 2>/dev/null || return 1
+        sce-build/src/ sce-build/crates/ 2>/dev/null || return 1
     sce_grep -qE 'validation/(invalid-id|id-grammar|event-name-grammar|malformed-identifier)' \
-        sce-build/src/ 2>/dev/null || return 1
+        sce-build/src/ sce-build/crates/ 2>/dev/null || return 1
     return 0
 }
 
@@ -134,7 +134,7 @@ row_C3() {
             /^[[:space:]]*(\/\/|\/\*|\*)/ { next }
             /comment_text::decode/ { found = 1; exit }
             END { exit !found }' "$file" && return 0
-    done < <(sce_grep -l 'comment_text::decode' sce-build/src/ tools/ 2>/dev/null)
+    done < <(sce_grep -l 'comment_text::decode' sce-build/src/ sce-build/crates/ tools/ 2>/dev/null)
     return 1
 }
 
@@ -161,7 +161,7 @@ row_C5() {
 # build says nothing about a build with an optional feature composed in, so
 # a pin without one is an acceptance of an unnamed thing.
 row_G1() {
-    sce_grep -qE 'acceptance_record|AcceptanceRecord' sce-build/src/ 2>/dev/null || return 1
+    sce_grep -qE 'acceptance_record|AcceptanceRecord' sce-build/src/ sce-build/crates/ 2>/dev/null || return 1
     sce_grep -qE '\bvariant\b' sce-build/src/acceptance_report.rs 2>/dev/null
 }
 
@@ -739,7 +739,7 @@ row_G4() {
 row_S1() {
     local offenders
     offenders=$(sce_grep -lE 'then_actions|else_actions|elseif_branches' \
-        sce-build/src/ --include=*.rs 2>/dev/null \
+        sce-build/src/ sce-build/crates/ --include=*.rs 2>/dev/null \
         | grep -vE 'sce-build/src/(model|parser)\.rs$' | wc -l)
     [[ "$offenders" -eq 0 ]]
 }

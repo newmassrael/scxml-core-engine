@@ -50,7 +50,7 @@
               "scripts/lib/ctest_registered_commands.cmake",
               "sce/**", "tests/w3c/**", "tests/mocks/**",
               "tests/CMakeLists.txt", "CMakeLists.txt", "cmake/**",
-              "tools/codegen/templates/**", "sce-build/src/**",
+              "tools/codegen/templates/**", "sce-build/src/**", "sce-build/crates/**",
               "resources/**"],
     "deps": ["codegen-build"],
     "ci_only": "226s warm for the two trees, summed from three readings "

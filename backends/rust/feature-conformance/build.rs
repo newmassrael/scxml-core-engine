@@ -74,10 +74,12 @@ fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed={}", product_line.display());
     println!("cargo:rerun-if-changed={}", templates.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest_dir.join("../../../sce-build/src").display()
-    );
+    for generator in ["../../../sce-build/src", "../../../sce-build/crates"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            manifest_dir.join(generator).display()
+        );
+    }
 
     check_manifest(&manifest_dir.join("Cargo.toml"), document);
 

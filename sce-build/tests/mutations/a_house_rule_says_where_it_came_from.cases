@@ -24,7 +24,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test an_acceptance_pins_the_examples_and_the_rules_it_applied
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test an_acceptance_pins_the_examples_and_the_rules_it_applied
 mutation_targets sce-build/src/authoring_profile.rs sce-build/src/acceptance_record.rs
 mutation_oracles sce-build/src/authoring_profile.rs sce-build/tests/an_acceptance_pins_the_examples_and_the_rules_it_applied.rs
 

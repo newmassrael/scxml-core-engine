@@ -24,7 +24,7 @@
               # runs.
               "scripts/lib/ctest_shards.py",
               "scripts/lib/ctest_registered_commands.cmake",
-              "sce-build/src/**", "tests/integration/inbox_probe.scxml",
+              "sce-build/src/**", "sce-build/crates/**", "tests/integration/inbox_probe.scxml",
               "sce/include/scripting/*.lua", "tests/ecmascript/**",
               # The registry the route registers every fixture from, the
               # documents it generates, and the modules it registers and

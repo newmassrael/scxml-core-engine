@@ -1,7 +1,7 @@
 name: Crate Layers
 
-# The generator is one crate that docs/adr/0245 cuts into layers. Until two
-# layers are two crates the compiler takes a reference either way between them,
+# docs/adr/0245 cuts the generator into layers, one crate after another. Until
+# two layers are two crates the compiler takes a reference either way between them,
 # so this lane reads the sources and refuses one from a layer below into a
 # layer the order has already closed: tools/crate-layers/crate_layers.py, by
 # the gate `crate-layers`.
@@ -13,6 +13,13 @@ on:
     branches: [ main ]
     paths:
       - 'sce-build/src/**/*.rs'
+      - 'sce-build/crates/**/*.rs'
+      # The packages of the generator, which say what was cut out, and the
+      # workspace, which says which packages those are.
+      - 'Cargo.toml'
+      - 'sce-build/Cargo.toml'
+      - 'sce-build/src/Cargo.toml'
+      - 'sce-build/crates/**/Cargo.toml'
       - 'tools/crate-layers/**'
       - '.github/workflows/crate-layers.yml'
       # The gate the lane runs.
@@ -23,6 +30,13 @@ on:
     branches: [ main ]
     paths:
       - 'sce-build/src/**/*.rs'
+      - 'sce-build/crates/**/*.rs'
+      # The packages of the generator, which say what was cut out, and the
+      # workspace, which says which packages those are.
+      - 'Cargo.toml'
+      - 'sce-build/Cargo.toml'
+      - 'sce-build/src/Cargo.toml'
+      - 'sce-build/crates/**/Cargo.toml'
       - 'tools/crate-layers/**'
       - '.github/workflows/crate-layers.yml'
       # The gate the lane runs.

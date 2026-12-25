@@ -35,7 +35,7 @@
 //! * **Rust drift detection** — the unit tests at the bottom pin specific
 //!   key strings; a divergence from the C++ helper (e.g. someone touching
 //!   the prefix or the direction segment) trips the tests on
-//!   `cargo test -p sce-build --lib` long before the C++ side compiles
+//!   `cargo test -p sce-gen-core --lib` long before the C++ side compiles
 //!   a wrong key into generated code.
 //! * **Future validator hook** — a deploy-time `<send>`-key vs. §mesh-9.6
 //!   reservation collision check (an author-supplied zenoh `key:` value

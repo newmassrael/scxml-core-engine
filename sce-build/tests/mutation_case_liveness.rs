@@ -429,13 +429,17 @@ fn a_selector_that_leaves_out_a_feature_its_suite_requires_is_refused() {
 
 // ── A run-time target that is not read at run time ──
 
+/// Where a package may place the source of a binary: where cargo looks for one,
+/// and where the generator's manifest says its own is.
+const BIN_SOURCES: [&str; 2] = ["src/bin/a_cli.rs", "crates/facade/bin/a_cli.rs"];
+
 /// A casefile declaring one extra file, under whichever declaration and at
 /// whichever relative path the test is about.
 ///
 /// The extra file is written into the fixture's own directory rather than
 /// named in the working tree, because the refusal under test is about the
-/// PATH SHAPE — a `src/bin/*.rs` file is a cargo binary's source wherever it
-/// lives — and a fixture reaching into the tree would make these tests depend
+/// PATH SHAPE — a file of a `bin` directory is a cargo binary's source wherever
+/// it lives — and a fixture reaching into the tree would make these tests depend
 /// on a file none of them is about.
 fn fixture_with_extra(declaration: &str, relative: &str) -> Fixture {
     fixture_with_extra_under(LIVE_SELECTOR, declaration, relative)
@@ -481,8 +485,8 @@ fn fixture_with_extra_under(selector: &str, declaration: &str, relative: &str) -
 /// A compiled source declared as a run-time target is refused.
 ///
 /// `mutation_runtime_targets` is for files the tests READ WHILE THEY RUN — a
-/// gate script, a JSON fixture, a Python module. A `src/bin` source is not
-/// one of those: it is compiled into a binary, and the cargo runner hashes
+/// gate script, a JSON fixture, a Python module. A source of a `bin` directory
+/// (each of `BIN_SOURCES`) is not one of those: it is compiled into a binary, and the cargo runner hashes
 /// the binaries it built beside the test executables, so the reach check has
 /// real evidence about it.
 ///
@@ -494,15 +498,17 @@ fn fixture_with_extra_under(selector: &str, declaration: &str, relative: &str) -
 /// strengthen a test when the defect is reach.
 ///
 /// Measured 2026-09-09: six casefiles declared
-/// `sce-build/src/bin/sce_codegen.rs` this way, every one on a cargo selector
+/// `sce-build/crates/facade/bin/sce_codegen.rs` this way, every one on a cargo selector
 /// that builds that very binary. Two of them carried a comment explaining
 /// that a compiled listing had reported INCONCLUSIVE — a true measurement
 /// with the wrong remedy, since that INCONCLUSIVE was the harness reading a
 /// binary the mutation could not reach.
 #[test]
 fn a_compiled_bin_source_declared_as_a_runtime_target_is_refused() {
-    let f = fixture_with_extra("mutation_runtime_targets", "src/bin/a_cli.rs");
-    assert_rejected(&f, "but it is compiled");
+    for source in BIN_SOURCES {
+        let f = fixture_with_extra("mutation_runtime_targets", source);
+        assert_rejected(&f, "but it is compiled");
+    }
 }
 
 /// The same file, declared the way it should be, is accepted.
@@ -544,7 +550,7 @@ fn a_script_declared_as_a_runtime_target_is_accepted() {
 
 /// A bin source under a selector that cannot build it is refused.
 ///
-/// The refusal above forces a `src/bin` source into `mutation_targets`, which
+/// The refusal above forces such a source into `mutation_targets`, which
 /// switches the reach check on for it. That is only safe if the round's build
 /// produces the binary the check reads, and cargo only builds a package's
 /// binaries for an INTEGRATION test — `--lib` alone builds none. Under a
@@ -553,14 +559,16 @@ fn a_script_declared_as_a_runtime_target_is_accepted() {
 /// letter, useless as a verdict, and expensive to discover.
 ///
 /// So this is a guard for a hole its own neighbour opens. Measured
-/// 2026-09-09, all six casefiles declaring `sce-build/src/bin/sce_codegen.rs`
+/// 2026-09-09, all six casefiles declaring `sce-build/crates/facade/bin/sce_codegen.rs`
 /// carry a `--test` target, so it refuses nothing in the corpus today — but
 /// the input that would be wrong is constructible, which is what separates a
 /// guard from a belief, and this test constructs it.
 #[test]
 fn a_bin_source_under_a_lib_only_selector_is_refused() {
-    let f = fixture_with_extra("mutation_targets", "src/bin/a_cli.rs");
-    assert_rejected(&f, "names no");
+    for source in BIN_SOURCES {
+        let f = fixture_with_extra("mutation_targets", source);
+        assert_rejected(&f, "names no");
+    }
 }
 
 /// The same declaration under a selector that does build the bin is accepted.
@@ -610,9 +618,9 @@ const A_TEMPLATE_IN_A_ROUND_THAT_EMBEDS_IT: &str =
 
 /// A selector whose artifacts do NOT embed the templates.
 ///
-/// `sce-build` writes the template tree into its own binaries through its
-/// build script, so a round selecting one of ITS tests reaches a template
-/// with nothing declared — which is what the seven casefiles that mutate
+/// `sce-gen-core` writes the template tree into every binary that links it
+/// through its build script, and `sce-build` links it, so a round selecting a
+/// test of either reaches a template with nothing declared — which is what the seven casefiles that mutate
 /// templates in a cargo round rely on. `sce-rust-runtime` links no such crate
 /// (measured through `cargo metadata`: its dependency closure does not
 /// contain `sce-build`), so a template mutation reaches its binaries only

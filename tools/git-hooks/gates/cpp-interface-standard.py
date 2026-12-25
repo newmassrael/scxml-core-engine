@@ -44,7 +44,7 @@
     # The tool reads ninja's graph and spreads its shards through
     # `scripts/lib/ctest_shards.py`, so that file is read too.
     "extra": ["sce/**", "backends/cpp/**", "backends/c/**",
-              "tools/codegen/templates/**", "sce-build/src/**",
+              "tools/codegen/templates/**", "sce-build/src/**", "sce-build/crates/**",
               "tests/forge/expected/**", "tests/CMakeLists.txt",
               "CMakeLists.txt", "cmake/**", "tools/interface-standard/**",
               "scripts/lib/ctest_shards.py"],

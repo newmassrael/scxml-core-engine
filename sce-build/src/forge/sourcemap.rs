@@ -429,7 +429,7 @@ pub struct SymbolLookupRecord<'a> {
     pub kind: &'static str,
     /// Digest of the sources of the generator that answered this lookup —
     /// the same value the stdout manifest and every diagnostic carry, from
-    /// [`crate::GENERATOR_SOURCE_DIGEST`].
+    /// `sce_build::GENERATOR_SOURCE_DIGEST`.
     ///
     /// A lookup record is consumed on its own (a debugger resolving a
     /// fault address, a build step mapping a symbol back to its SCXML)

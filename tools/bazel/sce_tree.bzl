@@ -40,7 +40,7 @@ _OUTPUT = "{out}"
 _STEM = "{stem}"
 
 # What every run is given, as `base_environment` of
-# sce-build/src/action/generation.rs gives a run whose generator reads the
+# sce-build/crates/facade/action/generation.rs gives a run whose generator reads the
 # run-time files it compiles in.
 _BASE_ENVIRONMENT = {
     "SCE_RUN_TIME_FILES": "compiled-in",

@@ -396,7 +396,7 @@ pub struct Manifest<'a> {
     pub v: u32,
     pub kind: &'static str,
     /// Digest of the sources of the generator that produced this record
-    /// ([`crate::GENERATOR_SOURCE_DIGEST`]), or `"unavailable"` on a build
+    /// (`sce_build::GENERATOR_SOURCE_DIGEST`), or `"unavailable"` on a build
     /// that could not read them. Present so a build system capturing the
     /// manifest attributes its output without a second invocation and
     /// without a hand-maintained version sidecar.

@@ -32,6 +32,7 @@ on:
       - 'sce-build/Cargo.toml'
       - 'sce-build/build.rs'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       # The grammar the generator validates every document against at run
@@ -106,6 +107,7 @@ on:
       - 'sce-build/Cargo.toml'
       - 'sce-build/build.rs'
       - 'sce-build/src/**'
+      - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       # The grammar the generator validates every document against at run

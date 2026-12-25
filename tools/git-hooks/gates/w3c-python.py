@@ -14,7 +14,7 @@
     # revision names the interpreter the suite runs on wherever that
     # environment was built (`sce_gate_python` in scripts/gates/lib.sh).
     "extra": ["backends/python/**", "tools/codegen/templates/**",
-              "sce-build/src/**",
+              "sce-build/src/**", "sce-build/crates/**",
               "sce/include/scripting/*.lua", "tests/ecmascript/**",
               "scripts/install_sce_python.sh",
               # The test log every runtime writes of the generated suite,

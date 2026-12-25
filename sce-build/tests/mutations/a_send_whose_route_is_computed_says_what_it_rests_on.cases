@@ -39,7 +39,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --lib --test a_send_whose_route_is_computed_says_what_it_rests_on
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test a_send_whose_route_is_computed_says_what_it_rests_on
 mutation_targets sce-build/src/computed_route_analyzer.rs sce-build/src/ecmascript/reads.rs tools/codegen/templates/python/actions/send.py.jinja2
 mutation_oracles sce-build/src/computed_route_analyzer.rs sce-build/src/ecmascript/reads.rs sce-build/tests/a_send_whose_route_is_computed_says_what_it_rests_on.rs
 

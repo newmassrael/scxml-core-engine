@@ -30,7 +30,7 @@
     # fixture is judged with this repository's models. The quantities judge
     # (docs/adr/0119, D4) writes the JANI model of W3C test 403c again from its
     # document and holds it to the committed one, so that document is read too.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**",
+    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
               "sce-build/tests/fixtures/formal_consumer/**",
               # The fixture of the judge of theorems (docs/adr/0179), whose
               # runs are judged as any models manifest's.

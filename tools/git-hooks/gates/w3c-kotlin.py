@@ -16,7 +16,7 @@
     # editing only a divergence list was being told this lane was not
     # one of them (`script-read-coverage`).
     "extra": ["backends/kotlin/**", "tools/codegen/templates/**",
-              "sce-build/src/**",
+              "sce-build/src/**", "sce-build/crates/**",
               # The limits a QuickJS session is held to, which the JNI bridge
               # includes of the C++ engine, and the header those name
               # (docs/adr/0246).

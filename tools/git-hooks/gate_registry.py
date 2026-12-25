@@ -167,10 +167,10 @@ from trigger_globs import (  # noqa: E402
 # bx action that writes the oracles the gate's test judges by, and what that
 # action reads and writes, as bx.toml declares it, joins the gate's trigger
 # ("The oracles an action writes, judged by a gate" in trigger_globs.py, and
-# `oracle_gate_failures` below). `modules_followed_from` names the root file of
-# the crate whose modules the gate's program follows as text: the sources it
-# opens join the trigger and the manifest it looks for the key ("What a reader
-# of a crate's modules opens" there). `ignored_tests` names, by the
+# `oracle_gate_failures` below). `modules_followed_from` names the directory
+# of the crates whose modules the gate's program follows as text: their
+# manifests, the workspace's and the sources it opens join the trigger ("What a
+# reader of the crates in a directory opens" there). `ignored_tests` names, by the
 # file each is in, the tests marked `#[ignore]` that the gate's script runs
 # by name with `--ignored`, since they need what only that gate has; the
 # self-test (`ignored-tests-are-run`) holds each to its file and the script
@@ -14953,8 +14953,9 @@ def self_test(repo_root: Path) -> int:
         "blind": "sce_gate_run_suite \"it\" cargo test -p sce-build --features cli\n"}
     # The last is a trigger the workflow of `after-some` does not start for.
     judged_paths = ["Cargo.lock", "docs/formal/executors.json"]
-    judge_triggers = {"made": ["sce-build/src/**", *judged_paths],
-                      "narrow": ["sce-build/src/forge/**", *judged_paths]}
+    judge_triggers = {"made": ["sce-build/src/**", "sce-build/crates/**", *judged_paths],
+                      "narrow": ["sce-build/src/forge/**", "sce-build/crates/**",
+                                 *judged_paths]}
     whole_inputs = [g for g in generator_witness_globs(repo_root)
                     if g not in GENERATOR_BOOTSTRAP]
     builds_it = "scripts/build_codegen_product.sh"
@@ -15348,7 +15349,7 @@ def self_test(repo_root: Path) -> int:
     # here rather than narrowing every key built on it.
     cases += 1
     main_tree = built_inputs(repo_root, "main-tree")
-    expected = ["Cargo.lock", ".cargo/**", "sce-build/src/**",
+    expected = ["Cargo.lock", ".cargo/**", "sce-build/src/**", "sce-build/crates/**",
                 "sce-build/build.rs"] + cargo_workspace_manifests(repo_root)
     if len(cargo_workspace_manifests(repo_root)) < 10:
         failures.append(
@@ -16407,12 +16408,14 @@ def self_test(repo_root: Path) -> int:
     with_script = cargo_reads_beside(repo_root, ["backends/rust/mesh"], False)
     if with_script != ["./", "backends/", "backends/rust/",
                        "backends/rust/mesh/**", "stdlib/mesh/**",
-                       "stdlib/rate/**", "sce-build/**"]:
+                       "stdlib/rate/**", "sce-build/**", "sce-build/",
+                       "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
-                        f"as reading {with_script[:8]} beside what it compiles, "
-                        f"not both crates whole, each directory above them and "
-                        f"whole the two the script lists for its documents")
+                        f"as reading {with_script[:12]} beside what it compiles, "
+                        f"not that crate and the two of the generator whole, each "
+                        f"directory above them and whole the two the script lists "
+                        f"for its documents")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
         if cargo_run_reads(repo_root, unkeyed) is not None:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
@@ -16827,9 +16830,10 @@ def self_test(repo_root: Path) -> int:
                 "--workspace --test", "-p sce-feature-conformance --test"),
              "of named test targets alone"),
             (in_order.format(first="forge_queue", features="cli"),
-             "checks sce-build for the test target forge_queue"),
+             "for the test target forge_queue of backends/rust/forge-conformance, "
+             "beside the build"),
             (in_order.format(first="hook_ci_parity", features="cli"),
-             "checks sce-build for the test target hook_ci_parity"),
+             "for the test target hook_ci_parity of sce-build, beside the build"),
             (in_order.format(first="keyring", features="cli"),
              "no build script of what the first command compiles links"),
             (in_order.format(first="no_crate_has_this_test", features="cli"),
@@ -17074,19 +17078,22 @@ def self_test(repo_root: Path) -> int:
     # the-crate-layers-key-holds-what-its-reader-reads. `crate-layers` reads the
     # sources of the generator by following its modules, and where one stands is
     # said by a `#[path]` in a source and by nothing of the gate ("What a reader
-    # of a crate's modules opens" in trigger_globs.py). Its entry named its
+    # of the crates in a directory opens" in trigger_globs.py). Its entry named its
     # workflow's filter, the sources under `src/`, until the landing of
     # 2026-12-26 lost its verdict to the first module outside it.
     #
     # The programs its script runs are run here under `RUN_TRACER` in a small
-    # tree made of the reader, the workflow and a crate that holds each shape: a
-    # module below another, one of the tests by a path in `tests/`, one by a path
-    # outside the package, and beside them a source no module names and a text a
-    # test compiles in, neither of which the reader opens. What they read there
-    # is held to what the gate's own entry derives of that tree. The real crate
-    # would take the reader seconds before every plan, and has no other shape:
-    # the modules its root names outside `src/` are held by their names, and the
-    # root to the one the reader starts at.
+    # tree made of the reader, the workflow and a workspace that holds each
+    # shape: a crate that was cut out of the one the reader starts at and stands
+    # beside it, a module below another, one of the tests by a path in `tests/`
+    # in either crate, one by a path outside the packages, and beside them a
+    # source no module names, a text a test compiles in and a member of the
+    # workspace outside the directory of the entry, none of which the reader
+    # opens. What they read there is held to what the gate's own entry derives of
+    # that tree. The real crates would take the reader seconds before every plan,
+    # and have no other shape: the modules their roots name outside their own
+    # directories are held by their names, and the root the reader starts at to
+    # one of those followed.
     cases += 1
     layers_gate = "crate-layers"
     layers_spec = GATES[layers_gate]
@@ -17103,7 +17110,17 @@ def self_test(repo_root: Path) -> int:
         f"{layers_of}/layers.toml":
             'root = "sce-build/src/lib.rs"\n\n[[crate]]\nname = "whole"\n'
             'step = 1\nmodules = ["crate", "near", "named", "shared"]\n',
-        "sce-build/Cargo.toml": '[package]\nname = "sce-build"\n',
+        "Cargo.toml":
+            '[workspace]\nmembers = ["sce-build", "sce-build/src", "other"]\n',
+        "sce-build/Cargo.toml":
+            '[package]\nname = "sce-build"\n\n[lib]\npath = "crates/top/lib.rs"\n',
+        "sce-build/crates/top/lib.rs":
+            'mod far;\n'
+            '#[cfg(test)]\n#[path = "../../tests/common/reached.rs"]\nmod reached;\n',
+        "sce-build/crates/top/far.rs": "pub fn high() {}\n",
+        "sce-build/tests/common/reached.rs": "pub fn held() {}\n",
+        "sce-build/src/Cargo.toml":
+            '[package]\nname = "sce-gen-core"\n\n[lib]\npath = "lib.rs"\n',
         "sce-build/src/lib.rs":
             'mod near;\n'
             '#[cfg(test)]\n#[path = "../tests/common/named.rs"]\nmod named;\n'
@@ -17115,7 +17132,9 @@ def self_test(repo_root: Path) -> int:
         "sce-build/tests/common/named.rs": "pub fn held() {}\n",
         "beside/shared.rs": "pub fn held() {}\n",
     })
-    layers_beside = {"sce-build/tests/common/unnamed.rs": "", "docs/words.md": ""}
+    layers_beside = {
+        "sce-build/tests/common/unnamed.rs": "", "docs/words.md": "",
+        "other/Cargo.toml": '[package]\nname = "other"\n', "other/src/lib.rs": ""}
     layers_read: set[tuple[str, str]] = set()
     with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
         layers_root = Path(scratch).resolve()
@@ -17144,35 +17163,32 @@ def self_test(repo_root: Path) -> int:
                     f"find it, so the run is no verdict and runs again in the "
                     f"whole tree")
     layers_want = {("open", path) for path in layers_tree
-                   if path.endswith((".rs", ".toml")) and "Cargo" not in path} | {
-                       ("look", "sce-build/Cargo.toml")}
+                   if path.endswith((".rs", ".toml"))}
     if not layers_want <= layers_read:
         failures.append(f"{layers_gate}: its programs were traced without reading "
                         f"{sorted(layers_want - layers_read)}, so the check of "
                         f"what they read read less than it says")
-    layers_given = paths_given_by(layers_paths, layers_inputs)
-    layers_selects = paths_given_by(layers_paths, layers_triggers)
-    if layers_given & set(layers_beside) or "sce-build/Cargo.toml" in layers_selects:
-        failures.append(f"{layers_gate}: it is keyed on "
-                        f"{sorted(layers_given & set(layers_beside))}, which its "
-                        f"reader opens none of, or selected by a manifest whose "
-                        f"text it does not read")
-    layers_root_file = layers_spec.get("modules_followed_from")
+    layers_given = paths_given_by(layers_paths, layers_inputs) & set(layers_beside)
+    if layers_given:
+        failures.append(f"{layers_gate}: it is keyed on {sorted(layers_given)}, "
+                        f"which its reader opens none of")
+    layers_roots = sorted(trigger_globs.followed_roots(
+        repo_root, layers_spec.get("modules_followed_from", "")).values())
     layers_toml = (repo_root / layers_of / "layers.toml").read_text(encoding="utf-8")
-    if re.findall(r'^root = "([^"]+)"', layers_toml, re.M) != [layers_root_file]:
+    layers_named = re.findall(r'^root = "([^"]+)"', layers_toml, re.M)
+    if len(layers_named) != 1 or layers_named[0] not in layers_roots:
         failures.append(f"{layers_gate}: its entry follows the modules of "
-                        f"{layers_root_file}, and {layers_of}/layers.toml names "
-                        f"another root")
-    else:
+                        f"{layers_roots}, and {layers_of}/layers.toml names the "
+                        f"root {layers_named}")
+    for root_file in layers_roots:
         for path in re.findall(
                 r'^#\[path = "(\.\./[^"]+)"\]',
-                (repo_root / layers_root_file).read_text(encoding="utf-8"), re.M):
-            path = posixpath.normpath(
-                f"{posixpath.dirname(layers_root_file)}/{path}")
+                (repo_root / root_file).read_text(encoding="utf-8"), re.M):
+            path = posixpath.normpath(f"{posixpath.dirname(root_file)}/{path}")
             if not any(pattern_gives(g, path) for g in triggers_now[layers_gate]):
-                failures.append(f"{layers_gate}: {layers_root_file} names the "
-                                f"module {path}, and an edit of it does not "
-                                f"select the gate that reads it")
+                failures.append(f"{layers_gate}: {root_file} names the module "
+                                f"{path}, and an edit of it does not select the "
+                                f"gate that reads it")
 
     # the-rule-set-text-gate-reads-every-header-a-printer-names.
     # `cpp-rule-set-text` starts at the headers the generator names and is keyed

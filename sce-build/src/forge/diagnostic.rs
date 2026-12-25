@@ -33528,7 +33528,7 @@ mod anchor_contract_tests {
     /// stops being a claim anyone has to keep true by hand.
     ///
     /// Refresh with:
-    ///   `UPDATE_EXPECT=1 cargo test -p sce-build error_contract_catalog`
+    ///   `UPDATE_EXPECT=1 cargo test -p sce-gen-core error_contract_catalog`
     #[test]
     fn error_contract_catalog_is_the_full_enumeration() {
         let generated = render_code_catalog();
@@ -33583,7 +33583,7 @@ mod anchor_contract_tests {
             wanted,
             "\nSCE_ERROR_CONTRACT.md \u{a7}5 is out of sync with the codes SCE \
              emits. Run:\n  \
-             UPDATE_EXPECT=1 cargo test -p sce-build error_contract_catalog\n\
+             UPDATE_EXPECT=1 cargo test -p sce-gen-core error_contract_catalog\n\
              and commit the regenerated section with the change that moved it.",
         );
     }

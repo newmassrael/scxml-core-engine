@@ -18,7 +18,7 @@
 # byte strings is judged by the type the inference gives the whole, which is
 # unknown for a choice of calls, rather than branch by branch.
 
-mutation_tests -p sce-build --lib forge::text_bound
+mutation_tests -p sce-gen-core --lib forge::text_bound
 mutation_targets sce-build/src/forge/text_bound.rs
 mutation_oracles sce-build/src/forge/text_bound.rs
 

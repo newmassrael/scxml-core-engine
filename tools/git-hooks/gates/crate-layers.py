@@ -4,9 +4,9 @@
 # The registry entry of the gate `crate-layers`, read by that slug alone
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
-# The generator is one crate that docs/adr/0245 cuts into layers, one landing
-# after another. Until two layers are two crates nothing but this reads which
-# of them may name the other: rustc takes any reference inside one crate, so a
+# docs/adr/0245 cuts the generator into layers, one crate after another. Until
+# two layers are two crates nothing but this reads which of them may name the
+# other: rustc takes any reference inside one crate, so a
 # new one from a layer below to a layer above stays green everywhere and is
 # found by whoever does the next cut.
 #
@@ -24,14 +24,16 @@
     "summary": "no layer of the generator names one above it",
     "cache": True,
     # The reader and the file that says which module goes to which crate are the
-    # workflow's filter's. The sources are derived from the crate's root file,
-    # which layers.toml names as well ("What a reader of a crate's modules
-    # opens" in trigger_globs.py): lib.rs names two modules of its unit tests in
-    # sce-build/tests/common/ by path, and the reader holds a test to the layers
-    # as it does the rest. `the-crate-layers-key-holds-what-its-reader-reads` in
-    # the self-test runs the reader on a small tree and holds what it asks for
-    # to what this entry derives there.
-    "modules_followed_from": "sce-build/src/lib.rs",
+    # workflow's filter's. The rest is derived from the workspace: the packages
+    # that stand in this directory, their manifests, and the sources of each,
+    # those included that a module names by a path outside it ("What a reader of
+    # the crates in a directory opens" in trigger_globs.py). lib.rs of the core
+    # names two modules of its unit tests in sce-build/tests/common/ so, and the
+    # reader holds a test to the layers as it does the rest.
+    # `the-crate-layers-key-holds-what-its-reader-reads` in the self-test runs
+    # the reader on a small tree and holds what it asks for to what this entry
+    # derives there.
+    "modules_followed_from": "sce-build",
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     "peak_gb": 1,

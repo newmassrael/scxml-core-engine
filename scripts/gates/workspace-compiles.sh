@@ -15,13 +15,14 @@
 # (scripts/lib/rust_warnings.sh, which lib.sh sources).
 #
 # THREE COMMANDS, SO THAT THE LARGEST COMPILES DO NOT STAND TOGETHER. A check of
-# the workspace compiles the library of sce-build in three forms: built, for the
-# build scripts that link it, checked, and checked with its unit tests. Their
-# peaks were 9,867, 4,775 and 6,404 MB on 2026-12-26 (docs/adr/0196, the
-# amendments of that day on this gate). One command starts all three as soon as
-# what they depend on is there, and needed up to 15,842 MB. So each has a command:
-# the first builds the library, the second finds that done and checks what no
-# test is part of, and the third finds both done and checks the tests.
+# the workspace compiles the library of the generator's core, sce-gen-core, in
+# three forms: built, for the build scripts that link it, checked, and checked
+# with its unit tests. Their peaks were 9,867, 4,775 and 6,404 MB on 2026-12-26,
+# with the core still a part of sce-build (docs/adr/0196, the amendments of that
+# day on this gate; docs/adr/0245). One command starts all three as soon as what
+# they depend on is there, and needed up to 15,842 MB. So each has a command: the
+# first builds the library, the second finds that done and checks what no test is
+# part of, and the third finds both done and checks the tests.
 #
 # THE FIRST ASKS FOR ONE TEST, OF A CRATE WHOSE BUILD SCRIPT LINKS THE GENERATOR.
 # Cargo builds the generator for that build script, and nothing the test is
@@ -43,9 +44,10 @@
 #
 # WHAT STILL STANDS TOGETHER. In the second command the check of the generator
 # and that of sce-rust-tests, 9,626 MB together. In the third the checks with
-# their unit tests of sce-build, sce-rust-tests and sce-rust-scenarios: they
+# their unit tests of the generator, sce-rust-tests and sce-rust-scenarios: they
 # start together and came to their peaks one after another, and are 14,051 MB
-# together. No total says which compiles stood at a peak:
+# together. Both were read with the generator in one crate, and none of the
+# crates it is cut into is larger. No total says which compiles stood at a peak:
 # scripts/measure_compile_peaks.py names them.
 #
 # The third command alone answers the question: every target the others ask for

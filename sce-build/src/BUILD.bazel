@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The core of the generator (docs/adr/0245): the readers, the checks, the
+# lowerings and the printers of every language. The features are the ones cargo
+# resolves for this package in
+# `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
+# dependency is taken from crate_universe's reading of Cargo.lock.
+
+load("@crates//:defs.bzl", "crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+_FEATURES = [
+    "base64ct",
+    "cli",
+    "default",
+    "flate2",
+    "libxml",
+    "sce-rust-crypto",
+    "swift-reader",
+    "tar",
+    "tree-sitter",
+    "tree-sitter-swift",
+    "xsd",
+]
+
+# This package's members of the generator's witness (generator_witness.rs),
+# which sce-build's build script reads.
+filegroup(
+    name = "witness",
+    srcs = glob(["**"]),
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# What both build scripts take by path.
+exports_files(
+    [
+        "build_support.rs",
+        "generator_witness.rs",
+    ],
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The build script compiles in the templates, the schemas, the standard library,
+# the kind examples and the files `checkout_file!` names, each from the copy it
+# is given here, and reads off the templates and the runtimes the names they
+# write. `CARGO_MANIFEST_DIR` is this package in the directory those
+# files are laid out in, so the script finds them where it finds them in a
+# checkout.
+cargo_build_script(
+    name = "build_script",
+    srcs = [
+        "build.rs",
+        "build_support.rs",
+    ],
+    # The modules of the library the script compiles by path.
+    compile_data = [
+        "generator_witness.rs",
+        "language.rs",
+        "template_lexing.rs",
+        "template_names.rs",
+    ],
+    crate_features = _FEATURES,
+    crate_root = "build.rs",
+    data = [
+        "formal/iteration/Iteration.tla",
+        "//:run_time",
+        "//:witness",
+        "//backends/rust/runtime:witness",
+        "//sce-build:kind_examples",
+    ],
+    edition = "2021",
+    pkg_name = "sce-gen-core",
+    version = "0.1.0",
+    deps = crate_deps([
+        "regex",
+        "sha2",
+    ]),
+)
+
+rust_library(
+    name = "sce_gen_core",
+    srcs = glob(
+        ["**/*.rs"],
+        exclude = [
+            "build.rs",
+            "build_support.rs",
+        ],
+    ),
+    # What the library compiles in by a path rather than as a module: its files
+    # that are not Rust. One outside the package is compiled in from the copy its
+    # build script makes.
+    compile_data = glob(
+        ["**"],
+        exclude = [
+            "**/*.rs",
+            "BUILD.bazel",
+            "Cargo.toml",
+        ],
+    ),
+    crate_features = _FEATURES,
+    crate_root = "lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    visibility = ["//sce-build:__pkg__"],
+    deps = [
+        ":build_script",
+        "//backends/rust/crypto:sce_rust_crypto",
+        "//backends/rust/decimal:sce_decimal",
+        "//backends/rust/json-text:sce_json_text",
+        "//backends/rust/regexp:sce_rust_regexp",
+        "//backends/rust/runtime:sce_rust_runtime",
+        "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
+        "//backends/rust/view-reference:sce_view_reference",
+    ] + crate_deps([
+        "base64ct",
+        "dunce",
+        "flate2",
+        "libxml",
+        "minijinja",
+        "minijinja-contrib",
+        "proc-macro2",
+        "quote",
+        "regex",
+        "roxmltree",
+        "rustix",
+        "serde",
+        "serde_json",
+        "serde_yaml_ng",
+        "sha2",
+        "signal-hook",
+        "syn",
+        "tar",
+        "thiserror",
+        "toml",
+        "tree-sitter",
+        "tree-sitter-swift",
+        "yaml-rust2",
+    ]),
+)

@@ -7988,10 +7988,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/ffi.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/scripting/SceLowering.h",
           "kind": "references"
         },
@@ -8032,7 +8028,11 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/ffi.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -9319,10 +9319,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
@@ -9391,6 +9387,10 @@
           "file": "sce/include/common/SendSchedulingHelper.h",
           "symbol": "deadlineUs",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -10274,7 +10274,7 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -12044,10 +12044,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
@@ -12080,6 +12076,10 @@
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "timeUntilNextScheduledUs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -12638,7 +12638,7 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -16005,13 +16005,13 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -16189,7 +16189,7 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/cli/mod.rs",
+          "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -23143,6 +23143,54 @@
       "target_kind": "section",
       "target_id": "scxml-3.11",
       "reason": "0a39f69521 moved the reading of the active configuration out of this file; StaticExecutionEngine::getActiveStates holds it and is bound"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.8",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.8",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.5",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-C-2",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-C-2-3",
+      "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
     }
   ],
   "frames": {},

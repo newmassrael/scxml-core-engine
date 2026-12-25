@@ -48,6 +48,7 @@ find_program(CARGO_EXECUTABLE cargo)
 if(CARGO_EXECUTABLE)
     file(GLOB_RECURSE _sce_build_sources CONFIGURE_DEPENDS
         "${REPO_ROOT}/sce-build/src/*.rs"
+        "${REPO_ROOT}/sce-build/crates/*.rs"
         "${REPO_ROOT}/sce-build/Cargo.toml"
     )
     execute_process(

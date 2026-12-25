@@ -37,6 +37,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
@@ -47,6 +48,7 @@ on:
     paths:
       - 'docs/formal/**'
       - 'sce-build/src/formal/**'
+      - 'sce-build/crates/facade/formal/**'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
