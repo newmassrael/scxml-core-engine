@@ -307,6 +307,12 @@
         # runs.
         "scripts/build_codegen_product.sh",
         "scripts/lib/reproducible_paths.sh",
+        # The run of the coverage-guided fuzzer and the library it reads its
+        # nightly from, which
+        # `the_fuzzer_is_built_with_the_versions_the_product_is` copies into a
+        # repository of its own and runs.
+        "scripts/fuzz/run.sh",
+        "scripts/lib/rust_toolchains.sh",
         # What the push hook asks which generated formal modules another
         # semantics wrote, which
         # `the_hook_refuses_the_formal_modules_the_judge_refuses` holds to the

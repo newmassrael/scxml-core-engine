@@ -16,6 +16,13 @@
 // clean because the file is ignored rather than untracked, and no test
 // asked whether a sourced path is something git would hand a fresh
 // clone. This gate asks exactly that.
+//
+// And one thing a checkout must not hand anyone: a lock file of a crate
+// outside the workspace. Such a crate is given a copy of the workspace's
+// lock before it is built, so its directory ignores the file. The
+// fuzzer's (`backends/rust/assurance/fuzz`) was committed instead, no
+// build of the workspace read it, and it stayed behind the manifests for
+// a week before anyone resolved it.
 
 mod common;
 
@@ -190,5 +197,24 @@ source "$(locate it)/unknown.sh"
             undecided("\"$ELSEWHERE/unknown.sh\""),
             undecided("\"$(locate it)/unknown.sh\""),
         ]
+    );
+}
+
+/// The lock file of the workspace is the one the repository tracks. A crate
+/// that is a workspace of its own ignores the copy it is given of it: a
+/// second tracked one is read by no build of this workspace, so nothing
+/// tells when it no longer fits its manifests.
+#[test]
+fn the_workspaces_lock_file_is_the_only_one_tracked() {
+    let locks: Vec<String> = tracked_paths()
+        .into_iter()
+        .filter(|path| path.rsplit('/').next() == Some("Cargo.lock"))
+        .collect();
+    assert_eq!(
+        locks,
+        ["Cargo.lock"],
+        "give the crate's directory a .gitignore that names Cargo.lock, and have what builds the \
+         crate copy the workspace's there first (common::run_cargo_offline_first, \
+         scripts/fuzz/run.sh)"
     );
 }

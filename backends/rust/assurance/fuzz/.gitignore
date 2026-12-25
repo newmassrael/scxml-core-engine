@@ -2,3 +2,5 @@ target
 artifacts
 corpus
 coverage
+# A copy of the workspace's lock file with what the fuzzer adds, made by scripts/fuzz/run.sh.
+Cargo.lock

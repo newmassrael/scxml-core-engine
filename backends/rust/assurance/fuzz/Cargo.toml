@@ -12,7 +12,8 @@ description = "The coverage-guided fuzzer (libFuzzer) of what the trust, relay a
 cargo-fuzz = true
 
 # Needs a nightly toolchain and `cargo install cargo-fuzz`; run with `scripts/fuzz/run.sh`. It is not
-# a member of the workspace: a sanitizer build is not what `cargo test --workspace` should do.
+# a member of the workspace: a sanitizer build is not what `cargo test --workspace` should do. The script
+# gives it the workspace's lock file, so what is fuzzed is built with the versions the product is.
 [workspace]
 
 [dependencies]
