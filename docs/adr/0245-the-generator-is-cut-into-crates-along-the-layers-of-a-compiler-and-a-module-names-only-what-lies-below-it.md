@@ -406,9 +406,12 @@ the walkers of the lanes, the one that carries flags through them, and the JSON 
   of 33 workflows, for a crate that ends empty.
 - **A test of `sce-build` in place of the gate.** D9.
 
-A smaller option stands beside this order and needs none of it: building the generator without debug information takes
-706 CPU s in place of 881 and 8.8 GB in place of 10.0 (measured). Whether a backtrace of the generator in a gate is
-worth that fifth is a question of its own.
+A smaller change stands beside this order and needs none of it, and is made first: the generator's crate is built
+without debug information in the dev and test profiles. With none in any crate the build takes 706 CPU s in place of 881
+and 8.8 GB in place of 10.0 (measured). A backtrace loses the files and lines of the generator's frames and keeps their
+names. Each crate cut out states the same table in the workspace's `Cargo.toml`, since a profile's wildcard does not
+reach a member; the test `every_package_of_the_generator_is_built_alike` refuses a package under `sce-build/` without
+it.
 
 ## Risks
 

@@ -154,8 +154,20 @@ opt-level = 1
 # time is the per-process template rewrite (`generator::rewritten_template`,
 # callgrind), which walks every template character by character. The
 # authoring suite went 155s -> 70s on the same tree.
+#
+# And it is built without debug information, here and in the test profile, which
+# inherits this table: with none, building the generator took 706 CPU s in place
+# of 881 and a peak of 8.8 GB in place of 10.0 (measured 2026-12-25, every crate
+# of the build without it). A backtrace then names this package's
+# functions and not their files and lines; a panic says where it was raised
+# either way. A package's own table is read after CARGO_PROFILE_DEV_DEBUG, so a
+# run that asks for more gets it of every other crate. A wildcard would not
+# reach here: `"*"` leaves out the members of the workspace. So each package
+# under sce-build/ states this table for itself, which the test
+# `every_package_of_the_generator_is_built_alike` of hook_ci_parity.rs holds.
 [profile.dev.package.sce-build]
 opt-level = 1
+debug = false
 
 # The scenario replay's machines are compiled as the wasm32 lane compiles them,
 # the dev profile's level 0, in the test profile too: a debug build gives every

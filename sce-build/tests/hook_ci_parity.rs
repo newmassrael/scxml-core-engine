@@ -781,6 +781,62 @@ fn the_test_profile_keeps_debug_assertions_on() {
     );
 }
 
+/// The packages of the generator are the members of the workspace under
+/// `sce-build/`, and cargo has no way to set a profile for them as one: the
+/// wildcard of a profile reaches the packages outside the workspace alone. So
+/// each states its table, and a package cut out of `sce-build` without one
+/// would be built at level 0 and with debug information.
+#[test]
+fn every_package_of_the_generator_is_built_alike() {
+    let workspace: toml::Table = read("Cargo.toml").parse().expect("Cargo.toml is TOML");
+    let packages: Vec<String> = workspace["workspace"]["members"]
+        .as_array()
+        .expect("the workspace lists its members")
+        .iter()
+        .filter_map(|member| member.as_str())
+        .filter(|member| Path::new(member).starts_with("sce-build"))
+        .map(|member| {
+            let manifest: toml::Table = read(&format!("{member}/Cargo.toml"))
+                .parse()
+                .unwrap_or_else(|e| panic!("{member}/Cargo.toml is TOML: {e}"));
+            manifest["package"]["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{member}/Cargo.toml names its package"))
+                .to_string()
+        })
+        .collect();
+    assert!(
+        packages.iter().any(|name| name == "sce-build"),
+        "read {packages:?} as the packages under sce-build/ — the reading is broken, not the profiles"
+    );
+
+    let stated = |profile: &str, package: &str| -> toml::Table {
+        workspace["profile"]
+            .get(profile)
+            .and_then(|table| table.get("package"))
+            .and_then(|table| table.get(package))
+            .and_then(|table| table.as_table())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let expected: toml::Table = "opt-level = 1\ndebug = false".parse().expect("a table");
+    for package in packages {
+        assert_eq!(
+            stated("dev", &package),
+            expected,
+            "Cargo.toml builds `{package}` otherwise than the generator's other crates: \
+             [profile.dev.package.{package}] is to state exactly this"
+        );
+        // The test profile inherits the table above; one of its own would
+        // take a part of it back.
+        assert_eq!(
+            stated("test", &package),
+            toml::Table::new(),
+            "[profile.test.package.{package}] sets the generator's crate apart from a plain build"
+        );
+    }
+}
+
 // ── The audit hook must not change behaviour with the caller's cwd ──
 
 /// Drive `.claude/hooks/commit_audit.sh` with a synthetic payload and
