@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/text/text_before.scxml: whether one text of at most N bytes comes
+  before another in the order of their UTF-8 bytes, which is the order of their
+  code points: the first byte they differ in decides, and a text comes before
+  every other that begins with it. The order is total and its ties are equal
+  texts, so it may be the order a map or a set of texts is walked in
+  (docs/adr/0207).
+
+  Generic over the bound N of both (docs/adr/0166, docs/adr/0192). Every index is
+  proved inside its text, so the document declares no failure.
+
+  "a" is before "b", "a" is before "ab", "" is before "a", and "b" is not before
+  "ab".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="text_before" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="a" type="string[$N]"/>
+    <sce:param name="b" type="string[$N]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="i" type="uint32" init="0"/>
+    <!-- A pass for each byte the two have in common: at most N
+         (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; len(a) &amp;&amp; i &lt; len(b)" max-iter="$N">
+      <sce:if cond="a[i] !== b[i]">
+        <sce:return expr="a[i] &lt; b[i]"/>
+      </sce:if>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="len(a) &lt; len(b)"/>
+  </sce:body>
+</scxml>

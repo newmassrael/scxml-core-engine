@@ -197,6 +197,14 @@ Code point 0 is not drawn, as a C11 text is also read as a C string, which ends
 there; U+007F to U+009F are not drawn either, since a generated case writes its
 text unescaped and those are control characters, which the hand cases write as
 escapes.
+
+`utc_timestamp` (stdlib/time), the RFC 3339 text of an instant. The model finds the
+date by the search `civil_from_days` is modelled by, since Python's `datetime` has no
+year 0, and cuts the time of day by `divmod`; the document cuts both by the
+arithmetic of its own. The draws stand at each edge of a day, a leap day and a
+century, anywhere in the ten thousand years, before 1970 too, where the remainder
+of a division is below zero, and at the first and past the last instant those years
+hold, where the document fails.
 """
 
 from __future__ import annotations
@@ -2179,6 +2187,21 @@ def hlc_text(stamp: dict):
     return ("ok", list(text.encode("ascii")))
 
 
+def utc_timestamp(instant: int):
+    """sce:std/time/utc_timestamp — the RFC 3339 text of a count of milliseconds, in
+    UTC and to the millisecond. The date is found by the search of `civil_of`,
+    since `datetime` has no year 0; a year of more or fewer than four digits
+    fails."""
+    days, milli = divmod(instant, 86_400_000)
+    year, month, day = civil_of(days + EPOCH_ORDINAL)
+    if not 0 <= year <= 9999:
+        return ("fails", "precondition")
+    second, milli = divmod(milli, 1000)
+    minute, second = divmod(second, 60)
+    hour, minute = divmod(minute, 60)
+    return ("ok", f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}.{milli:03d}Z")
+
+
 def gcra_admit(tat: int, now: int, cost: int, interval: int, burst: int):
     """sce:std/rate/gcra_admit — the generic cell rate algorithm in int64. Every
     product and sum the document writes is checked, so a value that leaves int64
@@ -3509,6 +3532,28 @@ def text_args(rng: SplitMix64):
     counter = rng.pick(COUNTER_EDGES) if rng.below(2) == 0 else rng.between(0, U16_MAX)
     node = rng.pick(NODE_EDGES) if rng.below(2) == 0 else rng.between(0, U64_MAX)
     return [hlc(wall, counter, node)]
+
+
+#: The first and the last millisecond a year of four digits holds, in the proleptic
+#: Gregorian calendar.
+YEAR_0_MS = (ordinal(0, 1, 1) - EPOCH_ORDINAL) * 86_400_000
+YEAR_9999_END_MS = (ordinal(10_000, 1, 1) - EPOCH_ORDINAL) * 86_400_000 - 1
+
+
+def utc_timestamp_args(rng: SplitMix64) -> list:
+    """An instant where the text changes shape, anywhere a year has four digits, near
+    now, or at and past either end, where it fails."""
+    kind = rng.below(20)
+    if kind < 5:
+        return [rng.pick(WALL_TEXT_EDGES)]
+    if kind < 12:
+        return [rng.between(YEAR_0_MS, YEAR_9999_END_MS)]
+    if kind < 15:
+        return [REALISTIC_WALL + rng.between(-(10**9), 10**9)]
+    if kind < 18:
+        edge = rng.pick([YEAR_0_MS, YEAR_9999_END_MS + 1])
+        return [edge + rng.between(-2, 1)]
+    return [rng.between(I64_MIN, I64_MAX)]
 
 
 I64_SCALES = [1, 2, 3, 1000, 131072, 2**31, 2**32, 2**53, 2**62, I64_MAX // 2, I64_MAX]
@@ -5261,6 +5306,7 @@ FIXTURES = {
         150,
         0xE110_000B,
     ),
+    "utc_timestamp": (lambda args: utc_timestamp(*args), utc_timestamp_args, 300, 0xE110_0166),
     "iso_week_of_days": (lambda args: iso_week_of_days(*args), iso_week_day_args, 300, 0xE110_90C2),
     "iso_week_start": (lambda args: iso_week_start(*args), iso_week_start_args, 250, 0xE110_90C3),
     "iso_week_span_at": (lambda args: answering(iso_week_span_at)(*args), iso_week_span_args, 400, 0xE110_90C4),

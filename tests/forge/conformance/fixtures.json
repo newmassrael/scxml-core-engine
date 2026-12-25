@@ -1950,6 +1950,20 @@
       }
     },
     {
+      "name": "utc_timestamp",
+      "document": "sce:std/time/utc_timestamp.scxml",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "utc_timestamp",
+      "args": [
+        "i64"
+      ],
+      "output": {
+        "type": "string",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "days_from_civil",
       "document": "sce:std/time/days_from_civil.scxml",
       "kind": "algorithm",

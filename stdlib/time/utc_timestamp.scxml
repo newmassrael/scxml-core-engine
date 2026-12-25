@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/utc_timestamp.scxml: the RFC 3339 text of an instant, in UTC and
+  to the millisecond, from its count of milliseconds since 1970-01-01T00:00:00Z.
+
+  The text is 24 characters whatever the instant, so two of them compare as the
+  instants do. An instant outside 0000-01-01 .. 9999-12-31 has no year of four
+  digits and fails `precondition`; one before 1970 is a count below zero and is
+  written like any other.
+
+  sce:std/merge/hlc_text.scxml writes the same 24 characters into the byte string
+  it builds. It does not take them from here, since a body appends the text another
+  returns on Rust alone (SCE_FORGE.md section 4.12), and that document is every
+  lane's.
+
+  0 is 1970-01-01T00:00:00.000Z, -1 is 1969-12-31T23:59:59.999Z and
+  951782400000 is 2000-02-29T00:00:00.000Z.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="utc_timestamp" version="1.0">
+  <sce:import kind="event-schema" src="civil_date.scxml" as="CivilDate"/>
+  <sce:import kind="algorithm" src="civil_from_days.scxml" as="civil"/>
+  <sce:signature>
+    <sce:param name="instant" type="int64"/>
+    <sce:return type="string[24]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:require cond="instant &gt;= -62167219200000 &amp;&amp; instant &lt;= 253402300799999"/>
+    <sce:var name="out" type="string[24]"/>
+    <!-- The floor of the day and the milliseconds past its start: a division
+         truncates toward zero (SCE_FORGE.md section 3.4.1). -->
+    <sce:var name="rest" type="int64" init="instant % 86400000"/>
+    <sce:var name="ms" type="int64" init="rest &lt; 0 ? rest + 86400000 : rest"/>
+    <sce:var name="date" type="record:CivilDate" init="civil((instant - ms) / 86400000)"/>
+    <!-- Decimal fields, most significant digit first: `value` holds the field,
+         `unit` its highest power of ten. -->
+    <sce:var name="value" type="int64" init="date.year"/>
+    <sce:var name="unit" type="int64" init="1000"/>
+    <sce:var name="field" type="uint32" init="0"/>
+    <!-- year-month-dayThh:mm:ss.mmmZ: seven fields and what stands after each. -->
+    <sce:while cond="field &lt; 7" max-iter="7">
+      <!-- At most four digits: the year's, from 1000. -->
+      <sce:while cond="unit &gt; 0" max-iter="4">
+        <sce:var name="digit" type="uint8" init="48 + (value / unit) % 10"/>
+        <sce:append target="out" expr="digit"/>
+        <sce:assign target="unit" expr="unit / 10"/>
+      </sce:while>
+      <sce:var name="mark" type="uint8" init="field &lt; 2 ? 45 : (field === 2 ? 84 : (field &lt; 5 ? 58 : (field === 5 ? 46 : 90)))"/>
+      <sce:append target="out" expr="mark"/>
+      <sce:assign target="field" expr="field + 1"/>
+      <sce:assign target="value" expr="field === 1 ? date.month : (field === 2 ? date.day : (field === 3 ? ms / 3600000 : (field === 4 ? (ms / 60000) % 60 : (field === 5 ? (ms / 1000) % 60 : ms % 1000))))"/>
+      <sce:assign target="unit" expr="field === 6 ? 100 : 10"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
