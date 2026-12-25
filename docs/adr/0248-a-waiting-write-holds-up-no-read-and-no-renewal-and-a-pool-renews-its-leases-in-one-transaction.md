@@ -1,0 +1,247 @@
+# ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
+
+- Status: Proposed (2026-12-25). Nothing of D1 to D3 is built. The tests that show what they are for are committed
+  beside this record and are red until it is built. It is accepted once they have been seen red for the reasons given
+  below, D1 to D3 are built, and the number of D3 is measured.
+- Date: 2026-12-25
+- Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3); ADR 0109 D16 (what
+  the readiness check reads is held to a time, and the liveness check asks no part, D1); `docs/SCE_SERVER_DEPLOY.md`
+  ("Waiting for a lock" in section 3, "Choosing the lease" in section 6, what the clock loop's tick is for, and section
+  10.4)
+- Related: ADR 0109 D15 (the group commit, whose shape D3 takes); ADR 0112 (the kit a store is held to); ADR 0115 (the
+  models and the proofs of the lease)
+- Scope: `sce-rust-session-store`, its sealed wrapper in `sce-rust-crypto`, and the keyed pool and the `https` server of
+  `sce-rust-mesh`. `MemoryStore` waits for nothing and gains only the method of D3. No other backend keeps a session
+  store.
+
+## Context
+
+A keyed pool keeps its sessions in a store under leases (ADR 0107, D6). A suite run on a machine whose store took
+seconds to commit showed servers that were well losing their leases. What failed was availability: the fence, which
+keeps two processes from writing one session, is not in question here. Two causes were found by reading the code, and
+neither is the disk's; the tests below are to show them before anything here is built.
+
+**A waiting write holds up the whole process.** A `SqliteStore` is one connection behind one mutex
+(`SqliteStore::connection`), shared by the machines of a process and by every contract the store serves. A call that
+finds the database locked by another process waits up to `BUSY_TIMEOUT`, 5 s, *with the mutex held*. Every other call of
+the process waits behind it, then waits for the database itself:
+
+- A read waits for a writer, which WAL mode exists to avoid. The readiness check is a read (`Committer::store_answers`),
+  so a server that is well answers its prober late, and is taken out of service for another process's write. Liveness is
+  that the check answered at all (`docs/SCE_SERVER_DEPLOY.md` section 10.4), so it may be restarted for one too.
+- The `https` server proves a client's name on a thread of its runtime, and the proof reads the pins or the tokens in
+  the store (`admit`); a first exchange's pin is written there too. `Outboxes::open` keeps the table of outboxes locked
+  while the store works, and an exchange looks into it on such a thread (`Outboxes::holds`, `response`). As many
+  exchanges as the runtime has threads, held at the store, leave none for anything else, and a liveness route that asks
+  the store nothing is not answered either.
+- The document says a call waits 5 s before it fails. It waits 5 s for each call ahead of it, and then its own 5 s.
+- A renewal has `lease_ttl_ms - renew_every_ms` left when it comes due: 10 s for a lease of 15 s renewed every 5 s. In
+  its own 5 s it leaves the time of a second try. Behind one waiting write it leaves none.
+
+**Each lease is renewed in a transaction of its own.** `Pool::renew_leases` calls `SessionStore::renew` for one session
+after another, and each call is a commit with a sync of its own. With `N` sessions in memory and a commit of `c`, a pass
+takes `P = N * c`:
+
+- The first pass renews the last lease in time only if `N * c < lease_ttl_ms - renew_every_ms`.
+- Once a pass takes longer than the period, passes follow one another. The pool reads the clock once, as a pass begins,
+  so a lease is renewed to that moment plus its length and written up to `P` later, and is renewed again up to `2 * P`
+  after the moment it was counted from. No lease runs out only if `2 * N * c < lease_ttl_ms`.
+
+For a lease of 15 s renewed every 5 s the second bound is the tighter, `N * c < 7.5 s`:
+
+| A commit takes | Sessions whose leases hold |
+|---|---|
+| 3.4 ms (a developer machine's disk, measured 2026-12-25) | 2,200 |
+| 14.5 ms (the same disk ten minutes earlier) | 510 |
+| some 4 s (14 writes in 60 s, the run above) | 1 |
+
+`sessions.max_live` is 100,000 where a deployment says nothing.
+
+The pool also holds the lock of a session's lease while the store renews it, so the session's own run, which reads its
+fence there before it writes, waits for the store too.
+
+## Decision (proposed)
+
+### D1. The store reads on a connection of its own
+
+A `SqliteStore` opens a second connection to its file, which only reads (`query_only`), behind a mutex of its own. Every
+call that reads and decides nothing goes to it. What a write reads to decide by stays inside that write's transaction,
+on the writing connection.
+
+- **The order the contract gives stays.** A write answers after its commit, and a read begun after that sees the commit:
+  a WAL reader sees the last commit made before its first statement.
+- **A read of several statements becomes one read transaction.** `membership`, the pages of the journal and of a queue,
+  and `outbox` read twice or more under the mutex today, which keeps this process's writes out from between their
+  statements and never kept out another process's. One deferred transaction gives each a single commit's state, which is
+  stronger than what they have.
+- **What it costs.** A reader keeps the log from being reset while its transaction is open. Each read is a page with a
+  limit, or one row, so none is open long.
+- **What it does not promise.** SQLite may still answer a reader that the database is busy while a log is recovered or
+  the last connection closes. The reading connection has the busy timeout too.
+- **Liveness asks the store nothing.** The two probes ask two things: whether to send the process work, which its store
+  is part of, and whether to restart it, for which a locked store is never a reason. `Health` answers the first alone.
+  Its documentation and section 10.4 say today that liveness is `health` having answered at all, which is a read of the
+  store. Both are to say that it is a route that calls no part of the server. The program ADR 0238 D1 generates has the
+  two routes: `GET /ready` asks `health`, and `GET /live` asks nothing.
+- **No thread of the runtime waits for the store**, since `/live` is answered on the same threads. The proof of a name
+  and its first pin move to where the server already makes its deliveries and its acknowledgements wait, the runtime's
+  blocking pool. The table of outboxes is not locked while the store works: an append told while an outbox is being read
+  makes the read begin again. An outbox being opened for one client then holds up no other client's exchange either.
+
+### D2. A call waits once, and a run waits once
+
+The bound a store is opened with becomes the bound of the whole wait: for the turn at the writing connection, and then,
+with what is left of it, for the database's lock. A renewal takes the next turn, ahead of the checkpoints that wait,
+since a checkpoint that comes late is made later and a renewal that comes late loses the session. It takes no two turns
+in a row while a checkpoint waits: the transactions of D3 follow one another, and the checkpoint next in line waits for
+one of them at most.
+
+A connection of its own for renewals was considered and is not proposed: it would meet this process's own checkpoints at
+the database's lock instead, where SQLite retries by polling and gives nobody a turn.
+
+**A run ends at its first save that failed.** Today it goes on: it takes the next input of its inbox and saves after it,
+and saves once more as it ends (`Pool::serve`), so a locked store costs it one wait for each input and one beside. It
+ends at the first instead. What it did stays in memory unsaved, and what its inbox still holds stays there, until the
+next run. `Pool::tick` names every session the pool holds, so the host's tick brings that run if nothing brings it
+sooner. A run takes an input its inbox has for it before it saves, so a store that stays locked does not keep an inbox
+from draining. The first save of a new session, made as its first run ends, follows no failed one and is made as it is
+now.
+
+**A tick is one input however many are due.** The host puts one into every inbox, every 100 ms in the generated server,
+and no bound counts it. A run takes them all today. One that ends at a failed save takes one input, so with a store that
+makes each run wait 5 s some 50 would come for each one taken, for as long as the store is locked. A tick is therefore
+put into an inbox that holds none: `Endpoint::tick` reads the clock when it is run, and a second one that waits beside
+the first says nothing more.
+
+No session is dropped with work unsaved for it. The ways out of memory, each read in `pool.rs`:
+
+| Out of memory by | With a save that failed before |
+|---|---|
+| Idling, or making room for another (`evict`) | It makes a clean checkpoint whatever was saved before, and lets the session go only once that is durable. |
+| A stop (`Pool::stop`) | A stop is given no tick and needs none: it runs what the inboxes hold, then saves every session itself. One whose save fails there is dropped and named in `not_saved`, as today, after one attempt fewer. |
+| The machine's end (`finish`) | Its one write is the removal, which holds what the unsaved runs did as well. If it fails the session is dropped, as today: no second write follows it today either. |
+| A lost lease, an ended incarnation (ADR 0113, D5), a killed process | Dropped, as today. What is unsaved may have been so for a tick longer. |
+
+In none of them had the receipt of an envelope of that work been settled, which only a durable checkpoint does, so a
+host that reads the receipts acknowledged none of it and its sender carries it again.
+
+**What it asks of a host.** The tick becomes how such a session is saved. A host that never calls it leaves one unsaved
+until its next input or the stop: `next_wake_ms` names no moment for it, and one that holds a reply for its checkpoint
+is not idle. The tick is already among the calls the pool's documentation and `docs/SCE_SERVER_DEPLOY.md` ask of a host;
+both are to say that this hangs on it. The generated server ticks every 100 ms.
+
+### D3. The leases due are renewed in one transaction, a thousand at a time
+
+`SessionStore` gains a renewal of many: keys with the fences they are held by, one length and one moment, answered with
+a `Result<Lease, LeaseError>` for each, in the order given, or a `Failure` for all. It is to `renew` what `write_many`
+is to `write` (ADR 0109, D15): each item judged as `renew` judges it alone, one that is refused leaving the others kept.
+As it stands in the trait it renews one by one, so a store that shares no transaction stays correct and no faster; both
+stores of the crate and the sealed wrapper implement it, held to the kit.
+
+- **A bound on a transaction.** Reading and renewing one lease in an open transaction took 8 microseconds in a table of
+  100,000 (SQLite of a developer machine, not measured in the product). A thousand then hold the lock for some 8 ms and
+  a commit, and 100,000 sessions are 100 commits, 2.3 s at 14.5 ms, against 24 minutes. The number is an estimate until
+  it is measured, as said below.
+- **The clock is read for each transaction**, not once for the pass, and the leases that run out first go first.
+- **The pool lets go of the leases' locks while the store works.** It takes the fences due, asks the store, and gives
+  each answer back to the session that still holds the fence it was asked for. A session whose lease was released or
+  granted again in between keeps what it has now: the answer was about a lease it no longer holds.
+- **A failure is told once** for the transaction, not once for each session.
+
+## What the fence still guarantees when a transaction of renewals fails as a whole
+
+- **Who may write does not change.** A renewal gives no fence and takes none. A write is judged by its fence and never
+  by the lease's expiry, so the holders go on writing until another process takes a key, and are refused from then on.
+- **A transaction that was not made moved nothing.** Every lease runs out when it would have, and the host's next pass
+  asks again.
+- **One whose outcome is unknown, since the commit failed as it was being made durable, costs waiting and nothing
+  else.** A lease may then last longer in the store than its holder knows; another process waits longer than it need.
+- **What it does not guarantee** is that the sessions stay served. A thousand renewals now fail together where one did,
+  so a store that fails until the leases run out loses that many keys at once. Each session is dropped and restored from
+  its last durable checkpoint; no `200` was answered for anything after it.
+
+## What of the formal checks moves
+
+| Check | What moves |
+|---|---|
+| `CheckpointWrite.tla`, `Renew(p, j)` | Nothing for D3 itself: a transaction of renewals is `Renew(p, j)` for each of its keys with no other step between, and one that failed is no step, so each state it leaves is one the model reaches. |
+| `CheckpointWrite.tla`, a renewal kept and not told | To add: a step that moves `until` and leaves the holder's `due`. The model moves both at once, which a commit of unknown outcome does not, for one lease today as for many. `TakenWhenDue` should hold as it stands, since a taker waits for `until`, which is then the later. |
+| `SessionPool.tla` | To add, for D2: a run that ends with inputs left in its inbox, after it took one. `Wait` is the only end of a run with its session in memory today, and asks that nothing is left it may take. `Settled` and `StopEnds` should hold, since each run takes an input first; one that may end before it did is the change that must break them. |
+| `EventJournal.tla` | Nothing. A renewal is no step of it, and D1 makes a page of the journal one read of one commit, which its reader's step already is. |
+| Verus, `rules/lease.rs` | Nothing: `renewal` judges each item, and its contract stands. |
+| Verus, `pool/slot.rs` | `KeyLease::renewed` takes the fence the answer is about and changes nothing under another. Its contract gains that case, and `docs/formal/proofs.json` a change that breaks it. |
+| Loom, `pool::tests::loom_models` | To add: a renewal racing the release of its session, and racing a loss and a new grant. The lock held across the store's call rules both out today. |
+| The kit, `conformance` | To add: many renewals decided item by item, one refused among others kept, and a failure that moves none. |
+
+D1 moves no model, and neither does the bound of D2: each is about when a call of the store begins, and the models take
+a call as one step at any time.
+
+## The tests that show it
+
+- `a_write_that_waits_holds_up_no_read_and_no_renewal` (`tests/server`) is D1's and D2's. Another process holds the
+  write lock, inside a write of its own, until the test lets it go; no clock decides how long. A checkpoint of a pool
+  waits for it, and the test then asks for a read, the pool's health and a renewal. The read and the health answer
+  within 1 s, all a Kubernetes probe is given by default; the renewal says it failed within its own wait of 3 s and a
+  second for the machine.
+- `every_lease_is_renewed_before_the_first_runs_out` (`backends/rust/mesh/src/pool/tests/renewing.rs`) is D3's. The
+  store moves the pool's clock by 100 ms for each transaction, so nothing waits and no disk is asked. 200 sessions are
+  20 s of commits, and 7 s are left of each lease: by the arithmetic 69 are renewed in time, and a second process may
+  take all 200 once the pass is over.
+
+Beside them, in the crates themselves:
+
+- D1, `backends/rust/mesh/src/https/server/tests/waiting.rs`: on a runtime of one thread, an exchange waits for the read
+  of its client's pin, or for the keeping of the first one, and the runtime runs what else it is handed
+  (`an_exchange_that_waits_for_its_pin_leaves_the_runtime_to_others`); a client's held exchange is answered as its hold
+  ends while another client's outbox is being opened (`an_outbox_being_opened_holds_up_no_other_clients_exchange`).
+- D2, `backends/rust/mesh/src/pool/tests/unsaved.rs`: a run with two inputs over a store that fails asks for one write,
+  where it asks for three today, leaves the second input in the inbox, and is saved whole by the run of the next tick
+  (`a_run_ends_at_its_first_save_that_failed`); three ticks that no run took are one input
+  (`ticks_that_no_run_took_are_one`). A stop saves what a failed save left, with no tick between
+  (`a_stop_saves_what_a_failed_save_left`): that holds today and is to go on holding.
+
+## What is measured before this is accepted
+
+The number of leases a transaction renews, by a measurement over a store on a disk, once D3 stands. It is a test target
+of its own in `tests/server`, run by its name and by no other run of the suite, so that nothing else pays for it. Its
+procedure and its table go into `docs/SCE_SERVER_DEPLOY.md` beside those of the group commit (ADR 0109, D15). A pool
+renews 100,000 leases while sessions are saved through it, and while another process saves sessions into the same file.
+For 1, 100, 1,000 and 10,000 leases a transaction it reports:
+
+- how much longer a checkpoint takes than with no renewal beside it, in the pool's process and in the other: the median,
+  the 99th of a hundred, and the longest;
+- the leases renewed in a second.
+
+How the number is chosen is said before it is measured. It is the largest whose transaction lasts no more than twice as
+long as one that renews a single lease, so that a checkpoint waits for about one commit more than it would have; and
+with it 100,000 leases are renewed within 7.5 s, what a lease of 15 s renewed every 5 s leaves. By the estimate above
+that is some 400 on the disk whose commit takes 3.4 ms and some 1,800 at 14.5 ms. A number below a thousand does no
+harm: at 400, 100,000 sessions are 250 commits, 1.7 s on the first of the two disks. If no number meets both, D3 is not
+accepted as it stands.
+
+## Alternatives rejected
+
+1. **A longer lease, a longer busy timeout, a shorter one.** Each moves the number of sessions at which the leases fail
+   and none removes it; a longer lease also keeps the keys of a process that died unserved for longer.
+2. **One lease for a process**, which every key it holds hangs on, as the sessions of Chubby and the leases of etcd are.
+   A renewal is then one row however many sessions there are, and the arithmetic of D3 is gone. It changes more than a
+   renewal: a key's grant would name the process's lease, a takeover would judge that lease, and `CheckpointWrite`'s
+   deadline of a key would become a process's. D3 keeps the contract of a lease as it is and is enough by a factor of
+   some hundreds. It is the next step if a deployment is measured to need more.
+3. **Renewals as items of the group commit** (`Batched`), so that they share a checkpoint's sync. A renewal would then
+   wait for the batch before it, which is the wait D2 takes away, and a pool with no checkpoint to make would still
+   commit for them.
+4. **A readiness check that asks nothing of the store.** It would say ready of a server whose store is gone, which ADR
+   0109 D16 has it find out.
+5. **A thread or a runtime of its own for the liveness route.** It would go on answering while the runtime that serves
+   the clients stands still, which is the state a liveness check is there to find.
+
+## Open question
+
+- **`Pool::stop` reads its deadline before its saves and not between them.** It saves every session one after another
+  and releases each lease in a transaction of its own, so `N` sessions take `2 * N * c`: 3,000 of them take 20 s at 3.4
+  ms, the whole deadline of the example in section 4.1 of the document, and a locked store costs one whole wait for each
+  session. Its documentation says that what is not done by the deadline is not done. It was found by reading while D2
+  was settled, and no test shows it yet. It is decided apart from this record: it loses nothing that was answered for,
+  and the obvious means is the group commit (`SessionStore::write_many`), which this record does not touch. A batch
+  holds saves and no releases today, so it takes away one of the two commits a session costs.
