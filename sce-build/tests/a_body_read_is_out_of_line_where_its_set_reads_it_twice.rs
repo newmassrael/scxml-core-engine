@@ -1400,12 +1400,14 @@ fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held
     }
 
     // With the codec named and its chain not, the form held in place scans by
-    // the list's walk, and no walk held in place is written.
+    // the list's walk, and no walk held in place of the chain is written. The
+    // walk held in place the module still writes is of a list of carriers,
+    // which a hot codec writes as an entry's.
     let hot = hot_options(&sites, &["codec_chain_prev_carrier"], true);
     let code = rust_with("codec_chain_prev_carrier", &hot);
     let (_, body) = held_view_body_read("codec_chain_prev_carrier", &code);
     assert!(
-        body.contains(&format!("ChainHook::walk::<{own}, ")) && !code.contains("HeldWalk"),
+        body.contains(&format!("ChainHook::walk::<{own}, ")) && !code.contains(held),
         "codec_chain_prev_carrier, its chain not named, scans it by a walk held in place:\n{code}"
     );
 

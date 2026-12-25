@@ -379,6 +379,15 @@ fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
 const SCANS_BY_THE_ONE_WALK: &str =
     "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk,";
 
+/// Whether `code`, an arm's module flattened, holds the loop of its chain in
+/// place: its site's rule says so, or a read of it scans by the walk the
+/// chain's entry holds in place. The walk held in place that a hot arm's
+/// module writes of its own view is that of a list of arms, which no set here
+/// has, and is no loop of the arm's chain.
+fn holds_its_chains_loop(code: &str) -> bool {
+    code.contains("Straight") || code.contains("CodecZenohExtEntryHeldWalk")
+}
+
 /// In every build, the three undeclarations of one shape read by one body of
 /// the module of shared bodies, each handing it the rule of its own chain's
 /// site; the body walks the chain and keeps the key expression's entry, and no
@@ -436,7 +445,7 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
                  hot body ({build}):\n{code}"
             );
             assert!(
-                !code.contains("Straight") && !code.contains("HeldWalk"),
+                !holds_its_chains_loop(&code),
                 "{name} holds the loop of a chain no build names ({build}):\n{code}"
             );
         }
@@ -496,10 +505,12 @@ fn a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone() {
             code.contains(&format!("const {rule}: ")) && code.contains("::Straight::of("),
             "the rule of {named}'s chain does not say it is walked in place ({build}):\n{code}"
         );
-        // The arm holds no body, so the body of its reads is its value read,
-        // which the read into a place stores whole. It scans by the walk its
-        // list names at that rule, and its form held in place, where the build
-        // prints one, by the walk held in place at the same.
+        // The arm keeps an entry of its chain, so its one body is its read into
+        // a place, where the walk keeps the entry (docs/adr/0227, amendment of
+        // 2026-12-22), and its value read reads the default into it. That body
+        // scans by the walk its list names at that rule, and its form held in
+        // place, where the build prints one, by the walk held in place at the
+        // same.
         let read = |name: &str| {
             let head = format!("fn {name}<");
             let at = code
@@ -508,7 +519,7 @@ fn a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone() {
             let body = &code[at..];
             body[..body[1..].find("fn ").map_or(body.len(), |next| next + 1)].to_string()
         };
-        let own = read("read_with");
+        let own = read("read_into_with");
         assert!(
             shaped_views(&code).is_empty()
                 && own.contains(SCANS_BY_THE_ONE_WALK)
@@ -516,8 +527,8 @@ fn a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone() {
             "{named}'s own read does not walk its chain itself ({build}):\n{own}"
         );
         assert!(
-            read("read_into_with").contains("*_out = Self::read_with("),
-            "{named}'s read into a place is another body ({build}):\n{code}"
+            read("read_with").contains("Self::read_into_with(cursor, &mut _out, z, _hook);"),
+            "{named}'s value read is another body ({build}):\n{code}"
         );
         assert_eq!(
             code.contains("fn read_with_inline<"),
@@ -552,7 +563,7 @@ fn a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone() {
         for name in others {
             let code = flat(set.code(name));
             assert!(
-                !code.contains("Straight") && !code.contains("HeldWalk"),
+                !holds_its_chains_loop(&code),
                 "{name}, whose chain no build names, holds its loop ({build}):\n{code}"
             );
         }
