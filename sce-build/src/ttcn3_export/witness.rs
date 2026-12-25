@@ -656,6 +656,7 @@ mod tests {
             name: "f_c".to_string(),
             component: "c".to_string(),
             configuration: None,
+            system: None,
             locals: vec![LocalView {
                 name: "v_job".to_string(),
                 ty: TypeExpr::Ref {

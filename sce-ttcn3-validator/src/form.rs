@@ -10,35 +10,42 @@
 //! the reader of the modules found at the place, against what the document
 //! writes. A type has its kind, its name and its fields, variants or
 //! alternatives (E1); a template its name, its type and its formal
-//! parameters (E2); a port type its messages and their directions (E3); a
-//! component type its ports, timers and variables by name and type (E4); a
-//! codec a document names as a message type its record view, derived here
-//! from the codec's entries, with the `encode` attribute of its encoding,
-//! and the line records of a content-line codec (E1, docs/adr/0102, sections
-//! 1.4 and 4); the octets message type of a bound its named octetstring, once,
-//! for the first port type that lists it (E1, amendment of 2026-12-23); a codec
-//! function is declared for a type a system port carries
-//! alone; an import of the behaviour module names a consumer's module the
-//! suite binds a codec message type to, and every such module is imported
-//! (E16); a
-//! function runs on its component (E5); an atomic state is a label and a
-//! guarded eventless transition an `if` (E6); an atomic state that waits an
-//! `alt` (E7); a branch an alternative that waits for its port and template,
-//! its timer or its PTC, with a guard where it has a `cond` (E8); a send is
-//! sent on its port with its template (E9); a timer is started with the
-//! duration the document writes, as the same number of seconds, or stopped
-//! (E10); a PTC is created, started and killed by its reference (E11); a
-//! top-level `<final>` returns (E12); a verdict is set to its value and a
-//! log logs its label (E13); a test case runs on its MTC's component type in
-//! its configuration's system (E14); and the control part executes each
-//! test case with its guard (E15). An expression is not compared: the export
-//! writes it from a typed tree this validator does not build, and its
-//! presence is held where the document writes one.
+//! parameters (E2); a port type its messages and their directions, and its
+//! `map param` list (E3, docs/adr/0247, D12); a component type its ports,
+//! timers and variables by name and type (E4); a codec a document names as a
+//! message type its record view, derived here from the codec's entries, with
+//! the `encode` attribute of its encoding, and the line records of a
+//! content-line codec (E1, docs/adr/0102, sections 1.4 and 4); the octets
+//! message type of a bound its named octetstring, once, for the first port
+//! type that lists it (E1, amendment of 2026-12-23); a codec function is
+//! declared for a type a system port carries alone; an import of the
+//! behaviour module names a consumer's module the suite binds a codec message
+//! type to, and every such module is imported (E16); a function runs on its
+//! component, in the `system` of its configuration where a map of a PTC of
+//! that configuration hands the system adapter parameters (E5); an atomic
+//! state is a label and a guarded eventless transition an `if` (E6); an
+//! atomic state that waits an `alt` (E7); a branch an alternative that waits
+//! for its port and template, its timer or its PTC, with a guard where it has
+//! a `cond` (E8); a send is sent on its port with its template (E9); a timer
+//! is started with the duration the document writes, as the same number of
+//! seconds, or stopped (E10); a PTC is created, its ports mapped as the
+//! configuration maps them, started and killed by its reference (E11); a
+//! top-level `<final>` returns (E12); a verdict is set to its value and a log
+//! logs its label (E13); a test case runs on its MTC's component type in its
+//! configuration's system, and maps the MTC's ports as the configuration maps
+//! them (E14); and the control part executes each test case with its guard
+//! (E15). A map, of a port of the MTC or of a PTC, gives each parameter its
+//! system port's type declares, a module parameter by its name or the literal
+//! the configuration writes. An expression is not compared: the export writes
+//! it from a typed tree this validator does not build, and its presence is
+//! held where the document writes one.
 //!
 //! A statement, a label or a local stands in a function of its component,
 //! and a member of a component type in its component's type.
 
-use crate::documents::{CodecView, Detail, Document, DocumentKind, Documents, Form, Trigger};
+use crate::documents::{
+    CodecView, Detail, Document, DocumentKind, Documents, Form, Given, Map, Trigger,
+};
 use crate::place::Segment;
 use crate::rules::{self, Action, Kind, Rule};
 use crate::ttcn3::ast::{
@@ -355,6 +362,22 @@ fn same_number(a: &str, b: &str) -> bool {
     }
 }
 
+/// Whether the TTCN-3 `written` is the literal the document writes as
+/// `document`, a value of `ty` (docs/SCE_TEST_PROFILE.md §11.4, §9.5): a text
+/// by its characters, a byte string by its octets, a number by its value, and
+/// a boolean and a variant by their names.
+fn same_literal(ty: &TypeExpr, document: &str, written: &str) -> bool {
+    match ty {
+        TypeExpr::UniversalCharstring => charstring(written).as_deref() == Some(document),
+        TypeExpr::Octetstring => written
+            .strip_prefix('\'')
+            .and_then(|octets| octets.strip_suffix("'O"))
+            .is_some_and(|octets| octets.eq_ignore_ascii_case(document.trim())),
+        TypeExpr::Boolean | TypeExpr::Named(_) => same_number(document, written),
+        TypeExpr::RecordOf { .. } | TypeExpr::Record(_) => false,
+    }
+}
+
 /// The construct of one entry, and the documents its forms are read from.
 struct Forms<'d> {
     documents: &'d Documents,
@@ -474,7 +497,7 @@ impl<'d> Forms<'d> {
             }
             (Kind::Invoke, Rule::E11) => {
                 self.in_function(path)?;
-                self.invoke(found)
+                self.invoke(path, found)
             }
             (Kind::Transition, Rule::E6) => {
                 self.in_function(path)?;
@@ -915,13 +938,22 @@ impl<'d> Forms<'d> {
         }
     }
 
-    /// A message port type and its messages (E3).
+    /// A message port type, its messages and its map parameters (E3).
     fn port_type(&self, found: Found<'_>) -> Held {
-        let Found::Definition(Definition::PortType { name, messages }) = found else {
+        let Found::Definition(Definition::PortType {
+            name,
+            messages,
+            map_parameters,
+        }) = found
+        else {
             return wrong(found, "a port type");
         };
         named("the port type", name, &unit(self.document))?;
-        let Form::PortType(declared) = &self.document.form else {
+        let Form::PortType {
+            messages: declared,
+            map_parameters: handed,
+        } = &self.document.form
+        else {
             return Ok(());
         };
         let mut owed = Vec::new();
@@ -940,20 +972,156 @@ impl<'d> Forms<'d> {
                 ty: TypeExpr::Named(name),
             });
         }
-        if *messages == owed {
-            Ok(())
-        } else {
-            Err(format!(
+        if *messages != owed {
+            return Err(format!(
                 "its messages are {}, and the port type declares {}",
                 messages_text(messages),
                 messages_text(&owed)
-            ))
+            ));
         }
+        let mut owed = Vec::new();
+        for parameter in handed {
+            owed.push(Parameter {
+                direction: Some("in".to_string()),
+                omit: false,
+                ty: self.written(self.document, &parameter.ty)?.ty,
+                name: parameter.name.clone(),
+            });
+        }
+        if *map_parameters != owed {
+            return Err(format!(
+                "its map parameters are {}, and the port type declares {}",
+                parameters_text(map_parameters),
+                parameters_text(&owed)
+            ));
+        }
+        Ok(())
     }
 
-    /// A function that runs on the component's type (E5).
+    /// The configuration the function `name` of the construct's component is
+    /// written for (E5): none where the component invokes no PTC.
+    fn configuration_of_function(&self, name: &str) -> Option<&'d Document> {
+        if !self.document.invokes() {
+            return None;
+        }
+        let component = unit(self.document);
+        self.documents
+            .configurations_holding(self.document)
+            .into_iter()
+            .find(|configuration| name == format!("f_{component}_in_{}", unit(configuration)))
+    }
+
+    /// `written` maps each port of `component`, named `reference`, that
+    /// `configuration` maps, in document order, and hands the system adapter
+    /// what the configuration gives it (E11, E14; docs/adr/0247, D12).
+    fn maps(
+        &self,
+        configuration: &Document,
+        component: &str,
+        reference: &str,
+        written: &[&Connection],
+    ) -> Held {
+        let Form::Configuration { maps, .. } = &configuration.form else {
+            return Ok(());
+        };
+        let owed: Vec<&Map> = maps
+            .iter()
+            .filter(|map| map.component == component)
+            .collect();
+        let joined = written.len() == owed.len()
+            && written.iter().zip(&owed).all(|(connection, map)| {
+                connection.operation == "map"
+                    && connection.left == reference
+                    && connection.left_port == map.port
+                    && connection.right == "system"
+                    && connection.right_port == map.system_port
+                    && connection.when.is_none()
+            });
+        if !joined {
+            return Err(format!(
+                "it does not map the ports of '{component}' that {} maps, in document order",
+                configuration.name
+            ));
+        }
+        for (connection, map) in written.iter().zip(owed) {
+            self.map_params(configuration, map, connection)?;
+        }
+        Ok(())
+    }
+
+    /// `connection`, the `map` of `configuration`'s `map`, gives each
+    /// parameter the type of the map's system port declares, in the order that
+    /// type declares them, what the configuration gives it.
+    fn map_params(&self, configuration: &Document, map: &Map, connection: &Connection) -> Held {
+        let port_type = configuration
+            .nodes
+            .iter()
+            .find_map(|node| match &node.detail {
+                Detail::Port { id, port_type }
+                    if node.kind == Kind::SystemPort && *id == map.system_port =>
+                {
+                    self.documents
+                        .imported(configuration, port_type, DocumentKind::TestPortType)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| {
+                format!(
+                    "'{}' is no system port of {} of a port type it imports",
+                    map.system_port, configuration.name
+                )
+            })?;
+        let Form::PortType { map_parameters, .. } = &port_type.form else {
+            return Ok(());
+        };
+        let names: Vec<&str> = connection.params.iter().map(|(n, _)| n.as_str()).collect();
+        let owed: Vec<&str> = map_parameters.iter().map(|p| p.name.as_str()).collect();
+        if names != owed {
+            return Err(format!(
+                "its map onto system:{} gives the parameters ({}), and {} declares ({})",
+                map.system_port,
+                names.join(", "),
+                port_type.name,
+                owed.join(", ")
+            ));
+        }
+        for ((name, written), parameter) in connection.params.iter().zip(map_parameters) {
+            let given = map
+                .params
+                .iter()
+                .find(|param| param.name == *name)
+                .map(|param| &param.given)
+                .ok_or_else(|| format!("{} gives no '{name}'", configuration.name))?;
+            let (held, owed) = match given {
+                Given::ModuleParameter(id) => {
+                    (written == id, format!("the module parameter '{id}'"))
+                }
+                Given::Value(value) => (
+                    same_literal(&self.written(port_type, &parameter.ty)?.ty, value, written),
+                    format!("'{value}'"),
+                ),
+            };
+            if !held {
+                return Err(format!(
+                    "it hands the system adapter {written} as '{name}', and {} gives it {owed}",
+                    configuration.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A function that runs on the component's type (E5), in the system of
+    /// its configuration where a map of a PTC of it hands the system adapter
+    /// parameters (-1 §21.1.1 g).
     fn function(&self, found: Found<'_>) -> Held {
-        let Found::Definition(Definition::Function { name, runs_on, .. }) = found else {
+        let Found::Definition(Definition::Function {
+            name,
+            runs_on,
+            system,
+            ..
+        }) = found
+        else {
             return wrong(found, "a function");
         };
         let names = function_names(self.documents, self.document);
@@ -967,7 +1135,28 @@ impl<'d> Forms<'d> {
             "the component type it runs on",
             runs_on,
             &unit(self.document),
-        )
+        )?;
+        let owed = self
+            .configuration_of_function(name)
+            .filter(|configuration| match &configuration.form {
+                Form::Configuration { maps, .. } => maps
+                    .iter()
+                    .any(|map| map.component != "mtc" && !map.params.is_empty()),
+                _ => false,
+            })
+            .map(unit);
+        match (system.as_deref(), owed.as_deref()) {
+            (None, None) => Ok(()),
+            (Some(system), Some(owed)) => named("its system", system, owed),
+            (Some(system), None) => Err(format!(
+                "its system is '{system}', and no map of a PTC of its configuration hands the \
+                 system adapter a parameter"
+            )),
+            (None, Some(owed)) => Err(format!(
+                "it names no system, and a map of a PTC of {owed} hands the system adapter a \
+                 parameter"
+            )),
+        }
     }
 
     /// A port, a timer or a variable of a component type, or a port of a
@@ -1047,8 +1236,9 @@ impl<'d> Forms<'d> {
         }
     }
 
-    /// The reference, the start or the kill of a PTC (E11).
-    fn invoke(&self, found: Found<'_>) -> Held {
+    /// The reference, the start or the kill of a PTC (E11), at `path` in a
+    /// function of the construct's component.
+    fn invoke(&self, path: &[Segment], found: Found<'_>) -> Held {
         let Detail::Invoke { id, src } = self.detail() else {
             return Ok(());
         };
@@ -1072,19 +1262,29 @@ impl<'d> Forms<'d> {
                 reference: written,
                 component_type,
                 ptc,
+                connections,
                 function,
-                ..
             }) => {
                 named("the reference", written, &reference)?;
                 named("the component type created", component_type, &component)?;
                 named("the PTC", ptc, id)?;
                 let owed = format!("f_{component}");
-                if *function == owed || function.starts_with(&format!("{owed}_in_")) {
-                    Ok(())
-                } else {
-                    Err(format!(
+                if *function != owed && !function.starts_with(&format!("{owed}_in_")) {
+                    return Err(format!(
                         "it starts {function}, which is no function of {component}"
-                    ))
+                    ));
+                }
+                let configuration = match path.first() {
+                    Some(Segment::Function(name)) => self.configuration_of_function(name),
+                    _ => None,
+                };
+                let maps: Vec<&Connection> = connections
+                    .iter()
+                    .filter(|connection| connection.operation == "map")
+                    .collect();
+                match configuration {
+                    Some(configuration) => self.maps(configuration, id, &reference, &maps),
+                    None => Ok(()),
                 }
             }
             Found::Statement(Statement::Kill { reference: written }) => {
@@ -1328,7 +1528,7 @@ impl<'d> Forms<'d> {
             .documents
             .configuration_of(self.document)
             .ok_or("the test case runs in no configuration the suite reaches")?;
-        let Form::Configuration { mtc, maps } = &configuration.form else {
+        let Form::Configuration { mtc, .. } = &configuration.form else {
             return Ok(());
         };
         let component = self
@@ -1342,30 +1542,23 @@ impl<'d> Forms<'d> {
         } else {
             format!("f_{}", unit(component))
         };
-        let mut owed: Vec<Statement> = maps
-            .iter()
-            .filter(|map| map.component == "mtc")
-            .map(|map| {
-                Statement::Connect(Connection {
-                    operation: "map".to_string(),
-                    left: "mtc".to_string(),
-                    left_port: map.port.clone(),
-                    right: "system".to_string(),
-                    right_port: map.system_port.clone(),
-                    when: None,
-                })
-            })
-            .collect();
-        owed.push(Statement::Call(function));
-        if *body == owed {
-            Ok(())
-        } else {
-            Err(
+        let mut maps = Vec::new();
+        let mut called = None;
+        for (position, statement) in body.iter().enumerate() {
+            match statement {
+                Statement::Connect(connection) => maps.push(connection),
+                Statement::Call(function) if position + 1 == body.len() => called = Some(function),
+                _ => {}
+            }
+        }
+        if called != Some(&function) || maps.len() + 1 != body.len() {
+            return Err(
                 "its body is not the MTC's maps, in document order, and the call of its \
                  function"
                     .to_string(),
-            )
+            );
         }
+        self.maps(configuration, "mtc", "mtc", &maps)
     }
 
     /// A module parameter of the suite, or of a feature (E15).

@@ -14,7 +14,12 @@
 //!   `f_<component>`. A component that invokes a PTC applies the connects
 //!   and maps of the configuration it runs in as it creates one (P9), so its
 //!   behaviour depends on the configuration, and it has one function for each
-//!   configuration that holds it, `f_<component>_in_<configuration>`.
+//!   configuration that holds it, `f_<component>_in_<configuration>`. Where a
+//!   map of a PTC of that configuration hands the system adapter parameters
+//!   (docs/adr/0247, D12), the function has the configuration's system
+//!   component type as its `system` (-1 §21.1.1 g), and so has every function
+//!   of the configuration that creates a PTC, since each is started from
+//!   another or called by the test case (-1 §6.3.2.7).
 //! - **E6, E7.** Each atomic state that is no top-level `<final>` is a label.
 //!   After the label come the checks of the eventless transitions of the
 //!   state and its ancestors, in the order of P3, each a `goto` when taken;
@@ -57,7 +62,8 @@ use super::types::{type_expr, Site, TypeExpr};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::expr::{ExprKind, TypedExpr};
 use crate::forge::model::{
-    ForgeDocument, ForgeKind, SceType, TestConfigurationModel, TestSuiteModel,
+    ForgeDocument, ForgeKind, SceType, TestConfigurationModel, TestMap, TestMapValue,
+    TestSuiteModel,
 };
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::InferredType;
@@ -168,6 +174,9 @@ pub struct FunctionView {
     /// The configuration it is written for, where the behaviour depends on
     /// it.
     pub configuration: Option<String>,
+    /// The system component type it names, where a map of a PTC of that
+    /// configuration hands the system adapter parameters.
+    pub system: Option<String>,
     pub locals: Vec<LocalView>,
     pub body: Vec<Statement>,
     pub source: Source,
@@ -211,6 +220,19 @@ pub struct ConnectionView {
     pub right: String,
     pub right_port: String,
     pub when: Option<String>,
+    /// What a `map` hands the system adapter (docs/adr/0247, D12): an actual
+    /// parameter for each the type of its system port declares, in the order
+    /// that type declares them. A `connect` hands none.
+    pub params: Vec<ActualParameterView>,
+}
+
+/// One actual parameter of a `map`, `name := value` (-1 §5.4.2): the formal
+/// parameter's name, and a literal of its type or the name of a module
+/// parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ActualParameterView {
+    pub name: String,
+    pub value: String,
 }
 
 /// One statement of a function's body.
@@ -461,6 +483,8 @@ pub(super) struct Configuration<'r> {
     pub(super) mtc: &'r ReachedComponent,
     /// Each PTC by its id, with its component.
     ptcs: Vec<(String, &'r ReachedComponent)>,
+    /// Each map in document order, with what it hands the system adapter.
+    maps: Vec<(&'r TestMap, Vec<ActualParameterView>)>,
 }
 
 impl<'r> Configuration<'r> {
@@ -490,6 +514,95 @@ impl<'r> Configuration<'r> {
     fn ptc(&self, id: &str) -> Option<&'r ReachedComponent> {
         self.ptcs.iter().find(|(p, _)| p == id).map(|(_, c)| *c)
     }
+
+    /// Each map of a port of `component`, in document order, as the
+    /// behaviour that applies it, which names the component `reference`,
+    /// writes it (E11, E14).
+    pub(super) fn maps_of(&self, component: &str, reference: &str) -> Vec<ConnectionView> {
+        self.maps
+            .iter()
+            .filter(|(map, _)| map.component == component)
+            .map(|(map, params)| ConnectionView {
+                operation: "map",
+                left: reference.to_string(),
+                left_port: map.port.clone(),
+                right: "system".to_string(),
+                right_port: map.system_port.clone(),
+                when: None,
+                params: params.clone(),
+            })
+            .collect()
+    }
+
+    /// Whether a map of a port of a PTC hands the system adapter parameters.
+    fn hands_params_for_a_ptc(&self) -> bool {
+        self.maps
+            .iter()
+            .any(|(map, params)| map.component != TestConfigurationModel::MTC && !params.is_empty())
+    }
+}
+
+/// What `map`, of the configuration `model` read from `document`, hands the
+/// system adapter (docs/adr/0247, D12): each parameter the type of its system
+/// port declares, in the order that type declares them, given a module
+/// parameter by its name or a literal as TTCN-3 writes one of its type. A map
+/// that gives none maps a port whose type declares none (§11.6).
+fn handed(
+    document: &Reached,
+    model: &TestConfigurationModel,
+    map: &TestMap,
+    reach: &Reach,
+) -> Result<Vec<ActualParameterView>, Located<ForgeError>> {
+    if map.params.is_empty() {
+        return Ok(Vec::new());
+    }
+    let site = Site {
+        origin: document.origin().at(map.source_line),
+        subject: format!(
+            "test-configuration '{}': the <sce:map> of the port '{}' of '{}'",
+            model.name, map.port, map.component
+        ),
+    };
+    let port_type = model
+        .system_ports
+        .iter()
+        .find(|port| port.id == map.system_port)
+        .and_then(|port| {
+            document
+                .parsed
+                .imports
+                .iter()
+                .find(|i| i.alias == port.port_type && i.kind == ForgeKind::TestPortType)
+        })
+        .and_then(|import| reach.imported(&document.dir, import))
+        .and_then(|reached| match &reached.parsed.document {
+            ForgeDocument::TestPortType(port_type) => Some(port_type),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            site.refuse(format!(
+                "'{}' names no system port of a port type the suite reaches",
+                map.system_port
+            ))
+        })?;
+    let mut params = Vec::new();
+    for formal in &port_type.map_parameters {
+        let given = map
+            .params
+            .iter()
+            .find(|param| param.name == formal.id)
+            .ok_or_else(|| site.refuse(format!("it gives no '{}'", formal.id)))?;
+        let value = match &given.given {
+            TestMapValue::ModuleParameter(id) => id.clone(),
+            TestMapValue::Value(value) => literal(&formal.parameter_type, value)
+                .ok_or_else(|| site.refuse(format!("'{value}' is no literal of its type")))?,
+        };
+        params.push(ActualParameterView {
+            name: formal.id.clone(),
+            value,
+        });
+    }
+    Ok(params)
 }
 
 /// Every configuration the suite reaches, in the order of their names.
@@ -513,12 +626,17 @@ pub(super) fn configurations(reach: &Reach) -> Result<Vec<Configuration<'_>>, Lo
         for ptc in &model.ptcs {
             ptcs.push((ptc.id.clone(), component(&ptc.component)?));
         }
+        let mut maps = Vec::new();
+        for map in &model.maps {
+            maps.push((map, handed(document, model, map, reach)?));
+        }
         configurations.push(Configuration {
             name: document.name.clone(),
             document,
             model,
             mtc,
             ptcs,
+            maps,
         });
     }
     Ok(configurations)
@@ -1480,6 +1598,9 @@ impl<'r> Writer<'r> {
             name,
             component: component.name.clone(),
             configuration: configuration.map(|c| c.name.clone()),
+            system: configuration
+                .filter(|c| c.hands_params_for_a_ptc())
+                .map(|c| c.name.clone()),
             locals,
             body,
             source: self.source("E5", "scxml".to_string(), None),
@@ -1619,23 +1740,10 @@ impl<'r> Writer<'r> {
                 right: reference.clone(),
                 right_port: named.port.clone(),
                 when,
+                params: Vec::new(),
             });
         }
-        for map in configuration
-            .model
-            .maps
-            .iter()
-            .filter(|m| m.component == ptc)
-        {
-            connections.push(ConnectionView {
-                operation: "map",
-                left: reference.clone(),
-                left_port: map.port.clone(),
-                right: "system".to_string(),
-                right_port: map.system_port.clone(),
-                when: None,
-            });
-        }
+        connections.extend(configuration.maps_of(&ptc, &reference));
         Ok(Statement::Create {
             reference,
             component_type: created.name.clone(),

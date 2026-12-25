@@ -62,7 +62,14 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
         keepalive_suite(),
         octets_message_suite(),
+        link_suite(),
     ]
+}
+
+/// The suite whose maps hand the system adapter what their port type declares
+/// (docs/adr/0247, D12), one of a port of the MTC and one of a port of a PTC.
+fn link_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/link_suite.scxml")
 }
 
 /// The suite whose testers start a timer for a duration computed from the
@@ -432,6 +439,62 @@ fn a_module_parameter_is_held_to_the_default_of_the_document() {
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
     let found = judged("modulepar uint32 spare := 5;", "modulepar uint32 spare;");
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// Each way a module can say otherwise than the documents what a map hands the
+/// system adapter (docs/adr/0247, D12): a port type that declares a map
+/// parameter of another type, or one fewer; a map, of the MTC's port and of a
+/// PTC's, that hands no parameter, another module parameter or another literal,
+/// or names its parameters in another order; a PTC's port mapped to another
+/// port of the system; and a function that names no system, or another's.
+#[test]
+fn what_a_map_hands_the_adapter_is_held_to_the_documents() {
+    let suite = link_suite();
+    let export = exported(&suite);
+    for (from, to) in [
+        ("    in link_side opened_by,\n", "    in uint8 opened_by,\n"),
+        ("    in link_side opened_by,\n", ""),
+        (
+            " param (link_address := device_address, link_key := access_key, opened_by := tester, \
+             attempts := 3)",
+            "",
+        ),
+        (
+            "link_address := device_address, link_key := access_key",
+            "link_key := access_key, link_address := device_address",
+        ),
+        ("link_key := access_key", "link_key := device_address"),
+        ("opened_by := tester", "opened_by := device"),
+        ("attempts := 3", "attempts := 4"),
+        ("the \"\"second\"\" link", "the \"\"third\"\" link"),
+        ("'0A0B0C0D'O", "'0A0B0C0E'O"),
+        ("opened_by := second_opened_by", "opened_by := device"),
+        (
+            "map(v_listener:own, system:second)",
+            "map(v_listener:own, system:first)",
+        ),
+        (
+            "runs on link_tester system link_configuration {\n  var",
+            "runs on link_tester {\n  var",
+        ),
+        (
+            "runs on link_tester system link_configuration {\n  var",
+            "runs on link_tester system link_tester {\n  var",
+        ),
+        (
+            "function f_link_listener() runs on link_listener {",
+            "function f_link_listener() runs on link_listener system link_configuration {",
+        ),
+    ] {
+        assert!(
+            export.behaviour_module.contains(from),
+            "`{from}` stands in\n{}",
+            export.behaviour_module
+        );
+        let changed = export.behaviour_module.replacen(from, to, 1);
+        let found = violations(&suite, &export.types_module, &changed, &export.witness);
+        assert_eq!(codes(&found), ["form"], "`{to}`: {}", lines(&found));
+    }
 }
 
 /// A branch whose witness claims it exits no state, where it exits

@@ -5,12 +5,13 @@
     component type as its `system`, maps each MTC port the configuration
     maps, in document order, and calls the MTC's function. `test_case` is
     `ttcn3_export::execution::TestCaseView`. -#}
+{%- import "ttcn3/_connection.ttcn.jinja2" as connections -%}
 testcase {{ test_case.name }}() runs on {{ test_case.component }} system {{ test_case.system }} {
 {% if test_case.description %}
   // {{ test_case.description }}
 {% endif %}
 {% for m in test_case.maps %}
-  {{ m.operation }}({{ m.left }}:{{ m.left_port }}, {{ m.right }}:{{ m.right_port }});
+  {{ connections.connection(m) }}
 {% endfor %}
   {{ test_case.function }}();
 }

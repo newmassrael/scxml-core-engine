@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: what a device says of its link. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="link_report"
+       sce:event-name="link.report">
+  <datamodel>
+    <data id="up" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

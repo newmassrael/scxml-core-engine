@@ -290,6 +290,7 @@ fn statement_places(path: Vec<Segment>, statement: &Statement, places: &mut Vec<
 
 #[cfg(test)]
 mod tests {
+    use super::ast::{Parameter, TypeExpr};
     use super::*;
     use crate::place::path_text;
 
@@ -574,6 +575,76 @@ testcase t1() runs on c system sys {
             panic!("the template");
         };
         assert_eq!(matcher, "(-infinity .. limit)");
+    }
+
+    /// What a `map` hands the system adapter (docs/adr/0247, D12) is read: the
+    /// `map param` list of a port type, one to a type, the actual parameters of
+    /// a `map`, which a `connect` has none of, and the `system` of a function.
+    #[test]
+    fn what_a_map_hands_the_adapter_is_read() {
+        let module = parse(
+            "module s {
+type port p message {
+  in job;
+  map param (
+    in universal charstring where_it_is, // at most 8 bytes of UTF-8
+    in uint8 attempts
+  );
+}
+function f_c() runs on c system sys {
+  map(v_h:own, system:sut) param (where_it_is := \"a\" & char(0, 0, 0, 233), attempts := limit);
+}
+}",
+        )
+        .expect("a module");
+        let Definition::PortType {
+            messages,
+            map_parameters,
+            ..
+        } = &module.definitions[0]
+        else {
+            panic!("the port type: {:?}", module.definitions);
+        };
+        assert_eq!(messages.len(), 1);
+        let parameter = |ty: TypeExpr, name: &str| Parameter {
+            direction: Some("in".to_string()),
+            omit: false,
+            ty,
+            name: name.to_string(),
+        };
+        assert_eq!(
+            *map_parameters,
+            [
+                parameter(TypeExpr::UniversalCharstring, "where_it_is"),
+                parameter(TypeExpr::Named("uint8".to_string()), "attempts"),
+            ]
+        );
+        let Definition::Function { system, body, .. } = &module.definitions[1] else {
+            panic!("the function: {:?}", module.definitions);
+        };
+        assert_eq!(system.as_deref(), Some("sys"));
+        let [Statement::Connect(map)] = body.as_slice() else {
+            panic!("the map: {body:?}");
+        };
+        let params: Vec<(&str, &str)> = map
+            .params
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            params,
+            [
+                ("where_it_is", "\"a\" & char(0, 0, 0, 233)"),
+                ("attempts", "limit"),
+            ]
+        );
+        for refused in [
+            "module s {\ntype port p message {\n  map param (in uint8 a);\n  map param (in uint8 b);\n}\n}",
+            "module s {\nfunction f() runs on c {\n  connect(mtc:p, v_h:q) param (a := 1);\n}\n}",
+            "module s {\nfunction f() runs on c {\n  map(mtc:p, system:q) param ();\n}\n}",
+        ] {
+            assert!(parse(refused).is_err(), "{refused}");
+        }
     }
 
     /// What the export does not write is refused at its row, never skipped.

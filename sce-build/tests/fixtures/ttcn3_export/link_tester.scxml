@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5: a main test component with a link to the
+     device that creates a listener with another, and passes once the listener
+     is done. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="link_tester"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="link_port.scxml" as="LinkPort"/>
+  <sce:test-port id="sut" type="LinkPort"/>
+  <state id="waiting">
+    <invoke type="http://sce.dev/ext/test-component" src="link_listener.scxml" id="listener"/>
+    <transition event="done.invoke.listener" target="passed">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+</scxml>

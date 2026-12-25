@@ -487,7 +487,7 @@ and each rule names the construct of the semantics above that it preserves.
 |---|---|---|---|
 | E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type; the first `test-port-type`, by its unit name, that lists the octets message type of a bound | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
 | E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it, and a `<sce:replace param="p" index="i" value="h"/>` as `replace(p, i, n, 'h'O)`, `n` the octets `h` writes (-1 Annex C) | §6 |
-| E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly | §2.2 |
+| E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly, and its `<sce:map-parameter>`s as its `map param` list (-1 §6.2.9) | §2.2 |
 | E4 | `test-component` (its declarations) | a component type with its ports, timers and variables | §2.1 |
 | E5 | `test-component` (its statechart) | a function that `runs on` that component type (E6 to E11) | P1–P10 |
 | E6 | an atomic state | a label, then: the checks of its eventless transitions in document order, each a `goto` if taken; then the start of its pending invocations; then an `alt` | P1, P4, P9 |
@@ -495,10 +495,10 @@ and each rule names the construct of the semantics above that it preserves.
 | E8 | a branch | `[guard] p.receive(t) -> value v { … }`, the redirect a list `(v, x := f)` where the branch's value redirect stores parts of the message (-1 §22.2.2), `[guard] T.timeout { … }`, or `[guard] c.done { … }`, whose block is the statically computed exit actions, transition content and entry actions of that branch from that atomic state, then `goto` its target's atomic state. With no `<parallel>` and no `<history>`, the exit and entry sets of a transition from a given atomic state are fixed, so they are computed by the exporter | P2, P4 |
 | E9 | `<send>` to a port | `p.send(t)` with the specific template | P6 |
 | E10 | `<sce:start-timer>`, `<sce:stop-timer>` | `T.start(d)`, `T.stop`, with `d` as an exact decimal of seconds, or for a `durationexpr` `int2float(N * 1000000 / D) / 1000000.0` of its numerator `N` and its denominator `D` (P7) | P7 |
-| E11 | `<invoke>` of a PTC; leaving its state | `c := CT.create`, the configuration's `connect` and `map` for it, `c.start(f())`; on leaving, `c.kill` | P9 |
+| E11 | `<invoke>` of a PTC; leaving its state | `c := CT.create`, the configuration's `connect` and `map` for it, a `map` with the `param` of its `<sce:map-param>`s, `c.start(f())`; on leaving, `c.kill` | P9 |
 | E12 | a top-level `<final>` | `return` from the function, which ends the component | P10 |
 | E13 | `<sce:setverdict>`, `<log>` | `setverdict(v, reason)`, `log(…)` | P12, P8 |
-| E14 | `test-case` | a test case that runs on the MTC's component type, with the configuration's system component type, and calls the MTC's function | §2.1 |
+| E14 | `test-case` | a test case that runs on the MTC's component type, with the configuration's system component type, maps the MTC's ports as E11 maps a PTC's, and calls the MTC's function | §2.1 |
 | E15 | `test-suite` | the `control` part: `execute` of each selected test case in order, with its guard as the second argument; feature requirements as conditions on module parameters (ADR 0091 §2) | P11 |
 | E16 | the `<sce:codec-binding>`s of a `test-suite` | `import from M all;` of each consumer's module a binding names, once, after the types module, in the order of the modules' names (docs/adr/0102, section 1.4) | -1 §8.2.3 |
 
@@ -618,15 +618,18 @@ three checks:
    its codec functions (docs/adr/0102, amendment of 2026-12-23); a codec's record view and its
    line records with the fields the validator derives on its own from the codec's entries (the tables of
    docs/adr/0102, sections 4.1 and 4.3), the view with the `encode` attribute of the codec's encoding and format; E2 a template of its name, type and formal parameters; E3 a port type of its
-   messages and their directions; E4 a component type and its ports, timers and variables by name and type; E5 a
-   function that runs on its component; E6 a label for the atomic state and an `if` for a guarded eventless
+   messages and their directions and its `map param` list; E4 a component type and its ports, timers and variables by name and type; E5 a
+   function that runs on its component, in the system of its configuration exactly where a map of a PTC of that
+   configuration hands the system adapter something; E6 a label for the atomic state and an `if` for a guarded eventless
    transition; E7 an `alt`; E8 an alternative that receives on the transition's port with its template, or waits
    for its timer or its PTC, with a guard exactly where the transition has a `cond`, or a `goto`; E9 a send on the
    port with the template; E10 a start or a stop of the timer, a duration the same number of microseconds as the
-   document's; E11 the reference, the creation and the kill of the PTC; E12 a `return`; E13 a `setverdict` of the
+   document's; E11 the reference, the creation and the kill of the PTC, its ports mapped
+   as the configuration maps them; E12 a `return`; E13 a `setverdict` of the
    value (`inconc` for `inconclusive`) and a `log` of the label; E14 a test case on the MTC's component type in
    the configuration's system, mapping the MTC's ports and calling its function, and the system component type and
-   its ports; E15 the control part, the module parameters and an `execute` of the test case with its guard, under a
+   its ports, a `map` of E11 or E14 giving each parameter its system port's type declares, a module parameter by its
+   name or the literal the configuration writes; E15 the control part, the module parameters and an `execute` of the test case with its guard, under a
    selection exactly where the suite writes one; E16 an import of a module a `<sce:codec-binding>` names, and an
    import of every such module. The structure is compared, not the text, and an expression is not
    compared: the export writes it from a typed tree the validator does not build. A statement, a label and a local
@@ -702,12 +705,12 @@ module, the test log and the witness need no mapping between two names of one th
 - it is one identifier with another name of a scope that sees both (-1 §5.2.2, figure 2 of -1 §5.2.0). The
   definitions of the two modules are one scope, since the behaviour module imports the types module whole, and a
   consumer's module it imports is one name of that scope: the types, the codec functions, the port types, the templates, the module parameters, the component types and the
-  functions. Every scope below it sees its names: a template's formal parameters; a component type's ports, timers
-  and variables; and a function's labels and locals, which see the names of the component type it runs on too. Two
-  scopes of one level, two templates or two component types or two functions, may each hold a name the other holds.
-  An enumerated value may repeat among enumerated types and is no other name. So a module parameter and a template's
-  formal parameter of one name are refused, and so are a module parameter and a component's variable, and a port and
-  a state of the component. A test case is named by the unit name of its document, and a configuration's system
+  functions. Every scope below it sees its names: a template's formal parameters; a port type's map parameters; a
+  component type's ports, timers and variables; and a function's labels and locals, which see the names of the component
+  type it runs on too. Two scopes of one level, two templates or two component types or two functions, may each hold a
+  name the other holds. An enumerated value may repeat among enumerated types and is no other name. So a module
+  parameter and a template's formal parameter of one name are refused, and so are a module parameter and the map
+  parameter it is given to, a module parameter and a component's variable, and a port and a state of the component. A test case is named by the unit name of its document, and a configuration's system
   component type by the unit name of the configuration's, both definitions of the module; a system port is a name
   of its system component type's scope. The names the export makes are in the same scopes: the eight integer types,
   the modules `S` and `S_Types`, the codec functions and their parameters `msg` and `octets`, each component's
@@ -767,7 +770,13 @@ of §6.1 is written as -1 Annex B.1 writes it:
 
 **Port types (E3).** Each port type is `type port P message { d T; … }`, each message in document order with its
 direction, `in`, `out` or `inout`, so its `in` and `out` lists are stated explicitly, as Eclipse Titan requires
-(ADR 0091 answer 1).
+(ADR 0091 answer 1). Where the port type declares map parameters (§11.3), its `map param` list follows, `map param (in T
+name, … );` (-1 §6.2.9), each on its line in document order, the bound of a text or a byte string stated beside it as a
+field's is.
+
+**Maps (E11, E14).** A `<sce:map>` is `map(c:p, system:s);`, and one that gives parameters `map(c:p, system:s) param (name
+:= value, …);` (-1 §21.1.1): each parameter the port type of `s` declares, by its name (-1 §5.4.2) and in the order that
+type declares them, with the name of a module parameter or a literal of §11.4 as a template writes one.
 
 **Module parameters.** Each `<sce:module-parameter>` of the suite is `modulepar T name := value;` (-1 §8.2.1), in
 the order the suite declares them, its value a literal of §11.4 as a template writes one, the bound of a text or a
@@ -844,7 +853,10 @@ P10), which is what an alive component is after its behaviour stops and before i
 
 The creator applies, as it creates the PTC, every `connect` and `map` of the configuration that names it (P9; -1
 §21.1.1; -4 §9.10, §9.32), connects first, then maps, each in document order, and then starts it (-1 §21.3.2; -4
-§9.46). Which connects and maps those are depends on the configuration, so a component that invokes a PTC has one
+§9.46). A `map` with a `param` needs the type of the system component to be known where it stands (-1 §21.1.1 g), so in
+a configuration where a map of a PTC gives one, each function that creates a PTC is `function f() runs on C system S`,
+`S` the configuration's system component type: the one that maps, and the ones that start it, each in a context that
+names the type too (-1 §6.3.2.7). Which connects and maps those are depends on the configuration, so a component that invokes a PTC has one
 function for each configuration that holds it, `f_<component>_in_<configuration>`, and every other component one
 function, `f_<component>`, which every configuration starts. The alternative, one function per component with the
 configuration's operations done elsewhere, has no place to do them: TTCN-3 applies a connect only once both
@@ -1320,7 +1332,7 @@ not, since `JobCompleted` is on its `out` list and not on its `in` list.
 
   ```xml
   <sce:map component="mtc" port="sut" system-port="sut">
-    <sce:map-param name="device_address" module-parameter="device_address"/>
+    <sce:map-param name="link_address" module-parameter="device_address"/>
     <sce:map-param name="opens_the_link" value="true"/>
   </sce:map>
   ```
@@ -1435,8 +1447,7 @@ grammar codec that no binding binds to a consumer's module, until its step 8.
 What a map hands the system adapter (§11.3, §11.6, docs/adr/0247, D12) is parsed and checked on every backend and
 generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, none yet: a configuration one of whose maps gives a
 parameter is refused by name (`generate/unsupported-feature`, naming the map, the parameter and the language) until the
-backend's runtime gives the maker of a port's adapter the values. The TTCN-3 export refuses a port type that declares one
-in the same way.
+backend's runtime gives the maker of a port's adapter the values. The TTCN-3 export writes them (§9.5).
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:

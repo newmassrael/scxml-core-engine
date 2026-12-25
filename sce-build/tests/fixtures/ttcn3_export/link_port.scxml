@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: a port type whose maps hand the system
+     adapter four values, one of each form a literal has: where the device is
+     reached, the key of its link, the side that opens the link, and how
+     often it is tried (docs/adr/0247, D12). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="link_port">
+  <sce:import kind="event-schema" src="link_report.scxml" as="LinkReport"/>
+  <sce:import kind="enum" src="link_side.scxml" as="LinkSide"/>
+  <sce:message type="LinkReport" direction="in"/>
+  <sce:map-parameter id="link_address" type="string[32]"/>
+  <sce:map-parameter id="link_key" type="bytes[4]"/>
+  <sce:map-parameter id="opened_by" type="enum:LinkSide"/>
+  <sce:map-parameter id="attempts" type="uint8"/>
+</scxml>

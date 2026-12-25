@@ -62,6 +62,12 @@ fn keepalive_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/keepalive_suite.scxml")
 }
 
+/// The suite whose maps hand the system adapter what their port type declares
+/// (docs/adr/0247, D12), one of a port of the MTC and one of a port of a PTC.
+fn link_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/link_suite.scxml")
+}
+
 fn codecs_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
 }
@@ -94,6 +100,7 @@ fn suites() -> Vec<PathBuf> {
         cookie_suite(),
         keepalive_suite(),
         octets_message_suite(),
+        link_suite(),
     ]
 }
 
@@ -486,6 +493,74 @@ fn the_keepalive_suite_is_exported() {
         let tester = definition(&export.functions, function);
         assert!(tester.contains(start), "{start:?} is not in {tester}");
     }
+}
+
+/// The suite of `fixtures/ttcn3_export/link_suite.scxml` (docs/adr/0247, D12;
+/// ES 201 873-1 §6.2.9, §21.1.1): its port type has a `map param` list of the
+/// map parameters in document order, a `map` gives each of them by its name in
+/// that order, whatever order the configuration writes them in, a module
+/// parameter by its name and a literal as TTCN-3 writes one, and the function
+/// that maps the PTC names the system component type.
+#[test]
+fn the_link_suite_is_exported() {
+    let export = exported(&link_suite());
+    assert_eq!(
+        definition(&export.port_types, "link_port"),
+        "type port link_port message {
+  in link_report;
+  map param (
+    in universal charstring link_address, // at most 32 bytes of UTF-8
+    in octetstring link_key, // at most 4 octets
+    in link_side opened_by,
+    in uint8 attempts
+  );
+}"
+    );
+    assert_eq!(
+        definition(&export.test_cases, "link_case"),
+        "testcase link_case() runs on link_tester system link_configuration {
+  map(mtc:sut, system:first) param (link_address := device_address, link_key := access_key, \
+         opened_by := tester, attempts := 3);
+  f_link_tester_in_link_configuration();
+}"
+    );
+    assert_eq!(
+        definition(&export.functions, "f_link_listener"),
+        "function f_link_listener() runs on link_listener {
+  goto listening;
+  label listening;
+  alt {
+    [] own.receive {
+      setverdict(pass);
+      return;
+    }
+  }
+}"
+    );
+    assert_eq!(
+        definition(&export.functions, "f_link_tester_in_link_configuration"),
+        format!(
+            "function f_link_tester_in_link_configuration() runs on link_tester system \
+             link_configuration {{
+  var link_listener v_listener := null;
+  goto waiting;
+  label waiting;
+  if (v_listener == null) {{
+    v_listener := link_listener.create(\"listener\") alive;
+    map(v_listener:own, system:second) param (link_address := \"the \"\"second\"\" link\", \
+             link_key := '0A0B0C0D'O, opened_by := second_opened_by, attempts := second_attempts);
+    v_listener.start(f_link_listener());
+  }}
+  alt {{
+    [] v_listener.done {{
+{}      setverdict(pass);
+      return;
+    }}
+  }}
+}}",
+            kill("      ", "v_listener")
+        )
+    );
 }
 
 /// The suite of `fixtures/ttcn3_export/codecs_suite.scxml` (docs/adr/0102,
@@ -2565,21 +2640,40 @@ fn a_name_another_definition_holds_is_refused_by_name() {
     );
 }
 
-/// docs/adr/0247, D12: the export writes no `map param` of a port type yet, so
-/// a suite one of whose port types declares a parameter of its maps is refused
-/// at the parameter, by its name, and not exported without it.
+/// A map parameter is a formal parameter in the scope of its port type, which
+/// the module's definitions hold (ES 201 873-1 §5.2.0, §5.2.2): one named as a
+/// module parameter of the suite, the one its map gives it among them, is
+/// refused where the port type writes it.
 #[test]
-fn a_map_parameter_is_refused_by_name() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/test_profile/assembly/ping_link_suite.scxml");
-    let record = refusal(&suite);
-    assert_eq!(record["code"], "generate/unsupported-feature", "{record}");
-    assert_eq!(file_of(&record), "ping_link_port.scxml", "{record}");
-    assert_eq!(record["location"]["line"], 14, "{record}");
+fn a_map_parameter_named_as_a_module_parameter_is_refused_by_name() {
+    let dir = scratch();
+    let fixtures = manifest_dir().join("tests/fixtures/ttcn3_export");
+    for stem in [
+        "link_report",
+        "link_side",
+        "link_port",
+        "link_listener",
+        "link_tester",
+        "link_configuration",
+        "link_case",
+        "link_suite",
+    ] {
+        let text = std::fs::read_to_string(fixtures.join(format!("{stem}.scxml")))
+            .unwrap_or_else(|e| panic!("read {stem}: {e}"));
+        let renamed = text.replace("\"device_address\"", "\"link_address\"");
+        let names_it = matches!(stem, "link_configuration" | "link_suite");
+        assert_eq!(renamed != text, names_it, "{stem}");
+        write(dir.path(), stem, &renamed);
+    }
+    let record = refusal(&dir.path().join("link_suite.scxml"));
+    assert_eq!(record["code"], "test-profile/export-name", "{record}");
+    assert_eq!(record["actual"], "link_address", "{record}");
+    assert_eq!(file_of(&record), "link_port.scxml", "{record}");
+    assert_eq!(record["location"]["line"], 12, "{record}");
     assert!(
         message_of(&record).contains(
-            "test-port-type 'ping_link_port': its <sce:map-parameter> 'device_address' is not \
-             exported to TTCN-3 yet"
+            "the map parameter 'link_address' is one TTCN-3 identifier with the module \
+             parameter 'link_address'"
         ),
         "{record}"
     );

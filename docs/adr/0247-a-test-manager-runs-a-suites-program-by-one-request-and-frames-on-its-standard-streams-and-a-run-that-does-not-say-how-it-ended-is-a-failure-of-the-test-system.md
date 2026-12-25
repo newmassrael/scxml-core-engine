@@ -825,7 +825,7 @@ A manager can only show what a document states, so the documents gain:
 | | `value` becomes optional | a parameter with none has to be given one by whoever runs a test case that reads it |
 | | `secret="true"`, optional | D4; refused beside a `value` |
 | `test-port-type` | `<sce:map-parameter id="opens_the_link" type="bool"/>`, any number | a value the system adapter is handed with a system port of this type: a formal parameter of the `map param` of a TTCN-3 port type |
-| `<sce:map-param>`, a child of `<sce:map>` | `name="device_address" module-parameter="device_address"` | the value of a module parameter of the suite, handed over with this port: an actual parameter of the `param` of a TTCN-3 `map` |
+| `<sce:map-param>`, a child of `<sce:map>` | `name="link_address" module-parameter="device_address"` | the value of a module parameter of the suite, handed over with this port: an actual parameter of the `param` of a TTCN-3 `map` |
 | | `name="opens_the_link" value="true"` | the same, a value the document fixes |
 
 A document that has nothing to say in one of the texts leaves the attribute out: an empty `sce:suite-version` or
@@ -843,12 +843,12 @@ what the adapter is handed with it, each value with its name and its type, as it
 
 ```xml
 <!-- the test-port-type of the system port -->
-<sce:map-parameter id="device_address" type="string[64]"/>
+<sce:map-parameter id="link_address" type="string[64]"/>
 <sce:map-parameter id="opens_the_link" type="bool"/>
 
 <!-- the test-configuration -->
 <sce:map component="peer" port="link" system-port="link">
-  <sce:map-param name="device_address" module-parameter="device_address"/>
+  <sce:map-param name="link_address" module-parameter="device_address"/>
   <sce:map-param name="opens_the_link" value="true"/>
 </sce:map>
 ```
@@ -859,6 +859,11 @@ alone could not be exported: two maps onto ports of one type may give different 
 type has one list. The export writes the declarations as that list and each `<sce:map>` with a `param` in the
 assignment notation (-1, 5.4.2). Where the map is of a PTC the function that makes it is given the `system` clause the
 operation then needs (-1, 21.1.1 g).
+
+A map parameter and the module parameter it is given have two names in a suite that is exported. A port type is a scope
+below the definitions of its module (-1, 5.2.0), the module parameters are among those, and an identifier stands once in
+a branch of the scopes (-1, 5.2.2). The export refuses one name for both (`test-profile/export-name`), as it does for a
+formal parameter of a template, and makes up no second one.
 
 **What a document fixes is no module parameter.** Which side opens a link, or how long a message of it may be, belongs
 to the test case: with another value it is another test. Written as a module parameter it would be a field somebody

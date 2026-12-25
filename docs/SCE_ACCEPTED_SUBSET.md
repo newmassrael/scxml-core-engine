@@ -1085,9 +1085,9 @@ schema documents the messages are, are `test-profile/port-lists`; a component po
 no `connect` or `map` joins is `test-profile/port-connection`. A `map` that gives a
 parameter the type of its system port does not declare, or leaves out one it declares, is
 `test-profile/map-parameter`, and a `value` it gives that is none of the parameter's type
-`test-profile/literal` (docs/adr/0247, D12); every backend and the TTCN-3 export refuse a
-document of the profile with a map parameter by name (`generate/unsupported-feature`) until
-`codegen_matrix::MAP_PARAMETER_BACKENDS` lists the backend. A PTC that is the `id` of
+`test-profile/literal` (docs/adr/0247, D12). The TTCN-3 export writes both, and a backend
+refuses a configuration whose map gives a parameter by name
+(`generate/unsupported-feature`) until `codegen_matrix::MAP_PARAMETER_BACKENDS` lists it. A PTC that is the `id` of
 no `<invoke>` of the configuration's components or of more than one, whose `<invoke>`
 starts a document other than its type, or that no chain of invocations from the MTC
 creates, and an `<invoke>` of a component that names no declared PTC, are

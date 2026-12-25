@@ -1,0 +1,9 @@
+{#- One `connect` or `map` as a TTCN-3 statement (docs/SCE_TEST_PROFILE.md
+    §9.5; ES 201 873-1 §21.1.1), shared by the test case that maps the ports
+    of its MTC and the function that joins those of a PTC it creates.
+    `connection` writes a `ttcn3_export::behaviour::ConnectionView`, what it
+    hands the system adapter as actual parameters named by their formal ones
+    (docs/adr/0247, D12; -1 §5.4.2). -#}
+{%- macro connection(c) -%}
+{{ c.operation }}({{ c.left }}:{{ c.left_port }}, {{ c.right }}:{{ c.right_port }}){% if c.params %} param ({% for p in c.params %}{{ p.name }} := {{ p.value }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %};
+{%- endmacro -%}

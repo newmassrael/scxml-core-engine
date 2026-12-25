@@ -5,7 +5,8 @@
 //! (docs/SCE_TEST_PROFILE.md §2.2, §9.2 E3, §11.3): its messages in document
 //! order, each with its direction stated, so the port type's `in` and `out`
 //! lists are stated explicitly, as Eclipse Titan requires
-//! (ADR 0091 answer 1).
+//! (ADR 0091 answer 1); and its map parameters in document order, as the
+//! `map param` list of the port type (docs/adr/0247, D12; -1 §6.2.9).
 //!
 //! What is written is a model of the port type ([`PortTypeView`]); the
 //! template `ttcn3/port_type.ttcn.jinja2` spells it.
@@ -15,7 +16,7 @@ use serde::Serialize;
 use super::behaviour::Source;
 use super::names::{Declared, Namespace};
 use super::reach::Reach;
-use super::types::{message_type_expr, Site, TypeExpr};
+use super::types::{message_type_expr, type_expr, Site, TypeExpr};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::ForgeDocument;
 
@@ -24,6 +25,9 @@ use crate::forge::model::ForgeDocument;
 pub struct PortTypeView {
     pub name: String,
     pub messages: Vec<MessageView>,
+    /// What a `map` of a system port of the type hands the system adapter,
+    /// its `map param` list; none where the type declares none.
+    pub map_parameters: Vec<MapParameterView>,
     /// The port type's document, which E3 translates whole.
     pub source: Source,
 }
@@ -38,8 +42,19 @@ pub struct MessageView {
     pub ty: TypeExpr,
 }
 
+/// One map parameter of a port type: a formal `in` parameter of its `map param`
+/// list.
+#[derive(Debug, Clone, Serialize)]
+pub struct MapParameterView {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: TypeExpr,
+}
+
 /// Each port type the suite reaches, in the order of their names, every name
-/// it writes entered in `names`.
+/// it writes entered in `names`. A port type is a scope below the module
+/// definitions (-1 §5.2.0), so a map parameter named as one of them, a module
+/// parameter of the suite among them, is refused.
 pub(super) fn port_types(
     reach: &Reach,
     names: &mut Namespace,
@@ -54,20 +69,6 @@ pub(super) fn port_types(
             &document.name,
             Declared::read("the port type", origin.clone()),
         )?;
-        // What a map hands the system adapter is a parameter list of the port
-        // type (-1 §6.2.9), which the export does not write yet
-        // (docs/adr/0247, D12): a module without it would map a port that is
-        // told nothing.
-        if let Some(parameter) = port_type.map_parameters.first() {
-            return Err(Site {
-                origin: origin.at(parameter.source_line),
-                subject: format!("test-port-type '{}'", port_type.name),
-            }
-            .refuse(format!(
-                "its <sce:map-parameter> '{}' is not exported to TTCN-3 yet (docs/adr/0247, D12)",
-                parameter.id
-            )));
-        }
         let mut messages = Vec::new();
         for message in &port_type.messages {
             let site = Site {
@@ -82,9 +83,29 @@ pub(super) fn port_types(
                 ty: message_type_expr(message, &document.scope, &site)?,
             });
         }
+        let mut map_parameters = Vec::new();
+        for parameter in &port_type.map_parameters {
+            let origin = origin.at(parameter.source_line);
+            names.nested(
+                &parameter.id,
+                Declared::read("the map parameter", origin.clone()),
+            )?;
+            let site = Site {
+                origin,
+                subject: format!(
+                    "test-port-type '{}': the map parameter '{}'",
+                    port_type.name, parameter.id
+                ),
+            };
+            map_parameters.push(MapParameterView {
+                name: parameter.id.clone(),
+                ty: type_expr(&parameter.parameter_type, &document.scope, &site)?,
+            });
+        }
         views.push(PortTypeView {
             name: document.name.clone(),
             messages,
+            map_parameters,
             source: document.source("E3"),
         });
     }

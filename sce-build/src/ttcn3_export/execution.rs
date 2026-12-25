@@ -191,20 +191,9 @@ pub(super) fn execution(
             Declared::read("the test case", e.case.origin()),
         )?;
         let configuration = e.configuration;
-        let maps = configuration
-            .model
-            .maps
-            .iter()
-            .filter(|m| m.component == TestConfigurationModel::MTC)
-            .map(|m| ConnectionView {
-                operation: "map",
-                left: "mtc".to_string(),
-                left_port: m.port.clone(),
-                right: "system".to_string(),
-                right_port: m.system_port.clone(),
-                when: None,
-            })
-            .collect();
+        // The MTC's id in a configuration is the word TTCN-3 names it by.
+        let mtc = TestConfigurationModel::MTC;
+        let maps = configuration.maps_of(mtc, mtc);
         test_cases.push(TestCaseView {
             name: e.case.name.clone(),
             component: configuration.mtc.name.clone(),

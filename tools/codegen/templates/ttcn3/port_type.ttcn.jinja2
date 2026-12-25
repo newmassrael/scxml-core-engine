@@ -1,10 +1,23 @@
 {#- One port type of the test profile as a TTCN-3 message port type
     (docs/SCE_TEST_PROFILE.md §2.2, §9.2 E3, §11.3): each message with its
     direction, in document order, so its `in` and `out` lists are stated
-    explicitly. `port_type` is `ttcn3_export::port_types::PortTypeView`. -#}
+    explicitly; then its `map param` list, what a `map` of a system port of
+    the type hands the system adapter (docs/adr/0247, D12; -1 §6.2.9), one
+    parameter to a line with the bound in bytes of a text or a byte string
+    beside it, where it declares one. `port_type` is
+    `ttcn3_export::port_types::PortTypeView`. -#}
 {%- import "ttcn3/_types.ttcn.jinja2" as types -%}
 type port {{ port_type.name }} message {
 {% for m in port_type.messages %}
   {{ m.direction }} {{ types.type_expr(m.type) }};
 {% endfor %}
+{% if port_type.map_parameters %}
+  map param (
+{% for p in port_type.map_parameters %}
+{% set b = types.bound(p.type) %}
+    in {{ types.type_expr(p.type) }} {{ p.name }}{% if not loop.last %},{% endif %}{% if b %} // {{ b }}{% endif %}
+
+{% endfor %}
+  );
+{% endif %}
 }

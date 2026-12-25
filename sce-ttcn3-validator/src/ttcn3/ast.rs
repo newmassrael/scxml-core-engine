@@ -32,10 +32,12 @@ pub enum Definition {
         parameters: Vec<Parameter>,
         returns: TypeExpr,
     },
-    /// `type port … message`.
+    /// `type port … message`, with its `map param` list, empty where it
+    /// writes none.
     PortType {
         name: String,
         messages: Vec<Message>,
+        map_parameters: Vec<Parameter>,
     },
     Template {
         name: String,
@@ -53,6 +55,8 @@ pub enum Definition {
     Function {
         name: String,
         runs_on: String,
+        /// Its `system` clause, where it writes one.
+        system: Option<String>,
         locals: Vec<Local>,
         body: Vec<Statement>,
     },
@@ -110,8 +114,9 @@ pub enum TypeExpr {
     Record(Vec<Field>),
 }
 
-/// A formal parameter: of an external function with its direction, or of a
-/// template, `template (omit)` where it may be absent.
+/// A formal parameter: of an external function or of a port type's `map param`
+/// list with its direction, or of a template, `template (omit)` where it may be
+/// absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
     pub direction: Option<String>,
@@ -172,8 +177,9 @@ pub struct Call {
     pub args: Vec<String>,
 }
 
-/// A `connect` or a `map`, and the reference its `if` asks to be created,
-/// where it stands in one.
+/// A `connect` or a `map`, the reference its `if` asks to be created, where it
+/// stands in one, and what a `map` hands the system adapter (-1 §21.1.1): each
+/// actual parameter's name and its value as its text, in the order written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
     pub operation: String,
@@ -182,6 +188,7 @@ pub struct Connection {
     pub right: String,
     pub right_port: String,
     pub when: Option<String>,
+    pub params: Vec<(String, String)>,
 }
 
 /// What a receive stores of the message it takes (-1 §22.2.2, `-> value`):

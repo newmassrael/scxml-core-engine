@@ -210,7 +210,16 @@ impl Parser {
                 self.word("message")?;
                 self.punct("{")?;
                 let mut messages = Vec::new();
+                let mut map_parameters = Vec::new();
                 while !self.eat_punct("}") {
+                    // -1 §6.2.9 b: at most one map parameter list.
+                    if map_parameters.is_empty() && self.eat_word("map") {
+                        self.word("param")?;
+                        self.punct("(")?;
+                        map_parameters = self.directed_parameters()?;
+                        self.punct(";")?;
+                        continue;
+                    }
                     let direction = self.name()?;
                     if !matches!(direction.as_str(), "in" | "out" | "inout") {
                         return self.fail(format!(
@@ -221,7 +230,11 @@ impl Parser {
                     self.punct(";")?;
                     messages.push(Message { direction, ty });
                 }
-                Ok(Definition::PortType { name, messages })
+                Ok(Definition::PortType {
+                    name,
+                    messages,
+                    map_parameters,
+                })
             }
             "component" => {
                 let name = self.name()?;
@@ -375,29 +388,11 @@ impl Parser {
         self.word("function")?;
         let name = self.name()?;
         self.punct("(")?;
-        let mut parameters = Vec::new();
-        if !self.eat_punct(")") {
-            loop {
-                let direction = self.name()?;
-                if !matches!(direction.as_str(), "in" | "out" | "inout") {
-                    return self.fail(format!(
-                        "'{direction}' is no direction of a parameter: in, out or inout"
-                    ));
-                }
-                let ty = self.type_expr()?;
-                let name = self.name()?;
-                parameters.push(Parameter {
-                    direction: Some(direction),
-                    omit: false,
-                    ty,
-                    name,
-                });
-                if !self.eat_punct(",") {
-                    break;
-                }
-            }
-            self.punct(")")?;
-        }
+        let parameters = if self.eat_punct(")") {
+            Vec::new()
+        } else {
+            self.directed_parameters()?
+        };
         self.word("return")?;
         let returns = self.type_expr()?;
         self.punct(";")?;
@@ -406,6 +401,33 @@ impl Parser {
             parameters,
             returns,
         })
+    }
+
+    /// Formal parameters with their directions, `in T a, out U b`, up to and
+    /// with the `)` that closes them: one or more.
+    fn directed_parameters(&mut self) -> Parsed<Vec<Parameter>> {
+        let mut parameters = Vec::new();
+        loop {
+            let direction = self.name()?;
+            if !matches!(direction.as_str(), "in" | "out" | "inout") {
+                return self.fail(format!(
+                    "'{direction}' is no direction of a parameter: in, out or inout"
+                ));
+            }
+            let ty = self.type_expr()?;
+            let name = self.name()?;
+            parameters.push(Parameter {
+                direction: Some(direction),
+                omit: false,
+                ty,
+                name,
+            });
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.punct(")")?;
+        Ok(parameters)
     }
 
     /// `template T name[(params)] := matcher;`
@@ -657,7 +679,7 @@ impl Parser {
         Ok(member)
     }
 
-    /// `function f() runs on C { locals statements }`
+    /// `function f() runs on C [system S] { locals statements }`
     fn function(&mut self) -> Parsed<Definition> {
         self.word("function")?;
         let name = self.name()?;
@@ -666,6 +688,11 @@ impl Parser {
         self.word("runs")?;
         self.word("on")?;
         let runs_on = self.name()?;
+        let system = if self.eat_word("system") {
+            Some(self.name()?)
+        } else {
+            None
+        };
         self.punct("{")?;
         let mut locals = Vec::new();
         while self.eat_word("var") {
@@ -686,6 +713,7 @@ impl Parser {
         Ok(Definition::Function {
             name,
             runs_on,
+            system,
             locals,
             body,
         })
@@ -919,7 +947,8 @@ impl Parser {
         Ok(Call { name, args })
     }
 
-    /// `(a:p, b:q)` of a `connect` or a `map`.
+    /// `(a:p, b:q)` of a `connect` or a `map`, and the `param (n := v, …)` of a
+    /// `map` where it hands the system adapter something.
     fn connection(&mut self, operation: &str) -> Parsed<Connection> {
         self.punct("(")?;
         let left = self.name()?;
@@ -930,6 +959,19 @@ impl Parser {
         self.punct(":")?;
         let right_port = self.name()?;
         self.punct(")")?;
+        let mut params = Vec::new();
+        if operation == "map" && self.eat_word("param") {
+            self.punct("(")?;
+            loop {
+                let name = self.name()?;
+                self.punct(":=")?;
+                params.push((name, self.expression()?));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.punct(")")?;
+        }
         Ok(Connection {
             operation: operation.to_string(),
             left,
@@ -937,6 +979,7 @@ impl Parser {
             right,
             right_port,
             when: None,
+            params,
         })
     }
 

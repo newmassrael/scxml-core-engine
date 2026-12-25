@@ -4,9 +4,12 @@
     transitions, the start of its pending invocations and an `alt` of its
     branches, each block the exits, content and entries of the branch and a
     `goto` or a `return`. Each statement stands on its own line, two spaces
-    deeper than the block that holds it. `function` is
+    deeper than the block that holds it. A function of a configuration
+    whose maps hand the system adapter parameters as they map a PTC names the
+    configuration's system component type (-1 §21.1.1 g). `function` is
     `ttcn3_export::behaviour::FunctionView`. -#}
 {%- import "ttcn3/_types.ttcn.jinja2" as types -%}
+{%- import "ttcn3/_connection.ttcn.jinja2" as connections -%}
 {%- macro call(t) -%}
 {{ t.name }}{% if t.args %}({{ t.args | join(", ") }}){% endif %}
 {%- endmacro -%}
@@ -50,10 +53,10 @@
 {% for c in s.connections %}
 {% if c.when %}
 {{ pad }}  if ({{ c.when }} != null) {
-{{ pad }}    {{ c.operation }}({{ c.left }}:{{ c.left_port }}, {{ c.right }}:{{ c.right_port }});
+{{ pad }}    {{ connections.connection(c) }}
 {{ pad }}  }
 {% else %}
-{{ pad }}  {{ c.operation }}({{ c.left }}:{{ c.left_port }}, {{ c.right }}:{{ c.right_port }});
+{{ pad }}  {{ connections.connection(c) }}
 {% endif %}
 {% endfor %}
 {{ pad }}  {{ s.reference }}.start({{ s.function }}());
@@ -73,7 +76,7 @@
 {% endif %}
 {% endfor %}
 {% endmacro %}
-function {{ function.name }}() runs on {{ function.component }} {
+function {{ function.name }}() runs on {{ function.component }}{% if function.system %} system {{ function.system }}{% endif %} {
 {% for l in function.locals %}
   var {{ types.type_expr(l.type) }} {{ l.name }}{% if l.starts_null %} := null{% endif %};
 {% endfor %}

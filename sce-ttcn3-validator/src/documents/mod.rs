@@ -262,12 +262,30 @@ pub struct Typed {
     pub ty: String,
 }
 
-/// An `<sce:map>` of a configuration.
+/// An `<sce:map>` of a configuration, with each `<sce:map-param>` of it
+/// (docs/adr/0247, D12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Map {
     pub component: String,
     pub port: String,
     pub system_port: String,
+    pub params: Vec<MapParam>,
+}
+
+/// An `<sce:map-param>`: the map parameter it gives, and what it gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapParam {
+    pub name: String,
+    pub given: Given,
+}
+
+/// Where an `<sce:map-param>` reads the value it gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// A literal, as written.
+    Value(String),
+    /// The module parameter of this id.
+    ModuleParameter(String),
 }
 
 /// What a document a rule translates whole writes that its TTCN-3 form is
@@ -289,8 +307,11 @@ pub enum Form {
     },
     /// A template: its type and its formal parameters, in declared order.
     Template { ty: String, parameters: Vec<Typed> },
-    /// A port type: each message, in document order.
-    PortType(Vec<PortMessage>),
+    /// A port type: each message and each map parameter, in document order.
+    PortType {
+        messages: Vec<PortMessage>,
+        map_parameters: Vec<Typed>,
+    },
     /// A configuration: the alias of its MTC's component, and each map.
     Configuration { mtc: String, maps: Vec<Map> },
     /// A codec a document names as a message type, as its record view reads
@@ -450,7 +471,7 @@ impl Document {
     /// one and lists one: a port type lists a type once.
     pub fn octets(&self) -> Option<String> {
         match &self.form {
-            Form::PortType(messages) => messages.iter().find_map(PortMessage::octets),
+            Form::PortType { messages, .. } => messages.iter().find_map(PortMessage::octets),
             _ => None,
         }
     }
@@ -680,7 +701,7 @@ impl Documents {
     /// functions the types module declares (docs/adr/0102, section 1.4).
     pub fn carried_by_a_system_port(&self, document: &Document) -> bool {
         self.system_port_types().any(|port_type| {
-            let Form::PortType(messages) = &port_type.form else {
+            let Form::PortType { messages, .. } = &port_type.form else {
                 return false;
             };
             messages.iter().any(|message| {
@@ -1012,6 +1033,19 @@ fn typed(data: &roxmltree::Node<'_, '_>) -> Typed {
     }
 }
 
+/// `param`, an `<sce:map-param>`, as the parameter it names and the one place
+/// it reads its value (docs/SCE_TEST_PROFILE.md §11.6).
+fn map_param(param: &roxmltree::Node<'_, '_>) -> MapParam {
+    MapParam {
+        name: attribute(param, "name").unwrap_or_default(),
+        given: match attribute(param, "module-parameter") {
+            Some(id) => Given::ModuleParameter(id),
+            // Not trimmed: a text's spaces are its characters.
+            None => Given::Value(param.attribute("value").unwrap_or_default().to_string()),
+        },
+    }
+}
+
 /// What a document a rule translates whole writes, by its kind: an event
 /// schema's fields are the `<data>` of its data model; a template's formal
 /// parameters the `<data sce:direction="in">` with no `expr` of its (§11.4).
@@ -1084,8 +1118,8 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                 .map(typed)
                 .collect(),
         },
-        DocumentKind::TestPortType => Form::PortType(
-            children(root, SCE_NAMESPACE, "message")
+        DocumentKind::TestPortType => Form::PortType {
+            messages: children(root, SCE_NAMESPACE, "message")
                 .iter()
                 .map(|message| PortMessage {
                     direction: attribute(message, "direction").unwrap_or_default(),
@@ -1093,7 +1127,14 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                     max_size: attribute(message, "max-size"),
                 })
                 .collect(),
-        ),
+            map_parameters: children(root, SCE_NAMESPACE, "map-parameter")
+                .iter()
+                .map(|parameter| Typed {
+                    name: attribute(parameter, "id").unwrap_or_default(),
+                    ty: attribute(parameter, "type").unwrap_or_default(),
+                })
+                .collect(),
+        },
         DocumentKind::TestConfiguration => Form::Configuration {
             mtc: children(root, SCE_NAMESPACE, "mtc")
                 .first()
@@ -1105,6 +1146,10 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                     component: attribute(map, "component").unwrap_or_default(),
                     port: attribute(map, "port").unwrap_or_default(),
                     system_port: attribute(map, "system-port").unwrap_or_default(),
+                    params: children(*map, SCE_NAMESPACE, "map-param")
+                        .iter()
+                        .map(map_param)
+                        .collect(),
                 })
                 .collect(),
         },
