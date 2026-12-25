@@ -13,7 +13,9 @@
 //! answers each write once the transaction is durable, which is when the session that handed it
 //! tells its endpoint (step 3) and releases what the checkpoint holds. An acknowledgement of a
 //! durable client's outbox (docs/adr/0109, D10) is handed the same way
-//! ([`Committer::acknowledge`]) and joins the same batches.
+//! ([`Committer::acknowledge`]) and joins the same batches. A caller that has many writes at once,
+//! a pool that stops (docs/adr/0248, D6), hands them together (`Committer::write_together`), so
+//! that one commit takes them all.
 //!
 //! No thread of its own runs it: the first caller that finds no commit going on leads one. It
 //! takes everything handed so far, writes it, answers it, and lets the next caller that finds its
@@ -72,6 +74,16 @@ struct Queue {
     answers: BTreeMap<u64, Decided>,
 }
 
+impl Queue {
+    /// Hand `item` over to the next commit, and the ticket its decision is answered under.
+    fn hand(&mut self, item: Item) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.handed.push((ticket, item));
+        ticket
+    }
+}
+
 /// One item handed to the committer, owned: the caller that handed it waits, and the leader that
 /// writes it may be another thread.
 enum Item {
@@ -89,8 +101,9 @@ enum Item {
     },
 }
 
-/// A [`Write`] as the committer holds it.
-struct HeldWrite {
+/// A [`Write`] as the committer holds it, and as a pool that seals many before it hands any holds
+/// each of them.
+pub(crate) struct HeldWrite {
     /// The state and earliest due of a write that keeps the session; `None` for a removal.
     keep: Option<(Vec<u8>, Option<u64>)>,
     expected_version: u64,
@@ -330,7 +343,9 @@ struct HeldAppend {
 }
 
 impl HeldWrite {
-    fn of(write: &Write<'_>) -> Result<Self, Failure> {
+    /// `write`, held. Refused for one with a fact or an envelope whose bytes are made at its
+    /// position ([`HeldFact::of`]).
+    pub(crate) fn of(write: &Write<'_>) -> Result<Self, Failure> {
         Ok(HeldWrite {
             keep: match write.change {
                 Change::Keep {
@@ -593,16 +608,42 @@ impl Committer {
     /// answer what [`SessionStore::write`] would have answered, once the transaction that holds
     /// it is durable. A write refused for its version or its fence is refused alone.
     pub fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
-        let item = Item::Write {
+        self.write_held(key, HeldWrite::of(write).map_err(WriteError::Failed)?)
+    }
+
+    /// [`Self::write`], of a write already held.
+    pub(crate) fn write_held(&self, key: &str, write: HeldWrite) -> Result<Written, WriteError> {
+        written(self.commit(Item::Write {
             key: key.to_string(),
-            write: Box::new(HeldWrite::of(write).map_err(WriteError::Failed)?),
-        };
-        match self.commit(item)? {
-            Committed::Written(written) => Ok(written),
-            Committed::Acknowledged(_) => Err(WriteError::Failed(Failure::new(
-                "the store answered a write as an acknowledgement",
-            ))),
+            write: Box::new(write),
+        }))
+    }
+
+    /// Commit every one of `writes`, each to the session its key names, in one transaction, with
+    /// whatever else is handed meanwhile, and answer each as [`Self::write`] would, in their order
+    /// (docs/adr/0248, D6).
+    pub(crate) fn write_together(
+        &self,
+        writes: Vec<(String, HeldWrite)>,
+    ) -> Vec<Result<Written, WriteError>> {
+        // Handed with the queue held, so that whichever commit takes one takes them all.
+        let mut queue = lock(&self.queue);
+        let tickets: Vec<u64> = writes
+            .into_iter()
+            .map(|(key, write)| {
+                queue.hand(Item::Write {
+                    key,
+                    write: Box::new(write),
+                })
+            })
+            .collect();
+        let mut answers = Vec::with_capacity(tickets.len());
+        for ticket in tickets {
+            let (back, decided) = self.decision(queue, ticket);
+            queue = back;
+            answers.push(written(decided));
         }
+        answers
     }
 
     /// Commit the acknowledgement of `client`'s outbox through `through` in `incarnation` at
@@ -638,16 +679,23 @@ impl Committer {
         lock(&self.queue).handed.len()
     }
 
-    /// Hand `item` over and wait for its decision: lead a commit whenever none is going on and
-    /// `item` is not answered yet.
+    /// Hand `item` over and wait for its decision.
     fn commit(&self, item: Item) -> Decided {
         let mut queue = lock(&self.queue);
-        let ticket = queue.next_ticket;
-        queue.next_ticket += 1;
-        queue.handed.push((ticket, item));
+        let ticket = queue.hand(item);
+        self.decision(queue, ticket).1
+    }
+
+    /// The decision of the item handed under `ticket`, once there is one: lead a commit whenever
+    /// none is going on and it is not answered yet. Gives `queue` back with it.
+    fn decision<'a>(
+        &'a self,
+        mut queue: MutexGuard<'a, Queue>,
+        ticket: u64,
+    ) -> (MutexGuard<'a, Queue>, Decided) {
         loop {
             if let Some(decided) = queue.answers.remove(&ticket) {
-                return decided;
+                return (queue, decided);
             }
             if queue.leading {
                 queue = self
@@ -802,6 +850,16 @@ impl Committer {
             .iter()
             .map(|_| Err(WriteError::Failed(Failure::of(kind, reason.clone()))))
             .collect()
+    }
+}
+
+/// What the store answered a write that was `decided`.
+fn written(decided: Decided) -> Result<Written, WriteError> {
+    match decided? {
+        Committed::Written(written) => Ok(written),
+        Committed::Acknowledged(_) => Err(WriteError::Failed(Failure::new(
+            "the store answered a write as an acknowledgement",
+        ))),
     }
 }
 
@@ -1049,6 +1107,45 @@ mod tests {
                 other => panic!("a write of a batch that failed gave {other:?}"),
             }
         }
+    }
+
+    /// docs/adr/0248, D6: writes handed together are one transaction, answered in the order they were
+    /// handed in, and one that is refused is refused alone. Red if each is committed by itself
+    /// (`[1, 1, 1]`), or if an answer is given to another's write.
+    #[test]
+    fn writes_handed_together_are_one_commit() {
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let keys = ["a", "fenced", "b"];
+        let fences = keys.map(|key| lease(&store, key).fence);
+        // The process asks again: the earlier grant of this key is fenced out.
+        lease(&store, "fenced");
+        let writes = keys
+            .into_iter()
+            .zip(fences)
+            .map(|(key, fence)| {
+                let write = HeldWrite::of(&Write::put(key.as_bytes(), None, 0, fence));
+                (key.to_string(), write.expect("a write that is held"))
+            })
+            .collect();
+        let answers = committer.write_together(writes);
+        assert_eq!(gated.batches(), vec![3]);
+        let [Ok(a), Err(WriteError::Conflict(Conflict::Fence { .. })), Ok(b)] = answers.as_slice()
+        else {
+            panic!("{answers:?}");
+        };
+        for (key, written) in [("a", a), ("b", b)] {
+            let stored = SessionStore::get(&store, key).expect("a read");
+            let stored = stored.expect("a session that was saved");
+            assert_eq!(
+                (stored.state.as_slice(), stored.version),
+                (key.as_bytes(), written.version)
+            );
+        }
+        assert!(committer.write_together(Vec::new()).is_empty());
+        assert_eq!(gated.batches().len(), 1, "no writes are no commit");
     }
 
     /// docs/adr/0109, D15, `sessions.commit_delay_us`: a leader waits its delay before it takes

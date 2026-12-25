@@ -5,6 +5,7 @@
 //! binding hands it ([`Edge`]), where its sessions send ([`Outgoing`]), and the threads that keep
 //! its time ([`Keeper`]).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -433,18 +434,28 @@ pub(crate) fn keep_running(machine: &dyn Serving, runs: &Runs) {
     }
 }
 
-/// Say what the stop of `name` left unsaved.
+/// Say what the stop of `name` saved and what it left unsaved, one line for each reason.
 pub(crate) fn report_stop(name: &str, report: &StopReport) {
     observe::note(
         Level::Info,
         &format_args!("{name}: {} sessions saved", report.saved.len()),
     );
-    for (_, reason) in &report.not_saved {
+    for (reason, sessions) in unsaved_by_reason(report) {
         observe::note(
             Level::Warning,
-            &format_args!("{name}: a session was not saved: {reason}"),
+            &format_args!("{name}: {sessions} sessions not saved: {reason}"),
         );
     }
+}
+
+/// How many sessions a stop left unsaved for each reason: one whose deadline passed, or whose store
+/// was away, leaves every session it held for the same.
+fn unsaved_by_reason(report: &StopReport) -> BTreeMap<&str, usize> {
+    let mut unsaved = BTreeMap::new();
+    for (_, reason) in &report.not_saved {
+        *unsaved.entry(reason.as_str()).or_default() += 1;
+    }
+    unsaved
 }
 
 #[cfg(test)]
@@ -739,6 +750,20 @@ mod tests {
         }
         let of = |key: &str| sends.iter().filter(|(of, ..)| of == key).count();
         assert_eq!((of("across"), of("live")), (1, 6), "{sends:?}");
+    }
+
+    /// A stop that left many sessions unsaved for one reason is told of with one line. Red while each
+    /// session is one.
+    #[test]
+    fn what_a_stop_left_unsaved_is_counted_by_its_reason() {
+        let not_saved = [("a", "late"), ("b", "refused"), ("c", "late")]
+            .map(|(key, reason)| (key.to_string(), reason.to_string()));
+        let report = StopReport {
+            saved: vec!["d".to_string()],
+            not_saved: not_saved.to_vec(),
+        };
+        let counted: Vec<(&str, usize)> = unsaved_by_reason(&report).into_iter().collect();
+        assert_eq!(counted, [("late", 2), ("refused", 1)]);
     }
 
     /// A store in memory that a test takes away: each call a session's run writes by then fails, as

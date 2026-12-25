@@ -620,6 +620,9 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   sync for each thousand. A lease refused as lost leaves the others of its transaction renewed. A transaction that
   fails renews none of them and is told once (`PoolError::Store` with no key). It ends the pass when the store was away,
   and the next call asks again.
+- **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
+  gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
+  ends.
 - **Its layout.** The database's `user_version` names the layout, `22` today. A file of layout `1` to `21` is brought to
   `22` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
@@ -871,18 +874,25 @@ leaves before the checkpoint that holds it is durable. So, when the process stop
 
 ### 4.1 Stopping in order
 
-An orderly stop leaves only clean checkpoints, so the next start raises no `restored` and has nothing to recover
-(ADR 0109, D10; SCE_MESH.md sections 14.4 and 22.4). It is two calls, the server's first: `HttpsServer::stop(within)`
-accepts no connection more, answers every new exchange `503` with `Retry-After` (the clients send again to whatever
-serves next), answers every held exchange at once with what its mailbox holds, and waits for the exchanges in flight
-to end; `Pool::stop(deadline)` admits nothing more, runs what each session's inbox holds, waits for a run another
-thread is in the middle of, saves every session as a clean checkpoint, and releases its leases. It answers a report:
-`saved`, and `not_saved` with the reason of each (a run still going at the deadline, a write that failed, a lease
-lost); a session not saved restores as after a crash, so report them.
+An orderly stop leaves only clean checkpoints, so the next start raises no `restored` and has nothing to recover (ADR
+0109, D10; ADR 0248, D6; SCE_MESH.md sections 14.4 and 22.4). It is two calls, the server's first:
+`HttpsServer::stop(within)` accepts no connection more, answers every new exchange `503` with `Retry-After` (the
+clients send again to whatever serves next), answers every held exchange at once with what its mailbox holds, and waits
+for the exchanges in flight to end; `Pool::stop(deadline)` admits nothing more, runs what each session's inbox holds,
+saves every session as a clean checkpoint, and releases its lease. A session another thread runs is saved once its run
+ended, and holds up no other.
+
+`Pool::stop` reads its deadline before each run and before each transaction of saves, which holds up to 250 sessions
+and is followed by one that releases their leases. Past the deadline it finishes what the store was asked for, and
+saves nothing more. `N` sessions take `N / 125` commits, beside the time to write them: with a commit of 15 ms and 0.1
+ms a session, 10,000 sessions take some 2 s. A store that is away (section 3) ends the stop's runs after one wait, and
+its saves after one more. It answers a report: `saved`, and `not_saved` with the reason of each (the deadline passed, a
+run still going, the store away or the checkpoint refused, a lease lost); a session not saved restores as after a
+crash, so report them. The sessions the deadline or the store cut off share one reason: count them by it.
 
 A generated server does both at `SIGTERM` or an interrupt, within the `stop_within_ms` its deployment declares: its
 addresses have half of it to end what is in flight, and the pools have what is left to save their sessions. It writes
-how many sessions it saved and how many it could not, with the reason of each and never its key, and exits with 0.
+how many sessions it saved, and how many it could not for each reason, never a key, and exits with 0.
 
 In a program written by hand, catching the signal is the program's. On Unix a service manager sends `SIGTERM` and waits
 before `SIGKILL` (systemd's `TimeoutStopSec=`, 90 s by default; Kubernetes' `terminationGracePeriodSeconds`, 30 s):
@@ -901,8 +911,12 @@ let report = tokio::task::spawn_blocking({
     move || pool.stop(deadline)
 })
 .await?;
-for (key, reason) in &report.not_saved {
-    eprintln!("not saved: {key}: {reason}");
+let mut not_saved = std::collections::BTreeMap::new();
+for (_, reason) in &report.not_saved {
+    *not_saved.entry(reason).or_insert(0) += 1;
+}
+for (reason, sessions) in not_saved {
+    eprintln!("{sessions} sessions not saved: {reason}");
 }
 ```
 

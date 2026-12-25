@@ -15,6 +15,9 @@ pub(super) const BOUND_MS: u64 = 100;
 /// What a store that is away says.
 const AWAY: &str = "it did not answer within its bound";
 
+/// How long a stop is given that is to end by itself.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// A store that can be away, or refuse chosen sessions. It is a store in memory otherwise.
 pub(super) struct Fickle {
     inner: MemoryStore,
@@ -420,6 +423,86 @@ fn a_session_the_store_refuses_does_not_keep_another_from_making_room() {
     let (waited, _) = held.waits(|| deliver(&held.pool, join("r3", 3)));
     assert_eq!(waited, 0);
     assert_eq!(held.live(&["r1", "r2", "r3"]), [true, false, true]);
+}
+
+/// A stop waits for a store that is away once for its runs and once for its saves, however many
+/// sessions the pool holds: each session is then let go of unsaved, all for the one reason, which
+/// the host is told once more of the transaction (docs/adr/0248, D6). Red while the stop waits once
+/// a session, and if the store is asked again for a write of a batch it was away for.
+#[test]
+fn a_stop_waits_once_for_its_runs_and_once_for_its_saves() {
+    for (posted, waits) in [(&[][..], 1), (&["r1", "r2"][..], 2)] {
+        let held = Held::new(ROOMS, &["r1", "r2", "r3"]);
+        for (n, room) in (4..).zip(posted) {
+            let key = held.pool.receive("client", join(room, n));
+            assert_eq!(key.as_deref(), Some(*room));
+        }
+        held.store.go(true);
+        let (waited, report) = held.waits(|| held.pool.stop(Instant::now() + PATIENCE));
+        assert_eq!(waited, waits, "with {posted:?} to run");
+        assert!(report.saved.is_empty(), "{:?}", report.saved);
+        let (rooms, reasons): (Vec<&str>, BTreeSet<&str>) = report
+            .not_saved
+            .iter()
+            .map(|(room, reason)| (room.as_str(), reason.as_str()))
+            .unzip();
+        assert_eq!(rooms, ["r1", "r2", "r3"]);
+        let reasons: Vec<&str> = reasons.into_iter().collect();
+        assert!(
+            matches!(reasons.as_slice(), [reason] if reason.contains(AWAY)),
+            "{reasons:?}"
+        );
+        let errors = held.pool.take_errors();
+        let told = errors
+            .iter()
+            .filter(|error| matches!(error, PoolError::Store { key: None, .. }))
+            .count();
+        assert_eq!(told, 1, "told once of the saves: {errors:?}");
+        assert_eq!(held.live(&["r1", "r2", "r3"]), [false; 3]);
+    }
+}
+
+/// Sessions that were saved are, whether or not the store then takes their leases back, which is
+/// asked for once: the leases run out by themselves. Red while each lease is waited for.
+#[test]
+fn the_leases_of_a_stop_are_asked_for_once() {
+    let held = Held::new(ROOMS, &["r1", "r2", "r3"]);
+    held.store.away_at_release.store(true, Ordering::SeqCst);
+    let (waited, report) = held.waits(|| held.pool.stop(Instant::now() + PATIENCE));
+    assert_eq!(waited, 1);
+    assert_eq!(report.saved, ["r1", "r2", "r3"], "{:?}", report.not_saved);
+    let errors = held.pool.take_errors();
+    assert!(
+        matches!(errors.as_slice(), [PoolError::Store { key: None, .. }]),
+        "told once: {errors:?}"
+    );
+}
+
+/// A session the store refuses to save is named with its reason, and the others are saved. Its lease
+/// is given back with theirs, since this process serves its key no more: the next restores it at
+/// once from its last durable checkpoint. Red if the refusal ends the saves, or if the key waits for
+/// the lease to run out.
+#[test]
+fn a_stop_gives_back_the_lease_of_a_session_the_store_refuses() {
+    let held = Held::new(ROOMS, &["r1", "r2", "r3"]);
+    held.store.refuse(&["r2"]);
+    let (waited, report) = held.waits(|| held.pool.stop(Instant::now() + PATIENCE));
+    assert_eq!(waited, 0);
+    assert_eq!(report.saved, ["r1", "r3"]);
+    assert_eq!(
+        report.not_saved,
+        [(
+            "r2".to_string(),
+            "the store refused its checkpoint".to_string()
+        )]
+    );
+    for room in ["r1", "r2", "r3"] {
+        let taken = held
+            .store
+            .inner
+            .acquire(room, "p2", LEASE_TTL_MS, held.clock.at());
+        assert!(taken.is_ok(), "{room}: {taken:?}");
+    }
 }
 
 /// The rooms, whose clients `names` are each reached over a binding with an outbox of its own.
