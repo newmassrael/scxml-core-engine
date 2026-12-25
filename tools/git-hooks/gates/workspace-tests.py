@@ -23,11 +23,10 @@
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # What the lane sets for the run inside: every harness tool required
-    # rather than skipped, and the test artifacts without DWARF, which kept
-    # the lane inside the runner's disk.
-    "container_env": ["SCE_REQUIRE_TOOLS", "CARGO_PROFILE_DEV_DEBUG",
-                      "CARGO_PROFILE_TEST_DEBUG", "CARGO_PROFILE_DEV_STRIP",
-                      "CARGO_PROFILE_TEST_STRIP", "CARGO_INCREMENTAL"],
+    # rather than skipped. The test artifacts without DWARF, which kept the
+    # lane inside the runner's disk, go in as every image's build settings do
+    # (`BUILD_ENV` in scripts/gate).
+    "container_env": ["SCE_REQUIRE_TOOLS"],
     # Run whole it is the longest unit of a landing after cpp-suite-wasm
     # (1363 s), and its script already runs one shard of itself when
     # SCE_WORKSPACE_SHARD names `k/N`, as the lane's four jobs do. A plan

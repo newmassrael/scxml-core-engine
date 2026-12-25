@@ -159,7 +159,11 @@ PARALLELISM_SCRIPT = 1
 # 2026-11-04 (4.98 GB), and in landing item 974 the units of
 # `formal-isolation` and `formal-parse`, each asking for the 5 of the largest
 # figure it runs, ran out of memory while the cold build in their image ran:
-# the first reached its four-hour deadline, and the second was starved.
+# the first reached its four-hour deadline, and the second was starved. Both
+# readings are of `codegen-build`, which runs in no image. An image was not
+# handed bx's build settings until 2026-12-25, and the build there took more:
+# `formal-isolation` of landing item 1026 held 19.2 GiB of anonymous memory.
+# With them (`BUILD_ENV` in scripts/gate) the two are one build.
 PEAK_GENERATOR_BUILD = 12
 
 # A gate whose entry says `"inputs": INPUTS_ARE_TRIGGERS` is keyed on its

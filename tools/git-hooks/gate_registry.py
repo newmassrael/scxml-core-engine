@@ -1372,6 +1372,12 @@ CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
 # What it holds to give cargo in the image the jobs the unit was given: cargo
 # reads neither `BX_GRANT_CORES` nor a jobserver outside the container.
 CONTAINER_JOBS_MARK = 'CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(sce_build_jobs_value)}'
+# The build settings the runner hands every image (`BUILD_ENV` in scripts/gate,
+# where their cost is measured), and what `gate_in_container` holds to hand them.
+CONTAINER_BUILD_ENV = ("CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG",
+                       "CARGO_PROFILE_TEST_DEBUG", "CARGO_PROFILE_DEV_STRIP",
+                       "CARGO_PROFILE_TEST_STRIP")
+CONTAINER_BUILD_ENV_MARK = '"${BUILD_ENV[@]}"'
 # What `gate_in_container` holds to start a gate's image with the arguments its
 # entry asks for (`gate_table.py container-options`): the question, and the
 # arguments on the `docker run` line.
@@ -9329,6 +9335,23 @@ def self_test(repo_root: Path) -> int:
                 f"holds {CONTAINER_JOBS_MARK!r}: a cargo in the image would start "
                 f"a job for every processor of the machine, not the jobs the "
                 f"unit was given")
+        # a-gate-in-an-image-builds-with-this-run's-settings. The array names
+        # the settings, the runner hands them in, and no entry names one again.
+        named = re.search(r"^BUILD_ENV=\(([^)]*)\)", runner_text, re.M)
+        if named is None or tuple(named.group(1).split()) != CONTAINER_BUILD_ENV \
+                or CONTAINER_BUILD_ENV_MARK not in in_container.group(1):
+            failures.append(
+                f"container: scripts/gate no longer hands every image the build "
+                f"settings {list(CONTAINER_BUILD_ENV)} (BUILD_ENV): a gate in an "
+                f"image would build the generator with whole DWARF and "
+                f"incrementally, whatever this run builds with")
+        for slug, spec in sorted(GATES.items()):
+            again = sorted(set(spec.get("container_env") or [])
+                           & set(CONTAINER_BUILD_ENV))
+            if again:
+                failures.append(
+                    f"container_env: {slug} names {again}, which the runner "
+                    f"hands every image (BUILD_ENV in scripts/gate)")
 
     # a-gate-in-an-image-is-handed-what-its-lane-sets. A name in
     # `container_env` is a variable spelled as one, of a gate that runs in an

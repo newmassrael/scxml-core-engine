@@ -855,6 +855,15 @@ gate_image() {
 # CMAKE_CXX_COMPILER_LAUNCHER, EM_COMPILER_WRAPPER) cross too, renamed to the
 # sccache mounted inside (`RUNNER_WRAPPERS`, `gate_in_container`).
 RUNNER_ENV=(BX_GRANT_CORES BX_GRANT_MEM_MB SCE_GATE_NO_FAIL_FAST GITHUB_ACTIONS CI)
+# How much a build leaves for a debugger and for the next build, where this run
+# says so: bx sets it for every remote run and the workspace lane for its own.
+# A gate on this machine builds with it; one in an image would lose it there and
+# build the generator with whole DWARF and incrementally. MEASURED 2026-12-25,
+# a cold `cargo build --bin sce-codegen` on one build machine with 3 job slots:
+# 760 s, 11.2 GB in its largest rustc and 9.0 GB of target without them, 464 s,
+# 8.7 GB and 2.0 GB with bx's (line tables only, not incremental).
+BUILD_ENV=(CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
+           CARGO_PROFILE_DEV_STRIP CARGO_PROFILE_TEST_STRIP)
 # What a run by hand that records again sets for every gate ("A run that records
 # again" above), handed into an image as `RUNNER_ENV` is: a gate on this machine
 # sees it in its environment, and one in an image would otherwise lose it there.
@@ -904,9 +913,9 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 #
 # The image starts from an environment of its own, so a variable crosses into
 # it only by name. What the runner and the machine set for every gate is
-# `RUNNER_ENV` (below); what a lane sets for one gate is the gate's
-# `container_env` (gate_table.py `container-env`); and the gate's part goes
-# in as `--shard`, which the runner inside checks. Nothing else of this
+# `RUNNER_ENV` and `BUILD_ENV` (above); what a lane sets for one gate is the
+# gate's `container_env` (gate_table.py `container-env`); and the gate's part
+# goes in as `--shard`, which the runner inside checks. Nothing else of this
 # machine's environment crosses: a path in it would name this machine.
 #
 # The uid follows the daemon (bx's rule for containers on fleet machines,
@@ -1144,7 +1153,7 @@ gate_in_container() {
     inner+=("$slug")
     # `-e NAME` with no value passes NAME only where this run has it set, so a
     # variable the lane left unset stays unset inside.
-    for name in "${RUNNER_ENV[@]}" "${RECORDING_ENV[@]}"; do
+    for name in "${RUNNER_ENV[@]}" "${BUILD_ENV[@]}" "${RECORDING_ENV[@]}"; do
         handed+=(-e "$name")
     done
     # Cargo reads its job count from CARGO_BUILD_JOBS and knows nothing of
