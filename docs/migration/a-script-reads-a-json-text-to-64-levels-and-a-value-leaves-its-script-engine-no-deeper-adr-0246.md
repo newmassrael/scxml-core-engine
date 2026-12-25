@@ -27,6 +27,8 @@ One for each script engine.
 - **Rust**: `evaluate_expression` and `get_variable` of the Lua engine answer `ScriptError::RuntimeError` for such a value,
   and `execute_script` answers `ScriptValue::Undefined` for a script that ran and completed with one. A function given to
   `register_global_function` or `bind_native_object` is not called with one; the script that called it meets an error.
+- **Go**: `EvaluateExpression` and `GetVariable` of the Lua engine answer an error for such a value. Before, one the Lua
+  stack held came back at any depth.
 - **Kotlin**: a value a `<param>`, a `namelist` name or a `<donedata>` carries is copied out of the engine where it is
   evaluated, by `StateMachineEngine.carriedOut`, which generated machines now call: compile a regenerated machine with
   the runtime of the same release. An `<invoke namelist>` name whose value does not leave starts no child, as one that

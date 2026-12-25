@@ -695,6 +695,11 @@ func setDocumentGlobal(l *lua.State, name string) error {
 // popGoValue converts the value on top of the stack to a Go value, and pops
 // it.
 //
+// A value that opens a table inside sce.JSONMaxDepth others, as one that holds
+// itself does, is an error: a value leaves its session to become JSON text or
+// another session's data, and no runtime reads either back past the bound
+// (docs/adr/0246, D2).
+//
 // Converting a table asks its metamethods — `__len`, `__index`, `__pairs` —
 // because a system variable is a read-only view whose own table is empty, and
 // a metamethod can raise. The conversion runs inside a protected call, so a
@@ -702,7 +707,7 @@ func setDocumentGlobal(l *lua.State, name string) error {
 func (e *LuaEngine) popGoValue(l *lua.State) (interface{}, error) {
 	var result interface{}
 	l.PushGoFunction(func(l *lua.State) int {
-		result = e.luaToGo(l, 1)
+		result = e.luaToGo(l, 1, 0)
 		return 0
 	})
 	l.Insert(-2) // converter, value
@@ -713,7 +718,8 @@ func (e *LuaEngine) popGoValue(l *lua.State) (interface{}, error) {
 	return result, nil
 }
 
-// luaToGo converts a Lua stack value to a Go interface{}.
+// luaToGo converts a Lua stack value to a Go interface{}. The value stands in
+// standsIn tables of the one that is converted.
 //
 // The value's TYPE is what decides, not what it could be converted to.
 // `IsNumber` answers true for a string that parses as one — that is Lua's
@@ -723,7 +729,7 @@ func (e *LuaEngine) popGoValue(l *lua.State) (interface{}, error) {
 // `1 + ”` is the string "1" in ECMAScript, and a host that receives 1 cannot
 // tell it from arithmetic. Measured 2026-08-16 against
 // `tests/ecmascript/ecma262_semantics.json`, which is also where it is pinned.
-func (e *LuaEngine) luaToGo(l *lua.State, idx int) interface{} {
+func (e *LuaEngine) luaToGo(l *lua.State, idx, standsIn int) interface{} {
 	switch l.TypeOf(idx) {
 	case lua.TypeBoolean:
 		return l.ToBoolean(idx)
@@ -739,7 +745,7 @@ func (e *LuaEngine) luaToGo(l *lua.State, idx int) interface{} {
 		s, _ := l.ToString(idx)
 		return s
 	case lua.TypeTable:
-		return e.luaTableToGo(l, idx)
+		return e.luaTableToGo(l, idx, standsIn)
 	default:
 		// Nil, none, and the value kinds the datamodel cannot carry.
 		return nil
@@ -752,7 +758,11 @@ func (e *LuaEngine) luaToGo(l *lua.State, idx int) interface{} {
 // raw. A system variable is bound as a read-only view whose own table is
 // empty (§scxml-5.10, `_scxml_bind_system`), so a raw walk of `_event` or
 // `_ioprocessors` answered an empty map.
-func (e *LuaEngine) luaTableToGo(l *lua.State, idx int) interface{} {
+func (e *LuaEngine) luaTableToGo(l *lua.State, idx, standsIn int) interface{} {
+	if standsIn >= sce.JSONMaxDepth {
+		lua.Errorf(l, "the value nests deeper than the %d levels a value leaves its script engine at, or holds itself",
+			sce.JSONMaxDepth)
+	}
 	idx = l.AbsIndex(idx)
 	// Six slots per level of nesting: the pairs walk holds the iterator, its
 	// state and control, a key, a value and a copy of the key.
@@ -770,7 +780,7 @@ func (e *LuaEngine) luaTableToGo(l *lua.State, idx int) interface{} {
 		for i := 1; i <= length; i++ {
 			l.PushInteger(i)
 			l.Table(idx)
-			result[i-1] = e.luaToGo(l, -1)
+			result[i-1] = e.luaToGo(l, -1, standsIn+1)
 			l.Pop(1)
 		}
 		return result
@@ -785,7 +795,7 @@ func (e *LuaEngine) luaTableToGo(l *lua.State, idx int) interface{} {
 		key, ok := l.ToString(-1)
 		l.Pop(1)
 		if ok {
-			result[key] = e.luaToGo(l, -1)
+			result[key] = e.luaToGo(l, -1, standsIn+1)
 		}
 	})
 	return result
