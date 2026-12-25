@@ -783,7 +783,7 @@
 
 {% macro lua_eval_donedata_content(lua) %}
     if (luaL_dostring(sm->L,
-        "_sce_donedata = ({{ lua | escape_c }})") != 0) {
+        "_sce_donedata = _sce_engine.JSON._carried_out(({{ lua | escape_c }}))") != 0) {
         lua_pop(sm->L, 1);
         (void)luaL_dostring(sm->L, "_sce_donedata = nil");
         {{ csym_prefix }}{{ model.name }}_raise_platform_error(
@@ -825,7 +825,7 @@
           "if _base and not _scxml_declared[_base] and _G[_base] == nil then "
             "_sce_engine.error('ReferenceError: ' .. _base .. ' is not defined') "
           "end; "
-          "_sce_donedata[\"{{ param_name | escape_lua | escape_c }}\"] = ({{ chosen_expr | to_lua_expr | escape_c }}) "
+          "_sce_donedata[\"{{ param_name | escape_lua | escape_c }}\"] = _sce_engine.JSON._carried_out(({{ chosen_expr | to_lua_expr | escape_c }})) "
         "end") != 0) {
         lua_pop(sm->L, 1);
         {{ csym_prefix }}{{ model.name }}_raise_platform_error(
@@ -933,6 +933,9 @@
         "  return _sce_engine.tostring(v)\n"
         "end\n"
 {% endmacro %}
+{# `JSON._carried_out`, which the evaluators below ask around the expression,
+   fails one whose value nests past the depth a value leaves its engine at
+   (docs/adr/0246, D2), before the value is recorded or rendered. #}
 {# `record_as`, when given, is the name the evaluated value is also kept under
    in `_sce_invoke_pairs`, as the data model holds it: a host-run `<invoke>`
    reads its request's event data (the pairs as JSON) from that table, so the
@@ -974,11 +977,11 @@
     if (luaL_dostring(sm->L,
 {{ lua_wire_string_fn() }}
 {% if record_as %}
-        "local v = ({{ expr | to_lua_expr | escape_c }})\n"
+        "local v = _sce_engine.JSON._carried_out(({{ expr | to_lua_expr | escape_c }}))\n"
         {{ lua_record_pair(record_as) }}
         "return _w(v)") == 0) {
 {% else %}
-        "return _w(({{ expr | to_lua_expr | escape_c }}))") == 0) {
+        "return _w(_sce_engine.JSON._carried_out(({{ expr | to_lua_expr | escape_c }})))") == 0) {
 {% endif %}
         size_t _wire_len = 0u;
         const char *_wire_str = lua_tolstring(sm->L, -1, &_wire_len);
@@ -1087,7 +1090,7 @@
           "_G['{{ var_name | escape_c }}'] == nil then "
           "_sce_engine.error('namelist variable not declared: {{ var_name | escape_c }}') "
         "end\n"
-        "local v = ({{ var_name | escape_c }})\n"
+        "local v = _sce_engine.JSON._carried_out(({{ var_name | escape_c }}))\n"
 {% if record_as %}
         {{ lua_record_pair(record_as) }}
 {% endif %}

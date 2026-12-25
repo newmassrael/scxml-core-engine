@@ -2450,6 +2450,14 @@ name = "a_c11_machine_sizes_its_event_data_slot"
 path = "tests/a_c11_machine_sizes_its_event_data_slot.rs"
 required-features = ["cli"]
 
+# A value that generated C11 or Swift writes out of the data model stands within the bound a
+# value leaves its script engine at (docs/adr/0246, D2). It runs `sce-codegen`, so it carries
+# the `cli` gate.
+[[test]]
+name = "a_value_written_inside_its_engine_leaves_it_to_a_bound"
+path = "tests/a_value_written_inside_its_engine_leaves_it_to_a_bound.rs"
+required-features = ["cli"]
+
 # A unit of the one C11 engine an image links holds nothing the image's machine
 # never calls (docs/adr/0224, section 3, as amended 2026-12-14), read from the
 # machines the c11-mcu gate weighs. It runs `sce-codegen`, so it carries the

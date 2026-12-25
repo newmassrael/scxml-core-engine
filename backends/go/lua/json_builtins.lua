@@ -480,3 +480,33 @@ function JSON.parse(s)
     return value
 end
 
+
+-- A value as it leaves this engine: `v` itself, or an error for one whose
+-- containers nest past the depth a text is read to, which one that holds itself
+-- does (docs/adr/0246, D2). The error fails the evaluation the value was made
+-- for, so the document meets `error.execution` where the value left and no
+-- reader meets a text it refuses.
+--
+-- For the engines whose values leave as text `JSON.stringify` wrote in here,
+-- C11's and Swift's: the generated chunk asks this around the expression. The
+-- others copy a value out in their host's language and count there, under the
+-- same sentence.
+function JSON._carried_out(v)
+    if not _sce_engine.JSON._nests_within(v, 0) then
+        _sce_engine.error("the value nests deeper than the " .. _sce_engine.JSON._MAX_DEPTH
+            .. " levels a value leaves its script engine at, or holds itself")
+    end
+    return v
+end
+
+-- Whether no container of `v`, which stands in `stands_in` others, stands in
+-- as many as the bound. The walk goes no deeper than that, so a value that holds
+-- itself ends it like any other.
+function JSON._nests_within(v, stands_in)
+    if _sce_engine.type(v) ~= "table" then return true end
+    if stands_in >= _sce_engine.JSON._MAX_DEPTH then return false end
+    for _, member in _sce_engine.pairs(v) do
+        if not _sce_engine.JSON._nests_within(member, stands_in + 1) then return false end
+    end
+    return true
+end

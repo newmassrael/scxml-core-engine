@@ -93,7 +93,9 @@
 {# Evaluate a `<send>`'s namelist and `<param>`s once, in document order, into
    the pairs `_sce_send_pairs` of `sm->L`, each a name and its value: what the
    JSON payload is serialised from, and what a request that carries its pairs
-   as text reads them from. #}
+   as text reads them from. `JSON._carried_out` fails the evaluation of a value
+   that nests past what any receiver reads (docs/adr/0246, D2): this lane writes
+   its values as text inside the engine, so the bound stands in the chunk. #}
 {% macro send_pairs_gather(params, namelist, csym_prefix, machine) %}
                 (void)luaL_dostring(sm->L, "_sce_send_pairs = {}");
 {% for var_name in (namelist or '').split() %}
@@ -104,7 +106,8 @@
                     "if not _scxml_declared['{{ var_name | escape_lua | escape_c }}'] and "
                       "_G['{{ var_name | escape_lua | escape_c }}'] == nil then "
                       "_sce_engine.error('namelist variable not declared') end; "
-                    "_sce_engine.table.insert(_sce_send_pairs, {'{{ var_name | escape_lua | escape_c }}', ({{ var_name }})})") != 0) {
+                    "_sce_engine.table.insert(_sce_send_pairs, {'{{ var_name | escape_lua | escape_c }}', "
+                    "_sce_engine.JSON._carried_out(({{ var_name }}))})") != 0) {
                     lua_pop(sm->L, 1);
                     {{ csym_prefix }}{{ machine }}_raise_platform_error(
                         sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
@@ -125,7 +128,8 @@
                 _param_failed = true;
 {% else %}
                 if (luaL_dostring(sm->L,
-                    "_sce_engine.table.insert(_sce_send_pairs, {\"{{ param.name | escape_lua | escape_c }}\", ({{ (param.expr if param.expr else param.location) | to_lua_expr | escape_c }})})") != 0) {
+                    "_sce_engine.table.insert(_sce_send_pairs, {\"{{ param.name | escape_lua | escape_c }}\", "
+                    "_sce_engine.JSON._carried_out(({{ (param.expr if param.expr else param.location) | to_lua_expr | escape_c }}))})") != 0) {
                     lua_pop(sm->L, 1);
                     /* W3C SCXML 5.7.1: report the failure and ignore the name
                        and value. */
@@ -433,7 +437,7 @@
                 }
 {% elif action.contentexpr %}
                 if (luaL_dostring(sm->L,
-                    "return _sce_engine.JSON.stringify(({{ action.contentexpr | to_lua_expr | escape_c }}))") != 0) {
+                    "return _sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({{ action.contentexpr | to_lua_expr | escape_c }})))") != 0) {
                     lua_pop(sm->L, 1);
                     {{ csym_prefix }}{{ machine }}_raise_platform_error(
                         sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
@@ -454,7 +458,7 @@
                 }
 {% else %}
                 if (luaL_dostring(sm->L,
-                    "return _sce_engine.JSON.stringify(({{ action.content | to_lua_data_content | escape_c }}))") != 0) {
+                    "return _sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({{ action.content | to_lua_data_content | escape_c }})))") != 0) {
                     lua_pop(sm->L, 1);
                     {{ csym_prefix }}{{ machine }}_raise_platform_error(
                         sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,

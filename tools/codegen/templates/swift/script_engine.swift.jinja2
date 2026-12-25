@@ -285,10 +285,13 @@
     /// W3C SCXML 5.7.1, 5.6.2: the value of an expression, already lowered to Lua, as JSON text, which
     /// keeps its type: a number stays one and an object keeps its shape, so a receiver reading
     /// `_event.data.value === 42` finds 42. A value ECMAScript cannot write as JSON (`undefined`, a
-    /// function) is `null`, and an expression that cannot be run is nil (the caller's `error.execution`).
+    /// function) is `null`, and an expression that cannot be run is nil (the caller's `error.execution`),
+    /// as is one whose value nests past the depth a value leaves its script engine at
+    /// (`JSON._carried_out`, docs/adr/0246, D2).
     private func evaluateJSON(_ expression: String) -> String? {
         do {
-            if case .string(let text) = try scriptSession.evaluate("_sce_engine.JSON.stringify(\(expression))", name: "=value") {
+            if case .string(let text) = try scriptSession.evaluate(
+                "_sce_engine.JSON.stringify(_sce_engine.JSON._carried_out((\(expression))))", name: "=value") {
                 return text
             }
             return "null"
@@ -306,7 +309,8 @@
         do {
             // One evaluation: an expression with a side effect (`n++`) must run once, so its value
             // is kept in a global the kind and the value are then read from.
-            try session.defineGlobal("_scxml_seed_value", as: expression, chunkName: "=seed")
+            try session.defineGlobal(
+                "_scxml_seed_value", as: "_sce_engine.JSON._carried_out((\(expression)))", chunkName: "=seed")
             defer { try? session.setGlobal("_scxml_seed_value", .nilValue) }
             let kind = try session.evaluate("_sce_engine.type(_scxml_seed_value)", name: "=seed")
             if case .string(let name) = kind, ["boolean", "number", "string"].contains(name) {
@@ -334,7 +338,8 @@
     private func evaluateWire(_ expression: String) -> (text: String, json: String)? {
         let session = scriptSession
         do {
-            try session.defineGlobal("_scxml_wire_value", as: expression, chunkName: "=wire")
+            try session.defineGlobal(
+                "_scxml_wire_value", as: "_sce_engine.JSON._carried_out((\(expression)))", chunkName: "=wire")
             defer { try? session.setGlobal("_scxml_wire_value", .nilValue) }
             guard case .string(let text) = try session.evaluate("_scxml_tostring(_scxml_wire_value)", name: "=wire") else {
                 return nil

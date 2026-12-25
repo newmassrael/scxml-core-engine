@@ -276,3 +276,55 @@ fn the_c11_embed_chunks_write_a_float_as_ecmascript_spells_it() {
         disagreements.join("\n")
     );
 }
+
+/// A value leaves the engine of a C11 or a Swift machine, whose generated chunks write it
+/// as text in here, no deeper than any runtime reads a text (docs/adr/0246, D2).
+///
+/// The question is asked of the chunk-loaded interpreter, as the generated chunk asks it:
+/// around the expression, inside the writer. A value at the bound is written; one level
+/// more, a level reached beside shallower ones, and a value that holds itself each fail
+/// the evaluation, and the sentence names the bound.
+#[test]
+fn a_value_is_written_out_of_the_engine_to_the_bound() {
+    use sce_rust_runtime::json::MAX_DEPTH;
+    use sce_rust_runtime::scripting::{IScriptEngine, ScriptValue};
+
+    let session = "c11-embed-depth";
+    let engine = an_engine_loaded_the_way_c11_loads_the_assets(session);
+    engine
+        .execute_script(
+            session,
+            "function nested(levels) local v = 1; for _ = 1, levels do v = {v} end; return v end \
+             held = {}; held.self = held",
+        )
+        .expect("the values are made");
+    let written = |value: &str| {
+        engine.evaluate_expression(
+            session,
+            &format!("_sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({value})))"),
+        )
+    };
+    let text = |levels: usize| "[".repeat(levels) + "1" + &"]".repeat(levels);
+
+    for levels in [0, 1, MAX_DEPTH] {
+        assert_eq!(
+            written(&format!("nested({levels})")).expect("a value within the bound is written"),
+            ScriptValue::String(text(levels)),
+            "{levels} levels"
+        );
+    }
+    for past in [
+        format!("nested({})", MAX_DEPTH + 1),
+        format!("{{1, {{2}}, {{a = nested({MAX_DEPTH})}}}}"),
+        "held".to_string(),
+    ] {
+        let refused = written(&past).expect_err("a value past the bound is not written");
+        assert!(
+            refused.to_string().contains(&format!(
+                "the value nests deeper than the {MAX_DEPTH} levels a value leaves its script \
+                 engine at, or holds itself"
+            )),
+            "`{past}` is refused for another reason: {refused}"
+        );
+    }
+}
