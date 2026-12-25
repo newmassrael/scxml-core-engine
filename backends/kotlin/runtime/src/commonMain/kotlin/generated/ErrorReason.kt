@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
+// source-hash: 45e33b4ba8c4d86f3bbdd5008851278047c03ad2425719904549bcea99a0083f
 // source: error_reason.scxml
 // SCE-MAP: error_reason.scxml:71 :: _forge_body
 
@@ -10,9 +10,9 @@
 package com.sce.generated.error_reason
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x81f734c3724e47c4uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x45e33b4ba8c4d86fuL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_81f734c3724e47c4: ULong = 0x81f734c3724e47c4uL
+const val SCE_DOCUMENT_DIGEST_45e33b4ba8c4d86f: ULong = 0x45e33b4ba8c4d86fuL
 
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class ErrorReason(val raw: UByte) {
@@ -56,6 +56,7 @@ enum class ErrorReason(val raw: UByte) {
     CAUSAL_VIEW_MISMATCH(83u.toUByte()),
     RESPONSE_UNAUTHENTICATED(84u.toUByte()),
     OUTCOME_UNKNOWN(85u.toUByte()),
+    SEND_REFUSED(86u.toUByte()),
     STALE_LINK(112u.toUByte()),
     POOL_EXHAUSTED(113u.toUByte()),
     PAST_LIMIT(114u.toUByte()),
@@ -107,6 +108,7 @@ enum class ErrorReason(val raw: UByte) {
         CAUSAL_VIEW_MISMATCH -> "causalViewMismatch"
         RESPONSE_UNAUTHENTICATED -> "responseUnauthenticated"
         OUTCOME_UNKNOWN -> "outcomeUnknown"
+        SEND_REFUSED -> "sendRefused"
         STALE_LINK -> "staleLink"
         POOL_EXHAUSTED -> "poolExhausted"
         PAST_LIMIT -> "pastLimit"

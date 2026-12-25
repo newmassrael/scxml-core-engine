@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
+// source-hash: 45e33b4ba8c4d86f3bbdd5008851278047c03ad2425719904549bcea99a0083f
 // source: error_reason.scxml
 // SCE-MAP: error_reason.scxml:71 :: _forge_body
 
@@ -13,7 +13,7 @@ import "github.com/newmassrael/sce-forge-runtime/optional"
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x81f734c3724e47c4
+const SceDocumentDigest uint64 = 0x45e33b4ba8c4d86f
 
 type ErrorReason uint8
 
@@ -58,6 +58,7 @@ const (
 	ErrorReasonCausalViewMismatch ErrorReason = 83
 	ErrorReasonResponseUnauthenticated ErrorReason = 84
 	ErrorReasonOutcomeUnknown ErrorReason = 85
+	ErrorReasonSendRefused ErrorReason = 86
 	ErrorReasonStaleLink ErrorReason = 112
 	ErrorReasonPoolExhausted ErrorReason = 113
 	ErrorReasonPastLimit ErrorReason = 114
@@ -156,6 +157,8 @@ func (v ErrorReason) DeclaredName() optional.Of[string] {
 		return optional.Some("responseUnauthenticated")
 	case ErrorReasonOutcomeUnknown:
 		return optional.Some("outcomeUnknown")
+	case ErrorReasonSendRefused:
+		return optional.Some("sendRefused")
 	case ErrorReasonStaleLink:
 		return optional.Some("staleLink")
 	case ErrorReasonPoolExhausted:
@@ -252,6 +255,8 @@ func ErrorReasonFromUnderlying(raw uint8) optional.Of[ErrorReason] {
 		return optional.Some(ErrorReasonResponseUnauthenticated)
 	case 85:
 		return optional.Some(ErrorReasonOutcomeUnknown)
+	case 86:
+		return optional.Some(ErrorReasonSendRefused)
 	case 112:
 		return optional.Some(ErrorReasonStaleLink)
 	case 113:

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
+// source-hash: 45e33b4ba8c4d86f3bbdd5008851278047c03ad2425719904549bcea99a0083f
 // source: error_reason.scxml
 // SCE-MAP: error_reason.scxml:71 :: _forge_body
 
@@ -55,6 +55,7 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
     case causalViewMismatch = 83
     case responseUnauthenticated = 84
     case outcomeUnknown = 85
+    case sendRefused = 86
     case staleLink = 112
     case poolExhausted = 113
     case pastLimit = 114
@@ -103,6 +104,7 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
         case .causalViewMismatch: return "causalViewMismatch"
         case .responseUnauthenticated: return "responseUnauthenticated"
         case .outcomeUnknown: return "outcomeUnknown"
+        case .sendRefused: return "sendRefused"
         case .staleLink: return "staleLink"
         case .poolExhausted: return "poolExhausted"
         case .pastLimit: return "pastLimit"
@@ -164,6 +166,7 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
         case "causalViewMismatch": self = .causalViewMismatch
         case "responseUnauthenticated": self = .responseUnauthenticated
         case "outcomeUnknown": self = .outcomeUnknown
+        case "sendRefused": self = .sendRefused
         case "staleLink": self = .staleLink
         case "poolExhausted": self = .poolExhausted
         case "pastLimit": self = .pastLimit
@@ -176,11 +179,11 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
 extension ErrorReason {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x81f734c3724e47c4
+    public static let sceDocumentDigest: UInt64 = 0x45e33b4ba8c4d86f
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_ErrorReason_81f734c3724e47c4 {}
+public enum SceDocumentDigest_ErrorReason_45e33b4ba8c4d86f {}

@@ -1,5 +1,5 @@
 # SCE-GENERATED — DO NOT EDIT
-# source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
+# source-hash: 45e33b4ba8c4d86f3bbdd5008851278047c03ad2425719904549bcea99a0083f
 # source: error_reason.scxml
 # SCE-MAP: error_reason.scxml:71 :: _forge_body
 
@@ -13,7 +13,7 @@ from typing import Optional
 
 # The digest of the document this unit is generated from (docs/adr/0174): a unit
 # that names this one by its path is held to it.
-SCE_DOCUMENT_DIGEST: int = 0x81f734c3724e47c4
+SCE_DOCUMENT_DIGEST: int = 0x45e33b4ba8c4d86f
 
 
 class ErrorReason(IntEnum):
@@ -57,6 +57,7 @@ class ErrorReason(IntEnum):
     CAUSAL_VIEW_MISMATCH = 83
     RESPONSE_UNAUTHENTICATED = 84
     OUTCOME_UNKNOWN = 85
+    SEND_REFUSED = 86
     STALE_LINK = 112
     POOL_EXHAUSTED = 113
     PAST_LIMIT = 114
@@ -123,6 +124,7 @@ _ErrorReason_DECLARED = {
     83: "causalViewMismatch",
     84: "responseUnauthenticated",
     85: "outcomeUnknown",
+    86: "sendRefused",
     112: "staleLink",
     113: "poolExhausted",
     114: "pastLimit",
