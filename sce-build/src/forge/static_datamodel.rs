@@ -6212,6 +6212,62 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
+    /// The `sce:origin` and `sce:version` of a `<send>` (docs/adr/0238, step 8): two strings
+    /// computed from the machine's fields when the send runs, the thing an observation is of and
+    /// the version it says of it. Held to a `<send type="sce:journal">`, the one send that makes an
+    /// entry, and written together: the pair names the entry, so an origin with no version would
+    /// have every later observation of its thing taken for a repeat of the first, and a version of
+    /// no thing names nothing.
+    fn observation(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let written = [
+            (
+                "sce:origin",
+                action.observed_origin.as_str(),
+                action.observed_origin_spelling.as_ref(),
+            ),
+            (
+                "sce:version",
+                action.observed_version.as_str(),
+                action.observed_version_spelling.as_ref(),
+            ),
+        ];
+        let rule = if !crate::forge::journal::is_journal_send(action) {
+            Some(
+                "`sce:origin` and `sce:version` name what an entry of an observed stream is of, \
+                 and only a <send type=\"sce:journal\"> makes an entry",
+            )
+        } else if written.iter().any(|(_, value, _)| value.is_empty()) {
+            Some(
+                "an observation is named by the thing it is of and by the version it says of it, \
+                 so `sce:origin` and `sce:version` are written together",
+            )
+        } else {
+            None
+        };
+        for (attribute, value, spelling) in written {
+            if value.is_empty() {
+                continue;
+            }
+            if let Some(rule) = rule {
+                return Err(self.rule_at(
+                    format!("{attribute}=\"{value}\""),
+                    rule,
+                    spelling.map(|s| s.row()),
+                    spelling.map(|s| s.col()),
+                    state,
+                    value,
+                ));
+            }
+            self.expr(ctx, value, spelling, Expected::Slot(InferredType::Str))?;
+        }
+        Ok(())
+    }
+
     /// A `<send>`'s `targetexpr`: a string, the target the send is routed to,
     /// computed from the machine's fields when the send runs and chosen among
     /// the values the document declares as `sce:targets`
@@ -8404,6 +8460,9 @@ impl<'a> Judge<'a> {
                 }
                 if !action.answers.is_empty() {
                     self.answers(ctx, action, state)?;
+                }
+                if !action.observed_origin.is_empty() || !action.observed_version.is_empty() {
+                    self.observation(ctx, action, state)?;
                 }
             }
             "cancel" => {

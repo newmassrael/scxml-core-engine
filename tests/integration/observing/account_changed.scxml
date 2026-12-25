@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  account_changed.scxml - what steward.scxml beside it says of an account another
+  system changed (docs/adr/0238, step 8): whether the account is active, from the
+  time of the change, the entry's valid time.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="account_changed" sce:event-name="account.changed">
+  <datamodel>
+    <data id="account" sce:type="string[300]" sce:direction="in"/>
+    <data id="active" sce:type="bool" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>

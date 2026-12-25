@@ -236,6 +236,8 @@ fn read_texts(action: &Action) -> Vec<(String, &str)> {
         ("sendidexpr", action.sendidexpr.as_str()),
         ("namelist", action.namelist.as_str()),
         ("sce:answers", action.answers.as_str()),
+        ("sce:origin", action.observed_origin.as_str()),
+        ("sce:version", action.observed_version.as_str()),
     ]
     .into_iter()
     .filter(|(_, text)| !text.trim().is_empty())

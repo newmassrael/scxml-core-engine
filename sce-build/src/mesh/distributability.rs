@@ -484,6 +484,8 @@ fn collect_action_writes_reads(
             text_read_match(&action.contentexpr, ancestor_data, reads);
             text_read_match(&action.sendidexpr, ancestor_data, reads);
             text_read_match(&action.answers, ancestor_data, reads);
+            text_read_match(&action.observed_origin, ancestor_data, reads);
+            text_read_match(&action.observed_version, ancestor_data, reads);
             // namelist is a space-separated list of identifiers
             for name in action.namelist.split_whitespace() {
                 if ancestor_data.contains(name) {

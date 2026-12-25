@@ -670,6 +670,8 @@ impl Walk<'_> {
             &action.delayexpr,
             &action.contentexpr,
             &action.answers,
+            &action.observed_origin,
+            &action.observed_version,
         ]
         .into_iter()
         .fold(Term::zero(), |sum, text| sum.plus(&self.written(text)));

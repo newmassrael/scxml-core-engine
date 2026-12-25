@@ -5187,6 +5187,111 @@ pub fn check_pulls(
     Ok(())
 }
 
+/// The observed stream `machine` is the `inbound` of (docs/adr/0238, step 8), whose entries its
+/// sessions say (`<send type="sce:journal" sce:origin sce:version>`); `None` for a machine that is
+/// no stream's and says no observation. Refused, as
+/// [`crate::mesh::error::CodegenError::JournalMismatch`], where the document and the deployment
+/// disagree: an observation of a machine that is no stream's `inbound`, which would have no stream
+/// to be an entry of, and a stream whose `inbound` says none; a record that is no schema of the
+/// stream, and a schema of the stream no observation is a record of, since this machine is the
+/// stream's one writer; and a schema that marks no field its entry holds from
+/// (`sce:valid-time="from"`), since an observation holds from the moment its thing changed and
+/// never from the one it was recorded at. What the document says is refused on the send that says
+/// it. The schemas are read relative to `deploy_dir`.
+pub fn resolve_inbound(
+    machine: &str,
+    model: &SCXMLModel,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+) -> Result<Option<String>, crate::mesh::error::MeshError> {
+    let refuse = |reason: String, at: Option<crate::forge::error::SourceLocation>| {
+        crate::mesh::error::CodegenError::JournalMismatch {
+            machine: machine.to_string(),
+            reason,
+            at,
+        }
+    };
+    let said: Vec<&crate::model::Action> = model
+        .sends()
+        .into_iter()
+        .map(|(_, send)| send)
+        .filter(|send| crate::forge::journal::is_observation(send))
+        .collect();
+    let declared = deploy
+        .streams
+        .iter()
+        .find(|(_, declared)| declared.inbound.as_deref() == Some(machine));
+    let Some((stream, declared)) = declared else {
+        return match said.first() {
+            None => Ok(None),
+            Some(send) => Err(refuse(
+                format!(
+                    "its document says an observation of `{}` (<send type=\"sce:journal\" \
+                     sce:origin>), and the deployment names no stream of `streams:` whose \
+                     `inbound:` is this machine, so the observation has no stream to be an entry \
+                     of (docs/adr/0238, step 8)",
+                    send.event
+                ),
+                send.source_location.clone(),
+            )
+            .into()),
+        };
+    };
+    if said.is_empty() {
+        return Err(refuse(
+            format!(
+                "the deployment names the machine the `inbound` of the observed stream \
+                 '{stream}', and its document says no observation (<send type=\"sce:journal\" \
+                 sce:origin>), so nothing would write the stream (docs/adr/0238, step 8)"
+            ),
+            None,
+        )
+        .into());
+    }
+    let schemas = stream_entry_events(stream, declared, deploy_dir)?;
+    for send in &said {
+        if !schemas.contains(&send.event) {
+            return Err(refuse(
+                format!(
+                    "its document says an observation of `{}`, which is no schema of the stream \
+                     '{stream}' the machine is the `inbound` of, so the stream would hold an \
+                     entry it has no schema of (docs/adr/0238, step 8)",
+                    send.event
+                ),
+                send.source_location.clone(),
+            )
+            .into());
+        }
+        if send.journal_valid_time.is_empty() {
+            return Err(refuse(
+                format!(
+                    "the schema of `{}`, an observation the machine says, marks no field \
+                     `sce:valid-time=\"from\"`, and an observation holds from the moment its \
+                     thing changed, never from the one it was recorded at (docs/adr/0238, step 8)",
+                    send.event
+                ),
+                send.source_location.clone(),
+            )
+            .into());
+        }
+    }
+    if let Some(event) = schemas
+        .iter()
+        .find(|event| !said.iter().any(|send| send.event == **event))
+    {
+        return Err(refuse(
+            format!(
+                "`{event}` is a schema of the stream '{stream}' the machine is the `inbound` of, \
+                 and its document says no observation of it, so the stream declares an entry \
+                 nothing writes (docs/adr/0238, step 8)"
+            ),
+            None,
+        )
+        .into());
+    }
+    Ok(Some(stream.clone()))
+}
+
 /// Refuse a state of `machine` whose `sce:takes` names a journal the machine does not follow
 /// (docs/adr/0243, D5), as [`crate::mesh::error::CodegenError::JournalMismatch`] placed on the
 /// state: the entries a configuration takes are those of a journal its pool reads, one of
@@ -5468,6 +5573,10 @@ pub struct KeyedPool {
     /// follows, a `uint64` or an `optional<uint64>` in every request that
     /// declares it; `None` for a pool whose requests carry none.
     pub position_field: Option<String>,
+    /// The observed stream the pool's sessions say the entries of, the one whose
+    /// `inbound` is the machine (docs/adr/0238, step 8), as [`resolve_inbound`]
+    /// held it to the document; `None` for a pool that says no observation.
+    pub observes: Option<String>,
 }
 
 /// One kind of entry a keyed pool follows (docs/adr/0114, D4): the event its
@@ -5574,6 +5683,7 @@ pub fn resolve_keyed_pool_following(
                 follows: Vec::new(),
                 followed: Vec::new(),
                 position_field: None,
+                observes: None,
             })
         }
         // docs/adr/0114, D4: every input of a pool that keeps one session is that session's, so no
@@ -5657,6 +5767,8 @@ pub fn resolve_keyed_pool_following(
         follows: Vec::new(),
         followed: records,
         position_field,
+        // `resolve_inbound` reads it, of the deployment and the document.
+        observes: None,
     })
 }
 
@@ -9447,6 +9559,7 @@ topology:
                 follows: Vec::new(),
                 followed: Vec::new(),
                 position_field: None,
+                observes: None,
             }
         );
         let model = rooms_with(
@@ -9473,6 +9586,7 @@ topology:
                 follows: Vec::new(),
                 followed: Vec::new(),
                 position_field: None,
+                observes: None,
             }
         );
     }
@@ -9763,6 +9877,7 @@ topology:
             follows: Vec::new(),
             followed: Vec::new(),
             position_field: None,
+            observes: None,
         };
         assert_eq!(
             resolve_keyed_pool("rooms", &sessions("none"), &rooms_with(None, None))

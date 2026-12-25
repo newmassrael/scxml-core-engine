@@ -80,7 +80,9 @@ pub struct PulledPage {
 
 /// One change of a page a pull took (docs/adr/0243, D2 and D3): the entry of
 /// the observed stream it is, with the source's id of the item it changed and
-/// the source's version of the change.
+/// the source's version of the change; or one a machine says of another
+/// system's thing (docs/adr/0238, step 8), named by its `sce:origin` and its
+/// `sce:version`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PulledChange {
     /// The source's id of the item the change changed.
@@ -94,9 +96,10 @@ pub struct PulledChange {
     pub entry: crate::journal::JournalEntry<crate::NoPrincipal>,
 }
 
-/// A change a pull of the machine took in and the host has not appended yet
-/// (docs/adr/0243, D2): the observed stream its call names, and the change
-/// (`EngineState::take_observed`).
+/// A change a pull of the machine took in, or one the machine said, that the
+/// host has not appended yet (docs/adr/0243, D2; docs/adr/0238, step 8): the
+/// observed stream its call names, or the one the host names the machine
+/// (`EngineState::observe_into`), and the change (`EngineState::take_observed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedChange {
     /// The observed stream.

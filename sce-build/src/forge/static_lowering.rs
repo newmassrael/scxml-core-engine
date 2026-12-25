@@ -37001,6 +37001,23 @@ fn lower_action(
                 action.native_answers = value.text;
                 action.native_answers_fails = value.can_fail;
             }
+            // docs/adr/0238, step 8: what an observation is of and the version
+            // it says of it are the strings `sce:origin` and `sce:version`
+            // compute; an operation that fails in either is an argument that
+            // cannot be evaluated. Only a lane that keeps an event journal is
+            // asked for the send (`crate::forge::journal::refuse_unkept`).
+            if !action.observed_origin.trim().is_empty() {
+                reads_payload |= reads(&action.observed_origin);
+                let value = lower(&action.observed_origin, InferredType::Str)?;
+                action.native_observed_origin = value.text;
+                action.native_observed_origin_fails = value.can_fail;
+            }
+            if !action.observed_version.trim().is_empty() {
+                reads_payload |= reads(&action.observed_version);
+                let value = lower(&action.observed_version, InferredType::Str)?;
+                action.native_observed_version = value.text;
+                action.native_observed_version_fails = value.can_fail;
+            }
             // The id the machine generates for the send is written to the
             // variable `idlocation` names before any other argument is read, and
             // is then the id the send is known by, read back from that variable

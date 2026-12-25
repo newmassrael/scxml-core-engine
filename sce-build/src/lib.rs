@@ -15497,6 +15497,10 @@ pub fn compile_mesh_transport(
     // docs/adr/0243, D2 and D4: a session pulls only into a stream the deployment names its
     // machine to pull, of a page whose records are the stream's schemas, each of a valid time.
     mesh::topology::check_pulls(&effective_machine_name, model, &deploy_cfg, deploy_dir)?;
+    // docs/adr/0238, step 8: what a machine says of another system's things is an entry of the
+    // one stream the deployment names it the `inbound` of, a record of its schemas.
+    let observes =
+        mesh::topology::resolve_inbound(&effective_machine_name, model, &deploy_cfg, deploy_dir)?;
     // docs/adr/0243, D5: a state takes only a journal its machine follows.
     mesh::topology::check_takes(
         &effective_machine_name,
@@ -15545,6 +15549,8 @@ pub fn compile_mesh_transport(
                 .and_then(|d| d.machines.get(&effective_machine_name))
                 .map(|m| m.follows.clone())
                 .unwrap_or_default(),
+            // docs/adr/0238, step 8: and the stream its sessions say.
+            observes,
             ..pool
         });
 

@@ -323,11 +323,13 @@ pub trait SessionMachine: Send {
         Vec::new()
     }
 
-    /// The changes of other systems the pulls of its runs took in since the last take, in the
-    /// order taken, each with the observed stream its call names, leaving none (docs/adr/0243,
-    /// D2): the generated machine's `EngineState::take_observed`. The pool appends them by the
-    /// write of the checkpoint that holds the state that took them in, with the cursors
-    /// ([`Self::cursors`]) in the same write. A machine that pulls nothing takes in none.
+    /// The changes of other systems the pulls of its runs took in and the observations its runs
+    /// said since the last take, in the order taken and said, each with its observed stream (the
+    /// one its call names, or the one the pool names the machine, [`Sessions::observes`]), leaving
+    /// none (docs/adr/0243, D2; docs/adr/0238, step 8): the generated machine's
+    /// `EngineState::take_observed`. The pool appends them by the write of the checkpoint that
+    /// holds the state that took them in or said them, with the cursors ([`Self::cursors`]) in the
+    /// same write. A machine that pulls nothing and says no observation answers none.
     fn take_observed(&mut self) -> Vec<ObservedChange> {
         Vec::new()
     }
@@ -1146,9 +1148,10 @@ struct Live<M, T, E> {
     /// read (docs/adr/0116, D5): the next write of the session, which keeps the
     /// state that made them, appends them.
     facts: Vec<Said>,
-    /// The changes of other systems the pulls of its runs took in that no durable write appended
-    /// yet (docs/adr/0243, D2): the next write of the session, which keeps the state that took
-    /// them in and the cursors past them, appends them.
+    /// The changes of other systems the pulls of its runs took in, and the observations its runs
+    /// said, that no durable write appended yet (docs/adr/0243, D2; docs/adr/0238, step 8): the
+    /// next write of the session, which keeps the state that took them in or said them and the
+    /// cursors past them, appends them.
     observed: Vec<ObservedChange>,
     /// The entries it left of the journals its calls carry out (docs/adr/0243, D6), by their
     /// positions, that no durable write left yet: the next write of the session, which keeps the
@@ -3960,6 +3963,11 @@ where
             outboxes: self.outboxes.clone(),
         };
         let mut endpoint = Endpoint::new(router, transport, lock(&self.environment).clone());
+        // docs/adr/0238, step 8: the stream the machine's observations are entries of, which the
+        // endpoint hands it before its first step.
+        if let Some(stream) = self.sessions.observes {
+            endpoint.observe_into(stream);
+        }
         // An instance of an open machine is told only to a session whose router binds it
         // (docs/adr/0113, D6), once it does (`Self::learn`).
         for peer in lock(&self.ready).iter() {
@@ -4268,8 +4276,9 @@ where
                     read: read.clone(),
                 }));
             }
-            // docs/adr/0243, D2: what its pulls took in is appended with the state it left, and
-            // the cursors past it, by the session's next write.
+            // docs/adr/0243, D2, and 0238, step 8: what its pulls took in and what it observed are
+            // appended with the state it left, and the cursors past it, by the session's next
+            // write.
             session.observed.extend(session.machine.take_observed());
             let mut endpoint = lock(&session.endpoint);
             self.report(key, &mut endpoint);
@@ -4403,8 +4412,8 @@ where
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
             let facts = facts_of(&session.facts);
-            // docs/adr/0243, D2 and D3: the changes the state's pulls took in are appended by
-            // the same write, each under its version.
+            // docs/adr/0243, D2 and D3: the changes the state's pulls took in, and those it said
+            // (docs/adr/0238, step 8), are appended by the same write, each under its version.
             let versions = versions_of(&session.observed);
             let observed = observations_of(&session.observed, &versions);
             let under = unders(&session.under);
@@ -4578,7 +4587,8 @@ where
             // durable client's outbox is appended to, a host operation of it
             // kept a first result, it said a fact (docs/adr/0114, D1), or it
             // sent over a store binding (docs/adr/0182, D2), or its pulls took in a change of
-            // another system (docs/adr/0243, D2), which the removal appends.
+            // another system or it said one (docs/adr/0243, D2; docs/adr/0238, step 8), which the
+            // removal appends.
             let facts = facts_of(&finished.facts);
             let versions = versions_of(&finished.observed);
             let observed = observations_of(&finished.observed, &versions);
@@ -5832,6 +5842,7 @@ mod tests {
         commit_delay_us: 0,
         follows: crate::peers::Follows::NONE,
         position_from: None,
+        observes: None,
         subscribable: &[],
     };
 

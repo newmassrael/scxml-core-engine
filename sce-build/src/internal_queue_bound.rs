@@ -1678,8 +1678,11 @@ impl<'m> Analysis<'m> {
         let host_served = action.send_type_host_served;
         // docs/adr/0114, D1: a fact said into the session's journal is taken as
         // `<raise>` takes its event, and a record with no encoding is the
-        // argument error, which says nothing.
-        let journal = crate::forge::journal::is_journal_send(action);
+        // argument error, which says nothing. An observation (docs/adr/0238,
+        // step 8) is kept and raises nothing: that error, which ends the block,
+        // is all it can put on the queue.
+        let journal = crate::forge::journal::says_a_fact(action);
+        let observation = crate::forge::journal::is_observation(action);
         let to_internal = journal
             || (!host_served && action.targetexpr.is_empty() && action.target == "#_internal");
         let to_own_external = !host_served
@@ -1768,7 +1771,7 @@ impl<'m> Analysis<'m> {
             }
             self.held.insert(action.event.clone());
             1
-        } else if to_own_external {
+        } else if to_own_external || observation {
             0
         } else {
             // A literal target that is not this session, or another
@@ -4191,6 +4194,45 @@ mod tests {
         };
         let doc = Doc::new().state("a", None).entry("a", vec![send]);
         assert_eq!(doc.bound(), chain(1, 0));
+    }
+
+    /// A fact said into the session's journal raises its event as `<raise>`
+    /// does (docs/adr/0114, D1); an observation, the same send of another
+    /// system's thing, raises nothing (docs/adr/0238, step 8), and counts the
+    /// one error it can be refused with only where the document takes it. Red if
+    /// the bound counts an observation as the fact it is not.
+    #[test]
+    fn an_observation_counts_no_event_of_its_own() {
+        let send = |origin: &str, version: &str| Action {
+            action_type: "send".to_string(),
+            send_type: crate::forge::journal::SEND_TYPE.to_string(),
+            event: "note".to_string(),
+            observed_origin: origin.to_string(),
+            observed_version: version.to_string(),
+            ..Action::default()
+        };
+        let fact = Doc::new()
+            .state("a", None)
+            .entry("a", vec![send("", ""), send("", "")]);
+        assert_eq!(fact.bound(), chain(2, 0));
+
+        let observations = || {
+            Doc::new()
+                .state("a", None)
+                .entry("a", vec![send("'a1'", "'1'"), send("'a2'", "'1'")])
+        };
+        assert_eq!(
+            observations().bound(),
+            InternalQueueBound::Proven {
+                bound: 0,
+                case: ProvenCase::NothingRaises
+            }
+        );
+        assert_eq!(
+            observations().names("error.execution").bound(),
+            chain(1, 0),
+            "the first that is refused ends the block"
+        );
     }
 
     /// A delayed send to `#_internal` joins the internal queue only when it

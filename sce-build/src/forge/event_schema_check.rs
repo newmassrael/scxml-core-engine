@@ -1127,6 +1127,8 @@ pub(crate) fn action_reads_event_data(action: &Action) -> bool {
         &action.contentexpr,
         &action.sendidexpr,
         &action.answers,
+        &action.observed_origin,
+        &action.observed_version,
     ]
     .into_iter()
     .map(String::as_str)

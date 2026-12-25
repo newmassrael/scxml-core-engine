@@ -372,6 +372,7 @@ fn two_machines_that_refuse_each_other_both_tell() {
         peers: &[FROM_CLIENT, over_store_to("south", 1)],
         sessions: Some(Sessions {
             position_from: Some("after"),
+            observes: None,
             ..ROOMS_SESSIONS
         }),
         ..ROOMS

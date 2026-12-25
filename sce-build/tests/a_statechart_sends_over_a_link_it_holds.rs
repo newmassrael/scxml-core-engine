@@ -424,12 +424,19 @@ fn an_attribute_a_send_over_a_link_does_not_write_is_refused() {
 }
 
 /// The lists of what an expression of a send may name are those of a send of
-/// an Event I/O Processor, and the request a reply answers (docs/adr/0240) is
-/// one of a Mesh peer: a send over a link takes none of them. Red if the parser
-/// stops asking for `sce:targets`, `sce:types` or `sce:answers` on the statement.
+/// an Event I/O Processor, the request a reply answers (docs/adr/0240) is one of
+/// a Mesh peer, and the thing and the version an observation is of (docs/adr/0238,
+/// step 8) are those of an entry of a stream: a send over a link takes none of
+/// them. Red if the parser stops asking for one of the five on the statement.
 #[test]
 fn what_only_a_send_of_an_event_processor_takes_is_refused() {
-    for attribute in ["sce:targets", "sce:types", "sce:answers"] {
+    for attribute in [
+        "sce:targets",
+        "sce:types",
+        "sce:answers",
+        "sce:origin",
+        "sce:version",
+    ] {
         let rule = refused(&on("ask", &query(&format!(r#"{attribute}="peer""#))));
         assert_eq!(rule.construct, construct(QUERY), "{attribute}");
         assert_eq!(rule.observed, attribute);

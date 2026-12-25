@@ -328,6 +328,8 @@ fn action_object(a: &Action) -> Value {
             put("typeexpr", &a.typeexpr);
             put("namelist", &a.namelist);
             put("answers", &a.answers);
+            put("origin", &a.observed_origin);
+            put("version", &a.observed_version);
         }
         "cancel" => {
             put("sendid", &a.sendid);

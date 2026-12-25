@@ -166,6 +166,7 @@ pub(super) fn deciders_machine(position_from: Option<&'static str>, max_inbox: u
         sessions: Some(Sessions {
             follows: FOLLOWS,
             position_from,
+            observes: None,
             max_inbox,
             ..ROOMS_SESSIONS
         }),

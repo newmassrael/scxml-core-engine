@@ -266,6 +266,7 @@ pub fn keyed(
             commit_delay_us: 0,
             follows: Follows::NONE,
             position_from: None,
+            observes: None,
             subscribable: &[],
         }),
     }

@@ -1267,13 +1267,21 @@ pub struct EngineState<P: StatePolicy> {
     /// ([`EngineState::take_journal`]). Not part of a saved state.
     #[cfg(feature = "std")]
     pub(crate) journal: Vec<crate::journal::JournalEntry<P::Principal>>,
-    /// The changes the pulls of this machine's calls took in that the host has
-    /// not taken yet, in the order taken, each with the observed stream its
-    /// call names (docs/adr/0243, D2): kept until the host's write of the
-    /// checkpoint that holds the state that took them in appends them
+    /// The changes the pulls of this machine's calls took in, and the
+    /// observations its document said, that the host has not taken yet, in the
+    /// order taken and said, each with its observed stream (docs/adr/0243, D2;
+    /// docs/adr/0238, step 8): kept until the host's write of the checkpoint
+    /// that holds the state that made them appends them
     /// ([`EngineState::take_observed`]). Not part of a saved state.
     #[cfg(feature = "std")]
     pub(crate) observed: Vec<crate::seam_call::ObservedChange>,
+    /// The observed stream the observations this machine's document says are
+    /// entries of (docs/adr/0238, step 8), as the host names it
+    /// ([`EngineState::observe_into`]); `None` for a machine that is the
+    /// `inbound` of none, whose observations are refused. Not part of a saved
+    /// state.
+    #[cfg(feature = "std")]
+    pub(crate) observes: Option<&'static str>,
     /// The cursor of each observed stream this machine's calls pull, by the
     /// stream's name: what a call reads where it starts, moved by each page it
     /// takes in (docs/adr/0243, D2). The host keeps it beside the saved state,
@@ -1451,6 +1459,8 @@ macro_rules! engine_initial_fields {
             journal: Vec::new(),
             #[cfg(feature = "std")]
             observed: Vec::new(),
+            #[cfg(feature = "std")]
+            observes: None,
             #[cfg(feature = "std")]
             cursors: std::collections::BTreeMap::new(),
             #[cfg(feature = "std")]
@@ -4811,6 +4821,49 @@ impl<P: StatePolicy> EngineState<P> {
         core::mem::take(&mut self.journal)
     }
 
+    /// Name `stream` the observed stream the observations this machine's
+    /// document says are entries of (docs/adr/0238, step 8): called by the host
+    /// that runs it as the `inbound` of the stream, before its first run and
+    /// after a restore. The document names none.
+    #[cfg(feature = "std")]
+    pub fn observe_into(&mut self, stream: &'static str) {
+        self.observes = Some(stream);
+    }
+
+    /// Keep `entry`, the entry an observation of the machine's document made (a
+    /// `<send type="sce:journal" sce:origin sce:version>`), of the version
+    /// `version` of the thing `origin`, after what the machine observed before
+    /// it (docs/adr/0238, step 8). It goes the way a pulled change goes: the
+    /// host takes it with the state that said it ([`Self::take_observed`]). The
+    /// machine is told nothing, since its state holds the change already.
+    ///
+    /// # Errors
+    ///
+    /// [`ObservationRefusal`](crate::journal::ObservationRefusal): the host
+    /// named the machine no stream, or `origin` or `version` is empty or past
+    /// its bound. Nothing is kept, and the send is the argument error.
+    #[cfg(feature = "std")]
+    pub fn record_observation(
+        &mut self,
+        origin: String,
+        version: String,
+        entry: crate::journal::JournalEntry<crate::event::NoPrincipal>,
+    ) -> Result<(), crate::journal::ObservationRefusal> {
+        let stream = self
+            .observes
+            .ok_or(crate::journal::ObservationRefusal::NoStream)?;
+        crate::journal::names_an_observation(&origin, &version)?;
+        self.observed.push(crate::seam_call::ObservedChange {
+            stream,
+            change: crate::seam_call::PulledChange {
+                origin,
+                version: version.into_bytes(),
+                entry,
+            },
+        });
+        Ok(())
+    }
+
     /// Take in `page`, the page a call of an operation that pulls took, with
     /// its completion (docs/adr/0243, D2): each change kept until the host's
     /// write appends it, and the stream's cursor moved as the call's outcome
@@ -4832,8 +4885,9 @@ impl<P: StatePolicy> EngineState<P> {
         }
     }
 
-    /// The changes the pulls of the machine's calls took in since the last
-    /// take, in the order taken, leaving none (docs/adr/0243, D2): what the
+    /// The changes the pulls of the machine's calls took in and the
+    /// observations its document said since the last take, in the order taken
+    /// and said, leaving none (docs/adr/0243, D2; docs/adr/0238, step 8): what the
     /// host's write of the checkpoint that holds the machine's state now
     /// appends to the observed streams, with the cursors
     /// ([`cursors`](Self::cursors)) in the same write, so a change is appended

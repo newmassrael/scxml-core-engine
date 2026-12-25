@@ -1088,6 +1088,18 @@
        `generate/unsupported-feature`). -->
   <xs:attribute name="answers" type="xs:string"/>
 
+  <!-- docs/adr/0238, step 8: what an observation is of. `origin` and `version` on a
+       `<send type="sce:journal">` of a `datamodel="sce-static"` statechart are text
+       expressions that compute the id of another system's thing and the version of
+       it the observation says; with both, the send makes an entry of the observed
+       stream the deployment names the machine the `inbound` of, and raises nothing.
+       `xs:string`: the parser and the build own their refusals (present and blank,
+       `validation/empty-value`; under another data model, on any other send, or one
+       of the two alone, `scxml/static-datamodel-rule`; on a lane that keeps no
+       journal, `generate/unsupported-feature`). -->
+  <xs:attribute name="origin" type="xs:string"/>
+  <xs:attribute name="version" type="xs:string"/>
+
   <!-- Section 4.7: Validator — data-attribute form (target format) -->
   <xs:attribute name="range-min" type="xs:string"/>
   <xs:attribute name="range-max" type="xs:string"/>

@@ -468,7 +468,7 @@ pub(crate) fn what_the_action_does(action: &crate::model::Action) -> String {
     let mut parts = vec![action.action_type.clone()];
     let targets = action.targets.join(" ");
     let types = action.types.join(" ");
-    let fields: [(&str, &str); 22] = [
+    let fields: [(&str, &str); 24] = [
         ("name", action.native_action_name.as_str()),
         ("event", action.event.as_str()),
         ("eventexpr", action.eventexpr.as_str()),
@@ -479,6 +479,8 @@ pub(crate) fn what_the_action_does(action: &crate::model::Action) -> String {
         ("targetexpr", action.targetexpr.as_str()),
         ("targets", targets.as_str()),
         ("answers", action.answers.as_str()),
+        ("origin", action.observed_origin.as_str()),
+        ("version", action.observed_version.as_str()),
         ("type", action.send_type.as_str()),
         ("typeexpr", action.typeexpr.as_str()),
         ("types", types.as_str()),

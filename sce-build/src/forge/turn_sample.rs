@@ -573,6 +573,8 @@ fn first_in_actions(actions: &[Action], path: &str) -> Option<Option<SourceLocat
                 action.contentexpr.as_str(),
                 action.sendidexpr.as_str(),
                 action.answers.as_str(),
+                action.observed_origin.as_str(),
+                action.observed_version.as_str(),
                 action.array.as_str(),
                 action.key.as_str(),
                 action.limit.as_str(),

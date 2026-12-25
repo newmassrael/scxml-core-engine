@@ -322,6 +322,11 @@ pub struct Sessions {
     /// every entry at or below it ([`crate::pool::Pool::follow`]). `None` for
     /// a pool that is asked at no position.
     pub position_from: Option<&'static str>,
+    /// deploy.yaml's `streams.<name>.inbound` naming the machine (docs/adr/0238, step 8): the
+    /// observed stream whose entries the pool's sessions say. The pool names it to the endpoint of
+    /// each session ([`crate::endpoint::Endpoint::observe_into`]), which hands it to the machine
+    /// before its first step, since its document names none. `None` for a pool that says no observation.
+    pub observes: Option<&'static str>,
     /// deploy.yaml's `subscribable:` (docs/adr/0152, D1): the values each session publishes to
     /// the instances of the open machines an audience admits, each with the changelog's bounds
     /// (D8). Empty for a pool that publishes none.

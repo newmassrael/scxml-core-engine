@@ -240,6 +240,7 @@ mod tests {
             follows: Vec::new(),
             followed: Vec::new(),
             position_field: None,
+            observes: None,
         }
     }
 

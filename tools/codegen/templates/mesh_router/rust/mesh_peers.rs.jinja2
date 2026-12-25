@@ -236,6 +236,13 @@ pub const MACHINE: Machine = Machine {
 {%- else %}
         position_from: None,
 {%- endif %}
+{#- deploy.yaml `streams.<name>.inbound` (docs/adr/0238, step 8): the observed stream the
+    sessions say the entries of, as `topology::resolve_inbound` read it against the document. -#}
+{%- if sessions.observes is not none %}
+        observes: Some("{{ sessions.observes | escape_rust }}"),
+{%- else %}
+        observes: None,
+{%- endif %}
 {#- deploy.yaml `subscribable:` (docs/adr/0152, D1 and D8): the values the sessions publish, as
     `subscribable::values` read them against the document, each with the description of its
     record the saved value is written by. -#}

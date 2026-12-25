@@ -21,6 +21,13 @@
 //! session's internal queue, as `<raise>` does, so the transitions that apply the
 //! fact run before that checkpoint.
 //!
+//! With `sce:origin` and `sce:version` the send says an observation instead
+//! (docs/adr/0238, step 8): an entry of the observed stream the deployment names
+//! the machine the `inbound` of, of the thing the origin names and the version of
+//! it the entry says. It is another system's fact, which the machine's state holds
+//! already when it says it, so it raises nothing. Everything below that is asked of
+//! an entry's record is asked of both.
+//!
 //! The build does three things with it:
 //!
 //! - **It refuses what an entry cannot be** ([`resolve`]): the send under any data
@@ -58,13 +65,34 @@ pub const JOURNAL_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 /// How a refusal names the send.
 const CONSTRUCT: &str = "<send type=\"sce:journal\">";
 
-/// Whether `action` is a send that says a fact into the session's journal.
+/// Why the send names no target, which would be the stream of its entry.
+const STREAM_UNNAMED: &str = "an entry's stream is the session that says it (docs/adr/0114, D2), \
+                              or the observed stream the deployment names the machine the \
+                              `inbound` of (docs/adr/0238, step 8), so the send names no target";
+
+/// Whether `action` is a send that makes an entry: a fact of the session's journal
+/// ([`says_a_fact`]) or an observation ([`is_observation`]).
 pub fn is_journal_send(action: &Action) -> bool {
     action.action_type == "send" && action.send_type == SEND_TYPE
 }
 
-/// The event of the first send of `model` that says a fact into its journal, in
-/// the order the states are written; `None` for a document that says none.
+/// Whether `action` is a send that says an observation (docs/adr/0238, step 8): an
+/// entry of the observed stream its machine is the `inbound` of, which raises
+/// nothing. Either attribute makes it one; that both are written is the judge's
+/// (`crate::forge::static_datamodel`).
+pub fn is_observation(action: &Action) -> bool {
+    is_journal_send(action)
+        && !(action.observed_origin.is_empty() && action.observed_version.is_empty())
+}
+
+/// Whether `action` is a send that says a fact of the session's own journal
+/// (docs/adr/0114, D1), whose event the machine takes as it takes a `<raise>`'s.
+pub fn says_a_fact(action: &Action) -> bool {
+    is_journal_send(action) && !is_observation(action)
+}
+
+/// The event of the first send of `model` that makes an entry, in the order the
+/// states are written; `None` for a document that makes none.
 pub fn first_journal_event(model: &SCXMLModel) -> Option<String> {
     let mut first = None;
     walk_model_actions(model, &mut |_state, action| {
@@ -75,11 +103,24 @@ pub fn first_journal_event(model: &SCXMLModel) -> Option<String> {
     first
 }
 
-/// The events `model` says facts of with a journal send, each once.
+/// The events `model` says facts of its own journal of ([`says_a_fact`]), each once.
 pub fn journal_events(model: &SCXMLModel) -> std::collections::BTreeSet<String> {
+    events_said_by(model, says_a_fact)
+}
+
+/// The events `model` says observations of ([`is_observation`]), each once.
+pub fn observed_events(model: &SCXMLModel) -> std::collections::BTreeSet<String> {
+    events_said_by(model, is_observation)
+}
+
+/// The events of the sends of `model` that `says` holds of, each once.
+fn events_said_by(
+    model: &SCXMLModel,
+    says: fn(&Action) -> bool,
+) -> std::collections::BTreeSet<String> {
     let mut events = std::collections::BTreeSet::new();
     walk_model_actions(model, &mut |_state, action| {
-        if is_journal_send(action) {
+        if says(action) {
             events.insert(action.event.clone());
         }
     });
@@ -195,18 +236,8 @@ fn judge(model: &SCXMLModel, action: &Action) -> Result<EntryOf, Refused> {
         ));
     }
     let written: [(&'static str, &str, &str); 8] = [
-        (
-            "target",
-            action.target.as_str(),
-            "an entry's stream is the session that says it (docs/adr/0114, D2), so the send \
-             names no target",
-        ),
-        (
-            "targetexpr",
-            action.targetexpr.as_str(),
-            "an entry's stream is the session that says it (docs/adr/0114, D2), so the send \
-             names no target",
-        ),
+        ("target", action.target.as_str(), STREAM_UNNAMED),
+        ("targetexpr", action.targetexpr.as_str(), STREAM_UNNAMED),
         (
             "typeexpr",
             action.typeexpr.as_str(),

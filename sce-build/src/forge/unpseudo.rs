@@ -6218,6 +6218,8 @@ fn parse_scxml_action_body(
                 "content" => a.content = v,
                 "content-expr" => a.contentexpr = v,
                 "answers" => a.answers = v,
+                "origin" => a.observed_origin = v,
+                "version" => a.observed_version = v,
                 "param" => a.params.push(parse_param(value, &sub, k.number)?),
                 other => {
                     return Err(ParseError {

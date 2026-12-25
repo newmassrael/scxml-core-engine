@@ -2259,6 +2259,8 @@ target it cannot address.
   `pull:` on an observed stream, `sce:takes` on a state, and what a call that
   pulls into a stream and a call made for the entry of a journal must agree with
   in the deployment, below. No code is added.
+- Amended by: ADR 0238 (order step 8): `inbound:` on an observed stream, the machine
+  whose document says the stream's entries, below. No code is added.
 
 The event journal (docs/adr/0114) is declared by three keys. A machine takes
 `journal: true` (D1): its sessions keep a journal of the facts their document
@@ -2271,7 +2273,10 @@ takes is for (D4, amended 2026-11-28). The deployment takes `streams:` (D6),
 observed streams by name, each with `schemas:`, the paths of the event schema
 documents its entries are records of (relative to deploy.yaml, or `sce:std/...` for
 one of the standard library, as a machine's `source:` may name a statechart of it), and, for a stream a machine pulls into
-(docs/adr/0243, D2), `pull:`, the keyed pool whose sessions pull into it. Refused, as
+(docs/adr/0243, D2), `pull:`, the keyed pool whose sessions pull into it, or, for a
+stream a machine says (docs/adr/0238, step 8), `inbound:`, the keyed pool whose
+document says its entries (§2.15, "An observation said into an observed stream"): the
+document names no stream, and the deployment does. Refused, as
 `mesh/deploy-invalid-journal`: `journal: true` or `follows:` on a machine
 that declares no `sessions:`; `follows:` on a pool whose `key_from` is
 `client`, since an entry comes on no client's link (one whose `key_from` is
@@ -2281,8 +2286,9 @@ that is neither a machine nor a stream, a machine that keeps no journal, and a
 machine of another device, whose journal is in a store no process of this one
 opens; a stream whose name is not a letter followed by letters, digits, `_` or
 `-`, or is a machine's, and one that names no schema, one twice, or one by an
-empty or absolute path, and a `pull:` that names no machine of the deployment or
-one that declares no `sessions:`. A machine that keeps or follows a journal is a keyed
+empty or absolute path, a `pull:` or an `inbound:` that names no machine of the
+deployment or one that declares no `sessions:`, both of them on one stream, and one
+machine that is the `inbound` of two streams. A machine that keeps or follows a journal is a keyed
 pool, which only the Rust host core serves
 (`mesh/codegen-keyed-pool-unsupported`; a pool a C11 host or a Rust one
 generated `--no-std` keeps in storage it lends keeps and follows no journal,
@@ -2300,7 +2306,10 @@ document; so are, placed on the call, a call of an operation that pulls whose
 `sce:observes` names a stream whose `pull:` is not the machine, a page that may hold
 a record of no schema of the stream or holds no record of one of them, and a
 record of the page whose schema marks no `sce:valid-time="from"` (docs/adr/0243, D2
-and D4), and, placed on the state, a `sce:takes` that names a journal the machine
+and D4); an `inbound:` machine whose document says no observation or none of one
+schema of the stream, and, placed on the send, an observation of a machine that is
+no stream's `inbound`, one of no schema of the stream, and one whose schema marks no
+`sce:valid-time="from"` (docs/adr/0238, step 8); and, placed on the state, a `sce:takes` that names a journal the machine
 does not follow (D5), and, placed on the call, a `sce:for` that names a journal the
 machine does not follow, or one no state takes, or one a state takes that can be
 active together with the state that makes the call (D5 and D6); the events
@@ -5553,6 +5562,7 @@ line of the element or attribute that breaks it:
 | a `<send typeexpr>` that declares no `sce:types`, one written beside a `type` or a `targetexpr`, or a `sce:types` that names a type other than the SCXML or BasicHTTP processor, two entries of one type, no entry, or a send with no `typeexpr` | See **A computed type** below. A `typeexpr` is a string expression; the processors it can take are declared, since a machine with no script engine has nothing to learn them from when the send runs. Refused at the attribute as `scxml/static-datamodel-rule` (the missing declaration and the two types or targets) or where `sce:types` is written (`validation/incompatible-attributes`, `validation/empty-value`) |
 | a `<send targetexpr>` that declares no `sce:targets`, one written beside a `target`, or a `sce:targets` that names a route the SCXML Event I/O Processor cannot address, a Mesh peer, two entries of one route, no entry, a send with no `targetexpr`, or a `type` other than the SCXML processor | See **A computed target** below. A `targetexpr` is a string expression; the routes it can take are declared, since a machine with no script engine has nothing to learn them from when the send runs. Refused at the attribute as `scxml/static-datamodel-rule` (the missing declaration and the two targets) or where `sce:targets` is written (`validation/incompatible-attributes`, `validation/empty-value`) |
 | a `<send sce:answers>` whose event is computed or of no `service.response.*` name, or whose target is no Mesh peer the document writes and no instance of an open machine | See **The request a reply answers** below. The attribute names a request the target sent, so it has a meaning only on a send the target's peer table lists as a reply; on any other it would be dropped in silence |
+| a `<send>` that writes `sce:origin` or `sce:version` and is not `type="sce:journal"`, or that writes one of the two alone | See **An observation said into an observed stream** below. The two name the entry of a stream that only a journal send makes, so on any other they would be dropped in silence; and an entry named by one of them would be taken for a repeat of another |
 | a hybrid `<invoke>` that declares no `sce:candidates`, one whose `<content expr>` produces the child's document, a candidate that is not a `sce-static` document this build read, a `srcexpr` that is not a string, or an argument no candidate declares a variable for or of another type than the candidate's variable | See **A hybrid `<invoke>`** under §2.13. Refused at the `<invoke>` (or its `<param>`) as `scxml/static-datamodel-rule`: with no declared set there is no finite list of children to lower, and an argument every candidate would drop is refused as a static invoke's is |
 | `<invoke idlocation>` on a host-run invocation or a Mesh request | Refused: such an invocation is started under the id the build wrote (the `id`, or `<state>.platform_N`), so there is no generated id to keep; a document that must name it writes `id`, which `done.invoke.<id>` and `error.invoke.<id>` already match. On a child session (`type="scxml"`, in-line, by `src` or hybrid) it is admitted: each start is started under `<state>.<start>.<id>` (docs/adr/0045), the id the child's events carry and a saved tree holds as the child's `invokeid`, and `idlocation` names a string variable the document declares whose `sce:capacity` exceeds the longest such id (the start a count of up to twenty digits), or is refused on its line. Every backend that saves writes it |
 | a `<param>` or a `namelist` name of an `<invoke type="scxml">` whose child is not a `sce-static` document this build read, does not declare the name as a top-level `<data>`, declares it as a list, a record, an enum or bytes (or an optional value of an enum, bytes or a record), is handed it twice, is handed a value not of the variable's type, or is a variable of `optional<T>` that starts at a value and is handed a value that may be absent | See **Child sessions** below. Refused at the `<param>` as `scxml/static-datamodel-rule` (a value of the wrong type as the expression's own refusal) rather than accepted and never delivered |
@@ -7214,6 +7224,41 @@ candidate of a hybrid one) that says one, itself or through a child of its own, 
 the entries in the child's engine, which no host core's write takes, and is refused on
 the `<invoke>`, on every lane, naming the child and its fact
 (`generate/journal-facts-in-child`).
+
+- Amended by: ADR 0238 (order step 8): `sce:origin` and `sce:version` on the send,
+  with which it says an observation and no fact.
+
+**An observation said into an observed stream: `<send type="sce:journal"
+sce:origin="..." sce:version="...">`** (docs/adr/0238, step 8). A document whose state
+holds what another system tells it (a directory another system provisions, a mirror
+another system writes to) says each change of a thing of that system as an entry of the
+observed stream its deployment names it the `inbound` of (§2.8), which followers read
+as they read a stream that is pulled. The send is the one above, with two attributes
+that make it an observation: `sce:origin` is the id of the thing it is of and
+`sce:version` the version of the thing it says, each a string computed from the
+machine's fields when the send runs. Everything above that is asked of an entry's record
+is asked of it, and its schema marks a `sce:valid-time="from"`, since it holds from the
+moment its thing changed. It differs in two things. It raises nothing: the machine's
+state holds the change already, and a transition on the event is never taken by it. And
+its entry is of the stream and not of the session's journal, so `journal: true` is not
+asked for it: the engine keeps it with what a pull took in, in the order said
+(`EngineState::record_observation`), and the write of the checkpoint that holds the state
+appends it (`EngineState::take_observed`). The two attributes name the entry: the store
+keeps one entry of a stream, an origin and a version, so an observation said again, by a
+request made again or by a session started again, appends nothing. The document names no
+stream; the host names it to the machine before its first step
+(`EngineState::observe_into`, which a keyed pool does from its peer table,
+`Sessions::observes`). An observation is `error.execution` at the send, nothing is said
+and the block ends, where the machine's host names it no stream, and where the origin or
+the version is empty or past what a store keeps of one (256 and 128 bytes), beside what a
+fact is one for. Refused as `scxml/static-datamodel-rule` where it is written: either
+attribute on a send that is not `type="sce:journal"`, one of the two alone, a value that
+is no string, and either under any other data model; a blank one is
+`validation/empty-value`. Rust prints it; every other lane refuses the machine as it
+refuses one that says a fact, and the formal model refuses it by name
+(`formal/no-translation`), since no model of the document alone holds the stream
+(`an_observation_is_said_into_the_stream_its_deployment_names`; run by
+`an_observation_is_an_entry_of_the_stream_its_machine_says`).
 
 **A page of the event journal: `<invoke type="sce-host-journal-read">`**
 (docs/adr/0114, D5; docs/SCE_HOST_FEATURES.md, section 16). A document reads the
@@ -15121,7 +15166,7 @@ to the link's driver before the statement ends.
 - **Validation**, each `scxml/static-datamodel-rule`: the statement under any
   other data model; a `target`, an `eventexpr`, a `typeexpr`, a `delay`, a
   `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types`, a
-  `sce:answers` or a `<content>`; no `event` or no `targetexpr`; a `targetexpr` that is no
+  `sce:answers`, a `sce:origin`, a `sce:version` or a `<content>`; no `event` or no `targetexpr`; a `targetexpr` that is no
   handle of a link, or the event's handle where the content is run for no
   event, for an event that carries none, or for events of two links; a link
   that batches; a row the link of the handle does not declare, or one whose
