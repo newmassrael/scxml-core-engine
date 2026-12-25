@@ -3271,7 +3271,8 @@
         "ReadWindow": "TRUE",
         "SkipWaiting": "TRUE",
         "DrainTakeable": "TRUE",
-        "AnswerUnloaded": "TRUE"
+        "AnswerUnloaded": "TRUE",
+        "TakeFirst": "TRUE"
       },
       "progress": [
         "Settled",
@@ -3330,6 +3331,12 @@
           "expect": "violates",
           "invariant": "StoppedClean",
           "without": "StopHoldsTable"
+        },
+        {
+          "config": "SessionPool_without_take_first.cfg",
+          "expect": "violates",
+          "property": "Settled",
+          "without": "TakeFirst"
         },
         {
           "config": "SessionPool_followed.cfg",

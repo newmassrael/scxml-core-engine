@@ -23,6 +23,12 @@
 (* waits until the inboxes are drained, and saves and takes out every      *)
 (* session in memory.                                                      *)
 (*                                                                         *)
+(* A run ends early when the store fails to keep what an input did         *)
+(* (docs/adr/0248, D2; Served::Unsaved): the session stays in memory, and  *)
+(* what its inbox still holds waits for the next run of its key, which the *)
+(* host's tick names (Pool::tick). A run takes an input before it saves,   *)
+(* so each run leaves one input fewer however long the store fails.        *)
+(*                                                                         *)
 (* The pool follows a journal (docs/adr/0114, D4; Pool::follow). Its       *)
 (* reader reads the entries in the order of their positions, holding at    *)
 (* most a window of them read and not yet taken in (FOLLOW_WINDOW), and    *)
@@ -83,6 +89,8 @@
 (*   DrainTakeable   the stop waits only for what the sessions can take    *)
 (*   AnswerUnloaded  the stop answers what waits in the inbox of a session *)
 (*                   it never loaded                                       *)
+(*   TakeFirst       a run the store fails ends only once it applied an    *)
+(*                   input of the inbox                                    *)
 (*                                                                         *)
 (* lin, applied and took are history variables: the order each key's       *)
 (* envelopes were taken in, the order they were applied in, and the        *)
@@ -101,9 +109,12 @@
 (* process holds, which is that process's to hand, and an entry that names *)
 (* no session; a position above the journal's horizon, which is refused    *)
 (* where it is received, so an envelope carries one at or below the last   *)
-(* entry; and a durable checkpoint apart from the save of an eviction or a *)
-(* stop, so the receipt of an entry is settled when its session applies    *)
-(* it.                                                                     *)
+(* entry; a session that leaves memory while the table keeps its slot (a   *)
+(* machine that finished, a save refused for an ended incarnation), whose  *)
+(* key is run on as one out of memory; and a durable checkpoint apart from *)
+(* the save of an eviction or a stop, so the receipt of an entry is        *)
+(* settled when its session applies it, and what a save that failed holds  *)
+(* is not followed.                                                        *)
 (*                                                                         *)
 (* Taken as given: a mutex is mutual exclusion; what a thread does with a  *)
 (* lock held is one step; an inbox's queue and its door move together     *)
@@ -184,7 +195,9 @@ CONSTANTS
     \* @type: Bool;
     DrainTakeable,
     \* @type: Bool;
-    AnswerUnloaded
+    AnswerUnloaded,
+    \* @type: Bool;
+    TakeFirst
 
 Keys == {First, Second}
 Envelopes == FirstEnvelopes \cup SecondEnvelopes
@@ -586,7 +599,8 @@ TakeIn(e) ==
       ELSE UNCHANGED <<mark, took>>
 
 \* It applies the input it took to the session's machine: an envelope, an entry, or a tell, which
-\* nothing here follows.
+\* nothing here follows. What it did is saved and the run goes on, or the store fails to save it and
+\* the run ends there, whatever the inbox still holds (Served::Unsaved).
 \* @type: (Str) => Bool;
 Apply(r) ==
     LET e == rinput[r] IN
@@ -600,11 +614,23 @@ Apply(r) ==
               /\ status' = [status EXCEPT ![e] = "applied"]
               /\ UNCHANGED applied
        ELSE UNCHANGED <<applied, status, mark, took>>
-    /\ rpc' = [rpc EXCEPT ![r] = "holds"]
+    /\ \/ /\ rpc' = [rpc EXCEPT ![r] = "holds"]
+          /\ UNCHANGED <<holders, rslot>>
+       \/ Release(r)
     /\ rinput' = [rinput EXCEPT ![r] = ""]
-    /\ UNCHANGED <<table, made, slotKey, inbox, closed, loaded, holders, rslot, evicting, target,
-                   stopping, stage, lin, handed, handedTo, follower, read, readMark, past,
-                   tellVars>>
+    /\ UNCHANGED <<table, made, slotKey, inbox, closed, loaded, evicting, target, stopping, stage,
+                   lin, handed, handedTo, follower, read, readMark, past, tellVars>>
+
+\* Without TakeFirst, a run may end at a save the store failed before it took an input.
+\* @type: (Str) => Bool;
+Unsaved(r) ==
+    /\ ~TakeFirst
+    /\ rpc[r] = "holds"
+    /\ loaded[rslot[r]]
+    /\ Release(r)
+    /\ UNCHANGED <<table, made, slotKey, inbox, closed, loaded, rinput, evicting, status, target,
+                   stopping, stage, lin, applied>>
+    /\ UNCHANGED <<followVars, tellVars>>
 
 \* The inbox holds nothing more the runner may take, and the machine waits (Served::Waiting).
 \* @type: (Str) => Bool;
@@ -627,6 +653,7 @@ RunnerNext(r) ==
     \/ Refused(r)
     \/ Take(r)
     \/ Apply(r)
+    \/ Unsaved(r)
     \/ Wait(r)
 
 -----------------------------------------------------------------------------
