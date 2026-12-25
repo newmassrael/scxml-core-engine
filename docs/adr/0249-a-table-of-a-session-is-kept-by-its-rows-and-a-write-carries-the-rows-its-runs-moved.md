@@ -1,6 +1,9 @@
 # ADR 0249 — A table of a session is kept by its rows, and a write carries the rows its runs moved
 
-- Status: Proposed (2026-12-26). No code before it is read and accepted.
+- Status: Accepted (2026-12-26) by the main session under the owner's standing rule, after review of the whole record,
+  with one change: the digest of a table's rows, which the proposal left to a later record, is part of this step for the
+  sealed store (D7), since a session whose rows need not be of one version can be made into a state that never was.
+  Proposed the same day.
 - Date: 2026-12-26
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
@@ -13,8 +16,8 @@
     same write moved (D3, D4). Section 14: `sessions.tables` (D1).
   - `schemas/sce-mesh-checkpoint.v1.schema.json` and its row in `SCE_WIRE_CONTRACTS.md`: format 2 (D4).
   - `docs/SCE_SERVER_DEPLOY.md` section 3 (the store's next layout, whose number is given in landing order) and the
-    table of what a crash leaves; `docs/SCE_SEALED_RECORD.md`: the name rows are sealed for, and what a medium shows of
-    them (D7).
+    table of what a crash leaves; `docs/SCE_SEALED_RECORD.md`: the name rows are sealed for, the digests in a session's
+    record, the keys that make them, and what a medium shows (D7).
 - Depends on: ADR 0107 D5 and D6 (one write under a lease, a fence and a version); ADR 0108 D2 (a map's order is a fact
   of its history); ADR 0207 (or the comparison its type names); ADR 0109 D8 (the sealed store) and D11 (a document's
   migration); ADR 0101 (one deterministic CBOR form of a value); ADR 0248 D2 (what a write that was not answered leaves
@@ -99,13 +102,16 @@ what moved. Reading what moved does not walk the table.
 
 ### D3. A write carries what moved, in the transaction of the state
 
-`Write` gains `tables`, one entry for each table that moved:
+`Write` gains `tables`, one entry for each table that moved, with the count of the table's rows after it and one of:
 
 - **moved**: the keys whose rows are removed, then the rows put, each its key, its place and its value. A key removed
   and put again is one row put, at its new place;
 - **whole**: every row of the table, in place of whatever the store holds of it: the first write of a session by rows,
   and the write after a migration (D5);
 - **dropped**: no row of it is held any more (D5).
+
+It also carries what the store last said the tables are **bound** by, and is answered with what they are bound by now:
+bytes that only the store reads, which a store that binds nothing leaves empty. The sealed store does (D7).
 
 It is one transaction with the state, the facts, the envelopes and the revocations, under the same fence, version and
 incarnations, and refused whole with them. A write that removes a session removes its rows. In a commit of several
@@ -139,7 +145,8 @@ The count is there so that a table that lost a row is told from one that never h
 and the rows in **one read transaction**, so a write of another process between the two cannot give it the rows of one
 version and the state of another. It puts each table's rows in the order of their places, and refuses the session, as it
 refuses a state it cannot read today, where a count differs, a key comes twice, a table is past its bound, or a row is
-no entry of the table's type. After it, the tables are settled with the places the rows had.
+no entry of the table's type. A sealed store refuses it before that, where the rows are not the ones the session's
+record was sealed with (D7). After it, the tables are settled with the places the rows had.
 
 Format 1 is written for every other session, byte for byte what it was. A core that knows format 1 alone refuses format
 2 by its number, which it judges before anything else, and does not start a session with its tables empty.
@@ -179,8 +186,9 @@ There is one transaction, so there are two states a crash can leave and not thre
 
 Two that are no end of a process:
 
-- **A write that was not answered and was made.** The machine's tables are not settled. Its next write is refused for
-  the version, and the session is restored: the rows of its first run are held, once, and those of the second are not.
+- **A write that was not answered and was made.** The machine's tables are not settled, and what binds them is still
+  what the last known write answered. Its next write is refused for the version, and the session is restored: the rows
+  of its first run are held, once, and those of the second are not.
 - **A process that lost its lease while it restored.** It read one version, whole. Its first write is refused by the
   fence.
 
@@ -188,20 +196,85 @@ The stages the suite kills a server at are around the store's call and its read 
 `Load`), and are enough: inside the call there is no state a restore could find. That a transaction is whole after a
 loss of power is the medium's contract, as it is for the checkpoint today.
 
-### D7. The sealed store, and what a medium shows
+### D7. The sealed store: what it binds, and what a medium shows
 
-A row is a sealed record of its own (ADR 0109 D8), sealed for a name of its own and for its entry, the keyed digest of
-the session's entry, the table's name and the row's key, each under its length. The key is inside the record. The place
-is beside it in the clear, as a session's version is, since a restore reads by it. The passes that seal again after a
-key is retired take the rows a page at a time.
+A row is a sealed record of its own (ADR 0109 D8), sealed for the name `session_rows` and for its **entry**: the keyed
+digest, under the store's index key, of what the session's own record is bound to, the table's name and the row's key,
+each under its length. The record holds the key and the value. The place is beside it in the clear, as a session's
+version is, since a restore reads by it.
 
-Two things are given up against one record for the whole state, and the record of the sealed form says both:
+**The rows are bound to the checkpoint they are of.** A record says which row it is, and not when that was true. With
+nothing more, an earlier sealing of one row opens beside everything newer: one membership that was ended, or one account
+that was made inactive, comes back. That is no smaller grain of what a sealed session allows today. Today a session
+opens as one version or not at all; this would be a state that never was, and in a directory it gives back a right that
+was taken away. The count does not see it. So the session's sealed record holds, beside the checkpoint, a **set digest**
+of each table, and its payload is `[key, state, digests]`, where a session kept whole has `[key, state]` as today:
 
-- A medium that is watched shows how many rows a session holds, their sizes, and which row a write moved, under a digest
-  that is the same each time. Today it shows that the session was written.
-- The sealed store has never given freshness against someone who writes the medium: an earlier sealing of a session
-  opens. By rows, an earlier sealing of one row opens alone, so such a hand can put back one account, and not only the
-  whole directory. The first open point is about that.
+```text
+item(row)     = HMAC-SHA-256(K, entry || place || record)      read as a number of 256 bits
+digest(table) = the count of its rows, and the sum of their items modulo 2^256
+```
+
+It is the additive multiset hash of Clarke et al. (2003, MSet-Add-Hash), a sum under a secret key that does not depend
+on an order. A write moves it at the cost of what moved: the item of each record put is added, and the item of each
+record that one replaces, or that is removed, is taken away. So a write reads as many records, by their entries, as it
+replaces or removes, and opens none. It reads them before the transaction, and may: a write of the session gives it
+another version, so a row that moved since makes the store refuse this one. A restore adds up the rows it reads and
+refuses the session where the count or the sum is not the record's, before any of it reaches a machine.
+
+*What it rests on.* HMAC-SHA-256 under a key the medium does not hold is a pseudorandom function. Then for any rows but
+the ones the digest was made of, the two sums differ by a number that is uniform but for the times one item was counted,
+and are equal with a chance of at most 2^-192 for each restore: 256 bits, less the 64 that count could take. The sum
+itself is inside a sealed record, so the medium never sees one: the random value the construction adds to hide it is not
+needed, and there are no known items to add up into a given sum (Wagner 2002).
+
+| What a hand puts in the medium | Why the session is refused |
+|---|---|
+| a row's record of an earlier version | it opens, and its item is not in the sum |
+| a row of another session, or of another table, or two exchanged | it does not open under this entry, and its item takes the entry in |
+| a row at another place, or two whose places are exchanged | the place is in the item |
+| a row a second time | the store holds one row under an entry; under another it does not open |
+| a removed row put back, or a row taken out | the count, and the sum |
+
+Three rules make this hold against a hand that writes the medium **while the session runs**, and each is there because
+of what it can do without it:
+
+1. **The item is of the sealed record, not of the value.** A record has a random nonce, so no two are equal and an item
+   is added once and never again. Were it of the value, an account made inactive and then active would add its first
+   item a second time, and a hand that shows the store the older row at each of the two writes would leave the digest of
+   the inactive one.
+2. **The digest is read from the medium once**, with the checkpoint it is sealed with, when the session is restored.
+   From then on the process holds it (D3). Were it read again at a write, an earlier record of the session would give
+   its digest to the present checkpoint, and the rows of then would be taken for the rows of now.
+3. **The machine counts.** The digest counts by the rows the medium showed at each write; the count D3 carries is the
+   machine's. A row that was hidden while it was replaced leaves two items for one row, so the counts differ, and the
+   store refuses the write and says so.
+
+With these a sum that a restore accepts is of the rows the machine held: for each entry, what is left is one item too
+many while any was hidden, and with none hidden it is the last one put.
+
+**The key.** K is a MAC key of the key ring, `digest:` and the hexadecimal of the sealing key it goes with, drawn with
+that key, retired with it and destroyed with it. It is a key of its own because a key has one use (NIST SP 800-57 part
+1). A store whose sealing keys are older draws theirs the first time it is opened. A row counts under the key of the
+ring that sealed it, which its record names, so a table has one digest for each sealing key that has rows of it, which
+is one but while the store is sealed again. The pass that seals again takes a session's rows a page at a time, and each
+write of it carries the page sealed again and the session's record with the items of that page moved from the digest of
+the retired key to that of the active one. A pass that ends between two pages leaves two digests that say which rows are
+whose, and the next one goes on. When the digest of the retired key counts no row its sum is zero, or the session is
+refused; it is left out, and the key may be destroyed as it may today.
+
+**What stays open, as today.** All the rows and the record of one earlier version, put back together, open: a state that
+was once true, whole. That a session is the latest one is freshness, which no record of the store gives, and which is a
+record of its own, for every contract of the store and not for tables.
+
+**What is given up.** A medium that is watched shows how many rows a session holds, their sizes, their order, and which
+row a write moved, under a digest that is the same each time. Today it shows that the session was written.
+
+**A store that is not sealed binds nothing.** It would cost a read of each row a write replaces or removes, in a store
+that writes without reading, a hash or two for each row that moved, and one for each row of a restore. It claims nothing
+against a hand that writes it, since the same hand would write the digest. It would find a row the medium damaged, and
+not the checkpoint beside it, nor a fact or an envelope, none of which carries a check there. Whether a store finds a
+damaged medium is a question about the whole file, and is not answered for one of its tables.
 
 ### D8. What the build refuses
 
@@ -218,9 +291,15 @@ store's checkpoint and rows read together as one state, every behaviour is one o
 whole, in the order of its entries too. `CheckpointWrite.tla` and the models under it take a session's state as one
 value written at once, so what they prove holds of a session kept by rows by that refinement, and none of them changes.
 
+The sealed store is the same protocol with a hand in it, which at any moment puts back a record the medium once held, of
+a row or of the session, or takes a row out. The refinement is then of what is accepted: a session that a restore takes
+is one that was written, whole, and one put back whole is the only one that is not the last. A digest is modelled as the
+bag of the records it was made of, so the model takes the assumption of D7 as given and checks the three rules.
+
 Each part is taken out by a run that must find what it breaks: the rows in another transaction than the checkpoint; the
 tables settled by a write that failed; removals left out; a key removed and put again at its old place; the checkpoint
-and the rows read in two transactions; a row put that is not in the count.
+and the rows read in two transactions; and, with the hand, the digest left out, so that a row of an earlier version is
+taken; the item of the value and not of the record; the digest read again at a write; the machine's count not compared.
 
 The new storage carries the contracts the map's other storages carry (ADR 0169), and one of its own: what it says moved,
 applied to the map as it was last settled, is the map as it is, in its order.
@@ -252,7 +331,12 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
 1. The storage: a random run of every operation of a map, with settles between, gives moves that turn a copy of the last
    settled map into the map, its order included; for `map` and `set`, in put order and under a comparison.
 2. The store: the kit of the contract holds each of D3, D4 and D6 for the store in memory, the store on SQLite, and both
-   sealed: a refused write leaves no row, a removal takes them, whole replaces, a read is of one version.
+   sealed: a refused write leaves no row, a removal takes them, whole replaces, a read is of one version. The sealed
+   store refuses, each by its own test and with the count unchanged, a session with one row of an earlier version put
+   back, one row taken from another session, and two rows of two tables exchanged; and one for each rule of D7: a row
+   put back before the write that replaces it, where the value returns to what it was; an earlier record of the session
+   put back while it runs; a row hidden from the write that replaces it. A pass that seals again and ends between two
+   pages leaves a session that opens, and after the next one the retired key opens nothing.
 3. The pool: a write that failed and was not made, and one that failed and was made, end as D3 says; a run that moved
    only a row is written; a run that moved nothing is still answered with no write.
 4. The five rows of D5's table, each a test, and a checkpoint of format 1 with the bytes it had.
@@ -266,7 +350,7 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
 - **The deployment lists its tables.** A library's variables would be a deployment's interface (D1).
 - **Every keyed pool by rows, with no key.** It is the likely end: a session's form is then no choice. It would change
   the form of every session of every deployment at its next write, before a small session's cost by rows is measured.
-  The fourth open point.
+  Decided on acceptance, item 4.
 - **The state compared with the last one written, and the difference written.** Nothing new in the machine, but the
   save, the comparison and a copy of the last state are each of the size of the table, for each request.
 - **A log of the changes beside a whole state now and then.** The write is small, a restore reads the state and the log,
@@ -279,25 +363,41 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
   while someone subscribes. A state's row may do none of these. A published table that is kept by rows is written in
   both, as its value is today.
 
-## Open points, each with what is recommended
+- **The digest under one key that is never retired**, as the index key is. The pass that seals again would then leave it
+  alone. The index key cannot be retired because every entry is found by it; nothing is found by a digest, so its key
+  has no such reason, and a retired key would open rows and still leave a digest to forge.
+- **A tree of hashes over the rows** (Merkle 1987). It proves one row without reading the others, which nobody here
+  asks: a restore reads them all. It costs the logarithm of the size for each row, in nodes that are rows of their own.
+- **Each row stamped with the version that wrote it.** The session's record would not know which stamp is the last one,
+  so an earlier row with its earlier stamp is as good as the present one.
 
-1. **One earlier row put back into a sealed store** (D7). The checkpoint could hold, for each table, a keyed digest of
-   its rows as a set that one change moves at the cost of the change (Clarke et al. 2003, incremental multiset hash
-   functions), and a restore would refuse rows that are not that set. *Recommended: not in this step.* The whole session
-   can be put back today, so it closes one grain of a hole that stays open; freshness is a record of its own, for the
-   store and not for tables.
-2. **The first write at the largest size in one transaction.** *Recommended: as D5 says, and measured.* Writing the rows
-   ahead in parts, under a generation the checkpoint then names, is possible later without a change of the form.
-3. **The order of landing.** *Recommended: after ADR 0248*, whose rule D3 uses and whose answer of a checkpoint says
-   when a machine is settled.
-4. **`tables: rows` as the only form.** *Recommended: decided by a measurement of the suite's small sessions after this
-   lands*, and then as an amendment, with the key refused by name.
+## Decided on acceptance
 
-## Order of work, once accepted
+1. **An earlier row put back into a sealed store** is refused, in this step (D7). Left for later it would be another
+   format of the checkpoint's record and a second migration of every kept session.
+2. **The first write at the largest size is one transaction**, and is measured. Writing the rows ahead in parts, under a
+   generation the checkpoint then names, is possible later without a change of the form.
+3. **It lands after ADR 0248**, whose rule D3 uses and whose answer of a checkpoint says when a machine is settled.
+4. **`tables: rows` as the only form** is decided by a measurement of the suite's small sessions after this lands, and
+   then as an amendment, with the key refused by name.
+
+## Sources
+
+- E. F. Codd, *A Relational Model of Data for Large Shared Data Banks*, CACM 13(6), 1970.
+- J. Gray and A. Reuter, *Transaction Processing: Concepts and Techniques*, 1993.
+- C. Mohan, D. Haderle, B. Lindsay, H. Pirahesh and P. Schwarz, *ARIES*, ACM TODS 17(1), 1992.
+- D. Clarke, S. Devadas, M. van Dijk, B. Gassend and G. E. Suh, *Incremental Multiset Hash Functions and Their
+  Application to Memory Integrity Checking*, ASIACRYPT 2003.
+- D. Wagner, *A Generalized Birthday Problem*, CRYPTO 2002.
+- R. Merkle, *A Digital Signature Based on a Conventional Encryption Function*, CRYPTO 1987.
+- NIST SP 800-57 part 1, *Recommendation for Key Management*, on one use for a key.
+
+## Order of work
 
 1. The model, with the runs that leave a part out.
 2. The storage of D2, its contracts and test 1.
-3. The store's facet: `Write.tables`, the read of one version, the layout, the kit, the sealed form and its passes.
+3. The store's facet: `Write.tables`, the read of one version, the layout, the kit; then the sealed form, its digests,
+   their keys and the pass that seals again.
 4. The generated save and restore, the checkpoint's format 2, and the pool, with tests 3 and 4.
 5. `sessions.tables`, its refusals, the schema of `deploy.yaml` and the documents.
 6. The scenarios and the counts of test 5, and the measurement of test 6.
