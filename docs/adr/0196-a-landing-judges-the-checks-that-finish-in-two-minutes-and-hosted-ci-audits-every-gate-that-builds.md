@@ -198,7 +198,7 @@ where a session's own compile would have said it in about 22, before the landing
 A session that expects one compiles the crates it changed, or runs the pre-land set of the amendment of 2026-12-23,
 whose units the queue keeps; it owes no compile of the workspace.
 
-## Amendment, 2026-12-25: a landing builds the generator's program only for a gate that runs it
+## Amendment, 2026-12-25: a landing runs the generator's build for a gate that uses the program, and for nothing else
 
 On the landing of item 1028 three units compiled the generator or checked it:
 
@@ -237,3 +237,50 @@ A gate hosted CI alone runs is not asked: each is a job of its own, with nothing
 this date, those that compile the generator and name no dependency are `cpp-link-toolchains`, `doc-content`,
 `drift-suites`, `latest-dependencies`, `mutation-cases`, `tree-hygiene`, `windows-msvc` and `workspace-tests`. One a
 landing comes to judge is asked on the commit that says so.
+
+**A prerequisite is run for the gates that need it.** `codegen-build` was a unit of its own in 11 of the 20 landings
+up to item 1028: 970 to 973, 982, 983, 993, 1009, 1016, 1022 and 1028. Computed, by the registry's `--plan --landing`
+over the paths each one changed, and in agreement with the seven units the queue ran for 1028; no unit's time but the
+three above was read. Nothing in those landings ran the program it built. Two things put it there:
+
+- **The closure over `deps` was taken before the removals.** A change to the generator reaches many `ci_only` gates
+  that run the program, and `generated-deterministic`, which has nothing to judge where no `SCE_FLEET_CACHE` is given,
+  as the queue gives none. Each was left out, and what it depends on stayed. In the landing of 1016, two files of the
+  registry, that alone was the cause.
+- **The gate's own triggers.** In the other ten the change was in the generator's sources, which select
+  `codegen-build` as they would select a check.
+
+So the closure is taken last: a gate is run if it is judged itself, or if a gate that is run depends on it, after what
+is `ci_only`, what the fleet cannot run and what has nothing to judge are out, one rule for the hook, the runner and
+the plan (`settle` in `tools/git-hooks/gate_registry.py`). And a gate that is a step of others says so in its entry
+(`judged_by`): its triggers do not run it in a landing, only a gate that needs it or its own name does. Over the same
+20 landings the plan loses `codegen-build` in the 11 and no other unit in any. In the other nine `formal-isolation`
+runs the program, and it is built in that unit as before. A landing given a cache judges `generated-deterministic`
+again, and builds the program with it.
+
+**What it judged is judged elsewhere, or it could not stand aside.** Its entry names by what:
+
+| what `codegen-build` judges | in a landing that does not run it |
+|---|---|
+| the generator compiles and links with its command line | `forge-goldens`, whose `cargo test` builds the program beside the test |
+| the program names no path of the machine that built it | `forge-goldens`, which asks it of that program with the same function of the gate library |
+| it compiles with the features its own manifest asks for, and not the dev-dependencies' | `regen-trees` of the queue's derive, before the judge starts, whose script builds it with the same command; and `nl-ir-closure` in hosted CI, after the landing |
+
+The third is why a test is not enough. `cargo test` and `cargo check --all-targets` both turn on what the
+dev-dependencies ask for, so code that needs one of those features passes both and fails in every lane that builds the
+program. The derive's build is the same one, and a candidate it fails for does not land. It compiles only where it
+finds no generator built from these sources, though, and what tells one reads the sources, `Cargo.lock` and the
+manifests of the crates it links: not the root manifest, the toolchain, cargo's configuration, or the templates and
+the schemas, which are compiled in as well. If a slot of the queue holds a current generator, a landing that changes
+only those compiles none, and hosted CI's run after it is the first with those features. Whether the queue's slots
+keep one was not looked at.
+
+The self-test holds the entry to its words (`a-prerequisite-says-what-judges-it`): the gate a landing judges by is
+neither `ci_only` nor one that may have nothing to judge, and its triggers cover every path the prerequisite's do; the
+action is in the derive and holds everything the generator compiles in; a workflow that runs the hosted gate starts on
+main for every one of those paths; and between them they run its cargo command and call its check. That the action's
+script reaches the command is read off its text, not run.
+
+What is given up: the program `cargo build` makes is no longer read for paths before it lands. The one `cargo test`
+makes is of the same sources, with other features and more optimisation, so a path that only the first carries is
+found by hosted CI. A plan names each prerequisite it does not run and why.

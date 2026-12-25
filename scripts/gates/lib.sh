@@ -752,7 +752,9 @@ sce_gate_codegen_built() {
 #
 # The last check of the two gates whose cargo command builds the program:
 # `codegen-build`, of the one `cargo build` leaves, and `forge-goldens`, of the
-# one `cargo test` builds beside its test, in the same place.
+# one `cargo test` builds beside its test, in the same place. The second is what
+# judges it in a landing that runs `codegen-build` for no gate (`judged_by` in
+# that gate's entry).
 #
 # Usage: sce_gate_generator_names_no_machine [generator], by default the one
 # cargo left in this checkout (`sce_codegen_built`). It ends the gate where the

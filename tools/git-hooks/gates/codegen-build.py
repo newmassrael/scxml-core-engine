@@ -5,7 +5,9 @@
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
 # Prerequisite, not a gate: several gates execute target/debug/sce-codegen.
-# Triggered by its own sources, and forced on by its dependents.
+# Run for the ones of them that are run, and in a landing for nothing else
+# ("A prerequisite is run for the gates that need it" in
+# tools/git-hooks/gate_registry.py).
 {
     # What a cargo build of the generator reads, derived (see "What a
     # build reads"): the workspace manifests, `sce-build` and its path
@@ -16,9 +18,26 @@
                     "(`debug_only_codegen_builds_drop_the_stale_release_binary` "
                     "counts those steps), so there is no verdict here "
                     "for a workflow to mirror.",
-    # Stays local however expensive it gets: `drop_ci_only` removes a
-    # gate without rescuing its dependents, so a `ci_only` dependency
-    # would leave the gates that execute its binary with nothing to run.
+    # What judges each thing it does, in a landing that runs it for no gate.
+    # The second is the queue's derive, whose script builds the generator with
+    # this gate's own command (`sce_codegen_require_built` in
+    # scripts/lib/sce_codegen.sh), and the third is what that leaves: the
+    # derive compiles nothing where a slot of the queue holds a generator its
+    # witness calls current, which reads neither the root manifest, the
+    # toolchain, cargo's configuration nor the templates and the schemas.
+    "judged_by": {
+        "forge-goldens": "that the generator compiles and links with its "
+                         "command line, and that the program names no path of "
+                         "the machine that built it: its cargo test builds "
+                         "the program in the profile `test`, with the features "
+                         "the dev-dependencies add",
+        "regen-trees": "that it compiles with the features its own manifest "
+                       "asks for, before the judge starts",
+        "nl-ir-closure": "the same after the landing, for what the derive "
+                         "found already built",
+    },
+    # Never `ci_only`, however expensive it gets: a landing runs it for each
+    # gate it judges that executes its binary.
     #
     # A CONDITIONAL cost, and the reason `cost_s_no_op` exists.
     #
@@ -27,7 +46,7 @@
     # 0.099 0.100 0.087 [0.153] 0.107 0.111, the bracketed one queued
     # behind the cargo lock and discarded. That is `cost_s_no_op`.
     #
-    # Selected by its OWN triggers, it rebuilds, and those triggers are
+    # Where its OWN triggers are reached, it rebuilds, and those triggers are
     # exactly `sce-build/**` and the manifests below. Three runs after
     # `touch sce-build/src/lib.rs` read 7.254 7.960 7.136 — one crate
     # recompiling. A `Cargo.lock` move rebuilds the dependency tree

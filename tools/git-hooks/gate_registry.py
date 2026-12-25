@@ -62,6 +62,7 @@ import subprocess
 import sys
 import types
 import urllib.parse
+from typing import NamedTuple
 from pathlib import Path
 
 
@@ -145,7 +146,9 @@ from trigger_globs import (  # noqa: E402
 # counterpart for. `deps` names gates whose output this one executes;
 # `compiles_generator_apart` says why a gate a landing judges compiles the
 # generator itself and names no `codegen-build` there ("A gate that compiles the
-# generator says why", below).
+# generator says why", below). `judged_by` says of a gate a landing runs only for
+# the gates that need it what judges each thing it does ("A prerequisite is run
+# for the gates that need it", below).
 # `builds` names what the gate builds that other gates build alike (the main
 # CMake tree, the generator); what each of those reads is derived once, in
 # `BUILT_INPUTS`, and joins the trigger of every gate that names it (see
@@ -1199,7 +1202,7 @@ def plan_params(values: dict[str, str]):
 # `ci_only` says that no push runs the gate, an update to main included: it
 # does not fit `PUSH_BUDGET_S`, its cost has no bound in the tree, or it needs
 # a platform the fleet lacks, and hosted CI runs it after the change lands.
-# Every push selects one set, `drop_ci_only` of what its change reaches
+# Every push selects one set, what its change reaches less the `ci_only` gates
 # (`select`), so the hook, the runner and the plan cannot select differently.
 # A push that updates main, which only the landing queue's integrator can make
 # (bx RFC 0024), differs from a push of another ref in how its units run, not
@@ -3605,15 +3608,11 @@ def transitive_deps(slug: str, table=None) -> set[str]:
     return gate_table.transitive_deps(slug, GATES if table is None else table)
 
 
-def matched(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
-    """Every gate the change set reaches, BEFORE `ci_only` is applied.
+def triggered(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
+    """Every gate the change set reaches by the gate's own triggers, and why.
 
-    Split out of `select` so the two readers of this answer share one
-    implementation. `select` keeps what the push runs (`drop_ci_only`);
-    `ci_owed` keeps exactly the ones it dropped, which is what the hook
-    prints so a developer knows which verdicts the push handed to CI. A
-    second copy of the matching would be a second answer to "what does this
-    change touch", and the two would disagree the first time a trigger moved.
+    What those depend on is not among them: it joins a selection last, once
+    every gate that is left out is left out (`settle`).
     """
     if not changed:
         return (set(), "no changed paths — nothing to verify")
@@ -3643,31 +3642,147 @@ def matched(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
         return (set(GATES),
                 f"unclassified path '{path}' — running every gate")
 
-    # Dependency closure, applied until it stops growing: a dep may itself
-    # have deps.
-    changed_set = True
-    while changed_set:
-        changed_set = False
-        for slug in list(selected):
-            for dep in GATES[slug].get("deps", []):
-                if dep not in selected:
-                    selected.add(dep)
-                    changed_set = True
-
     return (selected, "path-scoped selection")
 
 
-def select(repo_root: Path, changed: list[str]) -> tuple[list[str], str]:
+def matched(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
+    """Every gate the change set reaches, itself (`triggered`) or because one
+    that is reached depends on it, BEFORE any is left out.
+
+    What `ci_owed` reads: it keeps exactly the `ci_only` gates among them,
+    which is what the hook prints so a developer knows which verdicts the push
+    handed to CI. `select` starts from the same `triggered`: a second copy of
+    the matching would be a second answer to "what does this change touch",
+    and the two would disagree the first time a trigger moved.
+    """
+    asked, reason = triggered(repo_root, changed)
+    return with_needs(asked), reason
+
+
+def select(repo_root: Path, changed: list[str], given=None) -> tuple[list[str], str]:
     """Return (gates to run in order, reason). Empty list means nothing to do.
 
     The one selection every push makes, an update to main included (see
     "What `ci_only` means"): every gate the change reaches, less the
-    `ci_only` ones (`drop_ci_only`). What a landing changes is how its units
-    run (`plan_units`, `--landing`), never which gates it selects, so the
-    hook, the runner and the plan cannot select differently.
+    `ci_only` ones (`drop_ci_only`) and the ones with nothing to judge given
+    the names `given` (every name, unless given), and what the ones that are
+    left depend on (`settle`). What a landing changes is how its units run
+    (`plan_units`, `--landing`), never which gates it selects, so the hook,
+    the runner and the plan cannot select differently.
     """
-    reached, reason = matched(repo_root, changed)
-    return (run_order(drop_ci_only(reached)), reason)
+    asked, reason = triggered(repo_root, changed)
+    return (run_order(settle(asked, left_to_ci(asked), given).selected), reason)
+
+
+# ── A prerequisite is run for the gates that need it ──────────────────
+#
+# `deps` names a gate whose product another gate uses, so a selection holds what
+# its gates depend on. That closure is taken LAST, after every gate that is left
+# out is left out: a gate is run if it is judged itself, or if a gate that is run
+# depends on it (`settle`). Whatever leaves a gate out is one of the removals and
+# comes before: `ci_only` (`drop_ci_only`), what the fleet cannot run
+# (`drop_hosted_only`), and nothing to judge (`split_lacking`).
+#
+# A closure taken first keeps a product nobody uses. Until 2026-12-25 it was, and
+# a landing whose `ci_only` gates and whose `generated-deterministic`, which had
+# no cache to judge, were left out went on to build the program they run.
+# `codegen-build` was a unit of its own in 11 of the 20 landings up to item 1028
+# (computed by `--plan --landing` over each one's paths, with no
+# `SCE_FLEET_CACHE` as the queue has none); in that one it took 228.7 s.
+#
+# In 10 of those 11 the change reached `codegen-build` by its own triggers, so
+# the closure alone does not answer them. Such a gate is a prerequisite: what it
+# does is a step of other gates, and whatever it judges on the way is judged
+# elsewhere in the same landing. `judged_by` in its entry says so, and says by
+# what, each with the thing it judges. It is then run only for a gate that needs
+# it, or by its own name. What judges for it is one of:
+#   * a gate a landing judges, never one that is `ci_only` or can have nothing
+#     to judge, whose triggers cover this one's, so no change reaches the
+#     prerequisite and not its judge;
+#   * an action the landing queue's derive runs on the candidate before the judge
+#     starts (bx.toml `[land] derive`), whose failure lands nothing. It runs the
+#     same cargo command, read off the text of its script and of what that
+#     sources, and its inputs and outputs hold everything the generator compiles
+#     in (`generator_witness_globs`);
+#   * a `ci_only` gate that depends on the prerequisite, for what the first two
+#     leave, after the landing: the workflow that runs it starts on main for
+#     every path the prerequisite's triggers cover. An action always leaves
+#     something: `sce_codegen_require` compiles where no generator built from
+#     these sources is found, and what tells one (`verify-generator`) reads
+#     neither the root manifest, the toolchain, cargo's configuration nor the
+#     templates and the schemas.
+# So a prerequisite names at least one of the first kind, a hosted one beside an
+# action, and between them its judges run every cargo command its script runs and
+# call every check of the gate library it calls
+# (`prerequisite_failures`). That is held over the scripts' text: that an action
+# reaches the line that compiles is not.
+#
+# Nothing goes in silence: a run and a plan name each prerequisite they do not
+# hold and why (`name_unneeded`), beside the gates left to hosted CI and the
+# ones with nothing to judge. Hosted CI runs a gate by its name, with what it
+# depends on, and nothing here is asked of it.
+# `a-prerequisite-is-run-for-the-gates-that-need-it` and
+# `a-prerequisite-says-what-judges-it` in the self-test hold it.
+
+
+class Settled(NamedTuple):
+    """What a run or a plan holds of the gates it was asked for (`settle`):
+    the gates it runs, the ones with nothing to judge here, and the
+    prerequisites no gate it runs needs, each of those two with why."""
+    selected: set[str]
+    lacking: dict[str, str]
+    unneeded: dict[str, str]
+
+
+def with_needs(slugs, table=None) -> set[str]:
+    """`slugs` and every gate one of them depends on."""
+    held = set(slugs)
+    for slug in slugs:
+        held |= transitive_deps(slug, table)
+    return held
+
+
+def left_to_ci(asked) -> set[str]:
+    """The gates no push runs of what `asked` reaches: its `ci_only` ones."""
+    reached = with_needs(asked)
+    return reached - drop_ci_only(reached)
+
+
+def settle(asked, left=(), given=None, table=None, by_name=False) -> Settled:
+    """What is run of the gates `asked` for, each for itself: not the ones of
+    `left`, which hosted CI judges, not the ones with nothing to judge given
+    the names `given` (every name, unless given), and not a prerequisite
+    (`judged_by`), unless it was asked for `by_name`; and with the rest, last,
+    what they depend on. See "A prerequisite is run for the gates that need
+    it"."""
+    table = GATES if table is None else table
+    judged, lacking = set(asked) - set(left), {}
+    if given is not None:
+        judged, lacking = split_lacking(judged, given, table)
+    if not by_name:
+        judged = {s for s in judged if not table[s].get("judged_by")}
+    selected = with_needs(judged, table)
+    reached = with_needs(asked, table)
+    unneeded = {}
+    for slug in reached - selected - set(left) - set(lacking):
+        judges = table[slug].get("judged_by", {}) if slug in asked else {}
+        users = run_order({s for s in reached if slug in transitive_deps(s, table)},
+                          table)
+        unneeded[slug] = (
+            "what it judges is judged by "
+            + "; ".join(f"{judge} ({what})" for judge, what in judges.items())
+            if judges else
+            f"only {', '.join(users[:3])}"
+            + (f" and {len(users) - 3} more" if len(users) > 3 else "")
+            + " would run it, and none of them is judged here")
+    return Settled(selected, lacking, unneeded)
+
+
+def name_unneeded(unneeded: dict[str, str]) -> None:
+    """Say on stderr, a line a gate, which prerequisites nothing here needs."""
+    for slug in run_order(unneeded):
+        print(f"  NOT JUDGED HERE, no gate judged here runs it: {slug}: "
+              f"{unneeded[slug]}", file=sys.stderr)
 
 
 def fleet_platforms(repo_root: Path) -> set[str]:
@@ -3694,10 +3809,10 @@ def drop_hosted_only(selected, platforms, table=None) -> set[str]:
 
     Two kinds: a gate whose `platform` is not one the fleet has, and one whose
     cost the change sets (`audited_after_landing`). A gate that names no
-    platform runs on bx.toml's own and stays. Its dependencies stay as well, as
-    `drop_ci_only` keeps them: they are gates the run selected, whichever
-    gate pulled them in. A selection by change never comes here: `select`
-    has already dropped every `ci_only` gate, and both kinds are `ci_only`.
+    platform runs on bx.toml's own and stays. What the removed ones depend on
+    is run for the gates that are left, and not for these (`settle`). A
+    selection by change never comes here: `select` has already dropped every
+    `ci_only` gate, and both kinds are `ci_only`.
     """
     table = GATES if table is None else table
     return {slug for slug in selected
@@ -3748,10 +3863,11 @@ def name_audited(repo_root: Path, slugs) -> None:
 # (`nothing_to_judge_without`, "What a gate has nothing to judge without" in
 # gate_table.py) is neither a unit of a plan nor a gate of a run that was given
 # none of it: a unit would hold a machine's memory to say nothing, and its end
-# would read as a pass. `select` and `matched` stay functions of the change, so
-# what a change reaches is one answer on every machine; what a run was given is
-# applied where a selection becomes a plan (`print_plan`) or a run (`run_cli`),
-# and each gate left out is named beside the ones left to hosted CI.
+# would read as a pass. `matched` stays a function of the change, so what a change
+# reaches is one answer on every machine; what a run was given leaves gates out
+# with the other removals (`settle`), where a selection becomes a plan
+# (`print_plan`) or a run (`print_selection`), and each gate left out is named
+# beside the ones left to hosted CI.
 #
 # What a run was given:
 #   * the commits of a change (`RANGES_VARIABLE`): the ranges of a plan or of
@@ -3796,8 +3912,7 @@ def given_subjects(changes=(), landing=False, asked=(), environ=None) -> set[str
 
 def split_lacking(selected, given, table=None) -> tuple[set[str], dict[str, str]]:
     """`(judged, lacking)`: the gates of `selected` that have something to judge
-    given the names `given`, and why each other one has nothing. What a gate
-    left out depends on stays, as `drop_ci_only` keeps it."""
+    given the names `given`, and why each other one has nothing."""
     table = GATES if table is None else table
     lacking = {slug: why for slug in selected
                if (why := gate_table.lacking(slug, table, given))}
@@ -4403,12 +4518,12 @@ def ci_unowed(repo_root: Path, changed: list[str]) -> list[str]:
 
 def left_out(repo_root: Path, changed: list[str]) -> set[str]:
     """The gates this change reaches that no push runs: its `ci_only` ones."""
-    reached, _ = matched(repo_root, changed)
-    return set(reached) - drop_ci_only(reached)
+    return left_to_ci(triggered(repo_root, changed)[0])
 
 
 def drop_ci_only(selected) -> set[str]:
-    """Remove the gates no push runs, keeping their deps.
+    """Remove the gates no push runs. What a removed one depends on is run for
+    the gates that are left, and not for it (`settle`).
 
     Every push comes here, an update to main included: the landing queue's
     judgment is the set that fits `PUSH_BUDGET_S`, by the owner's decision of
@@ -7188,6 +7303,135 @@ def generator_compile_failures(repo_root: Path, table=None, script_of=None) -> l
     return failures
 
 
+# A function of the gate library a script calls, and the two that run a command
+# and report it and judge nothing of their own.
+GATE_FUNCTION = re.compile(r"\bsce_gate_[a-z0-9_]+")
+GATE_RUNS_A_COMMAND = {"sce_gate_tested", "sce_gate_fail"}
+
+
+def reached_beside(repo_root: Path, globs, by) -> list[str]:
+    """What `globs` reach and none of `by` does, sorted: tracked files, and
+    under each pattern with a wildcard a file that is new there."""
+    mine = [glob_to_regex(g) for g in globs]
+    theirs = [glob_to_regex(g) for g in by]
+    paths = {p for p in tracked_paths(repo_root) if any(r.match(p) for r in mine)}
+    paths |= {g.replace("**", "new/file").replace("*", "new") for g in globs}
+    return sorted(p for p in paths if not any(r.match(p) for r in theirs))
+
+
+def prerequisite_failures(repo_root: Path, table=None, script_of=None,
+                          triggers=None, actions=None, derive=None) -> list[str]:
+    """What `a-prerequisite-says-what-judges-it` refuses, as sentences ("A
+    prerequisite is run for the gates that need it"): a `judged_by` of `table`
+    (GATES, by default) that is no map of judges to words, on a gate no run
+    needs it from, that names what is no judge of it in a landing or after
+    one, that leaves a path, a cargo command or a check of its script to
+    none, or that rests on an action alone. `script_of` answers a gate's
+    script by name, `triggers` are `gate_triggers`' answer, `actions` and
+    `derive` bx.toml's (`bx_action_tables`, `bx_land_derive`), each by
+    default the tree's."""
+    table = GATES if table is None else table
+    triggers = gate_triggers(repo_root) if triggers is None else triggers
+    actions = bx_action_tables(repo_root) if actions is None else actions
+    derive = bx_land_derive(repo_root) if derive is None else derive
+    if script_of is None:
+        def script_of(slug):
+            path = gate_script(repo_root, slug)
+            return script_code(path) if path.is_file() else ""
+
+    def commands_in(text):
+        return {(command.kind, command.crates, command.in_workspace,
+                 command.tests, command.features)
+                for command in cargo_commands_in(repo_root, text)}
+
+    def checks_in(slug):
+        return set(GATE_FUNCTION.findall(script_of(slug))) - GATE_RUNS_A_COMMAND
+
+    tracked = set(tracked_paths(repo_root))
+    failures = []
+    for slug, spec in sorted(table.items()):
+        judges = spec.get("judged_by")
+        if judges is None:
+            continue
+        if not isinstance(judges, dict) or not judges or not all(
+                isinstance(what, str) and len(what.strip()) >= 30
+                for what in judges.values()):
+            failures.append(f"{slug}: declares judged_by={judges!r}; it maps each "
+                            f"judge to what of this gate it judges, in words")
+            continue
+        if spec.get("ci_only"):
+            failures.append(f"{slug}: declares judged_by and is `ci_only`, which "
+                            f"no landing runs, so there is nothing to answer for")
+        if not any(slug in transitive_deps(other, table) for other in table):
+            failures.append(f"{slug}: declares judged_by and no gate depends on "
+                            f"it, so nothing but its own name would run it")
+        ran, checked = set(), set()
+        landing = hosted = derived = False
+        for judge in judges:
+            other = table.get(judge)
+            if other is not None and other.get("ci_only"):
+                hosted = True
+                if slug not in transitive_deps(judge, table):
+                    failures.append(f"{slug}: is judged by {judge}, which is "
+                                    f"`ci_only` and does not depend on it, so "
+                                    f"hosted CI's run of {judge} runs no {slug}")
+                left = [reached_beside(repo_root, triggers[slug],
+                                       workflow_paths(repo_root, workflow))
+                        for workflow in other.get("workflows", [])
+                        if "push" in workflow_runs_after_landing(repo_root, workflow)]
+                if [] not in left:
+                    failures.append(
+                        f"{slug}: is judged by {judge} after a landing, and no "
+                        f"workflow of it starts on main for "
+                        f"{min(left, key=len)[0] if left else 'any change'}")
+            elif other is not None:
+                landing = True
+                if other.get("judged_by") or other.get("nothing_to_judge_without"):
+                    failures.append(f"{slug}: is judged by {judge}, which a landing "
+                                    f"that reaches it may not run itself")
+                left = reached_beside(repo_root, triggers[slug], triggers[judge])
+                if left:
+                    failures.append(f"{slug}: is judged by {judge}, whose triggers "
+                                    f"do not cover {left[0]}"
+                                    + (f" and {len(left) - 1} more"
+                                       if len(left) > 1 else ""))
+                ran |= commands_in(script_of(judge))
+                checked |= checks_in(judge)
+            elif judge in actions:
+                derived = True
+                if judge not in derive:
+                    failures.append(f"{slug}: is judged by the action {judge}, "
+                                    f"which [land] derive of bx.toml does not "
+                                    f"name, so no landing runs it")
+                left = reached_beside(
+                    repo_root, generator_witness_globs(repo_root),
+                    [*actions[judge]["inputs"], *actions[judge]["outputs"]])
+                if left:
+                    failures.append(f"{slug}: is judged by the action {judge}, "
+                                    f"whose inputs and outputs do not hold "
+                                    f"{left[0]}, which the generator compiles in")
+                for text in run_texts(repo_root, actions[judge]["run"], tracked):
+                    ran |= commands_in(text)
+            else:
+                failures.append(f"{slug}: is judged by {judge}, which is neither a "
+                                f"gate nor an action of bx.toml")
+        if not landing:
+            failures.append(f"{slug}: no gate a landing judges is among what "
+                            f"judges it ({', '.join(judges)})")
+        if derived and not hosted:
+            failures.append(f"{slug}: an action judges it, which compiles nothing "
+                            f"where a generator of these sources is built already, "
+                            f"and no `ci_only` gate is named for what that leaves")
+        for command in sorted(commands_in(script_of(slug)) - ran, key=str):
+            failures.append(f"{slug}: its script's cargo {command[0]} of "
+                            f"{' '.join(command[1] or ('the workspace',))} is run "
+                            f"by none of what judges it in a landing")
+        for check in sorted(checks_in(slug) - checked):
+            failures.append(f"{slug}: its script calls {check}, and no gate that "
+                            f"judges it in a landing does")
+    return failures
+
+
 def cargo_package_dirs(repo_root: Path) -> dict[str, str]:
     """The directory of each package of the workspace, by the name its
     manifest's `[package]` table gives it (`sce-build`: `sce-build`)."""
@@ -7231,6 +7475,18 @@ def cargo_dev_path_deps(repo_root: Path, crate: str) -> list[str]:
     return found
 
 
+def run_texts(repo_root: Path, run: str, tracked) -> list[str]:
+    """What the run line of an action runs, as text: the line, and the code of
+    each script it names with what that script sources
+    (`script_with_sources`)."""
+    texts = [run]
+    for script in named_files_in(run, tracked):
+        text = script_with_sources(repo_root, script, tracked)
+        if text is not None:
+            texts.append(shell_code(text))
+    return texts
+
+
 def builds_the_generator(repo_root: Path, run: str, tracked, packages) -> bool:
     """Whether a run builds or runs the generator: the run line, or the code
     of a script it names and of what that script sources
@@ -7241,12 +7497,7 @@ def builds_the_generator(repo_root: Path, run: str, tracked, packages) -> bool:
     test` compiles them, and naming more than a build reads costs the action a
     result it could have kept, never a stale one.
     """
-    texts = [run]
-    for script in named_files_in(run, tracked):
-        text = script_with_sources(repo_root, script, tracked)
-        if text is not None:
-            texts.append(shell_code(text))
-    for text in texts:
+    for text in run_texts(repo_root, run, tracked):
         if NAMES_THE_GENERATOR.search(text):
             return True
         for package in _CARGO_PACKAGE.findall(text):
@@ -8996,11 +9247,14 @@ def self_test(repo_root: Path) -> int:
               want_unreached=(), want_owed=()):
         nonlocal cases
         cases += 1
-        keys, reason = select(repo_root, changed)
+        # As the landing queue asks: the commits of the change are given, and
+        # no variable of a caller is.
+        given = given_subjects(landing=True, environ={})
+        keys, reason = select(repo_root, changed, given)
         # "Full" is every gate a push can run. `select` is what the hook
         # calls, so a `ci_only` gate is not missing from its answer — it was
         # never on offer, and counting it would make rule 1 unprovable here.
-        offered = drop_ci_only(set(GATES))
+        offered = settle(GATES, left_to_ci(GATES), given).selected
         full = len(keys) == len(offered)
         if want_full is not None and full != want_full:
             failures.append(f"{label}: full={full}, wanted {want_full} ({reason})")
@@ -9021,11 +9275,10 @@ def self_test(repo_root: Path) -> int:
         # it with `--landing`, so the case asks the same command line; a
         # selection that branched on a landing again turns this red.
         _, landed, _ = cli("--changed", *changed, "--landing")
-        judged = [k for k in keys if k not in unsupplied]
-        if landed.splitlines() != judged:
+        if landed.splitlines() != keys:
             failures.append(
                 f"{label}: an update to main selects {landed.split()}, not "
-                f"what any push selects: {judged}")
+                f"what any push selects: {keys}")
         # And what it leaves out, every reached `ci_only` gate, is named as
         # hosted CI's to audit after landing (`--ci-owed`, as the hook asks).
         if want_owed:
@@ -9179,15 +9432,15 @@ def self_test(repo_root: Path) -> int:
     # `clippy` is `ci_only` too since docs/adr/0196, and stays classified the
     # same way.
     check("rust", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build", "workspace-compiles"],
-          want_lacks=["workspace-tests", "clippy"])
+          want_has=["forge-goldens", "workspace-compiles"],
+          want_lacks=["workspace-tests", "clippy", "codegen-build"])
     # The same edit on an update to main: every `check` asks the hook's
     # `--landing` too, so this case says what the landing leaves to hosted
     # CI. The workspace suite is reached and `ci_only`: the landing does not
     # run it, and `--ci-owed` names it as audited after landing.
     check("rust-landing", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build", "workspace-compiles"],
-          want_lacks=["workspace-tests", "clippy"],
+          want_has=["forge-goldens", "workspace-compiles"],
+          want_lacks=["workspace-tests", "clippy", "codegen-build"],
           want_owed=["workspace-tests", "clippy"])
     # the-landing-judges-that-the-workspace-compiles. A Rust source of a member
     # that is not the generator's crate, one of its tests or its manifest, or a
@@ -9287,23 +9540,17 @@ def self_test(repo_root: Path) -> int:
         check("read-document-landing", [doc], want_full=False,
               want_lacks=["tree-hygiene", "workspace-tests"],
               want_owed=["tree-hygiene", "workspace-tests"])
-    # Dependency closure: an example-only change still builds sce-codegen.
-    # `example-codegen` is `ci_only` now, but the closure it pulls in is not:
-    # the dependency must survive its dependent leaving, or a gate that
-    # remains local loses the binary it executes.
+    # Dependency closure: an example-only change reaches `example-codegen`,
+    # which runs the program of `codegen-build` and is `ci_only`. Hosted CI runs
+    # the one with the other; a push that runs neither builds no program.
     check("example-dep", ["examples/smart_light/smart_light.scxml"],
-          want_has=["codegen-build"], want_lacks=["example-codegen"])
-    check("example-dep-landing", ["examples/smart_light/smart_light.scxml"],
-          want_has=["codegen-build"], want_lacks=["example-codegen"],
+          want_lacks=["example-codegen", "codegen-build"],
           want_owed=["example-codegen"])
-    # A template edit must reach the committed-tree drift gate.
+    # A template edit must reach the committed-tree drift gate, and the
+    # goldens, which are what the templates write.
     check("template", ["tools/codegen/templates/mesh/cpp/mesh_transport.h.jinja2"],
-          want_full=False, want_has=["codegen-build"],
-          want_lacks=["drift-suites"])
-    check("template-landing",
-          ["tools/codegen/templates/mesh/cpp/mesh_transport.h.jinja2"],
-          want_full=False, want_has=["codegen-build"],
-          want_lacks=["drift-suites"], want_owed=["drift-suites"])
+          want_full=False, want_has=["forge-goldens"],
+          want_lacks=["drift-suites", "codegen-build"], want_owed=["drift-suites"])
     # doc-check.yml edits must reach the gate that mirrors it. Under the
     # numbered table this gate was mapped to the no_std workflow, so an edit
     # to doc-check.yml alone did not select it.
@@ -12826,6 +13073,237 @@ def self_test(repo_root: Path) -> int:
                 f"{slug}: its script obtains sce-codegen but the gate does "
                 f"not declare deps=['codegen-build'], so it can run before "
                 f"the build and pay for it")
+
+    # a-prerequisite-is-run-for-the-gates-that-need-it ("A prerequisite is run
+    # for the gates that need it"). First the rule, over a table of its own: a
+    # gate is run if it is judged itself or a gate that is run depends on it,
+    # whichever removal took the one that did, and what is not run is said.
+    cases += 1
+    judges_it = "that it builds, by a gate that builds it as well"
+    needs_table = {
+        "made": {"judged_by": {"judge": judges_it}},
+        "plain": {},
+        "judge": {},
+        "user": {"deps": ["made"]},
+        "chained": {"deps": ["user"]},
+        "hosted": {"deps": ["made", "plain"], "ci_only": "x"},
+        "subject": {"deps": ["made"],
+                    "nothing_to_judge_without": {"PROBE_THING": "which it reads"}}}
+    said_judged = f"what it judges is judged by judge ({judges_it})"
+    said_users = "would run it, and none of them is judged here"
+    for label, asked, left, given, by_name, selected, unneeded in (
+            ("a prerequisite the change alone asks for", {"made", "judge"}, (), (),
+             False, {"judge"}, {"made": said_judged}),
+            ("one a judged gate runs", {"made", "judge", "user"}, (), (), False,
+             {"judge", "user", "made"}, {}),
+            ("one a gate runs through another", {"chained"}, (), (), False,
+             {"chained", "user", "made"}, {}),
+            ("one only a gate left to hosted CI runs", {"judge", "hosted"},
+             ("hosted",), (), False, {"judge"},
+             {"made": f"only hosted {said_users}", "plain": f"only hosted {said_users}"}),
+            ("a gate judged itself whose user is left out", {"plain", "hosted"},
+             ("hosted",), (), False, {"plain"}, {"made": f"only hosted {said_users}"}),
+            ("one only a gate with nothing to judge runs", {"judge", "subject"}, (),
+             (), False, {"judge"}, {"made": f"only subject {said_users}"}),
+            ("one whose user is given what it judges", {"judge", "subject"}, (),
+             ("PROBE_THING",), False, {"judge", "subject", "made"}, {}),
+            ("one asked for by its name", {"made"}, (), (), True, {"made"}, {}),
+            ("one of a full run", set(needs_table), (), None, False,
+             set(needs_table), {})):
+        got = settle(asked, left, given, table=needs_table, by_name=by_name)
+        if got.selected != selected or got.unneeded != unneeded:
+            failures.append(f"needed-prerequisites: {label} is settled as {got}, "
+                            f"not {sorted(selected)} without {unneeded}")
+
+    # Then over the tree, planned as the landing queue's judge plans: the paths
+    # and the range of a change, and no `SCE_FLEET_CACHE`. The three kinds of
+    # change among the twenty landings up to item 1028: the generator's own
+    # sources, which reach `codegen-build` by its triggers; the registry's, which
+    # reach only `ci_only` gates that run it; and a model, which
+    # `formal-isolation` judges with the program. The plan names what it does not
+    # run in the first two, and told of a cache it holds
+    # `generated-deterministic` and the program with it.
+    cases += 1
+    made = "codegen-build"
+    caches = sorted(gate_table.caller_subjects({s: GATES[s] for s in unsupplied
+                                                if made in transitive_deps(s)}))
+    if not GATES[made].get("judged_by") or not caches:
+        failures.append(f"needed-prerequisites: {made} declares no judged_by, or no "
+                        f"gate that runs it has nothing to judge without a variable "
+                        f"of its caller, so what follows reads nothing")
+    for label, changed, told, held, named in (
+            ("the generator's sources", ["sce-build/src/mesh/deploy.rs"], (),
+             {"forge-goldens", "workspace-compiles"}, "what it judges is judged by "),
+            ("the registry", ["tools/git-hooks/gate_table.py", "bx.toml"], (),
+             {"http-endpoint-ssot"}, said_users),
+            ("a model", ["docs/formal/EngineInbox.tla"], (), {"formal-isolation"},
+             None),
+            ("the generator's sources, with a cache", ["sce-build/src/mesh/deploy.rs"],
+             [word for name in caches for word in ("--given", name)],
+             {"forge-goldens", "generated-deterministic"}, None)):
+        status, text, err = cli("--plan", "--rust", "1.0.0", "--landing", *told,
+                                "--changed-in", "HEAD..HEAD", "--changed", *changed)
+        units = {unit_gate(json.loads(ln)["name"])
+                 for ln in text.splitlines() if ln.strip()}
+        run = with_needs(units)
+        said = [ln for ln in err.splitlines()
+                if f"no gate judged here runs it: {made}: " in ln]
+        if status != 0 or not held <= units or made in units \
+                or (made in run) != (named is None) \
+                or len(said) != (named is not None) \
+                or any(named not in ln for ln in said):
+            failures.append(
+                f"needed-prerequisites: the landing's plan of {label} ended "
+                f"{status} with {sorted(units)}, naming {said}; it holds "
+                f"{sorted(held)}, no unit of {made}, and "
+                + (f"says {named!r} of it" if named else "runs it in one of them"))
+    for judge in GATES[made].get("judged_by", {}):
+        _, _, err = cli("--plan", "--rust", "1.0.0", "--landing", "--changed",
+                        "sce-build/src/mesh/deploy.rs")
+        if f"{judge} (" not in err:
+            failures.append(f"needed-prerequisites: a plan that runs no {made} does "
+                            f"not say what {judge} judges of it: {err.strip()}")
+    # A run in place prints the same selection as the plan, and a gate asked for
+    # by name is planned.
+    _, text, err = cli("--changed", "sce-build/src/mesh/deploy.rs", "--landing")
+    if made in text.split() or f"no gate judged here runs it: {made}: " not in err:
+        failures.append(f"needed-prerequisites: a run in place of a change to the "
+                        f"generator's sources runs {text.split()} and says "
+                        f"{err.strip()}")
+    _, text, _ = cli("--plan", "--rust", "1.0.0", "--named", made)
+    if [json.loads(ln)["name"] for ln in text.splitlines() if ln.strip()] != [made]:
+        failures.append(f"needed-prerequisites: a plan of {made} by its name is "
+                        f"{text.strip()}")
+    # Hosted CI runs a gate by its name, and the runner puts what the gate needs
+    # before it (`closure_order`), a prerequisite like any other.
+    hosted_users = sorted(s for s in GATES if GATES[s].get("ci_only")
+                          and made in transitive_deps(s))
+    if not hosted_users:
+        failures.append(f"needed-prerequisites: no `ci_only` gate runs {made}, so "
+                        f"what a hosted run of one holds is read nowhere")
+    for slug in hosted_users:
+        order = gate_table.closure_order([slug], GATES)
+        if made not in order or order.index(made) > order.index(slug):
+            failures.append(f"needed-prerequisites: a run of {slug} by its name is "
+                            f"{order}, without {made} before it")
+
+    # a-prerequisite-says-what-judges-it (`prerequisite_failures`). Over the
+    # tree, and over it again with each action a prerequisite names taken out of
+    # the derive, which it must refuse; and then over tables of its own.
+    cases += 1
+    failures.extend(f"a-prerequisite-says-what-judges-it: {f}"
+                    for f in prerequisite_failures(repo_root))
+    derived_now = bx_land_derive(repo_root)
+    named_actions = {judge for spec in GATES.values()
+                     for judge in spec.get("judged_by", {}) if judge not in GATES}
+    if not named_actions:
+        failures.append("a-prerequisite-says-what-judges-it: no prerequisite names "
+                        "an action, so the case below reads nothing")
+    for action in sorted(named_actions):
+        found = prerequisite_failures(
+            repo_root, derive=[name for name in derived_now if name != action])
+        if len(found) != 1 or f"the action {action}, which [land] derive" not in found[0]:
+            failures.append(f"a-prerequisite-says-what-judges-it: with {action} out "
+                            f"of the derive the tree gave {found}")
+    beside = reached_beside(repo_root, ["Cargo.lock", "Cargo.toml", "no-such-tree/**"],
+                            ["Cargo.lock"])
+    if beside != ["Cargo.toml", "no-such-tree/new/file"]:
+        failures.append(f"a-prerequisite-says-what-judges-it: beside Cargo.lock, a "
+                        f"manifest and a tree were read to reach {beside}, not the "
+                        f"manifest and a file new in the tree")
+    beside = reached_beside(repo_root, ["sce-build/*.toml"], ["sce-build/new.toml"])
+    if beside != ["sce-build/Cargo.toml"]:
+        failures.append(f"a-prerequisite-says-what-judges-it: beside a manifest new "
+                        f"in sce-build, its manifests were read to reach {beside}, "
+                        f"not the one it has")
+    build_line = "cargo build --bin sce-codegen --features cli -p sce-build"
+    judge_scripts = {
+        "made": f"sce_gate_tested -- {build_line} || sce_gate_fail \"it\"\n"
+                f"sce_gate_generator_names_no_machine\n",
+        "judge": "sce_gate_run_suite \"it\" cargo test -p sce-build --features cli\n"
+                 "sce_gate_generator_names_no_machine\n",
+        "blind": "sce_gate_run_suite \"it\" cargo test -p sce-build --features cli\n"}
+    # The last is a trigger the workflow of `after-some` does not start for.
+    judged_paths = ["Cargo.lock", "docs/formal/executors.json"]
+    judge_triggers = {"made": ["sce-build/src/**", *judged_paths],
+                      "narrow": ["sce-build/src/forge/**", *judged_paths]}
+    whole_inputs = generator_witness_globs(repo_root)
+    regenerates = "scripts/regen_all_committed_trees.sh runtime-go"
+    judge_actions = {
+        "act": {"run": regenerates, "inputs": whole_inputs[1:],
+                "outputs": whole_inputs[:1]},
+        "act-short": {"run": regenerates, "inputs": whole_inputs[1:], "outputs": []},
+        "act-other": {"run": "python3 tests/forge/conformance/gen_cases.py",
+                      "inputs": whole_inputs, "outputs": []}}
+    others = {
+        "judge": {}, "blind": {}, "narrow": {}, "user": {"deps": ["made"]},
+        "stands-aside": {"judged_by": {"judge": judges_it}},
+        "leans": {"deps": ["stands-aside"]},
+        "lacks": {"nothing_to_judge_without": {"PROBE_THING": "which it reads"}},
+        "after": {"ci_only": "x", "deps": ["made"], "workflows": ["nl-ir-closure.yml"]},
+        "after-apart": {"ci_only": "x", "workflows": ["nl-ir-closure.yml"]},
+        "after-some": {"ci_only": "x", "deps": ["made"], "workflows": ["cbor-pin.yml"]},
+        "after-none": {"ci_only": "x", "deps": ["made"]},
+        "after-tag": {"ci_only": "x", "deps": ["made"], "workflows": ["release.yml"]}}
+    judge_triggers.update({name: ["sce-build/**", *judged_paths] for name in others
+                           if name not in judge_triggers})
+    for label, names, entry, table, wanted in (
+            ("a gate, an action and a hosted gate", ("judge", "act", "after"), {}, {},
+             []),
+            ("words that say nothing", (), {"judged_by": {"judge": "all"}}, {},
+             ["declares judged_by={'judge': 'all'}"]),
+            ("no judge at all", (), {"judged_by": {}}, {}, ["declares judged_by={}"]),
+            ("a gate hosted CI alone runs", ("judge", "act", "after"),
+             {"ci_only": "x"}, {}, ["declares judged_by and is `ci_only`"]),
+            ("a gate nothing depends on", ("judge", "act", "after-apart"), {},
+             {name: spec for name, spec in others.items()
+              if "deps" not in spec and "judged_by" not in spec},
+             ["and no gate depends on it",
+              "`ci_only` and does not depend on it"]),
+            ("a judge that is nothing", ("judge", "act", "after", "gone"), {}, {},
+             ["judged by gone, which is neither"]),
+            ("a judge that may have nothing to judge", ("judge", "lacks", "act",
+                                                        "after"), {}, {},
+             ["judged by lacks, which a landing that reaches it may not"]),
+            ("a judge that is a prerequisite itself", ("judge", "stands-aside", "act",
+                                                       "after"), {}, {},
+             ["judged by stands-aside, which a landing that reaches it may not"]),
+            ("a judge some paths do not reach", ("judge", "narrow", "act", "after"),
+             {}, {}, ["judged by narrow, whose triggers do not cover sce-build/src/"]),
+            ("hosted CI's run of another gate", ("judge", "act", "after-apart"), {}, {},
+             ["judged by after-apart, which is `ci_only` and does not depend"]),
+            ("a workflow some paths do not start", ("judge", "act", "after-some"),
+             {}, {}, ["no workflow of it starts on main for docs/formal/executors"]),
+            ("a hosted gate no workflow runs", ("judge", "act", "after-none"), {}, {},
+             ["no workflow of it starts on main for any change"]),
+            ("a workflow no change of main starts", ("judge", "act", "after-tag"), {},
+             {}, ["no workflow of it starts on main for any change"]),
+            ("an action the derive does not run", ("judge", "act-idle", "after"), {},
+             {}, ["the action act-idle, which [land] derive"]),
+            ("an action that does not read what is compiled in",
+             ("judge", "act", "act-short", "after"), {}, {},
+             [f"do not hold {whole_inputs[0]}"]),
+            ("an action that builds something else", ("judge", "act-other", "after"),
+             {}, {}, ["cargo build of sce-build is run by none"]),
+            ("no action", ("judge", "after"), {}, {},
+             ["cargo build of sce-build is run by none"]),
+            ("an action alone after the landing's gate", ("judge", "act"), {}, {},
+             ["no `ci_only` gate is named for what that leaves"]),
+            ("no gate a landing judges", ("act", "after"), {}, {},
+             ["no gate a landing judges is among", "calls sce_gate_generator_names"]),
+            ("a judge that skips its check", ("blind", "act", "after"), {}, {},
+             ["calls sce_gate_generator_names_no_machine, and no gate"])):
+        found = prerequisite_failures(
+            repo_root,
+            table={**(table or others),
+                   "made": {"judged_by": dict.fromkeys(names, judges_it), **entry}},
+            script_of=lambda slug: judge_scripts.get(slug, ""),
+            triggers=judge_triggers,
+            actions={**judge_actions, "act-idle": judge_actions["act"]},
+            derive=["act", "act-short", "act-other"])
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"a-prerequisite-says-what-judges-it: {label} gave "
+                            f"{found}, not {wanted}")
 
     # a-gate-that-compiles-the-generator-says-why ("A gate that compiles
     # the generator says why" above). Over the tree, with
@@ -16581,8 +17059,8 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     except ValueError as exc:
         print(f"gate_registry: --changed-in {exc}", file=sys.stderr)
         return 2
-    asked = args.given or []
-    unknown_names = sorted(set(asked) - gate_table.caller_subjects(GATES))
+    told = args.given or []
+    unknown_names = sorted(set(told) - gate_table.caller_subjects(GATES))
     if unknown_names:
         print(f"gate_registry: --given takes a variable some gate has nothing to "
               f"judge without and its unit is given (nothing_to_judge_without "
@@ -16595,20 +17073,20 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     audited: list[str] = []
     if args.all and params is not None and not landing and not changes:
         base, tip = params
-        selected = drop_ci_only(set(GATES))
+        asked, left = set(GATES), left_to_ci(GATES)
         landing = True
         changes = (f"{base}..{tip}",)
         reason = (f"every gate a landing can select, as a landing's "
                   f"({base[:12]}..{tip[:12]}, bx's plan parameters)")
     elif args.all:
-        selected, reason, audited = every_gate(repo_root, args.landing)
+        asked, left, reason, audited = every_gate(repo_root, args.landing)
     elif args.named:
         unknown = sorted(set(args.named) - set(GATES))
         if unknown:
             print("gate_registry: unknown slug(s): " + ", ".join(unknown),
                   file=sys.stderr)
             return 2
-        selected = set(args.named)
+        asked, left = set(args.named), set()
         reason = "the named gate(s): " + " ".join(args.named)
     else:
         if args.changed is not None:
@@ -16618,25 +17096,21 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
                 else args.changed_from.read_text(encoding="utf-8")
             changed = [ln.strip() for ln in text.splitlines() if ln.strip()]
         if args.pre_land:
-            selected, reason, audited = pre_land_selection(repo_root, changed)
+            asked, left, reason, audited = pre_land_selection(repo_root, changed)
             landing = True
         else:
-            keys, reason = select(repo_root, changed)
-            selected = set(keys)
+            asked, reason = triggered(repo_root, changed)
+            left = left_to_ci(asked)
         if args.landing:
             audited = ci_owed(repo_root, changed)
             reason += ", as a landing's (--landing)"
 
-    judged, lacking = split_lacking(
-        selected, given_subjects(changes, landing, asked, environ))
+    selected, lacking, unneeded = settle(
+        asked, left, given_subjects(changes, landing, told, environ),
+        by_name=bool(args.named))
     if lacking and not args.named:
         reason += (f", less {' '.join(run_order(lacking))}, which has nothing to "
                    f"judge here")
-    selected = judged
-    if args.named:
-        # What a gate that judges nothing depends on is run for nothing.
-        for slug in judged:
-            selected = selected | transitive_deps(slug)
     tree_is_head = tracked_tree_is_head(repo_root)
     head = head_commit(repo_root)
     units = plan_units(selected, rust=args.rust, tree_is_head=tree_is_head,
@@ -16647,8 +17121,10 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
     print(f"  selection: {reason}", file=sys.stderr)
     name_audited(repo_root, audited)
     name_lacking(lacking)
+    # A plan of named gates was asked for nothing else.
+    name_unneeded({} if args.named else unneeded)
     untold = sorted(gate_table.caller_subjects({s: GATES[s] for s in lacking})
-                    - set(asked))
+                    - set(told))
     if untold:
         print(f"  a plan bx runs sees no variable of its caller; one that is set "
               f"is said with --given ({', '.join(untold)})", file=sys.stderr)
@@ -16673,34 +17149,35 @@ def print_plan(args, repo_root: Path, environ=None) -> int:
 
 
 def every_gate(repo_root: Path, landing: bool):
-    """`(selected, reason, audited)`: what `--all` selects, for a plan and for a
-    run in place alike. As a landing's it is every gate the fleet can run, and
-    `audited` the ones it leaves to hosted CI (`drop_hosted_only`)."""
+    """`(asked, left, reason, audited)`: what `--all` asks for, for a plan and
+    for a run in place alike. As a landing's it is every gate the fleet can run:
+    `left` are the ones it leaves to hosted CI (`drop_hosted_only`), which
+    `audited` names in order."""
     if not landing:
-        return set(GATES), "every gate (--all)", []
-    return (drop_hosted_only(set(GATES), fleet_platforms(repo_root)),
-            "every gate the fleet can run (--all --landing)",
-            hosted_only(repo_root, set(GATES)))
+        return set(GATES), set(), "every gate (--all)", []
+    audited = hosted_only(repo_root, set(GATES))
+    return (set(GATES), set(audited),
+            "every gate the fleet can run (--all --landing)", audited)
 
 
 def pre_land_selection(repo_root: Path, changed: list[str]):
-    """`(selected, reason, audited)`: what `--plan --pre-land` plans for
+    """`(asked, left, reason, audited)`: what `--plan --pre-land` plans for
     `changed` ("The set a session runs before it lands" above).
 
-    Every gate the change reaches with what each depends on (`matched`),
-    `ci_only` ones included, less the ones a run on the fleet cannot take:
-    those whose platform the fleet lacks and those whose cost the change sets
-    (`drop_hosted_only`), which `audited` names, as a landing names what it
-    leaves to hosted CI."""
-    reached, reason = matched(repo_root, changed)
-    selected = drop_hosted_only(reached, fleet_platforms(repo_root))
-    audited = hosted_only(repo_root, reached)
-    beyond = sorted(s for s in selected if GATES[s].get("ci_only"))
+    Every gate the change reaches, `ci_only` ones included, less the ones a run
+    on the fleet cannot take: those whose platform the fleet lacks and those
+    whose cost the change sets (`drop_hosted_only`). `left` are these, which
+    `audited` names, as a landing names what it leaves to hosted CI."""
+    asked, reason = triggered(repo_root, changed)
+    audited = hosted_only(repo_root, with_needs(asked))
+    left = set(audited)
+    beyond = sorted(s for s in settle(asked, left).selected
+                    if GATES[s].get("ci_only"))
     reason += (", before landing (--pre-land): what a landing judges and "
                + (f"the ci_only gate(s) it reaches, {' '.join(beyond)}"
                   if beyond else "no ci_only gate, as it reaches none")
                + ", each planned as a landing's")
-    return selected, reason, audited
+    return asked, left, reason, audited
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16845,8 +17322,8 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
                 or args.ci_unowed:
             ap.error("--all selects every gate and takes no change")
             return 2
-        selected, reason, audited = every_gate(repo_root, args.landing)
-        return print_selection(repo_root, run_order(selected), reason, audited,
+        asked, left, reason, audited = every_gate(repo_root, args.landing)
+        return print_selection(repo_root, asked, left, reason, audited,
                                args.explain, args.landing)
 
     if args.changed is not None:
@@ -16872,31 +17349,33 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
             print(f"{slug} {workflows}")
         return 0
 
-    keys, reason = select(repo_root, changed)
+    asked, reason = triggered(repo_root, changed)
     if args.landing:
         reason += ", as a landing's (--landing)"
     return print_selection(
-        repo_root, keys, reason,
+        repo_root, asked, left_to_ci(asked), reason,
         ci_owed(repo_root, changed) if args.landing and args.explain else [],
         args.explain, args.landing)
 
 
-def print_selection(repo_root: Path, keys, reason: str, audited, explain: bool,
-                    landing: bool) -> int:
-    """The gates of `keys` a run in place runs, a slug a line in run order,
-    with the reason and what is left to hosted CI on stderr when `explain`
-    asks. A gate that has nothing to judge here is named there whether it asks
-    or not, since the list alone would not say it was left out. The commits of
-    the change are the runner's to hand on (`RANGES_VARIABLE`)."""
-    judged, lacking = split_lacking(keys, given_subjects(
+def print_selection(repo_root: Path, asked, left, reason: str, audited,
+                    explain: bool, landing: bool) -> int:
+    """The gates a run in place runs of the ones `asked` for, less the ones
+    `left` to hosted CI (`settle`), a slug a line in run order, with the reason
+    and what is left to hosted CI on stderr when `explain` asks. A gate that
+    has nothing to judge here, and a prerequisite no gate here runs, is named
+    there whether it asks or not, since the list alone would not say it was
+    left out. The commits of the change are the runner's to hand on
+    (`RANGES_VARIABLE`)."""
+    selected, lacking, unneeded = settle(asked, left, given_subjects(
         os.environ.get(RANGES_VARIABLE, "").split(), landing))
     if explain:
         print(f"  selection: {reason}", file=sys.stderr)
         name_audited(repo_root, audited)
     name_lacking(lacking)
-    for slug in keys:
-        if slug in judged:
-            print(slug)
+    name_unneeded(unneeded)
+    for slug in run_order(selected):
+        print(slug)
     return 0
 
 
