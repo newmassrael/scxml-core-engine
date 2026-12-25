@@ -23,9 +23,9 @@
 - Amended by: ADR 0208 (2026-12-08, accepted, built on Rust): "Decided while building step 6", items 6 and 7. The
   binder of a text codec's type is printed once, in the codec's unit, with the entry point `read` a host calls; a
   lift's statement calls that `read` in a workspace the unit sizes, and the machine declares no binder.
-- Draft amendment (2026-12-25, awaiting the reading of the consumer who asked for it; not accepted, nothing of it
-  built): "Amendment (2026-12-25, draft)", before "Sources": beside D11's raw place, a type for a JSON value of unknown
-  shape that a document compares and reads one member of.
+- Amended (2026-12-25, confirmed by the consumer who asked for it and approved for building by the owner after ADR 0238
+  and before ADR 0162's remaining steps; nothing of it is built): "Amendment (2026-12-25)", before "Sources". Beside
+  D11's raw place, a type for a JSON value of unknown shape that a document compares and reads one member of.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A
@@ -800,8 +800,9 @@ This amends ADR 0108 D7 and decides its Open question 1 for the text encodings.
 
 ### D11. A value of unknown type is held as its text, and a string may hold another codec's text
 
-*A draft amendment of 2026-12-25, below before "Sources" and awaiting its consumer's reading, adds a type for a JSON
-value a document compares and reads one member of. It leaves the raw place of this section as it is.*
+*Amended on 2026-12-25, by "Amendment (2026-12-25)" before "Sources", confirmed and approved for building, and not yet
+built: it adds a type for a JSON value a document compares and reads one member of. It leaves the raw place of this
+section as it is.*
 
 - **A raw place.** A JSON or JSON5 codec may name places whose value its type does not state, `<sce:raw at="..."/>`,
   each a field of `string[B]` (`grammar/raw-type` otherwise). `at` is an RFC 6901 pointer into the type, in which `*`
@@ -1772,16 +1773,16 @@ of the codec's imports declare, beside `read`, the entry point a host calls; the
 read the machine's before it replaces the location. What item 6 states of the blank value, of the location replaced
 only where the read succeeds, and of no heap, and what item 7 states of each site's steps, stand.
 
-## Amendment (2026-12-25, draft): a JSON value of unknown shape is a value of a type of its own, held as canonical text
+## Amendment (2026-12-25): a JSON value of unknown shape is a value of a type of its own, held as canonical text
 
-- Status: a draft that awaits the reading of the consumer who asked for it. It is not accepted, nothing of it is built,
-  and no test or proof of it has been run. Its building was approved on 2026-12-25, after ADR 0238 and before ADR 0162's
-  remaining steps; what the consumer has to confirm first is listed at its end.
+- Status: confirmed on every point by the consumer who asked for it, and approved for building by the owner on
+  2026-12-25, after ADR 0238 and before ADR 0162's remaining steps. Nothing of it is built, and no test or proof of it
+  has been run. What was confirmed is listed at its end.
 - What was asked for: a field of an event whose value is a JSON object of a shape the document does not know, held
-  within bounds the field states (in the case at hand 16384 bytes, a depth of 4 and 64 keys); two values equal when they
-  say the same thing, a number by its exact decimal value and an object without regard to the order of its members; one
-  member at the first level readable by the document; the value itself on the wire, not a string that holds JSON; and
-  the same value out of the journal and a saved state that went in.
+  within bounds the field states (in the case at hand 16384 bytes, a depth of 4 and 64 members); two values equal when
+  they say the same thing, a number by its exact decimal value and an object without regard to the order of its members;
+  one member at the first level readable by the document; the value itself on the wire, not a string that holds JSON;
+  and the same value out of the journal and a saved state that went in.
 
 D11 does not serve this. Its raw place is a place of a JSON codec and not a field of an event, its type is `string[B]`,
 which every wire writes as a JSON string, its text keeps the spelling it arrived in, so `1` and `1.0` are two values
@@ -1791,12 +1792,13 @@ avoided: a type.
 
 ### A1. The type
 
-`json_object[B, depth D, keys K]` is a new constructor of the one type grammar (ADR 0086 section 1.1), its bracket
-written as ADR 0164 D3 writes a second bound. Each bound is a number or `name=N`, moved by `--limit`:
+`json_object[B, depth D, members K]` is a new constructor of the one type grammar (ADR 0086 section 1.1), its bracket
+written as ADR 0164 D3 writes a second bound. The third is named `members` because that is RFC 8259's word for what an
+object holds (section 4), and `member()` (A3) reads one. Each bound is a number or `name=N`, moved by `--limit`:
 
 ```xml
 <data id="extra" sce:direction="in"
-      sce:type="json_object[extra_text=16384, depth extra_depth=4, keys extra_keys=64]"/>
+      sce:type="json_object[extra_text=16384, depth extra_depth=4, members extra_members=64]"/>
 ```
 
 A value of it is a JSON object (RFC 8259) of at most `B` bytes of canonical text (A2), at most `D` levels and at most
@@ -1851,15 +1853,17 @@ One value has one text, and two values are equal exactly when their texts are th
   holds an exponent in 32 bits. It is judged on the value and not on the spelling, so `0.1e1000000000` is accepted,
   `10e999999999` refused, and a zero of any exponent is `0`.
 
-**RFC 8785.** It fits for white space, texts, arrays, literals, the UTF-8 output and the refusal of a repeated name
-(section 3.1). It does not fit in two places. Section 3.2.2.3 writes a number as the shortest text of an IEEE double, so
-`9007199254740993` and `9007199254740992` become one text, and `1E400` has none. Section 3.2.3 orders names by UTF-16
-code units, which puts U+1F600 before U+FF5E, where every writer of this repository puts it after. For an object whose
-numbers are each written with the shortest digits of a double, and whose names hold no character past U+FFFF, the two
-texts are the same bytes. "Alternatives rejected" gives a third reason against RFC 8785, that it writes a negative zero
-as `0`: here that is what is wanted, and the first and third of its reasons are the ones that hold. The runtimes' RFC
-8785 writers (`json::write_canonical` on Rust, and its siblings) stay what they are, the form of the test log and the
-trace. The text of this type is another text and gets another name in code.
+**RFC 8785.** It fits for white space, texts, arrays, literals, the UTF-8 output (section 3.2.4) and the refusal of a
+repeated name (section 3.1). It does not fit in two places. Section 3.2.2.3 writes a number by ECMAScript's rule, the
+shortest text of an IEEE double, so `9007199254740993` and `9007199254740992` become one text, and `1E400` has none.
+Section 3.2.3 orders names by UTF-16 code units, which puts U+1F600 before U+FF5E, where every writer of this repository
+puts it after. For an object whose numbers are each written with the shortest digits of a double, and whose names hold
+no character past U+FFFF, the two texts are the same bytes. "Alternatives rejected" gives a third reason against RFC
+8785, that it writes a negative zero as `0`. Section 3.2.2.3 does not say so itself: it follows from the rule the
+section defers to, and the samples of Appendix B show it. Here that is what is wanted, and the first and third of the
+reasons are the ones that hold. The runtimes' RFC 8785 writers (`json::write_canonical` on Rust, and its siblings) stay
+what they are, the form of the test log and the trace. The text of this type is another text and gets another name in
+code.
 
 ### A3. One member read
 
@@ -1939,12 +1943,18 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
 - **The place a refusal names** is the field, since no name below it is one the schema declares and `path` is bounded.
   The exception is `tooDeep`, which names the container, cut at a whole token, as it does everywhere (ADR 0087 section
   2.4).
-- **When each is judged.** The depth comes first, over the brackets alone, before the text is parsed. A lift does this
-  already for its whole record. A delivery applies no depth bound today and the Rust parser descends by recursion, so
-  for a schema with such a field the scan is made of the field's part of a delivery too, or the bound would be judged
-  after the stack was spent. Then the text is held to JSON as a whole, as ADR 0087 section 2.1 item 5 orders it. Then
-  the field's own refusals come in the order of its text. The canonical length only grows as the text is read, whatever
-  order the members end up in, so the token that passes a bound is a fact of the text and not of the reader.
+- **When each is judged.** The depth comes first, over the brackets alone, before the text is parsed. On a delivery the
+  scan is of the field's part; on a lift it is the scan of the whole record a lift makes already (ADR 0087 section 2.1
+  item 4), which holds a container in the field's part to `D` and every other to the record's own depth. The scan is not
+  there to protect the stack: the runtime's JSON reader holds every text, whoever reads it, to one bound on nesting, by
+  a separate change that comes before this type is built. The scan is there for the answer. The reader meets its bound
+  while it parses the whole text, before any field is read, so without the scan a field nested past `D` alone would be
+  refused for `D` and one nested past both for the reader's bound. With it each is `tooDeep` with the bound `D`, on both
+  ways in. A `D` with which a value could nest past the reader's bound, in a delivery or a saved state, would admit
+  values nothing could read back, and is refused when the document is read (`validation/attribute-rule-violated`). Then
+  the text is held to JSON as a whole, as ADR 0087 section 2.1 item 5 orders it. Then the field's own refusals come in
+  the order of its text. The canonical length only grows as the text is read, whatever order the members end up in, so
+  the token that passes a bound is a fact of the text and not of the reader.
 - **With no heap** the value is held in `B` bytes of its own, the fixed storage ADR 0086 section 16.3 gives a text on a
   machine of class `mcu` (it grows on one of class `ap`, never past `B`), and the reader takes a workspace its caller
   lends, of a size the three bounds fix, as `Workspace` is (ADR 0208): a second buffer of `B` bytes through which
@@ -1971,9 +1981,9 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
 - **The surface a page is written against** (ADR 0117 D7) refuses it by name for the same reason: a page's numbers are
   doubles, so an object a page read and wrote back would be another value.
 - **A schema handed to a model** (ADR 0087 section 1). The JSON Schema of the type is `{"type":"object"}` with
-  `x-sce-max-bytes`, `x-sce-max-depth` and `x-sce-max-keys` beside it, which a reader enforces and a validator does not,
-  as ADR 0164 D4 has it for a count of nodes. A GBNF grammar cannot count members or bytes across a nested value, so a
-  position that needs the exact grammar refuses the type by name.
+  `x-sce-max-bytes`, `x-sce-max-depth` and `x-sce-max-members` beside it, which a reader enforces and a validator does
+  not, as ADR 0164 D4 has it for a count of nodes. A GBNF grammar cannot count members or bytes across a nested value,
+  so a position that needs the exact grammar refuses the type by name.
 - **The formal model** (ADR 0156 D17) refuses a document that holds one, `formal/no-translation`, by an arm of its table
   beside `Construct::Decimal`, until a value of the type has a translation.
 
@@ -2008,10 +2018,20 @@ Reading below the first level: a document that knows the shape of a member lifts
 Writing or removing a member. Building a value in a document, by a literal or from parts: a value comes whole from an
 event, a variable or a restored state. The names or the number of the members. A member's number, text or truth value as
 a typed value: a document compares its text. The whole value as a `string`. An order between two values, and one as the
-key of a map. A name for `member` computed when the machine runs. Each may be added later without changing a value, a
-byte or a refusal stated here.
+key of a map. Each may be added later without changing a value, a byte or a refusal of A4.
 
-### A8. The tests that would hold it
+Two more are known to come and are not asked for now:
+
+- **A member's name given when the machine runs.** A list filter takes the names from its caller, several joined by
+  "and". Either a computed name for `member` would serve it, or an index a view (ADR 0151) keeps of the first-level
+  members and their texts.
+- **The field in a record that is the value of a map in a view's table, and in a view's result.** A1 refuses both places
+  by name at first.
+
+A1's list of places and this section leave room for both: each lifts a refusal the build makes by name, and changes no
+value, no byte and no refusal of A4.
+
+### A8. The tests that are to hold it
 
 One table, `tests/json_text/json_object.json`, written by hand and read by a lane in the change that joins it: Rust's at
 first, in its delivery, its lift and its reader alone, with a heap and without. It is not a part of
@@ -2035,8 +2055,8 @@ reader.
 | `{"a":{"x":1},"b":{"x":1}}` | accepted | one set of names for the whole value |
 | depth 4: `{"a":{"b":{"c":{}}}}`, `{"a":[[[]]]}`, and each one level deeper | accepted; `tooDeep`, 4 | arrays not counted, or a count from 0 |
 | depth 4: `{"a":"[[[[["}` | accepted | brackets counted inside a text |
-| keys 3: `{"a":{"b":1},"c":2}`; `{"a":{"b":1},"c":{"d":2}}` | accepted; `tooMany`, 3 | the first level counted alone, or each object by itself |
-| keys 1: `{"a":[1,2,3]}` | accepted | elements counted |
+| members 3: `{"a":{"b":1},"c":2}`; `{"a":{"b":1},"c":{"d":2}}` | accepted; `tooMany`, 3 | the first level counted alone, or each object by itself |
+| members 1: `{"a":[1,2,3]}` | accepted | elements counted |
 | `{"a":1e20}`, whose canonical text is 27 bytes, at 27 and at 26 | accepted; `tooLong`, 26 | the bytes that arrived counted, which are 10 |
 | `{ "a" : 1 }` at 7 | accepted | the same, the other way |
 | `{"a":"\u0000"}`, `{"\u0000":1}` | `nulInText` | a name not checked |
@@ -2046,6 +2066,9 @@ Beside the table:
 
 - **The bounds asked for, at size:** a value of exactly 16384 canonical bytes and one of 16385, 64 members spread over
   nested objects and 65, a depth of 4 and of 5.
+- **One answer for a value too deep:** a field nested one past `D`, and one nested past the JSON reader's own bound as
+  well, each on a delivery and on a lift: `tooDeep` with the bound `D` all four times. Without the scan the second names
+  the reader's bound, and with a lift's scan of the record alone both name the record's depth.
 - **The three cases of a member**, in a scenario: `{}`, `{"x":null}`, `{"x":"null"}`, `{"x":{"b":1,"a":2}}`,
   `{"y":{"x":1}}` (absent: a search of the text finds the inner one) and `{"\u0078":1}` (present).
 - **Equality of values, not of spellings:** two events that spell one value differently take the guard `===` to true,
@@ -2054,53 +2077,42 @@ Beside the table:
 - **A generated test** on Rust, seeded, against a reference that holds each number as an exact fraction: a value written
   in random orders, spacings, escapes and exponents reads as one text; that text reads as itself; and two values have
   one text exactly when the reference calls them equal.
-- **Every refusal by name:** each lane and each reader of A5, each place of A1, and the three of A6.
+- **Every refusal by name:** each lane and each reader of A5, each place of A1, the three of A6, and a `D` past what the
+  JSON reader reads.
 
 A lane that joins later runs the whole table and the scenario, so A5's list says what is owed and no lane answers
 otherwise in silence.
 
-### A9. What it would amend, once accepted
+### A9. What it amends
 
-This record: D11 (its sentence that no constructor is added, true of the raw place and not of this type), "Alternatives
-rejected" (the entry on an untyped tree: this type hands out no tree, only the text of one member) and Open question 6.
-Beyond it: ADR 0086 sections 1.1 and 2.1 (the constructor and its sizes: at most `B` bytes of JSON, and `B` and a CBOR
-head), ADR 0087 sections 1, 2.1 and 2.3 (a row of the schema's table; the depth scan of such a field in a delivery; the
-classes `tooLong`, `tooMany` and `outOfRange` said of a JSON value), ADR 0063 section 4 (the vocabulary), ADR 0092's
-census of the constructors, ADR 0101 (a row of its forms), `docs/SCE_ACCEPTED_SUBSET.md` sections 2.15 and 3.4.1, and
-`ARCHITECTURE.md` "JSON Number Text" (a writer of exact decimals beside the writers of floats). No diagnostic code and
-no refusal code is added.
+In this record: D11 (its sentence that no constructor is added, true of the raw place and not of this type),
+"Alternatives rejected" (the entry on an untyped tree: this type hands out no tree, only the text of one member) and
+Open question 6. Beyond it, each in the landing that builds its part: ADR 0086 sections 1.1 and 2.1 (the constructor and
+its sizes: at most `B` bytes of JSON, and `B` and a CBOR head), ADR 0087 sections 1, 2.1 and 2.3 (a row of the schema's
+table; the depth scan of such a field in a delivery and in a lift; the classes `tooLong`, `tooMany` and `outOfRange`
+said of a JSON value), ADR 0063 section 4 (the vocabulary), ADR 0092's census of the constructors, ADR 0101 (a row of
+its forms), `docs/SCE_ACCEPTED_SUBSET.md` sections 2.15 and 3.4.1, and `ARCHITECTURE.md` "JSON Number Text" (a writer of
+exact decimals beside the writers of floats). No diagnostic code and no refusal code is added.
 
-### For the consumer to confirm
+### What was confirmed
 
-The draft assumes each of these. The ones marked (open) are choices this repository gave no answer to.
-
-1. **"Unchanged" means the value, not its spelling**: `1.0` comes back as `1`, and members in the order of their names.
-2. **The 16384 bytes** are of the canonical text in UTF-8, and exactly 16384 is accepted. A sender may have sent more
-   (spaces) or fewer (`1e20`).
-3. **The depth of 4** counts the field's own object as the first level, and arrays as well as objects.
-4. **The 64 keys** are the members of all the objects at every depth together, 64 accepted, and an array's elements are
-   not keys.
-5. (open) **An exponent past 999999999** either way is refused. Is any number of yours outside that?
-6. **`-0` equals `0`**, and is written `0`.
-7. **U+0000** in any text or name refuses the value, as it does in every text of an event today.
-8. **A member is read as text**: a JSON null as `null`, a JSON string with its quotes, a number as its canonical digits.
-   A document compares it or lifts an object by a schema; it gets no typed number or text from it.
-9. (open) **The member's name is written in the document**, not computed. Several calls may read several members, one
-   each.
-10. **The field itself, if `optional`**, is absent both when it is left out and when it is `null` (ADR 0055). The three
-    cases are told apart inside the value only.
-11. **Rust alone** at first, on an event, a pulled change, a journal entry and a saved state. Is one of these needed as
-    well: another lane, the Interpreter, a page, a model's answer, an audit entry, or the request or the completion of
-    an invocation the host runs?
-12. **A page of the journal** is at most 65536 bytes (`journal_page_bytes`), so it holds at most three entries of the
-    full size, and a read that asks for more of them fails as `too_large`: the reader asks for fewer or the bound is
-    raised.
-13. **The systems on either side**: one that reads the JSON through doubles and writes it back changes a number like
-    `9007199254740993`, and the change is then a change.
-14. (open) **The names** `json_object`, `keys` and `member`.
-
-RFC 8259 and RFC 8785 are cited from the texts as known and were not read again for this draft; the sections named are
-to be checked against them before it is accepted.
+1. "Unchanged" means the value and not its spelling: `1.0` comes back as `1`, and members in the order of their names.
+2. The 16384 bytes count the canonical text in UTF-8, and exactly 16384 is accepted.
+3. The depth of 4 counts the field's own object as the first level, and arrays as well as objects.
+4. The 64 members are those of all the objects at every depth together; the elements of an array are not counted.
+5. An exponent past 999999999 either way is refused. No number of the consumer's is outside that.
+6. `-0` equals `0` and is written `0`.
+7. U+0000 in any text or name refuses the value.
+8. A member is read as its canonical text, never as a typed number or text.
+9. The member's name is a literal of the document, which is enough for the first build (A7 says what is known to come).
+10. An `optional` field is absent both when it is left out and when it is `null`; the three cases are told apart inside
+    the value only.
+11. Rust alone at first, on an event, a pulled change, a journal entry and a saved state.
+12. A page of the journal, at most 65536 bytes (`journal_page_bytes`), holds at most three entries of the full size; its
+    reader asks for no more, or the bound is raised.
+13. A system on either side that passes the JSON through doubles changes a number like `9007199254740993`, and that is a
+    change of the value.
+14. The names are `json_object`, `members` (`keys` in the text that was read; A1 has the reason) and `member`.
 
 ## Sources
 
@@ -2177,4 +2189,5 @@ Reps's CFL-reachability and its cost (check 5); CEGAR's treatment of a spurious 
 a PEG's emptiness is undecidable ("Alternatives rejected"); the JSON5 specification's grammar of names, numbers and
 escapes and what it says of a repeated name (D8); RFC 9110's grammar of a media type and of a quoted string (the example
 of D3); JSON Schema 2020-12's meaning of `maxLength` and of an absent `additionalProperties` (D17); RFC 9535's filter
-selector (D12); and RFC 8785's number and key order ("Alternatives rejected").
+selector (D12); and RFC 8785's number and key order ("Alternatives rejected"; checked on 2026-12-25: its sections
+3.2.2.3 and 3.2.3 and its Appendix B).
