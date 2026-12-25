@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_element.scxml: which values of an attribute a path names, the
+  part of it in brackets (RFC 7644 section 3.5.2, `valuePath`): those whose
+  sub-attribute `name` equals `operand`, a JSON string or boolean as written, and
+  the sub-attribute `under` of each, or the whole value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_element"
+       sce:event-name="scim.element">
+  <datamodel>
+    <data id="name" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="operand" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="under" sce:type="optional&lt;string[scim_name=64]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

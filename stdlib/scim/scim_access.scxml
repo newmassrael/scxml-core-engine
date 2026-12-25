@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_access.scxml: what a client may do to an attribute, the
+  `mutability` of RFC 7643 section 7. An `immutable` attribute is given with the
+  value it is part of and is changed only by giving another value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_access" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="read_write" value="0"/>
+      <sce:variant name="read_only" value="1"/>
+      <sce:variant name="immutable" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

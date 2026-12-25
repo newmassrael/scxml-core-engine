@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_group_key.scxml: the attribute of a group a deployment knows
+  it by (sce:std/directory/group_changed.scxml). The attribute chosen is unique
+  among the groups.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_group_key" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="external_id" value="0"/>
+      <sce:variant name="display_name" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_said.scxml: one value of an answer, before it is a node of the
+  answer's JSON (sce:std/json/json_node.scxml): its path is `a`, `i`, `b`, `j`,
+  `c`, the names that are not empty and the positions that are not negative, in
+  that order, under the resource `of` where the answer is a list and `of` is not
+  negative. A resource of RFC 7643 is no deeper.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_said"
+       sce:event-name="scim.said">
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <datamodel>
+    <data id="of" sce:type="int32" sce:direction="in"/>
+    <data id="a" sce:type="string[json_name=256]" sce:direction="in"/>
+    <data id="i" sce:type="int32" sce:direction="in"/>
+    <data id="b" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="j" sce:type="int32" sce:direction="in"/>
+    <data id="c" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="kind" sce:type="enum:json_kind" sce:direction="in"/>
+    <data id="text" sce:type="string[json_text=4096]" sce:direction="in"/>
+  </datamodel>
+</scxml>

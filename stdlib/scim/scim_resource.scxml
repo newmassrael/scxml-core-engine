@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_resource.scxml: an account or a group as it is kept, under its
+  id: its version, counted from 1, when it was created and last changed, in
+  milliseconds since 1970-01-01T00:00:00Z, and its values, in the order of the
+  table and each element of an attribute once, so two resources that say the same
+  are equal. `members` counts a group's members, which are kept in a table of
+  their own.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_resource"
+       sce:event-name="scim.resource">
+  <sce:import kind="event-schema" src="scim_row.scxml" as="ScimRow"/>
+  <datamodel>
+    <data id="version" sce:type="uint64" sce:direction="in"/>
+    <data id="created" sce:type="int64" sce:direction="in"/>
+    <data id="modified" sce:type="int64" sce:direction="in"/>
+    <data id="members" sce:type="uint32" sce:direction="in"/>
+    <data id="rows" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]" sce:direction="in"/>
+  </datamodel>
+</scxml>

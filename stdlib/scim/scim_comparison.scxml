@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_comparison.scxml: one comparison of a filter, `eq` alone: an
+  attribute, as scim_name.scxml, and what it is compared with, a JSON string or
+  boolean as written.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_comparison"
+       sce:event-name="scim.comparison">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <datamodel>
+    <data id="schema" sce:type="optional&lt;enum:scim_schema&gt;" sce:direction="in"/>
+    <data id="name" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="part" sce:type="optional&lt;string[scim_name=64]&gt;" sce:direction="in"/>
+    <data id="operand" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+  </datamodel>
+</scxml>

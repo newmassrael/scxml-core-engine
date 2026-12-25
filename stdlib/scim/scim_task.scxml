@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_task.scxml: what a request asks for, its method read with the
+  path it names.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_task" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="nothing" value="0"/>
+      <sce:variant name="describe" value="1"/>
+      <sce:variant name="find" value="2"/>
+      <sce:variant name="read" value="3"/>
+      <sce:variant name="create" value="4"/>
+      <sce:variant name="replace" value="5"/>
+      <sce:variant name="patch" value="6"/>
+      <sce:variant name="remove" value="7"/>
+    </data>
+  </datamodel>
+</scxml>

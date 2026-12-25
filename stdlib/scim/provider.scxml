@@ -1,0 +1,2640 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/provider.scxml: an endpoint another system's provisioning client
+  writes accounts and groups into, by SCIM 2.0 (RFC 7643 and RFC 7644), served as
+  a machine of a deployment behind an `http_api` binding (docs/adr/0238, step 8;
+  docs/SCE_SERVER_DEPLOY.md, "An endpoint for provisioning").
+
+  It takes one request at a time. The accounts, the groups and the memberships
+  are its state. Each change of them is one version of the resource it is a change
+  of, counted from 1, and says what is new as facts of sce:std/directory into
+  the stream the deployment names the machine the `inbound` of: the difference of
+  the two states, whatever the operations that led from one to the other. So a
+  request that comes again changes nothing and says nothing.
+
+  The facts of one request are in an order in which no beginning of the stream
+  names a membership of an account or a group it does not hold: what ends a
+  membership stands before what removes its account or its group, and what begins
+  one after what says them.
+
+  It serves the Users with the enterprise extension and the Groups: create, read,
+  replace, patch, remove, a query by `eq` and `and`, `attributes` and
+  `excludedAttributes`, entity tags, and the endpoints that describe it. It does
+  not serve /Bulk, /Me, /.search, a sorted list or a change of a password.
+
+  A bound that is reached refuses the request with 507 and changes nothing. The
+  limits file of the build moves them (`sce-codegen --limits`): `scim_accounts`,
+  `scim_groups`, `scim_group_members`, `scim_memberships`, and `scim_values`, the
+  values one resource has.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="provider">
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="put_outcome"/>
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <sce:import kind="enum" src="sce:std/json/json_read.scxml" as="json_read"/>
+  <sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>
+  <sce:import kind="event-schema" src="sce:std/http/http_request.scxml" as="HttpRequest"/>
+  <sce:import kind="event-schema" src="sce:std/http/http_answer.scxml" as="HttpAnswer"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <sce:import kind="event-schema" src="sce:std/directory/person_changed.scxml" as="PersonChanged"/>
+  <sce:import kind="event-schema" src="sce:std/directory/person_removed.scxml" as="PersonRemoved"/>
+  <sce:import kind="event-schema" src="sce:std/directory/group_changed.scxml" as="GroupChanged"/>
+  <sce:import kind="event-schema" src="sce:std/directory/group_removed.scxml" as="GroupRemoved"/>
+  <sce:import kind="event-schema" src="sce:std/directory/member_added.scxml" as="MemberAdded"/>
+  <sce:import kind="event-schema" src="sce:std/directory/member_removed.scxml" as="MemberRemoved"/>
+  <sce:import kind="algorithm" src="sce:std/text/text_before.scxml" as="IdBefore">
+    <sce:bound-arg name="N" bound="36"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="sce:std/text/ascii_lower.scxml" as="LowerName">
+    <sce:bound-arg name="N" bound="scim_key=256"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="sce:std/text/ascii_lower.scxml" as="LowerText">
+    <sce:bound-arg name="N" bound="json_text=4096"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="sce:std/time/utc_timestamp.scxml" as="Timestamp"/>
+  <sce:import kind="enum" src="scim_access.scxml" as="scim_access"/>
+  <sce:import kind="enum" src="scim_endpoint.scxml" as="scim_endpoint"/>
+  <sce:import kind="enum" src="scim_group_key.scxml" as="scim_group_key"/>
+  <sce:import kind="enum" src="scim_op.scxml" as="scim_op"/>
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="enum" src="scim_subject.scxml" as="scim_subject"/>
+  <sce:import kind="enum" src="scim_task.scxml" as="scim_task"/>
+  <sce:import kind="enum" src="scim_type.scxml" as="scim_type"/>
+  <sce:import kind="event-schema" src="scim_attribute.scxml" as="ScimAttribute"/>
+  <sce:import kind="event-schema" src="scim_count.scxml" as="ScimCount"/>
+  <sce:import kind="event-schema" src="scim_element.scxml" as="ScimElement"/>
+  <sce:import kind="event-schema" src="scim_filter.scxml" as="ScimFilter"/>
+  <sce:import kind="event-schema" src="scim_membership.scxml" as="ScimMembership"/>
+  <sce:import kind="event-schema" src="scim_names.scxml" as="ScimNames"/>
+  <sce:import kind="event-schema" src="scim_operand.scxml" as="ScimOperand"/>
+  <sce:import kind="event-schema" src="scim_operation.scxml" as="ScimOperation"/>
+  <sce:import kind="event-schema" src="scim_path.scxml" as="ScimPath"/>
+  <sce:import kind="event-schema" src="scim_placed.scxml" as="ScimPlaced"/>
+  <sce:import kind="event-schema" src="scim_resource.scxml" as="ScimResource"/>
+  <sce:import kind="event-schema" src="scim_row.scxml" as="ScimRow"/>
+  <sce:import kind="event-schema" src="scim_said.scxml" as="ScimSaid"/>
+  <sce:import kind="event-schema" src="scim_slot.scxml" as="ScimSlot"/>
+  <sce:import kind="event-schema" src="scim_test.scxml" as="ScimTest"/>
+  <sce:import kind="event-schema" src="scim_work.scxml" as="ScimWork"/>
+  <sce:import kind="codec" src="scim_count_text.scxml" as="CountText"/>
+  <sce:import kind="codec" src="scim_filter_text.scxml" as="FilterText"/>
+  <sce:import kind="codec" src="scim_names_text.scxml" as="NamesText"/>
+  <sce:import kind="codec" src="scim_path_text.scxml" as="PathText"/>
+  <sce:import kind="algorithm" src="scim_attributes.scxml" as="Attributes"/>
+  <sce:import kind="algorithm" src="scim_distinct.scxml" as="Distinct"/>
+  <sce:import kind="algorithm" src="scim_membership_before.scxml" as="MembershipBefore"/>
+  <sce:import kind="algorithm" src="scim_provider_config.scxml" as="ProviderConfig"/>
+  <sce:import kind="algorithm" src="scim_resource_types.scxml" as="ResourceTypes"/>
+  <sce:import kind="algorithm" src="scim_same_rows.scxml" as="SameRows"/>
+  <sce:import kind="algorithm" src="scim_slot_before.scxml" as="SlotBefore"/>
+  <datamodel>
+    <!-- What the deployment says (`config:`): the address a client reaches
+         the endpoint by, up to and without a slash at its end, the issuer the
+         persons are of, and the attributes that name a person and a group. -->
+    <data id="address" sce:type="string[scim_address=512]" sce:from="deployment"/>
+    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:from="deployment"/>
+    <data id="subject" sce:type="enum:scim_subject" sce:from="deployment"/>
+    <data id="group_key" sce:type="enum:scim_group_key" sce:from="deployment"/>
+
+    <!-- What the endpoint has taken in, each by its id and in the order of
+         the ids: the accounts, the groups and who is a member of which. -->
+    <data id="accounts" sce:type="map&lt;string[36], record:ScimResource, order:IdBefore&gt;[scim_accounts=1024]"/>
+    <data id="groups" sce:type="map&lt;string[36], record:ScimResource, order:IdBefore&gt;[scim_groups=256]"/>
+    <data id="memberships" sce:type="set&lt;record:ScimMembership, order:MembershipBefore&gt;[scim_memberships=8192]"/>
+    <!-- The id under each value that one resource alone may have: the
+         userName of an account, in lower case, and the attribute that names
+         its person, and that names a group. -->
+    <data id="names" sce:type="map&lt;string[json_text=4096], string[36]&gt;[scim_accounts=1024]"/>
+    <data id="subjects" sce:type="map&lt;string[json_text=4096], string[36]&gt;[scim_accounts=1024]"/>
+    <data id="keys" sce:type="map&lt;string[json_text=4096], string[36]&gt;[scim_groups=256]"/>
+
+    <!-- What one request is worked out in, and what each of it is between two
+         requests. The variables whose names begin with `no_` are never
+         written. -->
+    <data id="w" sce:type="record:ScimWork">
+      <sce:set name="request" expr="''"/>
+      <sce:set name="endpoint" expr="scim_endpoint.unknown"/>
+      <sce:set name="task" expr="scim_task.nothing"/>
+      <sce:set name="people" expr="true"/>
+      <sce:set name="named" expr="false"/>
+      <sce:set name="first" expr="''"/>
+      <sce:set name="second" expr="''"/>
+      <sce:set name="id" expr="''"/>
+      <sce:set name="ready" expr="false"/>
+      <sce:set name="code" expr="0"/>
+      <sce:set name="status" expr="0"/>
+      <sce:set name="fault" expr="''"/>
+      <sce:set name="detail" expr="''"/>
+      <sce:set name="given" expr="''"/>
+      <sce:set name="only" expr="false"/>
+      <sce:set name="without" expr="false"/>
+      <sce:set name="met" expr="true"/>
+      <sce:set name="unmoved" expr="false"/>
+      <sce:set name="tag" expr="''"/>
+      <sce:set name="full" expr="''"/>
+      <sce:set name="longer" expr="''"/>
+      <sce:set name="chosen_key" expr="''"/>
+      <sce:set name="top" expr="0"/>
+      <sce:set name="old_name" expr="''"/>
+      <sce:set name="old_display" expr="''"/>
+      <sce:set name="old_chosen" expr="''"/>
+      <sce:set name="old_index" expr="''"/>
+      <sce:set name="old_active" expr="''"/>
+      <sce:set name="new_name" expr="''"/>
+      <sce:set name="new_display" expr="''"/>
+      <sce:set name="new_chosen" expr="''"/>
+      <sce:set name="new_index" expr="''"/>
+      <sce:set name="active" expr="''"/>
+      <sce:set name="same" expr="false"/>
+      <sce:set name="changes" expr="false"/>
+      <sce:set name="casting" expr="false"/>
+      <sce:set name="version" expr="''"/>
+      <sce:set name="group_version" expr="''"/>
+      <sce:set name="origin" expr="''"/>
+      <sce:set name="base" expr="0"/>
+      <sce:set name="deep" expr="0"/>
+      <sce:set name="depth" expr="0"/>
+      <sce:set name="level" expr="0"/>
+      <sce:set name="next" expr="0"/>
+      <sce:set name="turn" expr="0"/>
+      <sce:set name="within" expr="false"/>
+      <sce:set name="open" expr="false"/>
+      <sce:set name="begun" expr="false"/>
+      <sce:set name="valued" expr="false"/>
+      <sce:set name="naming" expr="false"/>
+      <sce:set name="live" expr="false"/>
+      <sce:set name="leads" expr="false"/>
+      <sce:set name="lead" expr="''"/>
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="of_members" expr="false"/>
+      <sce:set name="taking" expr="false"/>
+      <sce:set name="listed" expr="false"/>
+      <sce:set name="writes" expr="false"/>
+      <sce:set name="gone" expr="false"/>
+      <sce:set name="operand" expr="''"/>
+      <sce:set name="sought" expr="''"/>
+      <sce:set name="member" expr="''"/>
+      <sce:set name="text" expr="''"/>
+      <sce:set name="taken" expr="0"/>
+      <sce:set name="given_out" expr="0"/>
+      <sce:set name="listing" expr="false"/>
+      <sce:set name="filtered" expr="false"/>
+      <sce:set name="filter" expr="''"/>
+      <sce:set name="start" expr="1"/>
+      <sce:set name="count" expr="2147483647"/>
+      <sce:set name="total" expr="0"/>
+      <sce:set name="restricted" expr="false"/>
+      <sce:set name="wanted" expr="''"/>
+      <sce:set name="none" expr="false"/>
+      <sce:set name="seeks" expr="false"/>
+      <sce:set name="hit" expr="false"/>
+      <sce:set name="fits" expr="false"/>
+      <sce:set name="with_members" expr="false"/>
+      <sce:set name="place" expr="''"/>
+      <sce:set name="extended" expr="false"/>
+      <sce:set name="extension" expr="false"/>
+      <sce:set name="opened" expr="false"/>
+      <sce:set name="another" expr="false"/>
+      <sce:set name="owner_key" expr="''"/>
+      <sce:set name="last_top" expr="0"/>
+      <sce:set name="last_element" expr="0"/>
+      <sce:set name="nth" expr="0"/>
+      <sce:set name="part_nth" expr="0"/>
+      <sce:set name="schema_nth" expr="0"/>
+      <sce:set name="last_schema" expr="0"/>
+      <sce:set name="this_schema" expr="0"/>
+      <sce:set name="which" expr="0"/>
+      <sce:set name="under" expr="''"/>
+    </data>
+    <data id="no_work" sce:type="record:ScimWork">
+      <sce:set name="request" expr="''"/>
+      <sce:set name="endpoint" expr="scim_endpoint.unknown"/>
+      <sce:set name="task" expr="scim_task.nothing"/>
+      <sce:set name="people" expr="true"/>
+      <sce:set name="named" expr="false"/>
+      <sce:set name="first" expr="''"/>
+      <sce:set name="second" expr="''"/>
+      <sce:set name="id" expr="''"/>
+      <sce:set name="ready" expr="false"/>
+      <sce:set name="code" expr="0"/>
+      <sce:set name="status" expr="0"/>
+      <sce:set name="fault" expr="''"/>
+      <sce:set name="detail" expr="''"/>
+      <sce:set name="given" expr="''"/>
+      <sce:set name="only" expr="false"/>
+      <sce:set name="without" expr="false"/>
+      <sce:set name="met" expr="true"/>
+      <sce:set name="unmoved" expr="false"/>
+      <sce:set name="tag" expr="''"/>
+      <sce:set name="full" expr="''"/>
+      <sce:set name="longer" expr="''"/>
+      <sce:set name="chosen_key" expr="''"/>
+      <sce:set name="top" expr="0"/>
+      <sce:set name="old_name" expr="''"/>
+      <sce:set name="old_display" expr="''"/>
+      <sce:set name="old_chosen" expr="''"/>
+      <sce:set name="old_index" expr="''"/>
+      <sce:set name="old_active" expr="''"/>
+      <sce:set name="new_name" expr="''"/>
+      <sce:set name="new_display" expr="''"/>
+      <sce:set name="new_chosen" expr="''"/>
+      <sce:set name="new_index" expr="''"/>
+      <sce:set name="active" expr="''"/>
+      <sce:set name="same" expr="false"/>
+      <sce:set name="changes" expr="false"/>
+      <sce:set name="casting" expr="false"/>
+      <sce:set name="version" expr="''"/>
+      <sce:set name="group_version" expr="''"/>
+      <sce:set name="origin" expr="''"/>
+      <sce:set name="base" expr="0"/>
+      <sce:set name="deep" expr="0"/>
+      <sce:set name="depth" expr="0"/>
+      <sce:set name="level" expr="0"/>
+      <sce:set name="next" expr="0"/>
+      <sce:set name="turn" expr="0"/>
+      <sce:set name="within" expr="false"/>
+      <sce:set name="open" expr="false"/>
+      <sce:set name="begun" expr="false"/>
+      <sce:set name="valued" expr="false"/>
+      <sce:set name="naming" expr="false"/>
+      <sce:set name="live" expr="false"/>
+      <sce:set name="leads" expr="false"/>
+      <sce:set name="lead" expr="''"/>
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="of_members" expr="false"/>
+      <sce:set name="taking" expr="false"/>
+      <sce:set name="listed" expr="false"/>
+      <sce:set name="writes" expr="false"/>
+      <sce:set name="gone" expr="false"/>
+      <sce:set name="operand" expr="''"/>
+      <sce:set name="sought" expr="''"/>
+      <sce:set name="member" expr="''"/>
+      <sce:set name="text" expr="''"/>
+      <sce:set name="taken" expr="0"/>
+      <sce:set name="given_out" expr="0"/>
+      <sce:set name="listing" expr="false"/>
+      <sce:set name="filtered" expr="false"/>
+      <sce:set name="filter" expr="''"/>
+      <sce:set name="start" expr="1"/>
+      <sce:set name="count" expr="2147483647"/>
+      <sce:set name="total" expr="0"/>
+      <sce:set name="restricted" expr="false"/>
+      <sce:set name="wanted" expr="''"/>
+      <sce:set name="none" expr="false"/>
+      <sce:set name="seeks" expr="false"/>
+      <sce:set name="hit" expr="false"/>
+      <sce:set name="fits" expr="false"/>
+      <sce:set name="with_members" expr="false"/>
+      <sce:set name="place" expr="''"/>
+      <sce:set name="extended" expr="false"/>
+      <sce:set name="extension" expr="false"/>
+      <sce:set name="opened" expr="false"/>
+      <sce:set name="another" expr="false"/>
+      <sce:set name="owner_key" expr="''"/>
+      <sce:set name="last_top" expr="0"/>
+      <sce:set name="last_element" expr="0"/>
+      <sce:set name="nth" expr="0"/>
+      <sce:set name="part_nth" expr="0"/>
+      <sce:set name="schema_nth" expr="0"/>
+      <sce:set name="last_schema" expr="0"/>
+      <sce:set name="this_schema" expr="0"/>
+      <sce:set name="which" expr="0"/>
+      <sce:set name="under" expr="''"/>
+    </data>
+    <data id="request" sce:type="record:HttpRequest">
+      <sce:set name="method" expr="''"/>
+      <sce:set name="media_type" expr="null"/>
+      <sce:set name="at" expr="0"/>
+      <sce:set name="body_read" expr="json_read.none"/>
+    </data>
+    <data id="no_request" sce:type="record:HttpRequest">
+      <sce:set name="method" expr="''"/>
+      <sce:set name="media_type" expr="null"/>
+      <sce:set name="at" expr="0"/>
+      <sce:set name="body_read" expr="json_read.none"/>
+    </data>
+    <data id="old" sce:type="record:ScimResource">
+      <sce:set name="version" expr="0"/>
+      <sce:set name="created" expr="0"/>
+      <sce:set name="modified" expr="0"/>
+      <sce:set name="members" expr="0"/>
+    </data>
+    <data id="made" sce:type="record:ScimResource">
+      <sce:set name="version" expr="0"/>
+      <sce:set name="created" expr="0"/>
+      <sce:set name="modified" expr="0"/>
+      <sce:set name="members" expr="0"/>
+    </data>
+    <data id="group" sce:type="record:ScimResource">
+      <sce:set name="version" expr="0"/>
+      <sce:set name="created" expr="0"/>
+      <sce:set name="modified" expr="0"/>
+      <sce:set name="members" expr="0"/>
+    </data>
+    <data id="no_resource" sce:type="record:ScimResource">
+      <sce:set name="version" expr="0"/>
+      <sce:set name="created" expr="0"/>
+      <sce:set name="modified" expr="0"/>
+      <sce:set name="members" expr="0"/>
+    </data>
+    <data id="attribute" sce:type="record:ScimAttribute">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="false"/>
+      <sce:set name="form" expr="scim_type.text"/>
+      <sce:set name="many" expr="false"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="access" expr="scim_access.read_write"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </data>
+    <data id="owner" sce:type="record:ScimAttribute">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="false"/>
+      <sce:set name="form" expr="scim_type.text"/>
+      <sce:set name="many" expr="false"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="access" expr="scim_access.read_write"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </data>
+    <data id="target" sce:type="record:ScimAttribute">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="false"/>
+      <sce:set name="form" expr="scim_type.text"/>
+      <sce:set name="many" expr="false"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="access" expr="scim_access.read_write"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </data>
+    <data id="compared" sce:type="record:ScimAttribute">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="false"/>
+      <sce:set name="form" expr="scim_type.text"/>
+      <sce:set name="many" expr="false"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="access" expr="scim_access.read_write"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </data>
+    <data id="no_attribute" sce:type="record:ScimAttribute">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="false"/>
+      <sce:set name="form" expr="scim_type.text"/>
+      <sce:set name="many" expr="false"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="access" expr="scim_access.read_write"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </data>
+    <data id="operation" sce:type="record:ScimOperation">
+      <sce:set name="known" expr="false"/>
+      <sce:set name="op" expr="scim_op.add"/>
+      <sce:set name="pathed" expr="false"/>
+      <sce:set name="path" expr="''"/>
+      <sce:set name="valued" expr="false"/>
+      <sce:set name="first" expr="0"/>
+      <sce:set name="from" expr="0"/>
+      <sce:set name="to" expr="0"/>
+    </data>
+    <data id="no_operation" sce:type="record:ScimOperation">
+      <sce:set name="known" expr="false"/>
+      <sce:set name="op" expr="scim_op.add"/>
+      <sce:set name="pathed" expr="false"/>
+      <sce:set name="path" expr="''"/>
+      <sce:set name="valued" expr="false"/>
+      <sce:set name="first" expr="0"/>
+      <sce:set name="from" expr="0"/>
+      <sce:set name="to" expr="0"/>
+    </data>
+    <data id="value" sce:type="record:ScimSaid">
+      <sce:set name="of" expr="-1"/>
+      <sce:set name="a" expr="''"/>
+      <sce:set name="i" expr="-1"/>
+      <sce:set name="b" expr="''"/>
+      <sce:set name="j" expr="-1"/>
+      <sce:set name="c" expr="''"/>
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="no_value" sce:type="record:ScimSaid">
+      <sce:set name="of" expr="-1"/>
+      <sce:set name="a" expr="''"/>
+      <sce:set name="i" expr="-1"/>
+      <sce:set name="b" expr="''"/>
+      <sce:set name="j" expr="-1"/>
+      <sce:set name="c" expr="''"/>
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="path" sce:type="record:ScimPath">
+      <sce:set name="schema" expr="null"/>
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="null"/>
+    </data>
+    <data id="no_path" sce:type="record:ScimPath">
+      <sce:set name="schema" expr="null"/>
+      <sce:set name="name" expr="''"/>
+      <sce:set name="part" expr="null"/>
+    </data>
+    <data id="names_asked" sce:type="record:ScimNames"/>
+    <data id="no_names" sce:type="record:ScimNames"/>
+    <data id="filter" sce:type="record:ScimFilter"/>
+    <data id="no_filter" sce:type="record:ScimFilter"/>
+    <data id="slot" sce:type="record:ScimSlot">
+      <sce:set name="top" expr="0"/>
+      <sce:set name="element" expr="0"/>
+      <sce:set name="place" expr="0"/>
+    </data>
+    <data id="placed" sce:type="record:ScimPlaced">
+      <sce:set name="top" expr="0"/>
+      <sce:set name="element" expr="0"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="kind" expr="json_kind.text"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="row" sce:type="record:ScimRow">
+      <sce:set name="attribute" expr="''"/>
+      <sce:set name="element" expr="0"/>
+      <sce:set name="kind" expr="json_kind.text"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="link" sce:type="record:ScimMembership">
+      <sce:set name="group" expr="''"/>
+      <sce:set name="account" expr="''"/>
+    </data>
+    <data id="test" sce:type="record:ScimTest">
+      <sce:set name="key" expr="''"/>
+      <sce:set name="exact" expr="false"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="operand" sce:type="record:ScimOperand">
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="counted" sce:type="record:ScimCount">
+      <sce:set name="number" expr="0"/>
+    </data>
+    <data id="node" sce:type="record:JsonNode">
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="element" sce:type="optional&lt;record:ScimElement&gt;" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
+    <data id="put" sce:type="enum:put_outcome" expr="put_outcome.inserted"/>
+    <data id="low" sce:type="string[scim_key=256]" expr="''"/>
+    <data id="long" sce:type="string[json_text=4096]" expr="''"/>
+    <data id="quoted" sce:type="string[scim_quoted=4352]" expr="''"/>
+    <data id="stamp" sce:type="string[24]" expr="''"/>
+    <data id="person" sce:type="optional&lt;string[directory_subject=256]&gt;" expr="null"/>
+    <data id="key" sce:type="optional&lt;string[directory_key=256]&gt;" expr="null"/>
+    <data id="etag" sce:type="optional&lt;string[http_tag=128]&gt;" expr="null"/>
+    <data id="location" sce:type="optional&lt;string[http_location=1024]&gt;" expr="null"/>
+    <data id="media" sce:type="optional&lt;string[128]&gt;" expr="null"/>
+    <data id="drafts" sce:type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]"/>
+    <data id="table" sce:type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]"/>
+    <data id="known" sce:type="map&lt;string[scim_key=256], record:ScimAttribute&gt;[scim_attributes=96]"/>
+    <data id="asked" sce:type="set&lt;string[scim_key=256]&gt;[scim_asked=64]"/>
+    <data id="operations" sce:type="list&lt;record:ScimOperation&gt;[http_body_nodes=4096]"/>
+    <data id="work" sce:type="map&lt;record:ScimSlot, record:ScimPlaced, order:SlotBefore&gt;[scim_values=256]"/>
+    <data id="picked" sce:type="set&lt;uint32&gt;[scim_values=256]"/>
+    <data id="values" sce:type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
+    <data id="rows" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
+    <data id="before" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
+    <data id="came" sce:type="set&lt;string[36], order:IdBefore&gt;[scim_group_members=1024]"/>
+    <data id="left" sce:type="set&lt;string[36], order:IdBefore&gt;[scim_group_members=1024]"/>
+    <data id="begins" sce:type="list&lt;record:ScimMembership&gt;[scim_group_members=1024]"/>
+    <data id="ends" sce:type="list&lt;record:ScimMembership&gt;[scim_group_members=1024]"/>
+    <data id="leaves" sce:type="list&lt;record:ScimMembership&gt;[scim_groups=256]"/>
+    <data id="tests" sce:type="list&lt;record:ScimTest&gt;[scim_comparisons=8]"/>
+    <data id="among" sce:type="list&lt;string[36]&gt;[scim_comparisons=8]"/>
+    <data id="candidates" sce:type="list&lt;string[36]&gt;[scim_accounts=1024]"/>
+    <data id="group_candidates" sce:type="list&lt;string[36]&gt;[scim_groups=256]"/>
+    <data id="page" sce:type="list&lt;string[36]&gt;[scim_page=100]"/>
+    <data id="on_page" sce:type="set&lt;string[36]&gt;[scim_page=100]"/>
+    <data id="shown_members" sce:type="set&lt;record:ScimMembership, order:MembershipBefore&gt;[http_answer_nodes=16384]"/>
+    <data id="parts" sce:type="list&lt;record:ScimSaid&gt;[scim_config_values=32]"/>
+    <data id="said" sce:type="list&lt;record:ScimSaid&gt;[http_answer_nodes=16384]"/>
+    <data id="path_of" sce:type="list&lt;string[json_name=256]&gt;[16]"/>
+    <data id="body" sce:type="list&lt;record:JsonNode&gt;[http_answer_nodes=16384]"/>
+  </datamodel>
+
+  <state id="serving">
+    <transition event="service.request.http" target="working">
+      <assign location="request" expr="_event.data"/>
+      <assign location="w.request" expr="_event.invokeid"/>
+    </transition>
+  </state>
+
+  <state id="working" initial="routing">
+    <!-- A stage that failed is this document's defect and no client's. It is
+         answered, and what the endpoint holds is as it was: only the last
+         stages write, and they are entered with nothing left to refuse. -->
+    <transition event="error.execution" target="failing"/>
+
+    <!-- What the request asks for, and all that refuses it before a resource
+         is looked into. -->
+    <state id="routing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <!-- What the path names. A name is compared as it is written (RFC
+             3986, section 6.2.2.1). -->
+        <if cond="len(request.path) === 1 || len(request.path) === 2">
+          <assign location="w.first" expr="request.path[0]"/>
+          <if cond="len(request.path) === 2">
+            <assign location="w.second" expr="request.path[1]"/>
+            <assign location="w.named" expr="true"/>
+          </if>
+          <if cond="w.first === 'Bulk' || w.first === 'Me' || w.first === '.search' || w.second === '.search'">
+            <assign location="w.endpoint" expr="scim_endpoint.unserved"/>
+          <elseif cond="w.first === 'Users'"/>
+            <assign location="w.endpoint" expr="scim_endpoint.users"/>
+          <elseif cond="w.first === 'Groups'"/>
+            <assign location="w.endpoint" expr="scim_endpoint.groups"/>
+            <assign location="w.people" expr="false"/>
+          <elseif cond="w.first === 'Schemas'"/>
+            <assign location="w.endpoint" expr="scim_endpoint.schemas"/>
+          <elseif cond="w.first === 'ResourceTypes'"/>
+            <assign location="w.endpoint" expr="scim_endpoint.resource_types"/>
+          <elseif cond="w.first === 'ServiceProviderConfig' &amp;&amp; !w.named"/>
+            <assign location="w.endpoint" expr="scim_endpoint.provider_config"/>
+          </if>
+        </if>
+        <!-- What the method asks for there. An operation that is not served
+             is 501 (RFC 7644, table 8). -->
+        <if cond="w.endpoint === scim_endpoint.unknown">
+          <assign location="w.status" expr="404"/>
+          <assign location="w.detail" expr="'The path names no resource of this server.'"/>
+        <elseif cond="w.endpoint === scim_endpoint.users || w.endpoint === scim_endpoint.groups"/>
+          <if cond="w.named &amp;&amp; request.method === 'GET'">
+            <assign location="w.task" expr="scim_task.read"/>
+          <elseif cond="w.named &amp;&amp; request.method === 'PUT'"/>
+            <assign location="w.task" expr="scim_task.replace"/>
+          <elseif cond="w.named &amp;&amp; request.method === 'PATCH'"/>
+            <assign location="w.task" expr="scim_task.patch"/>
+          <elseif cond="w.named &amp;&amp; request.method === 'DELETE'"/>
+            <assign location="w.task" expr="scim_task.remove"/>
+          <elseif cond="!w.named &amp;&amp; request.method === 'GET'"/>
+            <assign location="w.task" expr="scim_task.find"/>
+          <elseif cond="!w.named &amp;&amp; request.method === 'POST'"/>
+            <assign location="w.task" expr="scim_task.create"/>
+          </if>
+        <elseif cond="w.endpoint !== scim_endpoint.unserved &amp;&amp; request.method === 'GET'"/>
+          <assign location="w.task" expr="scim_task.describe"/>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; w.task === scim_task.nothing">
+          <assign location="w.status" expr="501"/>
+          <assign location="w.detail" expr="'This server does not serve the operation.'"/>
+        </if>
+
+        <!-- The table of attributes with the name each is looked up by. The
+             attributes of the other kind of resource stand in `table`, by
+             their place, and not in `known`: two kinds may have an attribute
+             of one name. -->
+        <assign location="drafts" expr="Attributes()"/>
+        <foreach array="drafts" item="draft" index="n">
+          <assign location="attribute" expr="draft"/>
+          <assign location="attribute.place" expr="n"/>
+          <if cond="draft.part === ''">
+            <assign location="w.top" expr="n"/>
+          </if>
+          <assign location="attribute.top" expr="w.top"/>
+          <assign location="w.full" expr="(draft.schema === scim_schema.enterprise ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:' : '') + draft.name + (draft.part === '' ? '' : '.' + draft.part)"/>
+          <assign location="low" expr="LowerName(w.full)"/>
+          <assign location="attribute.key" expr="low"/>
+          <sce:append target="table" expr="attribute"/>
+          <if cond="draft.common || (w.people ? draft.schema !== scim_schema.group : draft.schema === scim_schema.group)">
+            <sce:put target="known" key="low" expr="attribute"/>
+          </if>
+        </foreach>
+
+        <!-- The attribute a fact names the person or the group by. -->
+        <if cond="w.people">
+          <assign location="w.chosen_key" expr="subject === scim_subject.user_name ? 'username' : (subject === scim_subject.employee_number ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:user:employeenumber' : 'externalid')"/>
+        <else/>
+          <assign location="w.chosen_key" expr="group_key === scim_group_key.display_name ? 'displayname' : 'externalid'"/>
+        </if>
+
+        <!-- The parameters of the query. One the protocol does not have is
+             ignored (RFC 7644, section 3.4.2). -->
+        <foreach array="request.query" item="given">
+          <if cond="w.status === 0 &amp;&amp; given.value !== ''">
+            <assign location="w.given" expr="given.value"/>
+            <if cond="given.name === 'attributes' || given.name === 'excludedAttributes'">
+              <if cond="given.name === 'attributes'">
+                <assign location="w.only" expr="true"/>
+              <else/>
+                <assign location="w.without" expr="true"/>
+              </if>
+              <sce:lift text="w.given" codec="NamesText" location="names_asked" refusal="why"/>
+              <if cond="why !== null">
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidValue'"/>
+                <assign location="w.detail" expr="'A list of attributes is names separated by commas.'"/>
+              <else/>
+                <foreach array="names_asked.names" item="called">
+                  <assign location="w.full" expr="(called.schema !== null &amp;&amp; called.schema.value === scim_schema.enterprise ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:' : '') + called.name"/>
+                  <if cond="called.part !== null">
+                    <assign location="w.full" expr="w.full + '.' + called.part.value"/>
+                  </if>
+                  <assign location="low" expr="LowerName(w.full)"/>
+                  <sce:put target="asked" key="low" outcome="put"/>
+                  <if cond="put === put_outcome.full">
+                    <assign location="w.status" expr="507"/>
+                    <assign location="w.detail" expr="'The bound scim_asked is reached: ' + _x.limits.scim_asked"/>
+                  </if>
+                </foreach>
+              </if>
+            <elseif cond="given.name === 'filter' &amp;&amp; w.task === scim_task.find"/>
+              <assign location="w.filtered" expr="true"/>
+              <assign location="w.filter" expr="given.value"/>
+            <elseif cond="(given.name === 'startIndex' || given.name === 'count') &amp;&amp; w.task === scim_task.find"/>
+              <sce:lift text="w.given" codec="CountText" location="counted" refusal="why"/>
+              <if cond="why !== null">
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidValue'"/>
+                <assign location="w.detail" expr="given.name + ' is a whole number.'"/>
+              <elseif cond="given.name === 'startIndex'"/>
+                <assign location="w.start" expr="counted.number &lt; 1 ? 1 : counted.number"/>
+              <else/>
+                <assign location="w.count" expr="counted.number &lt; 0 ? 0 : counted.number"/>
+              </if>
+            </if>
+          </if>
+        </foreach>
+        <if cond="w.status === 0 &amp;&amp; w.only &amp;&amp; w.without">
+          <assign location="w.status" expr="400"/>
+          <assign location="w.fault" expr="'invalidValue'"/>
+          <assign location="w.detail" expr="'attributes and excludedAttributes are not asked for together.'"/>
+        </if>
+
+        <!-- The body of a request that writes: a JSON object, whatever its
+             member `schemas` says. -->
+        <if cond="w.status === 0 &amp;&amp; (w.task === scim_task.create || w.task === scim_task.replace || w.task === scim_task.patch)">
+          <if cond="request.media_type !== null &amp;&amp; request.media_type.value !== 'application/scim+json' &amp;&amp; request.media_type.value !== 'application/json'">
+            <assign location="w.status" expr="415"/>
+            <assign location="w.detail" expr="'The body is application/scim+json or application/json.'"/>
+          <elseif cond="request.body_read === json_read.too_large"/>
+            <assign location="w.status" expr="413"/>
+            <assign location="w.detail" expr="'The body holds more values, or a longer one, than this server takes.'"/>
+          <elseif cond="request.body_read !== json_read.complete"/>
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidSyntax'"/>
+            <assign location="w.detail" expr="'The body is no JSON text this server reads.'"/>
+          <elseif cond="request.body[0].kind !== json_kind.object"/>
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidSyntax'"/>
+            <assign location="w.detail" expr="'The body is no JSON object.'"/>
+          </if>
+        </if>
+
+        <!-- The resource the path names. -->
+        <if cond="w.status === 0 &amp;&amp; w.named &amp;&amp; w.task !== scim_task.describe">
+          <if cond="len(w.second) &lt;= 36">
+            <assign location="w.id" expr="w.second"/>
+          </if>
+          <if cond="w.people &amp;&amp; has(accounts, w.id)">
+            <assign location="old" expr="accounts[w.id]"/>
+          <elseif cond="!w.people &amp;&amp; has(groups, w.id)"/>
+            <assign location="old" expr="groups[w.id]"/>
+          <else/>
+            <assign location="w.status" expr="404"/>
+            <assign location="w.detail" expr="'The path names no resource of this server.'"/>
+          </if>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; old.version &gt; 0">
+          <!-- What the resource is before the request: the values its facts
+               and its indexes are made of. -->
+          <foreach array="old.rows" item="row">
+            <if cond="row.attribute === 'username'">
+              <assign location="long" expr="LowerText(row.text)"/>
+              <assign location="w.old_name" expr="long"/>
+            </if>
+            <if cond="row.attribute === 'displayname'">
+              <assign location="w.old_display" expr="row.text"/>
+            </if>
+            <if cond="row.attribute === 'active'">
+              <assign location="w.old_active" expr="row.text"/>
+            </if>
+            <if cond="row.attribute === w.chosen_key &amp;&amp; has(known, row.attribute)">
+              <assign location="w.old_chosen" expr="row.text"/>
+              <assign location="w.old_index" expr="row.text"/>
+              <if cond="!known[row.attribute].exact">
+                <assign location="long" expr="LowerText(row.text)"/>
+                <assign location="w.old_index" expr="long"/>
+              </if>
+            </if>
+          </foreach>
+          <!-- An entity tag is compared by its opaque part: this server gives
+               weak ones, and every example of RFC 7644 section 3.14 sends one
+               back in If-Match. -->
+          <assign location="w.tag" expr="'&quot;' + old.version + '&quot;'"/>
+          <assign location="w.met" expr="len(request.if_match) === 0"/>
+          <foreach array="request.if_match" item="matched">
+            <if cond="matched === '*' || matched === w.tag || matched === 'W/' + w.tag">
+              <assign location="w.met" expr="true"/>
+            </if>
+          </foreach>
+          <foreach array="request.if_none_match" item="held_already">
+            <if cond="held_already === '*' || held_already === w.tag || held_already === 'W/' + w.tag">
+              <assign location="w.unmoved" expr="true"/>
+            </if>
+          </foreach>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; w.task === scim_task.create">
+          <assign location="w.id" expr="w.request"/>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; w.task === scim_task.read">
+          <assign location="made" expr="old"/>
+          <assign location="etag" expr="'W/' + w.tag"/>
+          <if cond="w.unmoved">
+            <assign location="w.code" expr="304"/>
+          <else/>
+            <assign location="w.code" expr="200"/>
+            <sce:append target="page" expr="w.id"/>
+            <sce:put target="on_page" key="w.id"/>
+          </if>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; w.task === scim_task.remove &amp;&amp; !w.met">
+          <assign location="w.status" expr="412"/>
+          <assign location="w.detail" expr="'The resource has another version than If-Match names.'"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready &amp;&amp; w.task === scim_task.describe" target="describing"/>
+      <transition cond="w.ready &amp;&amp; w.task === scim_task.find" target="finding"/>
+      <transition cond="w.ready &amp;&amp; w.task === scim_task.remove" target="removing"/>
+      <transition cond="w.ready &amp;&amp; w.task === scim_task.read &amp;&amp; w.code === 304" target="answering"/>
+      <transition cond="w.ready &amp;&amp; w.task === scim_task.read" target="showing"/>
+      <transition cond="w.ready" target="reading"/>
+    </state>
+
+    <!-- The values the request starts from and the operations it is made of. -->
+    <state id="reading">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <!-- What an account is when nothing says otherwise: in use. -->
+        <assign location="w.active" expr="w.old_active === '' ? 'true' : w.old_active"/>
+
+        <!-- A patch works on the values the resource has; a create and a
+             replace start from none. -->
+        <if cond="w.task === scim_task.patch">
+          <foreach array="old.rows" item="row">
+            <if cond="has(known, row.attribute)">
+              <assign location="attribute" expr="known[row.attribute]"/>
+              <assign location="slot.top" expr="attribute.top"/>
+              <assign location="slot.element" expr="row.element"/>
+              <assign location="slot.place" expr="attribute.place"/>
+              <assign location="placed.top" expr="attribute.top"/>
+              <assign location="placed.element" expr="row.element"/>
+              <assign location="placed.place" expr="attribute.place"/>
+              <assign location="placed.kind" expr="row.kind"/>
+              <assign location="placed.text" expr="row.text"/>
+              <sce:put target="work" key="slot" expr="placed"/>
+              <if cond="row.element &gt;= w.next">
+                <assign location="w.next" expr="row.element + 1"/>
+              </if>
+            </if>
+          </foreach>
+
+          <!-- Its operations, each with the places of its own value in the
+               body, whatever the order of its members. The names of the
+               members and the word of `op` are read in either case. -->
+          <assign location="w.base" expr="3"/>
+          <foreach array="request.body" item="node" index="i">
+            <assign location="w.deep" expr="len(node.path)"/>
+            <if cond="w.status === 0 &amp;&amp; w.deep &gt;= 1 &amp;&amp; w.deep &lt;= 3">
+              <if cond="w.open">
+                <assign location="operation.to" expr="i"/>
+                <assign location="w.open" expr="false"/>
+              </if>
+              <assign location="low" expr="LowerName(node.path[w.deep - 1])"/>
+              <if cond="w.deep === 1">
+                <assign location="w.within" expr="low === 'operations'"/>
+                <if cond="w.within &amp;&amp; node.kind !== json_kind.list">
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidSyntax'"/>
+                  <assign location="w.detail" expr="'Operations is a list.'"/>
+                </if>
+              <elseif cond="w.within &amp;&amp; w.deep === 2"/>
+                <if cond="w.begun">
+                  <sce:append target="operations" expr="operation"/>
+                </if>
+                <assign location="w.begun" expr="true"/>
+                <assign location="operation" expr="no_operation"/>
+                <assign location="operation.first" expr="i"/>
+                <if cond="node.kind !== json_kind.object">
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidSyntax'"/>
+                  <assign location="w.detail" expr="'An operation is an object.'"/>
+                </if>
+              <elseif cond="w.within &amp;&amp; low === 'op'"/>
+                <if cond="node.kind === json_kind.text">
+                  <assign location="long" expr="LowerText(node.text)"/>
+                  <assign location="operation.known" expr="long === 'add' || long === 'replace' || long === 'remove'"/>
+                  <assign location="operation.op" expr="long === 'remove' ? scim_op.remove : (long === 'replace' ? scim_op.replace : scim_op.add)"/>
+                </if>
+              <elseif cond="w.within &amp;&amp; low === 'path'"/>
+                <if cond="node.kind === json_kind.text">
+                  <assign location="operation.path" expr="node.text"/>
+                  <assign location="operation.pathed" expr="node.text !== ''"/>
+                <elseif cond="node.kind !== json_kind.json_null"/>
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidPath'"/>
+                  <assign location="w.detail" expr="'The path of an operation is a text.'"/>
+                </if>
+              <elseif cond="w.within &amp;&amp; low === 'value'"/>
+                <assign location="operation.from" expr="i"/>
+                <assign location="operation.to" expr="i + 1"/>
+                <assign location="operation.valued" expr="node.kind !== json_kind.json_null"/>
+                <assign location="w.open" expr="true"/>
+              </if>
+            </if>
+          </foreach>
+          <if cond="w.open">
+            <assign location="operation.to" expr="len(request.body)"/>
+            <assign location="w.open" expr="false"/>
+          </if>
+          <if cond="w.begun">
+            <sce:append target="operations" expr="operation"/>
+          </if>
+          <if cond="w.status === 0 &amp;&amp; len(operations) === 0">
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidSyntax'"/>
+            <assign location="w.detail" expr="'A patch holds one operation or more.'"/>
+          </if>
+          <foreach array="operations" item="stated">
+            <if cond="w.status === 0">
+              <if cond="!stated.known">
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidSyntax'"/>
+                <assign location="w.detail" expr="'The op of an operation is add, replace or remove.'"/>
+              <elseif cond="stated.op === scim_op.remove &amp;&amp; !stated.pathed"/>
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'noTarget'"/>
+                <assign location="w.detail" expr="'A remove names a path.'"/>
+              <elseif cond="stated.op !== scim_op.remove &amp;&amp; stated.to === 0"/>
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidValue'"/>
+                <assign location="w.detail" expr="'An add and a replace state a value.'"/>
+              </if>
+            </if>
+          </foreach>
+        <else/>
+          <assign location="operation.known" expr="true"/>
+          <assign location="operation.valued" expr="true"/>
+          <assign location="operation.to" expr="len(request.body)"/>
+          <sce:append target="operations" expr="operation"/>
+          <!-- The members a replace gives are all the group has after it. -->
+          <assign location="w.casting" expr="true"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready" target="applying"/>
+    </state>
+
+    <!-- The operations, each on what the one before it left. -->
+    <state id="applying">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <!-- One walk over the body carries out every operation in its order.
+             A node of it begins an operation, names an attribute, holds a
+             value, or two of these. -->
+        <foreach array="request.body" item="node" index="i">
+          <if cond="w.status === 0">
+            <assign location="w.deep" expr="len(node.path)"/>
+            <assign location="w.naming" expr="false"/>
+            <if cond="w.turn &lt; len(operations) &amp;&amp; operations[w.turn].first === i">
+              <assign location="operation" expr="operations[w.turn]"/>
+              <assign location="w.turn" expr="w.turn + 1"/>
+              <assign location="w.live" expr="false"/>
+              <assign location="w.leads" expr="false"/>
+              <if cond="operation.pathed">
+                <assign location="w.name" expr="operation.path"/>
+                <assign location="w.naming" expr="true"/>
+                <assign location="w.depth" expr="w.base"/>
+              </if>
+            </if>
+            <assign location="w.valued" expr="i &gt;= operation.from &amp;&amp; i &lt; operation.to"/>
+
+            <!-- The value of an operation without a path is an object, whose
+                 names are paths. The URN of a schema as a name holds the
+                 names of that schema. -->
+            <if cond="w.valued &amp;&amp; !operation.pathed">
+              <if cond="w.deep === w.base">
+                <if cond="node.kind !== json_kind.object">
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidValue'"/>
+                  <assign location="w.detail" expr="'The value of an operation without a path is an object.'"/>
+                </if>
+              <elseif cond="w.deep === w.base + 1"/>
+                <assign location="w.live" expr="false"/>
+                <assign location="w.depth" expr="w.deep"/>
+                <assign location="low" expr="LowerName(node.path[w.base])"/>
+                <assign location="w.leads" expr="low === 'urn:ietf:params:scim:schemas:core:2.0:user' || low === 'urn:ietf:params:scim:schemas:core:2.0:group' || low === 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:user'"/>
+                <if cond="w.leads">
+                  <assign location="w.lead" expr="node.path[w.base] + ':'"/>
+                <else/>
+                  <assign location="w.name" expr="node.path[w.base]"/>
+                  <assign location="w.naming" expr="true"/>
+                </if>
+              <elseif cond="w.leads &amp;&amp; w.deep === w.base + 2"/>
+                <assign location="w.live" expr="false"/>
+                <assign location="w.depth" expr="w.deep"/>
+                <assign location="w.name" expr="w.lead + node.path[w.base + 1]"/>
+                <assign location="w.naming" expr="true"/>
+              </if>
+            </if>
+
+            <!-- The attribute the path names (`target`), the one the resource
+                 has it in (`owner`) and, under a filter, the one the filter
+                 compares (`compared`). -->
+            <if cond="w.naming">
+              <assign location="w.live" expr="false"/>
+              <assign location="w.taking" expr="false"/>
+              <assign location="w.of_members" expr="false"/>
+              <sce:clear target="picked"/>
+              <assign location="w.listed" expr="false"/>
+              <sce:lift text="w.name" codec="PathText" location="path" refusal="why"/>
+              <if cond="why !== null">
+                <if cond="w.task === scim_task.patch">
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidPath'"/>
+                  <assign location="w.detail" expr="'A path of the patch is none this server reads.'"/>
+                </if>
+              <else/>
+                <assign location="element" expr="path.element"/>
+                <assign location="w.full" expr="(path.schema !== null &amp;&amp; path.schema.value === scim_schema.enterprise ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:' : '') + path.name"/>
+                <assign location="low" expr="LowerName(w.full)"/>
+                <if cond="has(known, low)">
+                  <assign location="owner" expr="known[low]"/>
+                  <assign location="target" expr="owner"/>
+                  <assign location="w.live" expr="path.schema === null || owner.common || path.schema.value === owner.schema"/>
+                  <assign location="w.part" expr="path.part ?? ''"/>
+                  <!-- Of an attribute a client does not write, no part and no
+                       value is looked up: whatever a path names of it is not
+                       written either. -->
+                  <if cond="owner.access !== scim_access.read_only">
+                    <if cond="element !== null">
+                      <assign location="w.part" expr="element.value.under ?? ''"/>
+                      <assign location="w.live" expr="path.part === null &amp;&amp; owner.many"/>
+                      <assign location="w.longer" expr="w.full + '.' + element.value.name"/>
+                      <assign location="low" expr="LowerName(w.longer)"/>
+                      <if cond="has(known, low)">
+                        <assign location="compared" expr="known[low]"/>
+                      <else/>
+                        <assign location="w.live" expr="false"/>
+                      </if>
+                    </if>
+                    <if cond="w.part !== ''">
+                      <assign location="w.longer" expr="w.full + '.' + w.part"/>
+                      <assign location="low" expr="LowerName(w.longer)"/>
+                      <if cond="has(known, low)">
+                        <assign location="target" expr="known[low]"/>
+                      <else/>
+                        <assign location="w.live" expr="false"/>
+                      </if>
+                      <!-- A part of an attribute that holds several values,
+                           without which of them. -->
+                      <if cond="owner.many &amp;&amp; element === null">
+                        <assign location="w.live" expr="false"/>
+                      </if>
+                    </if>
+                  </if>
+                </if>
+                <if cond="!w.live">
+                  <if cond="w.task === scim_task.patch">
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidPath'"/>
+                    <assign location="w.detail" expr="'A path of the patch names no attribute of the resource.'"/>
+                  </if>
+                <elseif cond="owner.access === scim_access.read_only || target.access === scim_access.read_only"/>
+                  <assign location="w.live" expr="false"/>
+                  <if cond="w.task === scim_task.patch">
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'mutability'"/>
+                    <assign location="w.detail" expr="target.key + ' is not written by a client.'"/>
+                  </if>
+                <else/>
+                  <assign location="w.of_members" expr="owner.key === 'members'"/>
+                </if>
+              </if>
+            </if>
+
+            <if cond="w.naming &amp;&amp; w.live &amp;&amp; w.status === 0">
+              <if cond="element !== null">
+                <!-- Which of its values the filter names. The text of the
+                     operand is a JSON string, whose escapes the reader of
+                     JSON reads. -->
+                <assign location="long" expr="LowerText(element.value.operand)"/>
+                <if cond="long === 'true' || long === 'false'">
+                  <assign location="w.operand" expr="long"/>
+                <else/>
+                  <if cond="len(element.value.operand) + 11 &gt; _x.limits.scim_quoted">
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidPath'"/>
+                    <assign location="w.detail" expr="'The value a path compares is longer than this server takes.'"/>
+                  <else/>
+                    <assign location="quoted" expr="'{&quot;text&quot;: ' + element.value.operand + '}'"/>
+                    <sce:lift text="quoted" schema="ScimOperand" location="operand" refusal="why"/>
+                    <if cond="why !== null">
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'invalidPath'"/>
+                      <assign location="w.detail" expr="'The value a path compares is no JSON string.'"/>
+                    <else/>
+                      <assign location="w.operand" expr="operand.text"/>
+                    </if>
+                  </if>
+                </if>
+                <!-- A member is not changed but given and taken away, so a
+                     filter over the members stands in a remove alone. -->
+                <if cond="w.status === 0">
+                  <if cond="w.of_members">
+                    <if cond="operation.op !== scim_op.remove || w.part !== '' || compared.part !== 'value'">
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'mutability'"/>
+                      <assign location="w.detail" expr="'A member is added or removed whole.'"/>
+                    <elseif cond="len(w.operand) &lt;= 36"/>
+                      <assign location="w.member" expr="w.operand"/>
+                      <assign location="link.group" expr="w.id"/>
+                      <assign location="link.account" expr="w.member"/>
+                      <sce:remove target="came" key="w.member"/>
+                      <if cond="!w.casting &amp;&amp; has(memberships, link)">
+                        <sce:put target="left" key="w.member"/>
+                      </if>
+                    </if>
+                  <else/>
+                    <assign location="w.sought" expr="w.operand"/>
+                    <if cond="!compared.exact">
+                      <assign location="long" expr="LowerText(w.operand)"/>
+                      <assign location="w.sought" expr="long"/>
+                    </if>
+                    <foreach array="work" item="held">
+                      <if cond="held.place === compared.place">
+                        <assign location="long" expr="held.text"/>
+                        <if cond="!compared.exact">
+                          <assign location="long" expr="LowerText(held.text)"/>
+                        </if>
+                        <if cond="long === w.sought">
+                          <sce:put target="picked" key="held.element"/>
+                        </if>
+                      </if>
+                    </foreach>
+                    <if cond="operation.op === scim_op.replace &amp;&amp; len(picked) === 0">
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'noTarget'"/>
+                      <assign location="w.detail" expr="'The filter of a replace names no value of the attribute.'"/>
+                    <elseif cond="operation.op === scim_op.add &amp;&amp; len(picked) === 0"/>
+                      <!-- An add to a value there is not makes the one the
+                           filter describes. -->
+                      <sce:put target="picked" key="w.next"/>
+                      <assign location="slot.top" expr="owner.place"/>
+                      <assign location="slot.element" expr="w.next"/>
+                      <assign location="slot.place" expr="compared.place"/>
+                      <assign location="placed.top" expr="owner.place"/>
+                      <assign location="placed.element" expr="w.next"/>
+                      <assign location="placed.place" expr="compared.place"/>
+                      <assign location="placed.kind" expr="compared.form === scim_type.boolean ? json_kind.boolean : json_kind.text"/>
+                      <assign location="placed.text" expr="w.operand"/>
+                      <sce:put target="work" key="slot" expr="placed" outcome="put"/>
+                      <if cond="put === put_outcome.full">
+                        <assign location="w.status" expr="507"/>
+                        <assign location="w.detail" expr="'The bound scim_values is reached: ' + _x.limits.scim_values"/>
+                      </if>
+                      <assign location="w.next" expr="w.next + 1"/>
+                    <elseif cond="operation.op === scim_op.remove || (operation.op === scim_op.replace &amp;&amp; w.part === '')"/>
+                      <foreach array="work" item="held" sce:key="where">
+                        <if cond="held.top === owner.place &amp;&amp; has(picked, held.element) &amp;&amp; (w.part === '' || held.place === target.place)">
+                          <sce:remove target="work" key="where"/>
+                        </if>
+                      </foreach>
+                    </if>
+                  </if>
+                </if>
+              <elseif cond="operation.op === scim_op.remove &amp;&amp; operation.valued &amp;&amp; owner.many"/>
+                <!-- A remove with a value takes away the values it names,
+                     each by its `value` (docs/adr/0238, step 8, item 9). -->
+                <assign location="w.taking" expr="true"/>
+              <elseif cond="operation.op === scim_op.remove &amp;&amp; owner.required"/>
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'mutability'"/>
+                <assign location="w.detail" expr="owner.name + ' is required.'"/>
+              <elseif cond="operation.op === scim_op.remove || (operation.op === scim_op.replace &amp;&amp; owner.many)"/>
+                <if cond="w.of_members">
+                  <assign location="w.casting" expr="true"/>
+                  <sce:clear target="came"/>
+                  <sce:clear target="left"/>
+                <else/>
+                  <foreach array="work" item="held" sce:key="where">
+                    <if cond="held.top === owner.place &amp;&amp; (w.part === '' || held.place === target.place)">
+                      <sce:remove target="work" key="where"/>
+                    </if>
+                  </foreach>
+                </if>
+              </if>
+              <if cond="!owner.many">
+                <sce:put target="picked" key="0"/>
+              </if>
+            </if>
+
+            <!-- A value. `w.level` is how far below the attribute it stands:
+                 0 the attribute itself or one of its values, 1 a part of it. -->
+            <assign location="w.writes" expr="false"/>
+            <if cond="w.status === 0 &amp;&amp; w.valued &amp;&amp; w.live &amp;&amp; w.deep &gt;= w.depth &amp;&amp; (operation.op !== scim_op.remove || (w.taking &amp;&amp; element === null))">
+              <if cond="w.deep === w.depth">
+                <assign location="w.listed" expr="owner.many &amp;&amp; element === null &amp;&amp; node.kind === json_kind.list"/>
+              </if>
+              <if cond="!w.listed || w.deep &gt; w.depth">
+                <assign location="w.level" expr="w.deep - w.depth - (w.listed ? 1 : 0)"/>
+                <if cond="w.level === 0 &amp;&amp; owner.many &amp;&amp; element === null &amp;&amp; node.kind !== json_kind.json_null">
+                  <sce:clear target="picked"/>
+                  <sce:put target="picked" key="w.next"/>
+                  <assign location="w.next" expr="w.next + 1"/>
+                  <if cond="w.taking">
+                    <assign location="w.taken" expr="w.taken + 1"/>
+                  </if>
+                </if>
+                <if cond="w.level === 0 &amp;&amp; target.form !== scim_type.complex">
+                  <assign location="attribute" expr="target"/>
+                  <assign location="w.writes" expr="true"/>
+                <elseif cond="w.level === 0 &amp;&amp; node.kind === json_kind.json_null"/>
+                  <foreach array="work" item="held" sce:key="where">
+                    <if cond="!owner.many &amp;&amp; held.top === owner.place">
+                      <sce:remove target="work" key="where"/>
+                    </if>
+                  </foreach>
+                <elseif cond="w.level === 0 &amp;&amp; node.kind !== json_kind.object"/>
+                  <!-- A text for an attribute with parts is its `value`. -->
+                  <assign location="low" expr="owner.key + '.value'"/>
+                  <if cond="has(known, low)">
+                    <assign location="attribute" expr="known[low]"/>
+                    <assign location="w.writes" expr="true"/>
+                  <else/>
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidValue'"/>
+                    <assign location="w.detail" expr="owner.name + ' is an object.'"/>
+                  </if>
+                <elseif cond="w.level === 1 &amp;&amp; target.form === scim_type.complex"/>
+                  <assign location="low" expr="''"/>
+                  <if cond="len(node.path[w.deep - 1]) &lt;= 64">
+                    <assign location="w.longer" expr="owner.key + '.' + node.path[w.deep - 1]"/>
+                    <assign location="low" expr="LowerName(w.longer)"/>
+                  </if>
+                  <if cond="!has(known, low)">
+                    <if cond="w.task === scim_task.patch">
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'invalidPath'"/>
+                      <assign location="w.detail" expr="owner.name + ' has no part of the name the patch gives.'"/>
+                    </if>
+                  <else/>
+                    <assign location="attribute" expr="known[low]"/>
+                    <if cond="attribute.access !== scim_access.read_only">
+                      <assign location="w.writes" expr="true"/>
+                    <else/>
+                      <if cond="w.task === scim_task.patch">
+                        <assign location="w.status" expr="400"/>
+                        <assign location="w.fault" expr="'mutability'"/>
+                        <assign location="w.detail" expr="attribute.key + ' is not written by a client.'"/>
+                      </if>
+                    </if>
+                  </if>
+                </if>
+              </if>
+            </if>
+            <if cond="w.writes">
+              <!-- What it says. Null and the empty text say that there is
+                   none (RFC 7643, section 2.5). -->
+              <assign location="w.gone" expr="node.kind === json_kind.json_null || (node.kind === json_kind.text &amp;&amp; node.text === '')"/>
+              <assign location="w.text" expr="node.text"/>
+              <if cond="!w.gone">
+                <if cond="attribute.form === scim_type.boolean">
+                  <assign location="long" expr="LowerText(node.text)"/>
+                  <assign location="w.text" expr="long"/>
+                  <if cond="(node.kind !== json_kind.boolean &amp;&amp; node.kind !== json_kind.text) || (long !== 'true' &amp;&amp; long !== 'false')">
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidValue'"/>
+                    <assign location="w.detail" expr="attribute.key + ' is true or false.'"/>
+                  </if>
+                <elseif cond="node.kind !== json_kind.text"/>
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidValue'"/>
+                  <assign location="w.detail" expr="attribute.key + ' is a text.'"/>
+                </if>
+              </if>
+              <if cond="w.status === 0">
+                <if cond="w.of_members">
+                  <if cond="attribute.part === 'value' &amp;&amp; !w.gone">
+                    <if cond="w.taking">
+                      <assign location="w.given_out" expr="w.given_out + 1"/>
+                    </if>
+                    <if cond="len(w.text) &lt;= 36">
+                      <assign location="w.member" expr="w.text"/>
+                    <else/>
+                      <assign location="w.member" expr="''"/>
+                    </if>
+                    <if cond="w.taking">
+                      <assign location="link.group" expr="w.id"/>
+                      <assign location="link.account" expr="w.member"/>
+                      <sce:remove target="came" key="w.member"/>
+                      <if cond="!w.casting &amp;&amp; has(memberships, link)">
+                        <sce:put target="left" key="w.member"/>
+                      </if>
+                    <elseif cond="!has(accounts, w.member)"/>
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'invalidValue'"/>
+                      <assign location="w.detail" expr="'A member is the id of an account of this server.'"/>
+                    <else/>
+                      <sce:remove target="left" key="w.member"/>
+                      <sce:put target="came" key="w.member" outcome="put"/>
+                      <if cond="put === put_outcome.full">
+                        <assign location="w.status" expr="507"/>
+                        <assign location="w.detail" expr="'The bound scim_group_members is reached: ' + _x.limits.scim_group_members"/>
+                      </if>
+                    </if>
+                  </if>
+                <elseif cond="w.taking"/>
+                  <if cond="attribute.part === 'value' &amp;&amp; !w.gone">
+                    <assign location="w.given_out" expr="w.given_out + 1"/>
+                    <assign location="w.sought" expr="w.text"/>
+                    <if cond="!attribute.exact">
+                      <assign location="long" expr="LowerText(w.text)"/>
+                      <assign location="w.sought" expr="long"/>
+                    </if>
+                    <sce:clear target="picked"/>
+                    <foreach array="work" item="held">
+                      <if cond="held.place === attribute.place">
+                        <assign location="long" expr="held.text"/>
+                        <if cond="!attribute.exact">
+                          <assign location="long" expr="LowerText(held.text)"/>
+                        </if>
+                        <if cond="long === w.sought">
+                          <sce:put target="picked" key="held.element"/>
+                        </if>
+                      </if>
+                    </foreach>
+                    <foreach array="work" item="held" sce:key="where">
+                      <if cond="held.top === owner.place &amp;&amp; has(picked, held.element)">
+                        <sce:remove target="work" key="where"/>
+                      </if>
+                    </foreach>
+                  </if>
+                <else/>
+                  <foreach array="picked" item="into">
+                    <assign location="slot.top" expr="owner.place"/>
+                    <assign location="slot.element" expr="into"/>
+                    <assign location="slot.place" expr="attribute.place"/>
+                    <if cond="w.gone">
+                      <sce:remove target="work" key="slot"/>
+                    <else/>
+                      <assign location="placed.top" expr="owner.place"/>
+                      <assign location="placed.element" expr="into"/>
+                      <assign location="placed.place" expr="attribute.place"/>
+                      <assign location="placed.kind" expr="attribute.form === scim_type.boolean ? json_kind.boolean : json_kind.text"/>
+                      <assign location="placed.text" expr="w.text"/>
+                      <sce:put target="work" key="slot" expr="placed" outcome="put"/>
+                      <if cond="put === put_outcome.full">
+                        <assign location="w.status" expr="507"/>
+                        <assign location="w.detail" expr="'The bound scim_values is reached: ' + _x.limits.scim_values"/>
+                      </if>
+                    </if>
+                  </foreach>
+                  <!-- One value of an attribute is the primary one: the last
+                       that is given as such (RFC 7643, section 2.4). -->
+                  <if cond="attribute.part === 'primary' &amp;&amp; w.text === 'true' &amp;&amp; !w.gone">
+                    <foreach array="work" item="held" sce:key="where">
+                      <if cond="held.place === attribute.place &amp;&amp; !has(picked, held.element)">
+                        <assign location="placed" expr="held"/>
+                        <assign location="placed.text" expr="'false'"/>
+                        <sce:put target="work" key="where" expr="placed"/>
+                      </if>
+                    </foreach>
+                  </if>
+                </if>
+              </if>
+            </if>
+          </if>
+        </foreach>
+        <if cond="w.status === 0 &amp;&amp; w.taken !== w.given_out">
+          <assign location="w.status" expr="400"/>
+          <assign location="w.fault" expr="'invalidValue'"/>
+          <assign location="w.detail" expr="'A remove names each value it takes away by its value.'"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready" target="settling"/>
+    </state>
+
+    <!-- What the resource is after the request, whether that is something
+         new, and whether it may be. -->
+    <state id="settling">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <if cond="w.status === 0">
+          <if cond="w.people">
+            <!-- A person is in use or is not. A replace that does not say,
+                 and a patch that takes the attribute away, leave it as it
+                 was. -->
+            <assign location="attribute" expr="known['active']"/>
+            <assign location="slot.top" expr="attribute.top"/>
+            <assign location="slot.element" expr="0"/>
+            <assign location="slot.place" expr="attribute.place"/>
+            <if cond="has(work, slot)">
+              <assign location="w.active" expr="work[slot].text"/>
+            <else/>
+              <assign location="placed.top" expr="attribute.top"/>
+              <assign location="placed.element" expr="0"/>
+              <assign location="placed.place" expr="attribute.place"/>
+              <assign location="placed.kind" expr="json_kind.boolean"/>
+              <assign location="placed.text" expr="w.active"/>
+              <sce:put target="work" key="slot" expr="placed" outcome="put"/>
+              <if cond="put === put_outcome.full">
+                <assign location="w.status" expr="507"/>
+                <assign location="w.detail" expr="'The bound scim_values is reached: ' + _x.limits.scim_values"/>
+              </if>
+            </if>
+          </if>
+          <foreach array="work" item="held">
+            <sce:append target="values" expr="held"/>
+          </foreach>
+          <assign location="values" expr="Distinct(values)"/>
+          <foreach array="values" item="kept">
+            <assign location="attribute" expr="table[kept.place]"/>
+            <assign location="row.attribute" expr="attribute.key"/>
+            <assign location="row.element" expr="kept.element"/>
+            <assign location="row.kind" expr="kept.kind"/>
+            <assign location="row.text" expr="kept.text"/>
+            <sce:append target="rows" expr="row"/>
+            <if cond="attribute.key === 'username'">
+              <assign location="long" expr="LowerText(kept.text)"/>
+              <assign location="w.new_name" expr="long"/>
+            </if>
+            <if cond="attribute.key === 'displayname'">
+              <assign location="w.new_display" expr="kept.text"/>
+            </if>
+            <if cond="attribute.key === w.chosen_key">
+              <assign location="w.new_chosen" expr="kept.text"/>
+              <assign location="w.new_index" expr="kept.text"/>
+              <if cond="!attribute.exact">
+                <assign location="long" expr="LowerText(kept.text)"/>
+                <assign location="w.new_index" expr="long"/>
+              </if>
+            </if>
+          </foreach>
+          <foreach array="known" item="needed">
+            <if cond="needed.required &amp;&amp; w.status === 0">
+              <assign location="slot.top" expr="needed.top"/>
+              <assign location="slot.element" expr="0"/>
+              <assign location="slot.place" expr="needed.place"/>
+              <if cond="!has(work, slot)">
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidValue'"/>
+                <assign location="w.detail" expr="needed.name + ' is required.'"/>
+              </if>
+            </if>
+          </foreach>
+        </if>
+
+        <!-- What a fact is to hold, and what is one resource's alone. -->
+        <if cond="w.status === 0 &amp;&amp; w.people">
+          <if cond="len(w.new_chosen) &gt; _x.limits.directory_subject">
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidValue'"/>
+            <assign location="w.detail" expr="'The attribute that names the person is longer than a fact holds.'"/>
+          <elseif cond="has(names, w.new_name) &amp;&amp; names[w.new_name] !== w.id"/>
+            <assign location="w.status" expr="409"/>
+            <assign location="w.fault" expr="'uniqueness'"/>
+            <assign location="w.detail" expr="'An account of the userName exists.'"/>
+          <elseif cond="w.new_index !== '' &amp;&amp; has(subjects, w.new_index) &amp;&amp; subjects[w.new_index] !== w.id"/>
+            <assign location="w.status" expr="409"/>
+            <assign location="w.fault" expr="'uniqueness'"/>
+            <assign location="w.detail" expr="'An account that names the same person exists.'"/>
+          </if>
+        <elseif cond="w.status === 0"/>
+          <if cond="len(w.new_chosen) &gt; _x.limits.directory_key || len(w.new_display) &gt; _x.limits.directory_name">
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidValue'"/>
+            <assign location="w.detail" expr="'The attribute that names the group is longer than a fact holds.'"/>
+          <elseif cond="w.new_index !== '' &amp;&amp; has(keys, w.new_index) &amp;&amp; keys[w.new_index] !== w.id"/>
+            <assign location="w.status" expr="409"/>
+            <assign location="w.fault" expr="'uniqueness'"/>
+            <assign location="w.detail" expr="'A group of the same key exists.'"/>
+          </if>
+          <!-- The members that go and those that come, each in the order of
+               the ids. -->
+          <assign location="link.group" expr="w.id"/>
+          <if cond="w.casting">
+            <foreach array="memberships" item="present">
+              <if cond="present.group === w.id &amp;&amp; !has(came, present.account)">
+                <sce:append target="ends" expr="present"/>
+              </if>
+            </foreach>
+          <else/>
+            <foreach array="left" item="leaver">
+              <assign location="link.account" expr="leaver"/>
+              <sce:append target="ends" expr="link"/>
+            </foreach>
+          </if>
+          <foreach array="came" item="comer">
+            <assign location="link.account" expr="comer"/>
+            <if cond="!has(memberships, link)">
+              <sce:append target="begins" expr="link"/>
+            </if>
+          </foreach>
+        </if>
+
+        <if cond="w.status === 0">
+          <assign location="before" expr="old.rows"/>
+          <assign location="w.same" expr="w.task !== scim_task.create &amp;&amp; SameRows(before, rows) &amp;&amp; len(begins) === 0 &amp;&amp; len(ends) === 0"/>
+        </if>
+        <!-- A precondition that fails is no failure for a request that would
+             change nothing (RFC 9110, section 13.1.1): it may be the same
+             request come again. -->
+        <if cond="!w.met &amp;&amp; !w.same">
+          <assign location="w.status" expr="412"/>
+          <assign location="w.detail" expr="'The resource has another version than If-Match names.'"/>
+          <assign location="w.fault" expr="''"/>
+        </if>
+        <if cond="w.status === 0 &amp;&amp; w.same">
+          <assign location="made" expr="old"/>
+        <elseif cond="w.status === 0"/>
+          <if cond="w.task === scim_task.create &amp;&amp; w.people &amp;&amp; len(accounts) &gt;= _x.limits.scim_accounts">
+            <assign location="w.status" expr="507"/>
+            <assign location="w.detail" expr="'The bound scim_accounts is reached: ' + _x.limits.scim_accounts"/>
+          <elseif cond="w.task === scim_task.create &amp;&amp; !w.people &amp;&amp; len(groups) &gt;= _x.limits.scim_groups"/>
+            <assign location="w.status" expr="507"/>
+            <assign location="w.detail" expr="'The bound scim_groups is reached: ' + _x.limits.scim_groups"/>
+          <elseif cond="old.members - len(ends) + len(begins) &gt; _x.limits.scim_group_members"/>
+            <assign location="w.status" expr="507"/>
+            <assign location="w.detail" expr="'The bound scim_group_members is reached: ' + _x.limits.scim_group_members"/>
+          <elseif cond="len(memberships) - len(ends) + len(begins) &gt; _x.limits.scim_memberships"/>
+            <assign location="w.status" expr="507"/>
+            <assign location="w.detail" expr="'The bound scim_memberships is reached: ' + _x.limits.scim_memberships"/>
+          </if>
+          <assign location="made.version" expr="old.version + 1"/>
+          <assign location="made.created" expr="w.task === scim_task.create ? request.at : old.created"/>
+          <assign location="made.modified" expr="request.at"/>
+          <assign location="made.members" expr="old.members - len(ends) + len(begins)"/>
+          <assign location="made.rows" expr="rows"/>
+          <assign location="w.changes" expr="true"/>
+        </if>
+        <if cond="w.status === 0">
+          <assign location="etag" expr="'W/&quot;' + made.version + '&quot;'"/>
+          <sce:append target="page" expr="w.id"/>
+          <sce:put target="on_page" key="w.id"/>
+          <!-- A patch is answered without the resource unless the request
+               names the attributes it wants back (RFC 7644, section 3.5.2). -->
+          <assign location="w.code" expr="w.task === scim_task.create ? 201 : (w.task === scim_task.patch &amp;&amp; !w.only &amp;&amp; !w.without ? 204 : 200)"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready &amp;&amp; w.code === 204 &amp;&amp; w.changes" target="writing"/>
+      <transition cond="w.ready &amp;&amp; w.code === 204" target="answering"/>
+      <transition cond="w.ready" target="showing"/>
+    </state>
+
+    <!-- A resource that goes, with its memberships. -->
+    <state id="removing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <if cond="w.people">
+          <foreach array="memberships" item="present">
+            <if cond="present.account === w.id">
+              <sce:append target="leaves" expr="present"/>
+            </if>
+          </foreach>
+        <else/>
+          <foreach array="memberships" item="present">
+            <if cond="present.group === w.id">
+              <sce:append target="ends" expr="present"/>
+            </if>
+          </foreach>
+        </if>
+        <assign location="made" expr="old"/>
+        <assign location="made.version" expr="old.version + 1"/>
+        <assign location="w.code" expr="204"/>
+        <assign location="w.changes" expr="true"/>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready" target="writing"/>
+    </state>
+
+    <!-- The resources a query names, and the page of them it asks for. -->
+    <state id="finding">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <assign location="w.listing" expr="true"/>
+        <assign location="w.code" expr="200"/>
+        <if cond="w.filtered">
+          <sce:lift text="w.filter" codec="FilterText" location="filter" refusal="why"/>
+          <if cond="why !== null || len(filter.comparisons) === 0">
+            <assign location="w.status" expr="400"/>
+            <assign location="w.fault" expr="'invalidFilter'"/>
+            <assign location="w.detail" expr="'A filter is comparisons by eq, joined by and.'"/>
+          </if>
+          <foreach array="filter.comparisons" item="term">
+            <if cond="w.status === 0">
+              <assign location="w.full" expr="(term.schema !== null &amp;&amp; term.schema.value === scim_schema.enterprise ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:' : '') + term.name + (term.part === null ? '' : '.' + term.part.value)"/>
+              <assign location="low" expr="LowerName(w.full)"/>
+              <!-- An attribute with parts is compared by its `value` (RFC
+                   7644, section 3.4.2.2). -->
+              <if cond="has(known, low)">
+                <assign location="attribute" expr="known[low]"/>
+                <if cond="attribute.form === scim_type.complex">
+                  <assign location="low" expr="attribute.key + '.value'"/>
+                </if>
+              </if>
+              <if cond="!has(known, low)">
+                <assign location="w.status" expr="400"/>
+                <assign location="w.fault" expr="'invalidFilter'"/>
+                <assign location="w.detail" expr="'A filter compares no attribute this server keeps.'"/>
+              <else/>
+                <assign location="attribute" expr="known[low]"/>
+                <assign location="long" expr="LowerText(term.operand)"/>
+                <assign location="w.operand" expr="long"/>
+                <if cond="long !== 'true' &amp;&amp; long !== 'false'">
+                  <if cond="len(term.operand) + 11 &gt; _x.limits.scim_quoted">
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidFilter'"/>
+                    <assign location="w.detail" expr="'The value a filter compares is longer than this server takes.'"/>
+                  <else/>
+                    <assign location="quoted" expr="'{&quot;text&quot;: ' + term.operand + '}'"/>
+                    <sce:lift text="quoted" schema="ScimOperand" location="operand" refusal="why"/>
+                    <if cond="why !== null">
+                      <assign location="w.status" expr="400"/>
+                      <assign location="w.fault" expr="'invalidFilter'"/>
+                      <assign location="w.detail" expr="'The value a filter compares is no JSON string.'"/>
+                    <else/>
+                      <assign location="w.operand" expr="operand.text"/>
+                    </if>
+                  </if>
+                <elseif cond="attribute.form !== scim_type.boolean"/>
+                  <assign location="w.status" expr="400"/>
+                  <assign location="w.fault" expr="'invalidFilter'"/>
+                  <assign location="w.detail" expr="attribute.key + ' is a text.'"/>
+                </if>
+                <if cond="w.status === 0">
+                  <if cond="attribute.key === 'id'">
+                    <if cond="len(w.operand) &gt; 36 || (w.restricted &amp;&amp; w.wanted !== w.operand)">
+                      <assign location="w.none" expr="true"/>
+                    <else/>
+                      <assign location="w.wanted" expr="w.operand"/>
+                      <assign location="w.restricted" expr="true"/>
+                    </if>
+                  <elseif cond="attribute.key === 'members.value'"/>
+                    <if cond="len(w.operand) &gt; 36">
+                      <assign location="w.none" expr="true"/>
+                    <else/>
+                      <sce:append target="among" expr="w.operand"/>
+                    </if>
+                  <elseif cond="attribute.access !== scim_access.read_write"/>
+                    <assign location="w.status" expr="400"/>
+                    <assign location="w.fault" expr="'invalidFilter'"/>
+                    <assign location="w.detail" expr="attribute.key + ' is not compared.'"/>
+                  <else/>
+                    <assign location="test.key" expr="attribute.key"/>
+                    <assign location="test.exact" expr="attribute.exact"/>
+                    <assign location="test.text" expr="w.operand"/>
+                    <if cond="!attribute.exact">
+                      <assign location="long" expr="LowerText(w.operand)"/>
+                      <assign location="test.text" expr="long"/>
+                    </if>
+                    <sce:append target="tests" expr="test"/>
+                    <if cond="attribute.key === 'username'">
+                      <assign location="w.seeks" expr="true"/>
+                      <assign location="w.sought" expr="test.text"/>
+                    </if>
+                  </if>
+                </if>
+              </if>
+            </if>
+          </foreach>
+        </if>
+
+        <!-- The resources that may fit: the one an id names, the one a
+             userName names, or all of the kind. -->
+        <if cond="w.status === 0 &amp;&amp; !w.none &amp;&amp; w.people">
+          <if cond="w.restricted">
+            <if cond="has(accounts, w.wanted)">
+              <sce:append target="candidates" expr="w.wanted"/>
+            </if>
+          <elseif cond="w.seeks"/>
+            <if cond="has(names, w.sought)">
+              <sce:append target="candidates" expr="names[w.sought]"/>
+            </if>
+          <else/>
+            <foreach array="accounts" item="each_account" sce:key="account_id">
+              <sce:append target="candidates" expr="account_id"/>
+            </foreach>
+          </if>
+          <foreach array="candidates" item="candidate">
+            <assign location="w.fits" expr="true"/>
+            <foreach array="tests" item="test">
+              <assign location="w.hit" expr="false"/>
+              <foreach array="accounts[candidate].rows" item="asked_row">
+                <if cond="!w.hit &amp;&amp; asked_row.attribute === test.key">
+                  <if cond="test.exact">
+                    <assign location="w.hit" expr="asked_row.text === test.text"/>
+                  <else/>
+                    <assign location="long" expr="LowerText(asked_row.text)"/>
+                    <assign location="w.hit" expr="long === test.text"/>
+                  </if>
+                </if>
+              </foreach>
+              <if cond="!w.hit">
+                <assign location="w.fits" expr="false"/>
+              </if>
+            </foreach>
+            <if cond="w.fits">
+              <assign location="w.total" expr="w.total + 1"/>
+              <if cond="w.total &gt;= w.start &amp;&amp; len(page) &lt; w.count &amp;&amp; len(page) &lt; _x.limits.scim_page">
+                <sce:append target="page" expr="candidate"/>
+                <sce:put target="on_page" key="candidate"/>
+              </if>
+            </if>
+          </foreach>
+        <elseif cond="w.status === 0 &amp;&amp; !w.none"/>
+          <if cond="w.restricted">
+            <if cond="has(groups, w.wanted)">
+              <sce:append target="group_candidates" expr="w.wanted"/>
+            </if>
+          <else/>
+            <foreach array="groups" item="each_group" sce:key="group_id">
+              <sce:append target="group_candidates" expr="group_id"/>
+            </foreach>
+          </if>
+          <foreach array="group_candidates" item="candidate">
+            <assign location="w.fits" expr="true"/>
+            <foreach array="tests" item="test">
+              <assign location="w.hit" expr="false"/>
+              <foreach array="groups[candidate].rows" item="asked_row">
+                <if cond="!w.hit &amp;&amp; asked_row.attribute === test.key">
+                  <if cond="test.exact">
+                    <assign location="w.hit" expr="asked_row.text === test.text"/>
+                  <else/>
+                    <assign location="long" expr="LowerText(asked_row.text)"/>
+                    <assign location="w.hit" expr="long === test.text"/>
+                  </if>
+                </if>
+              </foreach>
+              <if cond="!w.hit">
+                <assign location="w.fits" expr="false"/>
+              </if>
+            </foreach>
+            <assign location="link.group" expr="candidate"/>
+            <foreach array="among" item="account">
+              <assign location="link.account" expr="account"/>
+              <if cond="!has(memberships, link)">
+                <assign location="w.fits" expr="false"/>
+              </if>
+            </foreach>
+            <if cond="w.fits">
+              <assign location="w.total" expr="w.total + 1"/>
+              <if cond="w.total &gt;= w.start &amp;&amp; len(page) &lt; w.count &amp;&amp; len(page) &lt; _x.limits.scim_page">
+                <sce:append target="page" expr="candidate"/>
+                <sce:put target="on_page" key="candidate"/>
+              </if>
+            </if>
+          </foreach>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready" target="showing"/>
+    </state>
+
+    <!-- What the endpoint says of itself (RFC 7644, section 4). -->
+    <state id="describing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <assign location="w.code" expr="200"/>
+        <if cond="w.endpoint === scim_endpoint.provider_config">
+          <assign location="parts" expr="ProviderConfig()"/>
+          <assign location="w.place" expr="address + '/ServiceProviderConfig'"/>
+          <foreach array="parts" item="part_of">
+            <assign location="value" expr="part_of"/>
+            <sce:append target="said" expr="value"/>
+            <!-- The meta stands with the members of the object, whose place
+                 its first value is. -->
+            <if cond="part_of.a === ''">
+              <assign location="value.a" expr="'meta'"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.b" expr="''"/>
+              <assign location="value.j" expr="-1"/>
+              <assign location="value.c" expr="''"/>
+              <assign location="value.kind" expr="json_kind.object"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.b" expr="'resourceType'"/>
+              <assign location="value.kind" expr="json_kind.text"/>
+              <assign location="value.text" expr="'ServiceProviderConfig'"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.b" expr="'location'"/>
+              <assign location="value.text" expr="w.place"/>
+              <sce:append target="said" expr="value"/>
+            </if>
+          </foreach>
+          <assign location="value.of" expr="-1"/>
+          <assign location="value.a" expr="'filter'"/>
+          <assign location="value.i" expr="-1"/>
+          <assign location="value.b" expr="'maxResults'"/>
+          <assign location="value.j" expr="-1"/>
+          <assign location="value.c" expr="''"/>
+          <assign location="value.kind" expr="json_kind.number"/>
+          <assign location="value.text" expr="'' + _x.limits.scim_page"/>
+          <sce:append target="said" expr="value"/>
+        <elseif cond="w.endpoint === scim_endpoint.resource_types"/>
+          <assign location="w.which" expr="w.second === 'User' ? 0 : (w.second === 'Group' ? 1 : -1)"/>
+          <if cond="w.named &amp;&amp; w.which &lt; 0">
+            <assign location="w.status" expr="404"/>
+            <assign location="w.detail" expr="'The path names no resource of this server.'"/>
+          <else/>
+            <if cond="!w.named">
+              <assign location="value.of" expr="-1"/>
+              <assign location="value.a" expr="''"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.b" expr="''"/>
+              <assign location="value.j" expr="-1"/>
+              <assign location="value.c" expr="''"/>
+              <assign location="value.kind" expr="json_kind.object"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'schemas'"/>
+              <assign location="value.kind" expr="json_kind.list"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.i" expr="0"/>
+              <assign location="value.kind" expr="json_kind.text"/>
+              <assign location="value.text" expr="'urn:ietf:params:scim:api:messages:2.0:ListResponse'"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'totalResults'"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.kind" expr="json_kind.number"/>
+              <assign location="value.text" expr="'' + 2"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'startIndex'"/>
+              <assign location="value.text" expr="'' + 1"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'itemsPerPage'"/>
+              <assign location="value.text" expr="'2'"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'Resources'"/>
+              <assign location="value.kind" expr="json_kind.list"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+            </if>
+            <assign location="parts" expr="ResourceTypes()"/>
+            <foreach array="parts" item="part_of">
+              <if cond="!w.named || part_of.of === w.which">
+                <assign location="value" expr="part_of"/>
+                <if cond="w.named">
+                  <assign location="value.of" expr="-1"/>
+                </if>
+                <sce:append target="said" expr="value"/>
+                <if cond="part_of.a === ''">
+                  <assign location="w.place" expr="address + '/ResourceTypes/' + (part_of.of === 0 ? 'User' : 'Group')"/>
+                  <assign location="value.a" expr="'meta'"/>
+                  <assign location="value.i" expr="-1"/>
+                  <assign location="value.b" expr="''"/>
+                  <assign location="value.j" expr="-1"/>
+                  <assign location="value.c" expr="''"/>
+                  <assign location="value.kind" expr="json_kind.object"/>
+                  <assign location="value.text" expr="''"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.b" expr="'resourceType'"/>
+                  <assign location="value.kind" expr="json_kind.text"/>
+                  <assign location="value.text" expr="'ResourceType'"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.b" expr="'location'"/>
+                  <assign location="value.text" expr="w.place"/>
+                  <sce:append target="said" expr="value"/>
+                </if>
+              </if>
+            </foreach>
+          </if>
+        <else/>
+          <assign location="low" expr="LowerName(w.second)"/>
+          <assign location="w.which" expr="low === 'urn:ietf:params:scim:schemas:core:2.0:user' ? 0 : (low === 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:user' ? 1 : (low === 'urn:ietf:params:scim:schemas:core:2.0:group' ? 2 : -1))"/>
+          <if cond="w.named &amp;&amp; w.which &lt; 0">
+            <assign location="w.status" expr="404"/>
+            <assign location="w.detail" expr="'The path names no resource of this server.'"/>
+          <else/>
+            <if cond="!w.named">
+              <assign location="value.of" expr="-1"/>
+              <assign location="value.a" expr="''"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.b" expr="''"/>
+              <assign location="value.j" expr="-1"/>
+              <assign location="value.c" expr="''"/>
+              <assign location="value.kind" expr="json_kind.object"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'schemas'"/>
+              <assign location="value.kind" expr="json_kind.list"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.i" expr="0"/>
+              <assign location="value.kind" expr="json_kind.text"/>
+              <assign location="value.text" expr="'urn:ietf:params:scim:api:messages:2.0:ListResponse'"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'totalResults'"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.kind" expr="json_kind.number"/>
+              <assign location="value.text" expr="'' + 3"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'startIndex'"/>
+              <assign location="value.text" expr="'' + 1"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'itemsPerPage'"/>
+              <assign location="value.text" expr="'3'"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'Resources'"/>
+              <assign location="value.kind" expr="json_kind.list"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+            </if>
+            <assign location="w.schema_nth" expr="-1"/>
+            <assign location="w.nth" expr="-1"/>
+            <assign location="w.part_nth" expr="-1"/>
+            <assign location="w.last_schema" expr="-1"/>
+            <foreach array="table" item="every">
+              <assign location="w.this_schema" expr="every.schema === scim_schema.user ? 0 : (every.schema === scim_schema.enterprise ? 1 : 2)"/>
+              <if cond="w.status === 0 &amp;&amp; !every.common &amp;&amp; (!w.named || w.which === w.this_schema)">
+                <if cond="len(said) + 32 &gt; _x.limits.http_answer_nodes">
+                  <assign location="w.status" expr="507"/>
+                  <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+                <else/>
+                  <!-- The table holds a schema's attributes together, so the
+                       first of them begins the schema. -->
+                  <if cond="w.last_schema !== w.this_schema">
+                    <assign location="w.last_schema" expr="w.this_schema"/>
+                    <assign location="w.schema_nth" expr="w.schema_nth + 1"/>
+                    <assign location="w.nth" expr="-1"/>
+                    <assign location="value.of" expr="w.named ? -1 : w.schema_nth"/>
+                    <assign location="w.full" expr="w.this_schema === 0 ? 'urn:ietf:params:scim:schemas:core:2.0:User' : (w.this_schema === 1 ? 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User' : 'urn:ietf:params:scim:schemas:core:2.0:Group')"/>
+                    <assign location="value.a" expr="''"/>
+                    <assign location="value.i" expr="-1"/>
+                    <assign location="value.b" expr="''"/>
+                    <assign location="value.j" expr="-1"/>
+                    <assign location="value.c" expr="''"/>
+                    <assign location="value.kind" expr="json_kind.object"/>
+                    <assign location="value.text" expr="''"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'schemas'"/>
+                    <assign location="value.kind" expr="json_kind.list"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.i" expr="0"/>
+                    <assign location="value.kind" expr="json_kind.text"/>
+                    <assign location="value.text" expr="'urn:ietf:params:scim:schemas:core:2.0:Schema'"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'id'"/>
+                    <assign location="value.i" expr="-1"/>
+                    <assign location="value.text" expr="w.full"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'name'"/>
+                    <assign location="value.text" expr="w.this_schema === 0 ? 'User' : (w.this_schema === 1 ? 'EnterpriseUser' : 'Group')"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'description'"/>
+                    <assign location="value.text" expr="w.this_schema === 0 ? 'User Account' : (w.this_schema === 1 ? 'Enterprise User' : 'Group')"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'meta'"/>
+                    <assign location="value.kind" expr="json_kind.object"/>
+                    <assign location="value.text" expr="''"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.b" expr="'resourceType'"/>
+                    <assign location="value.kind" expr="json_kind.text"/>
+                    <assign location="value.text" expr="'Schema'"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.b" expr="'location'"/>
+                    <assign location="value.text" expr="address + '/Schemas/' + w.full"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="value.a" expr="'attributes'"/>
+                    <assign location="value.b" expr="''"/>
+                    <assign location="value.kind" expr="json_kind.list"/>
+                    <assign location="value.text" expr="''"/>
+                    <sce:append target="said" expr="value"/>
+                  </if>
+                  <if cond="every.part === ''">
+                    <assign location="w.nth" expr="w.nth + 1"/>
+                    <assign location="w.part_nth" expr="-1"/>
+                    <assign location="w.under" expr="''"/>
+                    <assign location="w.part" expr="every.name"/>
+                  <else/>
+                    <assign location="w.part_nth" expr="w.part_nth + 1"/>
+                    <assign location="w.under" expr="'subAttributes'"/>
+                    <assign location="w.part" expr="every.part"/>
+                  </if>
+                  <assign location="value.a" expr="'attributes'"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="''"/>
+                  <assign location="value.kind" expr="json_kind.object"/>
+                  <assign location="value.text" expr="''"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'name'"/>
+                  <assign location="value.kind" expr="json_kind.text"/>
+                  <assign location="value.text" expr="w.part"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'type'"/>
+                  <assign location="value.text" expr="every.form === scim_type.text ? 'string' : (every.form === scim_type.boolean ? 'boolean' : (every.form === scim_type.reference ? 'reference' : (every.form === scim_type.binary ? 'binary' : 'complex')))"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'multiValued'"/>
+                  <assign location="value.kind" expr="json_kind.boolean"/>
+                  <assign location="value.text" expr="every.many &amp;&amp; every.part === '' ? 'true' : 'false'"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'required'"/>
+                  <assign location="value.text" expr="every.required ? 'true' : 'false'"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'caseExact'"/>
+                  <assign location="value.text" expr="every.exact ? 'true' : 'false'"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'mutability'"/>
+                  <assign location="value.kind" expr="json_kind.text"/>
+                  <assign location="value.text" expr="every.access === scim_access.read_write ? 'readWrite' : (every.access === scim_access.read_only ? 'readOnly' : 'immutable')"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'returned'"/>
+                  <assign location="value.text" expr="'default'"/>
+                  <sce:append target="said" expr="value"/>
+                  <assign location="value.i" expr="w.nth"/>
+                  <assign location="value.b" expr="w.under"/>
+                  <assign location="value.j" expr="w.part_nth"/>
+                  <assign location="value.c" expr="'uniqueness'"/>
+                  <assign location="value.text" expr="every.sole || (every.key === w.chosen_key &amp;&amp; every.schema !== scim_schema.group) || (every.schema === scim_schema.group &amp;&amp; every.key === 'displayname' &amp;&amp; group_key === scim_group_key.display_name) ? 'server' : 'none'"/>
+                  <sce:append target="said" expr="value"/>
+                  <if cond="every.form === scim_type.complex">
+                    <assign location="value.i" expr="w.nth"/>
+                    <assign location="value.b" expr="w.under"/>
+                    <assign location="value.j" expr="w.part_nth"/>
+                    <assign location="value.c" expr="'subAttributes'"/>
+                    <assign location="value.kind" expr="json_kind.list"/>
+                    <assign location="value.text" expr="''"/>
+                    <sce:append target="said" expr="value"/>
+                  </if>
+                </if>
+              </if>
+            </foreach>
+          </if>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready" target="answering"/>
+    </state>
+
+    <!-- The resources an answer shows. Of a request that writes this stands
+         before the write, so an answer that has no room refuses the request. -->
+    <state id="showing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <!-- The members the answer shows, in the order of their groups and
+             their ids: those the table has, without the ones that go, and the
+             ones that come. -->
+        <assign location="w.with_members" expr="!w.people &amp;&amp; (w.only ? (has(asked, 'members') || has(asked, 'members.value') || has(asked, 'members.$ref')) : !has(asked, 'members'))"/>
+        <if cond="w.with_members">
+          <foreach array="memberships" item="present">
+            <if cond="w.status === 0 &amp;&amp; has(on_page, present.group) &amp;&amp; (w.casting ? has(came, present.account) : !has(left, present.account))">
+              <sce:put target="shown_members" key="present" outcome="put"/>
+              <if cond="put === put_outcome.full">
+                <assign location="w.status" expr="507"/>
+                <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+              </if>
+            </if>
+          </foreach>
+          <foreach array="begins" item="beginning">
+            <if cond="w.status === 0">
+              <sce:put target="shown_members" key="beginning" outcome="put"/>
+              <if cond="put === put_outcome.full">
+                <assign location="w.status" expr="507"/>
+                <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+              </if>
+            </if>
+          </foreach>
+        </if>
+        <if cond="w.listing">
+          <assign location="value.of" expr="-1"/>
+          <assign location="value.a" expr="''"/>
+          <assign location="value.i" expr="-1"/>
+          <assign location="value.b" expr="''"/>
+          <assign location="value.j" expr="-1"/>
+          <assign location="value.c" expr="''"/>
+          <assign location="value.kind" expr="json_kind.object"/>
+          <assign location="value.text" expr="''"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.a" expr="'schemas'"/>
+          <assign location="value.kind" expr="json_kind.list"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.i" expr="0"/>
+          <assign location="value.kind" expr="json_kind.text"/>
+          <assign location="value.text" expr="'urn:ietf:params:scim:api:messages:2.0:ListResponse'"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.a" expr="'totalResults'"/>
+          <assign location="value.i" expr="-1"/>
+          <assign location="value.kind" expr="json_kind.number"/>
+          <assign location="value.text" expr="'' + w.total"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.a" expr="'startIndex'"/>
+          <assign location="value.text" expr="'' + w.start"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.a" expr="'itemsPerPage'"/>
+          <assign location="value.text" expr="'' + len(page)"/>
+          <sce:append target="said" expr="value"/>
+          <assign location="value.a" expr="'Resources'"/>
+          <assign location="value.kind" expr="json_kind.list"/>
+          <assign location="value.text" expr="''"/>
+          <sce:append target="said" expr="value"/>
+        </if>
+        <foreach array="page" item="shown_id" index="position">
+          <if cond="w.status === 0">
+            <if cond="w.listing">
+              <assign location="value.of" expr="position"/>
+              <if cond="w.people">
+                <assign location="made" expr="accounts[shown_id]"/>
+              <else/>
+                <assign location="made" expr="groups[shown_id]"/>
+              </if>
+            </if>
+            <if cond="len(said) + 16 &gt; _x.limits.http_answer_nodes">
+              <assign location="w.status" expr="507"/>
+              <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+            <else/>
+              <assign location="w.extended" expr="false"/>
+              <foreach array="made.rows" item="every">
+                <if cond="has(known, every.attribute) &amp;&amp; known[every.attribute].schema === scim_schema.enterprise">
+                  <assign location="w.extended" expr="true"/>
+                </if>
+              </foreach>
+              <assign location="w.place" expr="address + (w.people ? '/Users/' : '/Groups/') + shown_id"/>
+              <assign location="value.a" expr="''"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.b" expr="''"/>
+              <assign location="value.j" expr="-1"/>
+              <assign location="value.c" expr="''"/>
+              <assign location="value.kind" expr="json_kind.object"/>
+              <assign location="value.text" expr="''"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.a" expr="'schemas'"/>
+              <assign location="value.kind" expr="json_kind.list"/>
+              <sce:append target="said" expr="value"/>
+              <assign location="value.i" expr="0"/>
+              <assign location="value.kind" expr="json_kind.text"/>
+              <assign location="value.text" expr="w.people ? 'urn:ietf:params:scim:schemas:core:2.0:User' : 'urn:ietf:params:scim:schemas:core:2.0:Group'"/>
+              <sce:append target="said" expr="value"/>
+              <if cond="w.extended">
+                <assign location="value.a" expr="'schemas'"/>
+                <assign location="value.i" expr="1"/>
+                <assign location="value.b" expr="''"/>
+                <assign location="value.j" expr="-1"/>
+                <assign location="value.c" expr="''"/>
+                <assign location="value.kind" expr="json_kind.text"/>
+                <assign location="value.text" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
+                <sce:append target="said" expr="value"/>
+              </if>
+              <assign location="value.a" expr="'id'"/>
+              <assign location="value.i" expr="-1"/>
+              <assign location="value.b" expr="''"/>
+              <assign location="value.j" expr="-1"/>
+              <assign location="value.c" expr="''"/>
+              <assign location="value.kind" expr="json_kind.text"/>
+              <assign location="value.text" expr="shown_id"/>
+              <sce:append target="said" expr="value"/>
+            </if>
+            <assign location="w.opened" expr="false"/>
+            <assign location="w.extension" expr="false"/>
+            <assign location="w.nth" expr="0"/>
+            <foreach array="made.rows" item="shown_row">
+              <if cond="w.status === 0 &amp;&amp; has(known, shown_row.attribute)">
+                <assign location="attribute" expr="known[shown_row.attribute]"/>
+                <assign location="w.owner_key" expr="table[attribute.top].key"/>
+                <if cond="(w.only ? (has(asked, attribute.key) || has(asked, w.owner_key)) : !(has(asked, attribute.key) || has(asked, w.owner_key)))">
+                  <if cond="len(said) + 4 &gt; _x.limits.http_answer_nodes">
+                    <assign location="w.status" expr="507"/>
+                    <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+                  <else/>
+                    <assign location="w.another" expr="!w.opened || w.last_top !== attribute.top"/>
+                    <!-- The object or the list that holds the value stands
+                         before the first value it holds. -->
+                    <if cond="attribute.schema === scim_schema.enterprise">
+                      <if cond="!w.extension">
+                        <assign location="value.a" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
+                        <assign location="value.i" expr="-1"/>
+                        <assign location="value.b" expr="''"/>
+                        <assign location="value.j" expr="-1"/>
+                        <assign location="value.c" expr="''"/>
+                        <assign location="value.kind" expr="json_kind.object"/>
+                        <assign location="value.text" expr="''"/>
+                        <sce:append target="said" expr="value"/>
+                        <assign location="w.extension" expr="true"/>
+                      </if>
+                      <if cond="w.another &amp;&amp; attribute.part !== ''">
+                        <assign location="value.a" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
+                        <assign location="value.i" expr="-1"/>
+                        <assign location="value.b" expr="attribute.name"/>
+                        <assign location="value.j" expr="-1"/>
+                        <assign location="value.c" expr="''"/>
+                        <assign location="value.kind" expr="json_kind.object"/>
+                        <assign location="value.text" expr="''"/>
+                        <sce:append target="said" expr="value"/>
+                      </if>
+                      <assign location="value.a" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
+                      <assign location="value.i" expr="-1"/>
+                      <assign location="value.b" expr="attribute.name"/>
+                      <assign location="value.j" expr="-1"/>
+                      <assign location="value.c" expr="attribute.part"/>
+                    <else/>
+                      <if cond="w.another &amp;&amp; attribute.part !== ''">
+                        <assign location="value.a" expr="attribute.name"/>
+                        <assign location="value.i" expr="-1"/>
+                        <assign location="value.b" expr="''"/>
+                        <assign location="value.j" expr="-1"/>
+                        <assign location="value.c" expr="''"/>
+                        <assign location="value.kind" expr="attribute.many ? json_kind.list : json_kind.object"/>
+                        <assign location="value.text" expr="''"/>
+                        <sce:append target="said" expr="value"/>
+                      </if>
+                      <if cond="attribute.many &amp;&amp; (w.another || w.last_element !== shown_row.element)">
+                        <assign location="w.nth" expr="w.another ? 0 : w.nth + 1"/>
+                        <assign location="value.a" expr="attribute.name"/>
+                        <assign location="value.i" expr="w.nth"/>
+                        <assign location="value.b" expr="''"/>
+                        <assign location="value.j" expr="-1"/>
+                        <assign location="value.c" expr="''"/>
+                        <assign location="value.kind" expr="json_kind.object"/>
+                        <assign location="value.text" expr="''"/>
+                        <sce:append target="said" expr="value"/>
+                      </if>
+                      <assign location="value.a" expr="attribute.name"/>
+                      <assign location="value.i" expr="attribute.many ? w.nth : -1"/>
+                      <assign location="value.b" expr="attribute.part"/>
+                      <assign location="value.j" expr="-1"/>
+                      <assign location="value.c" expr="''"/>
+                    </if>
+                    <assign location="value.kind" expr="shown_row.kind"/>
+                    <assign location="value.text" expr="shown_row.text"/>
+                    <sce:append target="said" expr="value"/>
+                    <assign location="w.opened" expr="true"/>
+                    <assign location="w.last_top" expr="attribute.top"/>
+                    <assign location="w.last_element" expr="shown_row.element"/>
+                  </if>
+                </if>
+              </if>
+            </foreach>
+            <if cond="w.with_members">
+              <assign location="w.nth" expr="0"/>
+              <foreach array="shown_members" item="member">
+                <if cond="w.status === 0 &amp;&amp; member.group === shown_id">
+                  <if cond="len(said) + 4 &gt; _x.limits.http_answer_nodes">
+                    <assign location="w.status" expr="507"/>
+                    <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+                  <else/>
+                    <if cond="w.nth === 0">
+                      <assign location="value.a" expr="'members'"/>
+                      <assign location="value.i" expr="-1"/>
+                      <assign location="value.b" expr="''"/>
+                      <assign location="value.j" expr="-1"/>
+                      <assign location="value.c" expr="''"/>
+                      <assign location="value.kind" expr="json_kind.list"/>
+                      <assign location="value.text" expr="''"/>
+                      <sce:append target="said" expr="value"/>
+                    </if>
+                    <assign location="value.a" expr="'members'"/>
+                    <assign location="value.i" expr="w.nth"/>
+                    <assign location="value.b" expr="''"/>
+                    <assign location="value.j" expr="-1"/>
+                    <assign location="value.c" expr="''"/>
+                    <assign location="value.kind" expr="json_kind.object"/>
+                    <assign location="value.text" expr="''"/>
+                    <sce:append target="said" expr="value"/>
+                    <if cond="(w.only ? (has(asked, 'members.value') || has(asked, 'members')) : !(has(asked, 'members.value') || has(asked, 'members')))">
+                      <assign location="value.a" expr="'members'"/>
+                      <assign location="value.i" expr="w.nth"/>
+                      <assign location="value.b" expr="'value'"/>
+                      <assign location="value.j" expr="-1"/>
+                      <assign location="value.c" expr="''"/>
+                      <assign location="value.kind" expr="json_kind.text"/>
+                      <assign location="value.text" expr="member.account"/>
+                      <sce:append target="said" expr="value"/>
+                    </if>
+                    <if cond="(w.only ? (has(asked, 'members.$ref') || has(asked, 'members')) : !(has(asked, 'members.$ref') || has(asked, 'members')))">
+                      <assign location="value.a" expr="'members'"/>
+                      <assign location="value.i" expr="w.nth"/>
+                      <assign location="value.b" expr="'$ref'"/>
+                      <assign location="value.j" expr="-1"/>
+                      <assign location="value.c" expr="''"/>
+                      <assign location="value.kind" expr="json_kind.text"/>
+                      <assign location="value.text" expr="address + '/Users/' + member.account"/>
+                      <sce:append target="said" expr="value"/>
+                    </if>
+                    <assign location="w.nth" expr="w.nth + 1"/>
+                  </if>
+                </if>
+              </foreach>
+            </if>
+            <if cond="w.status === 0 &amp;&amp; (w.only ? has(asked, 'meta') : !has(asked, 'meta'))">
+              <if cond="len(said) + 6 &gt; _x.limits.http_answer_nodes">
+                <assign location="w.status" expr="507"/>
+                <assign location="w.detail" expr="'The bound http_answer_nodes is reached: ' + _x.limits.http_answer_nodes"/>
+              <else/>
+                <assign location="value.a" expr="'meta'"/>
+                <assign location="value.i" expr="-1"/>
+                <assign location="value.b" expr="''"/>
+                <assign location="value.j" expr="-1"/>
+                <assign location="value.c" expr="''"/>
+                <assign location="value.kind" expr="json_kind.object"/>
+                <assign location="value.text" expr="''"/>
+                <sce:append target="said" expr="value"/>
+                <assign location="value.b" expr="'resourceType'"/>
+                <assign location="value.kind" expr="json_kind.text"/>
+                <assign location="value.text" expr="w.people ? 'User' : 'Group'"/>
+                <sce:append target="said" expr="value"/>
+                <assign location="stamp" expr="Timestamp(made.created)"/>
+                <assign location="value.b" expr="'created'"/>
+                <assign location="value.text" expr="stamp"/>
+                <sce:append target="said" expr="value"/>
+                <assign location="stamp" expr="Timestamp(made.modified)"/>
+                <assign location="value.b" expr="'lastModified'"/>
+                <sce:append target="said" expr="value"/>
+                <assign location="value.b" expr="'location'"/>
+                <assign location="value.text" expr="w.place"/>
+                <sce:append target="said" expr="value"/>
+                <assign location="value.b" expr="'version'"/>
+                <assign location="value.text" expr="'W/&quot;' + made.version + '&quot;'"/>
+                <sce:append target="said" expr="value"/>
+              </if>
+            </if>
+          </if>
+        </foreach>
+        <if cond="!w.listing">
+          <assign location="location" expr="w.place"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready &amp;&amp; w.status !== 0" target="refusing"/>
+      <transition cond="w.ready &amp;&amp; w.changes" target="writing"/>
+      <transition cond="w.ready" target="answering"/>
+    </state>
+
+    <!-- The state and the facts, in one run and so in one write. Nothing here
+         is refused: what a bound or a rule refuses was refused before. -->
+    <state id="writing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <assign location="w.version" expr="'' + made.version"/>
+        <if cond="w.people">
+          <if cond="w.old_name !== '' &amp;&amp; w.old_name !== w.new_name">
+            <sce:remove target="names" key="w.old_name"/>
+          </if>
+          <if cond="w.old_index !== '' &amp;&amp; w.old_index !== w.new_index">
+            <sce:remove target="subjects" key="w.old_index"/>
+          </if>
+        <else/>
+          <if cond="w.old_index !== '' &amp;&amp; w.old_index !== w.new_index">
+            <sce:remove target="keys" key="w.old_index"/>
+          </if>
+        </if>
+        <if cond="w.task === scim_task.remove &amp;&amp; w.people">
+          <!-- The groups the account was a member of, each changed by its
+               going. -->
+          <foreach array="leaves" item="leave">
+            <assign location="group" expr="groups[leave.group]"/>
+            <assign location="group.version" expr="group.version + 1"/>
+            <assign location="group.modified" expr="request.at"/>
+            <assign location="group.members" expr="group.members - 1"/>
+            <sce:put target="groups" key="leave.group" expr="group"/>
+            <sce:remove target="memberships" key="leave"/>
+            <assign location="w.group_version" expr="'' + group.version"/>
+            <assign location="w.origin" expr="leave.group + '/' + leave.account"/>
+            <send type="sce:journal" event="directory.member_removed" sce:origin="w.origin" sce:version="w.group_version">
+              <param name="group" expr="leave.group"/>
+              <param name="account" expr="leave.account"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </foreach>
+          <sce:remove target="accounts" key="w.id"/>
+          <if cond="w.old_chosen !== ''">
+            <assign location="person" expr="w.old_chosen"/>
+          </if>
+          <send type="sce:journal" event="directory.person_removed" sce:origin="w.id" sce:version="w.version">
+            <param name="account" expr="w.id"/>
+            <param name="issuer" expr="issuer"/>
+            <param name="subject" expr="person"/>
+            <param name="at" expr="request.at"/>
+          </send>
+        <elseif cond="w.task === scim_task.remove"/>
+          <foreach array="ends" item="ended">
+            <sce:remove target="memberships" key="ended"/>
+            <assign location="w.origin" expr="ended.group + '/' + ended.account"/>
+            <send type="sce:journal" event="directory.member_removed" sce:origin="w.origin" sce:version="w.version">
+              <param name="group" expr="ended.group"/>
+              <param name="account" expr="ended.account"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </foreach>
+          <sce:remove target="groups" key="w.id"/>
+          <if cond="w.old_chosen !== ''">
+            <assign location="key" expr="w.old_chosen"/>
+          </if>
+          <send type="sce:journal" event="directory.group_removed" sce:origin="w.id" sce:version="w.version">
+            <param name="group" expr="w.id"/>
+            <param name="key" expr="key"/>
+            <param name="at" expr="request.at"/>
+          </send>
+        <elseif cond="w.people"/>
+          <sce:put target="accounts" key="w.id" expr="made"/>
+          <sce:put target="names" key="w.new_name" expr="w.id"/>
+          <if cond="w.new_index !== ''">
+            <sce:put target="subjects" key="w.new_index" expr="w.id"/>
+            <assign location="person" expr="w.new_chosen"/>
+          </if>
+          <if cond="old.version === 0 || w.new_chosen !== w.old_chosen || w.active !== w.old_active">
+            <send type="sce:journal" event="directory.person_changed" sce:origin="w.id" sce:version="w.version">
+              <param name="account" expr="w.id"/>
+              <param name="issuer" expr="issuer"/>
+              <param name="subject" expr="person"/>
+              <param name="active" expr="w.active === 'true'"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </if>
+        <else/>
+          <sce:put target="groups" key="w.id" expr="made"/>
+          <if cond="w.new_index !== ''">
+            <sce:put target="keys" key="w.new_index" expr="w.id"/>
+            <assign location="key" expr="w.new_chosen"/>
+          </if>
+          <!-- What a follower knows is never a membership of a group or an
+               account it does not: the group is said first, then the members
+               that go, then those that come. -->
+          <if cond="old.version === 0 || w.new_chosen !== w.old_chosen || w.new_display !== w.old_display">
+            <send type="sce:journal" event="directory.group_changed" sce:origin="w.id" sce:version="w.version">
+              <param name="group" expr="w.id"/>
+              <param name="key" expr="key"/>
+              <param name="name" expr="w.new_display"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </if>
+          <foreach array="ends" item="ended">
+            <sce:remove target="memberships" key="ended"/>
+            <assign location="w.origin" expr="ended.group + '/' + ended.account"/>
+            <send type="sce:journal" event="directory.member_removed" sce:origin="w.origin" sce:version="w.version">
+              <param name="group" expr="ended.group"/>
+              <param name="account" expr="ended.account"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </foreach>
+          <foreach array="begins" item="began">
+            <sce:put target="memberships" key="began"/>
+            <assign location="w.origin" expr="began.group + '/' + began.account"/>
+            <send type="sce:journal" event="directory.member_added" sce:origin="w.origin" sce:version="w.version">
+              <param name="group" expr="began.group"/>
+              <param name="account" expr="began.account"/>
+              <param name="at" expr="request.at"/>
+            </send>
+          </foreach>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready" target="answering"/>
+    </state>
+
+    <!-- A refusal is an Error of RFC 7644, section 3.12, and changed nothing. -->
+    <state id="refusing">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <assign location="w.code" expr="w.status"/>
+        <assign location="etag" expr="null"/>
+        <assign location="location" expr="null"/>
+        <sce:clear target="said"/>
+        <assign location="value.of" expr="-1"/>
+        <assign location="value.a" expr="''"/>
+        <assign location="value.i" expr="-1"/>
+        <assign location="value.b" expr="''"/>
+        <assign location="value.j" expr="-1"/>
+        <assign location="value.c" expr="''"/>
+        <assign location="value.kind" expr="json_kind.object"/>
+        <assign location="value.text" expr="''"/>
+        <sce:append target="said" expr="value"/>
+        <assign location="value.a" expr="'schemas'"/>
+        <assign location="value.kind" expr="json_kind.list"/>
+        <sce:append target="said" expr="value"/>
+        <assign location="value.i" expr="0"/>
+        <assign location="value.kind" expr="json_kind.text"/>
+        <assign location="value.text" expr="'urn:ietf:params:scim:api:messages:2.0:Error'"/>
+        <sce:append target="said" expr="value"/>
+        <assign location="value.a" expr="'status'"/>
+        <assign location="value.i" expr="-1"/>
+        <assign location="value.text" expr="'' + w.status"/>
+        <sce:append target="said" expr="value"/>
+        <if cond="w.fault !== ''">
+          <assign location="value.a" expr="'scimType'"/>
+          <assign location="value.i" expr="-1"/>
+          <assign location="value.b" expr="''"/>
+          <assign location="value.j" expr="-1"/>
+          <assign location="value.c" expr="''"/>
+          <assign location="value.kind" expr="json_kind.text"/>
+          <assign location="value.text" expr="w.fault"/>
+          <sce:append target="said" expr="value"/>
+        </if>
+        <assign location="value.a" expr="'detail'"/>
+        <assign location="value.i" expr="-1"/>
+        <assign location="value.b" expr="''"/>
+        <assign location="value.j" expr="-1"/>
+        <assign location="value.c" expr="''"/>
+        <assign location="value.kind" expr="json_kind.text"/>
+        <assign location="value.text" expr="w.detail"/>
+        <sce:append target="said" expr="value"/>
+        <!-- A bound that is reached is told to whoever runs the server too.
+             The text names the bound and holds nothing of the request. -->
+        <if cond="w.status === 507">
+          <log label="scim" expr="w.detail"/>
+        </if>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready" target="answering"/>
+    </state>
+
+    <state id="answering">
+      <onentry>
+        <assign location="w.ready" expr="false"/>
+        <foreach array="said" item="each">
+          <sce:clear target="path_of"/>
+          <if cond="each.of &gt;= 0">
+            <sce:append target="path_of" expr="'Resources'"/>
+            <sce:append target="path_of" expr="'' + each.of"/>
+          </if>
+          <if cond="each.a !== ''">
+            <sce:append target="path_of" expr="each.a"/>
+          </if>
+          <if cond="each.i &gt;= 0">
+            <sce:append target="path_of" expr="'' + each.i"/>
+          </if>
+          <if cond="each.b !== ''">
+            <sce:append target="path_of" expr="each.b"/>
+          </if>
+          <if cond="each.j &gt;= 0">
+            <sce:append target="path_of" expr="'' + each.j"/>
+          </if>
+          <if cond="each.c !== ''">
+            <sce:append target="path_of" expr="each.c"/>
+          </if>
+          <assign location="node.path" expr="path_of"/>
+          <assign location="node.kind" expr="each.kind"/>
+          <assign location="node.text" expr="each.text"/>
+          <sce:append target="body" expr="node"/>
+        </foreach>
+        <if cond="len(body) &gt; 0">
+          <assign location="media" expr="'application/scim+json'"/>
+        </if>
+        <send target="#requester" event="service.response.http" sce:answers="w.request">
+          <param name="status" expr="w.code"/>
+          <param name="entity_tag" expr="etag"/>
+          <param name="location" expr="location"/>
+          <param name="media_type" expr="media"/>
+          <param name="body" expr="body"/>
+        </send>
+        <assign location="w.ready" expr="true"/>
+      </onentry>
+      <transition cond="w.ready" target="resting"/>
+    </state>
+  </state>
+
+  <state id="failing">
+    <onentry>
+      <sce:clear target="body"/>
+      <send target="#requester" event="service.response.http" sce:answers="w.request">
+        <param name="status" expr="500"/>
+        <param name="body" expr="body"/>
+      </send>
+    </onentry>
+    <transition target="resting"/>
+  </state>
+
+  <state id="resting">
+    <onentry>
+      <!-- Everything a request was worked out in is as it was before it. -->
+      <assign location="w" expr="no_work"/>
+      <assign location="request" expr="no_request"/>
+      <assign location="old" expr="no_resource"/>
+      <assign location="made" expr="no_resource"/>
+      <assign location="group" expr="no_resource"/>
+      <assign location="attribute" expr="no_attribute"/>
+      <assign location="owner" expr="no_attribute"/>
+      <assign location="target" expr="no_attribute"/>
+      <assign location="compared" expr="no_attribute"/>
+      <assign location="operation" expr="no_operation"/>
+      <assign location="value" expr="no_value"/>
+      <assign location="path" expr="no_path"/>
+      <assign location="names_asked" expr="no_names"/>
+      <assign location="filter" expr="no_filter"/>
+      <assign location="slot.top" expr="0"/>
+      <assign location="slot.element" expr="0"/>
+      <assign location="slot.place" expr="0"/>
+      <assign location="placed.top" expr="0"/>
+      <assign location="placed.element" expr="0"/>
+      <assign location="placed.place" expr="0"/>
+      <assign location="placed.kind" expr="json_kind.text"/>
+      <assign location="placed.text" expr="''"/>
+      <assign location="row.attribute" expr="''"/>
+      <assign location="row.element" expr="0"/>
+      <assign location="row.kind" expr="json_kind.text"/>
+      <assign location="row.text" expr="''"/>
+      <assign location="link.group" expr="''"/>
+      <assign location="link.account" expr="''"/>
+      <assign location="test.key" expr="''"/>
+      <assign location="test.exact" expr="false"/>
+      <assign location="test.text" expr="''"/>
+      <assign location="operand.text" expr="''"/>
+      <assign location="counted.number" expr="0"/>
+      <sce:clear target="drafts"/>
+      <sce:clear target="table"/>
+      <sce:clear target="known"/>
+      <sce:clear target="asked"/>
+      <sce:clear target="operations"/>
+      <sce:clear target="work"/>
+      <sce:clear target="picked"/>
+      <sce:clear target="values"/>
+      <sce:clear target="rows"/>
+      <sce:clear target="before"/>
+      <sce:clear target="came"/>
+      <sce:clear target="left"/>
+      <sce:clear target="begins"/>
+      <sce:clear target="ends"/>
+      <sce:clear target="leaves"/>
+      <sce:clear target="tests"/>
+      <sce:clear target="among"/>
+      <sce:clear target="candidates"/>
+      <sce:clear target="group_candidates"/>
+      <sce:clear target="page"/>
+      <sce:clear target="on_page"/>
+      <sce:clear target="shown_members"/>
+      <sce:clear target="parts"/>
+      <sce:clear target="said"/>
+      <sce:clear target="path_of"/>
+      <sce:clear target="body"/>
+      <assign location="node.path" expr="path_of"/>
+      <assign location="node.kind" expr="json_kind.object"/>
+      <assign location="node.text" expr="''"/>
+      <assign location="element" expr="null"/>
+      <assign location="why" expr="null"/>
+      <assign location="put" expr="put_outcome.inserted"/>
+      <assign location="low" expr="''"/>
+      <assign location="long" expr="''"/>
+      <assign location="quoted" expr="''"/>
+      <assign location="stamp" expr="''"/>
+      <assign location="person" expr="null"/>
+      <assign location="key" expr="null"/>
+      <assign location="etag" expr="null"/>
+      <assign location="location" expr="null"/>
+      <assign location="media" expr="null"/>
+    </onentry>
+    <transition target="serving"/>
+  </state>
+</scxml>

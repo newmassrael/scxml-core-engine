@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_membership_before.scxml: whether one membership comes before
+  another: by the id of the group, then by that of the account, each in the order
+  of its bytes. So the members of a group stand together, and two runs of one
+  request walk them alike (docs/adr/0207).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_membership_before" version="1.0">
+  <sce:import kind="event-schema" src="scim_membership.scxml" as="ScimMembership"/>
+  <sce:import kind="algorithm" src="sce:std/text/text_before.scxml" as="TextBefore">
+    <sce:bound-arg name="N" bound="36"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="a" type="record:ScimMembership"/>
+    <sce:param name="b" type="record:ScimMembership"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="a.group !== b.group">
+      <sce:return expr="TextBefore(a.group, b.group)"/>
+    </sce:if>
+    <sce:return expr="TextBefore(a.account, b.account)"/>
+  </sce:body>
+</scxml>

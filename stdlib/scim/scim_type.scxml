@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_type.scxml: the types of an attribute that the schemas of RFC
+  7643 use (section 2.3). A `complex` attribute holds others and no value of its
+  own; every other is held as one text, a `boolean` as "true" or "false".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_type" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="text" value="0"/>
+      <sce:variant name="boolean" value="1"/>
+      <sce:variant name="reference" value="2"/>
+      <sce:variant name="binary" value="3"/>
+      <sce:variant name="complex" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

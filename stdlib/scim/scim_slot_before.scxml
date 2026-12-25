@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_slot_before.scxml: whether one value of a resource stands
+  before another: by the attribute in the order of the table, then by which of
+  its values it is part of, then by the part. Two slots of which neither is before
+  the other are one, so it may be the order a map is walked in (docs/adr/0207).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_slot_before" version="1.0">
+  <sce:import kind="event-schema" src="scim_slot.scxml" as="ScimSlot"/>
+  <sce:signature>
+    <sce:param name="a" type="record:ScimSlot"/>
+    <sce:param name="b" type="record:ScimSlot"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="a.top !== b.top">
+      <sce:return expr="a.top &lt; b.top"/>
+    </sce:if>
+    <sce:if cond="a.element !== b.element">
+      <sce:return expr="a.element &lt; b.element"/>
+    </sce:if>
+    <sce:return expr="a.place &lt; b.place"/>
+  </sce:body>
+</scxml>

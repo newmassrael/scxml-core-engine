@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_subject.scxml: the attribute of an account a deployment reads
+  its person's subject from (sce:std/directory/person_changed.scxml): one that
+  holds one text. A name that is none of these is refused where the configuration
+  is read. The attribute chosen is unique among the accounts, since two accounts
+  of one subject would be one person.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_subject" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="external_id" value="0"/>
+      <sce:variant name="user_name" value="1"/>
+      <sce:variant name="employee_number" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

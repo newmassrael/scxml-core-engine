@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_names_text.scxml: the text of the parameters `attributes` and
+  `excludedAttributes` (RFC 7644 section 3.9): one or more names of attributes,
+  separated by commas.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="scim_names_text"
+       sce:encoding="grammar"
+       sce:type="record:ScimNames"
+       sce:encode-may-fail="true">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="event-schema" src="scim_name.scxml" as="ScimName"/>
+  <sce:import kind="event-schema" src="scim_names.scxml" as="ScimNames"/>
+  <sce:token name="name" regexp="[A-Za-z$][A-Za-z0-9$_-]*" value="text"/>
+  <sce:rule name="names" type="record:ScimNames">
+    <sce:list field="names">
+      <sce:separator>,</sce:separator>
+      <sce:element rule="attribute"/>
+    </sce:list>
+  </sce:rule>
+  <sce:rule name="attribute" type="record:ScimName">
+    <sce:option field="schema">
+      <sce:value rule="schema"/>
+    </sce:option>
+    <sce:field name="name" token="name"/>
+    <sce:option field="part">
+      <sce:prefix>.</sce:prefix>
+      <sce:value token="name"/>
+    </sce:option>
+  </sce:rule>
+  <sce:rule name="schema" type="enum:scim_schema">
+    <sce:cases>
+      <sce:case name="user">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:User:</sce:literal>
+      </sce:case>
+      <sce:case name="group">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:Group:</sce:literal>
+      </sce:case>
+      <sce:case name="enterprise">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:</sce:literal>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>
