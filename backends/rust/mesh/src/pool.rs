@@ -66,14 +66,22 @@
 //!
 //! A host whose binding acknowledges what it carries (the HTTPS binding's
 //! `200`, SCE_MESH.md section 22) acknowledges nothing a crash would lose: it
-//! hands the pool each envelope with [`Pool::receive_with_receipt`] and reads
-//! the envelope's [`Receipt`] once the session it names has run. The run that
-//! takes the envelope in settles it when a durable checkpoint holds what the
-//! session made of it, leaves it pending while the checkpoint's write failed
+//! hands the pool each envelope with [`Pool::receive_with_receipt`] and, once
+//! the sessions they name have run, asks for the [`Receipt`]s of all that one
+//! exchange carried whether it may acknowledge it ([`Pool::acknowledge`]). The
+//! run that takes an envelope in settles it when a durable checkpoint holds what
+//! the session made of it, leaves it pending while the checkpoint's write failed
 //! (a later checkpoint, which the envelope carried again drives, holds it),
 //! and loses it when the session is dropped before one does ([`Fate`]). The
 //! receipt is the session's own: a session's checkpoint numbers start again
 //! when it ends or is taken over, so a number says nothing across sessions.
+//!
+//! An exchange not acknowledged is carried again whole, so what the pool
+//! answers itself, because no session does, is told only by the exchange that
+//! acknowledges the request (docs/adr/0248, D5). A request refused for what
+//! passes by itself (another process holds the key, a bound of the pool, a store
+//! that is away) is not answered: it is lost, and comes again. One refused for
+//! good is answered as its exchange is acknowledged, and not before.
 //!
 //! A client whose `https` accepting binding declares `receipt: durable` has an
 //! outbox in the store (docs/adr/0109, D10; [`crate::outbox`]): what a
@@ -134,8 +142,9 @@
 //! A process that loses a key's lease (another process took it over, or a
 //! renewal was refused) stops serving the key: the session is dropped without
 //! being saved, and every request for it that waits, or that arrives while
-//! another process holds the key, is answered with `RpcStatus::Unavailable`,
-//! which tells the client to try again.
+//! another process holds the key, is lost, so that its binding carries it
+//! again, or, on a binding that acknowledges nothing, is answered with
+//! `RpcStatus::Unavailable`, which tells the client to try again.
 //!
 //! A store that does not answer is waited for once by whoever asks: a run
 //! ends at the first call of it that waited and says so ([`Ran`]), a pass
@@ -479,7 +488,8 @@ pub enum PoolError {
     /// process does not serve the key now: its session could not be loaded, or
     /// the pool had no room for it and the store was away when it was to save
     /// another to make some (docs/adr/0248, D4). A request the host reads the
-    /// receipt of is told here too, as it is not answered then.
+    /// receipt of is told here too when what refused it passes, as it is not
+    /// answered then and comes again (D5).
     Dropped {
         key: String,
         event: String,
@@ -631,16 +641,39 @@ pub enum Fate {
     /// that are not an envelope, a reply to no request, an envelope no key can
     /// be read from), which receiving it again would not change.
     Settled,
+    /// Refused by the pool for good, a request whose answer waits here until
+    /// what carried it is acknowledged ([`Pool::acknowledge`]): its key cannot
+    /// be read, it carries a position no answer told, or its session cannot be
+    /// built. Acknowledged, it is [`Fate::Settled`]; not, it is
+    /// [`Fate::Lost`], and the answer is not sent.
+    Refused,
     /// Lost: the session that took it in was dropped before a checkpoint
     /// holding it was durable (its lease was lost, or its end was not
-    /// written), or it was dropped unanswered while this process did not serve
-    /// its key or the store was away for its session. The host does not
-    /// acknowledge it, and its sender carries it again.
+    /// written), or it was dropped unanswered for what passes by itself: this
+    /// process does not serve its key now, a bound of the pool, or a store that
+    /// was away. The host does not acknowledge it, and its sender carries it
+    /// again.
     Lost,
     /// Fenced: it was taken in by its edge under an incarnation of its instance's membership that
     /// the store no longer holds, the member standing under `current` (docs/adr/0113, D4 and D5),
     /// and nothing of it was taken in. The host answers its exchange `412`, and the instance
     /// learns that what it waited on has an unknown outcome.
+    Fenced { current: u64 },
+}
+
+/// Whether a host may acknowledge what carried several envelopes, an exchange
+/// of the `https` binding, by what became of all of them
+/// ([`Pool::acknowledge`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acknowledgement {
+    /// Each is settled, and those the pool refused for good are answered: it is
+    /// acknowledged, and its sender carries none of them again.
+    Given,
+    /// One is not: it is not acknowledged, its sender carries all of them again,
+    /// and the pool told of none that it was refused.
+    Withheld,
+    /// One was made under an incarnation of its instance's membership that ended, the member
+    /// standing under `current` ([`Fate::Fenced`]): what carried it is answered `412`.
     Fenced { current: u64 },
 }
 
@@ -659,9 +692,18 @@ struct Settling {
     fate: Fate,
     /// What [`Receipt::store_away`] answers.
     store_away: bool,
-    /// Whether the host reads the receipt: what the pool could not take in is then lost, and its
-    /// sender carries it again, where it is answered otherwise.
+    /// Whether the host reads the receipt, by which what the pool does not take in is carried again
+    /// or answered with its exchange, where it is answered at once otherwise.
     acknowledged: bool,
+    /// The pool's answer to a request that is [`Fate::Refused`].
+    answer: Option<Answer>,
+}
+
+/// An answer the pool makes in a session's place: an envelope for `peer`.
+#[derive(Debug)]
+struct Answer {
+    peer: String,
+    bytes: Vec<u8>,
 }
 
 impl Receipt {
@@ -681,6 +723,7 @@ impl Receipt {
                 fate,
                 store_away: false,
                 acknowledged,
+                answer: None,
             })),
         }
     }
@@ -696,12 +739,20 @@ impl Receipt {
         lock(&self.held).store_away = true;
     }
 
+    /// The receipt of an envelope the host did not hand the pool, so that what
+    /// carried it is not acknowledged: one left after the store was away for
+    /// another of the same exchange ([`Self::store_away`]).
+    pub fn untaken() -> Self {
+        Self::new(Fate::Lost)
+    }
+
     /// Whether the envelope was not taken in because the store was away when
     /// the pool asked it: for room in memory, or whether the position the
     /// envelope carries can come. A host that hands on more of one exchange
     /// would wait for the store as long again for each, as it would after a
-    /// run that ended [`Ran::StoreAway`] (docs/adr/0248, D4). One that was
-    /// taken in names a session, and its run says it.
+    /// run that ended [`Ran::StoreAway`] (docs/adr/0248, D4), so it hands on
+    /// no more and counts what is left as [`Self::untaken`]. One that was taken
+    /// in names a session, and its run says it.
     pub fn store_away(&self) -> bool {
         lock(&self.held).store_away
     }
@@ -717,6 +768,30 @@ impl Receipt {
     fn settle(&self, fate: Fate) {
         let mut held = lock(&self.held);
         if held.fate == Fate::Pending {
+            held.fate = fate;
+        }
+    }
+
+    /// Refuse a pending request for good, `answer` kept for what carried it to
+    /// be acknowledged.
+    fn refuse(&self, answer: Answer) {
+        let mut held = lock(&self.held);
+        if held.fate == Fate::Pending {
+            held.fate = Fate::Refused;
+            held.answer = Some(answer);
+        }
+    }
+
+    /// The answer the pool owes a refused request, for the caller to send or to
+    /// drop, and to [`Self::conclude`] it.
+    fn take_answer(&self) -> Option<Answer> {
+        lock(&self.held).answer.take()
+    }
+
+    /// End a refused request as `fate`, its answer sent or dropped.
+    fn conclude(&self, fate: Fate) {
+        let mut held = lock(&self.held);
+        if held.fate == Fate::Refused {
             held.fate = fate;
         }
     }
@@ -1087,6 +1162,7 @@ struct Live<M, T, E> {
 
 /// What the pool answers a request with when it cannot serve its session.
 struct Refusal {
+    /// `RpcStatus::Unavailable` for what passes by itself, and for nothing else ([`Self::passes`]).
     status: RpcStatus,
     reason: String,
     /// The store was away when it was asked, so whoever asks it for the next session waits as long
@@ -1105,6 +1181,20 @@ impl Refusal {
 
     fn unavailable(reason: String) -> Self {
         Self::new(RpcStatus::Unavailable, reason)
+    }
+
+    /// Whether what refused the request passes by itself: another process holds the key, the pool
+    /// is at a bound or stops, the store is away. The same request made later may be served.
+    fn passes(&self) -> bool {
+        self.status == RpcStatus::Unavailable
+    }
+
+    /// Whether a request refused so comes again by itself, and is therefore not to be told that it
+    /// failed: what refused it passes, and its host reads the `receipt`, so that what carried it is
+    /// not acknowledged and is carried again (docs/adr/0248, D5). One refused for good would be
+    /// refused each time, and is answered.
+    fn comes_again(&self, receipt: &Receipt) -> bool {
+        receipt.acknowledged() && self.passes()
     }
 }
 
@@ -1720,18 +1810,19 @@ where
         self.receive_as(peer, bytes, false, None, None).0
     }
 
-    /// [`Self::receive`], with the envelope's [`Receipt`]: the host reads it
-    /// once it has run the session the key names, and acknowledges the
-    /// envelope to its sender only when it is [`Fate::Settled`]. An envelope
-    /// that names no session is settled at once, unless the failure reply to
-    /// its request could not be sent.
+    /// [`Self::receive`], with the envelope's [`Receipt`]: once the host has
+    /// run the sessions the envelopes of one exchange name, their receipts say
+    /// whether it may acknowledge the exchange ([`Self::acknowledge`]).
     ///
-    /// An envelope shed at a bound of what the pool holds is answered by
-    /// nothing and is [`Fate::Lost`]: the binding refuses it to its sender,
-    /// who carries it again (the `https` binding's `503`), so no reply tells
-    /// a client of a request it will send again and the pool then serves. So is
-    /// one the store was away for, as room was made for its session or as the
-    /// run loaded it (docs/adr/0248, D4).
+    /// No reply tells a client that a request failed which it will send again
+    /// and the pool may then serve (docs/adr/0248, D5). A request no session
+    /// takes in for what passes by itself (one shed at a bound of what the pool
+    /// holds, one whose key another process holds, one the store was away for)
+    /// is answered by nothing and is [`Fate::Lost`]: the binding refuses it to
+    /// its sender, who carries it again (the `https` binding's `503`). One
+    /// refused for good is [`Fate::Refused`], and is answered as its exchange
+    /// is acknowledged. An envelope that is no request and names no session is
+    /// settled at once.
     pub fn receive_with_receipt(&self, peer: &str, bytes: Vec<u8>) -> (Option<String>, Receipt) {
         self.receive_as(peer, bytes, true, None, None)
     }
@@ -1772,10 +1863,48 @@ where
         self.receive_as(peer, bytes, true, Some((made_under, standing)), acting)
     }
 
+    /// Whether what carried the envelopes of `receipts` may be acknowledged,
+    /// asked once the sessions they name have run. It is acknowledged as one or
+    /// carried again as one (the `https` binding's `200` or `503`), so the
+    /// receipts of all it carried are given together, [`Receipt::untaken`] for
+    /// one the host did not hand the pool.
+    ///
+    /// The requests among them the pool refused for good ([`Fate::Refused`])
+    /// are answered here, and only as the acknowledgement is given. One answered
+    /// as it was refused would be told that it failed and, were its exchange not
+    /// acknowledged for another envelope, be made again by its client's binding,
+    /// when what refused it may have ended (docs/adr/0248, D5). When the first
+    /// answer cannot leave none does, and the acknowledgement is withheld.
+    pub fn acknowledge(&self, receipts: &[Receipt]) -> Acknowledgement {
+        let mut given = Acknowledgement::Given;
+        for receipt in receipts {
+            match receipt.fate() {
+                Fate::Settled | Fate::Refused => {}
+                Fate::Pending | Fate::Lost => given = Acknowledgement::Withheld,
+                Fate::Fenced { current } => {
+                    given = Acknowledgement::Fenced { current };
+                    break;
+                }
+            }
+        }
+        let owed: Vec<Answer> = receipts.iter().filter_map(Receipt::take_answer).collect();
+        if given == Acknowledgement::Given && !self.answer(owed) {
+            given = Acknowledgement::Withheld;
+        }
+        let fate = match given {
+            Acknowledgement::Given => Fate::Settled,
+            Acknowledgement::Withheld | Acknowledgement::Fenced { .. } => Fate::Lost,
+        };
+        for receipt in receipts {
+            receipt.conclude(fate);
+        }
+        given
+    }
+
     /// [`Self::receive_with_receipt`], where `acknowledged` says whether the
-    /// host reads the receipt: a shed envelope is then lost rather than
-    /// answered; `judged` and `acting` are what [`Self::receive_member_for`]
-    /// was given.
+    /// host reads the receipt: what no session takes in is then lost, or
+    /// answered with its exchange, rather than answered at once; `judged` and
+    /// `acting` are what [`Self::receive_member_for`] was given.
     fn receive_as(
         &self,
         peer: &str,
@@ -1810,29 +1939,26 @@ where
         };
         match placed {
             Ok((key, Err((request, event, refusal)))) => {
-                // Refused as unavailable (the store did not answer the horizon), it is carried
-                // again: lost to a host that reads the receipt, as a shed envelope is.
-                let carried_again = refusal.status == RpcStatus::Unavailable;
                 let receipt = Receipt::pending(acknowledged);
                 if refusal.store_away {
                     receipt.found_store_away();
                 }
-                let fate = match request.filter(|_| !(carried_again && acknowledged)) {
-                    Some(request) => self.refuse(peer, &request, refusal.status, &refusal.reason),
+                match request.filter(|_| !refusal.comes_again(&receipt)) {
+                    Some(request) => self.refuse(peer, &request, &refusal, &receipt),
                     None => {
+                        // The store did not answer the horizon: the envelope is carried again.
+                        receipt.settle(if refusal.passes() {
+                            Fate::Lost
+                        } else {
+                            Fate::Settled
+                        });
                         self.error(PoolError::Unpositioned {
                             key,
                             event,
                             reason: refusal.reason,
                         });
-                        if carried_again {
-                            Fate::Lost
-                        } else {
-                            Fate::Settled
-                        }
                     }
-                };
-                receipt.settle(fate);
+                }
                 (None, receipt)
             }
             Ok((key, Ok(after))) => {
@@ -1875,23 +2001,25 @@ where
                 request,
                 reason,
             }) => {
-                let fate = match request {
-                    Some(request) => self.refuse(
-                        peer,
-                        &request,
-                        RpcStatus::InvalidArgument,
-                        &alloc::format!("the request names no session: {reason}"),
-                    ),
+                let receipt = Receipt::pending(acknowledged);
+                match request {
+                    Some(request) => {
+                        let refusal = Refusal::new(
+                            RpcStatus::InvalidArgument,
+                            alloc::format!("the request names no session: {reason}"),
+                        );
+                        self.refuse(peer, &request, &refusal, &receipt);
+                    }
                     None => {
                         self.error(PoolError::Unkeyed {
                             peer: peer.to_string(),
                             event,
                             reason,
                         });
-                        Fate::Settled
+                        receipt.settle(Fate::Settled);
                     }
-                };
-                (None, Receipt::new(fate))
+                }
+                (None, receipt)
             }
         }
     }
@@ -2863,7 +2991,7 @@ where
         else {
             return;
         };
-        let reason = match &why {
+        let refusal = Refusal::unavailable(match &why {
             Unposted::Full(full) => {
                 self.metrics().count(
                     Counter::PoolSheds {
@@ -2874,23 +3002,23 @@ where
                 full.reason(&self.sessions)
             }
             Unposted::StoreAway(reason) => reason.clone(),
-        };
+        });
         let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
             receipt.settle(Fate::Lost);
             return;
         };
-        let fate = match request_of(&envelope).filter(|_| !receipt.acknowledged()) {
-            Some(request) => self.refuse(&peer, &request, RpcStatus::Unavailable, &reason),
+        match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
+            Some(request) => self.refuse(&peer, &request, &refusal, &receipt),
             None => {
                 let (key, event) = (key.to_string(), envelope.event_type.to_string());
+                let reason = refusal.reason;
                 self.error(match why {
                     Unposted::Full(_) => PoolError::Shed { key, event, reason },
                     Unposted::StoreAway(_) => PoolError::Dropped { key, event, reason },
                 });
-                Fate::Lost
+                receipt.settle(Fate::Lost);
             }
-        };
-        receipt.settle(fate);
+        }
     }
 
     /// Put an input made by `input` in every session's inbox, and answer their
@@ -4335,8 +4463,8 @@ where
     /// Drop `slot`'s session, whose key this process no longer serves for
     /// `reason`, without saving it: what it held for a checkpoint is lost with
     /// it, since another process serves the key from its last durable one, and
-    /// so are the envelopes it took in since. Each request its inbox holds is
-    /// answered `Unavailable`.
+    /// so are the envelopes it took in since. What its inbox holds is abandoned
+    /// for what passes by itself ([`Self::abandon`]).
     fn lose(
         &self,
         slot: &SharedSlot<F::Machine, T, E>,
@@ -4393,13 +4521,11 @@ where
         }
     }
 
-    /// Stop serving `slot`'s key: take it out of the table and answer each
-    /// request its inbox held with `refusal`, which settles it; anything else
-    /// it held is dropped, told to the host and lost. So is a request whose
-    /// receipt the host reads when the store was away: what carried it is
-    /// refused with whatever else it carried, so its sender sends it again,
-    /// and a reply would have told it that the request failed
-    /// (docs/adr/0248, D4).
+    /// Stop serving `slot`'s key: take it out of the table and refuse each
+    /// request its inbox held with `refusal`; anything else it held is dropped,
+    /// told to the host and lost. So is a request that comes again by itself
+    /// ([`Refusal::comes_again`]): a reply would tell its client that it
+    /// failed.
     fn abandon(&self, slot: &SharedSlot<F::Machine, T, E>, refusal: &Refusal) {
         let (held, counted) = {
             let mut table = hold(&self.table);
@@ -4441,71 +4567,116 @@ where
                 receipt.settle(Fate::Lost);
                 continue;
             };
-            let carried_again = refusal.store_away && receipt.acknowledged();
-            let fate = match request_of(&envelope).filter(|_| !carried_again) {
-                Some(request) => self.refuse(&peer, &request, refusal.status, &refusal.reason),
+            match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
+                Some(request) => self.refuse(&peer, &request, refusal, &receipt),
                 None => {
                     self.error(PoolError::Dropped {
                         key: slot.key.clone(),
                         event: envelope.event_type.to_string(),
                         reason: refusal.reason.clone(),
                     });
-                    Fate::Lost
+                    receipt.settle(Fate::Lost);
                 }
-            };
-            receipt.settle(fate);
-        }
-    }
-
-    /// Answer `request`, which arrived on `peer`'s link, with `status` and
-    /// `reason`: the reply a requester ends its invocation with, sent by the
-    /// pool because no session of it answers. The request is settled when the
-    /// reply was handed to the transport, and lost when it could not be.
-    fn refuse(&self, peer: &str, request: &Request, status: RpcStatus, reason: &str) -> Fate {
-        let id = lock(&self.environment).envelope_id();
-        let sent = refusal_envelope(self.machine.name, request, status, reason, id)
-            .map_err(|error| alloc::format!("{error:?}"))
-            .and_then(|bytes| self.answer(peer, bytes));
-        match sent {
-            Ok(()) => Fate::Settled,
-            Err(reason) => {
-                self.error(PoolError::NotAnswered {
-                    peer: peer.to_string(),
-                    reason,
-                });
-                Fate::Lost
             }
         }
     }
 
-    /// Send `bytes`, an answer the pool makes in a session's place, to `peer`: appended to its
-    /// outbox when its binding keeps a durable one (docs/adr/0109, D10), so that what settles the
-    /// request it answers is durable too, and handed to the transport otherwise.
-    fn answer(&self, peer: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let Some(outboxes) = self
-            .outboxes
-            .as_ref()
-            .filter(|outboxes| outboxes.keeps(peer))
-        else {
-            return lock(&self.transport)
-                .transmit(peer, &bytes)
-                .map_err(|failure| alloc::format!("{failure:?}"));
+    /// Answer `request`, which arrived on `peer`'s link, with `refusal`: the
+    /// reply a requester ends its invocation with, made by the pool because no
+    /// session of it answers. For a host that reads the receipt the answer
+    /// waits in it for what carried the request to be acknowledged
+    /// ([`Self::acknowledge`]). Otherwise it leaves now, and the request is
+    /// settled, or lost when the answer could not leave.
+    fn refuse(&self, peer: &str, request: &Request, refusal: &Refusal, receipt: &Receipt) {
+        let id = lock(&self.environment).envelope_id();
+        let (status, reason) = (refusal.status, refusal.reason.as_str());
+        match refusal_envelope(self.machine.name, request, status, reason, id) {
+            Ok(bytes) => {
+                let answer = Answer {
+                    peer: peer.to_string(),
+                    bytes,
+                };
+                if receipt.acknowledged() {
+                    receipt.refuse(answer);
+                } else {
+                    let left = self.answer(alloc::vec![answer]);
+                    receipt.settle(if left { Fate::Settled } else { Fate::Lost });
+                }
+            }
+            Err(error) => {
+                self.error(PoolError::NotAnswered {
+                    peer: peer.to_string(),
+                    reason: alloc::format!("{error:?}"),
+                });
+                receipt.settle(Fate::Lost);
+            }
+        }
+    }
+
+    /// Send `answers`, which the pool makes in sessions' places, and answer whether the requests
+    /// they are to may be acknowledged. A peer whose binding keeps a durable outbox has its own
+    /// appended there (docs/adr/0109, D10), all in one transaction, so that what settles a request
+    /// is durable too; any other is handed them by the transport.
+    ///
+    /// When the first cannot leave, none does, and the requests may come again. Once one has left
+    /// its request may not, so one after it that the transport does not take is told to the host
+    /// alone, as a reply a session sends into a full mailbox is lost: its client's deadline ends
+    /// the request.
+    fn answer(&self, answers: Vec<Answer>) -> bool {
+        let (kept, handed): (Vec<Answer>, Vec<Answer>) = answers.into_iter().partition(|answer| {
+            self.outboxes
+                .as_ref()
+                .is_some_and(|outboxes| outboxes.keeps(&answer.peer))
+        });
+        let mut left = !kept.is_empty();
+        if let Err((peer, failure)) = self.append_answers(kept) {
+            self.error(PoolError::NotAnswered {
+                peer,
+                reason: failure.to_string(),
+            });
+            return false;
+        }
+        for Answer { peer, bytes } in handed {
+            let sent = lock(&self.transport).transmit(&peer, &bytes);
+            match sent {
+                Ok(()) => left = true,
+                Err(failure) => {
+                    self.error(PoolError::NotAnswered {
+                        peer,
+                        reason: alloc::format!("{failure:?}"),
+                    });
+                    if !left {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Append `answers` to the outboxes of the peers they are for, all or none; the first of the
+    /// peers when the store did not.
+    fn append_answers(&self, answers: Vec<Answer>) -> Result<(), (String, Failure)> {
+        let (Some(outboxes), Some(first)) = (&self.outboxes, answers.first()) else {
+            return Ok(());
         };
         let now = self.wall_now();
         let incarnation = self.incarnation();
+        let appends: Vec<Append<'_>> = answers
+            .iter()
+            .map(|answer| Append {
+                client: &answer.peer,
+                incarnation: &incarnation,
+                sender: None,
+                envelope: &answer.bytes,
+            })
+            .collect();
         let appended = self
             .store
-            .append(
-                &[Append {
-                    client: peer,
-                    incarnation: &incarnation,
-                    sender: None,
-                    envelope: &bytes,
-                }],
-                now,
-            )
-            .map_err(|failure| failure.to_string())?;
-        outboxes.committed(&appended, &[bytes], now, false);
+            .append(&appends, now)
+            .map_err(|failure| (first.peer.clone(), failure))?;
+        let envelopes: Vec<Vec<u8>> = answers.into_iter().map(|answer| answer.bytes).collect();
+        outboxes.committed(&appended, &envelopes, now, false);
         Ok(())
     }
 
@@ -4840,6 +5011,7 @@ mod tests {
     mod asking;
     mod away;
     mod carrying;
+    mod exchanges;
     mod following;
     mod journal;
     mod pulling;
@@ -7027,9 +7199,18 @@ mod tests {
         assert_eq!(key, None);
         assert_eq!(
             unkeyed.fate(),
-            Fate::Settled,
-            "answered InvalidArgument, which receiving it again would not change"
+            Fate::Refused,
+            "refused for good, which receiving it again would not change"
         );
+        assert!(
+            wire.take().is_empty(),
+            "answered before its exchange is acknowledged"
+        );
+        assert_eq!(
+            pool.acknowledge(core::slice::from_ref(&unkeyed)),
+            Acknowledgement::Given
+        );
+        assert_eq!(unkeyed.fate(), Fate::Settled);
         assert_eq!(wire.take()[0].status, Some(RpcStatus::InvalidArgument));
         let (_, malformed) = pool.receive_with_receipt("client", vec![0xFF]);
         assert_eq!(malformed.fate(), Fate::Settled);
@@ -7048,9 +7229,9 @@ mod tests {
     /// An envelope a session took in is lost when the session is dropped
     /// before a checkpoint holding it is durable: here its write was refused
     /// by the fence of the process that took the key over. While that process
-    /// holds the key, a request is answered `Unavailable`, which settles it,
-    /// and an envelope that is no request is dropped and lost, so that a host
-    /// acknowledges neither one its machine never took in.
+    /// holds the key, a request and an envelope that is none are dropped and
+    /// lost alike, so that a host acknowledges neither, and the client is not
+    /// told of a request it will send again (docs/adr/0248, D5).
     #[test]
     fn an_envelope_a_dropped_session_took_in_is_lost() {
         let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
@@ -7079,14 +7260,16 @@ mod tests {
             from_client("remind", r#"{"room":"r1","after_ms":5}"#, 5, false),
         );
         first.run("r1");
-        assert_eq!(request.fate(), Fate::Settled, "answered Unavailable");
-        assert_eq!(event.fate(), Fate::Lost, "dropped while another serves r1");
+        assert_eq!(
+            (request.fate(), event.fate()),
+            (Fate::Lost, Fate::Lost),
+            "dropped while another serves r1"
+        );
         let replies = first_wire.take();
-        let [reply] = replies.as_slice() else {
-            panic!("one reply, got {replies:?}");
-        };
-        assert_eq!(reply.status, Some(RpcStatus::Unavailable));
-        assert_eq!(reply.wire_id, Some(id(0x22, 4)));
+        assert!(
+            replies.is_empty(),
+            "told of a request that comes again: {replies:?}"
+        );
         assert_eq!(
             kept.fate(),
             Fate::Settled,

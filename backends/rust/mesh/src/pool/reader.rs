@@ -247,9 +247,10 @@ where
         reader.open.retain(|_, open| {
             match open.handed.as_ref().map(|handed| handed.receipt.fate()) {
                 Some(Fate::Settled) => return false,
-                // Fenced, like lost, took nothing of the row in; a row a reader reads is never an
-                // instance's, so the fence does not reach it, and it is handed again either way.
-                Some(Fate::Lost | Fate::Fenced { .. }) => open.handed = None,
+                // Fenced and refused, like lost, took nothing of the row in; a row a reader reads is
+                // never an instance's nor a client's request, so neither reaches it, and it is
+                // handed again either way.
+                Some(Fate::Lost | Fate::Refused | Fate::Fenced { .. }) => open.handed = None,
                 Some(Fate::Pending) | None => {}
             }
             true

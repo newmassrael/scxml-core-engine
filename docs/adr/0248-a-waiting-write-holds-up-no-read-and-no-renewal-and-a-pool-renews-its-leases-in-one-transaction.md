@@ -1,19 +1,21 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1 to D4 are built, each with the tests that are red without it. It is accepted once
+- Status: Proposed (2026-12-25). D1 to D5 are built, each with the tests that are red without it. It is accepted once
   those have been seen red for the reasons given below and the number of D3 is measured.
 - Date: 2026-12-25
 - Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, and the two kinds of a
-  failure, D4); ADR 0109 D1 (what a client is answered when the store is away as room is made for it, D4) and D16 (what
-  the readiness check reads is held to a time, and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be
-  ended by a later call than the membership it is of, D4); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section
-  3, "Choosing the lease" in section 6, `max_live` in section 2.2, what the clock loop's tick is for, and section 10.4);
-  `SCE_MESH.md` section 14.4 (what an envelope the store was away for is told, D4)
+  failure, D4); ADR 0107 D5 and D6 (a request for a key another process holds, D5); ADR 0109 D1 (what a client is
+  answered when the store is away as room is made for it, D4) and D16 (what the readiness check reads is held to a time,
+  and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be ended by a later call than the membership it
+  is of, D4); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section 3, "Choosing the lease" in section 6,
+  `max_live` in section 2.2, what the clock loop's tick is for, and section 10.4); `SCE_MESH.md` section 14.4 (what an
+  envelope the store was away for is told, D4; what a request no session takes in is told, D5) and section 22.8 (when an
+  exchange is acknowledged, D5)
 - Related: ADR 0109 D15 (the group commit, whose shape D3 takes); ADR 0112 (the kit a store is held to); ADR 0115 (the
   models and the proofs of the lease)
 - Scope: `sce-rust-session-store`, its sealed wrapper in `sce-rust-crypto`, the keyed pool and the `https` server of
-  `sce-rust-mesh`, and what `sce-rust-server` takes in of an exchange (D4). `MemoryStore` waits for nothing and gains
-  only the method of D3. No other backend keeps a session store.
+  `sce-rust-mesh`, what `sce-rust-server` takes in of an exchange (D4), and how each host asks for its acknowledgement
+  (D5). `MemoryStore` waits for nothing and gains only the method of D3. No other backend keeps a session store.
 
 ## Context
 
@@ -227,7 +229,7 @@ told that there is no room, and neither counts as a shed: the pool may have had 
   above all the same, since its session's load would be a second wait. The one that comes next finds the room.
 - A request whose session was not loaded had a reply `Unavailable` over `https` as well, and was settled by it. The
   exchange that carried it could still be refused for another of its envelopes, and the client then sent again a request
-  it had been told had failed. It now has no reply there, as a shed one has none.
+  it had been told had failed. It now has no reply there, as a shed one has none (D5 decides the rest of these).
 - An exchange carries many envelopes, and the generated server takes them in one after another. It takes in none after
   the first the store was away for: nothing of an exchange is acknowledged unless all of it is, so its client carries it
   whole again, and what was taken in is known for a repeat. The sessions such an exchange has yet to run are left to the
@@ -246,6 +248,62 @@ told that there is no room, and neither counts as a shed: the pool may have had 
 
 Left as they are: `Pool::stop` (Open questions), and `Pool::read_queues` between its queues. It asks once for each
 machine the pool is bound to over the store, a number the deployment's document gives.
+
+### D5. An exchange has one answer, and no request is told that it failed that comes again
+
+A `200` acknowledges all an exchange carried and a `503` none of it: its client then carries all of it again. The pool
+answered a request itself where no session could, at the moment it found so, and counted it as settled. One whose key
+another process holds was told `Unavailable`. When the same exchange was `503` for another envelope the request came
+again, and by then it might be served. Its client had been told that it failed, may have made it anew under another id,
+and it took effect twice. D4 took that away for a store that is away. What is told, and when, now follows from one
+question: does what refused the request pass by itself?
+
+- **What passes is not told.** Another process holds the key, or took it over while the request waited; the pool is at a
+  bound, or stops; the store is away. The request is lost, its exchange is `503`, and the binding makes it again. No
+  session saw it, so nothing is done twice. It is what gRPC calls a transparent retry, one the layer below makes because
+  no application saw the call. On a binding that acknowledges nothing it is answered `Unavailable` as before.
+- **What does not pass is told with the exchange.** The key cannot be read, the position is one no answer told, or the
+  session cannot be built. Lost, such a request would come again for ever. Its answer waits in its receipt and leaves as
+  the exchange is acknowledged, ahead of the `200`. If the exchange is not acknowledged the answer is dropped, and the
+  request is judged anew when it comes.
+
+The pool decides both, by the receipts of all an exchange carried (`Pool::acknowledge`). Each host of this repository
+had read them in a loop of its own. An envelope the host did not hand the pool has a receipt too (`Receipt::untaken`),
+so that an exchange is never acknowledged for the part that was. A session run after its exchange was answered may
+refuse what waits for it as well; nobody asks for that acknowledgement any more, and the answer goes with the receipt.
+
+**What may be repeated, and why that is safe.** Every envelope of an exchange that was not answered `200`:
+
+| The envelope | What its copy meets |
+|---|---|
+| A session took it in, and its checkpoint is durable | The duplicate window that checkpoint holds, or the completion records of an instance: the copy is dropped, and a request is answered with its first reply. |
+| A session took it in, and its checkpoint is not written | The same window, in memory. If the session is dropped first nothing of the envelope was kept, and nothing it produced had left: that waits for the checkpoint. |
+| No session took it in, for what passes | Nothing. No session saw it and its client was told nothing. |
+| A request refused for good | The same judgement, and again no answer before its exchange is acknowledged. |
+
+One case is left, and it is not new. The `200` itself may be lost after the answers left with it. A request a session
+answered is then known for a copy. The pool keeps no such record of what it answered itself, so one refused for good is
+judged again. The judgement is the same unless its reason has gone in between: the journals came to the position it
+carried, or a server that can build the session took the place of one that could not (Open questions).
+
+**What it costs.** A request for a key another process holds keeps its exchange from being acknowledged until the key is
+free, as an event for one did already.
+
+- That is `lease_ttl_ms` at most after its holder died, and no time after one that stopped in order. The client is not
+  told at once and asks nothing itself: its binding makes the request again after each `Retry-After`, and it is served
+  once the key is free, or ended at the client by its own deadline.
+- What the client carries beside it is served by its first copy, and the replies leave by the client's other exchange.
+  Each copy is carried until the exchange is acknowledged, and what the client sends since is carried with it as far as
+  `max_body_bytes` has room.
+- Two processes that serve at once, each holding some of one client's keys, would keep that client's exchanges from
+  being acknowledged for as long. Such a deployment was not served before: routing a key to the process that holds it is
+  not built (ADR 0107, Open question 2).
+
+When an answer cannot leave: the outbox of a durable client takes those of an exchange in one transaction, and when the
+store does not, none was told and the exchange is not acknowledged. A mailbox takes them one by one. When it refuses the
+first the exchange is not acknowledged either; one it refuses after another has left is told to the program
+(`PoolError::NotAnswered`), and its request ends at its client's deadline, as one whose reply a full mailbox dropped
+does.
 
 ## What the fence still guarantees when a transaction of renewals fails as a whole
 
@@ -275,7 +333,8 @@ machine the pool is bound to over the store, a number the deployment's document 
 D1 moves no model, and neither does the bound of D2: each is about when a call of the store begins, and the models take
 a call as one step at any time. Nor does D4: a pass that ends early takes fewer of the steps the models have, and one
 that goes on after the last session it tried takes them in another order, which the models leave open. An outbox whose
-end was put off is one that expires later.
+end was put off is one that expires later. Nor D5: `SessionPool` says of an envelope its slot left the table with that
+it is answered, and means that the pool is done with it, by a reply or by its receipt.
 
 ## The tests that show it
 
@@ -352,6 +411,18 @@ Beside them, in the crates themselves:
   sealed, refused alone (`a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch`, `sce-rust-crypto`); and the
   kind of a batch that failed, told to each of its writes (`a_batch_that_failed_tells_each_write_of_which_kind`,
   `commit.rs`).
+- D5, `backends/rust/mesh/src/pool/tests/exchanges.rs`: a request for a key another process holds is answered by nothing
+  while its exchange comes again and once when the key is free, and the request beside it is taken in once
+  (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_served`); one refused for good, by the pool or by
+  its session's load, is told by the exchange that acknowledges it and by none before
+  (`a_request_refused_for_good_is_answered_with_the_exchange_that_acknowledges_it`); an exchange with an envelope left
+  out is not acknowledged, and an answer is sent once (`an_exchange_is_acknowledged_whole_and_answered_once`); a store
+  that does not keep the answers withholds the acknowledgement
+  (`answers_the_store_does_not_keep_withhold_the_acknowledgement`); and a fenced exchange tells of nothing
+  (`a_fenced_exchange_tells_of_no_request_it_carried`).
+- D5, over the wire (`tests/server`): a client asks for two keys, one of which another process holds; it hears of no
+  failure, has the other's answer meanwhile, and has both once the lease is given up
+  (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_free`).
 
 ## What is measured before this is accepted
 
@@ -395,9 +466,19 @@ accepted as it stands.
    would save each exchange the one wait D4 leaves it. It needs a time after which the store is asked again, which a
    client then waits for in place of the store, and until it passes it refuses clients a store that is back would serve.
    The wait is bounded and the threads that make it are the blocking pool's (D1).
+7. **To hold `Unavailable` for the acknowledgement too**, as D5 holds what is refused for good. The client would hear at
+   once that its key is served elsewhere. But a `200` that is lost brings the request back after it was told, and what
+   refused it is gone within a lease, so the copy would be served: the mixture D5 takes away, at the very moment one
+   server takes over from another.
 
 ## Open questions
 
+- **A refusal for good whose `200` is lost** (D5). To close it the pool would keep a record of what it answered itself
+  until the client has acknowledged the answer, as a session's checkpoint keeps its replies (Lee et al., "Implementing
+  Linearizability at Large Scale and Low Latency", SOSP 2015: a completion record is kept until the client says it has
+  the result). The client's outbox holds the answer for exactly that long, so the record is there for a durable client
+  and is only not looked for. For a mailbox in memory it would have to be made, and it goes with the process. It is left
+  until a case is known in which the reason goes in between and the client acts on the first answer.
 - **`Pool::stop` reads its deadline before its saves and not between them.** It saves every session one after another
   and releases each lease in a transaction of its own, so `N` sessions take `2 * N * c`: 3,000 of them take 20 s at 3.4
   ms, the whole deadline of the example in section 4.1 of the document, and a locked store costs one whole wait for each

@@ -351,15 +351,17 @@ other backend refuses it (`mesh/codegen-keyed-pool-unsupported`).
 
 `position_from` (ADR 0116, D5) is for a machine that follows journals (`follows:`): it names the field of a request's
 data that carries a position of them, which an earlier answer told the client, a `uint64` or an `optional<uint64>` in
-every `service.request.*` that declares it and declared by at least one. The pool holds such a request in its
-session's inbox until the mark the store keeps of its reader (`JournalStore::keep_read`) has passed the position, so
-the request is decided on every entry at or below it; `Pool::follow` answers the sessions whose requests the mark
-passed, which the program's loop runs as it runs every key `follow` answers. A request waits no longer than the reader
-takes to reach its position: a follower whose reader waits at an entry (one of a key another process serves, until
-that process has taken it in) holds every request past that entry with it. A position above the journal's horizon is answered `InvalidArgument`, and a stop
-answers what still waits `Unavailable`. A `position_from` that is no `data.<field>`, that names the key's field, or that
-stands on a machine that follows nothing is refused as `mesh/deploy-invalid-sessions`, and so is a field that no request
-the machine serves, and no event a machine bound to it over the store sends it, declares as a position.
+every `service.request.*` that declares it and declared by at least one. The pool holds such a request in its session's
+inbox until the mark the store keeps of its reader (`JournalStore::keep_read`) has passed the position, so the request
+is decided on every entry at or below it; `Pool::follow` answers the sessions whose requests the mark passed, which the
+program's loop runs as it runs every key `follow` answers. A request waits no longer than the reader takes to reach its
+position: a follower whose reader waits at an entry (one of a key another process serves, until that process has taken
+it in) holds every request past that entry with it. A position above the journal's horizon is answered
+`InvalidArgument`, and a stop refuses what still waits as it refuses what waits for a lease (section 6): carried again
+over `https`, answered `Unavailable` on a binding that acknowledges nothing. A `position_from` that is no
+`data.<field>`, that names the key's field, or that stands on a machine that follows nothing is refused as
+`mesh/deploy-invalid-sessions`, and so is a field that no request the machine serves, and no event a machine bound to it
+over the store sends it, declares as a position.
 
 An envelope a machine bound over the store sent (`transport: store`) is held in the same way, for the position its field
 `position_from` names carries, the later envelopes of the same queue behind it (ADR 0116, "Amendment of 2026-12-25").
@@ -858,9 +860,9 @@ leaves before the checkpoint that holds it is durable. So, when the process stop
   acknowledgement over. What waited in such a mailbox at the stop is lost with the process: a `<send>` to the client
   among it is not delivered, and a request whose reply was among it ends at its deadline (SCE_MESH.md section 9.5).
 - **Leases.** A process that starts again under the same `owner` takes each key's lease at once, with a new fence that
-  refuses its previous life's writes (`SessionStore::acquire`). A process under another name waits for the old leases
-  to run out, `lease_ttl_ms` after their last renewal; until then a request for such a key is answered
-  `RpcStatus::Unavailable` (section 6).
+  refuses its previous life's writes (`SessionStore::acquire`). A process under another name waits for the old leases to
+  run out, `lease_ttl_ms` after their last renewal; until then a request for such a key is carried again by its client,
+  or answered `RpcStatus::Unavailable` on a binding that acknowledges nothing (section 6).
 - **What the host kept in memory is gone.** A host given no store keeps each of its own in memory: pins and tokens in
   `MemoryCredentials` (section 5), the key-value store of `ReferenceHost::new` with its first results of a put-if,
   the key ring of `Keyring::in_memory` (section 3.2), so a `generated:` or `derived:` id a restored session holds
@@ -1024,16 +1026,20 @@ Open question 2). The deployment this supports is one active process with a stan
   and reservations are still that process's), and routing a key to the process that holds its lease is not built
   (ADR 0107, Open question 2; ADR 0109, D18, which builds it only on measured need). Send all traffic to the active
   process, and move it to the standby only once the active one is gone.
-- **What the standby does meanwhile.** A request that reaches it for a key the active process leases is answered
-  `RpcStatus::Unavailable`, which tells the client to try again, and the key is left alone until that lease runs out
-  (`PoolError::LeaseHeld`). A session that comes due is left to the process that leases it (`Pool::due`).
+- **What the standby does meanwhile.** A request that reaches it for a key the active process leases is not taken in,
+  and the key is left alone until that lease runs out (`PoolError::LeaseHeld`). Over `https` its exchange is answered
+  `503`, and the client's binding makes it again until it is served or its deadline ends it: the client is told of no
+  failure (ADR 0248, D5). On a binding that acknowledges nothing it is answered `RpcStatus::Unavailable`, which tells
+  the client to try again. All else of the client's that an exchange carries beside such a request is served and
+  answered, and carried again with it, which is why the traffic moves only once the active process is gone. A session
+  that comes due is left to the process that leases it (`Pool::due`).
 - **Takeover.** When the active process stops, its leases run out `lease_ttl_ms` after their last renewal, and the
   standby then takes each key at its next request or due; the session restores from its last durable checkpoint, as
   after a crash (section 4).
 - **A process that comes back.** A process paused for longer than its lease (a stopped virtual machine, a long
   collection) still believes it holds its keys. Its next renewal is refused, and the pool drops the session without
-  saving it and answers what waits for it `RpcStatus::Unavailable` (`PoolError::LeaseLost`); a write it makes before
-  it learns is refused by the store, because its fence is no longer the current one.
+  saving it and refuses what waits for it as the standby does above (`PoolError::LeaseLost`); a write it makes before it
+  learns is refused by the store, because its fence is no longer the current one.
 - **Choosing the lease.** `lease_ttl_ms` is how long keys stay unserved after the active process dies, and also the
   longest pause the process survives without losing its keys. `renew_every_ms` must be below it (section 1); a period
   of a third of the lease leaves room for two renewals that fail or come late before the lease runs out. They are kept
@@ -1223,7 +1229,8 @@ Why a server sheds, each a value of `reason`:
   closed at accept);
 - `durability`: the envelopes the exchange carried were not made durable, or not within `max_hold` (`503`). An envelope
   the pool shed at one of its own bounds is counted in `sce_pool_sheds_total` where the pool shed it, and its exchange
-  here, since the pool told the binding it is not durable;
+  here, since the pool told the binding it is not durable. So is the exchange of a request whose key another process
+  holds, which the pool told the program of (`PoolError::LeaseHeld`, `PoolError::Dropped`);
 - `store`: a store the exchange reads could not be read or written: the pin store of `install` or `key`, or a durable
   client's outbox (`503`);
 - `stopping`: the server is stopping (`503`, section 4.1);

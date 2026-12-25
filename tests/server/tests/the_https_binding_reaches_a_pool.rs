@@ -3,8 +3,9 @@
 
 //! A keyed pool reached over the HTTPS binding (docs/adr/0107, decision D10, its fifth bullet;
 //! D2 with D3, D4 and D5): through an explicit proxy, through a proxy that inspects TLS under an
-//! authority the client's platform trusts, with a response lost on purpose, and with the store
-//! refusing the checkpoint that would hold a request.
+//! authority the client's platform trusts, with a response lost on purpose, with the store
+//! refusing the checkpoint that would hold a request, and with the key of a request held by another
+//! process.
 //!
 //! The server is the binding's server (`HttpsServer`) in front of the ledger served as a keyed
 //! pool on the reference store, its host handing the pool each envelope an exchange carried and
@@ -20,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sce_rust_mesh::endpoint::{Endpoint, EngineCall, MESH_RPC_INVOKE_TYPE};
 use sce_rust_mesh::https::adapter::{AdapterSettings, HyperTransport, ProxyPolicy};
@@ -37,7 +38,7 @@ use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::outbound::RetryPolicy;
 use sce_rust_mesh::peers::EdgeRates;
-use sce_rust_mesh::pool::{Fate, Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig};
 use sce_rust_mesh::reconnect::Backoff;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::rpc::MESH_EVENT_PARAM;
@@ -174,20 +175,14 @@ impl ServerHost for PoolHost {
                 pool.run(&key);
             }
         }
+        // Each session the envelopes named has run, and its run settled what it took in: held by
+        // a durable checkpoint, or lost or still unwritten, which no `200` may acknowledge.
+        let acknowledged = pool.acknowledge(&receipts);
         self.errors
             .lock()
             .expect("the server's errors")
             .extend(pool.take_errors().iter().map(|error| format!("{error:?}")));
-        // Each session the envelopes named has run, and its run settled what it took in: held by
-        // a durable checkpoint, or lost or still unwritten, which no `200` may acknowledge.
-        if receipts
-            .iter()
-            .all(|receipt| receipt.fate() == Fate::Settled)
-        {
-            Durability::Now
-        } else {
-            Durability::NotDurable
-        }
+        acknowledged.into()
     }
 }
 
@@ -802,5 +797,60 @@ fn a_request_whose_checkpoint_the_store_refused_is_answered_once_it_is_durable()
         served.received(),
         answers.len()
     );
+    each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
+}
+
+/// Another process holds the key of one of two requests the client makes (docs/adr/0248, D5). The
+/// server sheds each exchange that carries the first, whatever else it carries, and tells the client
+/// of no failure, since the client carries the request again; the other is answered meanwhile. Once
+/// the key is given up the first is served as well, so each ends once and well. Red if the request is
+/// told `Unavailable` as it is refused: it has then failed at the client, and is taken in after that.
+#[test]
+fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
+    let served = Served::start("key-held-elsewhere");
+    let log = Arc::new(Mutex::new(ProxyLog::default()));
+    let proxy = tunnelling_proxy(&served.runtime, Arc::clone(&log));
+    let asked = [("k1", "k1.held"), ("k2", "k2.beside")];
+    let answers: Arc<Mutex<Vec<Answer>>> = Arc::new(Mutex::new(Vec::new()));
+    let port = Watched {
+        inner: adapter(&[served.authority.der()], proxy),
+        store: Arc::clone(&served.store),
+        key: asked[0].0,
+        tag: asked[0].1,
+        answers: Arc::clone(&answers),
+    };
+    let mut client = Client::start(&served, port, None);
+    client.until("the server to be ready", |client| client.ready);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("a wall clock set");
+    let now = u64::try_from(now.as_millis()).expect("a moment 64 bits count");
+    let lease = served
+        .store
+        .acquire("k1", "another", 600_000, now)
+        .expect("a key no process holds");
+    for (key, tag) in asked {
+        client.ask(key, tag);
+    }
+    client.until("the request beside it to be answered", |client| {
+        client.ended.iter().any(|end| end.invoke_id == asked[1].1)
+    });
+    client.until("two exchanges carrying the request to be shed", |_| {
+        let answers = answers.lock().expect("the answers");
+        answers.iter().filter(|(status, _)| *status == 503).count() >= 2
+    });
+    assert_eq!(client.ended.len(), 1, "told of k1: {:?}", client.ended);
+
+    served
+        .store
+        .release("k1", lease.fence)
+        .expect("the lease is the other process's to give up");
+    client.until("every answer", |client| client.ended.len() >= asked.len());
+    client.settle(Duration::from_millis(500));
+    let ended = client.stop();
+
+    let answers = answers.lock().expect("the answers").clone();
+    assert_eq!(answers.last(), Some(&(200, true)), "{answers:?}");
     each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
 }

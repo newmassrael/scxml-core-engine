@@ -487,6 +487,19 @@ pub enum Durability {
     Fenced { current: u64 },
 }
 
+/// What a pool says of an exchange once its sessions have run (`Pool::acknowledge`), as the server
+/// waits for it: the checkpoints were written in the runs, so there is none to wait for.
+impl From<crate::pool::Acknowledgement> for Durability {
+    fn from(acknowledgement: crate::pool::Acknowledgement) -> Self {
+        use crate::pool::Acknowledgement;
+        match acknowledgement {
+            Acknowledgement::Given => Durability::Now,
+            Acknowledgement::Withheld => Durability::NotDurable,
+            Acknowledgement::Fenced { current } => Durability::Fenced { current },
+        }
+    }
+}
+
 /// How the edge admitted the exchange of an instance of an open machine (docs/adr/0113, D4 and
 /// D5), which the host hands its pool with each envelope the exchange carried
 /// (`Pool::receive_member`).

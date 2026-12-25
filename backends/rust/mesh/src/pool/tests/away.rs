@@ -6,6 +6,7 @@
 //! refuses (docs/adr/0248, D4).
 
 use super::*;
+use sce_rust_session_store::Appended;
 
 /// How long a call waits for a store that is away, on the pool's clock. No store's number: it tells
 /// one wait from two.
@@ -144,6 +145,11 @@ impl SessionStore for Fickle {
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
         self.answers_for(client)?;
         self.inner.expire(client, before_ms, limit)
+    }
+
+    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+        self.answers()?;
+        self.inner.append(appends, now_ms)
     }
 }
 

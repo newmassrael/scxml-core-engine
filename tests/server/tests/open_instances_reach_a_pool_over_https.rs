@@ -46,9 +46,7 @@ use sce_rust_mesh::https::{Credential, HttpsFailure, JOINING_HEADER, JOINING_PRO
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::peers::{Machine, Members, OpenPeer, Peer};
-use sce_rust_mesh::pool::{
-    Fate, Pool, PoolConfig, SessionEndpoint, SessionFactory, SessionMachine,
-};
+use sce_rust_mesh::pool::{Pool, PoolConfig, SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_mesh::reconnect::Backoff;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::rpc::MESH_EVENT_PARAM;
@@ -164,15 +162,7 @@ impl<F: SessionFactory<MailboxTransport, WallClock> + 'static> ServerHost for In
             };
             Self::run(pool, keys);
         }
-        let mut durability = Durability::Now;
-        for receipt in &receipts {
-            match receipt.fate() {
-                Fate::Settled => {}
-                Fate::Fenced { current } => return Durability::Fenced { current },
-                Fate::Pending | Fate::Lost => durability = Durability::NotDurable,
-            }
-        }
-        durability
+        pool.acknowledge(&receipts).into()
     }
 }
 

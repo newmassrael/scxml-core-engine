@@ -48,7 +48,7 @@ mod host {
     };
     use sce_rust_mesh::https::LinkEvent;
     use sce_rust_mesh::peers::instance_of;
-    use sce_rust_mesh::pool::{Fate, Pool, PoolConfig};
+    use sce_rust_mesh::pool::{Pool, PoolConfig};
     use sce_rust_mesh::served::{Served, SessionHost};
     use sce_rust_runtime::Engine;
     use sce_rust_session_store::{MembershipStore, MemoryStore, PublishingStore, Revocation};
@@ -180,15 +180,7 @@ mod host {
                 };
                 Self::run(pool, keys);
             }
-            let mut durability = Durability::Now;
-            for receipt in &receipts {
-                match receipt.fate() {
-                    Fate::Settled => {}
-                    Fate::Fenced { current } => return Durability::Fenced { current },
-                    Fate::Pending | Fate::Lost => durability = Durability::NotDurable,
-                }
-            }
-            durability
+            pool.acknowledge(&receipts).into()
         }
     }
 

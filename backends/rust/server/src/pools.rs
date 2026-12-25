@@ -15,7 +15,7 @@ use sce_rust_mesh::https::server::{
 };
 use sce_rust_mesh::https::LinkEvent;
 use sce_rust_mesh::outbound::Attempts;
-use sce_rust_mesh::pool::{Fate, Pool, Ran, Receipt, SessionFactory, StopReport};
+use sce_rust_mesh::pool::{Pool, Ran, Receipt, SessionFactory, StopReport};
 
 use crate::clock::ServerClock;
 use crate::observe::{self, described, Level};
@@ -176,7 +176,6 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
             store = self.run_here(self.pool.stand(member, judgement.standing));
         }
         let mut receipts: Vec<Receipt> = Vec::new();
-        let mut left = false;
         for event in events {
             let keys = match event {
                 LinkEvent::Ready(peer) => self.pool.peer_ready(&peer),
@@ -185,7 +184,7 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 // its client carries it whole again, and one more envelope taken in now would have
                 // it wait for the store as long again to be told so.
                 LinkEvent::Received(..) if store == Ran::StoreAway => {
-                    left = true;
+                    receipts.push(Receipt::untaken());
                     continue;
                 }
                 LinkEvent::Received(peer, bytes) => {
@@ -225,13 +224,11 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 Ran::StoreAway => self.runs.hand(keys),
             }
         }
+        let acknowledged = self.pool.acknowledge(&receipts);
         self.report();
         // A run may have armed a send due before the clock would look.
         self.pace.sooner();
-        match settled(&receipts) {
-            Durability::Now if left => Durability::NotDurable,
-            durability => durability,
-        }
+        acknowledged.into()
     }
 
     fn work(&self, work: Work, tick: bool, read: bool) -> bool {
@@ -292,21 +289,6 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
     fn health(&self) -> Health {
         self.pool.health()
     }
-}
-
-/// Whether a `200` may acknowledge the envelopes `receipts` are of: each held by a durable
-/// checkpoint of the session it reached (SCE_MESH.md section 10.11), none lost, and none found made
-/// under an incarnation that ended.
-fn settled(receipts: &[Receipt]) -> Durability {
-    let mut durability = Durability::Now;
-    for receipt in receipts {
-        match receipt.fate() {
-            Fate::Settled => {}
-            Fate::Fenced { current } => return Durability::Fenced { current },
-            Fate::Pending | Fate::Lost => durability = Durability::NotDurable,
-        }
-    }
-    durability
 }
 
 /// The host of an https server: the machine served behind it, given once its pool is built, which
