@@ -487,15 +487,16 @@ pub fn a_batch_appends_item_by_item(harness: &impl JournalHarness) {
     assert_eq!(read(&reader, "failed"), None);
 }
 
-/// What a batch decided of a write, its failure told as a refusal of nothing it names.
+/// What a batch decided of a write, its failure of the same kind and told as it was.
 fn decided_write(decided: &Decided) -> Result<Written, WriteError> {
     match decided {
         Ok(Committed::Written(written)) => Ok(written.clone()),
         Ok(Committed::Acknowledged(_)) => panic!("a write answered as an acknowledgement"),
         Err(WriteError::Conflict(conflict)) => Err(WriteError::Conflict(*conflict)),
-        Err(WriteError::Failed(failure)) => {
-            Err(WriteError::Failed(Failure::new(failure.to_string())))
-        }
+        Err(WriteError::Failed(failure)) => Err(WriteError::Failed(Failure::of(
+            failure.kind(),
+            failure.to_string(),
+        ))),
     }
 }
 
@@ -2261,7 +2262,7 @@ mod tests {
                 matches!(&entry.stream, StreamName::Session { machine, .. } if machine == observed.name)
             });
             if sessions {
-                return Err(Failure::new(SessionsStream {
+                return Err(Failure::refused(SessionsStream {
                     name: observed.name.to_string(),
                 }));
             }
@@ -2349,7 +2350,7 @@ mod tests {
                     .chain(&observed_entries)
                     .any(|entry| entry.stream.stream() == name);
                 if observed_stream {
-                    return Err(WriteError::Failed(Failure::new(ObservedStream {
+                    return Err(WriteError::Failed(Failure::refused(ObservedStream {
                         name: journal.machine.to_string(),
                     })));
                 }
@@ -2565,7 +2566,7 @@ mod tests {
             let mut numbers = self.numbers();
             let horizon = self.horizon(&numbers);
             if position > horizon {
-                return Err(Failure::new(PastHorizon {
+                return Err(Failure::refused(PastHorizon {
                     asked: position,
                     horizon,
                 }));

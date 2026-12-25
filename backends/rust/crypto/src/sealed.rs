@@ -63,7 +63,7 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use sce_forge_runtime::cbor::read_array_len;
 use sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
-use sce_rust_session_store::{Failure, KeyRow};
+use sce_rust_session_store::{Failure, FailureKind, KeyRow};
 use zeroize::Zeroizing;
 
 use crate::cose::KEY_BYTES;
@@ -189,7 +189,17 @@ impl std::error::Error for SealError {}
 
 impl From<SealError> for Failure {
     fn from(error: SealError) -> Self {
-        Failure::new(error)
+        let kind = match error {
+            // This record's, or this plaintext's: the next one opens, or is sealed, as it may.
+            SealError::Malformed
+            | SealError::UnknownKey(_)
+            | SealError::Refused
+            | SealError::Payload
+            | SealError::TooLong => FailureKind::Refused,
+            // Every record's: no nonce, and names no record can carry.
+            SealError::Unnameable | SealError::NoNonce => FailureKind::Away,
+        };
+        Failure::of(kind, error)
     }
 }
 

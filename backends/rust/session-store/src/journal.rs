@@ -438,13 +438,13 @@ impl Observed<'_> {
     /// ([`OriginPastBound`], [`VersionPastBound`]).
     pub fn admitted(&self) -> Result<(), Failure> {
         if self.fact.actor.is_some() {
-            return Err(Failure::new(ObservedActor));
+            return Err(Failure::refused(ObservedActor));
         }
         if !self.fact.read.is_empty() {
-            return Err(Failure::new(ObservedRead));
+            return Err(Failure::refused(ObservedRead));
         }
-        OriginPastBound::judge(self.origin).map_err(Failure::new)?;
-        VersionPastBound::judge(self.version).map_err(Failure::new)
+        OriginPastBound::judge(self.origin).map_err(Failure::refused)?;
+        VersionPastBound::judge(self.version).map_err(Failure::refused)
     }
 }
 

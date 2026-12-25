@@ -49,8 +49,8 @@ use crate::values::{
     ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 use crate::{
-    moment, AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, Stored,
-    WriteError,
+    moment, AcquireError, Due, Failure, FailureKind, HeldLease, Lease, LeaseError, SessionStore,
+    Stored, WriteError,
 };
 
 mod turns;
@@ -1058,9 +1058,14 @@ impl SessionStore for SqliteStore {
                 ttl_ms,
                 now_ms,
             ) {
-                // A renewal writes a number over a number, so a statement that fails is the
-                // medium's failure and no lease's own: none is renewed.
-                Err(LeaseError::Failed(failure)) => return Err(failure),
+                // SQLite did not answer, or ended the transaction with its refusal: what was
+                // renewed before this lease is not kept, so none is.
+                Err(LeaseError::Failed(failure))
+                    if failure.kind() == FailureKind::Away || transaction.is_autocommit() =>
+                {
+                    return Err(failure);
+                }
+                // A statement that is refused leaves nothing of itself, and the others stand.
                 one => decided.push(one),
             }
         }
@@ -1300,7 +1305,7 @@ fn write_in(
         .map(|value| value_log_of(connection, machine, key, value.of).map(|head| head.is_some()))
         .collect::<Result<Vec<bool>, Failure>>()?;
     value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
-        .map_err(Failure::new)?;
+        .map_err(Failure::refused)?;
     let version = match write.change {
         Change::Keep {
             state,
@@ -1778,12 +1783,12 @@ fn key_row(
     (id, key_use, algorithm, wrapped, label, created_ms, state): KeyColumns,
 ) -> Result<KeyRow, Failure> {
     let key_use = KeyUse::from_name(&key_use).ok_or_else(|| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "the key {id} is of the use '{key_use}', which this build does not know"
         ))
     })?;
     let state = KeyState::from_name(&state).ok_or_else(|| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "the key {id} is in the state '{state}', which this build does not know"
         ))
     })?;
@@ -1926,7 +1931,7 @@ impl KeyStore for SqliteStore {
 /// did not write.
 fn digest_of(column: Vec<u8>) -> Result<Digest, Failure> {
     Digest::try_from(column.as_slice()).map_err(|_| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "a credential's digest is {} bytes, not {DIGEST_BYTES}",
             column.len()
         ))
@@ -2189,7 +2194,7 @@ fn first_result_of(
         .optional()?;
     kept.map(|(outcome, version)| {
         PutIf::from_kept(&outcome, version).ok_or_else(|| {
-            Failure::new(format!(
+            Failure::refused(format!(
                 "a first result is kept as '{outcome}', which this build does not know"
             ))
         })
@@ -2404,7 +2409,7 @@ fn invocations_after(
                 None
             } else {
                 Some(<[u8; 16]>::try_from(incarnation.as_slice()).map_err(|_| {
-                    Failure::new("a kept request names an incarnation that is not 16 bytes")
+                    Failure::refused("a kept request names an incarnation that is not 16 bytes")
                 })?)
             };
             Ok((
@@ -3042,7 +3047,7 @@ impl KvStore for SqliteStore {
 /// not write.
 fn chain_of(column: Vec<u8>) -> Result<Chain, Failure> {
     Chain::try_from(column.as_slice()).map_err(|_| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "an audit chain is {} bytes, not {CHAIN_BYTES}",
             column.len()
         ))
@@ -3245,7 +3250,7 @@ impl AuditStore for SqliteStore {
             )?
             .query_row((stream, through), |row| row.get(0))?;
         if anchored == 0 {
-            return Err(Failure::new(NoCheckpointAt {
+            return Err(Failure::refused(NoCheckpointAt {
                 stream: stream.to_string(),
                 sequence: through,
             }));
@@ -3347,7 +3352,7 @@ fn journal_in(
         )?
         .query_row((journal.machine,), |row| row.get(0))?;
     if observed {
-        return Err(Failure::new(ObservedStream {
+        return Err(Failure::refused(ObservedStream {
             name: journal.machine.to_string(),
         }));
     }
@@ -3391,7 +3396,7 @@ fn observed_in(
         )?
         .query_row((observed.name,), |row| row.get(0))?;
     if sessions {
-        return Err(Failure::new(SessionsStream {
+        return Err(Failure::refused(SessionsStream {
             name: observed.name.to_string(),
         }));
     }
@@ -3721,7 +3726,7 @@ impl JournalStore for SqliteStore {
         let transaction = begin(&mut connection)?;
         let horizon = journal_horizon_of(&transaction)?;
         if position > horizon {
-            return Err(Failure::new(PastHorizon {
+            return Err(Failure::refused(PastHorizon {
                 asked: position,
                 horizon,
             }));
@@ -3799,7 +3804,7 @@ impl QueueStore for SqliteStore {
         let head = queue_head_of(&transaction, queue)?;
         let horizon = rules::horizon(head.map_or(0, |(issued, _)| issued));
         if position > horizon {
-            return Err(Failure::new(PastHorizon {
+            return Err(Failure::refused(PastHorizon {
                 asked: position,
                 horizon,
             }));
@@ -3896,7 +3901,7 @@ type KeyedColumns = (Vec<u8>, u64, Option<Vec<u8>>);
 /// not write.
 fn generation_of(column: Vec<u8>) -> Result<Generation, Failure> {
     Generation::try_from(column.as_slice()).map_err(|_| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "a changelog's generation is {} bytes, not 16",
             column.len()
         ))
@@ -3906,7 +3911,7 @@ fn generation_of(column: Vec<u8>) -> Result<Generation, Failure> {
 /// A blob's address as a column holds it, refused when it is not 32 bytes long.
 fn address_of(column: Vec<u8>) -> Result<Address, Failure> {
     Address::try_from(column.as_slice()).map_err(|_| {
-        Failure::new(format!(
+        Failure::refused(format!(
             "a blob's address is {} bytes, not 32",
             column.len()
         ))
@@ -3991,7 +3996,7 @@ fn values_in(
                 markers,
             } => {
                 let Some(head) = held else {
-                    return Err(Failure::new(ValuesRefused::Unstarted {
+                    return Err(Failure::refused(ValuesRefused::Unstarted {
                         value: value.of.value.to_string(),
                         viewer: value.of.viewer.to_string(),
                     }));
@@ -4431,7 +4436,59 @@ impl ValueStore for SqliteStore {
 
 impl From<rusqlite::Error> for Failure {
     fn from(error: rusqlite::Error) -> Self {
-        Self::new(error)
+        Self::of(kind_of(&error), error)
+    }
+}
+
+/// What `error` of SQLite says of the next call (ADR 0248, D4), named here and nowhere else.
+///
+/// A code this build does not name, and a use of SQLite that is this store's mistake, count as a
+/// store that is away: a pass over many that ends for one goes on after it the next time, while one
+/// that went on past a store that is away would wait for it once a session.
+fn kind_of(error: &rusqlite::Error) -> FailureKind {
+    use rusqlite::{Error, ErrorCode};
+
+    match error {
+        Error::SqliteFailure(answered, _) => match answered.code {
+            // The statement's own: a value longer than a row holds, one its table does not take.
+            ErrorCode::TooBig
+            | ErrorCode::ConstraintViolation
+            | ErrorCode::TypeMismatch
+            | ErrorCode::ParameterOutOfRange => FailureKind::Refused,
+            // Held by another connection for longer than the bound, or ended by one.
+            ErrorCode::DatabaseBusy
+            | ErrorCode::DatabaseLocked
+            | ErrorCode::FileLockingProtocolFailed
+            | ErrorCode::OperationInterrupted
+            | ErrorCode::OperationAborted
+            // The file, its disk and what may be done to it.
+            | ErrorCode::CannotOpen
+            | ErrorCode::SystemIoFailure
+            | ErrorCode::DiskFull
+            | ErrorCode::ReadOnly
+            | ErrorCode::PermissionDenied
+            | ErrorCode::NoLargeFileSupport
+            | ErrorCode::DatabaseCorrupt
+            | ErrorCode::NotADatabase
+            // SQLite itself, and this store's use of it.
+            | ErrorCode::OutOfMemory
+            | ErrorCode::InternalMalfunction
+            | ErrorCode::SchemaChanged
+            | ErrorCode::NotFound
+            | ErrorCode::AuthorizationForStatementDenied
+            | ErrorCode::ApiMisuse
+            | ErrorCode::Unknown => FailureKind::Away,
+            _ => FailureKind::Away,
+        },
+        // A value SQLite cannot keep, or a row that is none of this build's.
+        Error::ToSqlConversionFailure(_)
+        | Error::FromSqlConversionFailure(..)
+        | Error::IntegralValueOutOfRange(..)
+        | Error::InvalidColumnType(..)
+        | Error::Utf8Error(_)
+        | Error::QueryReturnedNoRows
+        | Error::QueryReturnedMoreThanOneRow => FailureKind::Refused,
+        _ => FailureKind::Away,
     }
 }
 

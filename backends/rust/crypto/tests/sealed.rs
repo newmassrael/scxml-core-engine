@@ -3012,3 +3012,58 @@ fn a_write_that_gives_values_is_refused_by_the_sealing_store() {
     assert_eq!(inner.changelog(&entry, room).expect("a read"), None);
     assert_eq!(inner.changelog("k", room).expect("a read"), None);
 }
+
+/// ADR 0248, D4: a batch is decided item by item by the sealing store as by the one it wraps. A
+/// write it refuses to seal is refused alone, in its place, and the ones before and after it are
+/// kept; so a session whose write is refused each time does not hold up the ones that share its
+/// batch. Red if the batch fails whole, or if an answer is another item's.
+#[test]
+fn a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch() {
+    use sce_rust_session_store::{Batched, Committed, Edit, FailureKind, Published, ValueWrite};
+
+    let sealed = Sealed::new(MemoryStore::new(), first_keys());
+    let values = [ValueWrite {
+        of: Published {
+            value: "room",
+            viewer: "",
+        },
+        edit: Edit::Start {
+            generation: &[7; 16],
+            rows: &[],
+        },
+    }];
+    let batch = ["first", "refused", "last"].map(|key| {
+        let lease = sealed
+            .acquire(key, "p", 60_000, 0)
+            .expect("a lease on a free key");
+        let mut write = Write::put(b"state", None, 0, lease.fence);
+        if key == "refused" {
+            write.values = &values;
+        }
+        Batched::Write { key, write }
+    });
+    let answered: Vec<Result<u64, FailureKind>> = sealed
+        .write_many(&batch)
+        .expect("a batch that was written")
+        .into_iter()
+        .map(|decided| match decided {
+            Ok(Committed::Written(written)) => Ok(written.version),
+            Err(WriteError::Failed(failure)) => Err(failure.kind()),
+            other => panic!("a write under a lease that is held gave {other:?}"),
+        })
+        .collect();
+    let version = |key| {
+        SessionStore::get(&sealed, key)
+            .expect("a read")
+            .map(|stored| stored.version)
+    };
+    assert_eq!(
+        answered,
+        [
+            Ok(version("first").expect("the write before the refused one is kept")),
+            Err(FailureKind::Refused),
+            Ok(version("last").expect("the write after the refused one is kept")),
+        ]
+    );
+    assert_eq!(version("refused"), None);
+}

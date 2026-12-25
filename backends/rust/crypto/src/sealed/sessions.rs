@@ -15,8 +15,8 @@
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, HeldLease, Journal, Lease, LeaseError, NoValues, Note, Observed, Outbox,
-    SessionStore, Stored, Under, Write, WriteError, Written,
+    Fact, Failure, FailureKind, HeldLease, Journal, Lease, LeaseError, NoValues, Note, Observed,
+    Outbox, SessionStore, Stored, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -187,7 +187,7 @@ impl<S: SessionStore> Sealed<S> {
         write: &Write<'a>,
     ) -> Result<SealedWrite<'a, S>, Failure> {
         if !write.values.is_empty() {
-            return Err(Failure::new(NoValues));
+            return Err(Failure::refused(NoValues));
         }
         let entry = self.digest_of(key);
         let record = match write.change {
@@ -384,10 +384,19 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
     /// wrapped store as one batch (ADR 0109, D15), which decides each item; a write's appends
     /// are answered under their clients' names.
     fn write_many(&self, batch: &[Batched<'_>]) -> Result<Vec<Decided>, Failure> {
-        let sealed = batch
-            .iter()
-            .map(|item| self.seal_item(item))
-            .collect::<Result<Vec<SealedItem<'_, S>>, Failure>>()?;
+        let mut sealed = Vec::with_capacity(batch.len());
+        // What this store refuses to seal is refused alone, with its place in the batch: the
+        // wrapped store is asked for the others.
+        let mut refused = Vec::new();
+        for (at, item) in batch.iter().enumerate() {
+            match self.seal_item(item) {
+                Ok(item) => sealed.push(item),
+                Err(failure) => match failure.kind() {
+                    FailureKind::Refused => refused.push((at, failure)),
+                    FailureKind::Away => return Err(failure),
+                },
+            }
+        }
         let appends: Vec<Vec<Append<'_>>> = sealed
             .iter()
             .map(|item| match item {
@@ -462,18 +471,18 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             })
             .collect();
         let decided = self.inner.write_many(&given)?;
-        if decided.len() != batch.len() {
+        if decided.len() != sealed.len() {
             return Err(Failure::new(format!(
                 "the wrapped store answered {} items of a batch of {}",
                 decided.len(),
-                batch.len()
+                sealed.len()
             )));
         }
-        Ok(decided
+        let mut decided: Vec<Decided> = decided
             .into_iter()
-            .zip(batch)
+            .zip(&sealed)
             .map(|(decided, item)| match (decided, item) {
-                (Ok(Committed::Written(written)), Batched::Write { write, .. }) => {
+                (Ok(Committed::Written(written)), SealedItem::Write { write, .. }) => {
                     Ok(Committed::Written(Written {
                         version: written.version,
                         appended: Self::named(written.appended, write.outbox),
@@ -483,7 +492,12 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 }
                 (decided, _) => decided,
             })
-            .collect())
+            .collect();
+        // In the order of their places, so that each is put where it was given.
+        for (at, failure) in refused {
+            decided.insert(at, Err(WriteError::Failed(failure)));
+        }
+        Ok(decided)
     }
 
     fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {

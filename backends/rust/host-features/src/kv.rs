@@ -99,7 +99,7 @@ pub(crate) fn get<T: Transport>(host: &ReferenceHost<T>, key: &str) -> Outcome {
             })),
             Err(_) => unavailable(
                 "sce-host-kv-get",
-                &Failure::new(format!(
+                &Failure::refused(format!(
                     "the value of '{key}' is not the text it was written as"
                 )),
             ),

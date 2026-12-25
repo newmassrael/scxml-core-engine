@@ -352,7 +352,7 @@ impl Records {
             .map(|value| self.value_logs.contains_key(&value_place(&named, value.of)))
             .collect();
         value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
-            .map_err(Failure::new)?;
+            .map_err(Failure::refused)?;
         // Before anything is changed, since a fact's or an envelope's bytes may fail to be made.
         // The observations take their positions first, the facts after them.
         let (observed, observed_entries) = self.observed_entries(write.observed, write.now_ms)?;
@@ -364,7 +364,7 @@ impl Records {
                         .iter()
                         .any(|each| each.name == journal.machine)
                 {
-                    return Err(Failure::new(ObservedStream {
+                    return Err(Failure::refused(ObservedStream {
                         name: journal.machine.to_string(),
                     })
                     .into());
@@ -536,7 +536,7 @@ impl Records {
             return Ok(Vec::new());
         }
         if self.holds_observed(journal.machine) {
-            return Err(Failure::new(ObservedStream {
+            return Err(Failure::refused(ObservedStream {
                 name: journal.machine.to_string(),
             }));
         }
@@ -614,7 +614,7 @@ impl Records {
             ));
         }
         if self.holds_sessions_of(observed.name) {
-            return Err(Failure::new(SessionsStream {
+            return Err(Failure::refused(SessionsStream {
                 name: observed.name.to_string(),
             }));
         }
@@ -1894,7 +1894,7 @@ impl AuditStore for MemoryStore {
             .audit_checkpoints
             .contains_key(&(stream.to_string(), through))
         {
-            return Err(Failure::new(NoCheckpointAt {
+            return Err(Failure::refused(NoCheckpointAt {
                 stream: stream.to_string(),
                 sequence: through,
             }));
@@ -2088,7 +2088,7 @@ impl JournalStore for MemoryStore {
         let mut records = self.records();
         let horizon = records.journal_horizon();
         if position > horizon {
-            return Err(Failure::new(PastHorizon {
+            return Err(Failure::refused(PastHorizon {
                 asked: position,
                 horizon,
             }));
@@ -2136,7 +2136,7 @@ impl QueueStore for MemoryStore {
         let name = queue.to_name();
         let horizon = records.queue_horizon(&name);
         if position > horizon {
-            return Err(Failure::new(PastHorizon {
+            return Err(Failure::refused(PastHorizon {
                 asked: position,
                 horizon,
             }));

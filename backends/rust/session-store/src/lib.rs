@@ -444,9 +444,13 @@ pub trait SessionStore: Send + Sync {
     /// A caller gives the leases it holds a bounded number at a time: the store writes nothing else
     /// while it renews them.
     ///
+    /// A lease whose own renewal the store refused ([`FailureKind::Refused`], a row it cannot read)
+    /// answers so ([`LeaseError::Failed`]) and leaves the others renewed, so that one such lease
+    /// costs no other its key.
+    ///
     /// As it stands, each lease is renewed in a transaction of its own: correct, and no cheaper than
-    /// renewing them one by one, and a lease whose own transaction failed answers so
-    /// ([`LeaseError::Failed`]) beside others that were renewed. A store that can share one
+    /// renewing them one by one. A store that stopped answering among them fails the call, and
+    /// those it had renewed last longer than their holder was told. A store that can share one
     /// transaction among them implements this, as both stores of this crate do, held to
     /// [`conformance::many_leases_are_renewed_lease_by_lease`].
     fn renew_many(
@@ -455,10 +459,16 @@ pub trait SessionStore: Send + Sync {
         ttl_ms: u64,
         now_ms: u64,
     ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
-        Ok(held
-            .iter()
-            .map(|lease| self.renew(lease.key, lease.fence, ttl_ms, now_ms))
-            .collect())
+        let mut decided = Vec::with_capacity(held.len());
+        for lease in held {
+            match self.renew(lease.key, lease.fence, ttl_ms, now_ms) {
+                Err(LeaseError::Failed(failure)) if failure.kind() == FailureKind::Away => {
+                    return Err(failure);
+                }
+                one => decided.push(one),
+            }
+        }
+        Ok(decided)
     }
 
     /// Give up the lease of fence `fence` on `key`, so that another owner may take it at once.
@@ -475,20 +485,20 @@ pub trait SessionStore: Send + Sync {
     /// kept, in their order.
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
         let _ = (appends, now_ms);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// The outbox of `client`, oldest entry first, or `None` when the store holds none for it.
     fn outbox(&self, client: &str) -> Result<Option<Outbox>, Failure> {
         let _ = client;
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// The outbox of `client`, opened in `incarnation` at `now_ms` when the store holds none for
     /// it: what a client's exchange numbers in from its first exchange on.
     fn open_outbox(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<Outbox, Failure> {
         let _ = (client, incarnation, now_ms);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// Delete from the outbox of `client` every entry numbered at most `through`, when
@@ -503,7 +513,7 @@ pub trait SessionStore: Send + Sync {
         now_ms: u64,
     ) -> Result<u64, Failure> {
         let _ = (client, incarnation, through, now_ms);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// Delete from the outbox of `client` at most `limit` entries appended before `before_ms`,
@@ -514,14 +524,14 @@ pub trait SessionStore: Send + Sync {
     /// ([`Expiry::closed`]).
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
         let _ = (client, before_ms, limit);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// The notes an expiry wrote for the session `key` that no write of it took yet, in the order
     /// written.
     fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
         let _ = key;
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// At most `limit` of the clients the store holds an outbox for, as the entries
@@ -534,7 +544,7 @@ pub trait SessionStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<String>, Failure> {
         let _ = (after, limit);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// Replace the envelope of the entry numbered `number` in the outbox of `client` with
@@ -550,7 +560,7 @@ pub trait SessionStore: Send + Sync {
         envelope: &[u8],
     ) -> Result<bool, Failure> {
         let _ = (client, number, held, envelope);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 
     /// Replace the envelope of the note `id` of the session `key` with `envelope` when it is
@@ -565,7 +575,7 @@ pub trait SessionStore: Send + Sync {
         envelope: &[u8],
     ) -> Result<bool, Failure> {
         let _ = (key, id, held, envelope);
-        Err(Failure::new(NoOutbox))
+        Err(Failure::refused(NoOutbox))
     }
 }
 
@@ -649,17 +659,54 @@ pub enum Lost {
 }
 
 /// A store that could not do what it was asked: its medium failed, or it was given what it cannot
-/// keep. What it was asked is done whole or not at all, and one that failed as its commit was being
-/// made durable may have been done: a write made again over the version the first was made over is
-/// then refused, as another process's would be.
+/// keep; its [kind](Self::kind) says which. What it was asked is done whole or not at all, and one
+/// that failed as its commit was being made durable may have been done: a write made again over the
+/// version the first was made over is then refused, as another process's would be.
 #[derive(Debug)]
-pub struct Failure(Box<dyn Error + Send + Sync>);
+pub struct Failure {
+    kind: FailureKind,
+    cause: Box<dyn Error + Send + Sync>,
+}
+
+/// What a failure of a store says of the next call made to it (ADR 0248, D4). One that has much to
+/// ask for, a session or a client after another, ends at a store that is away and goes on past a
+/// call it refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// The store did not answer: its medium failed or could not be reached, or another held it for
+    /// longer than a call waits. The next call would be answered no better, whatever it asks for,
+    /// and may wait as long.
+    Away,
+    /// The store answered, and does not do this: it was given what it cannot keep, or found a row
+    /// it cannot read. It says nothing of what another call asks for.
+    Refused,
+}
 
 impl Failure {
-    /// A failure for `cause`, which is kept as its source: a store written elsewhere wraps the
-    /// error of its own medium here, as the SQLite store wraps SQLite's.
+    /// A store that did not answer ([`FailureKind::Away`]), for `cause`, which is kept as its
+    /// source: a store written elsewhere wraps the error of its own medium here, as the SQLite
+    /// store wraps SQLite's.
     pub fn new(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
-        Self(cause.into())
+        Self::of(FailureKind::Away, cause)
+    }
+
+    /// A call the store refused for what it asked ([`FailureKind::Refused`]), for `cause`, which is
+    /// kept as its source.
+    pub fn refused(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self::of(FailureKind::Refused, cause)
+    }
+
+    /// A failure of `kind`, for `cause`, which is kept as its source.
+    pub fn of(kind: FailureKind, cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self {
+            kind,
+            cause: cause.into(),
+        }
+    }
+
+    /// Whether the store was away, or refused this call alone.
+    pub fn kind(&self) -> FailureKind {
+        self.kind
     }
 }
 
@@ -754,7 +801,7 @@ impl fmt::Display for Lost {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the session store failed: {}", self.0)
+        write!(f, "the session store failed: {}", self.cause)
     }
 }
 
@@ -791,7 +838,7 @@ impl Error for Lost {}
 
 impl Error for Failure {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(&*self.0)
+        Some(&*self.cause)
     }
 }
 

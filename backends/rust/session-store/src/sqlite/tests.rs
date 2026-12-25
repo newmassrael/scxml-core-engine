@@ -106,21 +106,116 @@ fn a_transaction_of_renewals_that_fails_moves_none() {
         key,
         fence: store.acquire(key, "one", 100, 0).expect("a lease").fence,
     });
-    let medium = Connection::open(scratch.database()).expect("another connection");
-    medium
+    // The renewal of the second lease needs more pages than the store's connection may add.
+    Connection::open(scratch.database())
+        .expect("another connection")
         .execute_batch(
-            "CREATE TRIGGER fails BEFORE UPDATE ON leases WHEN NEW.session = 'b' \
-             BEGIN SELECT RAISE(ABORT, 'the medium failed'); END",
+            "CREATE TABLE filling (bytes BLOB); \
+             CREATE TRIGGER fails BEFORE UPDATE ON leases WHEN NEW.session = 'b' \
+             BEGIN INSERT INTO filling VALUES (zeroblob(1000000)); END",
         )
-        .expect("a medium that fails at the second lease");
-    store
+        .expect("a second lease that needs room");
+    let pages: i64 = store
+        .writer
+        .connection
+        .lock()
+        .expect("the connection that writes")
+        .pragma_update_and_check(None, "max_page_count", 1, |row| row.get(0))
+        .expect("no page past those the file has");
+    assert!(pages > 1, "the bound is what the file holds");
+    let failure = store
         .renew_many(&held, 100, 50)
-        .expect_err("a transaction that failed at its second lease");
+        .expect_err("a transaction whose medium was full at its second lease");
+    assert_eq!(failure.kind(), FailureKind::Away, "{failure}");
     for key in ["a", "b"] {
         store
             .acquire(key, "another", 100, 100)
             .expect("a lease that runs out when it would have");
     }
+}
+
+/// A renewal SQLite refuses is answered refused alone, as one that is lost is (docs/adr/0248, D4),
+/// so that a lease whose row cannot be written costs no other session its key. Red if its failure
+/// ends the transaction, as that of a medium does.
+#[test]
+fn a_renewal_that_is_refused_leaves_the_others_renewed() {
+    let scratch = Scratch::new("one-renewal-refused");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), LONG).expect("the store");
+    let held = ["a", "b", "c"].map(|key| HeldLease {
+        key,
+        fence: store.acquire(key, "one", 100, 0).expect("a lease").fence,
+    });
+    Connection::open(scratch.database())
+        .expect("another connection")
+        .execute_batch(
+            "CREATE TRIGGER fails BEFORE UPDATE ON leases WHEN NEW.session = 'b' \
+             BEGIN SELECT RAISE(ABORT, 'not this one'); END",
+        )
+        .expect("a lease the database does not take");
+    let decided = store
+        .renew_many(&held, 100, 50)
+        .expect("a transaction that was made");
+    let ends: Vec<Result<u64, FailureKind>> = decided
+        .into_iter()
+        .map(|decided| match decided {
+            Ok(lease) => Ok(lease.expires_ms),
+            Err(LeaseError::Failed(failure)) => Err(failure.kind()),
+            Err(LeaseError::Lost(lost)) => panic!("a lease that is held was lost: {lost:?}"),
+        })
+        .collect();
+    assert_eq!(ends, [Ok(150), Err(FailureKind::Refused), Ok(150)]);
+    let held_still = store.acquire("a", "another", 100, 149);
+    assert!(
+        matches!(held_still, Err(AcquireError::Held(_))),
+        "{held_still:?}"
+    );
+}
+
+/// A failure says whether the store was away, so that whoever has more to ask for ends there, or
+/// refused this call alone (docs/adr/0248, D4): a lock another process holds, a turn that did not
+/// come and a file that may not be written are of the first kind, and a statement SQLite does not
+/// take and a row that cannot be read of the second. Red if either is told as the other.
+#[test]
+fn a_failure_says_whether_the_store_was_away_or_refused_the_call() {
+    const BOUND: Duration = Duration::from_millis(50);
+    let scratch = Scratch::new("two-kinds");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), BOUND).expect("the store");
+    let fence = store.acquire("k", "a", 1_000, 0).expect("a lease").fence;
+    let version = SessionStore::put(&store, "k", b"before", None, 0, fence).expect("a write");
+    let written = || match SessionStore::put(&store, "k", b"after", None, version, fence) {
+        Err(WriteError::Failed(failure)) => failure.kind(),
+        other => panic!("a write that fails gave {other:?}"),
+    };
+    let mut other = Connection::open(scratch.database()).expect("another connection");
+
+    let lock = begin(&mut other).expect("the write lock");
+    assert_eq!(written(), FailureKind::Away, "another holds the lock");
+    lock.rollback().expect("letting the write lock go");
+
+    let turn = store.writing().expect("a turn");
+    assert_eq!(written(), FailureKind::Away, "another has the turn");
+    turn.pragma_update(None, "query_only", "ON")
+        .expect("a connection that writes nothing");
+    drop(turn);
+    assert_eq!(written(), FailureKind::Away, "the file may not be written");
+    store
+        .writing()
+        .expect("a turn")
+        .pragma_update(None, "query_only", "OFF")
+        .expect("a connection that writes again");
+
+    other
+        .execute_batch(
+            "CREATE TRIGGER fails BEFORE INSERT ON sessions \
+             BEGIN SELECT RAISE(ABORT, 'not this one'); END",
+        )
+        .expect("a session the database does not take");
+    assert_eq!(written(), FailureKind::Refused, "SQLite refuses the state");
+    other
+        .execute_batch("DROP TRIGGER fails; UPDATE sessions SET version = -1")
+        .expect("a row no build of this store writes");
+    let unread = SessionStore::get(&store, "k").expect_err("a version below zero");
+    assert_eq!(unread.kind(), FailureKind::Refused, "{unread}");
 }
 
 /// A read is of one commit however many statements it makes: one made in between, by another

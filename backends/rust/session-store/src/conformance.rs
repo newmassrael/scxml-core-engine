@@ -865,7 +865,6 @@ pub fn a_batch_sees_its_earlier_items_and_is_seen_whole_on_return(harness: &impl
     );
 }
 
-/// What a kept write of a batch answered.
 /// ADR 0248, D3: leases renewed together are each judged as a renewal judges one alone, and
 /// answered in the order given: one still held is renewed, to one moment and under the fence it
 /// has; one taken over, one that ran out and one given up are each refused for that reason and

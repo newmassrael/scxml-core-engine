@@ -41,8 +41,8 @@ use std::time::{Duration, Instant};
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
-    Failure, Generation, Journal, Markers, Observed, Published, Read, Row, SessionStore, Under,
-    ValueWrite, Write, WriteError, Written,
+    Failure, FailureKind, Generation, Journal, Markers, Observed, Published, Read, Row,
+    SessionStore, Under, ValueWrite, Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -129,7 +129,7 @@ impl HeldEnqueue {
                 key: enqueue.key.to_string(),
                 envelope: envelope.to_vec(),
             }),
-            FactData::AtPosition(_) => Err(Failure::new(
+            FactData::AtPosition(_) => Err(Failure::refused(
                 "an envelope handed to the committer gives its bytes, not what makes them",
             )),
         }
@@ -243,7 +243,7 @@ impl HeldFact {
                 actor: fact.actor.map(|actor| actor.to_name()),
                 read: fact.read.to_vec(),
             }),
-            FactData::AtPosition(_) => Err(Failure::new(
+            FactData::AtPosition(_) => Err(Failure::refused(
                 "a fact handed to the committer gives its bytes, not what makes them",
             )),
         }
@@ -783,18 +783,24 @@ impl Committer {
             .observe(Histogram::CommitDuration, began.elapsed().as_secs_f64());
         self.metrics
             .observe(Histogram::CommitBatchSize, given.len() as f64);
-        let reason = match written {
+        let (kind, reason) = match written {
             Ok(decided) if decided.len() == given.len() => return decided,
-            Ok(decided) => alloc::format!(
-                "the store answered {} items of a batch of {}",
-                decided.len(),
-                given.len()
+            Ok(decided) => (
+                FailureKind::Away,
+                alloc::format!(
+                    "the store answered {} items of a batch of {}",
+                    decided.len(),
+                    given.len()
+                ),
             ),
-            Err(failure) => alloc::format!("the batch's transaction failed: {failure}"),
+            Err(failure) => (
+                failure.kind(),
+                alloc::format!("the batch's transaction failed: {failure}"),
+            ),
         };
         given
             .iter()
-            .map(|_| Err(WriteError::Failed(Failure::new(reason.clone()))))
+            .map(|_| Err(WriteError::Failed(Failure::of(kind, reason.clone()))))
             .collect()
     }
 }
@@ -822,6 +828,8 @@ mod tests {
         open: Mutex<bool>,
         opened: Condvar,
         unwinds: AtomicBool,
+        /// Of which kind every commit fails whole, when it does.
+        fails: Mutex<Option<FailureKind>>,
         /// How many items each commit took, in the order they began.
         batches: Mutex<Vec<usize>>,
     }
@@ -833,6 +841,7 @@ mod tests {
                 open: Mutex::new(false),
                 opened: Condvar::new(),
                 unwinds: AtomicBool::new(false),
+                fails: Mutex::new(None),
                 batches: Mutex::new(Vec::new()),
             }
         }
@@ -880,6 +889,9 @@ mod tests {
                         .unwrap_or_else(PoisonError::into_inner)
                         .0;
                 }
+            }
+            if let Some(kind) = *lock(&self.fails) {
+                return Err(Failure::of(kind, "the transaction was not made"));
             }
             self.inner.write_many(batch)
         }
@@ -1018,6 +1030,25 @@ mod tests {
             "a refused write was kept"
         );
         assert_eq!(committer.waiting(), 0);
+    }
+
+    /// docs/adr/0248, D4: each write of a batch whose transaction failed is told a failure of the
+    /// kind the store's was. Red if the committer answers every one as a store that is away.
+    #[test]
+    fn a_batch_that_failed_tells_each_write_of_which_kind() {
+        for kind in [FailureKind::Away, FailureKind::Refused] {
+            let store = MemoryStore::new();
+            let gated = Arc::new(Gated::over(store.clone()));
+            gated.open();
+            *lock(&gated.fails) = Some(kind);
+            let fence = lease(&store, "k").fence;
+            let answered =
+                committer(&gated, Duration::ZERO).write("k", &Write::put(b"state", None, 0, fence));
+            match answered {
+                Err(WriteError::Failed(failure)) => assert_eq!(failure.kind(), kind, "{failure}"),
+                other => panic!("a write of a batch that failed gave {other:?}"),
+            }
+        }
     }
 
     /// docs/adr/0109, D15, `sessions.commit_delay_us`: a leader waits its delay before it takes

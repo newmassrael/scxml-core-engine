@@ -1272,7 +1272,7 @@ mod tests {
             let name = queue.to_name();
             let horizon = self.horizon(held.heads.get(&name));
             if position > horizon && self.breach != Breach::MarksAboveItsHorizon {
-                return Err(Failure::new(PastHorizon {
+                return Err(Failure::refused(PastHorizon {
                     asked: position,
                     horizon,
                 }));
