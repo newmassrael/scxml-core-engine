@@ -1897,16 +1897,16 @@ outputs = ["tests/forge/expected/**"]
 # reads sce/include/generated (ADR 0097, amendment of 2026-11-17, "The C++ engines' tree"). Then it
 # packages the public headers and has clang++-19 read them, and the emitter refuses without it
 # rather than skip. The committed manifest and its stamp are read too: the bytes of the manifest are
-# kept where only its label fields would change, and no header is parsed at all where the stamp shows
-# that a scan would read nothing the manifest was not made from (docs/adr/0097, the amendment of
-# 2026-12-24). So the headers the package carries are named here one source at a time, those of the C
-# runtime's engine among them: a header left out of this list moved neither the action nor the
-# manifest. The scan takes the cores bx grants it (scripts/lib/sce_build_jobs.sh).
+# kept where only its label fields would change, and only the headers are parsed whose scan would read
+# what no scan the stamp records read (docs/adr/0097, the amendment of 2026-12-25). So the headers the
+# package carries are named here one source at a time, those of the C runtime's engine among them: a
+# header left out of this list moved neither the action nor the manifest. The scan takes the cores bx
+# grants it (scripts/lib/sce_build_jobs.sh).
 #
 # IT IS NOT A STEP OF `regen-trees`, though it runs the generator. It reads the C++ sources and headers
 # no other step reads (sce/src, cmake, third_party), so joined, an edit of one .cpp would run every
 # step of that action. It reads two files it writes (embed/MANIFEST.*), which no step of that action
-# may. And where a header moved it is the long one of them, clang over every public header, where
+# may. And where headers moved it is the long one of them, clang over every header that reads one, where
 # `regen-mesh-https-corpora` waits for `regen-trees`: apart, it runs beside them on another machine
 # (scripts/lib/workspace_shards.py holds what it measured). The price is one more compile of the generator, stated in
 # DERIVE_APART of tools/git-hooks/gate_registry.py.

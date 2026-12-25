@@ -18,7 +18,7 @@ scripts/package_embed.sh                 (regenerates embed/)
        ├── copy headers (scripts/embed_manifest.py) + sources
        └── run scripts/emit_embed_manifest.sh
               │
-              ├── clang++-19 -Xclang -ast-dump=json … per header
+              ├── clang++-19 -Xclang -ast-dump=json … per header to scan
               ├── scripts/_embed_manifest_filter.py   (JSON → per-symbol lines)
               ├── write embed/MANIFEST.json          (sorted, deterministic)
               └── write embed/MANIFEST.inputs        (what it was made from)
@@ -32,8 +32,8 @@ dependencies whose trees the emitter reads (each the tree
 `third_party/dependencies.json` names, populated into the store by
 `cmake/SCEThirdParty.cmake`, docs/adr/0176), and the tools. `package_embed.sh`
 has it copy the headers, and the emitter takes the headers to parse and clang's
-flags from it, so the files copied, the files parsed and the files the stamp
-records are one list.
+flags from it and has it write the manifest and the stamp, so the files copied,
+the files parsed and the files the stamp records are one list.
 
 The headers are parsed as many at once as the run may use cores
 (`scripts/lib/sce_build_jobs.sh`: what bx granted the action; `JOBS`
@@ -63,41 +63,49 @@ The step packages into a scratch directory and works there. The label fields
 the manifest is unchanged the committed bytes are kept. The emitter needs
 `clang++-19`, which every build machine has.
 
-**A scan that would read nothing new is not run.** The landing queue runs this
-step on every candidate that reaches the generator, and most leave every public
-header as it was. So the step first asks `scripts/embed_manifest.py unmoved`,
-which answers from the stamp, embed/MANIFEST.inputs:
+**Only the headers a scan would read otherwise are scanned.** The landing queue
+runs this step on every candidate that reaches the generator, and most leave
+nearly every public header as it was. So the step first asks
+`scripts/embed_manifest.py plan`, which answers from the stamp,
+embed/MANIFEST.inputs:
 
 | Line of the stamp | What it records |
 |---|---|
 | `<object id> <path>` | Each header, and each tool, by its content. |
 | `<archive SHA-256> third_party/dependencies.json#<name>` | Each dependency clang reads. |
 | `manifest <SHA-256>` | The manifest those gave, label fields aside. |
-| `scan <SHA-256> <clang>` | For each clang that gave it, all that clang read. |
+| `scan <SHA-256> <SHA-256> <header>` | Of a scan of the header: all that it read, and the declarations it gave. |
 
-The last is what no file of the repository says: the command the clang driver
-runs (its version, its target, every directory it searches, what a configuration
-file or `CPATH` added), the preprocessed text of every header, the bytes of
-every system header that text came from, and the Python of the tools. To compare
-it, clang preprocesses each header and parses none, which takes seconds. Where
-the inputs, the committed manifest and the scan are all as recorded, the step
-keeps the committed files and prints why:
+What a scan reads is no list kept by hand. It is what clang says: the command its
+driver runs (its version, its target, every directory it searches, what a
+configuration file or `CPATH` added), the header's preprocessed text, and the
+bytes of every file that text came from, with the tools that make the
+declarations and the Python they run in. To compare it, clang preprocesses each
+header and parses none, about three percent of the work of a scan.
+
+A header is left out of the scan where a recorded scan read the same, and the
+declarations the committed manifest holds of the files it opens have the digest
+of what that scan gave. The emitter scans the rest, and the manifest it writes is
+byte for byte that of a scan of every header. The step prints what it found:
 
 ```
-embed/MANIFEST.json kept without a scan: none of its 240 inputs moved, and what
-Ubuntu clang version 19.1.7 (...) reads here is what a recorded scan of them read
+embed/MANIFEST.json: 13 of 225 public header(s) to scan
+  2 input(s) moved: sce/include/generated/error_reason.h, sce/include/static/StaticExecutionEngine.h
+  13 are read by Ubuntu clang version 19.1.7 (...) here as no recorded scan of them read: ...
 ```
 
-Anything else is a scan, and the step prints what moved: an input, a clang no
-scan is recorded for, a system header, a manifest that is not the stamp's, or a
-stamp that is missing or cannot be read. A second clang that gives the same
-manifest is added to the stamp, so machines that carry different ones do not
-scan in turns; an input that moves starts the list again.
+A header with no recorded scan is scanned. So is every header where the stamp is
+missing or cannot be read, or the manifest is not the stamp's, and where the
+clang, its flags, a dependency's archive, the emitter or the filter changed. A
+second machine whose clang or system headers differ has lines of its own in the
+stamp, so machines do not scan in turns; a header that moves starts its list
+again, and so does a fifth line of one header.
 
-`SCE_EMBED_MANIFEST_SCAN=1` has the step scan whatever the stamp says, and
-leave the committed files as they are where the scan agrees with them. Nothing
-that judges the manifest takes its stamp's word: `regen-reproduces` sets it,
-and the drift guards below emit the manifest themselves.
+`SCE_EMBED_MANIFEST_SCAN=1` has the step scan every header whatever the stamp
+says, and leave the committed files as they are where the scan agrees with them.
+Nothing that judges the manifest takes its stamp's word: `regen-reproduces` sets
+it, and the drift guards below emit the manifest with no plan, which scans every
+header.
 
 ## Schema
 

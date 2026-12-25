@@ -11,8 +11,8 @@
 # `embed-vendor` does in CI. Whether it was emitted again after an input
 # moved costs nothing of the kind: its stamp, embed/MANIFEST.inputs, records
 # the git object id of each input and the SHA-256 of the manifest they gave,
-# and those of the tree this gate runs in are compared with it. The scans the
-# stamp records too, one for each clang that gave the manifest, are the
+# and those of the tree this gate runs in are compared with it. The scans of
+# each header the stamp records too, what one read and what it gave, are the
 # regeneration's to compare: this gate has no clang. The pre-commit hook runs
 # the same comparison over the index, so this is the backstop for a commit made
 # with the hook skipped.

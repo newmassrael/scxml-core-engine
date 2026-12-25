@@ -21,18 +21,26 @@
 #
 # Which headers are parsed, with which flags, and what the manifest was made
 # from are said by scripts/embed_manifest.py, which this script asks: the same
-# program that puts the headers into the package and that a landing asks
-# whether anything a scan reads has moved.
+# program that puts the headers into the package. It also makes the manifest of
+# what the scans gave. This script is the scan: clang and the filter, header by
+# header, as many at once as the run may use cores.
+#
+# Every header is scanned unless the caller hands over a plan (--planned), which
+# names the headers that read something no recorded scan read, and what the
+# others are proved to give (docs/adr/0097, the amendment of 2026-12-25). The
+# regeneration does; whatever judges the committed manifest does not.
 #
 # Usage:
-#   scripts/emit_embed_manifest.sh [-d EMBED_DIR]
-#   EMBED_DIR defaults to ./embed/ relative to the repo root.
+#   scripts/emit_embed_manifest.sh [-d EMBED_DIR] [--planned WORK]
+#   EMBED_DIR defaults to ./embed/ relative to the repo root. WORK is the
+#   directory `scripts/embed_manifest.py plan EMBED_DIR WORK` wrote.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 EMBED_DIR="${SCE_ROOT}/embed"
+WORK_DIR=""
 # Exported: scripts/embed_manifest.py asks the same clang what a scan reads.
 export CLANG="${CLANG:-clang++-19}"
 # shellcheck source=scripts/lib/sce_build_jobs.sh
@@ -44,9 +52,15 @@ while [[ $# -gt 0 ]]; do
             EMBED_DIR="$2"
             shift 2
             ;;
+        --planned)
+            WORK_DIR="$2"
+            shift 2
+            ;;
         -h|--help)
-            echo "Usage: $0 [-d EMBED_DIR]"
-            echo "  -d DIR   Embed package root (default: ./embed/)"
+            echo "Usage: $0 [-d EMBED_DIR] [--planned WORK]"
+            echo "  -d DIR          Embed package root (default: ./embed/)"
+            echo "  --planned WORK  Scan only the headers planned in WORK"
+            echo "                  (scripts/embed_manifest.py plan; default: all)"
             echo ""
             echo "Environment:"
             echo "  CLANG    C++ compiler with AST dump support (default: clang++-19)"
@@ -74,7 +88,6 @@ fi
 # the files below it by comparing the path clang prints with this one.
 EMBED_DIR="$(cd "${EMBED_DIR}" && pwd)"
 INCLUDE_DIR="${EMBED_DIR}/include"
-MANIFEST="${EMBED_DIR}/MANIFEST.json"
 FILTER="${SCRIPT_DIR}/_embed_manifest_filter.py"
 
 if [[ ! -f "${FILTER}" ]]; then
@@ -82,11 +95,11 @@ if [[ ! -f "${FILTER}" ]]; then
     exit 1
 fi
 
-# The headers to parse and the flags clang reads them with, as
-# scripts/embed_manifest.py names them, the one place that does: what it says
-# clang reads (the stamp) and what clang is given here cannot come apart. Read
-# into a variable first: a process substitution's failure is lost, and an empty
-# list would reach clang as no -I at all.
+# The flags clang reads a header with, as scripts/embed_manifest.py names them,
+# the one place that does: what it says clang reads (the stamp) and what clang
+# is given here cannot come apart. Read into a variable first: a process
+# substitution's failure is lost, and an empty list would reach clang as no -I
+# at all.
 #
 # The flags hold the include directories: the package's own, and the trees of
 # the dependencies a public header includes and the package does not carry,
@@ -96,12 +109,6 @@ fi
 # them here, once and before any header, is what fails where the store holds no
 # tree and may not download one (SCE_THIRD_PARTY_OFFLINE), with the command
 # that populates it.
-HEADERS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" headers "${EMBED_DIR}")"
-if [[ -z "${HEADERS_TEXT}" ]]; then
-    echo "ERROR: no headers found under ${INCLUDE_DIR}" >&2
-    exit 1
-fi
-mapfile -t HEADERS <<< "${HEADERS_TEXT}"
 CLANG_FLAGS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" clang-flags "${EMBED_DIR}")"
 mapfile -t CLANG_FLAGS <<< "${CLANG_FLAGS_TEXT}"
 
@@ -113,20 +120,30 @@ mapfile -t CLANG_FLAGS <<< "${CLANG_FLAGS_TEXT}"
 # number fixed low was what kept a machine from running out.
 JOBS="${JOBS:-$(sce_build_jobs_value)}"
 
-echo "Scanning ${#HEADERS[@]} headers with ${CLANG} (JOBS=${JOBS})..."
+# The plan: the headers to scan, one path below include/ to a line. Without one
+# from the caller, every header is planned for.
+if [[ -z "${WORK_DIR}" ]]; then
+    WORK_DIR="$(mktemp -d --suffix=.embed-manifest)"
+    trap 'rm -rf "${WORK_DIR}"' EXIT
+    python3 "${SCRIPT_DIR}/embed_manifest.py" plan "${EMBED_DIR}" "${WORK_DIR}" \
+        --jobs "${JOBS}" --every-header
+elif [[ ! -f "${WORK_DIR}/scan" ]]; then
+    echo "ERROR: ${WORK_DIR} holds no plan. scripts/embed_manifest.py plan writes one." >&2
+    exit 1
+fi
+mapfile -t HEADERS < "${WORK_DIR}/scan"
 
-TMP_WORK_DIR="$(mktemp -d --suffix=.embed-manifest)"
-TMP_LINES="$(mktemp --suffix=.jsonl)"
-trap 'rm -rf "${TMP_WORK_DIR}"; rm -f "${TMP_LINES}"' EXIT
+echo "Scanning ${#HEADERS[@]} header(s) with ${CLANG} (JOBS=${JOBS})..."
 
 # Each header is parsed standalone (one TU per header) and must compile
 # cleanly — see process_one's fail-fast block below. Aborting on clang
 # parse error keeps the manifest a pure function of the source headers
 # rather than the parse environment's system include path.
 #
-# Workers write per-header outputs into TMP_WORK_DIR so xargs -P >1 has no
-# shared-file race; the merge below appends in deterministic HEADERS order
-# so byte-output is identical to the prior serial implementation.
+# Workers write what each header gave into WORK_DIR/gave, a file for each, so
+# xargs -P >1 has no shared-file race and nothing depends on which ends first:
+# `embed_manifest.py write` takes the files of the headers planned for, sorts
+# their lines, and refuses a header whose file is not there.
 #
 # Its arguments are everything it reads: xargs starts a fresh `bash -c` for
 # each header, which inherits no variable that was not exported, and a path
@@ -140,13 +157,13 @@ process_one() {
     local filter="$3"
     local work_dir="$4"
     local clang_flags=("${@:5:$#-5}")
-    local header="${!#}"
+    local rel="${!#}"
 
-    local rel="${header#${include_dir}/}"
-    local key="${rel//\//__}"
-    local out_lines="${work_dir}/${key}.jsonl"
+    local header="${include_dir}/${rel}"
+    local out_lines="${work_dir}/gave/${rel}.jsonl"
     local clang_stderr
     clang_stderr="$(mktemp)"
+    mkdir -p "${out_lines%/*}"
     set +e
     # -H: clang writes the include tree to stderr (lines like
     # `. /path/to/header.h`). After a successful parse we scan that trace
@@ -232,96 +249,15 @@ process_one() {
 }
 export -f process_one
 
-printf '%s\0' "${HEADERS[@]}" \
-    | xargs -0 -n1 -P "${JOBS}" \
-        bash -c 'process_one "$@"' _ \
-            "${INCLUDE_DIR}" "${CLANG}" "${FILTER}" "${TMP_WORK_DIR}" \
-            "${CLANG_FLAGS[@]}"
+if (( ${#HEADERS[@]} > 0 )); then
+    printf '%s\0' "${HEADERS[@]}" \
+        | xargs -0 -n1 -P "${JOBS}" \
+            bash -c 'process_one "$@"' _ \
+                "${INCLUDE_DIR}" "${CLANG}" "${FILTER}" "${WORK_DIR}" \
+                "${CLANG_FLAGS[@]}"
+fi
 
-# Merge per-worker outputs in HEADERS order. The python merger below dedups
-# and sorts anyway, so order is not load-bearing — but preserving it keeps
-# the intermediate TMP_LINES diffable against the prior serial output.
-for header in "${HEADERS[@]}"; do
-    rel="${header#${INCLUDE_DIR}/}"
-    key="${rel//\//__}"
-    if [[ -s "${TMP_WORK_DIR}/${key}.jsonl" ]]; then
-        cat "${TMP_WORK_DIR}/${key}.jsonl" >> "${TMP_LINES}"
-    fi
-done
-
-# Collapse per-header lines into the final manifest with deterministic
-# ordering; python handles unicode + sort_keys canonicalisation.
-python3 - "${TMP_LINES}" "${MANIFEST}" "${EMBED_DIR}" "${CLANG}" << 'PY'
-import json
-import os
-import subprocess
-import sys
-
-tmp_lines, manifest_path, embed_dir, clang_bin = sys.argv[1:5]
-
-lines = []
-with open(tmp_lines, encoding="utf-8") as fh:
-    for line in fh:
-        line = line.strip()
-        if line:
-            lines.append(line)
-
-# Each line is already canonical JSON (sort_keys=True). String-level
-# dedup + sort yields the same ordering as parse+sort-by-tuple but
-# without relying on dict ordering.
-unique_sorted = sorted(set(lines))
-symbols = [json.loads(s) for s in unique_sorted]
-
-# Always [] by construction: process_one fails-fast on any non-self-contained
-# header, so emit only reaches this point when every header parsed cleanly.
-# The field is kept in the manifest for sce-embed-manifest.v1 schema
-# stability — consumers checking schema compliance would break if we
-# removed the key, and the [] value is unambiguous.
-parse_errors = []
-
-# embed_version: reuse embed/VERSION.txt if packaged, else fall back to "unknown".
-version_path = os.path.join(embed_dir, "VERSION.txt")
-embed_version = "unknown"
-if os.path.exists(version_path):
-    with open(version_path, encoding="utf-8") as fh:
-        embed_version = fh.read().strip() or "unknown"
-
-# clang_version: include the compiler identity so consumers can tell whether
-# a manifest diff reflects API drift or a toolchain upgrade.
-try:
-    cv = subprocess.run(
-        [clang_bin, "--version"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()[0].strip()
-except Exception:
-    cv = "unknown"
-
-manifest = {
-    "schema": "sce-embed-manifest.v1",
-    "embed_version": embed_version,
-    "clang_version": cv,
-    "symbol_count": len(symbols),
-    "non_self_contained_headers": parse_errors,
-    "symbols": symbols,
-}
-
-with open(manifest_path, "w", encoding="utf-8") as fh:
-    json.dump(manifest, fh, indent=2, sort_keys=True, ensure_ascii=False)
-    fh.write("\n")
-
-print(f"Wrote {manifest_path} ({len(symbols)} symbols, "
-      "all headers self-contained)")
-PY
-
-# What this manifest was made from, beside it: what a commit is checked against
-# and what a landing compares before it scans (scripts/embed_manifest.py,
+# The manifest, and beside it the stamp of what it was made from: what a commit
+# is checked against, and what the next plan compares (scripts/embed_manifest.py,
 # scripts/gates/embed-manifest-stamp.sh, scripts/regen_all_committed_trees.sh).
-# It names the files of this source tree, so it is refused for a package whose
-# headers are not this tree's. It is written whole and then given its name, so a
-# failure here leaves no part of one.
-python3 "${SCRIPT_DIR}/embed_manifest.py" stamp "${EMBED_DIR}" --jobs "${JOBS}" \
-    > "${EMBED_DIR}/MANIFEST.inputs.new"
-mv "${EMBED_DIR}/MANIFEST.inputs.new" "${EMBED_DIR}/MANIFEST.inputs"
-echo "Wrote ${EMBED_DIR}/MANIFEST.inputs"
+python3 "${SCRIPT_DIR}/embed_manifest.py" write "${EMBED_DIR}" "${WORK_DIR}"

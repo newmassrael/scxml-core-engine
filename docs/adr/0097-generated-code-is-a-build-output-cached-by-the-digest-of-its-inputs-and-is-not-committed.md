@@ -1356,7 +1356,7 @@ those headers, and most leave that header as it was. This amendment is about the
 - **Not taken: a scan of only the headers whose own inputs moved.** A public header is read by three of the 225 at the
   median and by 70 at most, so this would shorten a scan further. It needs what each header gave the manifest kept
   beside what it read, since the manifest holds only their union: one more committed file. It waits for a measurement
-  of the scan on the cores the action is granted.
+  of the scan on the cores the action is granted. Taken a day later (amendment of 2026-12-25).
 - **What holds it.** `the-embed-manifest-is-kept-only-where-a-scan-would-agree` of the registry's self-test moves each
   thing a scan reads, one at a time, in a small tree with a stand-in for clang, and requires a scan that names it; it
   holds the step to its order, the two gates to a scan, and the action's inputs to every file the package carries.
@@ -1387,6 +1387,77 @@ answers for, as the oracles above are, and a queue can write the statement but n
   queue holds that tree. It writes the module there, and the gate judges what it wrote.
 
 *Rollback*: revert the check in `pre-push`, which leaves the gate to refuse such a commit in the queue, as before.
+
+## Amendment (2026-12-25): a landing scans the public headers whose scan would read something else
+
+The amendment of 2026-12-24 runs no scan where nothing a scan reads has moved, and every scan where anything has. Item
+1027 took 2,017 s, of which the derive took 1,338 s and `regen-embed-manifest` 937 s. Emitting the manifest was 556 s
+of that: 225 headers parsed one at a time, because two of them had moved. Item 1025 paid 515 s the same way. Thirteen of
+the 225 read either of the two headers item 1027 moved. This amendment is about the other 212.
+
+- **The decision.** The step asks clang what a scan of each header would read, and scans the headers for which no
+  recorded scan read the same. What the others declare is taken from the committed manifest, where the stamp proves that
+  it is what their scans gave. The manifest written is byte for byte that of a scan of every header.
+- **What one scan reads is what clang says it reads.** For each header: its preprocessed text with the macros, and the
+  bytes of every file that text came from, the package's, the dependencies' and the system's alike; and, common to all,
+  the driver's command, the Python, the archives of the dependencies and the three tools that make declarations of it,
+  the emitter, the filter and `scripts/embed_manifest.py`. One digest of all of it is the header's *reading*. So a
+  header is scanned again where a file it opens moved, where it opens another set of files, or where it is new; and
+  another clang, flag, filter, emitter or dependency tree has every header scanned. The other tools the stamp names
+  (`package_embed.sh`, `sce_base_sources.cmake` and the two that find a dependency's tree) decide what lies there to
+  be read, which the readings show, so an edit of one scans nothing by itself.
+- **What a header not scanned declares is proved, not attributed.** The manifest is a union and does not say which scan
+  gave a line. That a scan gives everything the manifest holds of the files it opened was so of each of 125 headers
+  sampled, the ten that open most among them, and it need not be. A file can declare more where its includer defined a
+  macro first. A struct whose constructor is `= default` is recorded with `noexcept` by the scans that use one and
+  without it by the others, since clang works that out at the first use. Then the union holds a line that other
+  includers never gave. So the stamp keeps beside each reading the digest of what that scan gave. A header is left out
+  of the scan only where the manifest's lines of the files it opens have that digest. The union of what is proved and
+  what is scanned is therefore that of all the scans, and a declaration that no scan gives any more, of a header that
+  went away or of a macro that did, is in no part of it.
+- **What that costs where it fails.** A header whose lines cannot be proved is scanned on every run, and the plan names
+  it: slower, and never wrong. The remedy is in the header the variants are of, by saying `noexcept` where it is
+  `= default`, and the manifest shows which, since it holds the struct twice. It holds none twice today.
+- **Why a digest and not the lists.** The lists of what each scan gave would answer without the proof. They are the
+  union over again for each header, up to 395 of the 961 symbols for one, and an index into the manifest moves with
+  every symbol before it. The digest moves only with what the header itself reads and declares.
+- **clang is asked about every header, every time.** It costs 19 s of processor time for the 225 on a workstation, 0.08
+  s a header, where a scan takes about 2.5 s a header: three percent. A closure kept from the last run would save that
+  and miss what moved no file in it, a header that appears where an `__has_include` or the search order finds it before
+  the one recorded. It is asked before the scan, so a file that moves under the scan is recorded as it was, and the
+  next run scans for it.
+- **What it should cost.** The thirteen headers of item 1027 are 13% of the scan, estimated from the size of their
+  preprocessed text, which followed the time of 26 scans with a correlation of 0.97. By the same estimate
+  the readers of one header are 2% of a scan at the median and 56% at most (`core/EventOrigin.h`, which 70 headers
+  read). Not measured when this was written: a landing with it. The landing of this change scans every header once,
+  since the stamp before it proves nothing.
+- **What has every header scanned.** A stamp that is missing, cut short, of a merge, or of the form before this one; a
+  manifest that is not the one its stamp was written with; a package whose headers are not this tree's; and
+  `SCE_EMBED_MANIFEST_SCAN`. A header clang cannot preprocess is scanned, which is where the emitter refuses it.
+- **Alone, each header still compiles.** The emitter stops at a header that does not, or that resolves through
+  `/usr/local/include`, and writes no stamp, so a recorded scan passed both. One that would read the same bytes from the
+  same paths passes both again.
+- **What the whole scan still judges.** Two lanes, on pushes to main and after the landing, as before.
+  `regen-reproduces` runs the step with `SCE_EMBED_MANIFEST_SCAN=1` on every push; `embed-vendor` runs the emitter with
+  no plan, once for the drift and once for the lag, where its paths moved. The first now judges the stamp's proofs too:
+  where its scan read what a recorded one read and gave something else, it writes that, and the lane is red.
+- **The stamp as a committed file.** One line for a header and a scan known of it, in the order of the headers: 225
+  lines and 36 KB beside the 20 KB of the inputs. A landing rewrites the lines of the headers it scanned. The queue
+  writes the file, so a branch does not carry it; two that did would meet in the line of a header both moved, and in the
+  manifest's. Machines whose clang, system headers or Python differ each have a line of their own. Where a file
+  of the repository a header opens has moved, the others' lines of that header go, and of no other, so machines that
+  take turns scan again only what moved. A header keeps four lines at most and then starts again, so upgrades of the
+  machines do not add up. A line says what a scan that read this gave, which stays true, so one that no machine reads
+  any more can cost only its place.
+- **What holds it.** `the-embed-manifest-is-kept-only-where-a-scan-would-agree` of the registry's self-test moves each
+  thing a scan reads, one at a time, in a small tree with a stand-in for clang. It holds the headers scanned to exactly
+  those that read it, and the bytes to those of a scan of every header, and it runs the emitter both ways.
+
+What the amendment of 2026-12-24 chose not to cover stays so: the clang is known by the version it prints, and the shell
+that runs the emitter is not recorded.
+
+*Rollback*: revert, and the next landing scans every header, since a stamp of this form is none to the program before
+it. For one run, `SCE_EMBED_MANIFEST_SCAN=1` does the same without a revert.
 
 ## References
 

@@ -321,13 +321,17 @@ step_forge_goldens() {
 # committed bytes are kept, as every other step keeps a file it writes with
 # the same content (`settle`).
 #
-# A scan is minutes and runs on every landing that reaches the generator, whose
-# new build most often writes the tree below as it was. So the step first asks,
-# once that tree is written, whether a scan would read anything the committed
-# manifest was not made from (`unmoved`, which has clang read every header and
-# parse none), and where it would not, keeps the committed files and says why.
-# Whatever that program does not know to be unmoved is scanned, itself failing
-# included. `SCE_EMBED_MANIFEST_SCAN=1` asks for the scan whatever it knows;
+# A scan of every header is minutes, and runs on every landing that reaches the
+# generator, whose new build most often writes the tree below as it was. So the
+# step first asks, once that tree is written, which headers a scan would read
+# otherwise than the scans the committed stamp records (`plan`, which has clang
+# read every header and parse none), and scans those: none, where nothing a scan
+# reads moved. What the others declare is taken from the committed manifest,
+# where the stamp proves that it is what their scans gave, so the manifest
+# written is byte for byte that of a scan of every header (docs/adr/0097, the
+# amendment of 2026-12-25). A header that is not proved is scanned, and a stamp
+# that is missing or cannot be read proves none. `SCE_EMBED_MANIFEST_SCAN=1`
+# has every header scanned whatever the stamp says;
 # scripts/gates/regen-reproduces.sh sets it, since a gate that judges the
 # committed manifest cannot take the manifest's own word.
 #
@@ -337,21 +341,22 @@ step_forge_goldens() {
 # step reads nothing another step writes (ADR 0097, amendment of 2026-11-17,
 # "The C++ engines' tree").
 step_embed_manifest() {
-    local scratch jobs
+    local scratch work jobs
     require_codegen
     stage "C++ engines' standard engine tree"
     "$CODEGEN" materialize runtime-cpp --into "$REPO_ROOT" --replace
 
-    stage "Asking whether a scan would read anything the embed manifest was not made from"
+    stage "Asking which public headers a scan would read otherwise than the recorded scans"
     scratch="$(mktemp -d --suffix=.embed)"
+    work="$(mktemp -d --suffix=.embed-scan)"
     jobs="$(sce_build_jobs_value)"
     "$REPO_ROOT/scripts/package_embed.sh" -o "$scratch" --skip-manifest >/dev/null
-    if ! python3 scripts/embed_manifest.py unmoved "$scratch" --jobs "$jobs"; then
-        stage "Emitting the embed manifest and its stamp (clang-19)"
-        JOBS="$jobs" "$REPO_ROOT/scripts/emit_embed_manifest.sh" -d "$scratch"
-        python3 scripts/embed_manifest.py settle "$scratch"
-    fi
-    rm -rf "$scratch"
+    python3 scripts/embed_manifest.py plan "$scratch" "$work" --jobs "$jobs"
+
+    stage "Scanning those headers, and emitting the embed manifest and its stamp (clang-19)"
+    JOBS="$jobs" "$REPO_ROOT/scripts/emit_embed_manifest.sh" -d "$scratch" --planned "$work"
+    python3 scripts/embed_manifest.py settle "$scratch"
+    rm -rf "$scratch" "$work"
 }
 
 # ── formal-models: the models of documents over Appendix D ───
