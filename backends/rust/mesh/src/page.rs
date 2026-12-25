@@ -59,7 +59,7 @@ use crate::key::key_in;
 use crate::link::{deliver, LinkEvent};
 use crate::outbound::Attempts;
 use crate::peers::{KeyFrom, Machine, PeerLink, Receipt, Subscribed};
-use crate::rpc::uuid_text;
+use crate::rpc::{uuid_text, uuid_v7};
 use crate::served::{ServedMachine, TICKS_PER_RUN};
 
 /// The most rounds one input takes of what the endpoint tells the machine and the machine sends
@@ -282,12 +282,9 @@ impl Environment for PageClock {
         drawing.update(self.seed);
         drawing.update(self.drawn.to_be_bytes());
         let random = drawing.finalize();
-        let mut id = [0u8; 16];
-        id[..6].copy_from_slice(&self.time.wall_ms().to_be_bytes()[2..]);
-        id[6..].copy_from_slice(&random[..10]);
-        id[6] = 0x70 | (id[6] & 0x0f);
-        id[8] = 0x80 | (id[8] & 0x3f);
-        id
+        let mut drawn = [0u8; 16];
+        drawn[6..].copy_from_slice(&random[..10]);
+        uuid_v7(self.time.wall_ms(), drawn)
     }
 
     fn jitter_draw(&mut self) -> i64 {
