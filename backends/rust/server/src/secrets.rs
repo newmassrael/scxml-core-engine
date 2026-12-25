@@ -64,6 +64,15 @@ pub(crate) fn key(
     }
 }
 
+/// A token of printed characters, the white space around it left out: what is written to a file by
+/// hand ends with a line's end.
+pub(crate) fn token(source: &SecretSource, what: &str) -> Result<Zeroizing<String>, Refusal> {
+    let held = held(source, what)?;
+    std::str::from_utf8(&held)
+        .map(|text| Zeroizing::new(text.trim().to_string()))
+        .map_err(|_| Refusal::new(exit::CONFIG, format!("{what} is no text")))
+}
+
 /// A key of any length, in hexadecimal digits.
 pub(crate) fn key_of_any_length(
     source: &SecretSource,
@@ -89,6 +98,18 @@ mod tests {
         let path = directory.join("key");
         secret_file::create(&path, "the key", contents).expect("a key of its owner's");
         (directory, SecretSource::File(path))
+    }
+
+    /// Red if a token keeps the end of the line it is written on, which no request carries.
+    #[test]
+    fn a_token_is_the_text_of_its_file_without_the_space_around_it() {
+        let (directory, source) = written("token", b"abc-1\n");
+        assert_eq!(*token(&source, "the token").expect("a token"), "abc-1");
+        std::fs::remove_dir_all(directory).expect("the scratch directory");
+        let (directory, source) = written("bytes", &[0xff, 0xfe]);
+        let refused = token(&source, "the token").expect_err("bytes that are no text");
+        assert_eq!(refused.status(), exit::CONFIG);
+        std::fs::remove_dir_all(directory).expect("the scratch directory");
     }
 
     /// A key is taken raw or spelled, and one of another length is refused with no byte of it said.

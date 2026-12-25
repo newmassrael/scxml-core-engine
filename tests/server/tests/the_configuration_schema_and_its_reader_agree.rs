@@ -17,7 +17,7 @@ use std::path::Path;
 
 use jsonschema::{Draft, JSONSchema};
 use sce_rust_server::configuration::Configuration;
-use sce_rust_server::declaration::{Declaration, HttpsAuthenticator, KeyPinning};
+use sce_rust_server::declaration::{Accepts, Declaration, HttpsAuthenticator, KeyPinning};
 use sce_server_suite::servers;
 use serde_json::{json, Map, Value};
 
@@ -56,9 +56,6 @@ fn whole(declared: &Declaration) -> Value {
         let mut stated = json!({
             "address": "127.0.0.1:0",
             "certificate": { "chain": "chain.pem", "key": "key.pem" },
-            "base_path": "/base",
-            "max_exchanges": 10,
-            "max_exchanges_per_client": 2,
             "max_connections": 20,
             "max_connections_per_address": 4,
             "retry_after_ms": 100,
@@ -66,12 +63,26 @@ fn whole(declared: &Declaration) -> Value {
             "header_timeout_ms": 1000,
             "body_timeout_ms": 1000,
         });
-        if listener.authenticator == HttpsAuthenticator::Mtls {
-            stated["client_authorities"] = json!("clients.pem");
-            stated["certificates"] = json!({ "client": key });
-        }
-        if listener.key_pins == Some(KeyPinning::Registered) {
-            stated["registered_keys"] = json!({ "client": key });
+        match listener.accepts {
+            Accepts::Https {
+                authenticator,
+                key_pins,
+            } => {
+                stated["base_path"] = json!("/base");
+                stated["max_exchanges"] = json!(10);
+                stated["max_exchanges_per_client"] = json!(2);
+                if authenticator == HttpsAuthenticator::Mtls {
+                    stated["client_authorities"] = json!("clients.pem");
+                    stated["certificates"] = json!({ "client": key });
+                }
+                if key_pins == Some(KeyPinning::Registered) {
+                    stated["registered_keys"] = json!({ "client": key });
+                }
+            }
+            Accepts::HttpApi => {
+                stated["tokens"] = json!([secret, { "variable": "NEW_TOKEN" }]);
+                stated["max_requests"] = json!(10);
+            }
         }
         listeners.insert(listener.listen.to_string(), stated);
     }

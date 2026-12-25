@@ -143,7 +143,7 @@ Not built, and a server must not count on them:
   of work). The pull is held by the suite above and the call made for an entry by tests of the Rust backend, each alone;
   nothing holds the two together in one deployment.
 - What a generated server does not do, each refused where the program is generated (section 2.6): a server in another
-  language than Rust; a machine that takes its peers over another transport than `https` and the store, or dials one; one
+  language than Rust; a machine that takes its peers over another transport than `https`, `http_api` and the store, or dials one; one
   that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script
   engine, samples an input at each turn, calls a function of its host outside a seam, or reads the person an instance
   acts for or a value its opener gives. A program written by hand can serve these.
@@ -198,6 +198,7 @@ Not built, and a server must not count on them:
 | The audit log's two passes: retention on the program's schedule (`ReferenceHost::audit_retain(now_ms)`, which deletes each stream's segments older than its `retain_days`), and the signature of every stream's head at the orderly stop (`ReferenceHost::audit_stop(now_ms)`) | the host | section 4.1; `docs/SCE_HOST_FEATURES.md` section 15 | deploy.yaml: `servers.<name>.audit.<stream>.retain_days`; the program retains at its start and once a day, and signs at its stop |
 | For a machine that calls a seam that waits, what runs its calls: a `SeamCallRunner`, `SeamCallThreads::runner()` of threads the program keeps for as long as it keeps the pool; and a waker on the engine's inbox (`Engine::inbox`, `EngineInbox::wake_with`) that runs the session's key when an answer arrives, which no moment `Pool::next_wake_ms` names. A machine given no runner raises `error.execution` where the call starts | each session's engine, `Engine::serve_seam_calls` in `SessionHost::register` | ADR 0243, D1; docs/SCE_SEAMS.md section 3.7; `served.rs`, module documentation | deploy.yaml: `servers.<name>.seam_threads`; the program wakes the session |
 | The numbers of the named bounds the machine's build resolved, read from the machine's `<Machine>Limits` | `ReferenceHost::set_named_bounds` | section 11 | the build: its `--limit`s, written into the program |
+| For a machine reached over `http_api`, its door (`sce_rust_mesh::http_api::Door`), the tokens its client is taken with, and the word to the pool that the client is ready to be answered (`Pool::peer_ready`, once) | `DoorSettings::on`, `Door::observed` | SCE_MESH.md section 23.4 | deploy.yaml: the binding; configuration: `listeners.<listen>.tokens` |
 | The adapter of the metrics port, and the route its exposition is served on; the readiness and liveness checks | `HttpsServer::observed`, `Pool::observed`, `ReferenceHost::set_metrics` | section 10 | configuration: `metrics.address`; without it nothing is served |
 
 `PoolConfig::renew_every_ms` must be above zero and below `lease_ttl_ms`; `Pool::new` refuses any other pair
@@ -528,8 +529,9 @@ machines ask for it, so a key that does nothing is refused as one left out is:
 | `seam_threads` | a call of a seam waits | how many such calls run at once |
 
 A machine is served by one server, a server's machines are of one device, and processes of one server share its store
-(section 6). One address leads to one machine, whose bindings on it name one `authenticator`, one `sign` and one
-`fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
+(section 6). A server takes a machine's peers over `https`, another system's client over `http_api` (SCE_MESH.md
+section 23), each on an address of its own, and other machines over the store. One address leads to one machine, whose
+`https` bindings on it name one `authenticator`, one `sign` and one `fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
 `install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine that publishes values
 (`subscribable:`) is served from a store left clear, and neither it nor one that accepts an open machine is also bound
 over the store: the library's pools do not join those parts.
@@ -567,13 +569,16 @@ program reads it once at its start, from the JSON file its one argument names:
 | `owner` | always | the name the process holds its leases under: one no other process of the store uses, and the same at each start (section 4) |
 | `store` | always | the store's file |
 | `key_encryption_key` | the server holds a key ring: its store is sealed, a binding names `sign`, or a machine makes, imports, derives, exports or retires a key or appends to the audit log | where the key is kept |
-| `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1 |
+| `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1. For an address of `http_api`, `tokens` beside `address` and `certificate`: where each token its client is taken with is kept, at least one; and `max_requests`, the most requests in flight at once, with the settings of section 2.1 that bound connections and time |
 | `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
 | `keys` | as wished, when a binding names `sign` or a machine signs, verifies, seals, opens, tags or derives | the keys the documents name by id: `signing`, `symmetric` and `mac`, each where a secret is kept, and `trust`, each set a list of `id` and `public_key` |
 | `seams.<name>` | as wished, for each seam | what its world is opened from, as the world reads it; `null` where it is left out |
 
 - **No secret is in the file.** A member that needs one says where it is: `{"file": <path>}`, a file its owner alone may
   read, or `{"variable": <name>}`, an environment variable. A key is its 32 bytes, or their 64 hexadecimal digits.
+- **A token of an `http_api` address** is the text of its file or variable without the white space around it, printed ASCII
+  characters without a space. Several stand at once, and a request is taken with any of them: to change one, add the new
+  one, start the server again, give the client the new one, and take the old one out.
 - **A path** that is not absolute is taken from the directory of the file.
 - **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
   leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against

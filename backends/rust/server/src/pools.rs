@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! A machine's keyed pool behind the parts of a server every machine shares: what the https
-//! binding hands it ([`Edge`]), where its sessions send ([`Outgoing`]), and the threads that keep
-//! its time ([`Keeper`]).
+//! A machine's keyed pool behind the parts of a server every machine shares: what the `https` and
+//! the `http_api` bindings hand it ([`Edge`], [`ApiEdge`]), where its sessions send
+//! ([`Outgoing`]), and the threads that keep its time ([`Keeper`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use sce_rust_mesh::endpoint::{Transport, TransportFailure};
 use sce_rust_mesh::health::Health;
+use sce_rust_mesh::http_api::{Answers, ApiHost, Failed};
 use sce_rust_mesh::https::server::{
     Durability, Judgement, Listening, MailboxTransport, ServerHost,
 };
@@ -36,20 +37,45 @@ const REST: u32 = 4;
 /// renewed within a tenth of the period after it is due.
 const LOOKS: u32 = 10;
 
-/// Where the sessions of a machine send: the mailboxes of each address the machine accepts its
-/// peers on. What they send over the store the pool appends to the store itself.
+/// How what a session sends leaves by one address the machine is reached at.
+pub(crate) enum Way {
+    /// The mailboxes of the clients the bindings of the address admit.
+    Https(Arc<Listening>, MailboxTransport),
+    /// The answers to the one peer of the address's `http_api` binding, by its name.
+    HttpApi(String, Answers),
+}
+
+impl Way {
+    /// Whether `peer` is reached by it.
+    fn leads_to(&self, peer: &str) -> bool {
+        match self {
+            Way::Https(listening, _) => listening.admits(peer),
+            Way::HttpApi(client, _) => client == peer,
+        }
+    }
+
+    fn transport(&mut self) -> &mut dyn Transport {
+        match self {
+            Way::Https(_, mailboxes) => mailboxes,
+            Way::HttpApi(_, answers) => answers,
+        }
+    }
+}
+
+/// Where the sessions of a machine send: the way of each address the machine is reached at. What
+/// they send over the store the pool appends to the store itself.
 pub(crate) struct Outgoing {
-    pub(crate) ways: Vec<(Arc<Listening>, MailboxTransport)>,
+    pub(crate) ways: Vec<Way>,
     #[cfg(feature = "failpoints")]
     pub(crate) watched: Option<Arc<crate::failpoints::Failpoints>>,
 }
 
 impl Outgoing {
-    fn way(&mut self, peer: &str) -> Result<&mut MailboxTransport, TransportFailure> {
+    fn way(&mut self, peer: &str) -> Result<&mut dyn Transport, TransportFailure> {
         self.ways
             .iter_mut()
-            .find(|(listening, _)| listening.admits(peer))
-            .map(|(_, mailboxes)| mailboxes)
+            .find(|way| way.leads_to(peer))
+            .map(Way::transport)
             .ok_or_else(|| TransportFailure {
                 retryable: false,
                 message: Some(format!("no address of this server is bound to {peer}")),
@@ -61,7 +87,7 @@ impl Outgoing {
     fn sending(
         &mut self,
         peer: &str,
-        send: impl FnOnce(&mut MailboxTransport) -> Result<(), TransportFailure>,
+        send: impl FnOnce(&mut dyn Transport) -> Result<(), TransportFailure>,
     ) -> Result<(), TransportFailure> {
         #[cfg(feature = "failpoints")]
         let point = self.watched.as_ref().map(|watched| watched.before_send());
@@ -76,7 +102,7 @@ impl Outgoing {
 
 impl Transport for Outgoing {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.sending(peer, |mailboxes| mailboxes.transmit(peer, bytes))
+        self.sending(peer, |way| way.transmit(peer, bytes))
     }
 
     fn transmit_attempt(
@@ -85,9 +111,7 @@ impl Transport for Outgoing {
         bytes: &[u8],
         attempts: Attempts,
     ) -> Result<(), TransportFailure> {
-        self.sending(peer, |mailboxes| {
-            mailboxes.transmit_attempt(peer, bytes, attempts)
-        })
+        self.sending(peer, |way| way.transmit_attempt(peer, bytes, attempts))
     }
 
     fn transmit_to(
@@ -96,7 +120,7 @@ impl Transport for Outgoing {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.sending(peer, |mailboxes| mailboxes.transmit_to(peer, member, bytes))
+        self.sending(peer, |way| way.transmit_to(peer, member, bytes))
     }
 }
 
@@ -321,6 +345,45 @@ impl ServerHost for Edge {
     }
 }
 
+/// The host of a door of the `http_api` binding (SCE_MESH.md section 23.4): [`Edge`], and what the
+/// door is of, for the lines it is told in.
+pub(crate) struct ApiEdge {
+    pub(crate) machine: &'static str,
+    /// The client, by the name the machine answers it under.
+    pub(crate) peer: String,
+    pub(crate) edge: Edge,
+}
+
+/// What a request that failed on the server's side is told as, of the machine `machine`: the status
+/// and the reason, and nothing the client sent.
+fn failure_of(machine: &str, failed: &Failed) -> (Level, String) {
+    match failed {
+        Failed::Answered { status } => (
+            Level::Warning,
+            format!("{machine}: a request over HTTP was answered {status} by the machine"),
+        ),
+        Failed::Unsayable { reason } => (
+            Level::Error,
+            format!(
+                "{machine}: a request over HTTP was answered 500, since the machine's answer is \
+                 none HTTP can say: {reason}"
+            ),
+        ),
+    }
+}
+
+impl ApiHost for ApiEdge {
+    fn deliver(&self, request: Vec<u8>) -> Durability {
+        let events = vec![LinkEvent::Received(self.peer.clone(), request)];
+        self.edge.take(events, None)
+    }
+
+    fn failed(&self, failed: Failed) {
+        let (level, line) = failure_of(self.machine, &failed);
+        observe::note(level, &line);
+    }
+}
+
 /// How often a machine's time is kept, as its deployment declares it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Timing {
@@ -480,6 +543,29 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex, PoisonError};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// A line of a failed request names the machine, the status and the reason, and no more is told
+    /// of it. Red if a machine's own `5xx` is told as an answer nobody could be given.
+    #[test]
+    fn a_request_that_failed_is_a_line_of_its_machine() {
+        let (level, line) = failure_of("directory", &Failed::Answered { status: 507 });
+        assert_eq!(level, Level::Warning);
+        assert_eq!(
+            line,
+            "directory: a request over HTTP was answered 507 by the machine"
+        );
+        let (level, line) = failure_of(
+            "directory",
+            &Failed::Unsayable {
+                reason: "its status is 99".to_string(),
+            },
+        );
+        assert_eq!(level, Level::Error);
+        assert!(
+            line.starts_with("directory: ") && line.ends_with(": its status is 99"),
+            "{line}"
+        );
+    }
 
     /// The one peer of the sessions these tests keep.
     const CLIENT: &str = "client";
