@@ -21783,7 +21783,7 @@ mod tests {
                 ExprError::OptionalReadUnproven {
                     optional: "due".into(),
                     read: "due.value".into(),
-                    record: false,
+                    elem: crate::forge::types::OptionalElem::Str,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f884c356090d0840","code":"expression/optional-read-unproven","stage":"expression","spec":"SCE Accepted Subset §2.15","message":"due.value reads the value of due, which may be absent here: test it first (`due !== null` around the read), or read it with a default (`due ?? <value>`)","actual":"due.value"}"#,
@@ -21795,7 +21795,7 @@ mod tests {
                 ExprError::OptionalReadUnproven {
                     optional: "pick".into(),
                     read: "pick.value.title".into(),
-                    record: true,
+                    elem: crate::forge::types::OptionalElem::Record,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:efb627275943f7d4","code":"expression/optional-read-unproven","stage":"expression","spec":"SCE Accepted Subset §2.15","message":"pick.value.title reads the value of pick, which may be absent here: test it first (`pick !== null` around the read); a record has no default to read it with, so read a field of it only where that test holds","actual":"pick.value.title"}"#,

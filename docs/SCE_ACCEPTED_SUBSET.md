@@ -6729,8 +6729,9 @@ them), at a `<send idlocation>` naming it, and at a `<script>`, which ends them
 all; a loop keeps a fact proven before it only if nothing in its body ends it.
 Anywhere else a `.value` is `expression/optional-read-unproven`, placed at the
 read and naming the optional value and the two repairs, a test around the read or
-`??`; the record carries no `fix`, since the repair is the author's choice. An
-algorithm's body is judged by the same analysis before any backend renders it.
+`??` (the test alone for a record and for a JSON object of no schema, which take
+no default); the record carries no `fix`, since the repair is the author's choice.
+An algorithm's body is judged by the same analysis before any backend renders it.
 `sce-build/tests/an_optional_value_is_tested_read_and_compared.rs` and
 `sce-build/tests/a_value_is_proven_present_only_where_tested.rs` hold this.
 
