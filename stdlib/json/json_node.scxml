@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/json/json_node.scxml - one value of a JSON text (docs/adr/0238,
+  "Decided while building step 8", item 3). A text is the list of its values,
+  and a document that reads one a schema cannot say - its names are no
+  identifiers, or are given at run time - walks that list with `<foreach>`.
+
+  The order is the text's: a container stands before the values it holds, and
+  those before what follows the container. `path` is where the value stands,
+  from the root down: the name of a member as it is written, its escapes read,
+  and the place of an element in decimal digits, from 0. The root's path is
+  empty. A name of digits and a place are told apart by the kind of the node
+  that holds them. `text` is the value of a scalar: a string with its escapes
+  read, a number as it was written, `true` or `false`; it is empty for a
+  container and for `null`.
+
+  The list and the text say the same: a text read and written again differs in
+  white space and the spelling of an escape alone, and a list written and read
+  again in nothing. A list that is no text's - a value under a container that
+  is not open, a place that is not the next one, a name given twice - is
+  refused where it is written.
+
+  `json_name` and `json_text` are named bounds, which a build moves. A path
+  of 16 is one value of the deepest container a text may nest.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_node"
+       sce:event-name="json.node">
+  <sce:import kind="enum" src="json_kind.scxml" as="json_kind"/>
+  <datamodel>
+    <data id="path" sce:type="list&lt;string[json_name=256]&gt;[16]" sce:direction="in"/>
+    <data id="kind" sce:type="enum:json_kind" sce:direction="in"/>
+    <data id="text" sce:type="string[json_text=4096]" sce:direction="in"/>
+  </datamodel>
+</scxml>

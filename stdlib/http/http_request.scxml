@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/http/http_request.scxml - a request another system's client made of a
+  machine whose binding is `http_api` (SCE_MESH.md, "The HTTP API binding";
+  docs/adr/0238, "Decided while building step 8", item 2). The door has judged
+  what no document can: the path the binding serves, the token, the size of
+  the body and the rate. What the request means is the document's, which
+  answers each with `service.response.http`
+  (sce:std/http/http_answer.scxml). `_event.invokeid` is the request's id, 128
+  bits of the operating system's random source, so a document that needs an id
+  that was never given takes this one.
+
+  - `method`: as sent, which is with regard to case (RFC 9110, section 9.1);
+  - `path`: the segments of the target below the binding's `path`, each
+    percent-decoded. An empty segment is held as the empty text, so the target
+    `/Users/` is not `/Users`;
+  - `query`: the parameters in the order they were given;
+  - `if_match`, `if_none_match`: the entity tags of the header as they stand
+    in it (`"7"`, `W/"7"`), or the one text `*`; empty where the request has no
+    such header;
+  - `media_type`: type and subtype of the body in lower case, without
+    parameters; absent where the request states none;
+  - `at`: when the server took the request, in milliseconds of the Unix epoch;
+  - `body_read`: what became of the body, read as JSON whatever its media type
+    says; the document decides what a type it does not serve, or a body that is
+    no JSON, is answered;
+  - `body`: its values, empty unless `body_read` is `complete`.
+
+  The door refuses a request past the bounds of the other fields by itself
+  (`414` for the target, `431` for a header, `501` for the method), and tells
+  the document of a body past its own.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="http_request"
+       sce:event-name="service.request.http">
+  <sce:import kind="event-schema" src="http_parameter.scxml" as="HttpParameter"/>
+  <sce:import kind="enum" src="sce:std/json/json_read.scxml" as="json_read"/>
+  <sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>
+  <datamodel>
+    <data id="method" sce:type="string[16]" sce:direction="in"/>
+    <data id="path" sce:type="list&lt;string[http_segment=256]&gt;[http_segments=8]" sce:direction="in"/>
+    <data id="query" sce:type="list&lt;record:HttpParameter&gt;[http_parameters=16]" sce:direction="in"/>
+    <data id="if_match" sce:type="list&lt;string[http_tag=128]&gt;[http_tags=8]" sce:direction="in"/>
+    <data id="if_none_match" sce:type="list&lt;string[http_tag=128]&gt;[http_tags=8]" sce:direction="in"/>
+    <data id="media_type" sce:type="optional&lt;string[128]&gt;" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in"/>
+    <data id="body_read" sce:type="enum:json_read" sce:direction="in"/>
+    <data id="body" sce:type="list&lt;record:JsonNode&gt;[http_body_nodes=4096]" sce:direction="in"/>
+  </datamodel>
+</scxml>

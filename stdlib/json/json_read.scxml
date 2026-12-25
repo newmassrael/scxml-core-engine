@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/json/json_read.scxml - what became of a text that was to be read as
+  one JSON value (sce:std/json/json_node.scxml), which its reader says beside
+  the list of nodes. Only under `complete` does the list hold anything:
+
+  - `none`: there was no text;
+  - `complete`: the list holds every value of the text;
+  - `malformed`: the text is not one JSON value in UTF-8, holds an object that
+    gives a name twice, or holds the character U+0000, which no text of SCE
+    holds;
+  - `too_deep`: the text nests more than 16 containers;
+  - `too_large`: the text has more values than the list holds, or a name or a
+    scalar past the bound of its field.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="json_read" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="none" value="0"/>
+      <sce:variant name="complete" value="1"/>
+      <sce:variant name="malformed" value="2"/>
+      <sce:variant name="too_deep" value="3"/>
+      <sce:variant name="too_large" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

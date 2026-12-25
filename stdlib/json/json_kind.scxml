@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/json/json_kind.scxml - the kind of one value of a JSON text (RFC 8259,
+  section 3), which a node (sce:std/json/json_node.scxml) says beside its path:
+
+  - `object`, `list`: a container, whose values are the nodes after it that
+    stand under its path;
+  - `text`: a string, its escapes read;
+  - `number`: a number, in the spelling it was written in;
+  - `boolean`: `true` or `false`;
+  - `json_null`: `null`, a value of its own and not a value that is absent.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="json_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="object" value="0"/>
+      <sce:variant name="list" value="1"/>
+      <sce:variant name="text" value="2"/>
+      <sce:variant name="number" value="3"/>
+      <sce:variant name="boolean" value="4"/>
+      <sce:variant name="json_null" value="5"/>
+    </data>
+  </datamodel>
+</scxml>

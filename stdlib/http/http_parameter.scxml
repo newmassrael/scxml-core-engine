@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/http/http_parameter.scxml - one parameter of a request's query
+  (sce:std/http/http_request.scxml): its name and its value, each
+  percent-decoded, with `+` read as a space (the form encoding of a query's
+  `name=value` pairs). A parameter without `=` has the empty value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="http_parameter"
+       sce:event-name="http.parameter">
+  <datamodel>
+    <data id="name" sce:type="string[http_parameter_name=64]" sce:direction="in"/>
+    <data id="value" sce:type="string[http_parameter=2048]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -87,6 +87,12 @@ pub enum JsonError {
         /// The most containers the text may nest.
         bound: usize,
     },
+    /// The text holds more than `bound` values, the most its reader keeps
+    /// ([`parse_within`]).
+    TooMany {
+        /// The most values the text may hold.
+        bound: usize,
+    },
 }
 
 impl fmt::Display for JsonError {
@@ -98,6 +104,9 @@ impl fmt::Display for JsonError {
                 f,
                 "nested deeper than the {bound} levels a JSON text is read to"
             ),
+            JsonError::TooMany { bound } => {
+                write!(f, "more than the {bound} values this text may hold")
+            }
         }
     }
 }
@@ -120,11 +129,23 @@ pub fn parse(text: &str) -> Result<Value, JsonError> {
 /// to [`MAX_DEPTH`] and `above` more, so a value read where it stood is read
 /// where it was put.
 pub fn parse_around(text: &str, above: usize) -> Result<Value, JsonError> {
+    parse_within(text, MAX_DEPTH + above, usize::MAX)
+}
+
+/// [`parse`] for a text a stranger wrote: of at most `depth` containers one
+/// inside another and at most `values` values, each container and each scalar
+/// one. A text past either is refused where it passes it, before anything
+/// behind that place is read, so what a text costs is bounded by `values` and
+/// not by its length: an object's names are each compared with those before
+/// them.
+pub fn parse_within(text: &str, depth: usize, values: usize) -> Result<Value, JsonError> {
     let mut reader = Reader {
         text,
         at: 0,
         open: 0,
-        bound: MAX_DEPTH + above,
+        bound: depth,
+        read: 0,
+        values,
     };
     let value = reader.read_value()?;
     reader.skip_whitespace();
@@ -319,6 +340,10 @@ struct Reader<'a> {
     open: usize,
     /// The most it stands in.
     bound: usize,
+    /// The values it read or stands in.
+    read: usize,
+    /// The most it reads.
+    values: usize,
 }
 
 impl Reader<'_> {
@@ -352,6 +377,10 @@ impl Reader<'_> {
 
     fn read_value(&mut self) -> Result<Value, JsonError> {
         self.skip_whitespace();
+        if self.read >= self.values {
+            return Err(JsonError::TooMany { bound: self.values });
+        }
+        self.read += 1;
         match self.peek() {
             None => Err(Self::malformed("it ends where a value was expected")),
             Some('{') => self.within(Self::read_object),
@@ -749,6 +778,32 @@ mod tests {
             Err(JsonError::TooDeep {
                 bound: MAX_DEPTH + 1
             })
+        );
+    }
+
+    /// A text a stranger wrote is read to the values its reader keeps, each
+    /// container and each scalar one, and refused at the first past them
+    /// whatever stands behind it. Red if `Reader::read_value` counts only one
+    /// of the two kinds, or counts a value after it read it.
+    #[test]
+    fn a_text_is_read_to_as_many_values_as_its_reader_keeps() {
+        let text = r#"{"a":[1,2],"b":null}"#;
+        assert_eq!(parse_within(text, 2, 5), parse(text));
+        assert_eq!(
+            parse_within(text, 2, 4),
+            Err(JsonError::TooMany { bound: 4 })
+        );
+        assert_eq!(
+            parse_within("[1,2,not JSON", 1, 2),
+            Err(JsonError::TooMany { bound: 2 })
+        );
+        assert_eq!(
+            parse_within(text, 1, 5),
+            Err(JsonError::TooDeep { bound: 1 })
+        );
+        assert_eq!(
+            JsonError::TooMany { bound: 4 }.to_string(),
+            "more than the 4 values this text may hold"
         );
     }
 
