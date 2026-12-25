@@ -22,9 +22,10 @@ use sce_rust_tests::integration::static_datamodel::static_json_object_sm::{
     StaticJsonObjectPolicy,
 };
 
-/// One value in two spellings, and its canonical text.
+/// One value in two spellings, the name of a member among what they spell apart, and
+/// its canonical text.
 const SPELLED: [&str; 2] = [
-    r#"{ "x" : 1.0, "at" : [ 1E400, "\u0041" ] }"#,
+    r#"{ "\u0078" : 1.0, "at" : [ 1E400, "\u0041" ] }"#,
     r#"{"at":[10e399,"A"],"x":1}"#,
 ];
 const CANONICAL: &str = r#"{"at":[1e+400,"A"],"x":1}"#;

@@ -101,6 +101,14 @@
       "event": "item.said", "data": {"text": "{\"id\":1,\"extra\":{ \"\\u0079\" : 1.0, \"z\": [10e-1, -0] }}"},
       "expect": {"variables": {"item": {"id": 1, "extra": {"y": 1, "z": [1, 0]}, "note": null}, "why": null, "equal": 0, "errors": 9}} },
 
+    { "note": "a note that is null is a note left out: only inside an object is a null told apart from a member not said",
+      "event": "item.said", "data": {"text": "{\"id\":1,\"extra\":{\"y\":1,\"z\":[1,0],\"w\":null},\"note\":null}"},
+      "expect": {"variables": {"item": {"id": 1, "extra": {"w": null, "y": 1, "z": [1, 0]}, "note": null}, "why": null, "equal": 0, "errors": 9}} },
+
+    { "note": "the first text again",
+      "event": "item.said", "data": {"text": "{\"id\":1,\"extra\":{\"y\":1,\"z\":[1,0]}}"},
+      "expect": {"variables": {"item": {"id": 1, "extra": {"y": 1, "z": [1, 0]}, "note": null}, "why": null, "equal": 0, "errors": 9}} },
+
     { "note": "the object of the record is taken into the variable",
       "event": "item.taken",
       "expect": {"variables": {"held": {"y": 1, "z": [1, 0]}}} },
