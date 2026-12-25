@@ -27,6 +27,8 @@
 from __future__ import annotations
 
 import bisect
+import contextlib
+import functools
 import importlib.util
 import posixpath
 import re
@@ -38,6 +40,69 @@ from typing import NamedTuple
 from gate_table import SECCOMP_PROFILES, glob_to_regex
 
 
+# ── One reading of the tree ───────────────────────────────────────
+#
+# Everything derived here is derived from the tree a caller names, and one
+# process asks the same things of it over and over: each selection derives
+# every gate's trigger, and the registry's self-test makes some four hundred
+# of them. Until 2026-12-26 each asking went back to the files. The self-test
+# read the 60 workflows 35185 times, started `git ls-files` 3184 times and
+# looked for module declarations in 26557 readings of the Rust sources, and it
+# runs before every plan the landing queue makes.
+#
+# So a process that asks about one tree says so (`one_reading`), and what is
+# marked `read_once` is read of that tree once and handed out as a copy from
+# then on. It rests on one thing: that nothing writes to the tree while the
+# reading is open. A file written after it was read would be answered for as it
+# was. So:
+#   * a reading is of one root, and a question about any other goes back to the
+#     files each time: a case of the self-test that writes a tree, asks, writes
+#     again and asks again gets two answers;
+#   * it ends with the `with` that opened it, and keeps nothing past it;
+#   * no command of the registry writes to the tree it reads, and no case of the
+#     self-test does. `one-reading-is-of-one-tree` holds the first two.
+_READING: tuple[Path, dict] | None = None
+
+
+@contextlib.contextmanager
+def one_reading(repo_root: Path):
+    """Reads the tree at `repo_root` once for as long as it is open, for the
+    questions marked `read_once` ("One reading of the tree")."""
+    global _READING
+    outer, _READING = _READING, (repo_root, {})
+    try:
+        yield
+    finally:
+        _READING = outer
+
+
+def _handed_out(answer):
+    """`answer` as a caller may keep it and change it: a list of text, a dict
+    of answers, or a value nothing can change."""
+    if isinstance(answer, list):
+        return list(answer)
+    if isinstance(answer, dict):
+        return {key: _handed_out(value) for key, value in answer.items()}
+    return answer
+
+
+def read_once(ask):
+    """`ask(repo_root, ...)`, a question whose answer is a function of the tree
+    at `repo_root` and its arguments, asked of the tree one reading is of once
+    for each set of arguments ("One reading of the tree")."""
+    @functools.wraps(ask)
+    def asked(repo_root: Path, *args):
+        if _READING is None or _READING[0] != repo_root:
+            return ask(repo_root, *args)
+        kept = _READING[1]
+        key = (ask, *args)
+        if key not in kept:
+            kept[key] = ask(repo_root, *args)
+        return _handed_out(kept[key])
+    return asked
+
+
+@read_once
 def workflow_paths(repo_root: Path, name: str) -> list[str]:
     """The deduped ALLOW-side (`paths:`) globs a workflow declares under `on:`.
 
@@ -85,6 +150,12 @@ def workflow_paths(repo_root: Path, name: str) -> list[str]:
     return list(dict.fromkeys(globs))
 
 
+# A pathspec that is a path and no pattern, spelled as git stores one.
+_PLAIN_PATH = re.compile(
+    r"(?!\.\.?(?:/|$))[A-Za-z0-9_.+@-]+(?:/(?!\.\.?(?:/|$))[A-Za-z0-9_.+@-]+)*")
+
+
+@read_once
 def tracked_paths(repo_root: Path, *pathspecs: str) -> list[str]:
     """Every path git tracks that matches one of `pathspecs` — every tracked
     path when there are none — repository-relative, as git stores it.
@@ -95,7 +166,21 @@ def tracked_paths(repo_root: Path, *pathspecs: str) -> list[str]:
     cuts a path with a space in two — either way the file is skipped in
     silence. A git that fails is an error, not an empty tree: an empty list
     here reads as "nothing to judge" to every caller.
+
+    What git lists for a path that is no pattern is the file of that name and
+    the files below it, so one is looked up in the list of them all, which git
+    is asked for once a reading (`read_once`); a pattern is git's to read.
     """
+    if len(pathspecs) == 1 and _PLAIN_PATH.fullmatch(pathspecs[0]):
+        ordered = sorted(tracked_paths(repo_root))
+        found = []
+        for head in (pathspecs[0], f"{pathspecs[0]}/"):
+            at = bisect.bisect_left(ordered, head)
+            while at < len(ordered) and (
+                    ordered[at] == head or (head[-1] == "/" and ordered[at].startswith(head))):
+                found.append(ordered[at])
+                at += 1
+        return found
     proc = subprocess.run(
         ["git", "-C", str(repo_root), "ls-" + "files", "-z", "--", *pathspecs],
         capture_output=True, check=True,
@@ -488,6 +573,76 @@ def rust_included(repo_root: Path, source: str, text: str) -> list[str]:
     return list(dict.fromkeys(posixpath.normpath(path) for path in paths))
 
 
+class _RustModule(NamedTuple):
+    """One `mod <name>;` a Rust source declares (`_rust_source`)."""
+    # Whether it is indented, which puts it in an inline module.
+    inline: bool
+    name: str
+    # Whether an attribute of it says a build that is not a test leaves it out,
+    # and whether one says a test does.
+    not_built: bool
+    not_in_test: bool
+    # The file a `#[path]` names.
+    path: str | None
+
+
+class _RustSource(NamedTuple):
+    """What a Rust source names, in its order (`_rust_source`)."""
+    # The files its include macros compile in (`rust_included`).
+    included: tuple[str, ...]
+    # What it opens by its crate's directory, as it spells it
+    # (`_MANIFEST_DIR_CONCAT`, `_MANIFEST_DIR_JOIN`).
+    opened: tuple[str, ...]
+    # The modules it declares in files of their own.
+    modules: tuple[_RustModule, ...]
+
+
+@read_once
+def _rust_source(repo_root: Path, source: str):
+    """What the Rust source at `source` names; `None` when it cannot be read."""
+    try:
+        text = (repo_root / source).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    modules = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        # The word first: a source is thousands of lines and declares a few.
+        decl = _RUST_MOD_DECL.match(line) if "mod" in line else None
+        if not decl:
+            continue
+        indent, name = decl.groups()
+        above, not_built, not_in_test, path = i - 1, False, False, None
+        while above >= 0 and _RUST_ATTRIBUTE.match(lines[above]):
+            not_built |= bool(_RUST_NOT_BUILT.match(lines[above]))
+            not_in_test |= bool(_RUST_NOT_IN_TEST.match(lines[above]))
+            if (attr := _RUST_PATH_ATTR.match(lines[above])):
+                path = attr.group(1)
+            above -= 1
+        modules.append(_RustModule(bool(indent), name, not_built, not_in_test, path))
+    return _RustSource(*_rust_names(repo_root, source, text), tuple(modules))
+
+
+def _rust_names(repo_root: Path, source: str, text: str):
+    """`(included, opened)` of `text`, that of the Rust source at `source` or a
+    part of it (`_RustSource`). Looked for over the whole of it: rustfmt breaks
+    a long call over three lines."""
+    return (tuple(rust_included(repo_root, source, text)),
+            tuple(_MANIFEST_DIR_CONCAT.findall(text) + _MANIFEST_DIR_JOIN.findall(text)))
+
+
+@read_once
+def _rust_names_built(repo_root: Path, source: str):
+    """`(included, opened)` of what a build that is not a test compiles of the
+    Rust source at `source` (`without_test_modules`); `None` when it cannot be
+    read."""
+    try:
+        text = (repo_root / source).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return _rust_names(repo_root, source, without_test_modules(text))
+
+
 def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
     """What a build that is not a test compiles from `roots`, by path: the
     first two answers of `rust_module_walk`."""
@@ -518,7 +673,6 @@ def rust_module_walk(repo_root: Path, roots,
     which compiles its `#[cfg(test)]` modules, so only `verus_only` leaves
     one out.
     """
-    not_built_by = _RUST_NOT_IN_TEST if test else _RUST_NOT_BUILT
     root = repo_root.resolve()
     named: list[str] = []
     trees: list[str] = []
@@ -540,37 +694,24 @@ def rust_module_walk(repo_root: Path, roots,
         if source in seen:
             continue
         seen.add(source)
-        try:
-            text = (repo_root / source).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        says = _rust_source(repo_root, source)
+        if says is None:
             continue
         here = posixpath.dirname(source)
-        # Over the whole text: rustfmt breaks a long call over three lines.
-        for included in rust_included(repo_root, source, text):
+        for included in says.included:
             if (path := resolved("", included)) is not None:
                 named.append(path)
                 if path.endswith(".rs"):
                     pending.append((path, owns))
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            decl = _RUST_MOD_DECL.match(line)
-            if not decl:
+        for module in says.modules:
+            if module.not_in_test if test else module.not_built:
                 continue
-            indent, name = decl.groups()
-            above, not_built, path_attr = i - 1, False, None
-            while above >= 0 and _RUST_ATTRIBUTE.match(lines[above]):
-                not_built |= bool(not_built_by.match(lines[above]))
-                if (attr := _RUST_PATH_ATTR.match(lines[above])):
-                    path_attr = attr.group(1)
-                above -= 1
-            if not_built:
-                continue
-            if indent:
+            if module.inline:
                 for folder in owns:
                     pending.extend((p, [p[:-3]]) for p in sources_below(folder))
                 continue
-            if path_attr is not None:
-                if (path := resolved(here, path_attr)) is None:
+            if module.path is not None:
+                if (path := resolved(here, module.path)) is None:
                     continue
                 folder = posixpath.dirname(path)
                 named.append(path)
@@ -579,12 +720,11 @@ def rust_module_walk(repo_root: Path, roots,
                 pending.extend((p, [p[:-3]]) for p in sources_below(folder))
                 continue
             for folder in owns:
-                flat = f"{folder}/{name}.rs"
-                nested = f"{folder}/{name}/mod.rs"
-                if (repo_root / flat).is_file():
-                    pending.append((flat, [f"{folder}/{name}"]))
-                elif (repo_root / nested).is_file():
-                    pending.append((nested, [f"{folder}/{name}"]))
+                below = f"{folder}/{module.name}"
+                if (repo_root / f"{below}.rs").is_file():
+                    pending.append((f"{below}.rs", [below]))
+                elif (repo_root / f"{below}/mod.rs").is_file():
+                    pending.append((f"{below}/mod.rs", [below]))
     return named, trees, sorted(seen)
 
 
@@ -984,6 +1124,7 @@ def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[st
 _CARGO_MEMBERS = re.compile(r"^\s*members\s*=\s*\[(.*?)\]", re.S | re.M)
 
 
+@read_once
 def cargo_workspace_manifests(repo_root: Path) -> list[str]:
     """The manifests cargo reads to load this workspace: the root's and each
     member's (`[workspace] members`, its globs expanded), sorted.
@@ -1185,6 +1326,7 @@ def reads_left_out(patterns, reads, tracked) -> list[str]:
                   if not any(pattern_gives(p, read) for p in given))
 
 
+@read_once
 def cargo_loaded_packages(repo_root: Path) -> list[str]:
     """The packages cargo loads to resolve this workspace, sorted: each member
     (`cargo_workspace_manifests`) and each package one names by `path` in any
@@ -1771,6 +1913,7 @@ _MANIFEST_DIR_JOIN = re.compile(
 CLIPPY_CONFIG_NAMES = (".clippy.toml", "clippy.toml")
 
 
+@read_once
 def cargo_package_name(repo_root: Path, crate: str):
     """The `[package] name` of `crate/Cargo.toml`, or `None` for a manifest
     that cannot be read or names no package (a virtual workspace)."""
@@ -1975,15 +2118,13 @@ def crate_named_files(repo_root: Path, crate: str, tests=(),
     compiled: list[str] = []
     opened: list[str] = []
     for source, in_test in read:
-        try:
-            text = (repo_root / source).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        says = _rust_source(repo_root, source) if in_test \
+            else _rust_names_built(repo_root, source)
+        if says is None:
             continue
-        if not in_test:
-            text = without_test_modules(text)
-        for path in rust_included(repo_root, source, text):
+        for path in says[0]:
             compiled.extend(files_at(path.removesuffix("/**")))
-        for rel in _MANIFEST_DIR_CONCAT.findall(text) + _MANIFEST_DIR_JOIN.findall(text):
+        for rel in says[1]:
             opened.extend(files_at(posixpath.join(crate, rel.lstrip("/"))))
     return (sorted(dict.fromkeys(compiled)), sorted(dict.fromkeys(opened)))
 
@@ -2105,7 +2246,8 @@ def _rust_block_end(text: str, open_at: int):
     depth = 0
     i = open_at
     n = len(text)
-    while i < n:
+    while (lexed := _RUST_LEXED.search(text, i)):
+        i = lexed.start()
         c = text[i]
         if c == "/" and text.startswith("//", i):
             i = text.find("\n", i)
@@ -2157,6 +2299,8 @@ def _rust_block_end(text: str, open_at: int):
 
 # The start of a raw string or raw byte string, `r#"` or `br"`: its hashes.
 _RUST_RAW_STRING = re.compile(r'b?r(#*)"')
+# Every character `_rust_block_end` decides something at; the rest it passes.
+_RUST_LEXED = re.compile(r"""[/"'{}]|""" + _RUST_RAW_STRING.pattern)
 
 
 def _commanded_builds(repo_root: Path, command: CargoCommand) -> list[str]:
@@ -2402,6 +2546,7 @@ def image_context(containerfile: str) -> str:
 # self-test holds the pairing (`oracle_gate_failures`).
 
 
+@read_once
 def bx_action_tables(repo_root: Path) -> dict[str, dict]:
     """Each `[actions.<name>]` table of bx.toml, by name: its `run`, its
     `inputs`, `outputs`, `products` and `bootstrap` patterns, and what it says of its

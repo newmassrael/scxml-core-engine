@@ -5481,6 +5481,7 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
     table = GATES if table is None else table
     listed = tracked_paths(repo_root)
     tracked = set(listed)
+    ordered = sorted(listed)
     failures = []
     for slug in sorted(table):
         if gate_inputs(slug, table, triggers, reads) is None:
@@ -5521,13 +5522,10 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
             closure = {slug} | transitive_deps(slug, table)
             inputs = unit_inputs(closure, table, triggers,
                                  {s: [] for s in closure}) or inputs
-        files = [glob_to_regex(p) for p in inputs if not p.endswith("/")]
-        missing: list[str] = []
-        for pattern in derived:
-            wanted = glob_to_regex(pattern)
-            missing.extend(path for path in listed if wanted.match(path)
-                           and not any(r.match(path) for r in files))
-        missing = sorted(dict.fromkeys(missing))
+        given = {path for p in inputs if not p.endswith("/")
+                 for path in paths_given(ordered, p)}
+        missing = sorted({path for p in derived
+                          for path in paths_given(ordered, p)} - given)
         if missing:
             failures.append(
                 f"{slug} is planned with inputs and a cargo command of {script} "
@@ -8034,11 +8032,12 @@ GATE_JUDGES_NOTHING = {"sce_gate_tested", "sce_gate_fail", "sce_gate_uses",
 def reached_beside(repo_root: Path, globs, by) -> list[str]:
     """What `globs` reach and none of `by` does, sorted: tracked files, and
     under each pattern with a wildcard a file that is new there."""
-    mine = [glob_to_regex(g) for g in globs]
+    ordered = sorted(tracked_paths(repo_root))
     theirs = [glob_to_regex(g) for g in by]
-    paths = {p for p in tracked_paths(repo_root) if any(r.match(p) for r in mine)}
-    paths |= {g.replace("**", "new/file").replace("*", "new") for g in globs}
-    return sorted(p for p in paths if not any(r.match(p) for r in theirs))
+    left = {p for g in globs for p in paths_given(ordered, g)}
+    left -= {p for g in by for p in paths_given(ordered, g)}
+    new = {g.replace("**", "new/file").replace("*", "new") for g in globs}
+    return sorted(left | {p for p in new if not any(r.match(p) for r in theirs)})
 
 
 def prerequisite_failures(repo_root: Path, table=None, script_of=None,
@@ -15425,6 +15424,96 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
                             f"was read as one a key can be derived from")
 
+    # one-reading-is-of-one-tree. What is asked of a tree while a reading of it
+    # is open is read of it once, and of any other tree each time ("One reading
+    # of the tree" in trigger_globs.py). So a tree is written and asked, written
+    # again and asked again. In a reading of it the second answers are the first
+    # ones, whatever a caller did to the lists it was handed, and the first ask
+    # after the reading reads the second writing; in a reading of another tree
+    # each writing is answered for as it is. And a path that is no pattern, which
+    # is looked up in the list of every path, gives what git lists for it, beside
+    # names that sort between a directory and what is below it.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+        asked_tree = Path(scratch).resolve()
+        fixture_git(asked_tree, "init", "-q")
+
+        def write_asked(word: str) -> None:
+            for path, text in {
+                    "Cargo.toml": f'[workspace]\nmembers = ["crate", "{word}"]\n',
+                    f"{word}/Cargo.toml": '[package]\nname = "beside"\n',
+                    "crate/Cargo.toml": f'[package]\nname = "{word}"\n',
+                    "crate/src/lib.rs": f'mod {word};\n'
+                                        f'const TEXT: &str = include_str!("{word}.txt");\n',
+                    f"crate/src/{word}.rs": "", f"crate/src/{word}.txt": "",
+                    "crate/tests/whole.rs":
+                        f'const TEXT: &str = include_str!("{word}.csv");\n',
+                    f"crate/tests/{word}.csv": "",
+                    "bx.toml": f'[actions.write]\nrun = "{word}"\n'
+                               f'inputs = ["{word}/**"]\noutputs = []\n',
+                    ".github/workflows/lane.yml":
+                        f'on:\n  push:\n    paths:\n      - "{word}/**"\njobs:\n',
+                    "a/x": "", "a-b": "", "a.c/y": "", "ab/z": ""}.items():
+                (asked_tree / path).parent.mkdir(parents=True, exist_ok=True)
+                (asked_tree / path).write_text(text, encoding="utf-8")
+            fixture_git(asked_tree, "add", "-A")
+
+        asked = {
+            "every tracked path": lambda: tracked_paths(asked_tree),
+            "the paths of a directory": lambda: tracked_paths(asked_tree, "crate/src"),
+            "a workflow's paths": lambda: workflow_paths(asked_tree, "lane.yml"),
+            "bx's actions": lambda: bx_action_tables(asked_tree),
+            "the workspace's manifests": lambda: cargo_workspace_manifests(asked_tree),
+            "the packages cargo loads":
+                lambda: trigger_globs.cargo_loaded_packages(asked_tree),
+            "a package's name":
+                lambda: trigger_globs.cargo_package_name(asked_tree, "crate"),
+            "the modules of a source":
+                lambda: trigger_globs.rust_module_walk(asked_tree, ["crate/src/lib.rs"]),
+            "the files a crate names":
+                lambda: crate_named_files(asked_tree, "crate"),
+            "the files a build of a crate names":
+                lambda: crate_named_files(asked_tree, "crate", ("whole",))}
+
+        def answers() -> dict[str, str]:
+            return {what: repr(ask()) for what, ask in asked.items()}
+
+        def spoil(answer) -> None:
+            if isinstance(answer, dict):
+                for value in answer.values():
+                    spoil(value)
+            if isinstance(answer, (list, dict)):
+                answer.clear()
+
+        write_asked("first")
+        with trigger_globs.one_reading(asked_tree):
+            first = answers()
+            for ask in asked.values():
+                spoil(ask())
+            write_asked("second")
+            kept = answers()
+        second = answers()
+        with trigger_globs.one_reading(repo_root):
+            beside = answers()
+            write_asked("third")
+            third = answers()
+        for what in asked:
+            for how, wrong in (
+                    ("twice in one reading of its tree, or as a caller changed it",
+                     kept[what] != first[what]),
+                    ("as a reading that had ended read it", second[what] == first[what]),
+                    ("as a tree a reading is not of was before it was written again",
+                     beside[what] != second[what] or third[what] == second[what])):
+                if wrong:
+                    failures.append(f"one-reading: {what} was read {how}")
+        for spec in ("a", "a/x", "a-b", "a.c", "ab", "ab/z", "a/", "./a", "a/../ab",
+                     "crate", "crate/src/lib.rs", "crate/s", "b", ".", ".github"):
+            looked_up = tracked_paths(asked_tree, spec)
+            listed = tracked_paths(asked_tree, f":(literal){spec}")
+            if looked_up != listed:
+                failures.append(f"one-reading: the tracked paths of {spec!r} were "
+                                f"read as {looked_up}, and git lists {listed}")
+
     # what-the-workspace-compiles-from-is-derived. A command with
     # `--workspace --all-targets` compiles every target of every member, and
     # what it reads is derived ("What a gate's cargo commands read" and "What a
@@ -18672,7 +18761,11 @@ def print_selection(repo_root: Path, asked, left, reason: str, audited,
 
 def main() -> int:
     ap = build_parser()
-    return run_cli(ap, ap.parse_args())
+    args = ap.parse_args()
+    # The whole command is about one tree and writes nothing to it ("One
+    # reading of the tree" in trigger_globs.py).
+    with trigger_globs.one_reading(args.repo_root.resolve()):
+        return run_cli(ap, args)
 
 
 if __name__ == "__main__":
