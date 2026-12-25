@@ -429,6 +429,22 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          hot roots is",
     ),
     f(
+        "--cold-codecs",
+        Reach::Emission,
+        Some(&[
+            "--with-imports",
+            "--inline-decode-for=",
+            "--cold-codecs",
+            "smaller",
+            "tests/forge/resources/codec_simple_frame.scxml",
+        ]),
+        "rust",
+        "chooses the form of a Rust set's codecs off its hot path: tables, printed, \
+         or the smaller by the size model (docs/adr/0180, D1; docs/adr/0203); what \
+         is written changes and what is accepted does not, and it is ignored for \
+         other languages, so `check` needs no counterpart",
+    ),
+    f(
         "--limit",
         Reach::Verdict,
         None,

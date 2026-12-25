@@ -111,7 +111,8 @@ fn a_gate_that_is_not_one_is_refused() {
 
 /// A deployment given the build lists of its tree (`--inline-decode-for`)
 /// states itself to the tree's tables (docs/adr/0180, D2): its name, that it
-/// lends nothing, and the container of each list it holds. One given none
+/// lends nothing, and the container of each list it holds. One given none, or
+/// the lists of a tree whose cold codecs are printed (`--cold-codecs printed`),
 /// states nothing and holds no `unsafe` impl. A list that names no codec of
 /// the set is refused, as `generate` refuses it, and nothing is written.
 #[test]
@@ -143,6 +144,27 @@ fn a_deployment_given_its_trees_build_lists_states_itself_to_its_tables() {
         "::sce_forge_runtime::table::StatesList<",
     ] {
         assert!(text.contains(stated), "{stated} is not in {text}");
+    }
+
+    // The tree's form of its cold codecs (`--cold-codecs`): one that prints
+    // every one of them states no layout, and its deployment states itself to
+    // no table; one that takes the smaller form states every layout.
+    for (form, states) in [("printed", false), ("smaller", true)] {
+        let out = dir.join(form);
+        let run = deployment(
+            &deploy,
+            &out,
+            &[],
+            &["--inline-decode-for=", "--cold-codecs", form],
+            &[],
+        );
+        assert!(
+            run.status.success(),
+            "{form}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let text = std::fs::read_to_string(out.join("narrow.rs")).expect("the deployment's file");
+        assert_eq!(text.contains("unsafe impl"), states, "{form}: {text}");
     }
 
     let refused = dir.join("refused");

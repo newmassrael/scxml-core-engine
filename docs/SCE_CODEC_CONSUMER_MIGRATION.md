@@ -9637,3 +9637,14 @@ server written by hand may give up for them.
   sends it held, which a test compares with twice what the subject's steps arm.
 - **`sce_rust_relay_server::secret` is `sce_rust_crypto::secret_file`**, re-exported under its old name: no caller
   changes.
+
+## The command line names the form of the cold codecs: `--cold-codecs` (ADR 0203, amendment of 2026-12-25)
+
+Landing: the commit that adds this section. A run without the flag writes exactly what it did.
+
+- `sce-codegen generate --with-imports --inline-decode-for <codec,..> --cold-codecs tables|printed|smaller` (Rust) gives
+  what `ForgeCompileOptions::cold_codecs` gives a library caller: `tables`, still the default, `printed`, or `smaller`
+  by the size model. A build that kept a program of its own for that option can call the command instead.
+- `sce-codegen deployment` takes the same flag. Give it what the tree was generated with: a tree of `printed` states no
+  layout, and its deployment holds no `unsafe impl`.
+- Without `--inline-decode-for` the flag is refused, since a set that names no hot roots prints every codec.

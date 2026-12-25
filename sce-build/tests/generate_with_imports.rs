@@ -41,6 +41,9 @@
 //   - a codec named by `--inline-decode-for`, by its stem or an import alias,
 //     is printed in its form held in place, and a name that is no codec of the
 //     set, or names two, is refused before anything is written;
+//   - `--cold-codecs` gives each codec off the hot path the form the library's
+//     `ColdCodecs` gives it, tables where the run names none, and is refused
+//     of a run that names no hot roots;
 //   - `orchestrate --document` takes a standard document by its library name;
 //   - `orchestrate --with-imports` generates, beside a deploy, every document
 //     the set reaches, a document named and reached, or named twice, once,
@@ -60,6 +63,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use sce_build::forge::body_reads::BodyReadSites;
 use sce_build::generator::Language;
 
 fn codegen() -> PathBuf {
@@ -1234,6 +1238,98 @@ fn a_name_that_is_no_codec_of_the_set_is_refused_before_anything_is_written() {
         "the refused run wrote {:?}",
         tree(&out).keys().collect::<Vec<_>>()
     );
+}
+
+/// `--cold-codecs` hands the set's build the form of its codecs off the hot path
+/// (docs/adr/0180, D1; docs/adr/0203): a run that gives none writes what
+/// `tables` writes; `printed` writes no codec by a table and no unit that states
+/// a layout; `smaller` says in each cold codec's unit the answer the library's
+/// size model gives the same set.
+#[test]
+fn the_form_of_the_codecs_off_the_hot_path_is_the_runs_to_name() {
+    const HOT: &str = "codec_zenoh_msg_put";
+    const TABLE_WRITE: &str = "::sce_forge_runtime::table::write";
+    const LAYOUT: &str = "::sce_forge_runtime::table::TableType for";
+    const NOTE: &str = "by the size model (docs/adr/0203):";
+    let request = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/resources/codec_zenoh_request.scxml");
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let written = |label: &str, form: &[&str]| -> PathBuf {
+        let out = tmp.path().join(label);
+        let lists = [&["--inline-decode-for", HOT][..], form].concat();
+        let run = generate_documents(std::slice::from_ref(&request), &out, "rust", &lists);
+        succeeded(&run, label);
+        out
+    };
+    let holds = |out: &Path, text: &str| {
+        tree(out)
+            .values()
+            .any(|bytes| String::from_utf8_lossy(bytes).contains(text))
+    };
+
+    let unnamed = written("unnamed", &[]);
+    let tables = written("tables", &["--cold-codecs", "tables"]);
+    assert_eq!(
+        tree(&unnamed),
+        tree(&tables),
+        "a run that names no form writes otherwise than one that names tables"
+    );
+    assert!(holds(&tables, TABLE_WRITE) && holds(&tables, LAYOUT));
+    assert!(!holds(&tables, NOTE));
+
+    let printed = written("printed", &["--cold-codecs", "printed"]);
+    for absent in [TABLE_WRITE, LAYOUT, NOTE] {
+        assert!(
+            !holds(&printed, absent),
+            "the printed tree holds `{absent}`"
+        );
+    }
+
+    let smaller = written("smaller", &["--cold-codecs", "smaller"]);
+    assert!(holds(&smaller, LAYOUT), "the smaller tree states no layout");
+    let sites = BodyReadSites::of_documents(&[request.display().to_string()], &[], |_| false);
+    let lists = sites
+        .hot_codecs([HOT])
+        .unwrap_or_else(|e| panic!("{HOT} is a codec of the set: {e}"));
+    let mut cold = 0;
+    for size in lists.sizes() {
+        cold += 1;
+        let unit = rust_of(&smaller, &size.codec);
+        assert!(
+            unit.contains(&format!("{NOTE} {size}.")),
+            "the unit of {} does not say the library's answer ({size}):\n{unit}",
+            size.codec
+        );
+        assert_eq!(
+            unit.contains(TABLE_WRITE),
+            size.table,
+            "{} is not in the form its unit says ({size}):\n{unit}",
+            size.codec
+        );
+    }
+    assert!(cold > 0, "the request's set holds a cold codec");
+}
+
+/// A form of the cold codecs means nothing where the run names no hot roots,
+/// since every codec of such a set is printed: it is refused, not ignored.
+#[test]
+fn a_form_of_the_cold_codecs_is_refused_of_a_run_that_names_no_hot_roots() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let codec = simple_frame(tmp.path());
+    let out = tmp.path().join("out");
+    let run = generate_documents(
+        std::slice::from_ref(&codec),
+        &out,
+        "rust",
+        &["--cold-codecs", "smaller"],
+    );
+    assert!(!run.status.success(), "the run succeeded: {}", stderr(&run));
+    assert!(
+        stderr(&run).contains("--inline-decode-for"),
+        "the refusal does not name what is missing: {}",
+        stderr(&run)
+    );
+    assert!(!out.exists() || tree(&out).is_empty());
 }
 
 #[test]

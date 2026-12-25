@@ -98,6 +98,14 @@ A third value of the build's cold form, beside `Tables` (the default, unchanged)
 
 A build that does not ask for `Smaller` generates exactly what it did.
 
+**Amendment (2026-12-25): the command line names the form.** The option was the library's alone, so a consumer that
+generates by `sce-codegen` had every cold codec a table and kept a second generator of its own, linked against the
+library, for this one choice. `generate` and `deployment` take `--cold-codecs tables|printed|smaller`, `tables` by
+default. It is one flag for the tree and for the deployment that serves it, since a tree of `printed` states no layout
+and its deployment then states itself to no table. It is refused without `--inline-decode-for`: a set that names no
+hot roots prints every codec, and a form given to it would be ignored without a word. The model's coefficients stay the
+library's to refit (`build_lists_sized`): they are a fit to an image and no choice of a form.
+
 ### D5. ADR 0180 D1 amended: a size model, for the build that asks for it
 
 ADR 0180 D1 refused a cost model inside SCE because the cost of a form is a fact of one image's workload. That holds

@@ -5884,9 +5884,9 @@ pub struct ForgeCompileOptions {
     /// that it does not keep printed (docs/adr/0180, D1): as tables of their
     /// values' layouts (the default), printed, as what the tables are
     /// measured against, or each in the smaller of the two by the size model
-    /// (docs/adr/0203). The two lists themselves, the hot roots and the codecs
-    /// kept printed, are [`forge::body_reads::HotCodecs`], handed in
-    /// [`Self::inline_decode`]. Like
+    /// (docs/adr/0203); `--cold-codecs` on `generate` and `deployment`. The two
+    /// lists themselves, the hot roots and the codecs kept printed, are
+    /// [`forge::body_reads::HotCodecs`], handed in [`Self::inline_decode`]. Like
     /// [`Self::body_reads`] it is a property of a SET, and every document of
     /// the set is generated with the same value.
     pub cold_codecs: forge::body_reads::ColdCodecs,

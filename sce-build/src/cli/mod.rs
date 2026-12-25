@@ -26,7 +26,7 @@ use crate::analyzer;
 use crate::cli_error::CliError;
 use crate::cli_language::LanguageRoute;
 use crate::filters;
-use crate::forge::body_reads::{BodyReadSites, HotCodecs, InlineDecode};
+use crate::forge::body_reads::{BodyReadSites, ColdCodecs, HotCodecs, InlineDecode};
 use crate::forge::diagnostic::{Diagnostic, ToDiagnostics};
 use crate::forge::error::{ForgeError, Located, RelatedRole};
 use crate::manifest::{
@@ -2463,9 +2463,10 @@ struct GenerateArgs {
     /// (`--inline-decode-for` followed by another flag, or
     /// `--inline-decode-for=`) it is a list that names none: no read of the set
     /// is hot. A set whose build gives the list generates every codec outside
-    /// the hot closure that `--printed` does not name as a table of its value's
-    /// layout where its forms allow (docs/adr/0180, D1); a set that gives none
-    /// prints every codec. Not with `--inline-decode`, which already asks every
+    /// the hot closure that `--printed` does not name in the form
+    /// `--cold-codecs` says, by default as a table of its value's layout where
+    /// its forms allow (docs/adr/0180, D1); a set that gives none prints every
+    /// codec. Not with `--inline-decode`, which already asks every
     /// body read inlined; ignored for other languages.
     #[arg(
         long,
@@ -2490,6 +2491,22 @@ struct GenerateArgs {
         requires = "inline_decode_for"
     )]
     printed: Vec<String>,
+    /// Rust only, with `--inline-decode-for`: the form of each codec outside
+    /// the hot closure that `--printed` does not name: a table of its value's
+    /// layout where its forms allow (`tables`, docs/adr/0180, D1), printed,
+    /// each field read and written out of line (`printed`), or the smaller of
+    /// the two by the size model (`smaller`, docs/adr/0203), whose figures the
+    /// codec's unit says. A tree of `printed` states no layout and asks nothing
+    /// of a profile's containers. No form changes a codec's types or what it
+    /// reads and writes; ignored for other languages.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = ColdCodecsArg::Tables,
+        value_name = "FORM",
+        requires = "inline_decode_for"
+    )]
+    cold_codecs: ColdCodecsArg,
     /// Rust only: the lowering of each codec's crossing of an arm a build
     /// leaves out (docs/adr/0072, amendment of 2026-12-15, section H): a
     /// function per routine of its program (`printed`), the program's words
@@ -2857,6 +2874,28 @@ impl From<CrossLoweringArg> for crate::forge::cross_print::CrossLowering {
             CrossLoweringArg::Smaller => Self::Smaller,
             CrossLoweringArg::Printed => Self::Printed,
             CrossLoweringArg::Table => Self::Table,
+        }
+    }
+}
+
+/// The form of a set's codecs off its hot path (`--cold-codecs`,
+/// docs/adr/0180, D1; docs/adr/0203).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ColdCodecsArg {
+    /// A table of each codec's layout, where its forms allow.
+    Tables,
+    /// Printed, each field read and written out of line.
+    Printed,
+    /// The smaller of the two by the size model (docs/adr/0203).
+    Smaller,
+}
+
+impl From<ColdCodecsArg> for ColdCodecs {
+    fn from(arg: ColdCodecsArg) -> Self {
+        match arg {
+            ColdCodecsArg::Tables => Self::Tables,
+            ColdCodecsArg::Printed => Self::Printed,
+            ColdCodecsArg::Smaller => Self::Smaller,
         }
     }
 }
@@ -9595,6 +9634,7 @@ fn forge_compile_options(
         views: args.views,
         inline_encode: args.inline_encode,
         inline_decode,
+        cold_codecs: args.cold_codecs.into(),
         cross_lowering: args.cross_lowering.into(),
         body_reads: set.sites.clone(),
         // docs/adr/0174, D1: the units the run names by their path, the same
@@ -9672,6 +9712,7 @@ fn cmd_generate(
         // here as `set.hot` (docs/adr/0139, docs/adr/0180).
         inline_decode_for: _,
         printed: _,
+        cold_codecs,
         // A forge document's alone, which `forge_compile_options` reads.
         cross_lowering: _,
     } = args;
@@ -10724,6 +10765,7 @@ fn cmd_generate(
             views,
             inline_encode,
             inline_decode,
+            cold_codecs: cold_codecs.into(),
             // The digest the files of this run are headed by, which the unit of
             // a schema the document declares in place names in its payload
             // schema, as a schema document's does (docs/adr/0087, section 1.1).
@@ -17090,6 +17132,17 @@ struct DeploymentArgs {
         requires = "inline_decode_for"
     )]
     printed: Vec<String>,
+    /// With `--inline-decode-for`: the form of the tree's codecs off its hot
+    /// path, as `generate --cold-codecs` names it. A tree of `printed` states
+    /// no layout, and its deployment then states itself to no table.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = ColdCodecsArg::Tables,
+        value_name = "FORM",
+        requires = "inline_decode_for"
+    )]
+    cold_codecs: ColdCodecsArg,
 }
 
 // ── Subcommand: deployment ─────────────────────────────────────
@@ -17108,6 +17161,7 @@ fn cmd_deployment(args: DeploymentArgs, error_format: ErrorFormat) {
         include_dir,
         inline_decode_for,
         printed,
+        cold_codecs,
     } = args;
     let deploy = load_deploy_config(&deploy_path, error_format);
     let gates = gates
@@ -17134,8 +17188,9 @@ fn cmd_deployment(args: DeploymentArgs, error_format: ErrorFormat) {
     let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
     // The build lists of the tree the deployment serves, read off the set the
     // tree is generated from and checked as `generate` checks them: a tree
-    // whose build gives them states its codecs' layouts, and the deployment
-    // then states itself to their tables (docs/adr/0180, D2).
+    // whose build gives them states its codecs' layouts unless it prints every
+    // cold codec, and the deployment then states itself to their tables
+    // (docs/adr/0180, D2).
     let inline_decode = match &inline_decode_for {
         None => InlineDecode::None,
         Some(roots) => {
@@ -17163,6 +17218,7 @@ fn cmd_deployment(args: DeploymentArgs, error_format: ErrorFormat) {
     let options = crate::ForgeCompileOptions {
         include_dirs,
         inline_decode,
+        cold_codecs: cold_codecs.into(),
         ..Default::default()
     };
     let output = crate::compile_rust_deployment(&document_refs, &deployment, &options)
