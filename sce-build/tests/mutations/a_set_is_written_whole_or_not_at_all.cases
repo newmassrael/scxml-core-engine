@@ -1,0 +1,31 @@
+# Mutation cases for "a set is written whole or not at all".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_set_is_written_whole_or_not_at_all.cases`.
+#
+# `generate --with-imports` holds what it produces until the last document of
+# the set is generated, and then writes it. Two shortcuts still leave a run
+# that writes every file of a set that is accepted:
+#
+#   - writing each document as it is generated leaves, of a set one document of
+#     which is refused, the files of the documents before it;
+#   - taking a run that holds its output for one that writes nothing leaves no
+#     depfile, so the build that asked for one never runs the generation again.
+#
+# Each is refused by a test in `generate_with_imports.rs`.
+
+mutation_tests -p sce-build --features cli --test generate_with_imports
+mutation_targets sce-build/src/cli/mod.rs
+mutation_oracles sce-build/tests/generate_with_imports.rs
+
+mutation_case "a set run writes each document as it generates it" <<'PY'
+edit("sce-build/src/cli/mod.rs",
+     "    let _ = OUTPUT_MODE.set(OutputMode::WriteWhole);\n",
+     "")
+PY
+
+mutation_case "a set run is taken for one that writes no depfile" <<'PY'
+edit("sce-build/src/cli/mod.rs",
+     "    if output_mode().writes_nothing() {",
+     "    if output_mode().holds_in_memory() {")
+PY

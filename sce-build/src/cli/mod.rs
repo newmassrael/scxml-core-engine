@@ -117,18 +117,30 @@ impl SuitePackaging {
 /// the generation itself, never from a list kept beside it: a list of a
 /// document's synthesized children fell behind the documents it described, six
 /// times over, before this existed.
+///
+/// `WriteWhole` is a run over a set (`generate --with-imports`): it writes, and
+/// holds what it writes in the same [`PendingTree`] until the last document of
+/// the set is generated ([`write_held_tree`]). A refusal ends the process where
+/// it is raised, so a set one document of which is refused leaves the disk as it
+/// was, never the files of the documents before it beside older ones of the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OutputMode {
     Write,
+    WriteWhole,
     AssertUnchanged,
     Plan,
 }
 
 impl OutputMode {
-    /// Whether a run in this mode produces its files in the [`PendingTree`]
-    /// and touches the disk not at all.
+    /// Whether a run in this mode produces its files in the [`PendingTree`],
+    /// and so reads back from there what it produced.
     const fn holds_in_memory(self) -> bool {
         !matches!(self, Self::Write)
+    }
+
+    /// Whether a run in this mode leaves the disk as it finds it.
+    const fn writes_nothing(self) -> bool {
+        matches!(self, Self::AssertUnchanged | Self::Plan)
     }
 }
 
@@ -261,6 +273,9 @@ struct PendingTree {
     /// report names them in.
     order: Vec<PathBuf>,
     content: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    /// The paths a [`OutputMode::WriteWhole`] run writes even where their bytes
+    /// are on disk already ([`WritePolicy::Always`]).
+    always: BTreeSet<PathBuf>,
     /// In a `--plan-children` run, the generation of each child document the
     /// run wrote, in the order they were planned ([`plan_child_generations`]).
     generations: Vec<PlannedGeneration>,
@@ -297,6 +312,7 @@ impl PendingTree {
         Self {
             order: Vec::new(),
             content: BTreeMap::new(),
+            always: BTreeSet::new(),
             generations: Vec::new(),
             requires: BTreeSet::new(),
             machine: None,
@@ -347,8 +363,8 @@ enum WritePolicy {
     Always,
 }
 
-/// Produce one generated file: write it, or in an `--assert-unchanged` run
-/// hold it in the [`PendingTree`].
+/// Produce one generated file: write it, or in a run that holds its output
+/// ([`OutputMode::holds_in_memory`]) hold it in the [`PendingTree`].
 ///
 /// A file that cannot be written ends the run. [`try_emit_generated`] is the
 /// form for the callers that treat that as a warning.
@@ -364,8 +380,14 @@ fn emit_generated(path: &Path, content: &[u8], policy: WritePolicy) {
 /// [`emit_generated`], handing a failed write back to the caller.
 fn try_emit_generated(path: &Path, content: &[u8], policy: WritePolicy) -> std::io::Result<()> {
     match output_mode() {
-        OutputMode::AssertUnchanged | OutputMode::Plan => {
-            pending_tree().set(tree_key(path), Some(content.to_vec()));
+        OutputMode::WriteWhole | OutputMode::AssertUnchanged | OutputMode::Plan => {
+            let mut tree = pending_tree();
+            let key = tree_key(path);
+            if policy == WritePolicy::Always {
+                tree.always.insert(key.clone());
+            }
+            tree.set(key, Some(content.to_vec()));
+            drop(tree);
             // A document the run writes is one it may read back as a document
             // (a deploy reads the in-line child it places on a partition of its
             // own from where this run wrote it), and a run that holds its
@@ -382,15 +404,49 @@ fn try_emit_generated(path: &Path, content: &[u8], policy: WritePolicy) -> std::
                 }
             }
         }
-        OutputMode::Write => {
-            let unchanged = fs::read(path).is_ok_and(|on_disk| on_disk == content);
-            if !unchanged || policy == WritePolicy::Always {
-                fs::create_dir_all(containing_dir(path)).ok();
-                fs::write(path, content)?;
-            }
-        }
+        OutputMode::Write => write_to_disk(path, content, policy)?,
     }
     Ok(())
+}
+
+/// Leave `content` at `path` on disk, its directory made where it is missing.
+fn write_to_disk(path: &Path, content: &[u8], policy: WritePolicy) -> std::io::Result<()> {
+    let unchanged = fs::read(path).is_ok_and(|on_disk| on_disk == content);
+    if !unchanged || policy == WritePolicy::Always {
+        fs::create_dir_all(containing_dir(path)).ok();
+        fs::write(path, content)?;
+    }
+    Ok(())
+}
+
+/// Write what a [`OutputMode::WriteWhole`] run held, in the order it first
+/// produced each file: called once every document of the set is generated, and
+/// before anything that says so is written (the depfile, the manifest). A file
+/// that cannot be written ends the run, as it does any other.
+fn write_held_tree() {
+    let tree = std::mem::take(&mut *pending_tree());
+    for path in &tree.order {
+        let done = match &tree.content[path] {
+            Some(bytes) => {
+                let policy = if tree.always.contains(path) {
+                    WritePolicy::Always
+                } else {
+                    WritePolicy::IfChanged
+                };
+                write_to_disk(path, bytes, policy)
+            }
+            None => match fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        done.unwrap_or_else(|source| {
+            cli_exit(CliError::WriteOutput {
+                path: path.display().to_string(),
+                source,
+            })
+        });
+    }
 }
 
 /// Remove a generated file, or a directory of them, that the run no longer
@@ -400,7 +456,7 @@ fn try_emit_generated(path: &Path, content: &[u8], policy: WritePolicy) -> std::
 /// every file the removal would take as gone from the [`PendingTree`], and
 /// [`finish_generated_output`] reports each one still on disk. Such a file is
 /// a difference like any other — the tree a regeneration leaves does not hold
-/// it.
+/// it. A run over a set marks them alike, and [`write_held_tree`] removes them.
 fn remove_generated(path: &Path) -> bool {
     match output_mode() {
         OutputMode::Write => {
@@ -410,7 +466,7 @@ fn remove_generated(path: &Path) -> bool {
                 fs::remove_file(path).is_ok()
             }
         }
-        OutputMode::AssertUnchanged | OutputMode::Plan => {
+        OutputMode::WriteWhole | OutputMode::AssertUnchanged | OutputMode::Plan => {
             let doomed = if path.is_dir() {
                 RunTree.files_under(path)
             } else {
@@ -425,7 +481,7 @@ fn remove_generated(path: &Path) -> bool {
     }
 }
 
-/// Read back a file this run generated: in an `--assert-unchanged` run, what
+/// Read back a file this run generated: in a run that holds its output, what
 /// the run has produced there so far, falling back to the disk for a path it
 /// has not touched; in a `Write` run, the disk, which it has written.
 fn read_generated(path: &Path) -> Option<String> {
@@ -437,8 +493,8 @@ fn read_generated(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-/// The generated tree as a check inside this run reads it: the disk, with an
-/// `--assert-unchanged` run's [`PendingTree`] laid over it.
+/// The generated tree as a check inside this run reads it: the disk, with the
+/// [`PendingTree`] of a run that holds its output laid over it.
 struct RunTree;
 
 impl drift::GeneratedTree for RunTree {
@@ -471,10 +527,11 @@ impl drift::GeneratedTree for RunTree {
 
 /// Make the directory a generation run writes into. An `--assert-unchanged`
 /// run writes nothing, directories included: a missing directory is reported
-/// through the files it should have held.
+/// through the files it should have held. A run over a set makes each with the
+/// first file it writes there.
 fn ensure_output_dir(dir: &Path) -> std::io::Result<()> {
     match output_mode() {
-        OutputMode::AssertUnchanged | OutputMode::Plan => Ok(()),
+        OutputMode::WriteWhole | OutputMode::AssertUnchanged | OutputMode::Plan => Ok(()),
         OutputMode::Write => fs::create_dir_all(dir),
     }
 }
@@ -506,6 +563,9 @@ fn ensure_output_dir(dir: &Path) -> std::io::Result<()> {
 fn finish_generated_output() {
     match output_mode() {
         OutputMode::Write => return,
+        // Written where the set was whole; a run over a set that produced no
+        // file holds none.
+        OutputMode::WriteWhole => return write_held_tree(),
         OutputMode::Plan => {
             let tree = std::mem::take(&mut *pending_tree());
             for path in tree.produced() {
@@ -2827,6 +2887,9 @@ struct GenerateArgs {
     /// and gives each statechart of it what `generate --deploy` gives one
     /// document: the deployment's mutations and the transport written beside
     /// its machine.
+    ///
+    /// The files are written together, once every document of the set is
+    /// generated: a run that refuses one of them writes nothing.
     #[arg(
         long,
         conflicts_with_all = ["as_child", "parent_stem", "emit_ast", "deploy"]
@@ -9176,6 +9239,8 @@ impl SetReach {
 /// statechart alone (`needs_parent`, `surface`) left out, since the run is not
 /// one document.
 fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
+    // A run that compares or plans has said so already, and stays what it is.
+    let _ = OUTPUT_MODE.set(OutputMode::WriteWhole);
     let lang: Language = args.language.parse().unwrap_or_else(|_| {
         error_format.emit_and_exit(
             &CliError::UnknownLanguage {
@@ -9365,6 +9430,11 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     );
     // One sidecar per directory, naming every machine any member wrote there.
     write_sourcemaps(std::mem::take(&mut set.sourcemaps));
+    // Every document of the set is generated and none was refused: a run that
+    // writes leaves its files now, all of them.
+    if output_mode() == OutputMode::WriteWhole {
+        write_held_tree();
+    }
     // One depfile for the run: its target the first file the run wrote, its
     // prerequisites every document and template any member read, less every
     // file any member wrote.
@@ -11676,7 +11746,7 @@ fn depfile_entry(inputs: DepfileInputs<'_>) -> DepfileEntry {
 /// and a run that writes nothing is not a build step. A `--plan` run is the
 /// same: it is asked for the files a build step would produce, and is not one.
 fn write_depfile_entry(depfile_path: &str, entry: &DepfileEntry) {
-    if output_mode().holds_in_memory() {
+    if output_mode().writes_nothing() {
         return;
     }
     let deps = depfile_prerequisites(entry);

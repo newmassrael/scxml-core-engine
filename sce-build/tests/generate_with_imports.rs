@@ -29,7 +29,8 @@
 //     that reached it carried as `reached-from` sites, before anything is
 //     written;
 //   - a document the run reached that its own generation refuses is refused
-//     with the same chain;
+//     with the same chain, and the run leaves the disk as it found it: no file
+//     of the documents it generated before that one;
 //   - every backend that lowers `sce-static` generates the design;
 //   - a child an `<invoke src>` names by its file is generated into its
 //     parent's package, and not as a machine of its own;
@@ -607,6 +608,46 @@ fn a_reached_document_its_own_generation_refuses_carries_the_chain() {
     let out = tmp.path().join("out");
     let run = generate(tmp.path(), &out, "rust", &[]);
     refused_in_inner_with_its_route(&run, "generate --with-imports");
+}
+
+/// A set one document of which is refused leaves no file: none in a directory it
+/// had not written to, and in one an earlier run wrote every file as that run
+/// left it, those of the documents generated before the refused one among them,
+/// though they changed. Turns red where a run writes each document as it
+/// generates it.
+#[test]
+fn a_refused_set_leaves_the_disk_as_it_was() {
+    let tmp = project();
+    let first = simple_frame(tmp.path());
+    let documents = [first.clone(), machine(tmp.path())];
+    let out = tmp.path().join("out");
+    let run = generate_documents(&documents, &out, "rust", &[]);
+    succeeded(&run, "the whole set");
+    assert!(
+        artifacts(&run, &out)
+            .first()
+            .is_some_and(|path| path.contains("simple_frame")),
+        "the codec named first is not generated first: {:?}",
+        artifacts(&run, &out)
+    );
+    let before = tree(&out);
+
+    fs::write(&first, SIMPLE_FRAME.replace("msgId", "messageId")).expect("change the codec");
+    break_inner(tmp.path());
+    let fresh = tmp.path().join("fresh");
+    for into in [&out, &fresh] {
+        let run = generate_documents(&documents, into, "rust", &[]);
+        refused_in_inner_with_its_route(&run, "the set with a refused document");
+    }
+    assert!(
+        tree(&out) == before,
+        "the refused run changed the tree an earlier run left"
+    );
+    assert!(
+        !fresh.exists() || tree(&fresh).is_empty(),
+        "the refused run wrote {:?}",
+        tree(&fresh).keys().collect::<Vec<_>>()
+    );
 }
 
 #[test]

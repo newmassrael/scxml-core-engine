@@ -31,8 +31,8 @@ mutation_oracles sce-build/tests/generation_can_assert_its_output_unchanged.rs
 
 mutation_case "an asserting run writes the file it produced" <<'PY'
 edit("sce-build/src/cli/mod.rs",
-     "            pending_tree().set(tree_key(path), Some(content.to_vec()));",
-     "            pending_tree().set(tree_key(path), Some(content.to_vec()));\n            fs::write(path, content)?;")
+     "            tree.set(key, Some(content.to_vec()));\n            drop(tree);",
+     "            tree.set(key, Some(content.to_vec()));\n            drop(tree);\n            fs::write(path, content)?;")
 PY
 
 mutation_case "an absent file is read as unchanged" <<'PY'
@@ -73,8 +73,8 @@ PY
 
 mutation_case "an asserting run removes what the generation would remove" <<'PY'
 edit("sce-build/src/cli/mod.rs",
-     "        OutputMode::AssertUnchanged | OutputMode::Plan => {\n            let doomed = if path.is_dir() {",
-     "        OutputMode::AssertUnchanged | OutputMode::Plan => {\n            let _ = fs::remove_file(path);\n            let doomed = if path.is_dir() {")
+     "        OutputMode::WriteWhole | OutputMode::AssertUnchanged | OutputMode::Plan => {\n            let doomed = if path.is_dir() {",
+     "        OutputMode::WriteWhole | OutputMode::AssertUnchanged | OutputMode::Plan => {\n            let _ = fs::remove_file(path);\n            let doomed = if path.is_dir() {")
 PY
 
 mutation_case "a file the generation would remove is passed" <<'PY'

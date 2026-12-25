@@ -9648,3 +9648,14 @@ Landing: the commit that adds this section. A run without the flag writes exactl
 - `sce-codegen deployment` takes the same flag. Give it what the tree was generated with: a tree of `printed` states no
   layout, and its deployment holds no `unsafe impl`.
 - Without `--inline-decode-for` the flag is refused, since a set that names no hot roots prints every codec.
+
+## A run over a set that is refused writes nothing: `generate --with-imports`
+
+Landing: the commit that adds this section. A run that succeeds writes the files it did.
+
+- `sce-codegen generate --with-imports` writes its files together, once every document of the set is generated. It wrote
+  each document's as it was generated, so a run that refused one left the files of the documents before it, new beside
+  older ones of the rest. A build that generated into a scratch directory and moved the result for that reason needs
+  neither.
+- A write that the disk itself refuses (no room, no permission) can still leave some of the files written: the run says
+  which file it could not write.
