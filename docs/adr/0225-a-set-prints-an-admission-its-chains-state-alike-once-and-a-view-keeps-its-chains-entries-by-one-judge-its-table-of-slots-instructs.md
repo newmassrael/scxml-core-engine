@@ -46,7 +46,8 @@
   consumer, read off their listings part by part, and the parts of it that bought nothing taken back; the loop of a
   chain is held in place where its build names the chain, and no longer wherever its codec is hot).
 - Amended: 2026-12-26 (D7, twelfth amendment: the rest of that account's copies that stood at sites no build names; the
-  rank of an entry is read by one function out of line, and a keep of no bodies is one null word).
+  rank of an entry is read by one function out of line, a keep of no bodies is one null word, and an entry is copied
+  into its slot once).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -1161,6 +1162,14 @@ not measured here.
   estimate off the listing, about 13 bytes, and built nowhere.
 - **The slots and the notes stay slices.** They would give back the same at each site that keeps no entry, and the walk
   would test two addresses more for each entry its view keeps, which is the path the consumer counts.
+- **An entry kept is copied into its slot once.** The walk hands the entry it read to `Maybe::set`, which assigned the
+  arm of an enum. The listing shows what became of it: the walk made the arm in its own frame, a copy of the entry's
+  40 bytes beside a flag, and moved the arm with its padding from there into the slot, 14 instructions of 70 bytes and
+  a room of 47 bytes in the frame, in each walk that keeps an entry. `set` now writes the value where it lies in the
+  slot and the flag after it (docs/adr/0180, D2, amendment of 2026-12-26). By the same listing that is half the
+  instructions and about 30 bytes less in each such walk, an estimate. The write asks for no room of its own. The
+  frame of that walk was 280 bytes under six saved registers in the listing; what it is after this is read by
+  `scripts/codec_frame_probe.sh`, and is not recorded here before it is read.
 
 No verdict moves, and no byte a codec reads or writes.
 
@@ -1452,6 +1461,9 @@ No verdict moves, and no byte a codec reads or writes.
   the site holds its walk in place (`a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place`); and
   a keep of no bodies finds no place and is no larger than one of some
   (`a_keep_of_no_bodies_holds_no_place_and_takes_no_word_to_say_so`).
+- `backends/rust/forge-runtime/src/table/layout.rs`, `tests` (D7, twelfth amendment): a `Maybe` written by `set` is the
+  one `some` makes of the value, over none and over another value, for values of each size and alignment
+  (`a_maybe_set_is_the_one_made_of_the_value_whatever_it_held`).
 
 ## Consequences
 

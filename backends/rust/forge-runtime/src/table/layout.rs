@@ -53,8 +53,11 @@ pub struct Maybe<T>(Flagged<T>);
 #[repr(u8)]
 enum Flagged<T> {
     Absent = 0,
-    Present(T) = 1,
+    Present(T) = PRESENT,
 }
+
+/// The flag of a [`Maybe`] that holds a value.
+const PRESENT: u8 = 1;
 
 /// The present arm of [`Flagged`] as RFC 2195 lays it out, a `#[repr(C)]`
 /// struct of the tag and the value: what states [`Maybe::VALUE_OFFSET`].
@@ -131,9 +134,30 @@ impl<T> Maybe<T> {
     /// (`scripts/codec_frame_probe.sh`). An assignment drops the value it
     /// replaces where it lies, and leaves the new one there though that drop
     /// unwinds, so nothing is dropped twice.
+    ///
+    /// A value that needs no drop is written where it lies and its flag after
+    /// it, as a table's walk writes them (docs/adr/0180, D2, amendment of
+    /// 2026-12-26). An assignment moves the whole arm of the enum, its flag and
+    /// its padding too: the walk that keeps a chain's entry made that arm in
+    /// its own frame and copied it from there, a second copy of the entry and
+    /// a frame larger by one.
     #[inline]
     pub fn set(&mut self, value: T) {
-        self.0 = Flagged::Present(value);
+        if core::mem::needs_drop::<T>() {
+            self.0 = Flagged::Present(value);
+        } else {
+            let place = core::ptr::from_mut(self).cast::<u8>();
+            // SAFETY: `self` is a place of this type, lent alone, whose layout
+            // is that of a `#[repr(C)]` struct of the flag and the value
+            // (RFC 2195), so the value lies at `VALUE_OFFSET`, aligned and
+            // within it. Nothing reads the place between the two writes, and
+            // after them its flag says the arm whose value is written. What
+            // the place held needs no drop, so none is owed.
+            unsafe {
+                place.add(Self::VALUE_OFFSET).cast::<T>().write(value);
+                place.write(PRESENT);
+            }
+        }
     }
 
     /// Hold `value`, the value held before dropped, and lend it, as
@@ -1470,6 +1494,41 @@ mod tests {
         );
         drop(held);
         assert_eq!(drops.get(), 6);
+    }
+
+    /// docs/adr/0180, D2, amendment of 2026-12-26: a value that needs no drop is
+    /// written with its flag into the place it is kept in, over none and over
+    /// another value alike, by `set` and by what is made of it, and the
+    /// `Maybe` is then the one `some` makes of the value.
+    ///
+    /// Turns red where the write puts the value at another place than the enum
+    /// reads it from, or leaves the flag as it was.
+    #[test]
+    fn a_maybe_set_is_the_one_made_of_the_value_whatever_it_held() {
+        fn holds<T: Clone + PartialEq + core::fmt::Debug>(one: T, other: T) {
+            assert!(!core::mem::needs_drop::<T>());
+            for held_before in [Maybe::none(), Maybe::some(other.clone())] {
+                let mut held = held_before.clone();
+                held.set(one.clone());
+                assert_eq!(held, Maybe::some(one.clone()));
+                assert_eq!(held.into_option(), Some(one.clone()));
+                let mut held = held_before;
+                assert_eq!(held.insert(one.clone()), &one);
+                assert_eq!(held.take(), Some(one.clone()));
+                assert!(held.is_none());
+                assert_eq!(held.get_or_insert_with(|| other.clone()), &other);
+                assert_eq!(held.as_option(), Some(&other));
+            }
+        }
+
+        holds(7u8, 9);
+        holds(7u16, 9);
+        holds(7u64, 9);
+        holds((7u8, 9u64), (1, 2));
+        holds([7u8; 41], [9; 41]);
+        holds("kept", "replaced");
+        holds(Maybe::some(7u8), Maybe::none());
+        holds((), ());
     }
 
     /// A `Maybe` owns what its value owns and nothing more: of a value that

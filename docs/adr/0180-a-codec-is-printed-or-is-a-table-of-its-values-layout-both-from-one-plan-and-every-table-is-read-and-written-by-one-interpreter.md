@@ -166,6 +166,7 @@
   read keeps none, and such a codec is printed in every build.
 - Amended 2026-12-25 (section "Amendment of 2026-12-25"): D6's body kept as its view is kept in a place its read hands
   the walk as data, of one type for the bodies of its set, so a view that keeps one asks for no walker of its own.
+- Amended 2026-12-26 (D2): `Maybe::set` writes a value that needs no drop where it lies and its flag after it.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
@@ -289,7 +290,10 @@ The walker writes only places whose representation is stated, by the language or
   its `Option` reading. It has no `Drop` of its own: it drops its value as an enum drops its arm, so it needs a drop
   exactly where `T` does, and a view whose fields need none is no borrow its frame must outlive at its drop (amended
   2026-12-05: it was `#[repr(C)]` over a flag and a `MaybeUninit<T>`, with a `Drop` that every view holding one
-  carried);
+  carried). `set` writes a value that needs no drop where it lies and its flag after it, as the walker does, by one
+  `unsafe` block over the layout above; one that needs a drop is assigned, which drops what it replaces (amended
+  2026-12-26: every write was an assignment, whose arm of the enum an optimizer made whole in the frame of its caller
+  before it moved it, docs/adr/0225, D7, twelfth amendment);
 - a byte string and a text of a view, or of a value at the lent profile: the runtime's `FrameBytes<'f>` and
   `FrameText<'f>`, `#[repr(C)]` pairs of a pointer and a length with the lifetime of the frame they borrow, since a
   Rust slice's layout is not stable. `Bounded<L, MAX, MIN>` and the aliases `Bytes<'a, MAX, MIN>` and
