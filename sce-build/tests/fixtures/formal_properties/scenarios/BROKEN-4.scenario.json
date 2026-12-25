@@ -15,32 +15,6 @@
     },
     {
       "kind": "external",
-      "event": "push",
-      "data": null,
-      "fired": [],
-      "exited": [],
-      "entered": [],
-      "configuration": [
-        "locked"
-      ],
-      "datamodel": null,
-      "called": []
-    },
-    {
-      "kind": "external",
-      "event": "push",
-      "data": null,
-      "fired": [],
-      "exited": [],
-      "entered": [],
-      "configuration": [
-        "locked"
-      ],
-      "datamodel": null,
-      "called": []
-    },
-    {
-      "kind": "external",
       "event": "coin",
       "data": null,
       "fired": [
@@ -82,13 +56,45 @@
       ],
       "datamodel": null,
       "called": []
+    },
+    {
+      "kind": "external",
+      "event": "push",
+      "data": null,
+      "fired": [],
+      "exited": [],
+      "entered": [],
+      "configuration": [
+        "locked"
+      ],
+      "datamodel": null,
+      "called": []
+    },
+    {
+      "kind": "external",
+      "event": "push",
+      "data": null,
+      "fired": [],
+      "exited": [],
+      "entered": [],
+      "configuration": [
+        "locked"
+      ],
+      "datamodel": null,
+      "called": []
     }
   ],
   "inputs": [
     {
       "kind": "arrive",
       "after": 1,
-      "event": "push",
+      "event": "coin",
+      "data": null
+    },
+    {
+      "kind": "due",
+      "after": 2,
+      "event": "relock",
       "data": null
     },
     {
@@ -99,14 +105,8 @@
     },
     {
       "kind": "arrive",
-      "after": 3,
-      "event": "coin",
-      "data": null
-    },
-    {
-      "kind": "due",
       "after": 4,
-      "event": "relock",
+      "event": "push",
       "data": null
     }
   ]

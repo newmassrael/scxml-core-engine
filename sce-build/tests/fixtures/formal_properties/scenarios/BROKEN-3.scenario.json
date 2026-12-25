@@ -62,13 +62,13 @@
     },
     {
       "kind": "arrive",
-      "after": 2,
+      "after": 1,
       "event": "push",
       "data": null
     },
     {
       "kind": "arrive",
-      "after": 3,
+      "after": 1,
       "event": "push",
       "data": null
     }
