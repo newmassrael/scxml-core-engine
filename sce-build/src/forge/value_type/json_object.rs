@@ -74,6 +74,13 @@ impl JsonObjectType {
         (self.bytes.max, self.depth.max, self.members.max)
     }
 
+    /// The same type, each bound its number in this build and no name: how a
+    /// text a build is held to later spells it, since the name a build moves a
+    /// bound by says nothing of the values it holds.
+    pub fn by_numbers(&self) -> Self {
+        self.clone().each_bound(|bound| Bound::of(bound.max))
+    }
+
     /// Whether every value of the type is one of `place`: each bound of the
     /// place is at least the type's own (A1, "Assigning").
     pub fn fits(&self, place: &Self) -> bool {

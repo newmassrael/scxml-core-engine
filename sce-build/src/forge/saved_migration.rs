@@ -1238,9 +1238,19 @@ fn integer(ty: &str) -> Option<(bool, u32)> {
     }
 }
 
+/// The JSON object of no schema a shape spells, or `None` for another type.
+fn json_object(ty: &str) -> Option<crate::forge::value_type::JsonObjectType> {
+    use crate::forge::value_type::WrittenType;
+    match WrittenType::read(ty) {
+        Ok(WrittenType::JsonObject(object)) => Some(*object),
+        _ => None,
+    }
+}
+
 /// Whether `old` widens to `new` (docs/adr/0109, D11): the same type, or a larger
 /// bound of the same text, byte string or list; an integer to a wider one of the
-/// same sign, or an unsigned one to a wider signed one; `float32` to `float64`. A
+/// same sign, or an unsigned one to a wider signed one; `float32` to `float64`; a
+/// JSON object of no schema to one each of whose three bounds is at least its own. A
 /// widening from `T` to `optional<T>` leaves the shape as it was, and a record schema
 /// or an enum grown by revision is the restore's to read (docs/adr/0044), so neither
 /// is judged here. Anything else is why it is not one.
@@ -1260,6 +1270,15 @@ fn widening(old: &ShapeVariable, new: &ShapeVariable) -> Result<Widening, String
     }
     if old.bound != "-" || new.bound != "-" {
         return Err("the type changed".to_string());
+    }
+    // The bounds of a JSON object of no schema are its type's and stand in no
+    // column of their own (docs/adr/0163, "Amendment (2026-12-25)", A6).
+    if let (Some(was), Some(now)) = (json_object(&old.ty), json_object(&new.ty)) {
+        return if was.fits(&now) {
+            Ok(Widening::Same)
+        } else {
+            Err("a bound shrank".to_string())
+        };
     }
     if let (Some((was_signed, was)), Some((now_signed, now))) = (integer(&old.ty), integer(&new.ty))
     {
@@ -2015,6 +2034,35 @@ mod tests {
         assert!(widens(("int64", "-"), ("int32", "-")).is_err());
         assert!(widens(("float64", "-"), ("float32", "-")).is_err());
         assert!(widens(("uint32", "-"), ("bool", "-")).is_err());
+    }
+
+    /// docs/adr/0163, "Amendment (2026-12-25)", A6: a larger bound of a JSON
+    /// object of no schema holds every value the smaller did, and any smaller one
+    /// may not. Red if the three are compared as one text, or one of them is not.
+    #[test]
+    fn a_json_object_widens_to_one_each_of_whose_bounds_is_as_large() {
+        let widens = |new: &str| {
+            widening(
+                &variable("json_object[64, depth 4, members 8]", "-"),
+                &variable(new, "-"),
+            )
+        };
+        for new in [
+            "json_object[64, depth 4, members 8]",
+            "json_object[65, depth 4, members 8]",
+            "json_object[64, depth 5, members 8]",
+            "json_object[64, depth 4, members 9]",
+        ] {
+            assert_eq!(widens(new), Ok(Widening::Same), "{new}");
+        }
+        for new in [
+            "json_object[63, depth 5, members 9]",
+            "json_object[65, depth 3, members 9]",
+            "json_object[65, depth 5, members 7]",
+        ] {
+            assert_eq!(widens(new), Err("a bound shrank".to_string()), "{new}");
+        }
+        assert!(widens("string").is_err());
     }
 
     #[test]

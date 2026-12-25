@@ -138,6 +138,18 @@ pub(super) fn absent_copy(
     }))
 }
 
+/// How a saved state's shape spells `shaped`, the type a present value of a
+/// variable is: as a document writes it, but for a JSON object of no schema, whose
+/// three bounds are its type's own and are spelled by their numbers, so a bound
+/// moved is another shape and the name a build moves one by is none (docs/adr/0163,
+/// "Amendment (2026-12-25)", A6).
+pub(super) fn shape_spelling(shaped: &crate::forge::model::AlgorithmValueType) -> String {
+    match shaped.json_object() {
+        Some(object) => object.by_numbers().to_string(),
+        None => shaped.as_attr(),
+    }
+}
+
 /// What the text a `<sce:lift>` reads as the record or union `alias` is held to
 /// before it is read: the levels of the value's own types, and each place that
 /// holds a JSON object of no schema, whose part is held to that object's own

@@ -267,6 +267,38 @@ fn a_variable_holds_no_value_deeper_than_a_restore_reads() {
     );
 }
 
+/// A6: a saved state's shape names the type and its three bounds, by their numbers:
+/// a bound a build moves is another shape, and the names it moves them by are none
+/// of what a state holds. Red if a bound is left out of the shape, or its name is
+/// written into it.
+#[test]
+fn a_shape_names_the_type_by_the_numbers_of_its_bounds() {
+    let shape = |ty: &str, limits: &[&str]| {
+        let out = tempfile::tempdir().expect("tempdir");
+        let path = out.path().join("1.shape");
+        let mut more = vec!["-o", path.to_str().expect("a UTF-8 path")];
+        more.extend(limits);
+        let probe = chart("sce-static", &kept(ty), "", "");
+        let (ok, said) = run(&["shape"], &probe, &[item()], &more);
+        assert!(ok, "the shape of {ty}:\n{said}");
+        std::fs::read_to_string(&path).expect("the shape is written")
+    };
+    let plain = shape("json_object[64, depth 4, members 8]", &[]);
+    assert!(
+        plain.contains("\nvariable kept json_object[64, depth 4, members 8] -\n"),
+        "{plain}"
+    );
+    let named = "json_object[text=64, depth levels=4, members held=8]";
+    assert_eq!(shape(named, &[]), plain);
+    for (limit, moved) in [
+        ("text=65", "json_object[65, depth 4, members 8]"),
+        ("levels=5", "json_object[64, depth 5, members 8]"),
+        ("held=9", "json_object[64, depth 4, members 9]"),
+    ] {
+        assert_eq!(shape(named, &["--limit", limit]), shape(moved, &[]));
+    }
+}
+
 /// A5: every lane outside the table refuses a statechart that holds one, in a
 /// variable or in the payload of an event it takes, and one of another data model
 /// than `sce-static` is refused on every lane, its numbers being doubles.
