@@ -3768,6 +3768,19 @@ mod tests {
         );
     }
 
+    /// The library reads a JSON text to the depth every runtime reads one to
+    /// (docs/adr/0087, "Amendment (2026-12-25)"), which it spells as a number
+    /// of its own: red where either of the two is changed without the other.
+    #[test]
+    fn the_library_reads_a_text_to_the_depth_every_runtime_does() {
+        let code = without_block_comments(RUNTIME_SOURCE);
+        let bound = format!(
+            "var JSON_MAX_DEPTH = {};",
+            crate::forge::json_depth::MAX_DEPTH
+        );
+        assert!(code.contains(&bound), "no `{bound}` in sce_static.js");
+    }
+
     /// `max` and `min` (SCE_FORGE.md §3.4.2) are members of every width the
     /// library builds, which the lowering names (`$SceStatic.U32.max`), and each
     /// reads its operands exactly, so a 64-bit BigInt is compared as one.

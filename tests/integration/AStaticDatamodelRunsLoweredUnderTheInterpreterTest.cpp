@@ -1790,6 +1790,87 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnEcmascriptDocumentR
         << "a delivery outside its schema was not refused whole; the machine stands in " << machine->getCurrentState();
 }
 
+// No text is read past 64 containers, one inside another (docs/adr/0087, "Amendment
+// (2026-12-25)"): a delivery whose `elapsed_ms` fits, and which carries under a key the
+// schema does not declare as many as are read, is taken, and one that opens one more, or
+// 100000, is refused whole, as every generated machine refuses it. The library of the script
+// engine reads by a recursion it does not bound, so the deepest ends the process unless the
+// engine keeps it from that library (JSEngineImpl.cpp, `parseEventData`); one container past
+// the bound reaches `done` where it does not.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, ADeliveryOfBracketsIsRefusedWholeAndSpendsNoStack) {
+    const Lowered lowered = lower(std::filesystem::path(SCE_PROJECT_ROOT) /
+                                  "sce-build/tests/fixtures/event_schema/statechart_lifted.scxml");
+    ASSERT_TRUE(lowered.ok) << lowered.refusal.dump();
+
+    const struct {
+        size_t arrays;
+        const char *state;
+    } deliveries[] = {{63, "done"}, {64, "refused"}, {100000, "refused"}};
+
+    for (const auto &delivery : deliveries) {
+        const auto machine = std::make_shared<StateMachine>(*engine_);
+        const auto raiser = wire(*machine);
+        ASSERT_TRUE(machine->loadSCXMLFromString(lowered.document)) << "the Interpreter does not load the document";
+        ASSERT_TRUE(machine->start());
+        machine->processEvent("job.completed", R"({"elapsed_ms":0,"undeclared":)" + std::string(delivery.arrays, '[') +
+                                                   std::string(delivery.arrays, ']') + "}");
+        EXPECT_TRUE(settles(raiser, [&] { return machine->getCurrentState() == delivery.state; }))
+            << delivery.arrays << " arrays in an object: the machine stands in " << machine->getCurrentState();
+    }
+}
+
+// The library the lowering installs holds the bound itself, wherever it is handed a text
+// (docs/adr/0087, "Amendment (2026-12-25)"): its reader of JSON, a lift whose depth is past the
+// bound, and a field of the data the script engine left as the text it was. Red where
+// `dataTooDeep` is not asked: the reader and the lift descend until the engine's own stack is
+// spent, and the field answers `notObject`.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryReadsNoTextPastTheBoundOfEveryRuntime) {
+    const char *bin = std::getenv("SCE_CODEGEN_BIN");
+    ASSERT_NE(bin, nullptr) << "SCE_CODEGEN_BIN must be set by CMake add_test ENVIRONMENT";
+    const Ran ran =
+        capture(std::string("\"") + bin + "\" lower-algorithm sce:std/time/second_of_day.scxml 2>/dev/null");
+    ASSERT_EQ(0, ran.status);
+    const auto line = nlohmann::json::parse(ran.output, nullptr, false);
+    ASSERT_TRUE(line.is_object()) << ran.output.substr(0, 200);
+
+    const std::string session = "brackets_lowered";
+    ASSERT_TRUE(engine_->createSession(session, ""));
+    const auto installed = engine_->executeScript(session, line.at("install").get<std::string>()).get();
+    ASSERT_TRUE(installed.isSuccess()) << installed.getErrorMessage();
+
+    std::string pointer;
+    for (int level = 0; level < 64; ++level) {
+        pointer += "/0";
+    }
+    const nlohmann::json refusal = {{"code", "tooDeep"}, {"pointer", pointer}, {"bound", 64}};
+    const std::string text = "'['.repeat(200000)";
+    const std::string reads[] = {
+        "$SceStatic.parseText(" + text + ")",
+        "$SceStatic.parseText(" + text + " + ']'.repeat(200000))",
+        "$SceStatic.field(" + text + ", 'v', 'string')",
+        "(function () { throw {sceRefusal: $SceStatic.lift(" + text +
+            ", {record: {v: 'string'}}, 1000000, 256).refusal}; })()",
+    };
+    for (const std::string &read : reads) {
+        const auto answered =
+            engine_
+                ->evaluateExpression(session, "(function () { try { " + read +
+                                                  "; return 'read'; } catch (e) { return JSON.stringify(e.sceRefusal "
+                                                  "=== undefined ? String(e) : e.sceRefusal); } })()")
+                .get();
+        ASSERT_TRUE(answered.isSuccess()) << read << ": " << answered.getErrorMessage();
+        EXPECT_EQ(nlohmann::json::parse(answered.getValue<std::string>(), nullptr, false), refusal)
+            << read << ": " << answered.getValue<std::string>();
+    }
+    const auto deepest = engine_
+                             ->evaluateExpression(session, "String($SceStatic.parseText('['.repeat(64) + "
+                                                           "']'.repeat(64)).length)")
+                             .get();
+    ASSERT_TRUE(deepest.isSuccess()) << "a text at the bound is not read: " << deepest.getErrorMessage();
+    EXPECT_EQ(deepest.getValue<std::string>(), "1");
+    engine_->destroySession(session);
+}
+
 // A composed payload is judged whole at the door too (docs/adr/0086, section 4.2):
 // `static_composed_payload` takes `batch.sent`, whose schema holds lists and records,
 // and a delivery whose `items` is a text is refused before any transition is
@@ -2336,7 +2417,8 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryNamesEachRe
                                       "); if (lifted.refusal !== null) { return JSON.stringify({refusal: "
                                       "lifted.refusal}); }"
                                 : "var data; if (text !== '') { try { data = $SceStatic.parseText(text); } catch (e) { "
-                                  "return JSON.stringify({refusal: {code: 'notJson', pointer: '', bound: null}}); } } "
+                                  "return JSON.stringify({refusal: e.sceRefusal !== undefined ? e.sceRefusal : "
+                                  "{code: 'notJson', pointer: '', bound: null}}); } } "
                                   "$SceStatic.field(data, 'v', " +
                                       c.at("type").dump() + ");";
         const std::string program = "(function () { var text = " + text + "; try { " + reading +

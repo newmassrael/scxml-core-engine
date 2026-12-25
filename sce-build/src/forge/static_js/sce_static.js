@@ -97,7 +97,9 @@
      a fraction or an exponent where a whole number is is refused, as every
      runtime refuses it. Before the text is read, an empty
      one is refused, and so is a container opened deeper than the schema's
-     values go, over the text's brackets alone (tooDeep()).
+     values go, over the text's brackets alone (tooDeep()). Whatever the
+     schema, no text is read past JSON_MAX_DEPTH containers, one inside
+     another, by parseText() or by a delivery (dataTooDeep()).
 
      The library is embedded in one attribute and its newlines collapse, so it
      holds no line comment and no statement that relies on a line break.
@@ -117,6 +119,12 @@
   var ZERO = BigInt(0);
   var ONE = BigInt(1);
   var FLOAT32_MAX = 3.4028234663852886e38;
+  /* The most containers a JSON text nests that any runtime reads, the bound of
+     the Rust runtime's json::MAX_DEPTH and of every other backend's
+     (docs/adr/0087, "Amendment (2026-12-25)"), and the bytes the pointer of a
+     refusal past it is held to, the room of the standard refusal's path. */
+  var JSON_MAX_DEPTH = 64;
+  var DATA_PATH_BOUND = 256;
   var RANGES = {};
 
   function fail(reason, name) {
@@ -158,8 +166,15 @@
      UTF-16 pair in an escape; an object, of no prototype, whose names do not
      repeat. A JSON text is UTF-8 (section 8.1), which spells no half of a
      pair, so a text in which one stands alone is none. A text that breaks any
-     of it throws a SyntaxError saying where. */
+     of it throws a SyntaxError saying where. One that opens a container past
+     JSON_MAX_DEPTH is refused first, whatever else is wrong with it
+     (dataTooDeep()), which bounds how deep the reading below descends: it
+     closes a text and counts a bracket as the scan does. */
   function parseText(text) {
+    var deep = dataTooDeep(text);
+    if (deep !== null) {
+      throw deep;
+    }
     var at = 0;
     function malformed(what) {
       throw new SyntaxError(what);
@@ -360,8 +375,8 @@
      before its colon, a name that is no text (no JSON string, or one holding
      U+0000), or a token that would take the pointer past pathBound UTF-8 bytes,
      the room of the refusal record's path. The scan keeps one entry per open
-     container, at most depth of them. */
-  function tooDeep(text, depth, pathBound) {
+     container, at most depth of them. reason is the refusal's sentence. */
+  function tooDeep(text, depth, pathBound, reason) {
     var open = [];
     for (var at = 0; at < text.length; at++) {
       var c = text.charAt(at);
@@ -388,7 +403,7 @@
       } else if (c === '{' || c === '[') {
         if (open.length >= depth) {
           try {
-            refuse('tooDeep', scanPointer(open, pathBound), 'the text opens a container deeper than the ' + String(depth) + ' levels a value of its schema holds', depth);
+            refuse('tooDeep', scanPointer(open, pathBound), reason, depth);
           } catch (refusal) {
             return refusal;
           }
@@ -399,6 +414,14 @@
       }
     }
     return null;
+  }
+
+  /* The refusal of a container the text of an event's data opens deeper than
+     any JSON text is read to, or null when it opens none, decided as a lift's is
+     (tooDeep()): a delivery is refused whole for it on every runtime, whatever
+     its schema declares and whatever key it stands under. */
+  function dataTooDeep(text) {
+    return tooDeep(text, JSON_MAX_DEPTH, DATA_PATH_BOUND, 'the event\'s data opens a container deeper than the ' + String(JSON_MAX_DEPTH) + ' levels a JSON text is read to');
   }
 
   /* The pointer to the place open stands at, as tooDeep() writes it. */
@@ -440,7 +463,7 @@
     if (text.replace(/[ \t\n\r]/g, '') === '') {
       refuse('notJson', '', 'the text is empty');
     }
-    var deep = tooDeep(text, depth, pathBound);
+    var deep = tooDeep(text, depth, pathBound, 'the text opens a container deeper than the ' + String(depth) + ' levels a value of its schema holds');
     if (deep !== null) {
       throw deep;
     }
@@ -448,6 +471,9 @@
     try {
       data = parseText(text);
     } catch (e) {
+      if (e.sceRefusal !== undefined) {
+        throw e;
+      }
       refuse('notJson', '', 'the text is not JSON (' + String(e.message) + ')');
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data) || data instanceof JsonNumber) {
@@ -625,7 +651,10 @@
   /* The event's data reaches field() already read by the script engine, as the
      value its JSON spells, or as the text itself where it spells none: a text
      that is not JSON, or holds an object that repeats a name, is the engine's
-     to refuse, and is not seen here as the text it was. */
+     to refuse, and is not seen here as the text it was. The engine reads no
+     text that nests past JSON_MAX_DEPTH either, so that text reaches here with
+     its brackets, and is refused as every runtime refuses it (dataTooDeep()),
+     before what else a text for data is refused for. */
   function field(data, name, type, fallback) {
     var revised = fallback !== undefined;
     if (data === undefined || data === null || (revised && data === '')) {
@@ -633,6 +662,10 @@
         refuse('notJson', '', 'the event carries no data');
       }
       data = {};
+    }
+    var deep = typeof data === 'string' ? dataTooDeep(data) : null;
+    if (deep !== null) {
+      throw deep;
     }
     if (typeof data !== 'object' || Array.isArray(data) || data instanceof JsonNumber) {
       refuse('notObject', '', 'the event data is a bare value, and its schema declares named fields');
