@@ -1293,10 +1293,11 @@ impl ChainAdmit {
     /// ([`Straight`]), where this admission is a constant (docs/adr/0173,
     /// decision 4, amendment of 2026-12-25): of a chain that states one
     /// identity, the rank is 0 by one comparison with it, a constant too, and
-    /// no bit of the identity is looked for and none below it counted. A walk
-    /// out of line, which reads the admission it is handed, asks
-    /// [`Self::rank_of_identity`]: there the one identity would be found and
-    /// the identities counted at each entry.
+    /// no bit of the identity is looked for and none below it counted. Of a
+    /// chain that states several the count is held here, in place, as its
+    /// loop is. A walk out of line, which reads the admission it is handed,
+    /// asks [`Self::rank_counted`]: there the one identity would be found at
+    /// each entry.
     #[inline(always)]
     fn rank_held(&self, id: u64) -> Option<u32> {
         match self.sole() {
@@ -1316,14 +1317,35 @@ impl ChainAdmit {
     /// number in every build: an identity the document states under a build
     /// feature has it in a build without the feature too, where
     /// [`Self::knows`] says the build does not know it (docs/adr/0199, D3).
+    ///
+    /// What the constants of a chain are made by. A read asks the rank of an
+    /// entry by [`Self::rank_of`].
     pub const fn rank(&self, id: u64) -> Option<u32> {
         self.rank_of_identity(id)
     }
 
-    /// The body of [`Self::rank`], held in place in each function of the
-    /// judgement that reads a rank ([`Self::rank_of`], [`Self::admit`]), so
-    /// that none of them calls another to read it (docs/adr/0219, amendment of
-    /// 2026-12-12).
+    /// The rank of the identity `id` ([`Self::rank`]) for every read of an
+    /// entry but one whose site holds its walk in place ([`Self::rank_held`]):
+    /// the judgement by a set ([`Self::admit`]), the straight read out of line
+    /// (`walk_chain_by_document`) and a walker a hook names
+    /// ([`Self::rank_of`]). One function out of line, generic over nothing, so
+    /// a program holds the count of the bits below an identity once and once
+    /// more in each site its build names to hold its walk (docs/adr/0225, D7,
+    /// twelfth amendment).
+    ///
+    /// `#[inline(never)]` is load-bearing: the count is several times the size
+    /// of its call, and held in place it was a copy in every walk of every
+    /// chain over each entry codec, as a consumer's x86_64 image showed.
+    #[inline(never)]
+    fn rank_counted(&self, id: u64) -> Option<u32> {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::RankCounted);
+        self.rank_of_identity(id)
+    }
+
+    /// The body of [`Self::rank`], held in place in the one function every
+    /// walk out of line reads a rank by ([`Self::rank_counted`]) and at a site
+    /// whose build names it to hold its walk ([`Self::rank_held`]).
     #[inline(always)]
     const fn rank_of_identity(&self, id: u64) -> Option<u32> {
         match self.known {
@@ -1409,8 +1431,9 @@ impl ChainAdmit {
     /// `carrier` among those the chain's document states, [`Self::rank`] of
     /// [`Self::identity`], and `None` where it states none: what the walker
     /// keeps and notes the entry by and [`Self::judge`] judges it by, so the
-    /// entry's identity is read once (docs/adr/0225, D7). One function out of
-    /// line, generic over nothing, for every chain that states its admission.
+    /// entry's identity is read once (docs/adr/0225, D7). The identity is read
+    /// off the carrier in place, and its rank by the one function out of line
+    /// every walk of the runtime reads one by (`Self::rank_counted`).
     ///
     /// An admission that holds its identities a bit each answers by the bit
     /// and counts the bits below it; one that holds them listed searches them
@@ -1418,9 +1441,9 @@ impl ChainAdmit {
     /// them is the least code a search of them can be, where a binary search
     /// over pairs of 64-bit keys is a loop of three-way comparisons of two
     /// words each on a 32-bit core.
-    #[inline(never)]
+    #[inline]
     pub fn rank_of(&self, carrier: u64) -> Option<u32> {
-        self.rank_of_identity(self.identity(carrier))
+        self.rank_counted(self.identity(carrier))
     }
 
     /// Whether a second entry of the identity of the rank `rank` refuses the
@@ -1622,11 +1645,12 @@ impl ChainAdmit {
         self.admit_judged(reader, site, carrier, seen)
     }
 
-    /// [`Self::admit`] of every entry, by the whole judgement: [`Self::rank_of`]
-    /// and the judgement held in place, so it calls nothing but the record of
-    /// a refusal. One function out of line, generic over nothing, for every
-    /// chain that states its admission, and linked by no program none of whose
-    /// chains states one.
+    /// [`Self::admit`] of every entry, by the whole judgement: the judgement
+    /// held in place, so it calls the one count of a rank
+    /// ([`Self::rank_counted`]) and the record of a refusal and nothing else.
+    /// One function out of line, generic over nothing, for every chain that
+    /// states its admission, and linked by no program none of whose chains
+    /// states one.
     ///
     /// `#[inline(never)]` is load-bearing: a consumer's thumbv7em image
     /// measured the judgement held in place in each walk of its chains, two
@@ -1653,7 +1677,7 @@ impl ChainAdmit {
             };
         }
         let id = self.identity(carrier);
-        let rank = self.rank_of_identity(id);
+        let rank = self.rank_counted(id);
         // The frame has not failed, so the one way it fails here is the
         // refusal of this entry, answered on its own branch: the reader is
         // asked once whether it failed, and an observer's read, which judges
@@ -1676,13 +1700,13 @@ impl ChainAdmit {
     /// [`Self::admit_judged`] of an entry of a frame that has not failed,
     /// read by the document's own set ([`ByDocument`]): the same steps, held
     /// in place, the set the constant [`AdmissionSet::DOCUMENT`], so the
-    /// rules of a set are no loads and the rank of a known identity is read
-    /// off the admission the site's rule names, a constant where the rule is.
-    /// The judgement of the straight read (docs/adr/0225, D7, amendment of
-    /// 2026-12-22 and ninth amendment); a refusal is recorded by one function
-    /// out of line, on the path of a frame refused. Where the walk is `held`
-    /// in place at its site, the rank is read as a constant admission's is
-    /// ([`Self::rank_held`]).
+    /// rules of a set are no loads. The judgement of the straight read
+    /// (docs/adr/0225, D7, amendment of 2026-12-22 and ninth amendment); a
+    /// refusal is recorded by one function out of line, on the path of a frame
+    /// refused. Where the walk is `held` in place at its site, the rank is
+    /// read in place too, as a constant admission's is ([`Self::rank_held`]),
+    /// and in the walk out of line by the call every walk makes for it
+    /// ([`Self::rank_counted`]).
     #[inline(always)]
     fn admit_by_document(
         &self,
@@ -1704,7 +1728,7 @@ impl ChainAdmit {
         let rank = if held {
             self.rank_held(id)
         } else {
-            self.rank_of_identity(id)
+            self.rank_counted(id)
         };
         match self.verdict(&AdmissionSet::DOCUMENT, carrier, (id, rank), seen) {
             Ok(shown) => EntryAdmitted { shown, rank },
@@ -7942,9 +7966,10 @@ mod tests {
     /// entry of the one identity its document states costs in calls and asks,
     /// by the walker, by the straight read out of line and by the one held in
     /// place: the walker calls the judgement of the entry, neither straight
-    /// read does, and the one in place alone reads the rank by one comparison;
-    /// each calls the body step once, asks the entry's bytes once, and closes
-    /// the chain with no call. A count of calls and of asks, not of
+    /// read does, and the one in place alone reads the rank by one comparison,
+    /// where the others call the one count of it (docs/adr/0225, D7, twelfth
+    /// amendment); each calls the body step once, asks the entry's bytes once,
+    /// and closes the chain with no call. A count of calls and of asks, not of
     /// instructions (`crate::calls`).
     ///
     /// Turns red where a site held in place walks by the admission every site
@@ -7984,6 +8009,7 @@ mod tests {
             let calls = take();
             [
                 Body::AdmitJudged,
+                Body::RankCounted,
                 Body::SoleCompared,
                 Body::EntryJudged,
                 Body::Since,
@@ -7991,14 +8017,77 @@ mod tests {
             ]
             .map(|body| calls.of(body))
         };
-        assert_eq!(walked(false, false), [1, 0, 1, 1, 0], "the walker");
-        assert_eq!(walked(true, false), [1, 0, 1, 1, 0], "the walker, in place");
+        assert_eq!(walked(false, false), [1, 1, 0, 1, 1, 0], "the walker");
+        assert_eq!(
+            walked(true, false),
+            [1, 1, 0, 1, 1, 0],
+            "the walker, in place"
+        );
         assert_eq!(
             walked(false, true),
-            [0, 0, 1, 1, 0],
+            [0, 1, 0, 1, 1, 0],
             "straight, out of line"
         );
-        assert_eq!(walked(true, true), [0, 1, 1, 1, 0], "straight, in place");
+        assert_eq!(walked(true, true), [0, 0, 1, 1, 1, 0], "straight, in place");
+    }
+
+    /// docs/adr/0225, D7, twelfth amendment: the rank of an entry is read by
+    /// one call of the one function that counts it, once for each entry, in the
+    /// walker and in the straight read out of line alike, and by no call where
+    /// a site its build names holds the straight read in place: of a chain that
+    /// states several identities too, whose count that site holds. A walker a
+    /// hook names reads it by the same function. A count of calls, not of
+    /// instructions (`crate::calls`).
+    ///
+    /// Turns red where a walk out of line reads a rank by a count of its own,
+    /// or where a site held in place calls for one.
+    #[test]
+    fn a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place() {
+        use crate::calls::{take, Body};
+        const BYTES: &[u8] = &[0x05, 0x02, 0x08];
+        let admit = reading::<Bodies>(&RULED_READING);
+        let counted = |in_place: bool, by_document: bool| {
+            let _ = take();
+            let mut target = Maybe::none();
+            let mut hook = below_all();
+            let mut r = SceReader::new(BYTES).admitting(ByDocument.set());
+            let mut by_the_document = JudgedBy::<ByDocument, _>::of(&mut hook);
+            let count = match (in_place, by_document) {
+                (false, false) => walked_by(
+                    by_the_document.hook(),
+                    &mut r,
+                    (&FRAME_ANY, admit),
+                    &mut target,
+                ),
+                (false, true) => walked_by(
+                    &mut by_the_document,
+                    &mut r,
+                    (&FRAME_ANY, admit),
+                    &mut target,
+                ),
+                (true, false) => walked_by(
+                    by_the_document.hook(),
+                    &mut r,
+                    (&FRAME_ANY, Straight::of(admit)),
+                    &mut target,
+                ),
+                (true, true) => walked_by(
+                    &mut by_the_document,
+                    &mut r,
+                    (&FRAME_ANY, Straight::of(admit)),
+                    &mut target,
+                ),
+            };
+            assert_eq!((count, r.verdict()), (2, Ok(())));
+            take().of(Body::RankCounted)
+        };
+        assert_eq!(counted(false, false), 2, "the walker");
+        assert_eq!(counted(true, false), 2, "the walker, in place");
+        assert_eq!(counted(false, true), 2, "straight, out of line");
+        assert_eq!(counted(true, true), 0, "straight, in place");
+        let _ = take();
+        assert_eq!(RULED_READING.rank_of(0x08), Some(1));
+        assert_eq!(take().of(Body::RankCounted), 1, "a walker a hook names");
     }
 
     /// docs/adr/0173, decision 4, amendment of 2026-12-25: how a chain ended is

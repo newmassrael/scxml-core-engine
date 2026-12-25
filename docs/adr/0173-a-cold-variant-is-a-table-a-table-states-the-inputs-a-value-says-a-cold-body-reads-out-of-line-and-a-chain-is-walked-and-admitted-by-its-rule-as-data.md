@@ -198,8 +198,9 @@ answers.
 - **The rank is one comparison.** At a site held in place, `ChainAdmit::rank_held` compares the identity with the one
   the document states (`ChainAdmit::sole`), both constants of the site, where it shifted and tested a word of bits and
   counted those below. A chain of several identities reads its rank as before. A walk out of line reads the admission
-  it is handed and asks `rank_of_identity` as before: there the one identity would have to be found at each entry. The
-  site is told by its type (`Straight`), so nothing is chosen at run time.
+  it is handed and asks for the rank by the one call every such walk makes (`rank_counted`, ADR 0225, D7, twelfth
+  amendment): there the one identity would have to be found at each entry. The site is told by its type (`Straight`),
+  so nothing is chosen at run time.
 - **How a chain ended is judged by a call only where it may be refused.** `RuleScan::close` calls the judgement where
   the last entry read declares another, or where the chain ends with its frame at a depth, and answers every other
   chain with no call: those are the cases in which `close_chain` can refuse. The judgement is handed three values and

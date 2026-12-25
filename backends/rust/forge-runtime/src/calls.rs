@@ -36,10 +36,12 @@ pub(crate) enum Body {
     /// The one comparison `ChainAdmit::rank_held` reads a rank by, of a chain
     /// that states one identity.
     SoleCompared,
+    /// `ChainAdmit::rank_counted`, the rank of an entry read out of line.
+    RankCounted,
 }
 
 /// How many bodies [`Body`] names.
-const BODIES: usize = 8;
+const BODIES: usize = 9;
 
 std::thread_local! {
     /// The calls of each body on this thread since the last [`take`]: each

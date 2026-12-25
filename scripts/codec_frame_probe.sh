@@ -577,7 +577,8 @@ DOCUMENT_WALKERS='^sce_forge_runtime::chain::walk_chain_with::<.*::Documented>, 
 # they are asked for once: a build that leaves them apart holds two more.
 #
 # And what the reading prints of each instance at both profiles: the walker, the
-# admission's judgement, the keep of an entry a judge is handed or held apart,
+# admission's judgement and its count of a rank (docs/adr/0225, D7, twelfth
+# amendment), the keep of an entry a judge is handed or held apart,
 # the finding of a known body and a set's number for it, and the judgements and
 # reads of a body (sixth amendment of 2026-12-21).
 ENTRY_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_entry::CodecWalksEntryWalk, [^,<>]*::Observer, '
@@ -585,7 +586,7 @@ WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<.*::Observer, '
 # The straight read out of line and the three reads of the chain of one
 # identity are printed beside them: the last of the three holds its chain's
 # read in place. So is every function of the two reads of the message.
-READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|walk_chain_by_document|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$|^sce_codec_frame_(sole|message)_[a-z_]+_decode$|::MessageObserver[,>]'
+READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|walk_chain_by_document|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|rank_counted|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$|^sce_codec_frame_(sole|message)_[a-z_]+_decode$|::MessageObserver[,>]'
 # The two reads of the message of many chains, both handed `MessageObserver`
 # (docs/adr/0225, D7, eleventh amendment). Read plain, its chains are walked by
 # one instance of the walker. Read by the document's own set, whose hook is

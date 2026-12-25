@@ -45,6 +45,8 @@
 - Amended: 2026-12-25 (D7, eleventh amendment: what the ninth and the tenth amendment cost the images of the same
   consumer, read off their listings part by part, and the parts of it that bought nothing taken back; the loop of a
   chain is held in place where its build names the chain, and no longer wherever its codec is hot).
+- Amended: 2026-12-26 (D7, twelfth amendment: the rest of that account's copies that stood at sites no build names; the
+  rank of an entry is read by one function out of line).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -708,9 +710,9 @@ the walks larger than the judgement and the three reads of a body were (1,695 an
   (`Kept::keeps`). Each is read where an entry is kept, and no count of bits is taken in the walk.
 - **Each entry is admitted by one call out of line.** The walk reads the rule's admission once and calls
   `ChainAdmit::admit`, which is `admit_judged`, for each entry where the chain states one; `admitted_known` and
-  `Admits::admit` are gone. The count of the bits below an identity that gives its rank stays, in `admit_judged`,
-  one copy for the program: a table from identity to rank for each admission of a set would hold 128 bytes for each,
-  more than the one count it saves.
+  `Admits::admit` are gone. The count of the bits below an identity that gives its rank stays, one copy for the
+  program (in `admit_judged`; since the twelfth amendment in a function of its own, which that calls): a table from
+  identity to rank for each admission of a set would hold 128 bytes for each, more than the one count it saves.
 - **The keep moves an entry into its slot.** `Kept::counted` notes the kind and moves the entry into its slot in
   place; where a judge is handed each entry, or the view holds the chain's first entry apart and this is it, it calls
   `keep_judged`, one function out of line for each entry type, which judges, notes and copies. A walk whose view
@@ -946,13 +948,13 @@ data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), a
 - **The walk reads nothing of it.** The walker hands the keep's places to the body step, out of line, as one pointer
   more, and tests nothing. A view that keeps no body holds an empty slice. A set none of whose views keeps a body
   hands a `()`.
-- **The codec's arm of the body step keeps the view** (replaced by the eleventh amendment). `ChainBodies::judge` and `ChainBodiesShown::read` take the
-  places and match the number of the codec, as before. The arm of a codec some view keeps a body as reads the body
-  once, then looks for the entry's identity among the places and moves the view into the one it finds, where that place
-  is of its codec (`judge_kept_body`, `KeptBodies::of`). The arm of any other codec is as it was. So the lookup is
-  made only for a body whose codec some view of the set keeps, after the read, and stands once in the set and not once
-  in each walk. `keep_entry_body`, `body_step_keeping`'s test of the slot, `NoBodies`, `KeepsBodies::SLOTS` and the
-  printed `{Codec}{Chain}Kept` are gone.
+- **The codec's arm of the body step keeps the view** (replaced by the eleventh amendment). `ChainBodies::judge` and
+  `ChainBodiesShown::read` take the places and match the number of the codec, as before. The arm of a codec some view
+  keeps a body as reads the body once, then looks for the entry's identity among the places and moves the view into
+  the one it finds, where that place is of its codec (`judge_kept_body`, `KeptBodies::of`). The arm of any other codec
+  is as it was. So the lookup is made only for a body whose codec some view of the set keeps, after the read, and
+  stands once in the set and not once in each walk. `keep_entry_body`, `body_step_keeping`'s test of the slot,
+  `NoBodies`, `KeepsBodies::SLOTS` and the printed `{Codec}{Chain}Kept` are gone.
 - **A kept body takes no slot.** The runs of places by rank (`PLACES`) number the slots of entries alone. The eighth
   amendment numbered the bodies' slots after them.
 - **A body another codec reads.** Where the reader's set names another codec than the document's, the set's codec
@@ -1128,6 +1130,28 @@ again on them.
     (`codegen/inline-chain-not-walkable`) and that a name asks no codec to be hot.
   - `a_chain_walked_in_place_leaves_the_other_cold_codecs_the_form_the_run_names` runs the command with both flags, in
     each of the three forms, beside the run that keeps the chain's codec printed by its own name.
+
+No verdict moves, and no byte a codec reads or writes.
+
+Twelfth amendment of 2026-12-26, at the same consumer's request: the account of the eleventh named copies that no site
+of a build had asked for, besides those it took back. The rule since is one: code stands more than once only at a site
+its build names. The bytes below are counted in the listing the eleventh amendment reads; what a change gives back is
+not measured here.
+
+- **The rank of an entry is read by one function.** The rank is the count of the identities below the entry's own. Its
+  body was held in place in every function that reads one, so that a judgement calls nothing for it (amendments of
+  2026-12-20). In the straight read, whose judgement is held in place in its walk, that made a copy in every walk: 108
+  bytes in the consumer's put, 105 in its delete and 185 in the walk of its query's chain, with others in its push, its
+  frame header and the walk its other chains share, beside the one in `admit_judged`. The eleventh amendment took the
+  loops of four of them away, and with each the copy it held. `ChainAdmit::rank_counted` is now the one copy, out of
+  line and generic over nothing. The straight read out of line calls it, the judgement by a set (`admit_judged`) calls
+  it, and so does a walker a hook names (`ChainAdmit::rank_of`, which reads the identity off the carrier in place). A
+  chain its build names to be walked in place holds the count there, or the one comparison of a chain that states one
+  identity (docs/adr/0173, decision 4): there the admission is a constant.
+- **What it costs.** Each entry judged out of line makes one call more. In the walk by a set named at run time this
+  gives back one of the calls the amendment of 2026-12-20 removed, and a program that links that walk and no straight
+  read had one copy before and has one now: it pays the call and gains no bytes. One function was chosen over two so
+  that every program holds the count once, whichever walks it links. The instructions are not measured.
 
 No verdict moves, and no byte a codec reads or writes.
 
@@ -1414,6 +1438,9 @@ No verdict moves, and no byte a codec reads or writes.
   `sce-build/tests/generate_with_imports.rs`,
   `the_message_the_codec_probe_weighs_is_generated_by_the_lists_it_states`, holds the message's document and lists to
   each other where no MCU target is.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, twelfth amendment): the rank of an entry is read by one call
+  of the one count, once for each entry, in the walk by a set and in the straight read out of line, and by none where
+  the site holds its walk in place (`a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place`).
 
 ## Consequences
 
