@@ -254,7 +254,7 @@ the same function, so what a `check` accepts no `run` of it refuses.
 Every refusal stands in one `end`:
 
 ```json
-{"kind":"end","outcome":"refused","refusals":[{"detail":"a uint32 is at most 4294967295","name":"elapsed_limit","reason":"out-of-range","subject":"module-parameter"},{"detail":"a string[8] holds at most 8 characters","name":"run_label","reason":"too-long","subject":"module-parameter"}]}
+{"kind":"end","outcome":"refused","refusals":[{"detail":"a uint32 is at most 4294967295","name":"elapsed_limit","reason":"out-of-range","subject":"module-parameter"},{"detail":"a string[8] holds at most 8 bytes of UTF-8","name":"run_label","reason":"too-long","subject":"module-parameter"}]}
 ```
 
 | `subject` | `reason` |
