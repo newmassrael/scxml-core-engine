@@ -3077,10 +3077,17 @@ answering `5`. A call is no subject of a proof of presence
 variable of `optional<string[N]>`, which raises `error.execution` where the
 text is longer than `N`, or reads it by `??`. A name that is no literal is
 `expression/unsupported-construct`; a first argument of another type, or one
-that may be absent, `expression/type-mismatch`. Two values of the type are
-compared by `===` and `!==`, by what they say and whatever the bounds of each;
-no other operator takes one, and none compares one with a string. The lanes
-that serve the type serve the call (section 2.15).
+that may be absent, `expression/type-mismatch`. So is a string literal compared
+with a member's text by `===` or `!==` that is the canonical text of no JSON
+value, since that comparison never holds: `member(v, 'state') === 'open'` where
+`'"open"'` was meant, `'1.0'` for `'1'`, the members of an object in another
+order, `''`. It is refused on either side, and where a `??` or a branch of a
+conditional gives the literal, and the message names the text that was meant. A
+comparison the other side can meet without a member's text, with a variable or
+with a default the document writes itself, is left alone. Two values of the
+type are compared by `===` and `!==`, by what they say and whatever the bounds
+of each; no other operator takes one, and none compares one with a string. The
+lanes that serve the type serve the call (section 2.15).
 
 The twenty-three are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
