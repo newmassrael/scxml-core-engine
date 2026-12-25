@@ -1,0 +1,104 @@
+name: Generator Reproduces
+
+# Two builds of the generator from one commit are one file, judged by the gate
+# codegen-reproduces (scripts/gates/codegen-reproduces.sh): two checkouts at two
+# paths, two Cargo homes, one after the other, compared byte for byte.
+#
+# ## Why it is a lane of its own
+#
+# A landing builds the generator once, as the product of the action
+# `sce-codegen` of bx.toml, and every run that reads it is keyed on its bytes.
+# bx would compare two copies of a product itself, one made after the other, in
+# the landing that makes it, which is the compile the product is there to spare
+# (docs/adr/0097, the amendment "the generator is built once for a landing"). So
+# the action says `reproducible = false` and the comparison is made here. What a
+# red here means for a landing is time and no wrong verdict: a run that is given
+# other bytes is judged on those bytes, and starts again for them.
+#
+# ## Why it compiles through no cache
+#
+# Every other lane that compiles Rust goes through the shared compile cache
+# (.github/actions/compile-cache). Here it would hand the second build the
+# objects of the first, and the two would agree whatever the sources do. The
+# gate takes a compiler wrapper out of the builds as well.
+#
+# ## When it runs
+#
+# Every night, on what main holds then, and on a change to how the generator is
+# built. A source of the generator moves on four landings of ten, and one that
+# makes two builds differ is found by the night after it.
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own yet. It compiles the generator twice from nothing, each
+# in up to four minutes on a build machine and slower on a hosted runner's four
+# cores, so the row reads a 20.0 min median until the lane has 25 runs of its
+# own. That is above a 17.6 min median gap between pushes to `main`, so
+# `cancel-in-progress: false` keeps the run in flight, as on every lane.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'scripts/build_codegen_product.sh'
+      - 'scripts/lib/reproducible_paths.sh'
+      - 'scripts/lib/sce_codegen.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'sce-build/build.rs'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/codegen-reproduces.sh'
+      - '.github/workflows/codegen-reproduces.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'scripts/build_codegen_product.sh'
+      - 'scripts/lib/reproducible_paths.sh'
+      - 'scripts/lib/sce_codegen.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'sce-build/build.rs'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/codegen-reproduces.sh'
+      - '.github/workflows/codegen-reproduces.yml'
+  # 20:37 UTC every day (05:37 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '37 20 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  codegen-reproduces:
+    name: Two builds of the generator are one file
+    runs-on: ubuntu-24.04
+    # No run is measured yet: three times the stand-in above.
+    timeout-minutes: 60
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      - name: Generator reproduces gate
+        run: scripts/gate codegen-reproduces

@@ -1482,12 +1482,25 @@ memory over it in landing item 974. bx has since gained actions that make a file
   tree. So is cargo's `target/`. `bin/` is ignored by git, holds nothing tracked, and no build writes there.
 - **What its bytes rest on.** The script maps Cargo's home, builds with `--locked` and without incremental state,
   strips the debug information, which is where the checkout's path was, and refuses a binary that names either path.
-  The generator carries no commit and no time. bx is left to check the rest: `reproducible` keeps its default, so the
-  product is made in two copies and kept only where both gave the same bytes.
-- **What that costs.** bx makes the two copies of a product one after the other, in a landing as anywhere, where it
-  lets a cached action of a landing run once and confirms it apart (RFC 0003, 9c). So a landing that has to make the
-  generator waits for two compiles in a row, where the derive had two side by side and the image a third. One that
-  finds it made waits for none. `reproducible = false` would halve the first and leave the bytes unchecked.
+  The generator carries no commit and no time.
+- **One build, `reproducible = false`.** By default bx makes a product in two copies, one after the other, and keeps
+  it only where both gave the same bytes (RFC 0105, 4.4), in a landing as anywhere. A landing that has to make the
+  generator would then wait for two compiles in a row, where before this change the derive had two side by side and
+  the image a third, and the product is there to take compiles out of a landing. That a session can build it first is
+  an instruction and no structure. So the action says `false`: bx makes it in one traced run, and every account of the
+  product says that it was one.
+- **What `false` gives up.** No verdict. A run that is given the product is keyed on the bytes it got, so its verdict
+  is about those bytes; a second build could say that two are different and not which is right. What it gives up is
+  time: where bx no longer holds the product's bytes and builds it again to other ones, every run keyed on the first
+  starts again. And it gives up knowing: bx then compares what a sampled run read and no longer the bytes, and reports
+  other bytes without holding anything up for them (RFC 0105, 4.12).
+- **So the bytes are compared off the landing's path.** The gate `codegen-reproduces` builds the product from one
+  commit in two checkouts at two paths, each with a Cargo home of its own, and compares the two files byte for byte.
+  It runs on hosted CI alone (`ci_only`), every night and on a change to how the generator is built, and not inside
+  the product: there the second build is the cost this change removes, paid by whoever waits for the landing, for an
+  answer that changes no verdict of it. A night is soon enough for a red that costs time. It compiles through no
+  shared cache, which would hand the second build the first one's objects. What it cannot see is a difference between
+  two machines, since both builds run in one image; that is left to bx's report.
 - **A session can make it first.** A landing takes a product a session built, if the session built it as the product:
   `bx --product sce-codegen`, or `bx --actions`. A cargo build inside a run leaves nothing behind. For now the session
   names the commit (`--at <commit>`), since bx does not check yet that no file of a working tree changed between the
@@ -1527,11 +1540,14 @@ memory over it in landing item 974. bx has since gained actions that make a file
   generator and does not read the product, a gate a landing plans whose unit runs the generator and is not given it, a
   gate that is given it and takes the one in `target/`, a place bx would refuse, a file the build reads that the
   action does not name, and a file the action names that the build does not read. `every_step_is_run_by_one_bx_action`
-  holds the action to making a product and writing no tree.
+  holds the action to making a product and writing no tree. The case `the-generators-bytes-are-compared-once` holds
+  the key `reproducible` and the gate to each other, so that one of bx and the gate compares the bytes and never
+  neither or both, and runs the gate's script over a stand-in build that writes its checkout's path or its Cargo
+  home's.
 
-Not measured when this was written: whether two builds give the same bytes, how long the product takes, and what
-memory a unit takes that is given it (`codegen-build` declares 1 GiB there, `formal-isolation` asks for its image's
-build).
+Not measured when this was written: whether two builds give the same bytes, which the first run of
+`codegen-reproduces` says, how long the product takes, and what memory a unit takes that is given it (`codegen-build`
+declares 1 GiB there, `formal-isolation` asks for its image's build).
 
 *Rollback*: revert. The locator still looks in `bin/` first, finds nothing, and every run builds its own.
 

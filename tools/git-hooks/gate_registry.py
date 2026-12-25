@@ -724,7 +724,11 @@ COST_MEASURED: dict[str, str] = {
 # the landing queue's own runs of it.
 # 52 -> 51 on 2026-12-25, the way back again: the cost of `forge-goldens` was read
 # from the landing queue's own run of it.
-UNMEASURED_COST_CEILING = 51
+# 51 -> 52 on 2026-12-26, the same direction as before: `codegen-reproduces`
+# arrived when a landing came to build the generator in one copy, with two of the
+# builds the queue timed for its cost and no timing of its script. Its first run
+# reads it.
+UNMEASURED_COST_CEILING = 52
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -7205,9 +7209,19 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
 # Nothing fails where a run is left out: each finds no generator given, builds
 # one, and comes out right. The landing is only slower, or the unit out of the
 # memory it was placed for, which is why it is held here.
-# `the-generator-is-built-once-for-a-landing` in the self-test runs the three
+# `the-generator-is-built-once-for-a-landing` in the self-test runs the
 # functions below over the tree and over tables of its own.
+#
+# Every one of those runs is keyed on the product's bytes, so two builds of one
+# source that differed would start each again. bx can tell, by making a product
+# in two copies where its action does not say `reproducible = false`, one after
+# the other in the landing that makes it. That is the second compile the product
+# is there to spare, so the gate `GENERATOR_REPRODUCTION` compares two builds
+# instead, on hosted CI. One of the two does it and not both
+# (`product_comparison_failures`; `the-generators-bytes-are-compared-once` in
+# the self-test, which runs the gate over a build of its own as well).
 GENERATOR_PRODUCT = "sce-codegen"
+GENERATOR_REPRODUCTION = "codegen-reproduces"
 GENERATOR_LOCATOR = "scripts/lib/sce_codegen.sh"
 _GENERATOR_PLACE = re.compile(r'^SCE_CODEGEN_PRODUCT="([^"]+)"$', re.M)
 
@@ -7218,6 +7232,44 @@ def generator_place(repo_root: Path) -> str:
     found = _GENERATOR_PLACE.search(
         (repo_root / GENERATOR_LOCATOR).read_text(encoding="utf-8"))
     return found.group(1) if found else ""
+
+
+def product_comparison_failures(action, gate, script: str, lanes) -> list[str]:
+    """Why the bytes of the product `action` (of `bx_action_tables`) makes are
+    not compared by one of the two that can, each reason one sentence: bx, in the
+    landing that makes it, where the action does not say `reproducible =
+    false`; and the gate `GENERATOR_REPRODUCTION`, whose entry is `gate` (None
+    where the table has none), `script` its code, and `lanes` the lines of its
+    workflows, by their paths."""
+    if action.get("reproducible") is not False:
+        return [] if gate is None else [
+            f"[actions.{GENERATOR_PRODUCT}] of bx.toml does not say reproducible = "
+            f"false, so a landing makes the product twice and bx compares the "
+            f"bytes, and {GENERATOR_REPRODUCTION} compares them too"]
+    if gate is None:
+        return [f"[actions.{GENERATOR_PRODUCT}] of bx.toml says reproducible = "
+                f"false and there is no gate {GENERATOR_REPRODUCTION}, so nothing "
+                f"compares two builds of the generator"]
+    failures = []
+    if not gate.get("ci_only"):
+        failures.append(f"{GENERATOR_REPRODUCTION} is not `ci_only`, so a landing "
+                        f"compiles the generator twice more to compare it")
+    if action["run"] not in script:
+        failures.append(f"the script of {GENERATOR_REPRODUCTION} does not run "
+                        f"{action['run']}, which makes the product, so it compares "
+                        f"two of something else")
+    nightly = 0
+    for rel, lines in sorted(lanes.items()):
+        nightly += any(re.match(r"^\s+- cron:\s", line) for line in lines)
+        failures.extend(
+            f"{rel}:{i} compiles through the shared compile cache, which hands "
+            f"the second build the objects of the first"
+            for i, line in enumerate(lines, 1) if COMPILE_CACHE_USES.match(line))
+    if not nightly:
+        failures.append(f"no workflow of {GENERATOR_REPRODUCTION} runs on a "
+                        f"schedule, and its paths leave out the sources of the "
+                        f"generator, so an edit of one is never judged")
+    return failures
 
 
 def uses_failures(table, tables, script_of) -> list[str]:
@@ -17378,6 +17430,146 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"{once}: a gate that is given the generator and one that "
                         f"is not, both after the gate that builds it, were "
                         f"planned as {asked}")
+
+    # the-generators-bytes-are-compared-once ("The generator is built once for a
+    # landing" above). Two readings. Over the tree, and over an action, an entry
+    # and a lane of its own that break the rule one at a time: bx compares two
+    # copies of the product or the gate does. Then the gate's own script, run in
+    # a repository made here whose build of the product is a stand-in of a few
+    # lines: it passes two builds that wrote the same bytes, fails two that wrote
+    # their checkout's path or their Cargo home's, gives no verdict where the
+    # dependencies could not be fetched, hands neither build what could carry the
+    # other's objects or name this run's repository, and leaves nothing behind.
+    cases += 1
+    compared = "the-generators-bytes-are-compared-once"
+    live_gate = GATES.get(GENERATOR_REPRODUCTION)
+    failures.extend(f"{compared}: {f}" for f in product_comparison_failures(
+        action_tables.get(GENERATOR_PRODUCT, {}), live_gate,
+        generator_script(GENERATOR_REPRODUCTION),
+        {rel: lines for rel, lines in lanes.items()
+         if Path(rel).name in (live_gate or {}).get("workflows", [])}))
+    one_run = {**made, "reproducible": False}
+    nightly_lane = {"lane.yml": ["on:", "  schedule:", "    - cron: '1 2 * * *'"]}
+    for label, action, gate, script, workflows, wanted in (
+            ("one run and a gate", one_run, {"ci_only": "x"}, made["run"],
+             nightly_lane, []),
+            ("two runs and no gate", {**made, "reproducible": True}, None, "", {},
+             []),
+            ("one run and no gate", one_run, None, "", {},
+             ["nothing compares two builds"]),
+            ("nothing said and a gate", made, {"ci_only": "x"}, made["run"],
+             nightly_lane, ["compares them too"]),
+            ("a gate of a landing", one_run, {}, made["run"], nightly_lane,
+             ["is not `ci_only`"]),
+            ("a gate of another build", one_run, {"ci_only": "x"}, "cargo build",
+             nightly_lane, ["does not run scripts/build_codegen_product.sh"]),
+            ("a lane with no schedule", one_run, {"ci_only": "x"}, made["run"],
+             {"lane.yml": ["on:", "  push:", "  # - cron: a comment"]},
+             ["runs on a schedule"]),
+            ("a lane with the compile cache", one_run, {"ci_only": "x"},
+             made["run"], {"lane.yml": [
+                 *nightly_lane["lane.yml"],
+                 "        uses: ./.github/actions/compile-cache"]},
+             ["lane.yml:4 compiles through"])):
+        found = product_comparison_failures(action, gate, script, workflows)
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{compared}: {label} gave {found}, not {wanted}")
+
+    gate_path = gate_script(repo_root, GENERATOR_REPRODUCTION)
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+        scratch = os.path.realpath(scratch)
+        built_in, tools, left = (Path(scratch, name)
+                                 for name in ("tree", "bin", "left"))
+        for made_here in (built_in, tools, left):
+            made_here.mkdir()
+        gate_rel = gate_path.relative_to(repo_root).as_posix()
+        for rel in ("scripts/gates/lib.sh", gate_rel, GENERATOR_LOCATOR,
+                    "scripts/lib/reproducible_paths.sh",
+                    "scripts/lib/rust_warnings.sh", "scripts/lib/cachedir_tag.sh"):
+            (built_in / rel).parent.mkdir(parents=True, exist_ok=True)
+            if (repo_root / rel).is_file():
+                shutil.copyfile(repo_root / rel, built_in / rel)
+        saw = Path(scratch, "saw")
+        (built_in / made["run"]).write_text(
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$(git rev-parse --show-toplevel)|$CARGO_HOME'
+            '|${CARGO_NET_OFFLINE-unset}|${RUSTC_WRAPPER-unset}'
+            '|${RUSTC_WORKSPACE_WRAPPER-unset}'
+            '|${CARGO_TARGET_DIR-unset}${RUSTFLAGS-unset}'
+            '${CARGO_BUILD_RUSTFLAGS-unset}${SCE_CARGO_HOME_MAPPED-unset}'
+            '${HOST_CFLAGS-unset}" >>"$PROBE_SAW"\n'
+            f'mkdir -p {posixpath.dirname(place)}\n'
+            'case "$PROBE_BUILD" in\n'
+            f'    same) echo program >{place} ;;\n'
+            f'    path) pwd >{place} ;;\n'
+            f'    home) echo "$CARGO_HOME" >{place} ;;\n'
+            '    none) ;;\n'
+            '    *) exit 1 ;;\n'
+            'esac\n', encoding="utf-8")
+        for name, answer in (("cargo", 'exit "$PROBE_FETCH"'),
+                             ("rustc", 'printf "%s\\n" "$PROBE_HOST"')):
+            (tools / name).write_text(f"#!/bin/sh\n{answer}\n", encoding="utf-8")
+            (tools / name).chmod(0o755)
+        fixture_git(built_in, "init", "-q")
+        fixture_git(built_in, "add", "-A")
+        fixture_git(built_in, "commit", "-q", "-m", "a tree")
+        for label, values, wanted, said, builds in (
+                ("two builds that agree", {}, 0, "both builds are one file", 2),
+                ("builds that hold their checkout's path", {"PROBE_BUILD": "path"},
+                 1, "are two files", 2),
+                ("builds that hold their Cargo home", {"PROBE_BUILD": "home"}, 1,
+                 "are two files", 2),
+                ("a build that fails", {"PROBE_BUILD": "fails"}, 1,
+                 "failed in a checkout of HEAD", 1),
+                ("a build that leaves no program", {"PROBE_BUILD": "none"}, 1,
+                 "ended with no program", 1),
+                ("a registry that does not answer", {"PROBE_FETCH": "101"},
+                 UNIT_COULD_NOT_RUN, "could not fetch", 0),
+                ("a compiler that names no host", {"PROBE_HOST": "rustc 1.0.0"},
+                 UNIT_COULD_NOT_RUN, "names no host", 0)):
+            saw.write_text("", encoding="utf-8")
+            ran = subprocess.run(
+                ["bash", gate_rel], cwd=built_in, check=False,
+                capture_output=True, text=True,
+                env={**{name: value for name, value in os.environ.items()
+                        if not name.startswith("SCE_")},
+                     "GIT_DIR": str(built_in / ".git"),
+                     "CARGO_HOME": f"{scratch}/callers", "RUSTC_WRAPPER": "sccache",
+                     "RUSTC_WORKSPACE_WRAPPER": "sccache",
+                     "CARGO_TARGET_DIR": f"{scratch}/shared", "RUSTFLAGS": "-g",
+                     "TMPDIR": str(left), "PROBE_SAW": str(saw),
+                     "PROBE_BUILD": "same", "PROBE_FETCH": "0",
+                     "PROBE_HOST": "host: probe-host", **values,
+                     "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+            told = [line.split("|") for line in
+                    saw.read_text(encoding="utf-8").splitlines()]
+            if ran.returncode != wanted or said not in ran.stderr \
+                    or len(told) != builds:
+                failures.append(
+                    f"{compared}: {gate_rel}, for {label}, ended {ran.returncode} "
+                    f"after {len(told)} build(s), not {wanted} after {builds} "
+                    f"saying {said!r}: {ran.stderr.strip()}")
+            given_to = [column for line in told for column in line[2:]]
+            if given_to != ["true", "", "", "unset" * 5] * len(told):
+                failures.append(
+                    f"{compared}: {gate_rel}, for {label}, ran its builds with "
+                    f"{given_to}: each reads no network, has no compiler wrapper "
+                    f"and is given no setting of a Rust build")
+            if len(told) == 2:
+                (first, first_home, *_), (second, second_home, *_) = told
+                if len(first) == len(second) or len(first_home) == len(second_home) \
+                        or {first, second} & {str(built_in)} \
+                        or f"{scratch}/callers" in (first_home, second_home):
+                    failures.append(
+                        f"{compared}: {gate_rel} built {first} with {first_home} "
+                        f"and {second} with {second_home}: two checkouts and two "
+                        f"homes of its own, at paths of two lengths")
+            still = fixture_git(built_in, "worktree", "list", "--porcelain")
+            if still.count("worktree ") != 1 or any(left.iterdir()):
+                failures.append(
+                    f"{compared}: {gate_rel}, for {label}, left "
+                    f"{sorted(p.name for p in left.iterdir())} and the checkouts "
+                    f"{still.split()}")
 
     if failures:
         return print_self_test_failures(failures)

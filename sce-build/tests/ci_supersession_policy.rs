@@ -295,6 +295,12 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     ("cbor-pin.yml", 45.0, 0, 0, 0),
     ("clang-format-check.yml", 0.8, 0, 25, 0),
     ("clippy-check.yml", 7.7, 0, 22, 1),
+    // STAND-IN, 2026-12-24, for a lane of no history: it compiles `sce-codegen` twice from nothing and
+    // through no cache, which is what it is for. A build machine takes 2m49s to 3m59s for one, and a
+    // hosted runner with four cores longer, so the median is about twenty minutes and above the gap; the
+    // lane states the figure in its own workflow, as a long lane must. Replace it after 25 runs of its own
+    // and delete this paragraph.
+    ("codegen-reproduces.yml", 20.0, 0, 0, 0),
     // ⚠ STAND-IN, borrowed 2026-10-27 for a lane of no history: it configures a scratch tree of the
     // main CMake project from cold after a cached generator build, as `ecma262-lowered-cpp.yml` does
     // (23.7). It then runs only the generation rules and some 2,600 syntax-only compiles in a GCC 15
