@@ -379,7 +379,7 @@
       "file": "backends/rust/mesh/src/pool/slot.rs",
       "compiled_by": "backends/rust/mesh/src/pool.rs",
       "decision": "docs/adr/0115",
-      "verified": 32,
+      "verified": 35,
       "mutants": [
         {
           "breaks": "a stopping pool admits an envelope",
@@ -450,6 +450,16 @@
           "breaks": "a renewal does not move the moment the lease comes due from, so the pool wakes for it again at once",
           "from": "                fence,\n                renewed_ms: now_ms,\n",
           "to": "                fence,\n                renewed_ms: 0,\n"
+        },
+        {
+          "breaks": "a renewal of a lease given up since moves the clock of the one granted after it, so the pool counts that one from a moment the store never took in",
+          "from": "Tenure::Held { fence: held, .. } => held == fence,",
+          "to": "Tenure::Held { .. } => true,"
+        },
+        {
+          "breaks": "the refusal of a lease given up since takes the one granted after it away, so a session whose key the process holds is dropped",
+          "from": "        if held {\n            self.lose();",
+          "to": "        if true {\n            self.lose();"
         },
         {
           "breaks": "a lease the store refused stays held, so the session writes under a fence another process replaced",

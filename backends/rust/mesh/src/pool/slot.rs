@@ -379,6 +379,10 @@ impl KeyLease {
     }
 
     /// Whether the lease held is the one of fence `fence`.
+    #[cfg_attr(verus_only, verus_spec(is_held =>
+        ensures
+            is_held == (self.state matches Tenure::Held { fence: held, .. } && held == fence),
+    ))]
     pub(crate) fn holds(&self, fence: u64) -> bool {
         match self.state {
             Tenure::Held { fence: held, .. } => held == fence,
@@ -392,8 +396,12 @@ impl KeyLease {
     /// revives no lease that was lost.
     #[cfg_attr(verus_only, verus_spec(
         ensures
-            old(self).state matches Tenure::Held { fence, .. }
-                ==> final(self).state == (Tenure::Held { fence, renewed_ms: now_ms }),
+            old(self).state matches Tenure::Held { fence: held, .. } ==> final(self).state
+                == (if held == fence {
+                    Tenure::Held { fence: held, renewed_ms: now_ms }
+                } else {
+                    old(self).state
+                }),
             !(old(self).state is Held) ==> *final(self) == *old(self),
     ))]
     pub(crate) fn renewed(&mut self, fence: u64, now_ms: u64) {
@@ -408,6 +416,12 @@ impl KeyLease {
     /// The store refused to renew the lease of `fence` as lost. Whether that lost the lease held:
     /// one given up while the store worked is refused as well, and any other the process holds by
     /// now stays as it is.
+    #[cfg_attr(verus_only, verus_spec(lost =>
+        ensures
+            lost == (old(self).state matches Tenure::Held { fence: held, .. } && held == fence),
+            lost ==> final(self).state is Lost,
+            !lost ==> *final(self) == *old(self),
+    ))]
     pub(crate) fn refused(&mut self, fence: u64) -> bool {
         let held = self.holds(fence);
         if held {
@@ -641,17 +655,34 @@ fn a_lease_keeps_the_fence_it_was_granted(
             && (renewed_ms == granted_ms || renewed_ms == now_ms),
 {
     lease.granted(fence, granted_ms);
-    if lease.renewal_due(now_ms, every_ms).is_some() {
-        lease.renewed(now_ms);
+    if let Some(due) = lease.renewal_due(now_ms, every_ms) {
+        lease.renewed(due, now_ms);
     }
     lease.fence()
 }
 
+/// What the store answers of a lease given up while it worked, as `Pool::renew_leases` hands it to a
+/// session that was granted another since: neither a renewal nor a refusal moves the lease held,
+/// which counts from its grant and is not lost.
+fn an_answer_about_an_earlier_lease_moves_nothing(
+    lease: &mut KeyLease, asked: u64, fence: u64, granted_ms: u64, now_ms: u64,
+) -> (lost: bool)
+    requires
+        asked != fence,
+    ensures
+        !lost,
+        final(lease).state == (Tenure::Held { fence, renewed_ms: granted_ms }),
+{
+    lease.granted(fence, granted_ms);
+    lease.renewed(asked, now_ms);
+    lease.refused(asked)
+}
+
 /// A lease lost, as `Pool::renew_leases` and `Pool::checkpoint` mark it: no write is made under
-/// it, no renewal comes due or revives it, and its run drops the session; a release gives
-/// nothing up, since the lease is another's now.
+/// it, no renewal comes due or revives it, that of its own fence included, and its run drops the
+/// session; a release gives nothing up, since the lease is another's now.
 fn a_lost_lease_is_neither_written_nor_renewed(
-    lease: &mut KeyLease, now_ms: u64, every_ms: u64,
+    lease: &mut KeyLease, fence: u64, now_ms: u64, every_ms: u64,
 ) -> (after: (Option<u64>, Option<u64>, bool, Option<u64>))
     ensures
         after.0 is None,
@@ -661,7 +692,7 @@ fn a_lost_lease_is_neither_written_nor_renewed(
         final(lease).state is Unheld,
 {
     lease.lose();
-    lease.renewed(now_ms);
+    lease.renewed(fence, now_ms);
     let written = lease.fence();
     let due = lease.renewal_due(now_ms, every_ms);
     let lost = lease.is_lost();
