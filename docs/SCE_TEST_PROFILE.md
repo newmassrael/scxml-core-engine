@@ -2180,6 +2180,27 @@ its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 
+**A stop from outside.** The caller of a run may end it before its test case ends (Rust:
+`TestCaseRun::run_unless_stopped`, beside `run`, which nothing stops; no other runtime has it yet). A stop is outside
+the semantics of §2 to §5: it is no step of the test case and no dynamic error, and a run that is not stopped is the run
+`run` makes. The caller makes the stop (Rust: `Stop`, a flag whose clones are one flag) and raises it from any thread,
+and it stays raised. The run looks for it:
+
+- before it starts, where it creates no component, sends nothing and writes no record;
+- at the boundary of each round, before the first one too, once it has asked whether the test case ended: a test case
+  that ended has its verdict, however soon after its end the stop was raised;
+- each time the system adapter has answered, in steps 1 and 4, before any of the answer is used. An adapter on a real
+  clock waits there and returns early because of the stop, which it holds a clone of, so its answer does not say what
+  the system under test did. Taken at its word, a step 4 with no input pending would be the `error` of a test case that
+  can never end, or the guard's, and a step 1 cut short would time out the timers due at an instant that has not come
+  outside.
+
+A macrostep under way runs to its end. A stopped run (Rust: `TestCaseEnd::Stopped`, a `StoppedRun`, where a test case
+that ended is `TestCaseEnd::Ended`, its `TestCaseResult`) is the lines and the records written so far and the `NOW` it
+stands at. It has no verdict, because a test case that did not end has none, and it writes no `test-case-ended`, so its
+records are no test log of §12.5, which states a verdict. Its machines are dropped as those of a test case that ended
+are, and the removal of its components writes nothing.
+
 ### 12.5 Verdicts, the result and the test log
 
 The runtime keeps `E-VERDICT` for each component and computes `TC-VERDICT` over the MTC and every PTC, removed or not
@@ -2235,7 +2256,7 @@ configuration's mapping gives it, and no record of a port with no mapping crosse
 `message-sent` of a system port is the n-th message the adapter was handed for it, up to the run's first dynamic error.
 From there a count of the sends does not hold: a message its codec refuses has its `message-sent` and is not handed
 on, and its sender's macrostep runs to its end. An input that is a dynamic error itself has no record, and no input
-after it is delivered.
+after it is delivered. The answer the adapter gives as a stop is raised (§12.4) has no record of any of its inputs.
 
 A kill is the one removal a document causes, and its record is the `kill` statement of E11 (§9.2) on the TTCN-3 side,
 which E8 writes in a branch's block after the exited state's `<onexit>` and before the transition's content, the order

@@ -32,8 +32,10 @@
 //! # What a caller may add
 //!
 //! A sink is handed the test log as the run writes it
-//! ([`TestCaseRun::with_record_sink`]). It is no part of the semantics: a run
-//! with a sink writes the log it writes without one.
+//! ([`TestCaseRun::with_record_sink`]), and a stop ends a run from outside
+//! before its test case ends ([`TestCaseRun::run_unless_stopped`]). Neither is
+//! part of the semantics: a run with a sink writes the log it writes without
+//! one, and a run that is not stopped is the run [`TestCaseRun::run`] makes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -42,6 +44,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use super::crossing::{Codecs, Crossing};
 use super::module_parameters::ModuleParameters;
 use super::port::{Duration, Instant, Message, Port};
+use super::stop::Stop;
 use super::test_log::{TestLogEvent, TestLogRecord};
 use super::timer::{Timer, TimerStatus};
 use super::verdict::{worse, Verdict};
@@ -169,6 +172,39 @@ pub struct TestCaseResult {
     pub records: Vec<TestLogRecord>,
 }
 
+/// How a run that a stop may end came to its end
+/// ([`TestCaseRun::run_unless_stopped`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestCaseEnd {
+    /// The test case ended, with its verdict and its logs.
+    Ended(TestCaseResult),
+    /// The stop ended the run before the test case ended, so it has no verdict.
+    Stopped(StoppedRun),
+}
+
+/// What a stopped run had written, and where its clock stood.
+///
+/// It holds no verdict, because a test case that did not end has none: the
+/// local verdicts its components set so far are in the records and say nothing
+/// of what the rest of the test case would have set. For the same reason it has
+/// no [`TestCaseResult::canonical_log`], whose text states a verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoppedRun {
+    /// `NOW` where the run was stopped: the instant of its last round, on the
+    /// logical clock. A run stopped while its adapter waited in
+    /// [`SystemAdapter::take_inputs_due`] stands at the instant it was asked
+    /// for, which the time outside may not have reached.
+    pub stopped_at: Instant,
+    /// The lines of the run's log up to the stop, for a reader. The removal of
+    /// the components by the stop is no step of the test case and writes none.
+    pub log: Vec<LogRecord>,
+    /// The records of the test log up to the stop, in the order the run
+    /// produced them. The last is not [`TestLogEvent::TestCaseEnded`], since
+    /// the test case did not end; there is none at all where the stop was
+    /// raised before the run.
+    pub records: Vec<TestLogRecord>,
+}
+
 /// What is handed each record of a run's test log as the run writes it
 /// ([`TestCaseRun::with_record_sink`]).
 ///
@@ -186,7 +222,8 @@ pub type RecordSink = Box<dyn FnMut(&TestLogRecord) + Send>;
 /// its octets, which the run decodes and encodes with the codec door of the
 /// configuration (docs/adr/0102, section 2.2). The adapter owns the transport.
 /// The instants are the logical clock's, so a recorded trace replays to the
-/// same run (§3.1).
+/// same run (§3.1). An adapter that waits on a real clock is woken by a stop as
+/// [`TestCaseRun::run_unless_stopped`] says.
 ///
 /// `Send` because the run's state, which holds it, is shared with the
 /// components' host processors (see the module's documentation).
@@ -291,10 +328,20 @@ impl RunState {
 
     /// Step 2, the update: inputs and timer expiries due at `NOW`. Then step 3,
     /// the snapshot: every waiting component at once. Returns the components
-    /// that took it, in creation order, each with its serial.
-    fn update_and_snapshot(&mut self) -> Vec<(String, u64)> {
+    /// that took it, in creation order, each with its serial, or none where
+    /// `stop` was raised by the time the adapter answered.
+    fn update_and_snapshot(&mut self, stop: &Stop) -> Option<Vec<(String, u64)>> {
         let now = self.now;
-        for (system_port, crossing) in self.adapter.take_inputs_due(now) {
+        let due = self.adapter.take_inputs_due(now);
+        // An adapter that waits here for `now` to come outside returns early
+        // because of the stop, and its answer then does not say what was due.
+        // Going on would time out every timer due at `now` before its time came
+        // outside, and a timeout branch could end the test case with a verdict.
+        // So the look is here, after the answer and before any of it is used.
+        if stop.is_stopped() {
+            return None;
+        }
+        for (system_port, crossing) in due {
             // docs/adr/0102, section 2.3: nothing more is delivered once a
             // dynamic error ended the run.
             if self.error {
@@ -324,7 +371,7 @@ impl RunState {
             entity.state.done_snapshot = self.done.clone();
             waiting.push((name.clone(), entity.serial));
         }
-        waiting
+        Some(waiting)
     }
 
     /// The machine of a component that took this round's snapshot, out of its
@@ -346,9 +393,19 @@ impl RunState {
     }
 
     /// No branch fired: time advances to the next instant something can happen
-    /// at (§3.3), or the test case can never end (P13).
-    fn advance(&mut self) {
+    /// at (§3.3), or the test case can never end (P13). Where `stop` was raised
+    /// by the time the adapter answered, neither.
+    fn advance(&mut self, stop: &Stop) {
         let mut next = self.adapter.next_input();
+        // An adapter that waits here for an input returns because of the stop,
+        // and its "none" then does not mean that no input will come. Going on
+        // would take it for a quiescent system: an error with no timer running,
+        // and the guard's error with no timer before it. The look before the
+        // next round comes after that verdict, so the look is here, before
+        // anything is concluded from the answer.
+        if stop.is_stopped() {
+            return;
+        }
         for entity in self.entities.values() {
             if entity.terminated {
                 continue;
@@ -419,9 +476,39 @@ impl RunState {
 
     /// The MTC terminated or the run ended in error: every PTC still present is
     /// removed, and the test case verdict is the worst local verdict (P10,
-    /// P14). The MTC's machine is handed back too, so that no machine outlives
-    /// its run holding a context of it.
-    fn finish(&mut self) -> Released {
+    /// P14).
+    fn finish(&mut self) -> (TestCaseResult, Released) {
+        let released = self.release();
+        let mut verdict = self.removed_verdict;
+        if let Some(mtc) = self.entities.get(MTC_NAME) {
+            verdict = worse(verdict, mtc.state.verdict);
+        }
+        if self.error {
+            verdict = Verdict::Error;
+        }
+        self.result.verdict = verdict;
+        self.result.ended_at = self.now;
+        self.trace(TestLogEvent::TestCaseEnded { verdict });
+        (std::mem::take(&mut self.result), released)
+    }
+
+    /// A stop ended the run before the test case ended. What the run wrote is
+    /// taken before its components are removed, because their removal here is
+    /// no step of the test case.
+    fn leave(&mut self) -> (StoppedRun, Released) {
+        let written = std::mem::take(&mut self.result);
+        let released = self.release();
+        let stopped = StoppedRun {
+            stopped_at: self.now,
+            log: written.log,
+            records: written.records,
+        };
+        (stopped, released)
+    }
+
+    /// Removes every PTC still present and hands back its machine, and the
+    /// MTC's too, so that no machine outlives its run holding a context of it.
+    fn release(&mut self) -> Released {
         let ptcs: Vec<String> = self
             .entities
             .keys()
@@ -432,17 +519,9 @@ impl RunState {
             .iter()
             .filter_map(|name| self.remove_entity(name))
             .collect();
-        let mut verdict = self.removed_verdict;
         if let Some(mtc) = self.entities.get_mut(MTC_NAME) {
-            verdict = worse(verdict, mtc.state.verdict);
             released.extend(mtc.machine.take());
         }
-        if self.error {
-            verdict = Verdict::Error;
-        }
-        self.result.verdict = verdict;
-        self.result.ended_at = self.now;
-        self.trace(TestLogEvent::TestCaseEnded { verdict });
         released
     }
 
@@ -834,9 +913,13 @@ fn create_entity(run: &SharedRun, name: &str, component_type: &str) {
     lock(run, name).settle(name, serial, machine, terminated);
 }
 
-/// One round (§3.2, §12.4).
-fn round(run: &SharedRun) {
-    let waiting = lock(run, MTC_NAME).update_and_snapshot();
+/// One round (§3.2, §12.4). It is cut short where `stop` is raised while the
+/// adapter is asked, which the look at the next round's boundary then sees: a
+/// raised stop stays raised.
+fn round(run: &SharedRun, stop: &Stop) {
+    let Some(waiting) = lock(run, MTC_NAME).update_and_snapshot(stop) else {
+        return;
+    };
     // Steps 4 and 5: one component at a time, in creation order, each selects
     // on its own snapshot and runs the macrostep of the branch it took. A
     // component removed or terminated earlier in the round does not select,
@@ -863,7 +946,7 @@ fn round(run: &SharedRun) {
     if state.ended() || any_taken {
         return;
     }
-    state.advance();
+    state.advance(stop);
 }
 
 fn ended(run: &SharedRun) -> bool {
@@ -1188,8 +1271,9 @@ impl TestCaseRun {
     }
 
     /// This run, with `sink` handed each record of its test log as the run
-    /// writes it, in the order of [`TestCaseResult::records`], which holds the
-    /// same records as without it: the sink is given those and no other.
+    /// writes it, in the order of [`TestCaseResult::records`] or
+    /// [`StoppedRun::records`], which hold the same records as without it: the
+    /// sink is given those and no other.
     ///
     /// The sink is called on the thread that called [`TestCaseRun::run`], while
     /// the run's state is held. So it reaches nothing of the run (a call it
@@ -1222,7 +1306,8 @@ impl TestCaseRun {
     /// message its codec refuses has its record and is not sent, and the sender
     /// runs its macrostep to the end all the same. An input that is an error
     /// itself (octets its codec refuses, a system port no component port maps)
-    /// has no record, and none after it is delivered.
+    /// has no record, and none after it is delivered. A stop raised while the
+    /// adapter answers leaves the whole answer without a record.
     pub fn with_record_sink(self, sink: RecordSink) -> Self {
         lock(&self.run, MTC_NAME).sink = Some(sink);
         self
@@ -1230,27 +1315,72 @@ impl TestCaseRun {
 
     /// Runs the test case to its end and returns its verdict and logs.
     pub fn run(self) -> TestCaseResult {
+        // A stop no one else holds is never raised.
+        self.drive(&Stop::new());
+        self.close(RunState::finish)
+    }
+
+    /// Runs the test case to its end, or until `stop` is raised.
+    ///
+    /// The stop is looked for before the run starts, where it creates no
+    /// component and writes no record; at the boundary of each round, before
+    /// the first one too; and each time the system adapter has answered. A
+    /// component that has taken its branch completes its macrostep. A test case
+    /// that has ended by the time of the look is [`TestCaseEnd::Ended`], with
+    /// the verdict it ended with.
+    ///
+    /// An adapter that waits, in [`SystemAdapter::next_input`] for an input or
+    /// in [`SystemAdapter::take_inputs_due`] for its instant, holds a clone of
+    /// `stop` and returns when it is raised, or the run stops only when the
+    /// wait is over. Nothing of an answer given once the stop is raised is
+    /// used, so what the adapter then answers does not matter: a stop raised
+    /// during a wait gives [`TestCaseEnd::Stopped`], and never the error or the
+    /// timeout that a wait with no input would.
+    pub fn run_unless_stopped(self, stop: &Stop) -> TestCaseEnd {
+        if self.drive(stop) {
+            TestCaseEnd::Ended(self.close(RunState::finish))
+        } else {
+            TestCaseEnd::Stopped(self.close(RunState::leave))
+        }
+    }
+
+    /// Runs the test case until it ends, and answers true, or until `stop` is
+    /// raised before that, and answers false.
+    fn drive(&self, stop: &Stop) -> bool {
+        // Before anything is done, not only before the first round: the start
+        // of the MTC may already send to the system under test.
+        if stop.is_stopped() {
+            return false;
+        }
         let mtc_type = {
             let mut state = lock(&self.run, MTC_NAME);
             state.trace(TestLogEvent::TestCaseStarted);
             state.configuration.mtc_type.clone()
         };
         create_entity(&self.run, MTC_NAME, &mtc_type);
+        // The end is asked first: a test case that ended has its verdict,
+        // however soon after it the stop was raised.
         while !ended(&self.run) {
-            round(&self.run);
+            if stop.is_stopped() {
+                return false;
+            }
+            round(&self.run, stop);
         }
-        // The machines and the sink are dropped with the lock let go, since
-        // dropping either is a call into it. The sink is taken out first, so a
-        // machine that writes to the log as it is dropped hands it no record
-        // the result does not hold.
-        let (result, released, sink) = {
+        true
+    }
+
+    /// What `end` makes of the run's state as it ends. The machines and the
+    /// sink are dropped with the lock let go, since dropping either is a call
+    /// into it; the sink is taken out first, so a machine that writes to the
+    /// log as it is dropped hands it no record the result does not hold.
+    fn close<T>(self, end: impl FnOnce(&mut RunState) -> (T, Released)) -> T {
+        let (closed, released, sink) = {
             let mut state = lock(&self.run, MTC_NAME);
-            let released = state.finish();
-            let result = std::mem::take(&mut state.result);
-            (result, released, state.sink.take())
+            let (closed, released) = end(&mut state);
+            (closed, released, state.sink.take())
         };
         drop(released);
         drop(sink);
-        result
+        closed
     }
 }

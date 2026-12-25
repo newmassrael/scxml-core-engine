@@ -13,7 +13,8 @@
 // verdict, `NOW` and log. The cases of `the_shared_handle` hold what only the
 // Rust runtime has to: its context is a handle, which is refused re-entrant
 // use, and outlives no component it names. So do the cases of
-// `the_record_sink`: what a caller sees of a run while it runs. The case of `the_doors` reaches the
+// `the_record_sink` and `the_stop`: what a caller sees of a run while it runs,
+// and how it ends one from outside. The case of `the_doors` reaches the
 // run only through the two host processors a generated component registers on
 // its engine (§12.3), written here with the bounds the engine registers them
 // under.
@@ -22,15 +23,16 @@
 #![cfg(feature = "std")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
     canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
     ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Features, Instant,
-    LogKind, MachineFactory, Message, ModuleParameters, Port, RecordSink, Suite, SystemAdapter,
-    TestCase, TestCaseResult, TestCaseRun, TestLogRecord, Timer, TimerStatus, Verdict, MTC_NAME,
+    LogKind, MachineFactory, Message, ModuleParameters, Port, RecordSink, Stop, StoppedRun, Suite,
+    SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent, TestLogRecord,
+    Timer, TimerStatus, Verdict, MTC_NAME,
 };
 
 const SECOND: Duration = 1_000_000;
@@ -1711,7 +1713,7 @@ mod the_record_sink {
     /// and what one writes then is in neither log, and the sink is not given it.
     #[test]
     fn a_sink_is_not_given_what_a_machine_writes_as_it_is_dropped() {
-        let (factory, left) = leaving();
+        let (factory, left) = leaving(true);
         let (sink, given) = keeping();
         let result = TestCaseRun::new(
             mtc_and_echo(),
@@ -1762,18 +1764,299 @@ impl Drop for Leaving {
 
 /// The machines of an MTC and its echo, each a `Leaving`, and the names of
 /// those dropped so far. The MTC creates the echo as it starts, and terminates
-/// there.
-fn leaving() -> (MachineFactory, Arc<Mutex<Vec<String>>>) {
+/// there where `ends` is set.
+fn leaving(ends: bool) -> (MachineFactory, Arc<Mutex<Vec<String>>>) {
     let left = Arc::new(Mutex::new(Vec::new()));
     let leaves = Arc::clone(&left);
     let factory: MachineFactory = Arc::new(
         move |component_type: &str| -> Option<Box<dyn ComponentMachine>> {
             Some(Box::new(Leaving {
                 context: None,
-                ends: component_type == "Tester",
+                ends: ends && component_type == "Tester",
                 left: Arc::clone(&leaves),
             }))
         },
     );
     (factory, left)
+}
+
+/// The stop of a run from outside (docs/SCE_TEST_PROFILE.md §12.4): it ends the
+/// run with what was written and no verdict, and never in the place of an end
+/// of the test case.
+mod the_stop {
+    use super::*;
+
+    /// The run a stop ended; the test fails where its test case ended.
+    fn stopped(end: TestCaseEnd) -> StoppedRun {
+        match end {
+            TestCaseEnd::Stopped(run) => run,
+            TestCaseEnd::Ended(result) => panic!("the test case ended: {result:?}"),
+        }
+    }
+
+    /// The system under test on a real clock, which never answers: it says that
+    /// it waits for an input, waits until it is woken, and then says that none
+    /// is pending.
+    struct WaitsForAnInput {
+        stop: Stop,
+        waits: mpsc::Sender<()>,
+        woken: mpsc::Receiver<()>,
+    }
+
+    impl SystemAdapter for WaitsForAnInput {
+        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
+
+        fn next_input(&self) -> Option<Instant> {
+            self.waits.send(()).expect("the test listens for the wait");
+            self.woken.recv().expect("the test wakes the wait");
+            None
+        }
+
+        fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
+            assert!(!self.stop.is_stopped(), "the run went on after its stop");
+            Vec::new()
+        }
+    }
+
+    /// The system under test on a real clock that waits for the instant it is
+    /// asked for: the stop is raised while it waits for the first one past the
+    /// start, and it then hands the run `answer`.
+    struct WaitsForAnInstant {
+        stop: Stop,
+        answer: Vec<(String, Crossing)>,
+    }
+
+    impl SystemAdapter for WaitsForAnInstant {
+        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
+
+        fn next_input(&self) -> Option<Instant> {
+            None
+        }
+
+        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+            assert!(!self.stop.is_stopped(), "the run went on after its stop");
+            if now == 0 {
+                return Vec::new();
+            }
+            self.stop.stop();
+            std::mem::take(&mut self.answer)
+        }
+    }
+
+    /// A stop raised from another thread while the adapter waits for an input;
+    /// that thread then wakes it. The adapter's "none" is not taken for a system
+    /// that will never answer: with no timer running that is an error, and so is
+    /// the guard it would move the clock to.
+    #[test]
+    fn a_stop_raised_from_another_thread_ends_a_wait_for_an_input() {
+        for guard in [None, Some(5 * SECOND)] {
+            let machines = Machines::default().with(
+                "Asker",
+                (
+                    step(|context, _| context.send("p", message("ping"))),
+                    idle(),
+                ),
+            );
+            let stop = Stop::new();
+            let (waits, waited) = mpsc::channel();
+            let (wakes, woken) = mpsc::channel();
+            let adapter = WaitsForAnInput {
+                stop: stop.clone(),
+                waits,
+                woken,
+            };
+            let (sink, given) = keeping();
+            let case = prepared(
+                mapped("Asker"),
+                &machines,
+                adapter,
+                guard,
+                ModuleParameters::default(),
+            )
+            .with_record_sink(sink);
+            let raised = &stop;
+            let end = std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    waited.recv().expect("the run waits for an input");
+                    raised.stop();
+                    wakes.send(()).expect("the adapter is still waiting");
+                });
+                case.run_unless_stopped(raised)
+            });
+            let run = stopped(end);
+            assert_eq!(
+                kinds(&run.records),
+                ["test-case-started", "component-created", "message-sent"]
+            );
+            assert_eq!(*given.lock().unwrap(), run.records);
+            assert_eq!(run.stopped_at, 0, "the clock did not move");
+        }
+    }
+
+    /// A stop raised inside the adapter's wait for the instant of a timer. The
+    /// timer does not time out on the early answer, which would end the test
+    /// case with `fail`, and an input the answer holds is not used either.
+    #[test]
+    fn a_stop_raised_in_a_wait_for_an_instant_times_no_timer_out() {
+        let pong = ("sut".to_string(), Crossing::Value(message("pong")));
+        for answer in [Vec::new(), vec![pong]] {
+            let (configuration, machines) = asks_the_sut();
+            let stop = Stop::new();
+            let adapter = WaitsForAnInstant {
+                stop: stop.clone(),
+                answer,
+            };
+            let end = prepared(
+                configuration,
+                &machines,
+                adapter,
+                None,
+                ModuleParameters::default(),
+            )
+            .run_unless_stopped(&stop);
+            let run = stopped(end);
+            assert_eq!(
+                kinds(&run.records),
+                [
+                    "test-case-started",
+                    "component-created",
+                    "message-sent",
+                    "timer-started"
+                ]
+            );
+            assert_eq!(run.stopped_at, SECOND, "the instant it waited for");
+        }
+    }
+
+    /// A stop raised once the MTC has terminated, before the run looks for it,
+    /// changes nothing: the test case ended, with the result `run` gives.
+    #[test]
+    fn a_stop_raised_after_the_end_leaves_the_verdict() {
+        let (configuration, machines) = asks_the_sut();
+        let answers = || TraceAdapter::replaying(vec![input(500, "sut", "pong")]);
+        let stop = Stop::new();
+        let raised = stop.clone();
+        let sink: RecordSink = Box::new(move |record: &TestLogRecord| {
+            if matches!(record.event, TestLogEvent::ComponentDone { .. }) {
+                raised.stop();
+            }
+        });
+        let end = prepared(
+            configuration.clone(),
+            &machines,
+            answers(),
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run_unless_stopped(&stop);
+        assert!(stop.is_stopped(), "the MTC's end raised the stop");
+        let result = run(configuration, &machines, answers(), None);
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(end, TestCaseEnd::Ended(result));
+    }
+
+    /// A stop raised while the MTC starts is seen before the first round: the
+    /// start is completed, and the adapter is never asked for an input.
+    #[test]
+    fn a_stop_raised_in_the_start_is_seen_before_the_first_round() {
+        let stop = Stop::new();
+        let raised = stop.clone();
+        let machines = Machines::default().with(
+            "Asker",
+            (
+                step(move |context, _| {
+                    raised.stop();
+                    context.send("p", message("ping"));
+                }),
+                idle(),
+            ),
+        );
+        let adapter = WaitsForAnInstant {
+            stop: stop.clone(),
+            answer: Vec::new(),
+        };
+        let end = prepared(
+            mapped("Asker"),
+            &machines,
+            adapter,
+            None,
+            ModuleParameters::default(),
+        )
+        .run_unless_stopped(&stop);
+        assert_eq!(
+            kinds(&stopped(end).records),
+            ["test-case-started", "component-created", "message-sent"]
+        );
+    }
+
+    /// A run handed a stop that is already raised does nothing: no component is
+    /// created, so nothing is sent to the system under test, and nothing is
+    /// written.
+    #[test]
+    fn a_stop_raised_before_the_run_starts_nothing() {
+        let machines = Machines::default().with(
+            "Asker",
+            (
+                step(|_, _| panic!("the MTC started after the stop")),
+                idle(),
+            ),
+        );
+        let stop = Stop::new();
+        stop.stop();
+        let end = prepared(
+            mapped("Asker"),
+            &machines,
+            TraceAdapter::default(),
+            None,
+            ModuleParameters::default(),
+        )
+        .run_unless_stopped(&stop);
+        assert_eq!(
+            stopped(end),
+            StoppedRun {
+                stopped_at: 0,
+                log: Vec::new(),
+                records: Vec::new(),
+            }
+        );
+    }
+
+    /// A stopped run drops its machines before it returns, with its state let
+    /// go, as a run whose test case ended does. What they write then, and the
+    /// removal of the echo, which is no step of the test case (P10 did not
+    /// come), are in neither log, and the sink is not given them.
+    #[test]
+    fn a_stopped_run_lets_its_machines_go() {
+        let (factory, left) = leaving(false);
+        let stop = Stop::new();
+        let raised = stop.clone();
+        let (mut keeps, given) = keeping();
+        let sink: RecordSink = Box::new(move |record: &TestLogRecord| {
+            raised.stop();
+            keeps(record);
+        });
+        let end = TestCaseRun::new(
+            mtc_and_echo(),
+            factory,
+            Box::new(TraceAdapter::default()),
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run_unless_stopped(&stop);
+        let run = stopped(end);
+        assert_eq!(*left.lock().unwrap(), ids(&["echo", "mtc"]));
+        assert_eq!(
+            kinds(&run.records),
+            [
+                "test-case-started",
+                "component-created",
+                "component-created"
+            ]
+        );
+        assert_eq!(*given.lock().unwrap(), run.records);
+        let lines: Vec<LogKind> = run.log.iter().map(|line| line.kind).collect();
+        assert_eq!(lines, [LogKind::Start, LogKind::Create]);
+    }
 }

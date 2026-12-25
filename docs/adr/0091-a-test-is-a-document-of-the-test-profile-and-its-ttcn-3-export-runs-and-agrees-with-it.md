@@ -71,6 +71,14 @@
   the component that created the PTC (P9), and a verdict at the kill would be a value the TTCN-3 side's logger does
   not receive with the event. The log stays `sce-test-log.v1`, `pre-release`, and the change is additive to its
   schema.
+  Amended 2026-12-25, for a consumer that runs one generated test case at a time from a tool of its own, against a
+  system adapter on a real clock. A run may be followed and stopped from outside (`docs/SCE_TEST_PROFILE.md` §12.4,
+  §12.5; the Rust runtime first): each record of answer 8's log is handed to a sink of the caller's as it is written,
+  and a stop the caller raises ends the run at the boundary of a round or as the adapter answers. The log's kinds and
+  its schema do not change. A stop is outside the semantics: it is no statement of the profile and none of the export,
+  so the profile's runs, and what C3 compares of them, are unchanged. A stopped run has none of the five verdicts and
+  no sixth: a verdict judges the system under test by a test case that ended, and a stop says nothing of that system. So
+  it writes no `test-case-ended`, and its records are no log C3 compares.
 - Date: 2026-11-06
 - Scope:
   - a test profile of SCE documents: new forge kinds, new executable content, a verdict model, port and timer
