@@ -48,6 +48,9 @@
 - Amended: 2026-12-26 (D7, twelfth amendment: the rest of that account's copies that stood at sites no build names; the
   rank of an entry is read by one function out of line, a keep of no bodies is one null word, and an entry is copied
   into its slot once).
+- Amended: 2026-12-26 (D7, thirteenth amendment: where a chain's first entry ends is held with that entry, by the keep
+  of a view that holds it apart, and no walk asks whether an entry is the first counted: a compiler that sees the
+  question answered alike in every turn but the first holds the loop twice).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -405,7 +408,8 @@ the next entry is read with, which the walk's own `advance` rewrites; the slots 
 where the first entry of each kind stands (`noting`); where the view holds the chain's first entry (`heading`); and
 what judges each entry by what no rank says, a law's judgement or the kinds a gate tests entry by entry, as the one
 trait object every such site hands (`judging`, docs/adr/0195). It notes where the first entry counted ends
-(`first_end`), so the walk answers its count alone, a `u32`. `KeepFirst`, `ChainScan`, `ChainScanned` and
+(`first_end`; since the thirteenth amendment only where the view holds that entry), so the walk answers its count
+alone, a `u32`. `KeepFirst`, `ChainScan`, `ChainScanned` and
 `Kept::nothing` are gone; the view's judges are the law's and `NoteKinds`, alone or as the runtime's pair, as D2
 left them.
 
@@ -647,7 +651,7 @@ entry.
   that has failed, is judged by `admit_judged`, `#[inline(never)]` and generic over nothing, one copy for the
   program. Both answer every entry alike. The walk asks its keep once, before the first entry, whether it keeps
   anything with an entry (`Kept::keeps`); a keep that keeps nothing is told where the first entry ends
-  (`Kept::ended`) and handed no entry.
+  (`Kept::ended`, gone since the thirteenth amendment) and handed no entry.
 - **The rule of a site is a constant of places.** `ChainSiteRule<A>` is the site's pointer, the place of its scan
   (`u16`) and what it admits: `AdmitsReading<T, B>`, the places of its admission and of the runs of the slot and
   the kind its view keeps each rank in (three `u16`, `NO_PLACES` for none), or `AdmitsEvery<T>`, nothing. The
@@ -747,7 +751,8 @@ as an argument, which the optimizer folded away. And each kept entry's slot was 
 of the table's bound.
 
 - **Whether a keep judges and holds the first entry apart are its types.** `Kept<'n, E, K, J = (), F = NoFirst>`:
-  `Kept::judging(judge)` makes `J` the judge's type, `Kept::heading(&mut first)` makes `F` `&mut Option<E>`.
+  `Kept::judging(judge)` makes `J` the judge's type, `Kept::heading(&mut first)` makes `F` `&mut Option<E>` (since
+  the thirteenth amendment `HeldFirst<E>`, that place and where the entry ends).
   `Judge::judges()` answers `false` for `()` alone, and `HoldsFirst::HOLDS` `false` for `NoFirst` alone, so
   a walk whose view does neither holds no test of them, no call of a judge and no copy of an entry. A view that
   judges calls its judge by its type. `keep_judged` is gone. `walk_chain`, `walk_chain_with` and `ChainHook::walk`
@@ -1173,6 +1178,36 @@ not measured here.
 
 No verdict moves, and no byte a codec reads or writes.
 
+Thirteenth amendment of 2026-12-26: the same consumer built its images at the twelfth. The two straight walks of its
+extension entries came out at 1,577 and 1,583 bytes, where they were 1,337 and 1,562 before the count of a rank left
+them. The listing says why: each held its loop twice. The read of an entry, the call of `rank_counted`, the body step,
+the show and the keep stood once for the first entry and once for every later one, about 700 bytes of each walk. The
+walker by a set held them once.
+
+- **What made the compiler copy the loop.** One test of it asked whether the entry was the first counted
+  (`Kept::ended`, `count == 1`), to note where the first entry ends. A test that is true in the first turn and in no
+  later one is what LLVM takes a loop's first turn out for: the later turns no longer make it. It does so where the
+  loop is small enough, which the straight read's was not until the twelfth amendment made it smaller. That this test
+  is the reason is read off the listing, where the first copy stores the end with no test and the second tests the
+  count for nothing else.
+- **The end of the first entry is held with that entry.** It is asked for by a view that holds its chain as its first
+  entry and the list after it, to start that list at (docs/adr/0180, D6), and by no other. So the place of the entry
+  and where it ends are one value, `HeldFirst`, the type `Kept::heading` gives the keep, and `first_end` is asked of
+  that keep alone. A keep of any other view has no word for it, one word less at each site that hands one, and its walk
+  no store and no test. `Kept::ended` is gone.
+- **Whether an entry is the first is asked of what holds one.** `HoldsFirst::awaits` answers whether the place is still
+  empty, a load the walk makes at each turn, where the count was compared with 1. A view that holds its first entry
+  hands the place empty, as every generated read does. So no walk of the runtime asks what is true in its first turn
+  alone, by whichever keep it is handed.
+- **What holds it.** `scripts/codec_frame_probe.sh` reads each walk out of line of its x86_64 image and refuses one
+  that calls the judgement of an entry, or the rank of one, at more places than one, since the shape of the source says
+  only that this reason is gone and the image says whether another took its place. The shape is held by a test of the
+  keep's size.
+- **What it gives back.** By the listing about 700 bytes in each of the two walks of that consumer, an estimate until it
+  builds them. The first entry of a chain is read by the steps it was, and a later one by one test less.
+
+No verdict moves, no byte a codec reads or writes, and no generated text.
+
 ## Alternatives
 
 - **Hold the loop in place at every chain of a codec declared hot (D7, ninth amendment).** Replaced by the eleventh:
@@ -1464,6 +1499,13 @@ No verdict moves, and no byte a codec reads or writes.
 - `backends/rust/forge-runtime/src/table/layout.rs`, `tests` (D7, twelfth amendment): a `Maybe` written by `set` is the
   one `some` makes of the value, over none and over another value, for values of each size and alignment
   (`a_maybe_set_is_the_one_made_of_the_value_whatever_it_held`).
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, thirteenth amendment): a keep that holds no first entry is
+  its inputs, its slots and its kinds and no word more, and one that holds it a place and a word more
+  (`a_keep_that_holds_no_first_entry_has_no_word_for_where_it_ends`); one that holds it says where it ends, from where
+  the scan began (`a_scan_answers_where_the_first_entry_it_counted_ends`).
+- `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, thirteenth amendment): each walk out of line of the x86_64
+  image calls the judgement of an entry, or the rank of one, at one place, so its loop stands in it once. A walk of
+  each kind that makes the call is the control.
 
 ## Consequences
 

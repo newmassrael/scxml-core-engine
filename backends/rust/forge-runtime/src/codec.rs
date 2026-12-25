@@ -394,7 +394,7 @@ pub use crate::chain::{
     walk_chain, walk_chain_with, Admission, Admits, AdmitsEvery, AdmitsReading, ByDocument, BySet,
     ChainAdmit, ChainBodies, ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules,
     ChainScanRule, ChainScanTable, ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers,
-    HoldsFirst, JudgedBy, KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlace,
+    HeldFirst, HoldsFirst, JudgedBy, KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlace,
     KeptPlaceOf, KeptPlaces, KnownBody, NoFirst, Rank, RefusedFor, Repeat, SiteAdmitted, Straight,
     KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };

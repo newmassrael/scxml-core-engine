@@ -165,6 +165,12 @@ compiler's builtins left out). It holds the data of the chains' site rules to no
 its site and its places in its set's tables, and a static named as a rule, a scan or an admission of its own was,
 is refused by name.
 
+It reads every walk out of line of that image for its loop too (docs/adr/0225, D7, thirteenth amendment). Each turn of
+a walk calls the judgement of an entry once (`ChainAdmit::admit_judged`, in the walker) or the rank of one once
+(`ChainAdmit::rank_counted`, in the straight read), so a walk that calls it at more places than one holds a copy of its
+loop, and is refused. The compiler makes such a copy where a test in the loop is true in its first turn alone. It is
+read off the relocations of the disassembly, and trusted only where some walk of each kind is read to make its call.
+
 Two more entry points are read for the calls they reach, not for their frames:
 
 | entry point | codec | profile |

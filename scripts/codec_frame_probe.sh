@@ -69,6 +69,13 @@
 # instance of the walker, and neither entry point reaches the walker or the
 # judgement of a set, which the reads handed `Quiet` reach.
 #
+# Every walk out of line of the x86_64 image is read for its loop besides
+# (docs/adr/0225, D7, thirteenth amendment): its code calls the judgement of an
+# entry, or the rank of one, at one place, so the loop stands in it once. A
+# test in the loop that is true in the first turn only makes the compiler take
+# that turn out of it, and the walk holds the read, the judgement and the show
+# of an entry twice.
+#
 # Sixteen more read the chains of the walks set
 # (`sce_codec_frame_walks_*_decode`, fifth amendment of 2026-12-20), the
 # shapes a consumer's chains take: two entry codecs whose header holds an
@@ -801,6 +808,63 @@ fi
 
 "$OBJDUMP" -d -r -C --no-show-raw-insn "$LIB" >"$WORK/disassembly" 2>/dev/null \
     || { echo "codec_frame_probe: $OBJDUMP could not disassemble $LIB" >&2; exit 1; }
+"$CONSUMER_OBJDUMP" -d -r -C --no-show-raw-insn "$CONSUMER_LIB" >"$WORK/consumer.disassembly" 2>/dev/null \
+    || { echo "codec_frame_probe: $CONSUMER_OBJDUMP could not disassemble $CONSUMER_LIB" >&2; exit 1; }
+
+# The loop of a walk out of line stands in it once (docs/adr/0225, D7,
+# thirteenth amendment). The walk's body names one call that each turn makes
+# once: the walker's the judgement of an entry by a set (`admit_judged`), the
+# straight read's the rank of one (`rank_counted`). More of them in one walk
+# are copies of its loop, which the compiler makes where a test in the loop is
+# true in its first turn and in no later one ("is this the first entry
+# counted"): it takes that turn out, and the walk is nearly twice as large for a
+# test the later turns no longer make. The image read is the one at opt-level 3;
+# at opt-level s no turn is taken out. A walk of a chain that states no
+# admission makes neither call and says nothing. A call is read off its
+# relocation, whose symbol holds the function's name in either form a compiler
+# writes it, the function's own or its section's. The control is that some walk
+# of each kind makes its call: none read is a reading that is blind.
+WALK_LOOPS=(
+    'walk_chain_with:admit_judged'
+    'walk_chain_by_document:rank_counted'
+)
+# The calls of a function named `$2` that each function whose name matches `$1`
+# makes in the disassembly `$3`, a line each: the count and the name.
+calls_in() {
+    awk -v walks="$1" -v callee="$2" '
+        /^[0-9A-Fa-f]+ <.*>:$/ {
+            name = $0
+            sub(/^[0-9A-Fa-f]+ </, "", name)
+            sub(/>:$/, "", name)
+            reading = (name ~ walks)
+            if (reading) {
+                names[++read] = name
+                calls[read] = 0
+            }
+            next
+        }
+        reading && /R_[0-9A-Z]+_/ && index($0, callee) { calls[read]++ }
+        END { for (at = 1; at <= read; at++) printf "%d %s\n", calls[at], names[at] }
+    ' "$3"
+}
+loops_refused=0
+for loop in "${WALK_LOOPS[@]}"; do
+    walk="${loop%%:*}"
+    callee="${loop#*:}"
+    calls_in "^sce_forge_runtime::chain::${walk}::<" "$callee" "$WORK/consumer.disassembly" >"$WORK/$walk.loops"
+    calling="$(awk '$1 > 0' "$WORK/$walk.loops" | wc -l)"
+    copied="$(awk '$1 > 1' "$WORK/$walk.loops")"
+    if (( calling == 0 )); then
+        echo "codec_frame_probe: no $walk of the $CONSUMER_TARGET image is read as a call of $callee: the reading of a walk's loop is blind" >&2
+        exit 1
+    fi
+    if [[ -n "$copied" ]]; then
+        printf '  [walk-loop] a walk calls %s at more places than one, a copy of its loop each:\n%s\n' "$callee" "$copied" >&2
+        loops_refused=1
+    else
+        printf '  %-48s %d (each held to one)\n' "loops of $walk, by $callee" "$calling"
+    fi
+done
 
 # With SCE_PROBE_DUMP=1, the disassembly of each function `READ_FUNCTIONS`
 # names in the image whose disassembly is `$2`, at the profile `$1`: each
@@ -834,8 +898,6 @@ dump_functions() {
     ' "$2"
 }
 if [[ "${SCE_PROBE_DUMP:-}" == 1 ]]; then
-    "$CONSUMER_OBJDUMP" -d -r -C --no-show-raw-insn "$CONSUMER_LIB" >"$WORK/consumer.disassembly" 2>/dev/null \
-        || { echo "codec_frame_probe: $CONSUMER_OBJDUMP could not disassemble $CONSUMER_LIB" >&2; exit 1; }
     dump_functions "$TARGET,opt-level=s,lto" "$WORK/disassembly"
     dump_functions "$CONSUMER_TARGET,opt-level=3,fat-lto" "$WORK/consumer.disassembly"
 fi
@@ -1078,9 +1140,9 @@ if (( ${#UNMEASURED[@]} )); then
     printf '    %s\n' "${UNMEASURED[@]}" >&2
     budget_refused=1
 fi
-if (( refused || panicking || reaching || stopping || writes_refused || walks_refused || rules_refused || walking || message_refused || budget_refused )); then
+if (( refused || panicking || reaching || stopping || writes_refused || walks_refused || loops_refused || rules_refused || walking || message_refused || budget_refused )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop, a sink's writes are made otherwise than once, the chains over an entry are walked otherwise than once, a site rule holds data, a read by the document's set reaches the walker, or a message of many chains weighs other than its budget (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop, a sink's writes are made otherwise than once, the chains over an entry are walked otherwise than once, a walk holds its loop twice, a site rule holds data, a read by the document's set reaches the walker, or a message of many chains weighs other than its budget (recorded)"
         exit 0
     fi
     if (( walking )); then
@@ -1094,6 +1156,9 @@ if (( refused || panicking || reaching || stopping || writes_refused || walks_re
     fi
     if (( walks_refused )); then
         echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by more than one instance of the walker for a hook, or the walks of the chains over one that is handed an input are no longer equal functions the compiler folds, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, whatever bodies its view keeps, which its read hands the walk as data of the set's one type, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20 and amendment of 2026-12-25)" >&2
+    fi
+    if (( loops_refused )); then
+        echo "codec_frame_probe: a walk out of line holds its loop more than once; the compiler copies it where a test in it is true in its first turn alone, or alike in every turn: what the first entry asks for is held with the entry, in the keep's type, and is asked of that and not of the count (docs/adr/0225, D7, thirteenth amendment)" >&2
     fi
     if (( rules_refused )); then
         echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and its places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2
@@ -1120,6 +1185,7 @@ echo "codec_frame_probe: no owned projection reaches a bounds check"
 echo "codec_frame_probe: no root reaches a panic, and no proven read of the algorithm can stop"
 echo "codec_frame_probe: a walked run's slices are written by one function for every sink, and no sink's write of a QUIC or fixed-width integer is in the image"
 echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by one instance of the walker for each hook, whatever bodies their views keep, beside one judgement of an admission"
+echo "codec_frame_probe: a walk out of line holds its loop once at the consumer's profile"
 echo "codec_frame_probe: a hook that looks at no body has no read of a body generic over it, and no site rule holds data, at both profiles"
 echo "codec_frame_probe: a read by the document's own set reaches no walker and no judgement of a set, and a site read in place no straight read out of line"
 echo "codec_frame_probe: a message of many chains weighs what its budget says, and holds in place no loop its build does not name, at both profiles"
