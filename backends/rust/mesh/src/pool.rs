@@ -141,7 +141,10 @@
 //! Time is the host's, as for an [`Endpoint`]: the pool reads the wall clock
 //! of its [`Environment`], and the host calls [`Pool::due`],
 //! [`Pool::renew_leases`], [`Pool::evict_idle`] and [`Pool::tick`] on its own
-//! schedule, sleeping until [`Pool::next_wake_ms`] in between.
+//! schedule, sleeping until [`Pool::next_wake_ms`] in between. A lease runs out
+//! by the wall clock, whatever else the host's thread is held up by, so a host
+//! that has more than a few sessions renews them on a thread that does nothing
+//! else, and sleeps until [`Pool::next_due_ms`] on the one it wakes them on.
 //!
 //! The pool reports what it does through the metrics port its committer
 //! reports to (docs/adr/0109, D16; [`Pool::observed`]): the sessions it holds
@@ -2150,14 +2153,11 @@ where
     }
 
     /// The earliest wall-clock moment, in milliseconds since the Unix epoch,
-    /// at which [`Self::due`], [`Self::renew_leases`] or [`Self::evict_idle`]
-    /// has work; `None` when none of them will. A session being run is left
-    /// out: its run reports what it leaves. Of the sessions out of memory,
-    /// one another process leases counts from when its lease runs out:
-    /// `checkpoint::next_wake`, the first due of the whole store, would wake
-    /// this process again and again for a session it may not serve.
+    /// at which [`Self::due`], [`Self::expire`], [`Self::renew_leases`] or
+    /// [`Self::evict_idle`] has work; `None` when none of them will. A
+    /// session being run is left out: its run reports what it leaves.
     pub fn next_wake_ms(&self) -> Option<u64> {
-        let mut next: Option<u64> = None;
+        let mut next = self.next_due_ms();
         let mut at = |moment: u64| next = Some(next.map_or(moment, |n| n.min(moment)));
         for slot in self.slots() {
             if let Some(renewal) = hold(&slot.lease).next_renewal_ms(self.config.renew_every_ms) {
@@ -2169,14 +2169,32 @@ where
             let Some(session) = live.as_ref() else {
                 continue;
             };
-            if let Some(due) = session.earliest_due {
-                at(due);
-            }
             // The session [`Self::evict_idle`] would let go of, and no other: a moment named for one
             // it keeps (an entry of a followed journal that waits, docs/adr/0243, D5; a call that
             // runs, D1) would wake the host again and again once it passed.
             if self.is_quiet(&slot, session) {
                 at(session.last_active_ms.saturating_add(self.sessions.idle_ms));
+            }
+        }
+        next
+    }
+
+    /// The earliest moment, as [`Self::next_wake_ms`] counts it, at which
+    /// [`Self::due`] or [`Self::expire`] has work: the one a host waits for
+    /// that renews its leases and lets its idle sessions go on threads apart
+    /// from the one it wakes what came due on. Of the sessions out of memory,
+    /// one another process leases counts from when its lease runs out:
+    /// `checkpoint::next_wake`, the first due of the whole store, would wake
+    /// this process again and again for a session it may not serve.
+    pub fn next_due_ms(&self) -> Option<u64> {
+        let mut next: Option<u64> = None;
+        let mut at = |moment: u64| next = Some(next.map_or(moment, |n| n.min(moment)));
+        for slot in self.slots() {
+            let Some(live) = try_hold(&slot.live) else {
+                continue;
+            };
+            if let Some(due) = live.as_ref().and_then(|session| session.earliest_due) {
+                at(due);
             }
         }
         match self.store.due_before(LATEST_MOMENT, WAKE_BATCH) {
@@ -5653,9 +5671,13 @@ mod tests {
             store.get("r1").expect("read").expect("saved").earliest_due,
             Some(T0 + 5_000)
         );
+        let work = pool.next_wake_ms().expect("a lease to renew");
+        assert!(work < T0 + 5_000, "the lease, or the idle session, first");
+        assert_eq!(pool.next_due_ms(), Some(T0 + 5_000), "neither is due");
         clock.advance(1_000);
         assert_eq!(pool.evict_idle(), vec!["r1".to_string()]);
         assert_eq!(pool.next_wake_ms(), Some(T0 + 5_000));
+        assert_eq!(pool.next_due_ms(), Some(T0 + 5_000), "nor out of memory");
 
         clock.advance(3_999);
         assert!(pool.due().is_empty(), "not due yet");
