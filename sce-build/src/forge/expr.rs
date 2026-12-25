@@ -4203,23 +4203,23 @@ fn reject_optional_misuse(
         }
         Ok(())
     };
-    // `x.value` read where `x` is proven present, or the refusal at `read`.
-    let proven_present = |optional: &TypedExpr, read: &TypedExpr| -> Result<(), Refusal> {
-        let tested = subject(optional);
-        if tested.as_deref().is_some_and(|s| facts.holds(s)) {
-            return Ok(());
-        }
-        Err(ExprError::OptionalReadUnproven {
-            optional: tested
-                .or_else(|| observed(optional))
-                .unwrap_or_else(|| optional.ty.describe()),
-            read: observed(read).unwrap_or_default(),
-            // A record has no default to read it with, so the repair named for one
-            // is the test alone.
-            record: optional.ty == InferredType::Optional(OptionalElem::Record),
-        }
-        .at(read.span.clone()))
-    };
+    // `x.value` read where `x`, an optional value of `elem`, is proven present, or
+    // the refusal at `read`.
+    let proven_present =
+        |optional: &TypedExpr, elem: OptionalElem, read: &TypedExpr| -> Result<(), Refusal> {
+            let tested = subject(optional);
+            if tested.as_deref().is_some_and(|s| facts.holds(s)) {
+                return Ok(());
+            }
+            Err(ExprError::OptionalReadUnproven {
+                optional: tested
+                    .or_else(|| observed(optional))
+                    .unwrap_or_else(|| optional.ty.describe()),
+                read: observed(read).unwrap_or_default(),
+                elem,
+            }
+            .at(read.span.clone()))
+        };
     match &expr.kind {
         ExprKind::Member { object, property } => {
             // `x.value.f`, a field of the present value of an optional record
@@ -4234,12 +4234,12 @@ fn reject_optional_misuse(
                 if value == OPTIONAL_VALUE
                     && holder.ty == InferredType::Optional(OptionalElem::Record)
                 {
-                    proven_present(holder, expr)?;
+                    proven_present(holder, OptionalElem::Record, expr)?;
                     return reject_optional_misuse(holder, facts, source);
                 }
             }
-            if property == OPTIONAL_VALUE && object.ty.is_optional() {
-                if object.ty == InferredType::Optional(OptionalElem::Record) {
+            if let (OPTIONAL_VALUE, InferredType::Optional(elem)) = (property.as_str(), object.ty) {
+                if elem == OptionalElem::Record {
                     return Err(ExprError::UnsupportedConstruct {
                         construct: "the value of an optional record taken whole (a record is \
                                     no operand: read a field of it, `x.value.<field>`, where \
@@ -4249,7 +4249,7 @@ fn reject_optional_misuse(
                     }
                     .at(expr.span.clone()));
                 }
-                proven_present(object, expr)?;
+                proven_present(object, elem, expr)?;
                 return reject_optional_misuse(object, facts, source);
             }
         }
@@ -4410,17 +4410,30 @@ fn reject_optional_misuse(
 
 /// What a value of `got` is called where `slot` is declared: its type, and —
 /// for an optional value where a value that is never absent is declared — the
-/// two reads that make one present (docs/adr/0055).
+/// reads that make one present (docs/adr/0055). `??` is one of them for a value
+/// that takes a default, which a record and a JSON object of no schema, no
+/// operands, do not.
 fn described(got: InferredType, slot: InferredType) -> String {
-    if got.is_optional() && !slot.is_optional() && slot != InferredType::Unknown {
-        format!(
-            "{}, which may be absent (read it with `??` and a default, or with `.value` where \
-             a `!== null` test proves it present)",
-            got.describe()
-        )
-    } else {
+    let elem = match got {
+        InferredType::Optional(elem) if !slot.is_optional() && slot != InferredType::Unknown => {
+            elem
+        }
+        _ => return got.describe(),
+    };
+    let read = match elem {
+        OptionalElem::Record => "read a field of it, `.value.<field>`,",
+        OptionalElem::JsonObject => "read it with `.value`",
+        OptionalElem::Number(_)
+        | OptionalElem::Bool
+        | OptionalElem::Str
+        | OptionalElem::Bytes
+        | OptionalElem::Enum
+        | OptionalElem::List(_) => "read it with `??` and a default, or with `.value`",
+    };
+    format!(
+        "{}, which may be absent ({read} where a `!== null` test proves it present)",
         got.describe()
-    }
+    )
 }
 
 /// Refuse an expression that holds an optional value (docs/adr/0055) — `x`,
@@ -23406,6 +23419,66 @@ mod tests {
     fn reject_template_literal() {
         let e = tp_err("`hello ${x}`", ExprTarget::Cpp);
         assert!(e.contains("template literal"));
+    }
+
+    /// A refusal of an optional value names a read with a default (docs/adr/0055) for a
+    /// value that takes one alone: `??` takes no record and no JSON object of no schema,
+    /// so a refusal that named it would send the author to a second one. Held where a
+    /// value that is never absent is declared and where no test proves the value
+    /// present. Turns red if one answer is given for every element.
+    #[test]
+    fn a_default_is_advised_only_for_a_value_that_takes_one() {
+        for (elem, taken, unproven) in [
+            (
+                OptionalElem::Str,
+                "read it with `??` and a default, or with `.value`",
+                ", or read it with a default (`x ?? <value>`)",
+            ),
+            (
+                OptionalElem::Enum,
+                "read it with `??` and a default, or with `.value`",
+                ", or read it with a default (`x ?? <value>`)",
+            ),
+            (
+                OptionalElem::Record,
+                "read a field of it, `.value.<field>`,",
+                "; a record has no default to read it with, so read a field of it only where \
+                 that test holds",
+            ),
+            (
+                OptionalElem::JsonObject,
+                "read it with `.value`",
+                "; a JSON object of no schema has no default to read it with, so read it only \
+                 where that test holds",
+            ),
+        ] {
+            let ty = InferredType::Optional(elem);
+            assert_eq!(
+                described(ty, InferredType::Bool),
+                format!(
+                    "{}, which may be absent ({taken} where a `!== null` test proves it present)",
+                    ty.describe()
+                )
+            );
+            // A place that takes an absent value, and one whose type is not known, are
+            // told the type alone.
+            for slot in [ty, InferredType::Unknown] {
+                assert_eq!(described(ty, slot), ty.describe(), "{elem:?}");
+            }
+            let refused = ExprError::OptionalReadUnproven {
+                optional: "x".to_string(),
+                read: "x.value".to_string(),
+                elem,
+            }
+            .to_string();
+            assert_eq!(
+                refused,
+                format!(
+                    "x.value reads the value of x, which may be absent here: test it first \
+                     (`x !== null` around the read){unproven}"
+                )
+            );
+        }
     }
 
     /// `??` reads an optional value with a default (docs/adr/0055): the forge

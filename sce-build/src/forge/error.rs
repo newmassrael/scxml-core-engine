@@ -13,6 +13,7 @@
 //   Io         → cross-cutting filesystem errors
 
 use crate::forge::model::{ForgeKind, SceType};
+use crate::forge::types::OptionalElem;
 use std::path::PathBuf;
 
 /// Source location attached to an error for machine-readable diagnostics.
@@ -8125,6 +8126,28 @@ pub enum WorkerSharedStateReason {
 
 // ── Stage 4: Expression transpilation ──────────────────────────
 
+/// What the refusal of an unproven read of `optional` names beside the test that
+/// proves it present: the read with a default, where a value of `elem` takes one
+/// (docs/adr/0055), and otherwise that it has none.
+fn beside_a_test(optional: &str, elem: OptionalElem) -> String {
+    match elem {
+        OptionalElem::Record => "; a record has no default to read it with, so read a field of \
+                                 it only where that test holds"
+            .to_string(),
+        OptionalElem::JsonObject => "; a JSON object of no schema has no default to read it \
+                                     with, so read it only where that test holds"
+            .to_string(),
+        OptionalElem::Number(_)
+        | OptionalElem::Bool
+        | OptionalElem::Str
+        | OptionalElem::Bytes
+        | OptionalElem::Enum
+        | OptionalElem::List(_) => {
+            format!(", or read it with a default (`{optional} ?? <value>`)")
+        }
+    }
+}
+
 /// Errors from the `tokenize → parse → infer → emit` expression pipeline.
 #[derive(Debug, thiserror::Error)]
 pub enum ExprError {
@@ -8461,19 +8484,12 @@ pub enum ExprError {
     /// read. The record carries no fix: the repair is the author's choice
     /// between a test around the read and a read with a default.
     ///
-    /// An optional record has no default to read it with (a record is no
-    /// operand, so `??` takes none of it): the repair named for one is the test
-    /// alone, and a field of it is read where that test holds.
+    /// A record and a JSON object of no schema are no operands, so `??` takes
+    /// neither: the repair named for one is the test alone (`beside_a_test`).
     #[error(
         "{read} reads the value of {optional}, which may be absent here: test it \
          first (`{optional} !== null` around the read){}",
-        if *.record {
-            "; a record has no default to read it with, so read a field of it only where \
-             that test holds"
-                .to_string()
-        } else {
-            format!(", or read it with a default (`{} ?? <value>`)", .optional)
-        }
+        beside_a_test(.optional, *.elem)
     )]
     OptionalReadUnproven {
         /// The optional value read, as the subject a test would name, or as
@@ -8481,9 +8497,9 @@ pub enum ExprError {
         optional: String,
         /// The read as written (`due.value`).
         read: String,
-        /// Whether the optional value is an optional record, which no default
-        /// reads.
-        record: bool,
+        /// What the optional value holds, which decides whether a default reads
+        /// it.
+        elem: OptionalElem,
     },
 
     /// `<s>.<field>` where `<s>` is a union and the build has not proven it in

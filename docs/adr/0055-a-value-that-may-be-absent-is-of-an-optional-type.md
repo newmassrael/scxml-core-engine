@@ -826,9 +826,9 @@ documents, not observed from a backend.
      `x.value.f` reads a field of the present record: the present value is a closed record of the
      schema's fields at the path `<x>.value` (`TypeCtx::insert_record`, `static_record_paths`), so a field
      the schema does not declare is `expression/unknown-member`, and the read stands only where `x` is
-     proven present (`expression/optional-read-unproven`, the same message as every unproven read, which
-     for a record names the test and a default that a record has none of; the refusal of `??`
-     says what to write instead). `x.value` taken whole is no expression (a record is no operand), `x ?? d`
+     proven present (`expression/optional-read-unproven`, whose message names for a record the test alone,
+     since a record takes no default; the refusal of `??` says what to write instead). `x.value` taken
+     whole is no expression (a record is no operand), `x ?? d`
      on an optional record and `===` of two of them are refused by name; `x === null` and `x !== null`
      are its one comparison. A field write, `<assign location="x.value.f">` or `<sce:assign
      target="x.value.f">`, is judged where it is written: refused as `expression/unsupported-construct`

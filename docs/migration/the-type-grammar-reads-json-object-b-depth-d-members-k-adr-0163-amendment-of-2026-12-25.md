@@ -18,3 +18,5 @@ document that writes no such type is read and generated as before.
   (`schemas/sce-payload-schema.v1.schema.json`).
 - Give code that matches over `sce_build::forge::value_type::TypeOf`, or over the errors of a grammar or a JSON binding
   of a type, without a default arm a case for it.
+- Code that takes `ExprError::OptionalReadUnproven` apart reads `elem`, what the optional value holds, where it read
+  `record`: `true` was `OptionalElem::Record`.
