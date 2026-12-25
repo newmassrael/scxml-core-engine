@@ -33,6 +33,10 @@ One for each script engine.
 - **Kotlin, QuickJS**: a value the engine would not write as JSON (one that holds itself, a `toJSON` that throws) went
   out as `null`; its expression now fails. A recursion of a script, and a `JSON.stringify` of a value nested past the
   stack, ended the JVM; each is a `RangeError` the script may catch, else a failed evaluation.
+- **Kotlin, Lua**: `evaluateExpr` and `getVariable` throw `ScriptEngineException` for a value past the bound, or one that
+  holds itself. A value nested past some twenty containers was written past the end of the Lua stack, in either
+  direction. The item of a `<foreach>` is the array's own element and no copy of it, as on QuickJS and Rhino: an
+  `<assign>` to a member of an item now writes the object the array holds.
 - **Kotlin, Rhino**: a script that spends its thread's stack is a `ScriptEngineException` of the engine call that ran it,
   which a machine answers with `error.execution`. The `StackOverflowError` went through the machine and left it in the
   middle of a macrostep. An `OutOfMemoryError`, and a stack overflow of the body of a `<foreach>`, still go through.

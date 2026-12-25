@@ -22,6 +22,7 @@ import com.sce.runtime.ScriptLibraryNotLoadedException
 import com.sce.runtime.ScriptSource
 import com.sce.runtime.ScxmlScriptEngine
 import com.sce.runtime.SetCurrentEventArgs
+import com.sce.runtime.VALUE_NESTS_TOO_DEEP
 import com.sce.runtime.assignmentOperand
 import org.w3c.dom.Node
 
@@ -497,14 +498,16 @@ class LuaScriptEngine : ScxmlScriptEngine {
     override fun setVariable(sessionId: String, name: String, value: Any?) {
         val session = sessions[sessionId] ?: return
         val L = session.handle
-        pushKotlinValue(L, value)
+        val below = LuaNative.getTop(L)
         // The name is the document's (`<data id>`), so it may be a system
         // variable's, which the global table refuses (§scxml-5.10). The value
-        // has left the stack either way, so the reference it came from is
-        // released either way.
+        // has left the stack either way, a value half built included, so the
+        // reference it came from is released either way.
         try {
+            pushKotlinValue(L, value)
             setGlobal(L, name)
         } finally {
+            LuaNative.setTop(L, below)
             unrefIfNeeded(session, value)
         }
         session.declaredVars.add(name)
@@ -547,9 +550,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
         val session = sessions[sessionId] ?: return null
         val L = session.handle
         LuaNative.getGlobal(L, name)
-        val result = luaToKotlin(L, -1)
-        LuaNative.pop(L, 1)
-        return result
+        return popAsKotlin(L)
     }
 
     override fun hasVariable(sessionId: String, name: String): Boolean {
@@ -689,14 +690,12 @@ class LuaScriptEngine : ScxmlScriptEngine {
         try {
             val length = LuaNative.rawLen(L, -1)
             for (i in 1..length) {
+                // Set item variable, to the element itself: it never leaves the
+                // Lua state, so one of any depth is an item (docs/adr/0246, D2)
+                // and an object is the object the array holds. Both names are
+                // the document's, so a system variable's is refused here
+                // (§scxml-5.10) and ends the loop as the <foreach>'s own error.
                 LuaNative.rawGetI(L, -1, i)
-                val element = luaToKotlin(L, -1)
-                LuaNative.pop(L, 1)
-
-                // Set item variable. Both names are the document's, so a
-                // system variable's is refused here (§scxml-5.10) and ends the
-                // loop as the <foreach>'s own error.
-                pushKotlinValue(L, element)
                 setGlobal(L, item)
 
                 // Set index variable (0-based for ECMAScript compatibility)
@@ -760,9 +759,33 @@ class LuaScriptEngine : ScxmlScriptEngine {
                 return LuaRef(ref, session.handle)
             }
         }
-        val result = luaToKotlin(L, -1)
-        LuaNative.pop(L, 1)
-        return result
+        return popAsKotlin(L)
+    }
+
+    /**
+     * The value at the top of the stack as a Kotlin one, popped whatever comes
+     * of the reading: a refusal inside a nested value leaves the containers it
+     * stood in on the stack, and they go with it.
+     */
+    private fun popAsKotlin(L: Long): Any? {
+        val below = LuaNative.getTop(L) - 1
+        try {
+            return luaToKotlin(L, -1, standsIn = 0)
+        } finally {
+            LuaNative.setTop(L, below)
+        }
+    }
+
+    /**
+     * Room on the Lua stack for one more container of a value that crosses,
+     * asked for before the container is opened, in either direction. Without it
+     * a value nested past what Lua keeps for a native caller is written past the
+     * stack's end.
+     */
+    private fun roomForAContainer(L: Long) {
+        if (!LuaNative.checkStack(L, CONTAINER_SLOTS)) {
+            throw ScriptEngineException("a value nests past the Lua stack")
+        }
     }
 
     /** Check if table at index has any non-metatable keys (i.e., has actual data). */
@@ -954,6 +977,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
             is Float -> LuaNative.pushNumber(L, value.toDouble())
             is String -> LuaNative.pushString(L, value)
             is List<*> -> {
+                roomForAContainer(L)
                 LuaNative.createTable(L, value.size, 0)
                 for (i in value.indices) {
                     pushKotlinValue(L, value[i])
@@ -961,6 +985,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
                 }
             }
             is Map<*, *> -> {
+                roomForAContainer(L)
                 LuaNative.createTable(L, 0, value.size)
                 for ((k, v) in value) {
                     pushKotlinValue(L, v)
@@ -971,7 +996,18 @@ class LuaScriptEngine : ScxmlScriptEngine {
         }
     }
 
-    private fun luaToKotlin(L: Long, index: Int): Any? {
+    /**
+     * The value at [index] as a Kotlin one, inside [standsIn] containers already.
+     *
+     * One that opens a container inside [Json.MAX_DEPTH] others, as one that
+     * holds itself does, is refused ([VALUE_NESTS_TOO_DEEP], docs/adr/0246, D2).
+     * [popAsKotlin] is the way in, since a refusal leaves the stack where it stood.
+     */
+    private fun luaToKotlin(L: Long, index: Int, standsIn: Int): Any? {
+        if (LuaNative.isTable(L, index)) {
+            if (standsIn >= Json.MAX_DEPTH) throw ScriptEngineException(VALUE_NESTS_TOO_DEEP)
+            roomForAContainer(L)
+        }
         return when {
             LuaNative.isNil(L, index) -> null
             LuaNative.isBoolean(L, index) -> LuaNative.toBoolean(L, index)
@@ -985,14 +1021,15 @@ class LuaScriptEngine : ScxmlScriptEngine {
             LuaNative.type(L, index) == LuaNative.typeString() -> LuaNative.toJString(L, index)
             LuaNative.isInteger(L, index) -> LuaNative.toInteger(L, index)
             LuaNative.isNumber(L, index) -> LuaNative.toNumber(L, index)
-            LuaNative.isTable(L, index) && LuaNative.getMetatable(L, index) -> metatabledTableToKotlin(L, index)
+            LuaNative.isTable(L, index) && LuaNative.getMetatable(L, index) ->
+                metatabledTableToKotlin(L, index, standsIn)
             LuaNative.isTable(L, index) -> {
                 val len = LuaNative.rawLen(L, index)
                 if (len > 0) {
                     val list = mutableListOf<Any?>()
                     for (i in 1..len) {
                         LuaNative.rawGetI(L, index, i)
-                        list.add(luaToKotlin(L, -1))
+                        list.add(luaToKotlin(L, -1, standsIn + 1))
                         LuaNative.pop(L, 1)
                     }
                     list
@@ -1002,7 +1039,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
                     val tableIndex = if (index < 0) index - 1 else index
                     while (LuaNative.next(L, tableIndex) != 0) {
                         val key = LuaNative.toJString(L, -2)
-                        val value = luaToKotlin(L, -1)
+                        val value = luaToKotlin(L, -1, standsIn + 1)
                         if (key != null) map[key] = value
                         LuaNative.pop(L, 1)
                     }
@@ -1024,9 +1061,10 @@ class LuaScriptEngine : ScxmlScriptEngine {
      * `pairs` honours the view's `__pairs`, and for a table whose metatable
      * has none (a DOM node, the `_NULL` sentinel) it is the same walk as
      * `lua_next`. The copy it fills has no metatable, so reading the copy
-     * takes the plain branch.
+     * takes the plain branch; it stands where the table did, in [standsIn]
+     * containers.
      */
-    private fun metatabledTableToKotlin(L: Long, index: Int): Any? {
+    private fun metatabledTableToKotlin(L: Long, index: Int, standsIn: Int): Any? {
         LuaNative.pushValue(L, index)
         setGlobal(L, VIEW_SLOT)
         val status = LuaNative.loadAndCall(L, PLAIN_COPY_CHUNK, 1)
@@ -1036,7 +1074,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
             throw ScriptEngineException("Reading a table through pairs failed: $err")
         }
         try {
-            return luaToKotlin(L, -1)
+            return luaToKotlin(L, -1, standsIn)
         } finally {
             LuaNative.pop(L, 1)
         }
@@ -1342,6 +1380,13 @@ class LuaScriptEngine : ScxmlScriptEngine {
 
         /** The global [metatabledTableToKotlin] hands its table to Lua through, cleared at once. */
         private const val VIEW_SLOT = "__sce_view"
+
+        /**
+         * The Lua stack one container of a crossing value takes, for
+         * [roomForAContainer]: the table or the copy of a view, the key under way,
+         * the member's value, and the three a protected write of a global takes.
+         */
+        private const val CONTAINER_SLOTS = 6
 
         /** A shallow copy of [VIEW_SLOT]'s table, walked with `pairs`. */
         private const val PLAIN_COPY_CHUNK =

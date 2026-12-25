@@ -15,6 +15,7 @@
 package com.sce.runtime
 
 import com.sce.scripting.RhinoScriptEngine
+import com.sce.scripting.lua.LuaScriptEngine
 import com.sce.scripting.quickjs.QuickJSScriptEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,6 +29,58 @@ class AValueLeavesItsEngineToABoundTest {
 
     @Test
     fun `a value leaves Rhino to the bound`() = leavesToTheBound(RhinoScriptEngine())
+
+    @Test
+    fun `a value leaves Lua to the bound`() = leavesToTheBound(LuaScriptEngine())
+
+    /**
+     * The Lua engine copies a value out where it is evaluated, through a stack of
+     * its own that Lua sizes for twenty values. Red where a refusal leaves the
+     * containers it stood in on that stack, which the last of these evaluations
+     * would then find full, and where a value is pushed past what was asked for.
+     */
+    @Test
+    fun `a refusal leaves nothing on the stack of a Lua session`() {
+        val engine = LuaScriptEngine()
+        val sid = "lua_stack"
+        engine.createSession(sid)
+        try {
+            engine.executeScript(sid, "var ring = {}; ring.self = ring;")
+            repeat(20_000) {
+                assertFailsWith<ScriptEngineException> { engine.evaluateExpr(sid, "ring") }
+            }
+            assertEquals(
+                VALUE_NESTS_TOO_DEEP,
+                assertFailsWith<ScriptEngineException> { engine.getVariable(sid, "ring") }.message,
+            )
+            engine.setVariable(sid, "handed", nested(Json.MAX_DEPTH))
+            assertEquals(Json.MAX_DEPTH, depthOf(engine.evaluateExpr(sid, "handed")))
+        } finally {
+            engine.destroySession(sid)
+        }
+    }
+
+    /**
+     * An item of a `<foreach>` stays in the Lua session, so an element of any
+     * depth is one, and it is the array's own object. Red where the engine copies
+     * it out and back, which refuses the first and answers another object.
+     */
+    @Test
+    fun `an item of a foreach on Lua never leaves its session`() {
+        val engine = LuaScriptEngine()
+        val sid = "lua_items"
+        engine.createSession(sid)
+        try {
+            engine.executeScript(sid, "var ring = {}; ring.self = ring; var items = [ring, ring];")
+            var same = 0
+            engine.executeForeach(sid, "items", "item", "index") {
+                if (engine.evaluateCondition(sid, "item === ring && item.self === items[index]")) same++
+            }
+            assertEquals(2, same, "each item is the object its array holds")
+        } finally {
+            engine.destroySession(sid)
+        }
+    }
 
     /** Values a script nests to the bound and past it, by arrays and by objects, and one that holds itself. */
     private fun leavesToTheBound(engine: ScxmlScriptEngine) {
@@ -51,10 +104,17 @@ class AValueLeavesItsEngineToABoundTest {
                 assertEquals(Json.MAX_DEPTH, depthOf(probe.carried(engine.getVariable(sid, deepest))), deepest)
             }
             for (kept in listOf("pastIt", "pastObjects", "ring")) {
-                val value = engine.evaluateExpr(sid, kept)
-                assertFailsWith<ScriptEngineException>("$kept was copied out") { probe.carried(value) }
-                assertFailsWith<ScriptEngineException>("$kept was written") { probe.valueJson(value) }
-                assertFailsWith<ScriptEngineException>("$kept was written to a form") { probe.valueWire(value) }
+                // An engine refuses it where it is evaluated, or hands out a
+                // handle whose copy is refused.
+                assertFailsWith<ScriptEngineException>("$kept was copied out") {
+                    probe.carried(engine.evaluateExpr(sid, kept))
+                }
+                assertFailsWith<ScriptEngineException>("$kept was written") {
+                    probe.valueJson(engine.evaluateExpr(sid, kept))
+                }
+                assertFailsWith<ScriptEngineException>("$kept was written to a form") {
+                    probe.valueWire(engine.evaluateExpr(sid, kept))
+                }
             }
             assertEquals(true, engine.evaluateCondition(sid, "ring.self === ring"), "the session keeps what stays in it")
         } finally {

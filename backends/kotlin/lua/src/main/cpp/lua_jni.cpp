@@ -146,6 +146,13 @@ JNIEXPORT void JNICALL JNI_METHOD(pop)(JNIEnv *, jclass, jlong handle, jint n) {
     lua_pop(toState(handle), n);
 }
 
+// Lua answers for no more slots than it was asked for: twenty at a call into it,
+// which a value nested a few containers deep outgrows. False where the stack
+// cannot hold `n` more, and nothing has been raised.
+JNIEXPORT jboolean JNICALL JNI_METHOD(checkStack)(JNIEnv *, jclass, jlong handle, jint n) {
+    return lua_checkstack(toState(handle), n) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL JNI_METHOD(type)(JNIEnv *, jclass, jlong handle, jint index) {
     return lua_type(toState(handle), index);
 }

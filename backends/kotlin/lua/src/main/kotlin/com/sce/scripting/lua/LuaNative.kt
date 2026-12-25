@@ -40,6 +40,8 @@ object LuaNative {
     @JvmStatic external fun getTop(handle: Long): Int
     @JvmStatic external fun setTop(handle: Long, index: Int)
     @JvmStatic external fun pop(handle: Long, n: Int)
+    /** Make room for [n] more values (`lua_checkstack`). Returns false when the stack cannot hold them. */
+    @JvmStatic external fun checkStack(handle: Long, n: Int): Boolean
     @JvmStatic external fun type(handle: Long, index: Int): Int
 
     // Push operations
