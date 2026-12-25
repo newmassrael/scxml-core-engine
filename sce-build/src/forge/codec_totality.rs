@@ -43,8 +43,8 @@ use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel,
-    LengthBound, SceType, QUIC_VARINT_MAX,
+    BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry,
+    ContentLineModel, LengthBound, SceType, QUIC_VARINT_MAX,
 };
 use crate::forge::value_type::TypeScope;
 
@@ -612,14 +612,16 @@ fn mask_of(bits: u32) -> u64 {
 
 /// The bit-range a variant's tag is read from, when it is one: a flag of the
 /// peeked byte or of the carrier field.
-fn tag_flag(m: &CodecModel) -> Option<&crate::forge::model::FlagDef> {
-    let variant = m.variant.as_ref()?;
+fn tag_flag<'m>(
+    variant: &'m CodecVariant,
+    fields: &'m [CodecField],
+) -> Option<&'m crate::forge::model::FlagDef> {
     match (&variant.peek_byte, &variant.tag_flag) {
         (Some(peek), Some(flag)) => peek.flags.iter().find(|f| &f.name == flag),
         (None, Some(flag)) => variant
             .tag_field
             .as_ref()
-            .and_then(|id| m.fields.iter().find(|f| &f.id == id))
+            .and_then(|id| fields.iter().find(|f| &f.id == id))
             .and_then(|carrier| carrier.flags.iter().find(|f| &f.name == flag)),
         _ => None,
     }
@@ -628,10 +630,15 @@ fn tag_flag(m: &CodecModel) -> Option<&crate::forge::model::FlagDef> {
 /// The type a variant's tag is held in: the width of the bit-range it is read
 /// from, or the carrier field's own type.
 pub fn tag_type(m: &CodecModel) -> SceType {
-    let Some(variant) = &m.variant else {
-        return SceType::Uint8;
-    };
-    match tag_flag(m) {
+    m.variant.as_ref().map_or(SceType::Uint8, |variant| {
+        variant_tag_type(variant, &m.fields)
+    })
+}
+
+/// [`tag_type`] of the variant `variant` of a codec whose fields are `fields`:
+/// of an imported codec too, which its importer holds as those two.
+pub(crate) fn variant_tag_type(variant: &CodecVariant, fields: &[CodecField]) -> SceType {
+    match tag_flag(variant, fields) {
         Some(def) => match def.width.max(1) {
             0..=8 => SceType::Uint8,
             9..=16 => SceType::Uint16,
@@ -641,7 +648,7 @@ pub fn tag_type(m: &CodecModel) -> SceType {
         None => variant
             .tag_field
             .as_ref()
-            .and_then(|id| m.fields.iter().find(|f| &f.id == id))
+            .and_then(|id| fields.iter().find(|f| &f.id == id))
             .map_or(SceType::Uint8, |carrier| carrier.sce_type.clone()),
     }
 }
@@ -717,7 +724,7 @@ pub fn unknown_tag(m: &CodecModel) -> Option<UnknownTag> {
     let variant = m.variant.as_ref()?;
     variant.default_arm.as_ref()?;
     let ty = tag_type(m);
-    let bits = match tag_flag(m) {
+    let bits = match tag_flag(variant, &m.fields) {
         Some(def) => def.width.max(1),
         // A tag read whole off its field is a number of the bits a frame holds
         // of it, and one its caller supplies is a byte.

@@ -944,7 +944,7 @@ impl{{ view_lifetime }} {{ runtime_codec }}::EntryCarriers for {{ struct_name }}
     fn carrier(&self, field: u8) -> u64 {
         match field {
 {% for arm in view_entry_carriers.arms %}
-            {{ arm.place }} => u64::from(self.{{ arm.id }}),
+            {{ arm.place }} => {{ arm.number }},
 {% endfor %}
             _ => 0,
         }

@@ -109,6 +109,13 @@ impl Printer<'_> {
         }
     }
 
+    /// The number of `value`, a value of the enum `alias` names, whose type is
+    /// `ty`, as the `u64` the enum's table of texts is read by.
+    fn enum_number(&self, alias: &str, ty: &SceType, value: &str) -> String {
+        let carrier = self.l().enum_carrier_type(alias).unwrap_or_default();
+        rust_widened(&self.l().codec_carrier_expr(ty, value), &carrier, "u64")
+    }
+
     /// The statement that writes the value `v` of the property `p` on the line.
     fn write_value(&self, p: &Property<'_>) -> String {
         let e = p.entry;
@@ -135,9 +142,9 @@ impl Printer<'_> {
                 bound_literal(Language::Rust, *max_size)
             ),
             LineValue::Enum { alias } => format!(
-                "out.enum_value(TEXTS_{}, u64::from({}))?;",
+                "out.enum_value(TEXTS_{}, {})?;",
                 alias.to_uppercase(),
-                self.l().codec_carrier_expr(e.present_type(), "v")
+                self.enum_number(alias, e.present_type(), "v")
             ),
             LineValue::Bool => "out.boolean(v)?;".to_string(),
             LineValue::Uint { wide: true } => "out.uint(v)?;".to_string(),
@@ -157,9 +164,9 @@ impl Printer<'_> {
             .require(RefusalKind::LineBadValue, &p.entry.id);
         let call = |value: &str| match &p.value {
             ParamValue::Enum { alias } => format!(
-                "out.enum_param(\"{param}\", TEXTS_{}, u64::from({}))?;",
+                "out.enum_param(\"{param}\", TEXTS_{}, {})?;",
                 alias.to_uppercase(),
-                self.l().codec_carrier_expr(p.entry.present_type(), value)
+                self.enum_number(alias, p.entry.present_type(), value)
             ),
             ParamValue::Text { max_size } => format!(
                 "out.param(\"{param}\", {value}, {})?;",

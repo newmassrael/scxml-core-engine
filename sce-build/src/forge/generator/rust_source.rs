@@ -271,11 +271,11 @@ pub(super) fn default_pair_item(
     } else {
         format!("(tag.get() >> {}) & 0x{mask:X}", flag.bit)
     };
-    let said = if tag_ty == "u8" {
-        format!("{body_wire}::tag_of(&body)")
-    } else {
-        format!("{tag_ty}::from({body_wire}::tag_of(&body))")
-    };
+    let said = rust_widened(
+        &format!("{body_wire}::tag_of(&body)"),
+        rust_type(&body_tag(import)),
+        tag_ty,
+    );
     let derives = crate::rust_derive_policy::RustDeriveCategory::CodecVariantEnum.derives_attr();
     Some(format!(
         "/// The default arm of `{struct_name}`: a tag no arm names and the body it\n\
@@ -2237,6 +2237,20 @@ struct Child {
     /// The path of its borrowed source (`{Codec}Parts`) with the lifetime it
     /// takes, as a field of a parent's parts names it.
     parts_type: String,
+    /// The type of the tag it holds, which its `tag_of` answers ([`body_tag`]).
+    tag: SceType,
+}
+
+/// The type of the tag the codec `import` imports holds, a byte for one whose
+/// caller supplies it: what its `tag_of` answers, and what the tag its default
+/// arm keeps and the one of an arm a build crosses present.
+fn body_tag(import: &ImportContext) -> SceType {
+    import
+        .codec_variant
+        .as_ref()
+        .map_or(SceType::Uint8, |variant| {
+            codec_totality::variant_tag_type(variant, &import.codec_fields)
+        })
 }
 
 /// An identity a chain writes from a field of its own (`tail="list|none"`,
@@ -3375,6 +3389,7 @@ impl<'a> Plan<'a> {
             ),
             overrides_path: format!("{}::{}Overrides", import.module, import.type_name),
             parts_type: format!("{}::{}", import.module, parts_type_of(import)),
+            tag: body_tag(import),
         })
     }
 
@@ -4273,13 +4288,29 @@ impl<'a> Plan<'a> {
             .child(chain)
             .expect("a chain imports its entry codec")
             .fields_trait_path;
+        let entry_codec = child_alias(chain)
+            .and_then(|alias| self.input.imports.iter().find(|i| i.alias == alias))
+            .expect("a chain imports its entry codec");
         let whole = |field: &str| {
-            format!(
-                "u64::from({entry_trait}::{}({entry}))",
-                self.l().codec_field_id(field)
+            let of = entry_codec
+                .codec_fields
+                .iter()
+                .find(|f| f.id == field)
+                .expect("an entry is identified by a field of its codec");
+            rust_widened(
+                &format!("{entry_trait}::{}({entry})", self.l().codec_field_id(field)),
+                rust_type(&of.sce_type),
+                "u64",
             )
         };
         match identifier {
+            // A flag of 64 bits is its carrier: a mask of every bit is what
+            // clippy::identity_op refuses.
+            EntryId::Flag {
+                carrier,
+                mask: u64::MAX,
+                ..
+            } => whole(carrier),
             EntryId::Flag { carrier, bit, mask } => {
                 format!("({} & 0x{mask:X})", shr(&whole(carrier), *bit))
             }
@@ -8611,7 +8642,17 @@ impl<'a> Plan<'a> {
                 .find(|i| i.alias == term.codec)
                 .expect("the plan names an embedded codec the codec imports");
             let embed = term.body;
-            let mask = term.mask;
+            // The tag a body holds, a mask of every bit of the carrier left out
+            // (clippy::identity_op).
+            let every = flag_bits(0, planned.carrier.sce_type.int_bit_width().unwrap_or(64));
+            let held = |tag: &str| {
+                let tag = rust_widened(tag, rust_type(&body_tag(import)), &ty);
+                if term.mask == every {
+                    tag
+                } else {
+                    format!("{tag} & 0x{:X}", term.mask)
+                }
+            };
             let enum_path = format!("{}::{}VariantForm", import.module, import.type_name);
             // An arm the embedded codec compiles under a build feature has no
             // variant in a build without it, so its arm here is compiled under
@@ -8635,18 +8676,20 @@ impl<'a> Plan<'a> {
             // what the carrier holds.
             if term.catch_all {
                 arms.push(format!(
-                    "{}{enum_path}::Default {{ tag, .. }} => {ty}::from(tag.get()) & 0x{mask:X}",
+                    "{}{enum_path}::Default {{ tag, .. }} => {}",
                     term.catch_all_feature
                         .as_deref()
                         .map(|f| format!("{} ", rust_feature_cfg(f)))
                         .unwrap_or_default(),
+                    held("tag.get()"),
                 ));
             }
             // So does an arm a build of the body crosses (docs/adr/0072,
             // amendment of 2026-12-15).
             if term.crosses {
                 arms.push(format!(
-                    "{enum_path}::{RUST_CROSSED}(_c) => {ty}::from(_c.tag()) & 0x{mask:X}"
+                    "{enum_path}::{RUST_CROSSED}(_c) => {}",
+                    held("_c.tag()")
                 ));
             }
             let read = self.read_src(embed);
@@ -8786,20 +8829,24 @@ impl<'a> Plan<'a> {
                 UseSite::Embed { .. } => false,
             })
         };
-        // The tag of the body's arm, a byte, masked to the flag's bits and
-        // widened to the carrier's type.
+        // The tag of the body's arm, masked to the flag's bits where its type
+        // holds more and widened to the carrier's type.
         let bits = |arm: &Arm, body: &str| {
             let tag = format!("{}::tag_of({body})", arm.child.type_name);
-            let masked = if width >= 8 {
+            let masked = if arm
+                .child
+                .tag
+                .int_bit_width()
+                .is_some_and(|held| width >= held)
+            {
                 tag
             } else {
                 format!("{tag} & 0x{:X}", flag_bits(0, width))
             };
-            if ty == "u8" {
-                format!("Some({masked})")
-            } else {
-                format!("Some({ty}::from({masked}))")
-            }
+            format!(
+                "Some({})",
+                rust_widened(&masked, rust_type(&arm.child.tag), ty)
+            )
         };
         // In the entry of an arm (docs/adr/0171) the arm is the entry's, and
         // its body the entry's own.
@@ -9991,19 +10038,13 @@ impl<'a> Plan<'a> {
     fn put_vle(&self, value: &str, width_bits: u32) -> String {
         if self.sizing.get() {
             // One width function out of line for every codec (docs/adr/0200).
-            let wide = if width_bits == 64 {
-                value.to_string()
-            } else {
-                format!("u64::from({value})")
-            };
+            let wide = rust_widened(value, &format!("u{width_bits}"), "u64");
             return format!("_n += {RUNTIME_CODEC}::vle_width({wide}, {width_bits});");
         }
         match self.input.site {
-            ReadSite::Cold if width_bits == 64 => {
-                format!("{RUNTIME_COLD}::put_vle(w, {value}, 64)?;")
-            }
             ReadSite::Cold => {
-                format!("{RUNTIME_COLD}::put_vle(w, u64::from({value}), {width_bits})?;")
+                let wide = rust_widened(value, &format!("u{width_bits}"), "u64");
+                format!("{RUNTIME_COLD}::put_vle(w, {wide}, {width_bits})?;")
             }
             ReadSite::Entry | ReadSite::Hot => format!("w.write_vle_u{width_bits}({value})?;"),
         }
@@ -10018,11 +10059,7 @@ impl<'a> Plan<'a> {
     /// to the sixty-two bits the encoding carries before the first byte
     /// ([`Self::varint_checks`]).
     fn put_quic_varint(&self, value: &str, width_bits: u32) -> String {
-        let wide = if width_bits == 64 {
-            value.to_string()
-        } else {
-            format!("u64::from({value})")
-        };
+        let wide = rust_widened(value, &format!("u{width_bits}"), "u64");
         if self.sizing.get() {
             return format!("_n += {RUNTIME_CODEC}::quic_varint_len({wide});");
         }

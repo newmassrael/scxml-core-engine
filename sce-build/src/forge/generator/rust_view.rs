@@ -2014,14 +2014,16 @@ pub(super) fn entry_carriers(fields: &[CodecField]) -> Vec<(u8, &CodecField)> {
 
 /// What the module of a codec with a view prints its entries' carriers by
 /// (`EntryCarriers`, docs/adr/0173 decision 4): each carrier's place among the
-/// fields and the view's field that holds it ([`entry_carriers`]).
+/// fields and the number the view's field holds, as the `u64` it is answered in
+/// ([`entry_carriers`]).
 pub(super) fn entry_carriers_context(fields: &[CodecField]) -> serde_json::Value {
     let arms: Vec<serde_json::Value> = entry_carriers(fields)
         .into_iter()
         .map(|(place, f)| {
+            let held = codec_field_local_name(&f.id, crate::generator::Language::Rust);
             serde_json::json!({
                 "place": place,
-                "id": codec_field_local_name(&f.id, crate::generator::Language::Rust),
+                "number": rust_widened(&format!("self.{held}"), rust_type(&f.sce_type), "u64"),
             })
         })
         .collect();
@@ -4549,17 +4551,36 @@ mod tests {
     }
 
     /// The carriers an entry answers are its unsigned flags carriers, each by its
-    /// place among the fields and the field the view holds it in.
+    /// place among the fields and the number the field the view holds it in
+    /// presents, widened to a `u64` where it is narrower and as it stands where
+    /// it is one (clippy::useless_conversion).
+    ///
+    /// Turns red where `entry_carriers_context` converts a carrier without
+    /// asking its type, or leaves a narrow one unconverted.
     #[test]
     fn an_entry_answers_each_unsigned_flags_carrier_by_its_place() {
         assert_eq!(
             entry_carriers_context(&codec("codec_zenoh_ext_entry").fields),
-            serde_json::json!({ "arms": [{ "place": 0, "id": "header" }] })
+            serde_json::json!({ "arms": [{ "place": 0, "number": "u64::from(self.header)" }] })
         );
         assert_eq!(
             entry_carriers_context(&codec("codec_chain_prev_carrier").fields),
-            serde_json::json!({ "arms": [{ "place": 0, "id": "head" }] })
+            serde_json::json!({ "arms": [{ "place": 0, "number": "u64::from(self.head)" }] })
         );
+        let mut head = codec("codec_zenoh_ext_entry").fields;
+        for (carrier, number) in [
+            (SceType::Uint8, "u64::from(self.header)"),
+            (SceType::Uint16, "u64::from(self.header)"),
+            (SceType::Uint32, "u64::from(self.header)"),
+            (SceType::Uint64, "self.header"),
+        ] {
+            head[0].sce_type = carrier.clone();
+            assert_eq!(
+                entry_carriers_context(&head),
+                serde_json::json!({ "arms": [{ "place": 0, "number": number }] }),
+                "{carrier:?}"
+            );
+        }
     }
 
     /// The scan of the list `field` of the codec `m`, read at an entry point.

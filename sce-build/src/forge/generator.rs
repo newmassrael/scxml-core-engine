@@ -22288,24 +22288,16 @@ fn render_codec(
                             refusal.mask, refusal.value
                         )
                     };
-                    let is_u64 = tag_native == "u64";
                     obj.insert(
                         "pattern".into(),
-                        covers(
-                            "_t",
-                            if is_u64 {
-                                "_t".into()
-                            } else {
-                                "u64::from(_t)".into()
-                            },
-                        )
-                        .into(),
+                        covers("_t", rust_widened("_t", &tag_native, "u64")).into(),
                     );
+                    // A `const fn` calls no `From`.
                     obj.insert(
                         "new_pattern".into(),
                         covers(
                             "_",
-                            if is_u64 {
+                            if tag_native == "u64" {
                                 "tag".into()
                             } else {
                                 "tag as u64".into()
@@ -25857,6 +25849,10 @@ enum EntryIdentifierRefusal {
 struct ResolvedEntryIdentifier {
     /// Width in bits of the flag or field the identifier is read from.
     bits: u32,
+    /// The type an entry presents what the identifier is read from in: the
+    /// field's own, or for a flag the narrowest unsigned integer that holds it,
+    /// which is what its getter answers.
+    presented: SceType,
     /// The bits of that value which are the identifier, when flags are left
     /// out of it (`entry-id-except`); `None` when all of them are.
     mask: Option<u64>,
@@ -25975,6 +25971,7 @@ fn resolve_chain_entry_identifier(
             }
             Ok(ResolvedEntryIdentifier {
                 bits: flag.width,
+                presented: crate::forge::record_view::bits_type(flag.width),
                 mask: None,
                 left_out: Vec::new(),
                 field: String::new(),
@@ -26016,6 +26013,7 @@ fn resolve_chain_entry_identifier(
             if identifier.except.is_empty() {
                 return Ok(ResolvedEntryIdentifier {
                     bits: width,
+                    presented: entry_field.sce_type.clone(),
                     mask: None,
                     left_out: Vec::new(),
                     field: String::new(),
@@ -26051,6 +26049,7 @@ fn resolve_chain_entry_identifier(
             };
             Ok(ResolvedEntryIdentifier {
                 bits: width,
+                presented: entry_field.sce_type.clone(),
                 mask: Some(excepted.mask),
                 left_out: excepted.flags,
                 field: identifier.name.clone(),
@@ -26063,12 +26062,15 @@ fn resolve_chain_entry_identifier(
 /// [`chain_identifier_masks`]): for the chains that leave flags out of it, the
 /// bits of an entry's value that are the identifier; the chains whose entry
 /// codec the C++ or the Go backend prints from its plan, whose elements are
-/// read through accessors (docs/adr/0081 step 4); and the name of each chain's
+/// read through accessors (docs/adr/0081 step 4); the name of each chain's
 /// entry codec, which spells the symbols the entry codec declares (a C11
-/// getter of one of its flags) whatever alias the import gives it.
+/// getter of one of its flags) whatever alias the import gives it; and the type
+/// an entry presents its identifier in, which a backend that converts between
+/// types reads it by.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ChainIdentifierMasks {
     masks: std::collections::BTreeMap<String, u64>,
+    presented: std::collections::BTreeMap<String, SceType>,
     accessors: std::collections::BTreeSet<String>,
     entries: std::collections::BTreeMap<String, String>,
 }
@@ -26086,6 +26088,14 @@ impl ChainIdentifierMasks {
     /// that leaves flags out of it.
     pub(crate) fn get(&self, chain: &str) -> Option<&u64> {
         self.masks.get(chain)
+    }
+
+    /// The type an entry of `chain` presents its identifier in, the field's or
+    /// the flag's that `entry-id` names. `None` for a chain that identifies no
+    /// entry, and for one whose entry codec did not parse, whose own error is
+    /// the one to read.
+    fn presented(&self, chain: &str) -> Option<&SceType> {
+        self.presented.get(chain)
     }
 
     /// Whether the entries of `chain` present their elements through
@@ -26109,11 +26119,11 @@ pub(crate) fn chain_identifier_masks(
 ) -> ChainIdentifierMasks {
     let mut masks = ChainIdentifierMasks::default();
     for chain in parent.fields.iter().filter(|f| f.is_tlv_chain()) {
-        if let Some(entry) = chain
+        let entry_codec = chain
             .tlv_chain_body_alias
             .as_deref()
-            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
-        {
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias));
+        if let Some(entry) = entry_codec {
             masks
                 .entries
                 .insert(chain.id.clone(), entry.document_name.clone());
@@ -26128,23 +26138,24 @@ pub(crate) fn chain_identifier_masks(
         else {
             continue;
         };
-        if identifier.except.is_empty() {
-            continue;
-        }
-        let entry_codec = chain
-            .tlv_chain_body_alias
-            .as_deref()
-            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
-            .expect("a chain that leaves flags out of its identifier imports its entry codec");
-        let Ok(resolved) = resolve_chain_entry_identifier(identifier, entry_codec) else {
-            panic!("validate_cross_codec_chain_entry_id has accepted this identifier");
+        let resolved = match entry_codec
+            .map(|entry| resolve_chain_entry_identifier(identifier, entry))
+        {
+            Some(Ok(resolved)) => resolved,
+            // An entry codec that did not parse: nothing of it is read, and its
+            // own error is the one to read.
+            _ if identifier.except.is_empty() => continue,
+            Some(Err(_)) => {
+                panic!("validate_cross_codec_chain_entry_id has accepted this identifier")
+            }
+            None => {
+                panic!("a chain that leaves flags out of its identifier imports its entry codec")
+            }
         };
-        masks.masks.insert(
-            chain.id.clone(),
-            resolved
-                .mask
-                .expect("an identifier that leaves flags out has a mask"),
-        );
+        masks.presented.insert(chain.id.clone(), resolved.presented);
+        if let Some(mask) = resolved.mask {
+            masks.masks.insert(chain.id.clone(), mask);
+        }
     }
     masks
 }
@@ -29520,6 +29531,7 @@ fn rust_chain_kinds(
                     mask,
                     false,
                     masks.entry_codec(&chain.id),
+                    masks.presented(&chain.id),
                     Language::Rust,
                 ),
                 chain_identifier_literal(value, Language::Rust)
@@ -29571,6 +29583,7 @@ fn c11_chain_kinds(
                     mask,
                     false,
                     masks.entry_codec(&chain.id),
+                    masks.presented(&chain.id),
                     Language::C11,
                 ),
                 chain_identifier_literal(value, Language::C11)
@@ -31209,6 +31222,22 @@ fn rust_bit_extract(
         masked
     } else {
         format!("({masked}) as {to_ty}")
+    }
+}
+
+/// The Rust expression `value`, of the type `from_ty`, as a value of
+/// `to_ty`, an integer type that holds every value of `from_ty`: `value` as
+/// it stands where the two are one type, since clippy refuses a conversion of
+/// a type to itself (`useless_conversion`), and the conversion that loses
+/// nothing where they are not. Every Rust site that widens a number whose type
+/// the generator knows prints it through here, so no unit converts a value to
+/// the type it has whatever the width its document gives it. A caller that
+/// reads on from the text hands a `value` that binds as tightly as a call.
+fn rust_widened(value: &str, from_ty: &str, to_ty: &str) -> String {
+    if from_ty == to_ty {
+        value.to_string()
+    } else {
+        format!("{to_ty}::from({value})")
     }
 }
 
@@ -35360,12 +35389,17 @@ fn present_if_chain_clause(pred: PresentIfLiteral<'_>, lang: crate::generator::L
 /// what it was before a mask could be asked for. A masked read is
 /// parenthesised, because `&` binds looser than `==` in Rust and Kotlin's
 /// `and` is not an operator at all.
+///
+/// `presented` is the type the entry presents it in
+/// ([`ChainIdentifierMasks::presented`]), which decides whether a Rust read is
+/// widened at all.
 fn chain_entry_identifier(
     chain: &CodecField,
     entry: &str,
     mask: Option<u64>,
     accessor: bool,
     entry_codec: Option<&str>,
+    presented: Option<&SceType>,
     lang: crate::generator::Language,
 ) -> String {
     use crate::generator::Language;
@@ -35411,7 +35445,9 @@ fn chain_entry_identifier(
         format!("{entry}.{}", codec_field_local_name(&identifier.name, lang))
     };
     let whole = match lang {
-        Language::Rust => format!("u64::from({raw})"),
+        // An entry codec that did not parse gives no type, and its own error is
+        // the one to read.
+        Language::Rust => rust_widened(&raw, presented.map_or("", rust_type), "u64"),
         Language::Cpp => format!("static_cast<std::uint64_t>({raw})"),
         Language::Kotlin => format!("({raw}).toULong()"),
         Language::Go => format!("uint64({raw})"),
@@ -35485,6 +35521,9 @@ struct ChainEntryBinds {
     accessor: bool,
     /// The name of the entry codec ([`ChainIdentifierMasks::entry_codec`]).
     entry_codec: Option<String>,
+    /// The type an entry presents its identifier in
+    /// ([`ChainIdentifierMasks::presented`]).
+    presented: Option<SceType>,
     binds: Vec<ChainEntryBind>,
 }
 
@@ -35505,6 +35544,7 @@ impl ChainEntryBinds {
             mask: masks.get(&chain.id).copied(),
             accessor: masks.reads_accessor(&chain.id),
             entry_codec: masks.entry_codec(&chain.id).map(str::to_string),
+            presented: masks.presented(&chain.id).cloned(),
             binds,
         }
     }
@@ -35533,6 +35573,7 @@ impl ChainEntryBinds {
             mask: self.mask,
             accessor: self.accessor,
             entry_codec: self.entry_codec.clone(),
+            presented: self.presented.clone(),
             binds: self
                 .binds
                 .iter()
@@ -35601,6 +35642,7 @@ impl ChainEntryBinds {
                 self.mask,
                 self.accessor,
                 self.entry_codec.as_deref(),
+                self.presented.as_ref(),
                 lang,
             ),
             chain_identifier_literal(bind.previous_entry_id, lang)
@@ -35701,6 +35743,7 @@ fn chain_has_decl_lines(
                 mask,
                 masks.reads_accessor(&chain.id),
                 masks.entry_codec(&chain.id),
+                masks.presented(&chain.id),
                 lang,
             )
         )

@@ -130,14 +130,8 @@ fn write_value(input: &Input<'_>, plan: &CborPlan<'_>, item: &CborItem<'_>) -> S
             // The integer of the variant's declared number, major type 1 below
             // zero (docs/adr/0101, section 2.1): every value of a carrier of
             // either sign is written.
-            match &enumeration.carrier {
-                SceType::Int64 => format!("cbor::write_int(w, {underlying})?;"),
-                carrier if carrier.is_signed() => {
-                    format!("cbor::write_int(w, i64::from({underlying}))?;")
-                }
-                SceType::Uint64 => format!("cbor::write_uint(w, {underlying})?;"),
-                _ => format!("cbor::write_uint(w, u64::from({underlying}))?;"),
-            }
+            let (bits, signed) = carrier_int(&enumeration.carrier);
+            int_write(bits, signed, &underlying)
         }
         // A number is presented by value, and a list, a record and a union are
         // lent. Each list holds no more than its bound by its type; a lower
@@ -506,11 +500,12 @@ fn enum_decode(enumeration: &CborEnum, cursor: &str) -> String {
 /// The write of the integer `value` of `bits` bits, of either sign where
 /// `signed`, in its shortest head.
 fn int_write(bits: u32, signed: bool, value: &str) -> String {
-    match (bits, signed) {
-        (64, false) => format!("cbor::write_uint(w, {value})?;"),
-        (64, true) => format!("cbor::write_int(w, {value})?;"),
-        (_, false) => format!("cbor::write_uint(w, u64::from({value}))?;"),
-        (_, true) => format!("cbor::write_int(w, i64::from({value}))?;"),
+    if signed {
+        let wide = rust_widened(value, &format!("i{bits}"), "i64");
+        format!("cbor::write_int(w, {wide})?;")
+    } else {
+        let wide = rust_widened(value, &format!("u{bits}"), "u64");
+        format!("cbor::write_uint(w, {wide})?;")
     }
 }
 

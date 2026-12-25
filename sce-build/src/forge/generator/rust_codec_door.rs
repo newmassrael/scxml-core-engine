@@ -363,11 +363,12 @@ fn carrier_write(
     let mut checks: Vec<String> = Vec::new();
     let mut terms: Vec<(String, u32)> = Vec::new();
     let widened = |from: String, width: u32| {
-        if width == 1 || uint(&bits_type(width)) != ty {
-            format!("{ty}::from({from})")
+        let held = if width == 1 {
+            "bool"
         } else {
-            from
-        }
+            uint(&bits_type(width))
+        };
+        rust_widened(&from, held, ty)
     };
     for part in parts {
         let mut from = format!("{place}.{}", part.id);
