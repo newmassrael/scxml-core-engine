@@ -152,9 +152,18 @@ impl<const B: usize, const D: usize, const K: usize, S: ListStorage> fmt::Displa
     }
 }
 
+/// The canonical text of the value `held` holds, or `None` where it holds none: what two optional
+/// values are compared by, whatever the bounds of each. Two absent values are equal, and an absent
+/// one equals no present one.
+pub fn text<const B: usize, const D: usize, const K: usize, S: ListStorage>(
+    held: &Option<JsonObject<B, D, K, S>>,
+) -> Option<&str> {
+    held.as_ref().map(JsonObject::as_str)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{JsonObject, Refusal, Room, Workspace};
+    use super::{text, JsonObject, Refusal, Room, Workspace};
     use sce_json_text::object::{Frame, Span};
     use sce_portable_bytes::Inline;
 
@@ -179,6 +188,19 @@ mod tests {
         assert_eq!(wider.member("b"), Some("[1]"));
         assert_eq!(wider.member("c"), None);
         assert_eq!(value.clone(), value);
+    }
+
+    /// Optional values of two bounds are compared by the text of each, an absent one equal to
+    /// another absent one alone.
+    #[test]
+    fn an_optional_value_is_read_as_its_text() {
+        let some = held(r#"{"a":1}"#).ok();
+        let wider: Option<JsonObject<64, 4, 8, Inline>> = some.as_ref().map(JsonObject::widened);
+        let none: Option<Held> = None;
+        assert_eq!(text(&some), Some(r#"{"a":1}"#));
+        assert_eq!(text(&some), text(&wider));
+        assert_eq!(text(&none), None);
+        assert_ne!(text(&some), text(&none));
     }
 
     /// The type's bounds hold in a longer room, which so cannot make a value past them.
