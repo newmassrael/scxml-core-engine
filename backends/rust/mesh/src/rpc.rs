@@ -245,9 +245,51 @@ pub fn parse_uuid_text(text: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
+/// The UUID of version 7 (RFC 9562 section 5.7) made at `unix_ms` of the random bytes `drawn`: the
+/// moment in the first 48 bits, the version and the variant in their places, and every other bit
+/// random. What an envelope's id is, so that ids order by the time they were drawn.
+pub fn uuid_v7(unix_ms: u64, drawn: [u8; 16]) -> [u8; 16] {
+    let mut id = drawn;
+    id[..6].copy_from_slice(&unix_ms.to_be_bytes()[2..]);
+    versioned(id, 7)
+}
+
+/// The UUID of version 4 (RFC 9562 section 5.4) made of the random bytes `drawn`: every bit but the
+/// version's and the variant's is random, so it tells nothing of when it was drawn.
+pub fn uuid_v4(drawn: [u8; 16]) -> [u8; 16] {
+    versioned(drawn, 4)
+}
+
+/// `id` with the version `version` and RFC 9562's variant in their places.
+fn versioned(mut id: [u8; 16], version: u8) -> [u8; 16] {
+    id[6] = (version << 4) | (id[6] & 0x0f);
+    id[8] = 0x80 | (id[8] & 0x3f);
+    id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 9562 sections 5.4 and 5.7: the version nibble and the variant bits `10` are the
+    /// version's, whatever was drawn, and version 7 begins with its moment. Red if a drawn bit
+    /// reaches the version or the variant, so that an id is no UUID.
+    #[test]
+    fn an_id_holds_its_version_whatever_was_drawn() {
+        for fill in [0x00, 0xff] {
+            let timed = uuid_v7(0x0123_4567_89ab, [fill; 16]);
+            assert_eq!(timed[..6], [0x01, 0x23, 0x45, 0x67, 0x89, 0xab]);
+            let random = uuid_v4([fill; 16]);
+            assert_eq!(random[..6], [fill; 6]);
+            for (id, version) in [(timed, 7), (random, 4)] {
+                assert_eq!(id[6] >> 4, version, "the version");
+                assert_eq!(id[8] >> 6, 0b10, "the variant");
+                assert_eq!(id[6] & 0x0f, fill & 0x0f, "the drawn bits beside it");
+                assert_eq!(id[8] & 0x3f, fill & 0x3f);
+                assert_eq!(id[15], fill);
+            }
+        }
+    }
 
     const WIRE: [u8; 16] = [
         0x01, 0x92, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sce_rust_crypto::random::{RandomSource, SystemRandom};
 use sce_rust_mesh::endpoint::Environment;
+use sce_rust_mesh::rpc::uuid_v7;
 
 /// The clocks and the random source of one process. A copy reads the same clocks.
 #[derive(Debug, Clone, Copy)]
@@ -59,17 +60,6 @@ fn drawn<const N: usize>() -> [u8; N] {
     bytes
 }
 
-/// The UUID of version 7 (RFC 9562 section 5.7) made at `unix_ms` of the random bytes `drawn`: the
-/// moment in the first 48 bits, the version and the variant in their places, and every other bit
-/// random.
-fn uuid_v7(unix_ms: u64, drawn: [u8; 16]) -> [u8; 16] {
-    let mut id = drawn;
-    id[..6].copy_from_slice(&unix_ms.to_be_bytes()[2..]);
-    id[6] = 0x70 | (id[6] & 0x0f);
-    id[8] = 0x80 | (id[8] & 0x3f);
-    id
-}
-
 impl Environment for ServerClock {
     fn now_ms(&mut self) -> i64 {
         i64::try_from(self.origin.elapsed().as_millis()).unwrap_or(i64::MAX)
@@ -93,20 +83,17 @@ impl Environment for ServerClock {
 mod tests {
     use super::*;
 
-    /// RFC 9562 section 5.7: the moment is the first 48 bits, the version nibble 7 and the variant
-    /// bits `10`, whatever was drawn. Red if a drawn bit reaches the version or the variant, so that
-    /// an envelope's id is no UUID of version 7.
+    /// SCE_MESH.md section 7.5: an envelope's id is a UUID of version 7 made now. Red if the clock
+    /// draws an id of another version, or of another moment than the wall clock's.
     #[test]
     fn an_envelopes_id_is_a_uuid_of_version_7() {
-        for fill in [0x00, 0xff] {
-            let id = uuid_v7(0x0123_4567_89ab, [fill; 16]);
-            assert_eq!(id[..6], [0x01, 0x23, 0x45, 0x67, 0x89, 0xab]);
-            assert_eq!(id[6] >> 4, 7, "the version");
-            assert_eq!(id[8] >> 6, 0b10, "the variant");
-            assert_eq!(id[6] & 0x0f, fill & 0x0f, "the drawn bits beside it");
-            assert_eq!(id[8] & 0x3f, fill & 0x3f);
-            assert_eq!(id[15], fill);
-        }
+        let mut clock = ServerClock::new();
+        let before = clock.wall_ms();
+        let id = clock.envelope_id();
+        let mut moment = [0u8; 8];
+        moment[2..].copy_from_slice(&id[..6]);
+        assert!((before..=clock.wall_ms()).contains(&u64::from_be_bytes(moment)));
+        assert_eq!(id[6] >> 4, 7, "the version");
     }
 
     /// The wall clock a pool is given is never ahead of the operating system's, not by the part of a
