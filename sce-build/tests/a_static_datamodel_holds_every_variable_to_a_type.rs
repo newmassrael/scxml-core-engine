@@ -5299,7 +5299,9 @@ fn invoking_the_host(invoke: &str) -> String {
 /// `x-sce-host` invokes, by file name, and the run's own output. Left out is
 /// what says where the document was read from and what is not code — its hash
 /// and path, comments, includes and the source map — so two documents that mean
-/// one machine compare equal and two that do not, do not.
+/// one machine compare equal and two that do not, do not. The hash is a header's
+/// `source-hash` in code and a member `source_hash` in a file of JSON (the name
+/// table of a Rust machine, docs/adr/0244).
 fn generated_code(
     language: &str,
     document: &str,
@@ -5335,6 +5337,7 @@ fn generated_code(
             .filter(|line| {
                 let line = line.trim_start();
                 !(line.contains("source-hash")
+                    || line.contains("source_hash")
                     || line.starts_with("//")
                     || line.starts_with("# ")
                     || line.starts_with("#include"))
