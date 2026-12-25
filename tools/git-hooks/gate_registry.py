@@ -6613,6 +6613,8 @@ SKIP_CONDITIONS = {
     "sce-build/tests/sce_driver_section.rs": (("tool",), "gcc and readelf"),
     "sce-specs/tests/acceptance_product.rs": (("tool",), "the generator SCE_CODEGEN names"),
     "sce-specs/tests/figures.rs": (("tool",), "the generator SCE_CODEGEN names"),
+    "tests/engine/AValueLeavesItsEngineToABoundTest.cpp": (
+        ("platform",), "WASM, whose QuickJS is compiled without the check of its stack"),
     "tests/engine/SessionManagementTest.cpp": (
         ("platform",), "WASM's synchronous mode runs no concurrent operation"),
     "tests/integration/WhatAnotherThreadPostsEntersThroughTheInboxAotTest.cpp": (

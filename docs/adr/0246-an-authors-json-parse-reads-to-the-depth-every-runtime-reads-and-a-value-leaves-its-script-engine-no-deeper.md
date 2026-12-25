@@ -52,7 +52,8 @@ MiB set by the JNI bridge), and nothing compared it with the stack the thread ha
 part of it in use and part of it guard pages, so the check could not fire before the stack ended: on Kotlin an author's
 unbounded recursion, or `JSON.stringify` of a value 5000 deep, ended the JVM rather than raising. The C++ engine runs on
 a `std::thread` of the platform's default size: 8 MiB on glibc, where the check is honest, 512 KiB on macOS, 128 KiB on
-musl, 1 MiB on Windows and 64 KiB under Emscripten, where it is not.
+musl and 1 MiB on Windows, where it is not. The wasm build of the C++ engine has no check at all: it compiles QuickJS as
+for `__wasi__` (`sce/CMakeLists.txt`), which leaves the comparison out.
 
 **How this was established.** By reading, at main 4b7c974c0b: the runtimes of this repository, the source of QuickJS-ng
 0.13.0 and the classes of the Rhino 1.7.15 jar. No engine was run into any of the failures above, and no log of one
@@ -144,9 +145,13 @@ two of the engine's checks. The bounds of the stack are asked of the platform (`
 the allowance is 256 KiB. The JNI bridge judges it at every entry, since a session is entered from whichever thread its
 machine runs on; the C++ engine on its worker thread, and at each operation where the build has no threads.
 
+**The wasm build stands outside this decision.** An allowance is nothing to a QuickJS compiled without the comparison,
+so a recursion with no end, or a `JSON.stringify` of a value deeper than the stack, ends the module there as it did
+("What is left"). D1 and D2 count containers and ask no stack, so they hold there as on every lane.
+
 So `JSON.stringify` needs no bound of its own. The value it writes stands in the session already, the text it answers is
 a string (whoever reads it holds the bound of a reader), and where the value is deeper than the stack it is a
-`RangeError`, as in every engine. Refusing it at 64 would take from a document what works, to protect nothing.
+`RangeError`, wherever the engine asks its stack. Refusing it at 64 would take from a document what works.
 
 ### D4. Rhino's `StackOverflowError` is a failed evaluation; no other `Error` is
 
@@ -221,6 +226,10 @@ the engine's own check refuses once it is honest.
   parser by a way this record did not close, and is honest since D3. It is a change of its own: one entry of
   `third_party/dependencies.json`, and every lane that links QuickJS (C++, Kotlin on the JVM and on Android) judged
   again on the new release.
+- **The wasm build compiles QuickJS's check of its stack out** (D3). `sce/CMakeLists.txt` defines `__wasi__` for it and
+  says that the address the check compares does not work there, which this record did not examine. The end of a module's
+  stack is asked already (`emscripten_stack_get_end`), but a module spends the stack of its host too, which nothing
+  names, so taking the define out needs a run that shows which of the two ends first.
 - **A condition that is an object** is converted on C++ (`GuardHelper.h`, `StateMachine.cpp`) before its truth is taken,
   so `cond="cyclic"` is a failed evaluation there and true elsewhere. It ended the process before.
 - **Interpreted Rhino has no limit on an author's recursion** (D4). A limit is one call,

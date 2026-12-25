@@ -49,6 +49,17 @@
 
 namespace {
 
+#ifdef SCE_ENABLE_QUICKJS
+/// Whether QuickJS asks how much of its stack is left. The wasm build compiles that
+/// question out (`__wasi__`, sce/CMakeLists.txt), so a recursion past the stack ends the
+/// module there and is no case of this suite (docs/adr/0246, "What is left").
+#ifdef __EMSCRIPTEN__
+constexpr bool ASKS_ITS_STACK = false;
+#else
+constexpr bool ASKS_ITS_STACK = true;
+#endif
+#endif
+
 /// How many containers @p value nests.
 std::uint32_t depthOf(const ::ScriptValue &value) {
     std::uint32_t inside = 0;
@@ -263,6 +274,9 @@ TEST(AValueLeavesItsEngineToABound, QuickJsReadsJsonToTheBound) {
     ASSERT_TRUE(engine.initialize());
     int number = 0;
     for (const auto &row : cases) {
+        if (!ASKS_ITS_STACK && row.value("asksTheStack", false)) {
+            continue;
+        }
         const auto why = row.at("why").get<std::string>();
         const auto setup = row.at("setup").get<std::string>();
         Session session(engine, "json_text_depth_" + std::to_string(number++));
@@ -316,6 +330,9 @@ void *recurseWithoutEnd(void *answer) {
 // 512 KiB, which is what macOS gives a thread nobody sized, a recursion ends the
 // process before the engine would have refused it.
 TEST(AValueLeavesItsEngineToABound, QuickJsRefusesARecursionPastTheStackItsThreadHas) {
+    if constexpr (!ASKS_ITS_STACK) {
+        GTEST_SKIP() << "WASM: QuickJS is compiled without the check of its stack";
+    }
     std::string answer;
 #if defined(__linux__) || defined(__APPLE__)
     pthread_attr_t attributes;

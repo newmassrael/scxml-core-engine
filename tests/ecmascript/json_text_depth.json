@@ -14,6 +14,10 @@
     "library's (sce/include/scripting/json_builtins.lua), which answers nothing for a text",
     "it does not read, past the bound or not JSON at all.",
     "",
+    "A row with `asksTheStack` is refused by the engine's own check of its stack, which an",
+    "engine compiled without one (QuickJS in the wasm build) has not: its reader leaves",
+    "that row out.",
+    "",
     "Readers:",
     "  tests/engine/AValueLeavesItsEngineToABoundTest.cpp   QuickJS, as the C++ engine links it",
     "  backends/kotlin/.../ecmascript/AScriptReadsJsonToTheBoundTest.kt   QuickJS and Rhino"
@@ -187,6 +191,7 @@
     },
     {
       "why": "JSON.stringify has no number of its own, and a value deeper than the engine's stack is a failure and not the end of the process",
+      "asksTheStack": true,
       "setup": "var deep = []; for (var i = 0; i < 50000; i++) { deep = [deep]; }",
       "source": "JSON.stringify(deep)",
       "expect": {

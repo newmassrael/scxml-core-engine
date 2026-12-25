@@ -136,6 +136,9 @@ inline ::JSValue boundedJsonParse(JSContext *ctx, ::JSValue thisValue, int argc,
 /// platform says. Given more than the thread has, a recursion of a script ends the process
 /// where the engine would have thrown its RangeError (docs/adr/0246, D3). So it is asked on
 /// the thread that evaluates, and again on each entry where that thread may be another.
+///
+/// The wasm build of this repository compiles that comparison out of QuickJS (`__wasi__`,
+/// sce/CMakeLists.txt), so nothing there is held to the allowance.
 inline void holdToThreadStack(JSRuntime *runtime) {
     // Asked of the platform once for each thread: a thread's stack does not move.
     thread_local const std::uintptr_t end = detail::endOfThreadStack();

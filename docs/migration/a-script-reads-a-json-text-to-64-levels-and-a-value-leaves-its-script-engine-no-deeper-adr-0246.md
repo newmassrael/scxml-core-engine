@@ -23,8 +23,9 @@ from its code and its library's, and not run (ADR 0246, "How this was establishe
   the program. A function given to `registerGlobalFunction` is not called with an argument that cannot be copied; the
   script that called it meets a `RangeError`.
 - **C++, QuickJS, a thread with a small stack**: a recursion of a script is refused with the engine's `RangeError` where
-  the thread ends, at most 1 MiB of it as before. On a platform that gives a thread less (macOS, musl, Emscripten) it
-  ended the process, so a script that recursed further there than now stands was never safe.
+  the thread ends, at most 1 MiB of it as before. On a platform that gives a thread less (macOS, musl) it ended the
+  process, so a script that recursed further there than now stands was never safe. The wasm build compiles this check
+  of QuickJS out, as it did, so a recursion with no end still ends the module there.
 - **C++, Lua**: `evaluateExpression`, `getVariable` and `executeScript` answer as on QuickJS. A table that nests past the
   bound, or holds itself, ended the process.
 - **Rust**: `evaluate_expression` and `get_variable` of the Lua engine answer `ScriptError::RuntimeError` for such a value,
