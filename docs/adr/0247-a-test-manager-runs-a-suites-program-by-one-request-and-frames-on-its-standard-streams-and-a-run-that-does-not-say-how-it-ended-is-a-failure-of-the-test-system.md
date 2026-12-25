@@ -1,0 +1,656 @@
+# ADR 0247 — A test manager runs a suite's program by one request and frames on its standard streams, and a run that does not say how it ended is a failure of the test system
+
+- Status: Accepted (2026-12-26)
+- Date: 2026-12-25
+- Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
+  `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
+  `sce-build/tests/fixtures/test_run_exchanges/` and the test that holds them,
+  `sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs`; and, as the steps of "Order" land, the `main`
+  of a generated suite, the system adapter of each runtime, the documents of a suite and one example of a manager.
+- Amends, as the steps below land (each amended document gains an "Amended by: ADR 0247" line):
+  `docs/SCE_TEST_PROFILE.md` §5.2 (P13), §11.6, §11.8, §12.4 and §12.5; `docs/SCE_TTCN3_LANE.md` §4; ADR 0091 section
+  4 (what the verdict `error` records) and its amendment of 2026-12-25 (the stop and the sink); ADR 0102 section 3
+  (the recorder).
+- Related: ADR 0057 (features and worlds), ADR 0094 (the source-hash of a document's input closure), ADR 0211 D8 (a
+  surface of JSON Lines), ADR 0242 (a host that runs a suite in its own process).
+- Requested by: downstream consumers whose test managers run suites that were generated and built ahead of time.
+
+## Context
+
+### What is asked
+
+A test manager shows a person the test cases of a suite, takes the values they need, runs one, and reads what came of
+it. The suite runs in a program of its own, one process for each run. Between the two processes there is no protocol.
+The consumers ask for one in which:
+
+1. the program says the version of the protocol, the suite's name and version, and SCE's;
+2. it lists its test cases as a world selects them, and for each the module parameters and the values of the test bed
+   it reads: name, type, default, and a description a person reads, since a screen makes its input fields of them;
+3. the values are judged before anything starts, and every one that does not fit is said at once;
+4. one test case is run, and its records of the test log are given one at a time as they are written;
+5. the manager can stop it;
+6. the end is one of three: a verdict, a failure of the test system with where it arose, or stopped;
+7. at the end the trace is given;
+8. no word of a protocol under test stands in it: an address is a value the suite declares by name and type.
+
+And they say what surrounds it. A failure of the test system is, in the lower testers they have: no connection to the
+upper tester; that connection lost before the case ended; a link to the system under test that cannot be opened (the
+address in use, the connection refused); a recorder that failed; a trace that is not of the case. The system under
+test closing the link is none of them: the case judges that. Neither a failure nor an error may ever count as a pass.
+The adapter is linked into the program by whoever builds it, and the manager knows nothing of adapters. How many
+records a run writes has not been measured; a case that observes a busy link may write several hundred a second, and
+nothing may be dropped in silence, and a run on a real clock may not be delayed by a manager that reads slowly.
+
+### What the tree holds
+
+- The library functions run a suite in the caller's process: `run_suite` and `run_suite_with_traces`
+  (`backends/rust/runtime/src/test/suite.rs:176`, `:202`). A caller in another process has only the generated `main`
+  of the suite (`docs/SCE_TTCN3_LANE.md` §4), which replays recorded traces, all the selected cases in one process,
+  and writes files. It takes no system adapter, says nothing while it runs and cannot be stopped.
+- The pieces of a run that can be followed and stopped exist on the Rust runtime alone, since 2026-12-25: a sink of
+  the test log (`RecordSink`, `run.rs:215`), a stop (`Stop`, `stop.rs:24`) and a run that ends without a verdict
+  (`TestCaseEnd::Stopped`, `run.rs:178`).
+- The system adapter cannot fail. `SystemAdapter` (`run.rs:230`) returns nothing from a send and an instant or inputs
+  from its other two calls, so an adapter that lost its link can only fall silent, which the test case judges as
+  silence of the system under test, or stop the program.
+- What is known to have failed is given the verdict `error`. P13 names "a codec or adapter failure"; a run with no
+  adapter and a trace that does not fit are `error` too (`suite.rs:141`, `docs/SCE_TEST_PROFILE.md` §12.4). The same
+  verdict says that a document divided by zero. A reader cannot tell the two apart, and the reason is prose on the
+  standard error.
+- A value is not judged whole before the run. The generated reader of a module parameter refuses text that is no
+  number, but a text past its bound and a name that is no variant are left to the component that reads them
+  (`text_parameter`, `enum_parameter`, `runner.rs:249`, `:256`), so they end a test case that has started; and the
+  command line stops at the first value it refuses.
+- Two wire surfaces stand on either side of this one: the test log (`sce-test-log.v1`), the place of TCI's logging
+  interface, and the recorded trace (`sce-test-trace.v1`), what crossed at the place of TRI.
+
+### What the standards give
+
+ETSI ES 201 873-6 (V4.14.1), the TTCN-3 Control Interface, separates the test management (TM) from the executable (TE)
+by an interface of operations, TCI-TM, and assumes neither one process nor several (its 6.2). ES 201 873-5 (V4.9.1),
+the TTCN-3 Runtime Interface, does the same for the system adapter. This record takes their division of work and gives
+it a form between two processes. The operations each part stands in the place of:
+
+| Here | There | What differs |
+|---|---|---|
+| `hello`.`suite` | `tciRootModule` (-6, 7.3.1.1.1) | the manager names a program and the program names its suite |
+| `suite`.`test_cases` | `tciGetTestCases` (-6, 7.3.1.1.4) | each says whether the world selects it and which values it reads |
+| `suite`.`module_parameters` | `tciGetModuleParameters` (-6, 7.3.1.1.3), a name and a default (-6, 7.2.1.1) | a type, a description and whether it is a secret, since a person fills it in |
+| the values of a `run` | `tciGetModulePar` (-6, 7.3.1.2.4), which the executable calls for each | all of them in the request, so all are judged before anything starts |
+| `run`, `stop` | `tciStartTestCase`, `tciStopTestCase` (-6, 7.3.1.1.7, 7.3.1.1.8) | |
+| `started`, `end` with a verdict | `tciTestCaseStarted`, `tciTestCaseTerminated` (-6, 7.3.1.2.1, 7.3.1.2.2) | |
+| `record` | the events of TCI-TL (-6, 7.3.4.1), as the test log takes them (`docs/SCE_TEST_PROFILE.md` §12.5) | |
+| `end` that `failed` | `tciError` (-6, 7.3.1.2.6), an unrecoverable error, with a message | a class a program reads, beside the words |
+| what an adapter's call returns | `TRI_OK` or `TRI_Error` (-5, 5.2.0), and `triSAErrorReq` (-5, 5.2.1) between calls | the classes of the failure; -5 leaves them open |
+| a value handed to the adapter with a port | the configuration parameters of `triMapParam` (-5, 5.5.2.3) | by the parameters' names |
+
+Two things of the standard are not taken. A stop there makes the case return `ERROR` (7.3.1.1.8), and an error of the
+test system does too (the scenario of C.4.4). The profile has already parted from the first (§12.4: a stopped run has
+no verdict); this record parts from the second, for the reason the standard itself gives when it draws the scenario:
+error situations are "exceptional cases in a test system and not a TTCN-3 concept as such" (C.4.3.2).
+
+The other foundation is older than testing. Whether a transfer was completed can only be said by the end that knows
+it, and in the transfer itself; that the channel closed says nothing (Saltzer, Reed and Clark, "End-to-End Arguments
+in System Design", 1984). A process that is killed and one that finished close their output alike. It is why TLS ends
+a connection with an alert of its own, so that a cut is not read as an end, and why a record of a write-ahead log
+counts only with its commit.
+
+## Decision
+
+### D1. A generated suite has one program with two uses, and a process serves one exchange
+
+The generated `main` of a suite is the only main. Its first argument says which use is made of it:
+
+- `--managed`, alone on the command line: the protocol `sce-test-run.v1` of this record;
+- any other command line: the one of `docs/SCE_TTCN3_LANE.md` §4, as it stands.
+
+The two share everything but their ends: one judgement of worlds, test cases and values (D4), one run of a test case
+against an adapter or a trace, one recorder, one writer of canonical text. Neither has a rule of its own.
+
+The `main` takes a factory of system adapters. A suite's unit gives a program with none, which replays traces; whoever
+builds a program against a real system writes the one line that passes a factory, and the manager sees no difference
+but in what the program can run. A program built with no adapter and asked for a run without a trace says so
+(`adapter-missing`, D6).
+
+A process serves one exchange: one `describe`, one `check` or one `run`. The manager starts a process for each test
+case, so nothing of one run reaches the next, not a leaked socket, a static variable nor a corrupted heap, and what a
+crash takes with it is one run.
+
+*Not chosen.* **Commands on the command line** (`describe`, `check`, `run --test-case …`): the values and the stop
+need the standard input anyway (D4, D5), so there would be two grammars, one of them public to every process of the
+machine, quoted differently by every shell and bounded in length by every system. **A conversation of many requests**,
+as language servers and debug adapters hold: it needs identifiers for requests, a state machine for what may follow
+what, and a rule for a request that arrives during another, and it gives up the isolation of a process for each case,
+which the consumers already have. **A socket**: a port to choose, to announce, to guard and to find taken, where every
+process is born with three streams. **The protocol in place of the lane's command line**: the lane compares the text
+the runtime wrote, byte for byte; a manager between them would write the log itself, and the comparison would then
+judge the manager's writer.
+
+### D2. The program speaks first, the manager asks once, and the version is agreed before anything is asked
+
+1. The program writes `hello` before it reads anything. It names every protocol it speaks, the suite and the SCE
+   runtime (D3).
+2. The manager writes one request, which names the protocol it is of. A manager that already knows the program need
+   not wait for `hello`.
+3. The program writes the frames of the answer, the last of them `end`. During a `run` the manager may write a `stop`
+   (D5) and nothing else.
+4. The program ends with status 0.
+
+A protocol is named `sce-test-run.v1`. The number stands for the pair of schemas and for the versions of the surfaces
+a frame carries: a version of the test log or of the trace that is not compatible with the one before is a new version
+of the protocol.
+
+| | reads an older program | reads a newer program |
+|---|---|---|
+| a manager | picks, of the protocols `hello` names, the newest it knows, and writes a request of that one; where it knows none it writes no request and shows both lists | the same: a newer program goes on naming the older protocols it still speaks |
+
+What no version may change is what a reader needs before it knows the version: one JSON object to a line, and the
+members of `hello`. Within a version:
+
+- a member may be added to a frame, and a reader ignores one it does not know;
+- the kinds of a frame, the outcomes of an `end`, the classes of a failure and the reasons of a refusal are closed. A
+  reader decides by them, and one it does not know leaves it with nothing to decide by, so each addition is a new
+  version. A line of an unknown kind is therefore no frame of the agreed version, and the stream is broken (D7), not a
+  line to skip;
+- a request is an instruction, and an instruction that is ignored is worse than one that is refused: a program refuses
+  a request with a member it does not know, naming it. So a member added to a request is a new version too.
+
+A request that names a protocol `hello` did not offer, a line that names none and an input that ends before a request
+leave no version to answer in. The program writes no frame, says why on the standard error and ends with status 2.
+While the surfaces are `pre-release`, `v1` may still change without a new number (`SCE_WIRE_CONTRACTS.md`, policy 1),
+and a manager pins an SCE revision and compares `generator` with it.
+
+*Not chosen.* **The manager speaks first**: it would have to guess a version, and a program that cannot read the guess
+has no way to say what it speaks. **A flag for the version on the command line**: a program too old to know the flag
+answers with a usage text. **Skipping an unknown kind**: the reader then concludes `pass` from a run that said
+something it did not understand.
+
+### D3. Six kinds of frame, each one JSON object on a line, with one spelling
+
+A line is one JSON object in UTF-8 with no byte order mark, ended by one line feed on every platform. A frame is
+written in the JSON Canonicalization Scheme (RFC 8785) and holds no number, an integer being the text of its digits,
+as the test log and the trace are written, by the writer every runtime already has. Two backends therefore write the
+same exchange in the same bytes, but for what is theirs to say (`hello`.`backend`, `hello`.`generator` and
+`hello`.`suite`.`source_hash`) and for each `detail`, which is prose. A request may be spelled in any way JSON allows,
+since a manager in any language writes it.
+
+| Kind | Stands | One example |
+|---|---|---|
+| `hello` | first, always | `{"backend":"rust","generator":"5ce0…","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"bench_suite","source_hash":"5e5e…","version":"1.2.0"}}` |
+| `suite` | the answer of a `describe` | `{"features":[…],"kind":"suite","module_parameters":[…],"test_cases":[…]}`, below |
+| `started` | once, before the first record of a `run` | `{"clock":"virtual","kind":"started","test_case":"answers_the_job"}` |
+| `record` | a record of the test log as the run writes it | `{"kind":"record","record":{"at":"500","component":"mtc","kind":"verdict-set","verdict":"pass"}}` |
+| `crossing` | a message as it crossed the system adapter | `{"crossing":{"at":"0","port":"sut","type":"job_request","value":{"job":"7"}},"direction":"output","kind":"crossing"}` |
+| `end` | last, always | `{"crossings":"2","kind":"end","outcome":"verdict","records":"10","verdict":"pass"}` |
+
+and in the other direction the request, of which `stop` is the one that may follow another:
+
+```json
+{"protocol":"sce-test-run.v1","request":"describe","world":["job-retry","job-timeout"]}
+{"parameters":{"access_key":"000102030405060708090A0B0C0D0E0F","device_address":"bench-3"},"protocol":"sce-test-run.v1","request":"check","test_cases":["answers_in_time","retries_once"],"world":["retry"]}
+{"parameters":{"elapsed_limit":"500"},"protocol":"sce-test-run.v1","request":"run","test_case":"completes_in_time","world":["job-retry","job-timeout"]}
+{"request":"stop"}
+```
+
+One module parameter and one test case of a `suite` frame:
+
+```json
+{"description":"Where the device under test is reached, as the adapter reads an address.","name":"device_address","secret":false,"type":{"base":"string","bound":"64"}}
+{"default":"500","description":"The longest an answer may take, in milliseconds.","name":"answer_limit_ms","secret":false,"type":{"base":"uint32"}}
+{"guard_us":"10000000","module_parameters":["answer_limit_ms","expected_mode"],"name":"answers_in_time","selected":true,"test_bed_values":["access_key","device_address"]}
+```
+
+A parameter is described once and a test case names those it reads, in two lists: `module_parameters`, what its
+components read, and `test_bed_values`, what its configuration hands the adapter (D12). A screen can so keep an
+address from one run to the next and ask for a limit each time. `guard_us` tells the manager how long a case may last
+by its own clock.
+
+`hello` carries three names for three questions. `suite`.`version` is what the author wrote, for a person.
+`suite`.`source_hash` is the digest of the documents the unit was generated from, the one its files' headers state
+(ADR 0094): two suites of one version and two contents are told apart by it. `generator` is SCE's version as every
+surface states it, the digest of the producer's sources, here of the runtime that writes the frames, with `backend` to
+say which runtime that is; a release number is not given, since it identifies nothing before 1.0
+(`SCE_WIRE_CONTRACTS.md`, policy 2).
+
+*Not chosen.* **A sequence number on each frame**: a pipe keeps the order and loses nothing, so a number would detect
+what cannot happen. What can happen is a cut, a foreign line and a frame that found no room, and the counts of `end`
+and `lost` (D9) say each. **JSON-RPC**: identifiers and replies for a conversation this is not. **The Test Anything
+Protocol, or an XML report**: verdicts of two or three values, no place for the profile's five, for records or for a
+failure of the test system, and the second is a file written after the fact.
+
+### D4. The values are JSON on the standard input, and every one that does not fit is refused at once
+
+A value has the canonical form the test log and the trace give its type (`docs/SCE_TEST_PROFILE.md` §12.5): the third
+use of one form, not a second form. An integer is the text of its digits, a truth value `true` or `false`, a value of
+an enum the name of its variant, a text a text, a byte string its octets in upper-case hex. The command line of §4
+keeps its literals, since a command line has only text; a literal is read to the same value and judged by the same
+function.
+
+The generated reader judges the whole value: its form, its range, its bound, its variant. Nothing is left to the
+component that reads it. A `check` is this judgement and nothing else, over as many test cases as the manager is about
+to run, so a campaign is judged before its first case; a `run` makes the same judgement before it starts anything, by
+the same function, so what a `check` accepts no `run` of it refuses.
+
+Every refusal stands in one `end`:
+
+```json
+{"kind":"end","outcome":"refused","refusals":[{"detail":"a uint32 is at most 4294967295","name":"elapsed_limit","reason":"out-of-range","subject":"module-parameter"},{"detail":"a string[8] holds at most 8 characters","name":"run_label","reason":"too-long","subject":"module-parameter"}]}
+```
+
+| `subject` | `reason` |
+|---|---|
+| `request` | `unknown` (a member the kind of request does not have), `missing`, `wrong-form` |
+| `feature` | `unknown`, `requirement-missing` (the world is not closed under what the feature requires, ADR 0057) |
+| `test-case` | `unknown`, `not-selected` |
+| `module-parameter` | `unknown`, `missing` (a named test case reads it and it has no default), `wrong-form`, `out-of-range`, `too-long`, `no-such-variant` |
+
+A request whose own form is wrong is refused with everything that is wrong with its form, and its content is not
+judged. Otherwise the refusals stand in one order: features, test cases, module parameters, each in the suite's order,
+and after them what the suite does not declare, by name. `reason` is what a program reads; `detail` is for a person,
+says what the type takes, and never repeats the value it refuses. A value given for a declared parameter that the test
+case does not read is judged and is no mistake, so a manager can send one set of values to every case.
+
+**No value travels on a command line or in the environment.** On Linux a process's arguments are readable by every
+user of the machine unless it is configured otherwise, on every system they are what process listings, shell histories
+and audit logs keep, and the environment is inherited by every process the adapter starts. The standard input is a
+pipe between two processes. The rule holds for every value and not for secrets alone, since the one who forgets to
+mark a value as a secret is not the one who is harmed. A parameter marked `secret` (D12) is one the manager neither
+shows nor keeps in the clear; it has no default, since a default stands in the documents. The mark is a promise about
+the value on its way in. What a test case sends is in its log and its trace, whether or not it was computed from a
+secret, and a log that left it out would not be the log.
+
+*Not chosen.* **Literals as on the command line**: a second form to quote and to parse, where the reader of the first
+exists. **A file of values the manager names**: a secret left on a disk by whichever process dies first. **Stopping at
+the first refusal**: the person fills in a form as often as it has mistakes.
+
+### D5. A stop is a line, and the end of the input is one too
+
+During a `run` the program reads its standard input beside the run. Either of these raises the run's stop
+(`docs/SCE_TEST_PROFILE.md` §12.4):
+
+- the line `{"request":"stop"}`: the manager asks for it;
+- the end of the input: the manager closed its end, or is gone. When a process dies, however it dies, the system
+  closes its pipes, on every platform, so a run never outlives its manager by more than it takes to look for the stop.
+
+The `end` frame says which (`by`: `request` or `end-of-input`). Both exist because they say two things: one is an
+order, the other the loss of the one who gives them; and some transports carry the bytes of a stream but not the
+closing of one direction of it. Two consequences for a manager: it keeps its end open until it has read `end`, since
+writing the request and closing at once, as a shell's `echo … |` does, stops the run; and it lets no other process it
+starts inherit that end, or its death goes unseen. A `describe` and a `check` run nothing, so nothing of them is
+stopped, and they may be asked from a shell so.
+
+A line that is no `stop` cannot be obeyed and is not passed over: it ends the run as a failure (`request-broken`, D6).
+
+The program wakes its adapter. `Stop` wakes no one today and leaves that to the caller, which here is a main that
+knows nothing of the adapter; so an adapter that waits on something else registers what wakes it with the stop its
+factory was given.
+
+**The grace and the kill are the manager's.** The run looks for a stop where §12.4 says, so an adapter that does not
+come back holds the run. The program sets no limit on itself, because it does not know what the wait is worth. The
+manager waits as long as it chooses after a `stop`, and as long as it chooses for the process to go after an `end`,
+and then kills the process; what it concludes is in D7. It is the same for a case with no guard on a real clock
+against a system that never answers: it runs until someone stops it.
+
+*Not chosen.* **A signal**: Windows has none, and its console events reach only what shares the sender's console; the
+first process of a container gets no default action for one it does not handle; the client that stands between a
+manager and a container may keep it for itself; and a program that dies of one has said nothing, which is a failure
+and not a stop. A manager may still send one: it is then a kill. **The end of the input alone**: a stop could then not
+be told from a manager that died, and a transport that cannot close half a stream could not ask for one. **The line
+alone**: a manager that dies leaves its runs going for good. **A heartbeat**: the pipe already says it, with no period
+to choose.
+
+### D6. A run ends in one of three ways, and a failure of the test system is a class a program reads
+
+| `outcome` | Says | Its members |
+|---|---|---|
+| `verdict` | the test case ended (P14) | `verdict`; for `error` its `error`, a `cause` (`dynamic-error`, `guard`, `never-ends`) and a `detail` |
+| `failed` | the test system failed, and the test case has no verdict | `failure`: its `class`, the `system_port` where it is of one, and a `detail` in the words of whoever states it; `at`; `lost` |
+| `stopped` | the run was ended from outside, and the test case has no verdict | `by`; `at`; `lost` |
+
+```json
+{"crossings":"2","kind":"end","outcome":"verdict","records":"10","verdict":"fail"}
+{"crossings":"1","error":{"cause":"guard","detail":"the test case did not end within 100 microseconds"},"kind":"end","outcome":"verdict","records":"6","verdict":"error"}
+{"crossings":"0","failure":{"class":"test-link-unavailable","detail":"the local address is in use","system_port":"sut"},"kind":"end","lost":"0","outcome":"failed","records":"0"}
+{"at":"0","by":"request","crossings":"1","kind":"end","lost":"0","outcome":"stopped","records":"4"}
+```
+
+Each has `records` and `crossings`, the counts of the frames above it. `at` is `NOW` where the run stood and is absent
+where the test case never started. A `describe` ends `described`, a `check` `accepted`, and any request `refused`
+(D4).
+
+**The line between the verdict `error` and a failure** is where the cause lies. `error` says that the test case cannot
+be carried out as its documents say: a division by zero, a message to a component that is gone, octets its codec does
+not read, a guard that ran out, a case that waits for nothing. On any sound test bed the same inputs end the same way,
+so it is a statement about the test case, and a verdict. A failure of the test system says that this test bed could
+not carry it out now. It says nothing of the test case nor of the system under test, so it is no verdict, and the way
+to answer it is to mend the bed and run again. Both are kept from ever being a pass by being neither of them `pass`,
+and they are told apart by the `outcome`, with no list of causes to consult.
+
+The classes are closed. What a class cannot say, its `detail` does, in the words of the one who states it.
+
+| `class` | Stated by | It says |
+|---|---|---|
+| `upper-tester-unreachable` | the adapter | the upper tester did not answer, so the case cannot start |
+| `upper-tester-lost` | the adapter | the connection to the upper tester broke before the test case ended |
+| `test-link-unavailable` | the adapter | a link to the system under test cannot be opened: the address is in use, the connection is refused, there is no such interface |
+| `recorder-failed` | the adapter | the part of the test bed that records the octets failed, while it recorded or as it closed |
+| `adapter-failed` | the adapter | any other failure of the adapter |
+| `adapter-missing` | the runtime | the program has no adapter for the test case |
+| `trace-unfit` | the runtime | the trace to replay is not one of the test case: another suite's, another case's, or with an input that does not fit it (`docs/SCE_TTCN3_LANE.md` §10.2) |
+| `frames-not-taken` | the runtime | the manager did not read, and the bound was reached (D9) |
+| `request-broken` | the runtime | a line that is no `stop` arrived during the run |
+| `program-fault` | the runtime | a fault of the program itself that its main caught: a panic, an exception nothing took |
+
+"Upper tester" and "lower tester" are the words of ISO/IEC 9646 for the two sides of any protocol's test bed. No class
+names what the link carries.
+
+**That the system under test closes the link is an input, not a failure.** The adapter hands the run the message the
+suite declares for it on the port; where the suite declares none it hands it nothing, and the timers of the test case
+judge the silence.
+
+**What an adapter returns.** Each of its calls returns its answer or a failure: a class of the first five, a system
+port where there is one, and words. So does its factory, which opens the links, and so does its close, a call it does
+not have today. A failure that arises while the run is elsewhere is the answer to the run's next call: the run asks at
+every round, so TRI's `triSAErrorReq` needs no second way in. In Rust the shape is
+
+```rust
+fn send(&mut self, port: &str, crossing: &Crossing, now: Instant) -> Result<(), TestSystemFailure>;
+fn next_input(&mut self) -> Result<Option<Instant>, TestSystemFailure>;
+fn take_inputs_due(&mut self, now: Instant) -> Result<Vec<(String, Crossing)>, TestSystemFailure>;
+fn close(self: Box<Self>) -> Result<(), TestSystemFailure>;
+```
+
+and each other runtime returns the same in the way of its language.
+
+**Which end a run has when it could have two.** The first cause stands, and the run looks in one order. A failure of a
+send, or a frame that found no room, is kept while the macrostep runs to its end. At the boundary of a round the run
+asks first for such a failure, then whether the test case ended, then for a stop: a test case that ended with a
+message its adapter could not send did not have the exchange its verdict is about, so the failure outranks the
+verdict. When the adapter has answered, the run asks for the stop before it looks at the answer, a failure included,
+since an adapter woken by a stop may well answer with one. Last, once the run is over, the adapter is closed, and a
+failure of its close outranks the verdict as well: a recorder that lost the capture as it closed has failed.
+
+**What the log holds.** A failed run is what a stopped run is (§12.4): the records written so far and the `NOW` it
+stands at. It is no test log, which states a verdict. Its last record is `test-case-ended` only where the failure came
+after the end.
+
+*Not chosen.* **The verdict `error` with a classified cause**, which the consumers would accept and TCI does: a
+verdict is a statement about the test case, and every reader that counts verdicts would go on counting the bed's
+failures among them; the class would have to be read to undo what the verdict said. The machine-readable cause it asks
+for is kept on `error` itself, for what is the case's own. **A sixth verdict** (`user-error`, as -6 has): the
+arithmetic of P14 would have to rank it, and a failure is not greater or less than `fail`. **A free text alone**, as
+`tciError` and `triSAErrorReq` carry: no program can tell a taken address from a lost upper tester. **A class the
+adapter invents**: a manager would meet strings it has no answer for; `adapter-failed` with its words is the honest
+form of that, and a class met often enough is added with the next version.
+
+### D7. The rule of the reader
+
+**A manager concludes what the `end` frame says when, and only when, the stream is whole and the process then ended by
+itself with status 0. Everything else is a failure of the test system.** A process that could not be started is
+`not-started`. For any other the manager asks in this order and takes the first row that holds:
+
+| The stream | The process ended by itself with 0 | with another status, or by a signal | the manager killed it |
+|---|---|---|---|
+| the first line is not a `hello`, or there is no line | `no-hello` | `no-hello` | `no-hello` |
+| `hello` names no protocol the manager speaks | `other-protocol` | `other-protocol` | `other-protocol` |
+| a line is no frame of the agreed version; a frame stands where none of its kind may; a line follows `end`; the counts of `end` are not those of the stream | `stream-broken` | `stream-broken` | `stream-broken` |
+| no `end` frame. A last line with no line feed is no frame | `no-end-frame` | `no-end-frame` | `no-end-frame` |
+| a whole stream | **what `end` says** | `exit-disagrees` | `exit-disagrees` |
+
+Each name in the table, and `not-started`, is a failure of the test system that only a reader can state; none of them
+is in the frame schema, because no program can say of itself that it was cut off. Of the 15 places one can hold a
+verdict, and that verdict is a `pass` only where `end` says `verdict` and `pass`. A case that asked for a stop and was
+killed after the grace is `no-end-frame` too: no one said where it stood, so it is not `stopped`.
+
+A frame stands where its kind may:
+
+- a `describe`: `hello`, `suite`, `end` (`described`);
+- a `check`: `hello`, `end` (`accepted`);
+- a `run`: `hello`, `started`, any number of `record` and `crossing`, `end` (`verdict`, `failed`, `stopped`);
+- a `run` that never started: `hello`, `end` (`failed` or `stopped`, with no `at`);
+- any request: `hello`, `end` (`refused`); and `failed` for a `describe` or a `check` whose program met a fault.
+
+**Why the exit status alone is no verdict.** It is one small number shared by everyone who can end a process: the
+shell that did not find it, the runtime that aborted it, the system that killed it, a sanitizer that found a leak at
+its end. A program that is no suite ends with 0 as well. **Why the end of the stream alone is none**: the system
+closes the output of a process that was killed as it closes that of one that finished. A `record` that says
+`test-case-ended` with `pass` is not one either: the adapter was not closed yet, and D6 lets its close fail.
+
+**Why both, where `end` has said it.** After `end` the program has one thing left to do, which is to end with status
+0. A program that cannot do that met something no frame could tell, a heap found corrupt as it was torn down perhaps,
+and the run before it is no longer above doubt. Two witnesses that disagree are not evidence. The manager shows the
+person what `end` said beside what it concluded.
+
+The statuses: 0, an `end` frame was written whole, whatever it says; 2, there was no exchange, because the command
+line or the first line of the input was not one of this protocol. Any other status says nothing. **Status 0 is
+therefore not a pass**, and a script that runs a suite reads the `end` frame.
+
+*Not chosen.* **A status for each verdict**, as test harnesses for shells have: it is the misreading above made into
+an interface, and the numbers it would take are ones that shells, runtimes and the system already use for their own
+ends. **Letting `end` stand alone**, so that a failing exit after it does not matter: simpler by a column, and it
+would call a run whose memory was corrupt a pass. **A checksum of the stream in `end`**: it guards against a pipe that
+alters bytes, which pipes do not do.
+
+### D8. The records and the crossings are given one at a time, and the log and the trace are put together from them
+
+A `record` holds one record of `sce-test-log.v1`, unchanged. A `crossing` holds one message of `sce-test-trace.v1`,
+unchanged, with its `direction`: what the recorder of ADR 0102 section 3 keeps, an input as the run takes it and an
+output as the run hands it to the adapter. The frames stand in the order the run made them, so the crossing of a sent
+message follows its `message-sent`, and the crossings of the inputs one call returned stand before the
+`message-detected` of the first of them. The manager puts the two documents together:
+
+- **the trace**: `schema` `sce-test-trace.v1`, the `suite`.`name` of `hello`, the `test_case` of `started`, `inputs`
+  the crossings whose direction is `input` and `outputs` those whose direction is `output`, each in their order;
+- **the test log**, only where the end is a verdict: `schema` `sce-test-log.v1`, the same two names, the `verdict` of
+  `end` and `records` the records in their order.
+
+A run that was stopped or failed has a trace too, of what crossed until then. Replayed, it is the same run as far as
+that one went; what follows is the replay's own. So has a run whose process died, up to the last whole line.
+
+Neither side holds the whole of a run in memory, and no line is longer than one message. The messages of a run are in
+the stream twice, once decoded as the test case saw them and once as they crossed. That is the price of being able to
+replay any run, and it is paid always, since the run whose trace is wanted is the one nobody expected to go wrong.
+
+A `run` may be given a trace to `replay` in place of an adapter. It stands in the request, whole, for the same
+reasons.
+
+*Not chosen.* **A file the manager names**: the two processes may not see the same files, in a container or on another
+machine; a path is spelled in two ways on two systems; the file is a second channel that can fail when the first did
+not, with its own rule for half of it; and written at the end it is missing exactly when the process died, which is
+the run one most wants to replay. **One `trace` frame before `end`**: a line as long as the run, held whole in the
+program until then, and lost with it. **A switch to leave the crossings out**: a second shape of every run, for a
+saving no one has measured.
+
+### D9. A run on a real clock never waits for the reader; past a bound it ends and says what it lost
+
+The run hands each record and each crossing to a buffer, and a thread of its own writes the buffer to the output. The
+most the buffer holds is `buffer_bytes` of the request, 16 MiB where it is not given. A frame is about 300 bytes and a
+message makes two, so the default is some 28 seconds of a thousand messages a second with nothing read at all. That is
+arithmetic and not a measurement, and why the request sets it.
+
+What happens at the bound depends on what a delay does to the run (D10):
+
+- **On a real clock the run does not wait.** Waiting would move the instants at which it looks at its timers and
+  inputs, and so the verdict, by how fast a screen draws. The frame that finds no room is not written, nor is any
+  after it, so that what was given is the beginning of the run with no gap in it. The run ends at the next boundary of
+  a round as a failure, `frames-not-taken`, and `lost` says how many frames it had made that were not written.
+- **On a virtual clock the run waits for room.** `NOW` stands still while it does, so nothing of the run is changed by
+  it, and a replay on a fast machine does not fail because the reader is a person's terminal. A stop, or the loss of
+  the reader, ends the wait.
+
+A frame longer than the whole bound never finds room, on either clock, and ends the run so.
+
+Only records and crossings pass through the buffer: every other frame is written when no run is on, `started` before
+the clock of the run starts. In particular `end`: the run is over, the adapter is closed, the buffer is written out,
+and then `end` is written, each step waited for. **A manager that does not read thus delays the end of the process and
+not the test bed**, which is free by then, and gets everything the buffer holds once it reads again. If it never
+reads, nothing can bring the frame to it. The process waits until the manager reads, kills it, or dies, when the write
+fails and the process ends with no `end` and a status that is not 0.
+
+*Not chosen.* **Dropping the oldest, or some, and counting them**: a log with a hole is no log, and the hole is found
+by whoever reads the line after it. **Making the run wait on a real clock**: the manager would be part of what is
+measured. **No bound**: the failure is then the machine's memory, at a moment of its choosing and with no frame. **A
+limit on how long the process waits at its end**: a guess about a manager, and one that would turn a run that is known
+into one that is not.
+
+### D10. The clock is stated once, and an arrival says nothing of an instant
+
+`started` says `clock`: `real` where `NOW` follows the machine's clock, `virtual` where the run moves it itself
+(`docs/SCE_TEST_PROFILE.md` §3.3). The adapter says which, since only it knows whether it waits: a trace player is
+`virtual`, and an adapter of a real link `real`. It has no default, because an adapter that forgot to say would be
+given the wrong rule of D9.
+
+Every instant in a frame is `NOW` of the run, in microseconds since the test case started, as in the log. From it a
+manager may conclude how far apart two events of one run were, as the run saw them. It may not conclude when they
+happened by a clock on a wall, nor anything from when a frame arrived: a frame says what the run did, and the pipe,
+the buffer and the manager's own work stand between. On a virtual clock not even that a long run took long. A manager
+that wants a date takes its own as it reads `started`.
+
+*Not chosen.* **A wall-clock time in each frame**: a second time beside `at`, which steps when the machine's clock is
+set, invites the comparison that is wrong, and makes two runs of one trace differ in every line.
+
+### D11. The standard output is the protocol's alone, and the standard error is for people
+
+Anything may print: an adapter's library, a line of the engine's log, a test case's author looking for a fault. The
+rule is not that nobody prints. **Before any code of the suite or of the adapter runs, the main takes the standard
+output for itself, on a handle no process it starts inherits, and points the standard output of the process at its
+standard error.** What is printed from then on reaches a person and not the stream. The Python runner of the lane does
+this today for its verdict lines, with its language's own stream. Where a runtime can only move its language's own
+stream and not the descriptor beneath it, and for what a library prints before a main begins, the reader's rule stands
+behind it: a stray line is no frame, and the run is a failure, not a verdict (D7).
+
+A panic and the engine's log lines go to the standard error, as today. Its text is for people. No program reads it,
+and nothing in it is needed to conclude anything: every reason that decides something is in a frame. A manager reads
+the standard error or gives the program one that cannot fill, since a program that waits to write a diagnostic is a
+run that waits.
+
+*Not chosen.* **Asking everyone not to print**: held by nobody. **A third descriptor for the frames**: passed on
+differently by every system, every language's way to start a process and every container.
+
+### D12. What the documents of a suite say for it
+
+A manager can only show what a document states, so the documents gain:
+
+| Where | Form | Meaning |
+|---|---|---|
+| `test-suite`, the root | `sce:suite-version="1.4.0"`, optional | the author's version of the suite, a text; `hello` gives it |
+| `<sce:module-parameter>` | `description="…"`, optional | what the value is, for the person who gives it |
+| | `value` becomes optional | a parameter with none has to be given one by whoever runs a test case that reads it |
+| | `secret="true"`, optional | D4; refused beside a `value` |
+| `<sce:map>` of a `test-configuration` | `module-parameters="device_address access_key"`, optional | the module parameters handed to the system adapter with this port: the `param` of a TTCN-3 `map` statement |
+
+An address, a credential or an interface of the test bed is so a module parameter like any other, with the name, the
+type and the words the suite gives it, and SCE has no word for any of them. That is TTCN-3's own arrangement, where
+such values are module parameters the test management supplies (-6, 6.1.1.1). The two lists of a test case in a
+`suite` frame are read off the documents: what its components declare, and what its configuration's maps name. An
+adapter's factory is given the values of the second list for the test case it is made for, and no other.
+
+*Not chosen.* **A kind of parameter apart for the test bed**: two declarations and two readers for one thing, and a
+value that a component and the adapter both need would have to be declared twice. **Adapter options in the request**,
+which the program would pass on unread: nobody could describe them, judge them or ask for them.
+
+## What the profile says after this
+
+**P13** (`docs/SCE_TEST_PROFILE.md` §5.2) says:
+
+> `error` is greater than every other verdict, and only the runtime sets it (-1 §24.1). It says that the test case could
+> not be carried out as its documents say, and it is a verdict on the test case. The runtime sets it for:
+>
+> - a dynamic error (-4 §8.6.2 d, §9.17.3), among them the send of a template whose `<sce:replace>` replaces octets past
+>   the end of its parameter's value (-1 Annex C, `replace`; §11.4), and a codec failure (docs/adr/0102, section 2.3);
+> - the guard of §4.11;
+> - a test case that can never end (as today);
+> - a disagreement under ADR 0091 C3, which the lane records after the run.
+>
+> A failure of the test system is no reason for `error`. It ends the run without a verdict (§12.4).
+
+"A codec or adapter failure" is gone from the list: the codec's is named where it belongs, and the adapter's is not a
+verdict.
+
+**§12.4** says, in place of the sentence that ends a test case with `error` where a value is missing or no adapter is
+given:
+
+> A test case whose components or whose adapter read a module parameter the run has no value for is refused before any
+> test case runs, with every other value that does not fit. A test case for which no adapter is given, or whose trace
+> does not fit it, has no verdict: the test system failed before it started.
+
+and, after "A stop from outside":
+
+> **A failure of the test system.** The system adapter answers each of its calls with what was asked or with a failure
+> of the test system: a class of a closed list, the system port it is of where it is of one, and its own words
+> (docs/adr/0247, D6). Its factory and its close may answer so too. A failure is outside the semantics of §2 to §5, as a
+> stop is: it is no step of the test case and no dynamic error. The run ends at once where the adapter answered in steps
+> 1 and 4, the stop being looked for first; and at the next boundary of a round, before the run asks whether the test
+> case ended, where the adapter was handed a message. A failed run is the lines and the records written so far, the
+> `NOW` it stands at and the failure. It has no verdict and its records are no test log. An adapter whose system under
+> test closes the link hands the run what the suite declares for it, or nothing.
+
+**§12.5** says of a runtime whose storage of records is bounded (C11) that a record past the bound ends the run as a
+failure of the test system, where it ends it with `error` today. **ADR 0091 section 4** no longer says that `error`
+"records a test-system fault".
+
+**`docs/SCE_TTCN3_LANE.md` §4** says that a test case whose trace is missing or refused has no verdict and no log: its
+reason goes to the standard error, no line is printed for it, the runner goes on with the next, and the exit status is
+2 at the end. C3 compares two logs, and there is one only where there was a run; a missing file is a difference no one
+can overlook, where today an `error` written on one side can meet an `error` of another cause on the other and agree.
+
+## Consequences
+
+- An `error` in a report means one thing: look at the test case. A failure means one thing: look at the bed. A count
+  of verdicts counts neither the second nor a stop.
+- Every backend's system adapter changes its calls. An adapter of a consumer does not compile until it returns its
+  failures and says its clock; that is wanted, since one that silently answers as before would go on hiding them.
+  An entry of `docs/migration/` says it in the commit of each runtime.
+- The runner's tests of a missing trace, on every backend, expect an `error` today and change with their runtime.
+  Until the last runtime has landed, the seven differ there, and §4 names those that have.
+- A manager needs no SCE library, no generated code and no file the program shares with it: two schemas, a table of 15
+  places and a way to start a process.
+- A host that runs a suite in its own process (ADR 0242) has the same three ends from the library, and no use for the
+  protocol.
+- The protocol is one more thing seven runtimes hold to the byte. The exchanges are what holds them, before the first
+  of them exists.
+
+## Order
+
+Each step is one landing or a few, and is done when its test is green.
+
+1. **The contract**, which lands with this record: the two schemas, their rows and the exchanges under
+   `sce-build/tests/fixtures/test_run_exchanges/`, one directory each: what the manager writes, what the program
+   writes, how its process ends and what the manager concludes. They cover every kind, outcome, class, cause and
+   reason of the schemas, read from the schemas, and each name of D7 that an exchange can have. *Test:*
+   `a_test_run_exchange_is_held_to_its_wire_schemas`, which holds every line to its schema, each conclusion to the
+   rule of D7, and the records and crossings of each verdict to the log and the record the corpus holds of the same
+   case.
+2. **The documents** (D12): the forms in `schemas/sce-forge-ext.xsd`, the parser and the TTCN-3 export, with the
+   refusals (a `secret` beside a `value`, a map that names no declared parameter, an empty description), and the
+   tables each backend's suite unit prints: descriptions, types, the two lists, the source-hash. *Test:* a refused
+   fixture for each refusal, and the documents of the `bench_suite` the exchanges describe.
+3. **The Rust runtime**: the failures of the adapter and `TestCaseEnd`'s third end, with the texts of "What the
+   profile says after this" in the same commit; the judgement of whole values, all at once; the recorder's sink; the
+   clock; the waking of an adapter; `--managed` beside the runner's command line. The digest of the runtime's sources
+   that `generator` states, which its build does not take today. *Test:* a program linked with the scripted adapters
+   the exchanges name is started for each exchange a suite writes, fed its `stdin.jsonl` and compared with its
+   `stdout.jsonl`, all but the members of D3 that are a backend's own; an adapter that prints on the standard output
+   leaves the stream whole; a run whose manager is killed ends.
+4. **The example of a manager**, a program under `examples/` that uses no SCE library: it describes, asks for the
+   values, checks, runs the selected cases one process each, stops them, writes a log and a trace for each, and prints
+   a table of the three ends. *Test:* its reader is given every exchange, those of a stand-in included, and concludes
+   what each says; and it runs the program of step 3 and kills one in the middle of a run, which it reports as a
+   failure and not as a pass.
+5. **The C++ runtime**: the stop, the sink and everything of step 3. *Test:* the same exchanges, and the example of
+   step 4, unchanged, against the C++ program. This is the evidence that the protocol is bound to no language.
+6. **Kotlin, Go, Python, Swift and C11**, one at a time, each with the exchanges. C11 is last: its runtime has no
+   thread, and the writer of D9 and the reader of D5 need one from its platform's tier.
+
+A consumer that writes its own manager can start at step 1: the exchanges with a `stand-in` need no suite.
+
+## Questions for the consumers
+
+1. **The classes.** Is there a failure of your test beds that would be `adapter-failed` more than now and then? It
+   should have a class before `v1` is stable.
+2. **A failure that need not end the run.** A recorder that fails ends the run here, since a run without its octets
+   cannot be shown to anyone. Is there a case that is worth finishing without them?
+3. **The volume.** How many messages a second does the busiest passive case see, and for how long does a manager of
+   yours stop reading? The default bound is arithmetic until then.
+4. **A description of a test case.** The profile's test cases have a name and no words for a person. Requirement 2
+   asks for the words of values alone. Would a screen show them for a test case too?
