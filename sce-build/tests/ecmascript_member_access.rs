@@ -135,6 +135,14 @@ fn no_event_field_can_hold_a_function() {
             ScriptValue::Int(_) | ScriptValue::Double(_) => "number",
             ScriptValue::String(_) => "string",
             ScriptValue::Array(_) | ScriptValue::Object(_) | ScriptValue::Dom(_) => "object",
+            // The type of the one value its text says, which JSON has six of
+            // and none that is callable.
+            ScriptValue::Json(text) => match text.as_bytes().first() {
+                Some(b'"') => "string",
+                Some(b't' | b'f') => "boolean",
+                Some(b'-' | b'0'..=b'9') => "number",
+                _ => "object",
+            },
         }
     }
     for value in [
@@ -147,6 +155,7 @@ fn no_event_field_can_hold_a_function() {
         ScriptValue::Array(vec![]),
         ScriptValue::Object(Default::default()),
         ScriptValue::Dom("<e/>".into()),
+        ScriptValue::Json("{\"a\":1}".into()),
     ] {
         assert_ne!(
             ecmascript_typeof(&value),
