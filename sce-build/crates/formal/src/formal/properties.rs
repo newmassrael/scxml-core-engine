@@ -494,13 +494,14 @@ fn read_explored_machine(
     Ok(machine)
 }
 
-/// `src` as a document beside `document` names it.
+/// `src` as a document beside `document` names it: a file beside it, or a
+/// document of the standard library.
 fn beside(document: &Path, src: &str) -> PathBuf {
-    document
+    let dir = document
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .join(src)
+        .unwrap_or(Path::new("."));
+    crate::forge::stdlib::resolve(dir, src)
 }
 
 /// The statements of two runs (docs/adr/0151, D7 and D10) the properties
@@ -521,18 +522,24 @@ pub fn declared_noninterference(
     })
 }
 
-/// Whether two paths name one file: by their canonical forms where both have
-/// one, else as written.
+/// Whether two paths name one document: two of the standard library by the name
+/// each folds to, two files by their canonical forms where both have one, else
+/// as written.
 pub(super) fn same_file(a: &Path, b: &Path) -> bool {
+    use crate::forge::stdlib::{identity, names_standard};
+    if names_standard(a) && names_standard(b) {
+        return identity(a) == identity(b);
+    }
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
 }
 
-/// The text of the file at `path`, or the declaration's problem.
+/// The text of the document at `path`, a file or one of the standard library, or
+/// the declaration's problem.
 fn read_text(path: &Path) -> Result<String, Unread> {
-    std::fs::read_to_string(path).map_err(|e| {
+    crate::forge::stdlib::read_to_string(path).map_err(|e| {
         Unread::Formal(FormalError::Declaration {
             manifest: path.display().to_string(),
             problems: vec![format!("cannot be read: {e}")],
@@ -5419,6 +5426,33 @@ mod tests {
             text: text.to_string(),
             model,
         }
+    }
+
+    /// A document of the standard library is one document under every spelling
+    /// of its name, named from any folder, and is read from the library. Red
+    /// where its name is joined to the folder of the document that names it.
+    #[test]
+    fn a_document_of_the_library_is_one_wherever_it_is_named_from() {
+        let named = beside(
+            Path::new("formal/list_properties.scxml"),
+            "sce:std/shared/record_list.scxml",
+        );
+        assert_eq!(named, Path::new("sce:std/shared/record_list.scxml"));
+        assert!(same_file(
+            &named,
+            &beside(
+                Path::new("deploy.yaml"),
+                "sce:std/time/../shared/record_list.scxml"
+            )
+        ));
+        assert!(!same_file(
+            &named,
+            Path::new("sce:std/shared/record_op.scxml")
+        ));
+        assert_eq!(
+            read_text(&named).ok().as_deref(),
+            crate::forge::stdlib::lookup(&named)
+        );
     }
 
     fn forge(text: &str, name: &str) -> ForgeDocument {

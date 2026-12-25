@@ -815,14 +815,23 @@ impl<'a> DocumentReading<'a> {
 
 /// The entry of `held` that holds the statechart of the document `path`
 /// names: the path it was read from and its model. Two spellings of one
-/// document are one ([`confine::canonicalize`]).
+/// document are one ([`one_spelling`]).
 fn held_statechart<'m>(
     held: &'m [(PathBuf, SCXMLModel)],
     path: &Path,
 ) -> Option<&'m (PathBuf, SCXMLModel)> {
-    let wanted = confine::canonicalize(path).ok()?;
+    let wanted = one_spelling(path)?;
     held.iter()
-        .find(|(held, _)| confine::canonicalize(held).is_ok_and(|held| held == wanted))
+        .find(|(held, _)| one_spelling(held).is_some_and(|held| held == wanted))
+}
+
+/// The one spelling of a document that is there to read, which two names of it
+/// compare equal in: of a document of the standard library its folded name, of
+/// a file its canonical path ([`forge::stdlib::identity`]). `None` for a file
+/// that is neither on disk nor held in memory, which is no document yet.
+fn one_spelling(path: &Path) -> Option<String> {
+    (forge::stdlib::names_standard(path) || confine::canonicalize(path).is_ok())
+        .then(|| forge::stdlib::identity(path))
 }
 
 /// Parse SCXML content string, analyze and validate (no filesystem).
@@ -9017,18 +9026,16 @@ fn compile_document_set(
                     // of the run is generated under, they are generated
                     // for the machine they describe: from its statechart
                     // when the set holds it, and otherwise from the set.
+                    // The machine's document stands beside the file the
+                    // deployment was read from, as its mutations and its
+                    // transport resolve it.
+                    let deploy_dir =
+                        Path::new(placement.map_or(deploy_cfg.label(), |placed| placed.file))
+                            .parent()
+                            .unwrap_or_else(|| Path::new(""));
                     let generated_from = machine
-                        .source_path()
-                        .and_then(|source| {
-                            // Beside the file the deployment was read from,
-                            // as its mutations and its transport resolve it.
-                            let deploy_file =
-                                placement.map_or(deploy_cfg.label(), |deployment| deployment.file);
-                            let deploy_dir = Path::new(deploy_file)
-                                .parent()
-                                .unwrap_or_else(|| Path::new(""));
-                            held_statechart(&scxml_models, &deploy_dir.join(source))
-                        })
+                        .document(deploy_dir)
+                        .and_then(|document| held_statechart(&scxml_models, &document))
                         .map_or_else(
                             || {
                                 scxml_files
@@ -14706,21 +14713,20 @@ fn validate_scxml_invoke_target_exclusivity(
     // Locate this machine's SCXML source path. Absent ⇒ upstream parser
     // already rejected the deployment; stay silent to avoid piling a
     // second error on top.
-    let Some(own_source) = deploy_cfg
+    let Some(own_document) = deploy_cfg
         .topology
         .values()
         .flat_map(|dev| dev.machines.iter())
         .find(|(name, _)| name.as_str() == resolved_name)
-        .and_then(|(_, cfg)| cfg.source_path())
-        .map(str::to_string)
+        .and_then(|(_, cfg)| cfg.document(deploy_dir))
     else {
         return Ok(());
     };
 
-    // Both sides of the comparison are keyed by `confine::canonicalize`, so a
-    // document the run holds in memory (its own, or the sibling's target)
-    // compares as the file a writing run puts on disk.
-    let Ok(own_canonical) = confine::canonicalize(&deploy_dir.join(&own_source)) else {
+    // Both sides of the comparison are keyed by `one_spelling`, so a document
+    // the run holds in memory (its own, or the sibling's target) compares as
+    // the file a writing run puts on disk.
+    let Some(own_spelling) = one_spelling(&own_document) else {
         return Ok(());
     };
 
@@ -14734,11 +14740,8 @@ fn validate_scxml_invoke_target_exclusivity(
             if src_raw.is_empty() || src_raw.starts_with('#') {
                 continue;
             }
-            let candidate = sibling_dir.join(src_raw);
-            let Ok(candidate_canonical) = confine::canonicalize(&candidate) else {
-                continue;
-            };
-            if candidate_canonical == own_canonical {
+            let candidate = forge::stdlib::resolve(sibling_dir, src_raw);
+            if one_spelling(&candidate).is_some_and(|named| named == own_spelling) {
                 // Downcast the peer-binding vec to plain names — the
                 // diagnostic only shows the peer names as context
                 // hints ("invoked by foo, bar as a mesh peer") and
@@ -14795,22 +14798,28 @@ fn deployed_siblings<'a>(
                 continue;
             }
             // A child session names no document of its own to read.
-            let Some(source) = config.source_path() else {
+            let Some(document) = config.document(deploy_dir) else {
                 continue;
             };
             let model =
                 match mesh::topology::parse_machine_source(name, config, deploy_dir, reading) {
                     Ok(Some(model)) => model,
                     Ok(None) => continue,
+                    // No run writes a document of the standard library, so one
+                    // it does not hold is not there for good.
                     Err(mesh::error::TopologyError::ReceiverSourceRead {
                         source: error, ..
-                    }) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    }) if error.kind() == std::io::ErrorKind::NotFound
+                        && !forge::stdlib::names_standard(&document) =>
+                    {
+                        continue
+                    }
                     Err(refused) => return Err(refused),
                 };
             siblings.push(DeployedSibling {
                 name: name.as_str(),
                 config,
-                document: deploy_dir.join(source),
+                document,
                 model,
             });
         }
@@ -18716,6 +18725,82 @@ topology:
             "the held sibling that invokes the worker is not its inbound peer",
         );
         assert!(worker.is_remote_invoke_target);
+    }
+
+    /// A machine whose `source:` is a statechart of the standard library
+    /// (docs/adr/0238, step 8) is read from the library, wherever deploy.yaml
+    /// is and though no file of that name is there; one the library does not
+    /// hold is refused, where a file that is not there is passed over as one a
+    /// later run writes. Red where the source is looked for beside deploy.yaml,
+    /// or where the missing one is passed over too.
+    #[test]
+    fn a_sibling_of_the_library_is_read_from_the_library() {
+        let deploy = |document: &str| {
+            mesh::deploy::parse_deploy_str(&format!(
+                r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      worker:
+        source: worker.scxml
+      later:
+        source: written_by_a_later_run.scxml
+      list:
+        source: {document}
+"##
+            ))
+            .expect("deploy must parse")
+        };
+        let folder = Path::new("/held_by_the_run/deployment");
+        let held = deploy("sce:std/shared/record_list.scxml");
+        let siblings = deployed_siblings(&held, "worker", folder, &DocumentReading::default())
+            .expect("the library's statechart is read");
+        let read: Vec<(&str, &Path, &str)> = siblings
+            .iter()
+            .map(|sibling| {
+                (
+                    sibling.name,
+                    sibling.document.as_path(),
+                    sibling.model.name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [(
+                "list",
+                Path::new("sce:std/shared/record_list.scxml"),
+                "record_list"
+            )]
+        );
+
+        // One document under two spellings is the one the run holds.
+        let models = [(
+            PathBuf::from("sce:std/shared/record_list.scxml"),
+            siblings[0].model.clone(),
+        )];
+        assert!(held_statechart(
+            &models,
+            Path::new("sce:std/time/../shared/record_list.scxml")
+        )
+        .is_some());
+        assert!(held_statechart(&models, Path::new("sce:std/shared/record_op.scxml")).is_none());
+
+        let missing = deploy("sce:std/shared/no_such_list.scxml");
+        let Err(refused) =
+            deployed_siblings(&missing, "worker", folder, &DocumentReading::default())
+        else {
+            panic!("a library that holds no such document refuses it");
+        };
+        let mesh::error::TopologyError::ReceiverSourceRead { machine, path, .. } = &refused else {
+            panic!("expected ReceiverSourceRead, got {refused:?}");
+        };
+        assert_eq!(machine, "list");
+        assert_eq!(path, "sce:std/shared/no_such_list.scxml");
+        assert!(
+            refused.to_string().contains("standard library"),
+            "{refused}"
+        );
     }
 
     /// A sibling whose `<invoke src="#worker">` is written in a fragment it

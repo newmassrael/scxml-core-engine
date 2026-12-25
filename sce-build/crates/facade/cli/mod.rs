@@ -1131,21 +1131,11 @@ fn emit_ndjson_with_reached_from<E: ToDiagnostics>(err: &E) {
 /// caller named before handing it to its pipeline reads it here, so one that
 /// `generate` takes is one each of them takes.
 fn read_named_document(path: &str) -> std::io::Result<String> {
-    if crate::forge::stdlib::names_standard(Path::new(path)) {
-        return crate::forge::stdlib::lookup(Path::new(path))
-            .map(str::to_string)
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no such document in the SCE standard library built into this sce-codegen",
-                )
-            });
-    }
     // Through the one place every document is opened (`crate::confine`),
     // as the parse that follows opens it: a document a caller holds in memory
     // is read from there (`--plan-children` plans a child no generation has
     // written to disk yet), and one outside a confined folder is not read.
-    crate::confine::read_to_string(Path::new(path))
+    crate::forge::stdlib::read_to_string(Path::new(path))
 }
 
 /// Globally-resolved `--workspace-root` override. Mirrors
@@ -7217,8 +7207,9 @@ fn declared_server<'a>(
 }
 
 /// The documents of the machines the server program `name` of the deployment at
-/// `deploy` serves, each beside the deployment as its `source:` is written, spelled with no
-/// `..` that takes back a directory before it: what the run read is listed by these paths.
+/// `deploy` serves, each beside the deployment as its `source:` is written, or a statechart of
+/// the standard library by its name in it, spelled with no `..` that takes back a directory
+/// before it: what the run read is listed by these paths.
 fn server_documents(name: &str, deploy: &str, error_format: ErrorFormat) -> Vec<String> {
     let config = load_deploy_config(deploy, error_format);
     let beside = Path::new(deploy).parent().unwrap_or(Path::new(""));
@@ -7226,7 +7217,7 @@ fn server_documents(name: &str, deploy: &str, error_format: ErrorFormat) -> Vec<
         .sources()
         .into_iter()
         .map(|source| {
-            crate::confine::lexical(&beside.join(source))
+            crate::confine::lexical(&crate::forge::stdlib::resolve(beside, source))
                 .to_string_lossy()
                 .into_owned()
         })
