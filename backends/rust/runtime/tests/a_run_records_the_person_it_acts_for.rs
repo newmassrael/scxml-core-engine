@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::helpers::hierarchy::BoundedVec;
 use sce_rust_runtime::journal::JournalEntry;
-use sce_rust_runtime::saved_state::{self, SavedShape};
+use sce_rust_runtime::json::{self, Value};
+use sce_rust_runtime::saved_state::{self, SavedShape, SavedState};
 use sce_rust_runtime::{
     state_scratch, state_words, DocumentTables, Engine, EngineState, EventId, EventMetadata,
     EventType, EventWithMetadata, HistoryId, HostInvokeEvent, HostInvokeRequest, NoHistory,
@@ -337,6 +338,43 @@ fn a_fact_is_recorded_as_said_for_the_person_the_macrostep_acts_for() {
     );
 }
 
+/// The shape a state of this machine is saved under.
+const SHAPE: SavedShape = SavedShape {
+    first: "shape",
+    revised: "shape",
+    format2_first: "shape",
+    format2_revised: "shape",
+    legacy: &[],
+    records: &[],
+    enums: &[],
+    features: None,
+    migrations: &[],
+};
+
+/// A machine whose saved text no reader would read back is refused at the save, while it still
+/// runs (docs/adr/0087, "Amendment (2026-12-25)"): a variable stands two containers inside the
+/// state, and a text is read to 64. Red if `saved_state::save` hands out a state without asking
+/// whether a restore reads it.
+#[test]
+fn a_state_no_restore_would_read_is_not_saved() {
+    let (engine, _) = started();
+    let held = |depth: usize| {
+        let value = (0..depth).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+        vec![("held".to_string(), value)]
+    };
+    let save = |depth: usize| {
+        saved_state::save(&engine, &SHAPE, held(depth), Vec::new(), Vec::new(), 0)
+            .map(|state| SavedState::from_json(&state.to_json()).is_ok())
+    };
+    assert_eq!(save(json::MAX_DEPTH - 2), Ok(true), "a state at the bound");
+    let refusal = save(json::MAX_DEPTH - 1).expect_err("one container past it");
+    assert!(
+        refusal.reason().contains("no restore would read it"),
+        "{}",
+        refusal.reason()
+    );
+}
+
 /// A host-run invocation started in a macrostep is handed the person the macrostep acts for, and
 /// none when it acts for nobody; and while one started for a person runs, the machine refuses to
 /// be saved, since a restore would start it again for nobody. Red if `start_host_invoke` lends
@@ -344,20 +382,9 @@ fn a_fact_is_recorded_as_said_for_the_person_the_macrostep_acts_for() {
 /// a person.
 #[test]
 fn an_invocation_is_started_for_the_person_and_holds_the_save_while_it_runs() {
-    let shape = SavedShape {
-        first: "shape",
-        revised: "shape",
-        format2_first: "shape",
-        format2_revised: "shape",
-        legacy: &[],
-        records: &[],
-        enums: &[],
-        features: None,
-        migrations: &[],
-    };
     let refused_for_a_person = |engine: &Engine<Teller>| {
         matches!(
-            saved_state::save(engine, &shape, Vec::new(), Vec::new(), Vec::new(), 0),
+            saved_state::save(engine, &SHAPE, Vec::new(), Vec::new(), Vec::new(), 0),
             Err(refusal) if refusal.reason().contains("was started for a person")
         )
     };

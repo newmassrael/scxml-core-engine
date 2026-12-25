@@ -73,6 +73,9 @@ use crate::router::RouterError;
 /// The format of the checkpoint this core writes and reads.
 pub const FORMAT: u32 = 1;
 
+/// The containers a checkpoint's `state` stands in below the checkpoint's root: its own object.
+const STATE_WITHIN: usize = 1;
+
 /// The stability status of the checkpoint wire surface, held in lockstep with
 /// `x-sce-schema-status` in `schemas/sce-mesh-checkpoint.v1.schema.json` (`SCE_WIRE_CONTRACTS.md`).
 /// A flip to `"stable"` changes both in one commit.
@@ -413,7 +416,9 @@ impl Checkpoint {
 
     /// Read `sce-mesh-checkpoint` JSON, judged by its `format` before anything else is read.
     pub fn from_json(text: &str) -> Result<Self, CheckpointError> {
-        let value = json::parse(text)
+        // The state stands one container inside, in `state`, and nests there as deep as one its
+        // machine may save, so a checkpoint this core wrote is one it reads.
+        let value = json::parse_around(text, STATE_WITHIN)
             .map_err(|error| CheckpointError::Malformed(format!("the text is {error}")))?;
         match member(&value, "format", "checkpoint")? {
             Value::Number(written) if *written == FORMAT.to_string() => {}
@@ -1174,7 +1179,8 @@ fn told_from_value(value: &Value, at: &str) -> Result<Told, CheckpointError> {
     }
 }
 
-/// The saved state as the JSON value its text is: the runtime writes it, and its text is JSON.
+/// The saved state as the JSON value its text is: the runtime writes it, its text is JSON, and
+/// `save_at` refuses one that nests deeper than [`json::parse`] reads.
 fn saved_state_value(state: &SavedState) -> Value {
     match json::parse(&state.to_json()) {
         Ok(value) => value,
@@ -2752,6 +2758,54 @@ mod tests {
             schema.member("x-sce-schema-status"),
             Some(&Value::Text(SCHEMA_STATUS.to_string()))
         );
+    }
+
+    /// A state as deep as one its machine may save stands one container deeper in its checkpoint,
+    /// and is read back from there; one container more is refused where it stands, and a text of
+    /// opening brackets as a checkpoint, on an eighth of the stack a Rust thread has unless it is
+    /// told another. Red if a checkpoint is read no deeper than a state (`STATE_WITHIN`), which
+    /// would lose a session its machine was allowed to save, or, by the end of the process, if it
+    /// is read by a reader with no bound.
+    #[test]
+    fn a_checkpoint_reads_back_the_deepest_state_and_refuses_brackets_as_data() {
+        const SMALL_STACK: usize = 256 * 1024;
+        let checkpoint = |depth: usize| {
+            let mut state = saved(&[], Vec::new());
+            // A variable stands two containers inside its state.
+            let held = (2..depth).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+            state.variables = vec![("held".to_string(), held)];
+            Checkpoint {
+                sequence: 1,
+                clean: false,
+                state,
+                endpoints: Vec::new(),
+                followed: BTreeMap::new(),
+                queues: BTreeMap::new(),
+                pulled: BTreeMap::new(),
+            }
+        };
+        let deepest = checkpoint(json::MAX_DEPTH);
+        let text = deepest.to_json();
+        assert_eq!(Checkpoint::from_json(&text), Ok(deepest));
+        let past = text
+            .replacen(r#""held":["#, r#""held":[["#, 1)
+            .replacen("null]", "null]]", 1);
+        assert!(past.contains("null]]"), "one container more: {past}");
+        assert!(matches!(
+            Checkpoint::from_json(&past),
+            Err(CheckpointError::Malformed(_))
+        ));
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                assert!(matches!(
+                    Checkpoint::from_json(&"[".repeat(200_000)),
+                    Err(CheckpointError::Malformed(_))
+                ));
+            })
+            .expect("a thread of a small stack")
+            .join()
+            .expect("the checkpoint was answered");
     }
 
     /// What is not a checkpoint of this format is refused, saying where.

@@ -1628,6 +1628,15 @@ impl SavedEvent {
     }
 }
 
+/// The containers a child's session stands in below its parent's session: the
+/// parent's `invokes`, the child, and the session's own object counted there.
+const CHILD_LEVELS: usize = 3;
+
+/// The most containers a session nests besides its variables and its children:
+/// the values of one parameter of a waiting `<send>`, an array in `params`, in
+/// the send, in `pending`, in the session.
+const OWN_LEVELS: usize = 5;
+
 impl SavedState {
     /// The variable `id`, or a refusal naming it.
     pub fn variable(&self, id: &str) -> Result<&Value, StateRefusal> {
@@ -1704,6 +1713,38 @@ impl SavedState {
             .chain(self.host_invokes.iter().filter_map(|invoke| invoke.due))
             .chain(children)
             .min()
+    }
+
+    /// The most containers the text of the state nests, one inside another: a
+    /// variable stands in the session's object and `variables`, and a child's
+    /// session in the `invokes` of its parent's, whose own other members nest
+    /// at most [`OWN_LEVELS`].
+    fn levels_at_most(&self) -> usize {
+        let variables = self.variables.iter().map(|(_, value)| 2 + value.depth());
+        let children = match &self.invokes {
+            SavedInvokes::Resumed(children) => children.as_slice(),
+            SavedInvokes::Restarted(_) => &[],
+        };
+        children
+            .iter()
+            .map(|child| CHILD_LEVELS + child.session.levels_at_most())
+            .chain(variables)
+            .fold(OWN_LEVELS, usize::max)
+    }
+
+    /// Whether a restore reads the text of the state, or why not: one that
+    /// nests past [`json::MAX_DEPTH`] is refused by every reader of every
+    /// backend. The text itself is read back only where it could.
+    fn would_be_read(&self) -> Result<(), StateRefusal> {
+        if self.levels_at_most() <= json::MAX_DEPTH {
+            return Ok(());
+        }
+        json::parse(&self.to_json()).map(|_| ()).map_err(|why| {
+            StateRefusal::new(format!(
+                "the saved state would be {why}, so no restore would read it: each session \
+                 running inside another nests its state {CHILD_LEVELS} levels deeper"
+            ))
+        })
     }
 
     /// The state as `sce-saved-state` JSON, in the format it is of
@@ -3316,8 +3357,14 @@ fn engine_due(due: u64, now: u64, wall_now_ms: u64) -> u64 {
 /// last macrostep stopped at the microstep ceiling: its configuration is not a
 /// settled one, and a restore would resume it as if it were — for one with no
 /// id (a machine on a target with no source of randomness whose host gave it
-/// none), when `children` are not the children the machine is running, and
-/// while an event said for a person waits in its queue (docs/adr/0116, D6).
+/// none), when `children` are not the children the machine is running,
+/// while an event said for a person waits in its queue (docs/adr/0116, D6), and
+/// when its text would nest deeper than a reader reads one
+/// ([`json::MAX_DEPTH`]): a state no restore could read is refused here, where
+/// the machine still runs, and not where its process is gone. A machine alone
+/// never meets that, since the generator holds the type of every variable to
+/// it; a tree of running children does, each a session three containers inside
+/// its parent's, and how many run one inside another is known only as they do.
 pub fn save<P: StatePolicy>(
     engine: &Engine<P>,
     shape: &SavedShape,
@@ -3438,7 +3485,7 @@ pub fn save<P: StatePolicy>(
     // nothing of any size stores no payload, and holds no such record; any
     // other holds one payload for each event, so the two lists are in step.
     let mut payloads = engine.external_queue.payloads();
-    Ok(SavedState {
+    let state = SavedState {
         shape: if revisions.is_empty() {
             shape.format2_first
         } else {
@@ -3500,7 +3547,9 @@ pub fn save<P: StatePolicy>(
             })
             .collect(),
         links: engine.saved_links(),
-    })
+    };
+    state.would_be_read()?;
+    Ok(state)
 }
 
 /// Every host-run invocation of `engine` that is running, or was re-armed by a
@@ -5677,6 +5726,109 @@ mod tests {
             0,
             "counted in the child, not here"
         );
+    }
+
+    /// A state whose text a restore reads is saved, and one container more is
+    /// refused at the save: a tree of running children nests three levels each,
+    /// and a variable two and its own. Red if `would_be_read` lets one more
+    /// stand, if it refuses one the reader takes, or if `levels_at_most` counts
+    /// a session's parts short, which lets a state through that is not read
+    /// back.
+    #[test]
+    fn a_state_that_nests_past_the_reader_is_refused_before_it_is_saved() {
+        let nested =
+            |depth: usize| (0..depth).fold(Value::Bool(true), |inner, _| Value::Array(vec![inner]));
+        // `innermost` inside `running` sessions, each inside the one before.
+        let within = |running: usize, innermost: SavedState| {
+            (0..running).fold(innermost, |child, _| {
+                session(
+                    'a',
+                    "parent",
+                    vec![SavedChild {
+                        id: "worker".to_string(),
+                        start: 1,
+                        invoke_id: "worker".to_string(),
+                        document: "worker".to_string(),
+                        session: child,
+                    }],
+                )
+            })
+        };
+        // The innermost holds a value `depth` containers deep.
+        let tree = |running: usize, depth: usize| {
+            let mut innermost = session('z', "innermost", Vec::new());
+            innermost.variables = vec![("held".to_string(), nested(depth))];
+            within(running, innermost)
+        };
+        for (running, depth) in [(0, 62), (1, 59), (10, 32), (20, 2)] {
+            let state = tree(running, depth);
+            assert_eq!(
+                state.would_be_read(),
+                Ok(()),
+                "{running} running, {depth} deep"
+            );
+            assert_eq!(
+                SavedState::from_json(&state.to_json()),
+                Ok(state),
+                "{running} running, {depth} deep"
+            );
+            let past = tree(running, depth + 1);
+            let refusal = past.would_be_read().expect_err("one container more");
+            assert!(
+                refusal.reason().contains("deeper than the 64 levels"),
+                "{}",
+                refusal.reason()
+            );
+            assert!(SavedState::from_json(&past.to_json()).is_err());
+        }
+        // What a session holds besides its variables counts as well: the
+        // parameter of a waiting send stands five deep, and twenty sessions in,
+        // past the reader.
+        let mut waiting = session('z', "innermost", Vec::new());
+        waiting.pending = vec![SavedSend {
+            due: 1,
+            act: SavedAct::Host(SavedHostSend {
+                params: vec![("n".to_string(), vec!["1".to_string()])],
+                ..SavedHostSend::default()
+            }),
+        }];
+        assert_eq!(
+            Value::Object(waiting.members(true)).depth(),
+            OWN_LEVELS,
+            "the deepest of a session's own members"
+        );
+        assert_eq!(within(19, waiting.clone()).would_be_read(), Ok(()));
+        let past = within(20, waiting);
+        assert!(past.would_be_read().is_err());
+        assert!(SavedState::from_json(&past.to_json()).is_err());
+    }
+
+    /// A state of nothing but opening brackets, and one whose variable holds
+    /// them, is refused as the text it is, on an eighth of the stack a Rust
+    /// thread has unless it is told another. Red, by the end of the process, if
+    /// `from_json` reads its text by a reader with no bound.
+    #[test]
+    fn a_state_of_brackets_is_refused_and_spends_no_stack() {
+        const SMALL_STACK: usize = 256 * 1024;
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                let held = session('a', "s", Vec::new()).to_json().replacen(
+                    r#""completed":0"#,
+                    &format!(r#""completed":{}"#, "[".repeat(200_000)),
+                    1,
+                );
+                for text in ["[".repeat(200_000), held] {
+                    let refusal = SavedState::from_json(&text).expect_err("no saved state");
+                    assert_eq!(
+                        refusal.reason(),
+                        "the saved state is nested deeper than the 64 levels a JSON text is read to"
+                    );
+                }
+            })
+            .expect("a thread of a small stack")
+            .join()
+            .expect("the states were answered");
     }
 
     /// docs/adr/0150, D6: a tree of a format before 5 held no incarnation, and

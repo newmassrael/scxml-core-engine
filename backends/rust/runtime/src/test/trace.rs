@@ -48,6 +48,10 @@ pub const TEST_TRACE_SCHEMA: &str = "sce-test-trace.v1";
 /// `SCE_WIRE_CONTRACTS.md` requires one commit to move both.
 pub const TEST_TRACE_SCHEMA_STATUS: &str = "pre-release";
 
+/// The containers a message's value stands in below the trace's root: the
+/// trace, its `inputs` or `outputs`, and the message.
+const MESSAGE_WITHIN: usize = 3;
+
 /// Why a trace, or a value of one, is not read: the caller's input, refused by
 /// name before anything of the run happens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -340,7 +344,7 @@ impl Trace {
     /// the suite is the configuration's to read ([`TraceAdapter::replaying`]).
     pub fn parse(text: &str) -> Result<Self, TraceRefusal> {
         let body = text.strip_suffix('\n').unwrap_or(text);
-        let value = json::parse(body)
+        let value = json::parse_around(body, MESSAGE_WITHIN)
             .map_err(|refused| TraceRefusal::new(format!("the trace is {refused}")))?;
         let [schema, suite, test_case, inputs, outputs] = members(
             &value,
@@ -579,6 +583,28 @@ mod tests {
         assert_eq!(trace.outputs, None);
         assert_eq!(trace.canonical_text(), ONE_INPUT);
         assert_eq!(Trace::parse(&format!("{ONE_INPUT}\n")), Ok(trace));
+    }
+
+    /// A message's value stands three containers inside the trace and nests there
+    /// as deep as one a delivery carries; one container more is refused. Red if
+    /// `Trace::parse` reads a trace no deeper than a delivery.
+    #[test]
+    fn a_trace_holds_a_value_as_deep_as_a_delivery_carries() {
+        let holding = |depth: usize| {
+            let value = "[".repeat(depth) + &"]".repeat(depth);
+            let text = ONE_INPUT.replacen(r#"{"code":"0","job":"7"}"#, &value, 1);
+            assert!(text.contains(&value), "{text}");
+            text
+        };
+        let deepest = holding(json::MAX_DEPTH);
+        let trace = Trace::parse(&deepest).expect("a value at the bound");
+        assert_eq!(trace.canonical_text(), deepest);
+        let refusal = Trace::parse(&holding(json::MAX_DEPTH + 1)).expect_err("one past it");
+        assert!(
+            refusal.reason().contains("nested deeper than"),
+            "{}",
+            refusal.reason()
+        );
     }
 
     /// Each change of one member of a trace it first reads is refused, by
