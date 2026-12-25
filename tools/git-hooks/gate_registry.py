@@ -115,8 +115,10 @@ from trigger_globs import (  # noqa: E402
     cargo_run_reads,
     cargo_workspace_manifests,
     clippy_config,
+    compiles_the_generator,
     crate_named_files,
     enrolled_globs,
+    generator_features,
     generator_run_time_schemas,
     generator_witness_globs,
     loaded_program,
@@ -140,7 +142,10 @@ from trigger_globs import (  # noqa: E402
 # `workflows` names the CI workflow(s) a gate mirrors; its `paths:` filter
 # is the trigger. `extra` adds locally-known triggers for what the
 # workflow's filter cannot express, and `local` is for gates CI has no
-# counterpart for. `deps` names gates whose output this one executes.
+# counterpart for. `deps` names gates whose output this one executes;
+# `compiles_generator_apart` says why a gate a landing judges compiles the
+# generator itself and names no `codegen-build` there ("A gate that compiles the
+# generator says why", below).
 # `builds` names what the gate builds that other gates build alike (the main
 # CMake tree, the generator); what each of those reads is derived once, in
 # `BUILT_INPUTS`, and joins the trigger of every gate that names it (see
@@ -7002,9 +7007,9 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
             return trigger_globs.triggers_of(repo_root, gates[slug])
 
     def named_tests(text):
-        return {(crates, tests) for kind, crates, _, _, tests
-                in cargo_commands_in(repo_root, text)
-                if kind == "test" and crates and tests}
+        return {(command.crates, command.tests)
+                for command in cargo_commands_in(repo_root, text)
+                if command.kind == "test" and command.crates and command.tests}
 
     failures = []
     for slug, spec in sorted(gates.items()):
@@ -7109,6 +7114,77 @@ def derive_generator_failures(repo_root: Path, tables=None, derive=None,
                         f"{len(unstated)} times: run their steps in one action, as "
                         f"regen-trees does, or name the one that stays apart in "
                         f"DERIVE_APART with why")
+    return failures
+
+
+# ── A gate that compiles the generator says why ───────────────────────
+#
+# `codegen-build` builds the generator, and a gate that runs its program names
+# that gate in `deps`, so the two are one unit of a plan, in one copy of the tree
+# and one target directory (`plan_units`). A gate a landing judges whose own
+# script compiles the generator into code either does the same, directly or
+# through another gate, or says in its entry why it compiles its own
+# (`compiles_generator_apart`). The generator is the longest compile a landing
+# has: in the one of 2026-12-25 `codegen-build` took 228.7 s and
+# `forge-goldens`, whose test compiles it again, 490.4 s, and nothing asked why.
+#
+# A dependency is the answer where cargo takes what the build left, which it does
+# for a crate whose profile, features and dependencies are the same. Where it
+# takes next to nothing, a dependency adds the whole build to the unit, and the
+# reason is the answer (docs/adr/0196, the amendment of 2026-12-25 on the
+# generator, has the counts of one case).
+#
+# Which gates they are is read off their scripts' cargo commands
+# (`compiles_the_generator`, "What compiles the generator" in
+# trigger_globs.py), so a gate that starts to is asked on the commit that has it.
+# A `ci_only` gate is not asked: hosted CI runs it as a job of its own, with
+# nothing beside it to take a build from. It is asked on the commit that has a
+# landing judge it.
+# `a-gate-that-compiles-the-generator-says-why` in the self-test runs it over the
+# tree and over tables of its own.
+
+
+def generator_compile_failures(repo_root: Path, table=None, script_of=None) -> list[str]:
+    """What `a-gate-that-compiles-the-generator-says-why` refuses, as
+    sentences: a gate of `table` (GATES, by default) a landing judges whose
+    script compiles the generator (`compiles_the_generator`), that depends on
+    `codegen-build` nowhere and gives no reason in `compiles_generator_apart`;
+    and a reason that excuses nothing, because the gate is `ci_only`, compiles
+    no generator or depends on `codegen-build`, or because it says none.
+    `script_of` answers a gate's script with what it sources by name, by
+    default from the tree."""
+    table = GATES if table is None else table
+    if script_of is None:
+        tracked = set(tracked_paths(repo_root))
+
+        def script_of(slug):
+            return script_with_sources(repo_root, f"scripts/gates/{slug}.sh",
+                                       tracked) or ""
+    failures = []
+    for slug, spec in sorted(table.items()):
+        why = spec.get("compiles_generator_apart")
+        if slug == "codegen-build" or (spec.get("ci_only") and why is None):
+            continue
+        compiling = [command for command in cargo_commands_in(repo_root, script_of(slug))
+                     if compiles_the_generator(repo_root, command)]
+        joined = "codegen-build" in transitive_deps(slug, table)
+        if why is None:
+            if compiling and not joined:
+                failures.append(
+                    f"{slug}: its script's cargo {compiling[0].kind} compiles the "
+                    f"generator, which codegen-build builds: declare "
+                    f"deps=['codegen-build'], or say in compiles_generator_apart "
+                    f"why it compiles its own")
+            continue
+        excused = ("is `ci_only`, which this asks nothing of" if spec.get("ci_only")
+                   else "compiles no generator" if not compiling
+                   else "depends on codegen-build" if joined else None)
+        if excused:
+            failures.append(f"{slug}: declares compiles_generator_apart and "
+                            f"{excused}, so it excuses nothing")
+        elif not isinstance(why, str) or len(why.strip()) < 30:
+            failures.append(f"{slug}: declares compiles_generator_apart={why!r}; "
+                            f"it says why this gate compiles its own generator")
     return failures
 
 
@@ -12751,6 +12827,135 @@ def self_test(repo_root: Path) -> int:
                 f"not declare deps=['codegen-build'], so it can run before "
                 f"the build and pay for it")
 
+    # a-gate-that-compiles-the-generator-says-why ("A gate that compiles
+    # the generator says why" above). Over the tree, with
+    # `codegen-build`'s own script read as compiling it, so that a reader that
+    # finds nothing cannot pass the tree by it; and then over tables of its
+    # own.
+    cases += 1
+    failures.extend(f"a-gate-that-compiles-the-generator-says-why: {f}"
+                    for f in generator_compile_failures(repo_root))
+    if not any(compiles_the_generator(repo_root, command)
+               for command in cargo_commands_in(
+                   repo_root, script_code(gates_dir / "codegen-build.sh"))):
+        failures.append("a-gate-that-compiles-the-generator-says-why: "
+                        "codegen-build's own script was read as compiling no "
+                        "generator; the reader is broken")
+    unit_scripts = {
+        "codegen-build": "cargo build --bin sce-codegen --features cli -p sce-build\n",
+        "tests-it": "sce_gate_run_suite \"it\" \\\n"
+                    "    cargo test -p sce-build --features cli --test x\n",
+        "reads-it": "cargo clippy -p sce-build --features cli --all-targets\n",
+        "hosted": "cargo test -p sce-build --features cli\n",
+        "through": "cargo run -p sce-build --features cli --bin sce-codegen\n"}
+    unit_reason = "its target is another machine's, and no unit shares that"
+    for label, entries, wanted in (
+            ("a gate that depends on the build",
+             {"tests-it": {"deps": ["codegen-build"]}}, []),
+            ("a gate that depends on it through another",
+             {"tests-it": {"deps": ["codegen-build"]},
+              "through": {"deps": ["tests-it"]}}, []),
+            ("a gate that names no dependency", {"tests-it": {}},
+             ["tests-it: its script's cargo test compiles the generator"]),
+            ("a gate that depends on another gate alone",
+             {"reads-it": {}, "through": {"deps": ["reads-it"]}},
+             ["through: its script's cargo run compiles the generator"]),
+            ("a gate that says why it compiles its own",
+             {"tests-it": {"compiles_generator_apart": unit_reason}}, []),
+            ("a gate hosted CI alone runs", {"hosted": {"ci_only": "x"}}, []),
+            ("a gate that only reads the generator", {"reads-it": {}}, []),
+            ("a reason that says nothing",
+             {"tests-it": {"compiles_generator_apart": "slow"}},
+             ["tests-it: declares compiles_generator_apart='slow'"]),
+            ("a reason beside the dependency",
+             {"tests-it": {"deps": ["codegen-build"],
+                           "compiles_generator_apart": unit_reason}},
+             ["tests-it: declares compiles_generator_apart and depends on "
+              "codegen-build"]),
+            ("a reason for a gate that compiles no generator",
+             {"reads-it": {"compiles_generator_apart": unit_reason}},
+             ["reads-it: declares compiles_generator_apart and compiles no"]),
+            ("a reason for a gate hosted CI alone runs",
+             {"hosted": {"ci_only": "x", "compiles_generator_apart": unit_reason}},
+             ["hosted: declares compiles_generator_apart and is `ci_only`"])):
+        found = generator_compile_failures(repo_root, table={"codegen-build": {}, **entries},
+                                        script_of=unit_scripts.get)
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"a-gate-that-compiles-the-generator-says-why: "
+                            f"{label} gave {found}, not {wanted}")
+
+    # The reader that rule rests on ("What compiles the generator" in
+    # trigger_globs.py), over a workspace of its own: its generator's program
+    # requires `cli`, which `product` turns on too, and each other package
+    # reaches the generator in one way.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        gen_root = Path(scratch)
+        gen_dep = 'sce-build = { path = "../sce-build"'
+        gen_packages = {
+            "sce-build": "[features]\ndefault = [\"xsd\"]\nxsd = []\ncli = [\n"
+                         "    \"xsd\",\n]\nproduct = [\"cli\"]\n\n"
+                         "[[bin]]\nname = \"other\"\n\n[[bin]]\n"
+                         "name = \"sce-codegen\"\nrequired-features = [\"cli\"]\n",
+            "links": f"[dependencies]\n{gen_dep}, features = [\"cli\"] }}\n",
+            "links-plain": f"[dependencies]\n{gen_dep}, default-features = false }}\n",
+            "links-table": "[dependencies.sce-build]\npath = \"../sce-build\"\n"
+                           "features = [\"product\"]\n",
+            "links-over-lines": f"[dependencies]\n{gen_dep}, features = [\n"
+                                f"    \"xsd\",\n] }}\n",
+            "links-through": "[dependencies]\nlinks = { path = \"../links\" }\n",
+            "forwards": f"[features]\nwhole = [\"sce-build?/cli\"]\n\n"
+                        f"[dependencies]\n{gen_dep} }}\n",
+            "tests-against": f"[dev-dependencies]\n{gen_dep}, features = [\"cli\"] }}\n",
+            "builds-with": f"[build-dependencies]\n{gen_dep}, features = [\"cli\"] }}\n",
+            "plain": f"# {gen_dep}, features = [\"cli\"] }}\n"}
+        (gen_root / "Cargo.toml").write_text(
+            "[workspace]\nmembers = [\n"
+            + "".join(f'    "{name}",\n' for name in gen_packages) + "]\n",
+            encoding="utf-8")
+        for name, tables in gen_packages.items():
+            (gen_root / name).mkdir()
+            (gen_root / name / "Cargo.toml").write_text(
+                f"[package]\nname = \"{name}\"\n\n{tables}", encoding="utf-8")
+        if generator_features(gen_root) != ("cli",):
+            failures.append(f"compiles-the-generator: the features the program "
+                            f"requires were read as {generator_features(gen_root)}, "
+                            f"not cli")
+        for line, wanted in (
+                ("cargo build -p sce-build --features cli", True),
+                ("cargo run -p sce-build -F cli", True),
+                ("cargo test -p sce-build --features cli --test x", True),
+                ("cargo test -p sce-build --features \"xsd cli\"", True),
+                ("cargo test -p sce-build --features=xsd,product", True),
+                ("cargo test -p sce-build --features sce-build/cli", True),
+                ("cargo build -p sce-build --all-features", True),
+                ("cargo build -p sce-build --features \"$FEATURES\"", True),
+                ("cargo build -p sce-build \"${FLAGS[@]}\"", True),
+                ("cargo build -p sce-build $FLAGS", True),
+                ("cargo build -p \"$CRATE\"", True),
+                ("cargo build -p sce-build", False),
+                ("cargo build -p sce-build --features xsd", False),
+                ("cargo build --target \"$TARGET\" -p sce-build", False),
+                ("cargo check -p sce-build --features cli --all-targets", False),
+                ("cargo clippy -p sce-build --all-features", False),
+                ("cargo build -p links", True),
+                ("cargo build -p links-plain", False),
+                ("cargo build -p links-table", True),
+                ("cargo build -p links-over-lines", True),
+                ("cargo build -p links-through", True),
+                ("cargo build -p forwards", True),
+                ("cargo test -p tests-against", True),
+                ("cargo build -p tests-against", False),
+                ("cargo build -p tests-against --all-targets", True),
+                ("cargo test -p builds-with", False),
+                ("cargo test -p plain --features cli", False),
+                ("cargo build --workspace", True)):
+            read = cargo_commands_in(gen_root, line + "\n")
+            if [compiles_the_generator(gen_root, command) for command in read] != [wanted]:
+                failures.append(f"compiles-the-generator: `{line}` was read as "
+                                f"{read}, which should "
+                                f"{'' if wanted else 'not '}compile the generator")
+
     # ── The gates as bx check units ─────────────────────────────────
     #
     # every-gate-says-whether-its-verdict-is-kept. A kept pass is reused for
@@ -13868,18 +14073,19 @@ def self_test(repo_root: Path) -> int:
                    "    cargo test -p sce-build --features cli --test forge_conformance\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
     want_commands = [
-        ("clippy", ("backends/rust/json-text",), True, False, ()),
-        ("build", ("backends/rust/probes/nostd-build",), False, False, ()),
-        ("build", ("backends/rust/probes/feature-unification/mcu",), False, False, ()),
-        ("test", ("backends/rust/runtime",), True, True, ()),
-        ("build", None, True, False, ()),
+        ("clippy", ("backends/rust/json-text",), True, False, (), ()),
+        ("build", ("backends/rust/probes/nostd-build",), False, False, (), ()),
+        ("build", ("backends/rust/probes/feature-unification/mcu",), False, False,
+         (), ()),
+        ("test", ("backends/rust/runtime",), True, True, (), ("std",)),
+        ("build", None, True, False, (), ()),
         ("check", tuple(posixpath.dirname(m) for m
                         in cargo_workspace_manifests(repo_root)
-                        if m != "Cargo.toml"), True, False, ()),
+                        if m != "Cargo.toml"), True, False, (), ()),
         ("check", ("backends/rust/probes/feature-unification/ap",
                    "backends/rust/probes/feature-unification/mcu"),
-         False, True, ()),
-        ("test", ("sce-build",), True, False, ("forge_conformance",))]
+         False, True, (), ()),
+        ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",))]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
                         f"answered {read_commands}, not {want_commands}")

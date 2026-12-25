@@ -197,3 +197,43 @@ by the end of this unit, 11 minutes later if it waits for no place. That is up t
 where a session's own compile would have said it in about 22, before the landing began. None of the thirteen found one.
 A session that expects one compiles the crates it changed, or runs the pre-land set of the amendment of 2026-12-23,
 whose units the queue keeps; it owes no compile of the workspace.
+
+## Amendment, 2026-12-25: a landing builds the generator's program only for a gate that runs it
+
+On the landing of item 1028 three units compiled the generator or checked it:
+
+| unit | seconds, timed | what of it is the generator |
+|---|---|---|
+| `workspace-compiles` | 688.2 | `cargo check --workspace --all-targets` checks its crate |
+| `forge-goldens` | 490.4 | `cargo test -p sce-build --features cli --test forge_conformance` compiles it, then runs the test |
+| `codegen-build` | 228.7 | `cargo build --bin sce-codegen --features cli -p sce-build`, all of it |
+
+**One unit would not make one compile.** `codegen-build` is what a gate that runs the program names in `deps`, and a
+gate and what it depends on are one unit, with one target directory. If `forge-goldens` named it too, cargo could take
+from the first command what the second needs, and it would take almost nothing. This is computed, from `cargo tree` with
+the test's dev-dependencies and without them and from the profiles of the root manifest; no run has timed it:
+
+- the build compiles 140 crates for the target, the generator among them, and 58 for the host (procedural macros,
+  build scripts and what they link);
+- none of the 140 serves both. `cargo test` compiles in the profile `test`, which the root manifest sets to
+  `opt-level = 1`, and `cargo build` in `dev`, which is 0 for all of them but the generator's own crate, and that one
+  links the others;
+- 53 of the 58 do. The other five (`bitflags`, `either`, `bindgen`, `itertools`, `prost-derive`) are compiled again,
+  because the dev-dependencies ask more features of the first two.
+
+So the dependency would add the whole build to the longest unit but one, and take 53 host crates off it. With equal
+optimisation, 17 of the 140 and the five would still be compiled twice, for the features the dev-dependencies turn on in
+`object`, `memchr`, `regex-automata`, `smallvec`, `crc32fast` and `sce-rust-runtime`, and for what links those.
+
+**The rule for the compile.** A gate a landing judges whose script compiles the generator into code, with the features
+its program requires, names `codegen-build` in `deps`, or its entry says why it compiles its own
+(`compiles_generator_apart`). The self-test's `a-gate-that-compiles-the-generator-says-why` reads which gates those are
+off their scripts' cargo commands: a `cargo build`, `run` or `test` of the generator's crate, or of a package that links
+it. `cargo check`, `clippy` and `doc` leave no code of the crate, and a build script that links the generator links one
+built for the host; neither is asked. Of the gates a landing judges it finds `codegen-build` itself,
+`generated-deterministic`, which names it, and `forge-goldens`, whose entry gives the reason above.
+
+A gate hosted CI alone runs is not asked: each is a job of its own, with nothing beside it to take a build from. Read on
+this date, those that compile the generator and name no dependency are `cpp-link-toolchains`, `doc-content`,
+`drift-suites`, `latest-dependencies`, `mutation-cases`, `tree-hygiene`, `windows-msvc` and `workspace-tests`. One a
+landing comes to judge is asked on the commit that says so.

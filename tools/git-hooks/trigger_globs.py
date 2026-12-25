@@ -33,6 +33,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from gate_table import SECCOMP_PROFILES, glob_to_regex
 
@@ -247,6 +248,9 @@ _CARGO_DEP_TABLE = re.compile(
 # ...and the tables of what a crate's build script alone links.
 _CARGO_BUILD_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?build-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
+# ...and the tables of what the crate itself links, on the machine it runs on.
+_CARGO_LINKED_DEP_TABLE = re.compile(
+    r"^\[(?:target\.[^\]]+\.)?dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 _CARGO_PATH_VALUE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 # A compiled-in file (`include_str!`, `include_bytes!`, `include!`) and a
 # module whose file a `#[path]` names, each by a literal path relative to the
@@ -1647,7 +1651,8 @@ def _declared_reads(repo_root: Path, program: str):
 #     written here;
 #   * a command that builds a crate outside this workspace (a probe that is a
 #     workspace of its own) resolves by that workspace's root manifest and its
-#     `Cargo.lock` (`_workspace_root`).
+#     `Cargo.lock` (`_workspace_root`);
+#   * `cargo run` reads what `cargo build` of the same crate reads.
 # Each of these files changes what the command answers, so each belongs to the
 # gate's trigger, which is its key when the gate is keyed on its triggers. The
 # commands are read off the script's text (`cargo_commands_in`); a command
@@ -1692,7 +1697,7 @@ _CARGO_COMMAND = re.compile(
     r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env)"
     r"|\bsce_gate_run_suite\s+\"[^\"\n]*\")"
     r"(?:\s+[A-Za-z_][A-Za-z0-9_]*=\S*)*\s*"
-    r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|test)\b"
+    r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|run|test)\b"
     r"(?P<args>[^\n|;&()<>]*)", re.M)
 _CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
 _CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
@@ -1701,6 +1706,14 @@ _CARGO_WORKSPACE_ARG = re.compile(r"(?:^|\s)--(?:workspace|all)(?=\s|$)")
 # An integration test target a command names (`--test forge_conformance`).
 _CARGO_TEST_ARG = re.compile(r"(?:^|\s)--test(?:\s+|=)([A-Za-z0-9_-]+)(?=\s|$)")
 _CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
+_CARGO_FEATURES_ARG = re.compile(
+    r"(?:^|\s)(?:--features|-F)(?:\s+|=)(\"[^\"]*\"|'[^']*'|\S+)")
+_CARGO_ALL_FEATURES_ARG = re.compile(r"(?:^|\s)--all-features(?=\s|$)")
+# A variable that can hold arguments of cargo, `--features` among them: an
+# array spread into the command, or one that stands after the value of an
+# option and so is no option's value (`-p sce-build $FLAGS`).
+_CARGO_VARIABLE_ARGS = re.compile(
+    r"\$\{[A-Za-z_][A-Za-z0-9_]*\[[@*]\]|(?:^|\s)[^-\s]\S*\s+\"?\$")
 _CARGO_DEV_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?dev-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 _CARGO_PACKAGE_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
@@ -1734,15 +1747,38 @@ def cargo_package_name(repo_root: Path, crate: str):
     return None
 
 
-def cargo_commands_in(repo_root: Path, text: str):
-    """The cargo commands a shell script's `text` runs, one
-    `(kind, crates, in_workspace, all_targets, tests)` each: `kind` is
-    `build`, `check`, `clippy` or `test`; `crates` the directories of the
-    packages the command names, from the repository root, or `None` when the
-    text does not say them; `in_workspace` whether cargo loads this workspace
-    for it; `all_targets` whether it asks for `--all-targets`; and `tests`
-    the integration test targets it names with `--test`, empty when it names
-    none, which is every target.
+# What `CargoCommand.features` holds for `--all-features`, a word no feature
+# can be named by.
+ALL_FEATURES = "--all-features"
+
+
+class CargoCommand(NamedTuple):
+    """One cargo command of a script (`cargo_commands_in`)."""
+    # `build`, `check`, `clippy`, `run` or `test`.
+    kind: str
+    # The directories of the packages it names, from the repository root, or
+    # `None` when the text does not say them.
+    crates: tuple[str, ...] | None
+    # Whether cargo loads this workspace for it.
+    in_workspace: bool
+    # Whether it asks for `--all-targets`.
+    all_targets: bool
+    # The integration test targets it names with `--test`; empty when it names
+    # none, which is every target.
+    tests: tuple[str, ...]
+    # The features it asks for, `ALL_FEATURES` among them for
+    # `--all-features`, or `None` when the text does not say them.
+    features: tuple[str, ...] | None
+
+    @property
+    def compiles_tests(self) -> bool:
+        """Whether it compiles the tests of the packages it names, and so
+        what their `[dev-dependencies]` name."""
+        return self.kind == "test" or self.all_targets
+
+
+def cargo_commands_in(repo_root: Path, text: str) -> list[CargoCommand]:
+    """The cargo commands a shell script's `text` runs, a `CargoCommand` each.
 
     A command with `--workspace` is a command on every member of the
     workspace (`cargo_workspace_manifests`), this one or the one of the
@@ -1777,10 +1813,21 @@ def cargo_commands_in(repo_root: Path, text: str):
             crates = None if crate is None else (crate,)
             if whole and crate is not None:
                 crates = _workspace_members(repo_root, crate) or None
-        commands.append((found.group("kind"), crates,
-                         not manifests or (crates is not None and crates[0] in members),
-                         all_targets, tests))
+        commands.append(CargoCommand(
+            found.group("kind"), crates,
+            not manifests or (crates is not None and crates[0] in members),
+            all_targets, tests, _commanded_features(args)))
     return commands
+
+
+def _commanded_features(args: str) -> tuple[str, ...] | None:
+    """The features the arguments `args` of a cargo command ask for, as
+    `CargoCommand.features` says."""
+    words = [word.strip("\"'") for word in _CARGO_FEATURES_ARG.findall(args)]
+    if any("$" in word for word in words) or _CARGO_VARIABLE_ARGS.search(args):
+        return None
+    return tuple(name for word in words for name in re.split(r"[\s,]+", word) if name) \
+        + ((ALL_FEATURES,) if _CARGO_ALL_FEATURES_ARG.search(args) else ())
 
 
 def _commanded_crate(repo_root: Path, packages, manifests):
@@ -2068,15 +2115,12 @@ def _rust_block_end(text: str, open_at: int):
 _RUST_RAW_STRING = re.compile(r'b?r(#*)"')
 
 
-def _commanded_builds(repo_root: Path, kind: str, crates,
-                      all_targets: bool) -> list[str]:
-    """The crates a cargo command of `kind` on `crates` is asked to build:
-    `crates`, and for one that compiles their tests (`cargo test`, and any
-    with `--all-targets`) the path dev-dependencies the tests compile
-    against."""
-    tested = kind == "test" or all_targets
-    return list(dict.fromkeys([*crates, *(
-        dep for crate in crates if tested
+def _commanded_builds(repo_root: Path, command: CargoCommand) -> list[str]:
+    """The crates a cargo command whose crates the text says is asked to
+    build: those, and for one that compiles their tests the path
+    dev-dependencies the tests compile against."""
+    return list(dict.fromkeys([*command.crates, *(
+        dep for crate in command.crates if command.compiles_tests
         for dep in cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE))]))
 
 
@@ -2087,12 +2131,12 @@ def cargo_command_loads_in(repo_root: Path, text: str):
     as `cargo_command_reads_in` says it. A script that runs no cargo command
     reads nothing here. See "What a gate's cargo commands read"."""
     reads: list[str] = []
-    for kind, crates, in_workspace, all_targets, _ in cargo_commands_in(repo_root, text):
-        if crates is None:
+    for command in cargo_commands_in(repo_root, text):
+        if command.crates is None:
             return None
         reads.extend(cargo_reads_beside(
-            repo_root, _commanded_builds(repo_root, kind, crates, all_targets),
-            in_workspace))
+            repo_root, _commanded_builds(repo_root, command),
+            command.in_workspace))
     return list(dict.fromkeys(reads))
 
 
@@ -2119,25 +2163,150 @@ def cargo_command_reads_in(repo_root: Path, text: str):
     runs no cargo command reads nothing here."""
     reads: list[str] = []
     ordered: list[str] = []
-    for kind, crates, in_workspace, all_targets, tests in cargo_commands_in(repo_root, text):
-        if crates is None:
+    for command in cargo_commands_in(repo_root, text):
+        if command.crates is None:
             return None
         ordered = ordered or sorted(tracked_paths(repo_root))
         known = set(ordered)
         reads.extend(cargo_build_globs(
-            repo_root, _commanded_builds(repo_root, kind, crates, all_targets),
-            in_workspace))
-        for crate in crates:
-            if not in_workspace:
+            repo_root, _commanded_builds(repo_root, command),
+            command.in_workspace))
+        for crate in command.crates:
+            if not command.in_workspace:
                 reads.extend(_workspace_root(repo_root, crate))
-            if kind == "clippy" and (config := clippy_config(repo_root, crate)):
+            if command.kind == "clippy" and (config := clippy_config(repo_root, crate)):
                 reads.append(config)
-            if kind == "test" or all_targets:
-                named = tests if kind == "test" else ()
+            if command.compiles_tests:
+                testing = command.kind == "test"
+                named = command.tests if testing else ()
                 compiled, opened = crate_named_files(repo_root, crate, named, ordered)
                 reads.extend(crate_target_sources(repo_root, crate, named, known)
-                             + compiled + (opened if kind == "test" else []))
+                             + compiled + (opened if testing else []))
     return list(dict.fromkeys(reads))
+
+
+# ── What compiles the generator ───────────────────────────────────
+#
+# Which cargo commands of a script compile the generator, by the reader of its
+# commands above. `cargo build`, `cargo run` and `cargo test` compile a crate
+# into code; `check`, `clippy` and `doc` read it and leave no code of it, and
+# one that compiles a build script against the generator compiles it for the
+# host, with the profile's settings for build scripts. Neither leaves what a
+# build of the generator's program could take. So a command compiles the
+# generator when it is one of the first three, the generator's crate is a
+# package it names, or one that a package it names links
+# (`[dependencies]`, and `[dev-dependencies]` for one that compiles the
+# package's tests), and the features the command and those manifests ask of it
+# turn on every feature its program requires: cargo unifies what one command
+# asks of a crate, so they are read together. A word that is not in the text
+# (a crate or a feature a variable holds) counts as the generator's, and so
+# does a feature of a linking package that turns one of the generator's on
+# (`sce-build/cli`), whether or not the command asks for it: the caller is
+# told, never left to believe the text said no.
+
+
+def _manifest_text(repo_root: Path, crate: str) -> str:
+    """The text of `crate/Cargo.toml` without its whole-line comments, empty
+    when it cannot be read."""
+    try:
+        text = (repo_root / crate / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#"))
+
+
+def _manifest_tables(repo_root: Path, crate: str) -> list[tuple[str, str]]:
+    """The tables of `crate/Cargo.toml`, each its header line and its text."""
+    parts = re.split(r"^(\[.*\])\s*$", _manifest_text(repo_root, crate), flags=re.M)
+    return list(zip(parts[1::2], parts[2::2]))
+
+
+_CARGO_LIST = r"\s*=\s*\[([^\]]*)\]"
+
+
+def crate_features(repo_root: Path, crate: str) -> dict[str, list[str]]:
+    """The `[features]` table of `crate/Cargo.toml`: what each turns on."""
+    return {name: re.findall(r'"([^"]+)"', turned_on)
+            for header, body in _manifest_tables(repo_root, crate)
+            if header == "[features]"
+            for name, turned_on in re.findall(
+                r"^\s*([A-Za-z0-9_-]+)" + _CARGO_LIST, body, re.M)}
+
+
+def generator_features(repo_root: Path) -> tuple[str, ...]:
+    """The features the generator's program requires (`required-features` of
+    its `[[bin]]` table), empty when its manifest names no such program."""
+    (generator,) = BUILT_INPUTS["sce-codegen"][1]
+    for header, body in _manifest_tables(repo_root, generator):
+        if header == "[[bin]]" and re.search(
+                r'^\s*name\s*=\s*"sce-codegen"\s*$', body, re.M):
+            required = re.search(r"^\s*required-features" + _CARGO_LIST, body, re.M)
+            return tuple(re.findall(r'"([^"]+)"', required.group(1))) if required else ()
+    return ()
+
+
+def _linked_path_deps(repo_root: Path, crate: str, tables):
+    """The path dependencies `crate/Cargo.toml` names in the tables `tables`
+    matches, each its directory and the features asked of it, `None` for
+    features the text does not say."""
+    found = []
+    for header, body in _manifest_tables(repo_root, crate):
+        if not tables.match(header):
+            continue
+        # `[dependencies.name]` is one dependency; `[dependencies]` holds one
+        # a line.
+        whole = header.rstrip("]").rsplit(".", 1)[-1].endswith("dependencies")
+        for declared in body.splitlines() if whole else [body]:
+            for rel in _CARGO_PATH_VALUE.findall(declared):
+                asked = re.search(r"(?<![\w-])features" + _CARGO_LIST, declared)
+                unread = asked is None and re.search(r"(?<![\w-])features\b", declared)
+                found.append((posixpath.normpath(f"{crate}/{rel}"),
+                              None if unread else tuple(
+                                  re.findall(r'"([^"]+)"', asked.group(1)) if asked
+                                  else ())))
+    return found
+
+
+def compiles_the_generator(repo_root: Path, command: CargoCommand) -> bool:
+    """Whether `command` compiles the generator with its program's features
+    ("What compiles the generator" above)."""
+    if command.kind not in ("build", "run", "test"):
+        return False
+    if command.crates is None:
+        return True
+    (generator,) = BUILT_INPUTS["sce-codegen"][1]
+    asked = [command.features] if generator in command.crates else []
+    seen: set[str] = set()
+    pending = list(command.crates)
+    while pending:
+        crate = pending.pop()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        linked = _linked_path_deps(repo_root, crate, _CARGO_LINKED_DEP_TABLE)
+        if command.compiles_tests and crate in command.crates:
+            linked += _linked_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
+        reached = [features for dep, features in linked if dep == generator]
+        if reached:
+            forwards = f"{cargo_package_name(repo_root, generator)}/"
+            asked += reached + [
+                tuple(name for turned_on in crate_features(repo_root, crate).values()
+                      for name in turned_on if name.replace("?", "").startswith(forwards))]
+        pending.extend(dep for dep, _ in linked)
+    if not asked:
+        return False
+    if any(features is None or ALL_FEATURES in features for features in asked):
+        return True
+    table = crate_features(repo_root, generator)
+    on: set[str] = set()
+    pending = ["default", *(name.rsplit("/", 1)[-1] for features in asked for name in features)]
+    while pending:
+        name = pending.pop()
+        if name not in on:
+            on.add(name)
+            pending.extend(table.get(name, []))
+    return on >= set(generator_features(repo_root))
 
 
 _ANSWERED_CACHE: dict[tuple[str, str], list[str]] = {}

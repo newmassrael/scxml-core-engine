@@ -48,6 +48,17 @@
     # tools/git-hooks/trigger_globs.py): bx runs the unit in a copy of its
     # inputs, where a member with no target ends cargo before the test.
     "cargo_run_by": "scripts/gates/forge-goldens.sh",
+    # Counted with `cargo tree`, with the test's dev-dependencies and without
+    # (docs/adr/0196, the amendment of 2026-12-25 on the generator).
+    "compiles_generator_apart": "cargo takes next to nothing of the build of "
+                                "`codegen-build` for this gate's test: `cargo "
+                                "test` compiles in the profile `test` and `cargo "
+                                "build` in `dev`, which the root manifest gives "
+                                "two optimisation levels, so none of the 140 "
+                                "crates built for the target serves both, and "
+                                "53 of the 58 built for the host do. As a "
+                                "dependency it would add its whole build to this "
+                                "unit",
     "no_ci_reason": "hosted CI runs the same test inside the workspace "
                     "suite, rust-workspace-tests.yml, which gate "
                     "`workspace-tests` mirrors; this gate is that test "
