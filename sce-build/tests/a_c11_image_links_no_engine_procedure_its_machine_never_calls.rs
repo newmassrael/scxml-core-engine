@@ -16,11 +16,11 @@
 //!
 //! This reads C rather than compiling it, so it runs on a host with no C
 //! toolchain. Each machine the gate weighs is generated as the gate generates
-//! it, and what its doors reach is followed through its files and the
-//! engine's by the names each definition uses: a call, a reference and a table
-//! that names a procedure each count, and both branches of a preprocessor
-//! conditional are read, so what is found reached is at least what a compiler
-//! keeps. A unit is linked when a definition of it with external linkage is
+//! it, and what its doors reach is followed through its files, the runtime's
+//! headers and the engine's by the names each definition uses: a call, a
+//! reference and a table that names a procedure each count, and both branches
+//! of a preprocessor conditional are read, so what is found reached is at
+//! least what a compiler keeps. A unit is linked when a definition of it with external linkage is
 //! reached, as an archive's member is. The units each image links are the
 //! ones the budget names (`<MACHINE>_ENGINE_UNITS`, docs/adr/0224, section
 //! 11), which the gate holds on the target by reading each image's map file.
@@ -63,8 +63,8 @@ struct Definition {
 enum Place {
     /// A translation unit of the engine, an archive's member.
     Unit,
-    /// A header of the engine, whose inline procedures and macros every file
-    /// that includes it holds.
+    /// A header of the runtime or of the engine, whose inline procedures and
+    /// macros every file that includes it holds.
     Header,
     /// A file the generator wrote for the machine.
     Machine,
@@ -396,8 +396,8 @@ impl Image {
     }
 
     /// What `name`, used in source `from`, stands for: a definition of that
-    /// source first, then an inline procedure or a macro of the engine's
-    /// headers, then a definition with external linkage anywhere.
+    /// source first, then an inline procedure or a macro of a header, then a
+    /// definition with external linkage anywhere.
     fn resolve(&self, from: usize, name: &str) -> Vec<At> {
         let own = self.named(from, name);
         if !own.is_empty() {
@@ -490,6 +490,15 @@ fn public_headers() -> PathBuf {
     repo_root().join("backends/c/runtime/include/sce/engine")
 }
 
+/// The directory of the runtime's own headers, whose inline procedures are
+/// compiled into the machine that includes them. One of them may ask the
+/// engine for what it needs, as the reader of an event's data asks for the
+/// depth of its text (docs/adr/0224, section 12), and then the image of a
+/// machine that calls it links that unit.
+fn runtime_headers() -> PathBuf {
+    repo_root().join("backends/c/runtime/include/sce")
+}
+
 /// `text` with the dialect's linkage macros spelled as C spells them where
 /// code uses them; a directive, the macros' own definitions among them, is
 /// read as written.
@@ -538,9 +547,9 @@ fn as_compiled(text: &str) -> String {
     in_c(&compiled)
 }
 
-/// The engine's units and headers, read. A part of the body is read in the
-/// unit that includes it and not as a header, whose inline procedures every
-/// file that includes it holds.
+/// The engine's units and headers and the runtime's headers, read. A part of
+/// the body is read in the unit that includes it and not as a header, whose
+/// inline procedures every file that includes it holds.
 fn engine() -> Vec<Source> {
     let dialect_path = public_headers().join("procedures.h");
     let dialect = std::fs::read_to_string(&dialect_path)
@@ -563,17 +572,18 @@ fn engine() -> Vec<Source> {
         sources.push(Source::read(stem, Place::Unit, &as_compiled(&text)));
     }
     let mut headers = vec![repo_root().join("backends/c/runtime/engine/engine_internal.h")];
-    let public = public_headers();
-    for entry in std::fs::read_dir(&public)
-        .unwrap_or_else(|error| panic!("read {}: {error}", public.display()))
-    {
-        let path = entry.expect("an entry of the engine's headers").path();
-        let is_part = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("procedures_"));
-        if path.extension().is_some_and(|extension| extension == "h") && !is_part {
-            headers.push(path);
+    for directory in [public_headers(), runtime_headers()] {
+        for entry in std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
+        {
+            let path = entry.expect("an entry of a directory of headers").path();
+            let is_part = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("procedures_"));
+            if path.extension().is_some_and(|extension| extension == "h") && !is_part {
+                headers.push(path);
+            }
         }
     }
     headers.sort();
@@ -711,7 +721,8 @@ fn every_engine_procedure_an_image_links_is_one_its_machine_reaches() {
 }
 
 /// The reader this rests on follows what a compiler keeps: a call, a table that
-/// names a procedure and a macro that calls one are followed; a name in a
+/// names a procedure, a macro that calls one and an inline procedure of a
+/// header that calls one are followed; a name in a
 /// comment or a literal, a member's name and what only an unused `static`
 /// procedure names are not; and a C++ `extern "C"` block's braces do not hide
 /// the definitions inside it.
@@ -735,14 +746,20 @@ static void hook(void) {
 void machine_door(machine_t *m) {
     m->every_as_a_member();
     every_called(&k_ops);
+    inline_in_a_header();
 }
 #ifdef __cplusplus
 }
 #endif
 "#;
+    let header = r#"
+static inline void inline_in_a_header(void) { every_through_a_header(); }
+static inline void inline_and_unused(void) { feature_only(); }
+"#;
     let every = r#"
 static void helper(void) {}
 void every_through_a_macro(void) { helper(); }
+void every_through_a_header(void) {}
 void every_called(const void *ops) { (void)ops; }
 void every_as_a_member(void) {}
 void every_named_in_a_comment(void) {}
@@ -751,6 +768,7 @@ const int every_table[] = {1, 2};
     let image = Image {
         sources: vec![
             Source::read("machine", Place::Machine, machine),
+            Source::read("header", Place::Header, header),
             Source::read("every", Place::Unit, every),
             Source::read("feature", Place::Unit, "void feature_only(void) {}\n"),
             Source::read("literal", Place::Unit, "void in_a_literal(void) {}\n"),

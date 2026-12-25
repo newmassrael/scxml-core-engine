@@ -7,6 +7,8 @@
 - Amended: 2026-12-14, by the first measurement of the engine on the target (section 11): section 3 states that a
   unit holds nothing an image that links it never calls, and the one-machine bound of section 7 gives way to the
   units an image links and their bytes.
+- Amended: 2026-12-26 (section 12): the depth a delivery's text is read to is decided by a unit of the engine,
+  `payload_depth.c`, which only the reader of an event's typed data names.
 - Amended by: ADR 0242 (2026-12-21). The procedures of `engine/*.c` are one body in headers under
   `include/sce/engine/`, which each unit compiles as C and C++ reads in `SCE::Engine`; the units and what an image
   links are as they were.
@@ -68,7 +70,7 @@ enumeration the header declares; a state's candidate cells stay in ascending ord
 The procedures are C sources of the runtime, `backends/c/runtime/engine/`, built into the static library
 `sce_c_engine` (alias `SCE::sce_c_engine`), C11, freestanding (only `<stdbool.h>`, `<stddef.h>` and `<stdint.h>`)
 and allocation-free. Its public headers are `sce/engine/tables.h`, `sce/engine/engine.h`, `sce/engine/loop.h`
-(section 9) and `sce/engine/texts.h` (section 10); `engine_internal.h` stays beside the sources. The procedures are the Rust runtime's, procedure for procedure: selectTransitions over the
+(section 9), `sce/engine/texts.h` (section 10) and `sce/engine/payload_depth.h` (section 12); `engine_internal.h` stays beside the sources. The procedures are the Rust runtime's, procedure for procedure: selectTransitions over the
 selection rows or the candidate rows, removeConflictingTransitions, computeExitSet, exitStates with the recording of
 histories, computeEntrySet over an explicit walk stack (the Rust `WalkStep`), enterStates, exitInterpreter and
 isInFinalState.
@@ -89,6 +91,9 @@ a build flag: there is no form of the engine an image chooses.
 holds nothing a machine linking it never calls, whether or not the deployment collects sections: what only the general
 walk and the procedures it reaches use is `general_walk.c`'s, and isInFinalState, which a machine asks only of a
 `<parallel>`, is a unit of its own, `final_state.c` (section 11).
+
+(Amended 2026-12-26.) A unit may be reached through the runtime's headers too, which a machine's object holds: the
+reader of an event's typed data names `payload_depth.c` (section 12).
 
 ### 4. A machine brings its tables, its behaviour and its run store
 
@@ -128,8 +133,8 @@ outgrows is a fault of the generator and stops the program (`sce_engine_fault`).
 ### 6. The ABI
 
 The engine's interface is C: the five entry points of `engine.h`, the row and procedure types, and the four
-procedure constants; the loop's six entry points, its hook tables and its layout (`loop.h`, section 9); and the
-reading of texts (`texts.h`, section 10); all `extern "C"` under C++. A machine compiled against one release of the headers links the
+procedure constants; the loop's six entry points, its hook tables and its layout (`loop.h`, section 9); the
+reading of texts (`texts.h`, section 10); and the depth of a delivery's text (`payload_depth.h`, section 12); all `extern "C"` under C++. A machine compiled against one release of the headers links the
 library of the same release; the rows' encoding is the Rust runtime's and changes with it, under the same records.
 The C11 machine keeps its configuration in one 32-bit word, so the configuration and each record are one word
 (`words` = 1); the engine itself takes any number of words.
@@ -330,6 +335,33 @@ reports each unit of the engine and each section a figure is made of.
   `ENGINE_CODE` is 0), and the test above derives the same units from the sources. Every byte figure the move of
   item 3 changed (each machine's `ENGINE_CODE`, `SHARED_ENGINE_*`) and the machines' own figures are pinned by
   the commit that measures them after this amendment, which changes none of these rules.
+
+### 12. The depth a delivery's text is read to is decided in the engine (amended 2026-12-26)
+
+A machine whose events carry typed data reads a delivery with `sce/event_payload.h`, which is header-only (ADR 0110,
+D1), so every such machine holds the reader. ADR 0087's amendment of 2026-12-25 has it refuse a text that opens a
+container inside 64 others before it says anything else of the text: a walk over the text's brackets, and a sentence of
+its own. The hosted C11 MCU job weighed them at 01966301026: the three machines of the set that read such data
+(`static_map`, `static_map_take`, `static_state_algorithm`) were 116 to 140 bytes of .text past their pins and each 70
+of .rodata, the sentence's size, and the two that read none were within their bands.
+
+The walk asks nothing of a schema and the sentence names no field, so they are the same in every machine. They are a
+unit of the engine, `payload_depth.c`, declared in `sce/engine/payload_depth.h`:
+`sce_engine_payload_past_depth`, which both `sce_payload_decode` and the scan of a `<sce:lift>` ask, and
+`sce_payload_refuse_data_too_deep`, the one sentence of the reader whose storage is one in a program. An image links
+the unit exactly when a machine of it reads an event's data, so `static_counter` and `plain_footprint_probe` pay
+nothing for it. A program of one machine that reads data pays a call for what stood in line; every further one pays
+neither the walk nor the sentence.
+
+The rest of the reader stays in the header. Much of it is the same for every machine as well (the grammar of a JSON
+text, the sentences), and moving it is a change of what ADR 0110 D1 calls the core's header, which this amendment does
+not decide.
+
+`sce-build/tests/a_c11_image_links_no_engine_procedure_its_machine_never_calls.rs` reads the runtime's headers with the
+engine's, so it derives from the sources that the three images link the unit and the two do not, and holds
+`<MACHINE>_ENGINE_UNITS` to it. The figures the unit moves (the three machines' .text and `ENGINE_CODE`, and
+`SHARED_ENGINE_*`) are pinned by the commit that measures them after this amendment, as section 11's were; until then
+the gate refuses those past their bands.
 
 ## Landing order
 

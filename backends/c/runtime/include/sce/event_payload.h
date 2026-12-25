@@ -28,6 +28,12 @@
    `_sce_real_read` (`sce/real_text.h`), which the runtime's text unit defines
    and a machine that may read one states it requires.
 
+   One walk is not here: how deep a delivery's text opens containers, which asks
+   nothing of a schema. It and the sentence that refuses such a text are the same
+   for every machine, so they are a unit of the engine every machine runs on
+   (`sce/engine/payload_depth.h`, docs/adr/0224, section 12), as freestanding as
+   this header, and a program of many machines holds them once.
+
    ⚠ No allocator and no copy of the payload either: the fields keep a pointer
    into the event record's own `data`, and each read scans it for one name. A
    payload is tens of bytes and a schema names a handful of fields, so the scan
@@ -60,6 +66,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sce/engine/payload_depth.h"
 #include "sce/iregexp.h"
 #include "sce/portability.h"
 #include "sce/real_text.h"
@@ -115,10 +122,8 @@ SCE_C_UNUSED static const char sce_payload_refuse_not_object_nor_json[] =
     "the event's data is not an object of named fields";
 SCE_C_UNUSED static const char sce_payload_refuse_not_json[] = "the event's data is not JSON";
 SCE_C_UNUSED static const char sce_payload_refuse_trailing[] = "the event's data carries more than one JSON value";
-/* A container past the depth any JSON text is read to (SCE_JSON_MAX_DEPTH), whatever the
-   schema (docs/adr/0087, "Amendment (2026-12-25)"). */
-SCE_C_UNUSED static const char sce_payload_refuse_data_too_deep[] =
-    "the event's data opens a container deeper than a JSON text is read to";
+/* `sce_payload_refuse_data_too_deep`, for a container past the depth any JSON text is read
+   to, is the engine's (`sce/engine/payload_depth.h`). */
 SCE_C_UNUSED static const char sce_payload_refuse_missing[] = "is missing from the event's data";
 SCE_C_UNUSED static const char sce_payload_refuse_not_number[] = "is not a number";
 SCE_C_UNUSED static const char sce_payload_refuse_not_whole[] = "is not a whole number";
@@ -789,32 +794,6 @@ SCE_C_UNUSED static inline const char *sce_payload_check_text(const char *text) 
     return (*sce_payload_skip_space(end) == '\0') ? NULL : SCE_PAYLOAD_REFUSE_TRAILING;
 }
 
-/* The bracket of the first container `text` opens inside `depth` others, or NULL when it
-   opens none so deep: the walk `sce_payload_lift_too_deep` describes, over the brackets
-   alone. The refused container stands in exactly `depth` others. */
-SCE_C_UNUSED static inline const char *sce_payload_past_depth(const char *text, uint32_t depth) {
-    uint32_t open = 0u;
-    for (const char *p = text; *p != '\0'; ++p) {
-        if (*p == '"') {
-            ++p;
-            while (*p != '\0' && *p != '"') {
-                p += (*p == '\\' && p[1] != '\0') ? 2 : 1;
-            }
-            if (*p == '\0') {
-                return NULL;
-            }
-        } else if (*p == '{' || *p == '[') {
-            if (open >= depth) {
-                return p;
-            }
-            ++open;
-        } else if ((*p == '}' || *p == ']') && open > 0u) {
-            --open;
-        }
-    }
-    return NULL;
-}
-
 /* The value `name` carries: in the delivery, else in the schema's defaults when
    the decode was given them, else NULL. */
 SCE_C_UNUSED static inline const char *sce_payload_find(const sce_payload_fields_t *fields, const char *name) {
@@ -849,7 +828,7 @@ SCE_C_UNUSED static inline const char *sce_payload_decode(const char *data, sce_
     if (*p == '\0') {
         return SCE_PAYLOAD_REFUSE_NO_DATA;
     }
-    if (sce_payload_past_depth(p, SCE_JSON_MAX_DEPTH) != NULL) {
+    if (sce_engine_payload_past_depth(p, SCE_JSON_MAX_DEPTH) != NULL) {
         return sce_payload_refuse_data_too_deep;
     }
     const char *not_json = sce_payload_check_text(p);
@@ -1963,7 +1942,7 @@ SCE_C_UNUSED static inline void sce_payload_scan_pointer(const char *text, const
    bounded by `depth` walks of the text. */
 SCE_C_UNUSED static inline const char *sce_payload_lift_too_deep(const char *text, uint32_t depth, char *pointer,
                                                                  size_t cap) {
-    const char *const refused = sce_payload_past_depth(text, depth);
+    const char *const refused = sce_engine_payload_past_depth(text, depth);
     if (cap > 0u) {
         pointer[0] = '\0';
     }

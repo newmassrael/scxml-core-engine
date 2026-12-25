@@ -77,6 +77,12 @@
 # first figures of objects that do not hold their engine (docs/adr/0224), so
 # none is compared with what the same machine weighed when it carried one.
 # codec_cbor_map, the one unit measured before, weighed what it was pinned to.
+#
+# CHANGED 2026-12-26: the ENGINE_UNITS of STATIC_MAP, STATIC_MAP_TAKE and
+# STATIC_STATE_ALGORITHM, whose images link payload_depth.c (docs/adr/0224,
+# section 12), as the same test derives them from the sources. No figure
+# changed with them: each is the one last measured, before that unit was, until
+# a commit pins what the gate's next run measures.
 
 # The toolchain the figures are measured with, as `arm-none-eabi-gcc --version`
 # prints its first line: Arm's build of the release the install script pins,
@@ -120,21 +126,21 @@ STATIC_MAP_TEXT=11150
 STATIC_MAP_RODATA=1461
 STATIC_MAP_DATA=0
 STATIC_MAP_BSS=4
-STATIC_MAP_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_MAP_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
 STATIC_MAP_ENGINE_CODE=2230
 
 STATIC_MAP_TAKE_TEXT=10546
 STATIC_MAP_TAKE_RODATA=1319
 STATIC_MAP_TAKE_DATA=0
 STATIC_MAP_TAKE_BSS=4
-STATIC_MAP_TAKE_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_MAP_TAKE_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
 STATIC_MAP_TAKE_ENGINE_CODE=2230
 
 STATIC_STATE_ALGORITHM_TEXT=8982
 STATIC_STATE_ALGORITHM_RODATA=1491
 STATIC_STATE_ALGORITHM_DATA=0
 STATIC_STATE_ALGORITHM_BSS=4
-STATIC_STATE_ALGORITHM_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_STATE_ALGORITHM_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
 STATIC_STATE_ALGORITHM_ENGINE_CODE=2230
 
 CODEC_CBOR_MAP_TEXT=2334

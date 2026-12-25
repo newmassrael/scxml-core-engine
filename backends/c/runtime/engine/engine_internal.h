@@ -7,12 +7,13 @@
  * event loop reads and writes of a machine.
  *
  * Each feature is a unit of its own, reached from a machine only through its
- * tables or its doors: the general walk (general_walk.c), the row walk
- * (row_walk.c), the `<history>` procedures (history.c), the `<parallel>`
- * procedures (parallel.c), isInFinalState, which only a `<parallel>` asks
- * (final_state.c), and the polling of delayed sends (tick.c), over the
- * microstep (microstep.c), the main event loop (main_loop.c) and the reading
- * of cold texts (texts.c), which every machine uses. The units of the
+ * tables, its doors or the reader of its events' data: the general walk
+ * (general_walk.c), the row walk (row_walk.c), the `<history>` procedures
+ * (history.c), the `<parallel>` procedures (parallel.c), isInFinalState,
+ * which only a `<parallel>` asks (final_state.c), the polling of delayed
+ * sends (tick.c), and the depth a delivery's text nests to (payload_depth.c),
+ * over the microstep (microstep.c), the main event loop (main_loop.c) and the
+ * reading of cold texts (texts.c), which every machine uses. The units of the
  * procedures each compile one part of the body. A program none of whose
  * machines names one links none of it, since an archive's member is linked
  * only when a symbol of it is referenced. A procedure is defined in a unit

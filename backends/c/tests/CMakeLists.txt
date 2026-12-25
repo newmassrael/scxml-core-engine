@@ -7268,8 +7268,10 @@ set_tests_properties(c11_integration_event_schema_bytes PROPERTIES
 # kind="event-schema">` sibling next to the importing statechart, which is the
 # same choice the Rust, Go, Kotlin and Python gates make.
 #
-# MCU-clean gate, unchanged by the lift: this target links NO runtime library.
-# `sce/event_payload.h` is header-only for exactly that reason.
+# MCU-clean gate, unchanged by the lift: of the runtime this target links the
+# freestanding engine every machine runs on (docs/adr/0224) and no other
+# library, which is why the reader of `sce/event_payload.h` is header-only but
+# for the one walk the engine holds.
 set(_ESL_FIXTURE_ROOT "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/event_schema")
 sce_c_integration_generation(_ESL "${_ESL_FIXTURE_ROOT}/statechart_lifted.scxml"
     INPUT_ROOT "${_ESL_FIXTURE_ROOT}")

@@ -254,16 +254,17 @@ target_include_directories(sce_c_runtime
 # docs/adr/0224: Appendix D's procedures, compiled once for a program however
 # many machines it holds, over the tables each machine's file carries
 # (`sce/engine/tables.h`, `sce/engine/engine.h`), the main event loop they
-# run under (`sce/engine/loop.h`), and the one body every cold text of a
-# machine is read through (`sce/engine/texts.h`). Freestanding and
+# run under (`sce/engine/loop.h`), the one body every cold text of a
+# machine is read through (`sce/engine/texts.h`), and the one walk that finds
+# how deep a delivery's text nests (`sce/engine/payload_depth.h`). Freestanding and
 # allocation-free (docs/adr/0110, D1), so it is no requirement a machine states
 # but part of the tier every machine is compiled against: `sce_c_runtime`
 # links it, and so does every target `sce_c_link_runtime` links.
 #
 # One unit for each feature a document may use (the general walk, the row
 # walk, the <history> and the <parallel> procedures, isInFinalState, the
-# polling of delayed sends), each reached only through the tables or the door
-# that names it, so an archive's member a program names nothing of is not
+# polling of delayed sends, the depth of an event's typed data), each reached
+# only through the tables, the door or the reader of data that names it, so an archive's member a program names nothing of is not
 # linked, and a linked member holds nothing its program does not reach
 # (docs/adr/0224, the amendment of 2026-12-14), whether or not the consumer's
 # `--gc-sections` collects what `-ffunction-sections` separates. Its headers are the
@@ -279,6 +280,7 @@ add_library(sce_c_engine STATIC
     engine/history.c
     engine/parallel.c
     engine/final_state.c
+    engine/payload_depth.c
 )
 add_library(SCE::sce_c_engine ALIAS sce_c_engine)
 target_include_directories(sce_c_engine
@@ -329,8 +331,10 @@ target_link_libraries(sce_seam_runtime_c INTERFACE sce_forge_runtime_c)
 # ── Tier 2: sce_c_base (STATIC — freestanding helpers) ──────────
 # ⚠ The typed `_event.data` lift is NOT here. `sce/event_payload.h` is
 # header-only on purpose: it is part of a machine's freestanding core
-# (docs/adr/0110, D1), and the one thing it does not do itself, reading a real
-# number out of text, it hands to the seam the text unit below defines.
+# (docs/adr/0110, D1). Two things it does not do itself: reading a real number
+# out of text, which it hands to the seam the text unit below defines, and
+# finding how deep a delivery's text nests, which it asks of the engine above
+# (`sce/engine/payload_depth.h`).
 add_library(sce_c_base STATIC base/dom.c)
 target_link_libraries(sce_c_base PUBLIC sce_c_runtime)
 set_target_properties(sce_c_base PROPERTIES

@@ -1513,6 +1513,11 @@ mod tests {
             sentences += 1;
         }
         assert!(sentences >= 30, "the payload reader's sentences were read");
+        // The one sentence the engine holds and not this header (docs/adr/0224,
+        // section 12) is held to the bound where the header reads its size.
+        assert!(PAYLOAD.contains(
+            "SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_data_too_deep)"
+        ));
         let mut own = 0;
         for line in REQUEST
             .lines()
