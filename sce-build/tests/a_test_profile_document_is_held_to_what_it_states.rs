@@ -1422,6 +1422,32 @@ fn a_test_components_page_shows_its_profile() {
     }
 }
 
+/// The page of the document of the profile at `path`.
+fn page_of(path: &str) -> String {
+    let name = path.rsplit('/').next().expect("a path names a file");
+    let parsed = parse_forge_with_imports(&read(&fixture(path)), label(name))
+        .unwrap_or_else(|e| panic!("{path} parses: {e:?}"))
+        .unwrap_or_else(|| panic!("{path} is a forge document"));
+    sce_build::forge::pseudo::render(&parsed.document)
+        .unwrap_or_else(|e| panic!("{path} renders: {e:?}"))
+}
+
+/// The page of a suite says every line the suite writes, the codecs it binds
+/// among them: a page that leaves one out is signed for a document nobody saw.
+#[test]
+fn a_suites_page_shows_the_codecs_it_binds() {
+    let page = page_of("codec_message/codec_message_suite.scxml");
+    for line in [
+        "codec-binding Frame ttcn3-module frame_types canonical",
+        "codec-binding Ping ttcn3-module frame_types",
+    ] {
+        assert!(
+            page.lines().any(|on_the_page| on_the_page.trim() == line),
+            "`{line}` is not on the page:\n{page}"
+        );
+    }
+}
+
 fn options() -> ForgeCompileOptions {
     ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),

@@ -3685,8 +3685,9 @@ fn render_test_case(m: &TestCaseModel) -> Vec<Node> {
     out.nodes
 }
 
-/// A test suite (§11.8): its feature model, its module parameters, and its
-/// test cases in run order, each with its guard and its selection.
+/// A test suite (§11.8): its feature model, its module parameters, its test
+/// cases in run order, each with its guard and its selection, and each codec
+/// message type it binds to a consumer's module (docs/adr/0102, section 1.3).
 fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3714,6 +3715,14 @@ fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
                 let _ = write!(line, " requires {}", text(requires));
             }
             out.line(&line);
+        }
+        for binding in &m.codec_bindings {
+            let canonical = if binding.canonical { " canonical" } else { "" };
+            out.line(&format!(
+                "codec-binding {} ttcn3-module {}{canonical}",
+                text(&binding.codec_type),
+                text(&binding.ttcn3_module)
+            ));
         }
     });
     out.nodes
