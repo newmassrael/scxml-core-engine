@@ -5,4 +5,4 @@
 {"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_request","value":{"job":"7"}}}
 {"kind":"unsent","unsent":{"at":"0","port":"sut","type":"job_request","value":{"job":"7"}}}
 {"kind":"record","record":{"at":"0","component":"mtc","duration_us":"1000000","kind":"timer-started","timer":"deadline"}}
-{"at":"0","crossings":"0","failure":{"class":"adapter-failed","detail":"the link took no more octets","system_port":"sut"},"kind":"end","lost":"0","outcome":"failed","records":"4","unsent":"1"}
+{"at":"0","crossings":"0","failure":{"class":"adapter-failed","detail":"the program has no permission to send on the interface","system_port":"sut"},"kind":"end","lost":"0","outcome":"failed","records":"4","unsent":"1"}

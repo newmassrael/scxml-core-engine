@@ -1,6 +1,7 @@
 # ADR 0247 — A test manager runs a suite's program by one request and frames on its standard streams, and a run that does not say how it ended is a failure of the test system
 
-- Status: Accepted (2026-12-26); the consumers' answers of 2026-12-25 are worked in, and listed at the end
+- Status: Accepted (2026-12-26); the answers of the consumers and of the first adapter's author, of 2026-12-25, are
+  worked in and listed at the end
 - Date: 2026-12-25
 - Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
   `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
@@ -351,10 +352,10 @@ The classes are closed. What a class cannot say, its `detail` does, in the words
 |---|---|---|
 | `upper-tester-unreachable` | the adapter | the upper tester did not answer, so the case cannot start |
 | `upper-tester-lost` | the adapter | the connection to the upper tester broke before the test case ended |
-| `test-link-unavailable` | the adapter | a link to the system under test cannot be opened: the address is in use, the connection is refused, there is no such interface |
+| `test-link-unavailable` | the adapter | a link to the system under test cannot be opened, and the test bed is why: the address is in use, there is no such interface, no route or no permission; or, before the test case has started, the connection is refused |
 | `recorder-failed` | the adapter | the part of the test bed that records the octets failed, while it recorded or as it closed |
 | `observation-incomplete` | the adapter | some of what it was to observe is lost: a buffer of the system or its own was full. What the run did not see may have happened, so the absence of a message can no longer be judged |
-| `adapter-failed` | the adapter | any other failure of the adapter |
+| `adapter-failed` | the adapter | any other failure of the adapter, among them a message that asks it for something it does not know |
 | `adapter-missing` | the runtime | the program has no adapter for the test case |
 | `trace-unfit` | the runtime | the trace to replay is not one of the test case: another suite's, another case's, or with an input that does not fit it (`docs/SCE_TTCN3_LANE.md` §10.2) |
 | `frames-not-taken` | the runtime | the manager did not read, and the bound was reached (D9) |
@@ -364,9 +365,25 @@ The classes are closed. What a class cannot say, its `detail` does, in the words
 "Upper tester" and "lower tester" are the words of ISO/IEC 9646 for the two sides of any protocol's test bed. No class
 names what the link carries.
 
-**That the system under test closes the link is an input, not a failure.** The adapter hands the run the message the
-suite declares for it on the port; where the suite declares none it hands it nothing, and the timers of the test case
-judge the silence.
+**What the system under test does to a link is its behaviour; what the test bed cannot do is a failure.** While the
+test case runs, whatever the peer or its host answers on a link is behaviour of the system under test: a close, a
+reset, a refusal, or nothing at all. It reaches the test case as the message the suite declares for it on the port;
+where the suite declares none, as silence, which the timers of the test case judge. What the test bed itself cannot do
+is a failure of the test system: its address is taken, it has no route or no permission, its interface is gone. An
+adapter asks who said no, its own side or the other. So:
+
+- **A send to a link the system under test has closed is no failure.** The adapter has taken the message, so `send`
+  answers without a failure and the `crossing` stands, which says no more than that (D8). That it did not go out, the
+  recording knows. The run goes on to the verdict the system under test has earned; a failure here would put down to
+  the test bed what the system under test did.
+- **A peer that does not read is no failure.** The adapter keeps what it was handed until the link takes it or the run
+  is over.
+- **A link that is opened in the middle of a run and refused by the peer is no failure.** The test case has had the
+  system under test listen, and it does not. An address of the test bed's own that is taken at that moment is one.
+- **A link that is refused before the test case has started is one**, `test-link-unavailable`: there is no test case
+  yet that could judge it, and nothing to be tested.
+- **What the connection to the upper tester does is one**, whoever ends it. The upper tester is a part of the test
+  system, also where it runs beside the system under test.
 
 **The system adapter, whole.** This is what the author of an adapter writes in Rust; each other runtime has the same
 calls in the way of its language.
@@ -387,9 +404,23 @@ pub struct TestBed {
 
 pub struct TestBedPort {
     pub system_port: String,
-    /// The module parameters the `<sce:map>` of the port names, and their
-    /// values (D12).
+    /// The port of the component that is mapped to it.
+    pub component_port: Endpoint,
+    /// The message types an input on it may have: the `in` list of its type.
+    pub inputs: Vec<PortMessage>,
+    /// The message types the test case may send on it: the `out` list.
+    pub outputs: Vec<PortMessage>,
+    /// What its `<sce:map>` hands over with it, by name (D12): the values of
+    /// the module parameters it names, and the values it fixes itself.
     pub values: ModuleParameters,
+}
+
+pub struct PortMessage {
+    /// The name of the type, as a `Crossing`, the test log and a trace give it.
+    pub type_name: String,
+    /// Whether it crosses as octets, as a message of a codec type does, or as
+    /// a value.
+    pub as_octets: bool,
 }
 
 pub trait SystemAdapter: Send {
@@ -420,8 +451,8 @@ pub enum Clock {
     /// The run itself, which goes to the next instant at which something can
     /// happen.
     Virtual,
-    /// The clock of the machine. `utc_us` is the UTC at which NOW was 0, in
-    /// microseconds since 1970-01-01T00:00:00Z.
+    /// The monotonic clock of the machine, at its own pace. `utc_us` is the UTC
+    /// at which NOW was 0, in microseconds since 1970-01-01T00:00:00Z.
     Real { utc_us: u64 },
 }
 
@@ -432,6 +463,9 @@ impl RealClock {
     /// Reads the monotonic clock, whose reading is NOW = 0, and directly after
     /// it the wall clock.
     pub fn start() -> RealClock;
+    /// The same clock from two readings its owner has already taken: of the
+    /// monotonic clock, which is NOW = 0, and the UTC of that moment.
+    pub fn from_readings(zero: std::time::Instant, utc_us: u64) -> RealClock;
     /// What the adapter's `start` answers.
     pub fn clock(&self) -> Clock;
     /// NOW: the instant of an input that has just arrived.
@@ -459,17 +493,22 @@ pub enum AdapterFailure {
 
 impl Stop {
     /// Calls `wake` once: on the thread that raises the stop, after it is
-    /// raised, or here where it is raised already.
-    pub fn on_stop(&self, wake: impl FnOnce() + Send + 'static);
+    /// raised, or here where it is raised already. Dropped, the handle takes
+    /// the call back, and what `wake` holds is dropped with it; a call that is
+    /// being made on another thread is waited for.
+    pub fn on_stop(&self, wake: impl FnOnce() + Send + 'static) -> StopCallback;
 }
+
+#[must_use = "the call is taken back when the handle is dropped"]
+pub struct StopCallback { /* the stop, and the place of the call in it */ }
 ```
 
 | Call | When | What it does and answers | What a failure of it does |
 |---|---|---|---|
-| the factory | once for a `run` that replays no trace, when every value is judged and before the test case starts | opens the links, reaches the upper tester, starts what it needs, and answers the adapter. It may wait | the test case never started: the `end` has no `started` before it and no `at`. There is no adapter to close, so the factory itself ends what it had opened and started |
-| `start` | once, directly before the first round | begins to observe and, as its last act, starts the clock: `NOW` is 0 there. It answers what moves the clock. It may wait before it starts the clock | the same; the adapter is closed |
-| `send` | in a macrostep, for each message sent on a mapped port, directly after its `message-sent` | takes the message, which is then the adapter's to deliver, and answers without waiting for the peer | the message is `unsent` (D8), as is each one sent after it in the macrostep, which the adapter is not handed; the run ends at the next boundary of a round |
-| `next_input` | when no branch can fire at `NOW` | says when the next input is. `until` is the instant of the next timer or of the guard, none where neither runs. **On a real clock it waits** until an input arrives, `until` has come or the stop is raised, and answers the instant the input arrived at, or none. On a virtual clock it waits for nothing and answers the instant of its next input whatever `until` is, or none where no more will come | the run ends there |
+| the factory | once for a `run` that replays no trace, when every value is judged and before the test case starts | opens the links that can be open by then, reaches the upper tester, starts what it needs, and answers the adapter. It may wait | the test case never started: the `end` has no `started` before it and no `at`. There is no adapter to close, so the factory itself ends what it had opened and started |
+| `start` | once, directly before the first round | starts the clock: `NOW` is 0 there. Only then does it let what arrives be read, since each arrival is stamped by the clock. It answers what moves the clock. It may wait before it starts the clock, and not after | the same; the adapter is closed |
+| `send` | in a macrostep, for each message sent on a mapped port, directly after its `message-sent` | takes the message, which is then the adapter's to deliver, and answers without waiting for the peer | the message is `unsent` (D8), and so is each one sent after it, which the adapter is not handed; the run ends at the next boundary of a round |
+| `next_input` | when no branch can fire at `NOW` | says when the next input is. `until` is the instant of the next timer or of the guard, none where neither runs. **On a real clock it waits** until an input arrives, `until` has come or the stop is raised, and answers the instant the input arrived at, or none. That instant may be before `NOW`. On a virtual clock it waits for nothing and answers the instant of its next input whatever `until` is, or none where no more will come | the run ends there |
 | `take_inputs_due` | at the start of each round | answers every input that arrived at or before `now`, in the order of arrival, each with its system port. It does not wait: on a real clock `now` has come | the run ends there |
 | `close` | once for every adapter that was made, however its run ended, before `end` is written | closes the links, ends the processes it started (D13), completes its recording. It may wait | it outranks a verdict and a stop. Where the run had failed already, the first failure stands and this one goes to the standard error |
 
@@ -481,11 +520,31 @@ What holds for all of them:
 - `Crossing`, `Instant` and `ModuleParameters` are the runtime's as they are today: a message of an event schema
   crosses as its value and one of a codec type as its octets, an `Instant` is microseconds of `NOW`, and a value is
   read by the parameter's name.
+- A link may be opened in the middle of a run. A tester that connects can do so only once the test case has had the
+  system under test listen. `send` does not wait for it: an adapter that would have to wait, for a link to open or for
+  a peer to read, has a thread that writes. Where the test bed is why the link cannot be opened,
+  `test-link-unavailable` is the answer to the next call, and a `crossing` may already stand for a message that never
+  left (D8).
+- What had arrived before the clock started has no instant. On a stream it is handed over as an input at 0, since a
+  stream that loses its beginning can no longer be divided into messages. A datagram is not of this test case and is
+  dropped. A recorder keeps it, where there is one, and nothing the adapter was to observe is lost by it.
+- An input is taken at the instant it arrived at, or at `NOW` where that is later. An adapter that has answered none,
+  since `until` had come, may read directly after it an input that arrived just before; its next answer is then an
+  instant that has passed, and `NOW` does not go back. Its `message-detected` and its `crossing` have the `at` of the
+  round that takes it.
+- What the adapter sent itself is no input. A multicast group is heard on the machine that sends to it too, and an
+  adapter leaves out what comes from its own sockets.
+- The address of a peer has no place of its own, where TRI has a `SUTaddress` beside each message (-5, 5.5.3.1,
+  5.5.3.4). Where one port has several peers, the address is a part of the message's type, which a template can then
+  match, or each peer has a port.
 - A failure that arises between two calls is the answer to the next one. The run asks at every round and waits in one
   place alone, so TRI's `triSAErrorReq` needs no second way in; a wait is ended by a failure as it is by an input. An
   adapter that holds inputs and a failure hands over the inputs first.
 - Whenever the adapter has answered, but for a `send` and for `close`, the run looks for the stop before it looks at
   the answer. An adapter that is woken by a stop may answer anything, at once.
+- An adapter may register a call with the stop for each wait it goes into, however short, and drops the handle when
+  the wait is over. The handle is what `std::stop_callback` is in C++. A call that could not be taken back would keep
+  the socket it holds, and the port with it, for as long as anyone holds the stop.
 - After a failure the only call left is `close`.
 - A panic is no answer. It ends the run as `program-fault`, and the adapter is dropped and not closed.
 
@@ -494,13 +553,13 @@ They stand where TRI has `triExecuteTestCase` and `triMapParam` (the factory and
 5.5.2.3, 5.5.3.1, 5.5.3.4, 5.5.2.6).
 
 **Which end a run has when it could have two.** The first cause stands, and the run looks in one order. A failure of a
-send, or a frame that found no room, is kept while the macrostep runs to its end. At the boundary of a round the run
-asks first for such a failure, then whether the test case ended, then for a stop: a test case that ended with a
-message its adapter could not send did not have the exchange its verdict is about, so the failure outranks the
-verdict. When the adapter has answered, the run asks for the stop before it looks at the answer, a failure included.
-Last, once the run is over, the adapter is closed, and a failure of its close outranks a verdict as well: a recorder
-that lost the capture as it closed has failed. It outranks a stop too, since the manager knows that it asked for the
-stop and does not know that the bed is broken.
+send, or a frame that found no room, is kept until the next boundary of a round. There the run asks first for such a
+failure, then whether the test case ended, then for a stop: a test case that ended with a message its adapter could
+not send did not have the exchange its verdict is about, so the failure outranks the verdict. When the adapter has
+answered, the run asks for the stop before it looks at the answer, a failure included. Last, once the run is over, the
+adapter is closed, and a failure of its close outranks a verdict as well: a recorder that lost the capture as it
+closed has failed. It outranks a stop too, since the manager knows that it asked for the stop and does not know that
+the bed is broken.
 
 **What the log holds.** A failed run is what a stopped run is (§12.4): the records written so far and the `NOW` it
 stands at. It is no test log, which states a verdict. Its last record is `test-case-ended` only where the failure came
@@ -521,7 +580,10 @@ adapter invents**: a manager would meet strings it has no answer for; `adapter-f
 form of that, and a class met often enough is added with the next version. **A failure that lets the run go on**: the
 consumers have no case worth finishing without its recording, and a run whose observation has a hole can only end in a
 verdict nobody may believe. **An adapter that is asked again and again in short steps** instead of being told `until`:
-each step is a round in which nothing happens, and the length of a step is a guess between load and lateness.
+each step is a round in which nothing happens, and the length of a step is a guess between load and lateness. **A
+`send` that fails wherever its message did not go out**: simpler for an adapter to say, and a system under test that
+closes its link in the wrong place would never be judged for it. **A call of the stop that stays registered**, with
+the advice to hold only weak handles in it: whoever forgets it finds the port taken in the next test case.
 
 ### D7. The rule of the reader
 
@@ -589,25 +651,34 @@ the two documents together:
 
 **A message the adapter did not take has not crossed.** An output crosses when the adapter's `send` has answered
 without a failure, and its `crossing` is written then. Where the answer is a failure an `unsent` stands in its place,
-with the message as it would have crossed. The messages the test case sends after it in the same macrostep are
-`unsent` as well, and no adapter is handed them: a system under test that got the second and not the first would have
-seen an exchange no test case describes. The records are as they were, since a `message-sent` says what the test case
-did (P6), and it did send. So a reader tells the cases apart by the frame directly after a `message-sent`:
+with the message as it would have crossed. The messages the test case sends after it, until the run ends at the next
+boundary of a round, are `unsent` as well, and no adapter is handed them: a system under test that got the second and
+not the first would have seen an exchange no test case describes. The records are as they were, since a `message-sent`
+says what the test case did (P6), and it did send. So a reader tells the cases apart by the frame directly after a
+`message-sent`:
 
 - a `crossing`: the adapter took the message;
 - an `unsent`: it did not (the exchange `cannot_send_in_the_middle_of_a_run`);
-- neither: the message went to another component; or it is the last line of a stream that was cut, and nothing is
-  known of it.
+- neither: the message went to another component; or its codec or its port refused it, and the run ends with the
+  verdict `error`; or it is the last line of a stream that was cut, and nothing is known of it.
 
-The trace holds the crossings alone, so it says nothing false of the wire, and it still replays to the same point. A
+The trace holds the crossings alone, so nothing the adapter did not take, and it still replays to the same point. A
 replay is driven by the inputs of a trace; its outputs are not delivered (§12.4), and the test case makes its messages
 again from its documents. The player takes every message, so the replay writes the records of the failed run up to its
 end and goes on from there. Nothing compares the outputs of such a trace with another's: the check of ADR 0102 section
 2.5 is of two runs whose logs agree, and a failed run has none.
 
-A crossing says that the adapter took a message and not that the system under test got it. Where a link takes the
-octets later than `send` answers, and cannot, the adapter says so at its next call. And an `unsent` does not say that
-no octet left, since a send may fail half way. What was on the wire, the recording of the wire says.
+A crossing says that the adapter took a message and not that the system under test got it. A message may never leave
+after its `crossing` was written: the system under test had closed the link, or refused the one that was to be opened
+for it, and the run goes on (D6); or the test bed itself could not send it, which is then the answer to the adapter's
+next call. And an `unsent` does not say that no octet left, since a send may fail half way. What was on the wire, the
+recording of the wire says.
+
+**The frames and such a recording are paired by their order.** On each system port the crossings and the unsent
+messages stand in the order of the sends the adapter was handed and of the inputs it handed over, so a recorder that
+counts both on each port names the frame each belongs to. Of the unsent messages of a stream the adapter was handed
+the first alone, and a reader who pairs the two passes over the rest. No frame holds what a link adds to a message or
+how it divides one: an octet of the wire that is no part of the message is the recording's.
 
 A run that was stopped or failed has a trace too, of what crossed until then, and so has a run whose process died, up
 to the last whole line. Replayed, each is the same run as far as that one went; what follows is the replay's own.
@@ -683,9 +754,11 @@ into one that is not.
 ### D10. The clock is stated once, and an arrival says nothing of an instant
 
 `started` says `clock`: `real` where `NOW` follows the machine's clock, `virtual` where the run moves it itself
-(`docs/SCE_TEST_PROFILE.md` §3.3). The adapter says which as it starts the clock, the last act of its `start` (D6),
-since only it knows whether it waits: a trace player is `virtual`, and an adapter of a real link `real`. It has no
-default, because an adapter that forgot to say would be given the wrong rule of D9.
+(`docs/SCE_TEST_PROFILE.md` §3.3). The adapter says which as it starts the clock, in its `start` (D6), since only it
+knows whether it waits: a trace player is `virtual`, and an adapter of a real link `real`. It has no default, because
+an adapter that forgot to say would be given the wrong rule of D9. There is no third: a clock of a host's own that
+goes at another pace than the machine's is not offered, since an adapter waits by the machine's clock, and its wait
+for `until` would not end at `until`.
 
 Every instant in a frame is `NOW` of the run, in microseconds since the test case started, as in the log. From it a
 manager may conclude how far apart two events of one run were, as the run saw them. It may conclude nothing from when
@@ -696,14 +769,16 @@ a virtual clock not even that a long run took long.
 1970-01-01T00:00:00Z as POSIX time counts them. That is the unit of `at`, so a manager lays an event of the run beside
 a packet capture taken at the same time by adding two numbers. Whoever owns the run's clock reads it, and that is the
 adapter: it reads the monotonic clock that `NOW` counts from and directly after it the wall clock, which `RealClock`
-does for every adapter that keeps one. The anchor does not promise:
+does for every adapter that keeps one. A host that runs several test cases in its own process by one clock (ADR 0242)
+gives `RealClock` its reading of the moment that is 0 and the UTC of the same moment. The anchor does not promise:
 
 - that the sum stays the UTC. `NOW` follows the monotonic clock, so a wall clock that is set or corrected during the
   run parts from it, and nothing in the stream says so;
 - that it agrees with a capture taken on another machine, whose wall clock is that machine's;
 - more than two readings one after the other can: what passes between them is its error;
 - when the octets were on the wire. An `at` is when the run took a message or handed it over, after the link did the
-  one and before it did the other.
+  one and before it did the other. What had arrived on a stream before the clock started has the `at` 0, and the
+  capture shows it earlier.
 
 On a virtual clock there is no such instant, and the member is absent, which the schema holds. A manager that wants a
 date for such a run takes its own.
@@ -745,6 +820,7 @@ A manager can only show what a document states, so the documents gain:
 | | `value` becomes optional | a parameter with none has to be given one by whoever runs a test case that reads it |
 | | `secret="true"`, optional | D4; refused beside a `value` |
 | `<sce:map>` of a `test-configuration` | `module-parameters="device_address access_key"`, optional | the module parameters handed to the system adapter with this port: the `param` of a TTCN-3 `map` statement |
+| `<sce:map-param>`, a child of `<sce:map>` | `id="opens_the_link" type="bool" value="true"`, any number | a value the document fixes and hands to the system adapter with this port: a `param` that is a literal |
 
 A document that has nothing to say in one of the texts leaves the attribute out: an empty `sce:suite-version` or
 `description` is refused, so no reader is shown a blank for a word.
@@ -755,9 +831,35 @@ values are module parameters the test management supplies (-6, 6.1.1.1). The two
 frame are read off the documents: what its components declare, and what its configuration's maps name. An adapter's
 factory is given the values of the second list for the test case it is made for, each with its port, and no other.
 
+**What a document fixes is no module parameter.** Which side opens a link, or how long a message of it may be, belongs
+to the test case: with another value it is another test. Written as a module parameter it would be a field somebody
+could fill in wrong. An `<sce:map>` cannot say a value today, so it gains a child for each:
+
+```xml
+<sce:map component="peer" port="link" system-port="link" module-parameters="device_address">
+  <sce:map-param id="opens_the_link" type="bool" value="true"/>
+  <sce:map-param id="longest_message" type="uint32" value="4096"/>
+</sce:map>
+```
+
+`<sce:map-param>` has the three attributes of `<sce:module-parameter>`, and its type and its literal are held to the
+same rules (`docs/SCE_TEST_PROFILE.md` §11.8). The build refuses a literal that is none of its type, a type no module
+parameter may have, and an `id` the same map hands over already, by its list or by another child. Two test cases that
+differ in such a value have two configurations, as they would if they mapped other ports. The adapter reads both kinds
+from the one `values` of its port, since what a TTCN-3 `map` hands over is one list too (`paramList` of `triMapParam`,
+-5, 5.5.2.3).
+
+A `describe` does not list the fixed values. No manager can give one, so a request that names one is refused as it is
+for any name the suite does not declare (`module-parameter`, `unknown`), and none decides anything by it. What it says
+to a person, the `description` of the test case can say. A frame can still gain them within the version (D2), where a
+name it once had could not be taken away.
+
 *Not chosen.* **A kind of parameter apart for the test bed**: two declarations and two readers for one thing, and a
 value that a component and the adapter both need would have to be declared twice. **Adapter options in the request**,
-which the program would pass on unread: nobody could describe them, judge them or ask for them.
+which the program would pass on unread: nobody could describe them, judge them or ask for them. **A fixed value as an
+attribute of text**, one string for all of them: the adapter would find the mistake of a document in the middle of a
+run, and each would have a grammar of its own. **Attributes SCE knows**, for the side that opens a link among them:
+words of one kind of link, in a language that has none.
 
 ### D13. What an adapter starts ends with its run
 
@@ -809,6 +911,9 @@ it is read, and a program that dies has not written the last one.
 "A codec or adapter failure" is gone from the list: the codec's is named where it belongs, and the adapter's is not a
 verdict.
 
+**§11.6** says of `<sce:map>` that it hands the system adapter values with the port: those of the module parameters
+`module-parameters` names, and those its `<sce:map-param>` children fix (D12).
+
 **§12.4** says, in place of the sentence that ends a test case with `error` where a value is missing or no adapter is
 given:
 
@@ -817,7 +922,8 @@ given:
 > does not fit it, has no verdict: the test system failed before it started. The adapter starts the clock of the run
 > as the test case starts, and says what moves it. In step 4 the run tells it the instant of the next timer expiry or
 > of the guard, and an adapter on a real clock waits there, and nowhere else, until an input arrives or that instant
-> has come.
+> has come. It may answer an instant before `NOW`, of an input read late; `NOW` stays where it is, and the input is
+> taken, and recorded, at it.
 
 and, after "A stop from outside":
 
@@ -829,8 +935,9 @@ and, after "A stop from outside":
 > test case ended, where the adapter was handed a message. A message whose send failed has its `message-sent` and did
 > not cross, and no message is handed to the adapter after it. A failed run is the lines and the records written so
 > far, the `NOW` it stands at and the failure. It has no verdict and its records are no test log, where the failure
-> came as the adapter closed as well, after the `test-case-ended`. An adapter whose system under test closes the link
-> hands the run what the suite declares for it, or nothing.
+> came as the adapter closed as well, after the `test-case-ended`. What the system under test or its host does to a
+> link, a close, a reset, a refusal or silence, is no failure: it reaches the test case as the input the suite
+> declares for it, or as none, and a message sent to a link it has closed has crossed.
 
 **§12.5** says of a runtime whose storage of records is bounded (C11) that a record past the bound ends the run as a
 failure of the test system, where it ends it with `error` today. **ADR 0091 section 4** no longer says that `error`
@@ -871,10 +978,13 @@ Each step is one landing or a few, and is done when its test is green.
    crossed and each message that was not taken to the record directly before it (D8), and the records and crossings of
    each verdict to the log and the record the corpus holds of the same case.
 2. **The documents** (D12): the forms in `schemas/sce-forge-ext.xsd`, the parser and the TTCN-3 export, with the
-   refusals (a `secret` beside a `value`, a map that names no declared parameter, an empty version, an empty
-   description of a parameter and of a test case), and the tables each backend's suite unit prints: the version,
-   descriptions, types, the two lists, the source-hash. *Test:* a refused fixture for each refusal, and the documents
-   of the `bench_suite` that the exchanges describe and run.
+   refusals (a `secret` beside a `value`, a map that names no declared parameter, a value a map fixes that is none of
+   its type or whose `id` the map hands over already, an empty version, an empty description of a parameter and of a
+   test case), and the tables each backend's suite unit prints: the version, descriptions, types, the two lists, the
+   source-hash, and for each port a test case maps the port of its component, the message types of its two lists and
+   the values its map fixes. The fixed values belong here and not later, since the `TestBedPort` of step 3 is filled
+   from these tables. *Test:* a refused fixture for each refusal, and the documents of the `bench_suite` that the
+   exchanges describe and run.
 3. **The Rust runtime**: the adapter of D6, whole, and `TestCaseEnd`'s third end, with the texts of "What the profile
    says after this" in the same commit; the judgement of whole values, all at once; the recorder's sink; `RealClock`
    and `Stop::on_stop`; `--managed` beside the runner's command line. The digest of the runtime's sources that
@@ -882,7 +992,10 @@ Each step is one landing or a few, and is done when its test is green.
    exchanges name is started for each exchange a suite writes, fed its `stdin.jsonl` and compared with its
    `stdout.jsonl`, all but the members of D3 that are a backend's or a day's own; an adapter that prints on the
    standard output, or starts a child that does and that reads its standard input, leaves the stream whole; an input
-   that arrives while a timer runs is taken at its instant and not at the timer's; a run whose manager is killed ends.
+   that arrives while a timer runs is taken at its instant and not at the timer's, and one that is read after `until`
+   was answered, at `NOW`; a message sent to a link the peer has closed, and one to a link the peer refuses in the
+   middle of a run, leave the test case to its verdict; a call of the stop that was taken back is not made, and what
+   it held is gone; a run whose manager is killed ends.
 4. **The example of a manager**, a program under `examples/` that uses no SCE library: it describes, asks for the
    values, checks, runs the selected cases one process each, stops them, ends the group of each (D13), writes a log
    and a trace for each, and prints a table of the three ends. *Test:* its reader is given every exchange, those of a
@@ -914,3 +1027,18 @@ They brought three things more. A run on a real clock has to be laid beside a pa
 of D10. A program that is killed leaves the processes its adapter started: D13. And the draft let a reader ignore a
 member that was added while the schema of a frame refused one: the schema is open now, and D2 says why there is still
 one source.
+
+The author of the first adapter then held the trait of D6 against it, on 2026-12-25: an adapter with several links,
+threads that receive and a port that steers them. It was read against the trait and not yet built on it. The answers
+to what was asked:
+
+- The wait until `until` ends its polling, which goes in steps of 5 ms today since it is told no instant.
+- One adapter with several links fits every call. What it was made for did not: a `TestBedPort` said neither the types
+  of its messages nor the port of its component, and a document could not fix a value (D6, D12).
+- One monotonic clock is enough for all the links of one machine.
+
+It asked for three changes of the trait, which are made: the port as above, a `RealClock` from readings already taken,
+and a call of the stop that can be taken back. The rest are rules the text left open or had wrong, a send to a link
+the system under test has closed first among them, which would have ended as a failure of the test system. One wish is
+not taken. A test case that asks the adapter for something it does not know ends as `adapter-failed` and not with the
+verdict `error`: the adapter cannot tell a suite that is wrong from an adapter that is older than it.
