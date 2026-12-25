@@ -68,6 +68,7 @@ import com.sce.integration.static_datamodel.static_list.StaticListStateMachine
 import com.sce.integration.static_datamodel.static_list_assign.StaticListAssignStateMachine
 import com.sce.integration.static_datamodel.static_list_index.StaticListIndexStateMachine
 import com.sce.integration.static_datamodel.static_optional.StaticOptionalStateMachine
+import com.sce.integration.static_datamodel.static_optional_list_payload.StaticOptionalListPayloadStateMachine
 import com.sce.integration.static_datamodel.static_optional_record.StaticOptionalRecordStateMachine
 import com.sce.integration.static_datamodel.static_optional_widened.StaticOptionalWidenedStateMachine
 import com.sce.integration.static_datamodel.static_overflow.StaticOverflowStateMachine
@@ -1889,6 +1890,28 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_composed_payload"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A list of a payload that may be absent is measured, indexed and walked where
+    // a test proves it present, a loop inside a loop over it included: a list of
+    // numbers, of texts and of records, and one each element of a list holds. An
+    // absent list and an empty one are two values, and one past its bound is
+    // refused whole (docs/adr/0055, section 3; docs/adr/0086, section 6).
+    @Test
+    fun staticOptionalListPayloadWalksAListThatMayBeAbsentWhereItIsProven() {
+        val sm = StaticOptionalListPayloadStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_optional_list_payload"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },

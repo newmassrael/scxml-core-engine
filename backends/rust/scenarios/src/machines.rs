@@ -427,6 +427,7 @@ scenarios! {
     "static_open_frames" => static_open_frames_sm::{StaticOpenFramesPolicy, StaticOpenFramesPersist} % StaticOpenFramesOpen;
     "static_open_frames_wide" => static_open_frames_sm::{StaticOpenFramesPolicy, StaticOpenFramesPersist} % StaticOpenFramesOpen;
     "static_optional" => static_optional_sm::{StaticOptionalPolicy, StaticOptionalPersist};
+    "static_optional_list_payload" => static_optional_list_payload_sm::{StaticOptionalListPayloadPolicy, StaticOptionalListPayloadPersist};
     "static_optional_record" => static_optional_record_sm::{StaticOptionalRecordPolicy, StaticOptionalRecordPersist};
     "static_optional_widened" => static_optional_widened_sm::{StaticOptionalWidenedPolicy, StaticOptionalWidenedPersist};
     "static_overflow" => static_overflow_sm::{StaticOverflowPolicy, StaticOverflowPersist};

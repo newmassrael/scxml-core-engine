@@ -78,6 +78,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_list_assign"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_list_index"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_optional"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_optional_list_payload"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_optional_record"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_optional_widened"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_overflow"
@@ -1569,6 +1570,37 @@ func TestAComposedPayloadIsReadAtAnyDepthAndRefusedWholeOutsideItsType(t *testin
 		"first_maybe": func() any { return optionalJSON(policy.FirstMaybe()) },
 		"late":        func() any { return policy.Late() },
 		"refusals":    func() any { return policy.Refusals() },
+	}))
+}
+
+// A list of a payload that may be absent is measured, indexed and walked where a test
+// proves it present, a loop inside a loop over it included: a list of numbers, of
+// texts and of records, and one each element of a list holds. An absent list and an
+// empty one are two values, and one past its bound is refused whole (docs/adr/0055,
+// section 3; docs/adr/0086, section 6).
+func TestAListThatMayBeAbsentIsWalkedWhereItIsProvenPresent(t *testing.T) {
+	policy := static_optional_list_payload.NewStaticOptionalListPayloadPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	replay(t, "static_optional_list_payload", drive[static_optional_list_payload.StaticOptionalListPayloadState, static_optional_list_payload.StaticOptionalListPayloadEvent](&policy, map[string]func() any{
+		"absent":        func() any { return policy.Absent() },
+		"spare_len":     func() any { return policy.SpareLen() },
+		"spare_first":   func() any { return policy.SpareFirst() },
+		"spare_sum":     func() any { return policy.SpareSum() },
+		"spare_indexed": func() any { return policy.SpareIndexed() },
+		"spare_pairs":   func() any { return policy.SparePairs() },
+		"nameless":      func() any { return policy.Nameless() },
+		"name_count":    func() any { return policy.NameCount() },
+		"name_bytes":    func() any { return policy.NameBytes() },
+		"first_name":    func() any { return policy.FirstName() },
+		"last_name":     func() any { return policy.LastName() },
+		"untagged":      func() any { return policy.Untagged() },
+		"tag_count":     func() any { return policy.TagCount() },
+		"tag_bytes":     func() any { return policy.TagBytes() },
+		"extra_count":   func() any { return policy.ExtraCount() },
+		"extra_first":   func() any { return policy.ExtraFirst() },
+		"extra_ids":     func() any { return policy.ExtraIds() },
+		"extra_tags":    func() any { return policy.ExtraTags() },
+		"refusals":      func() any { return policy.Refusals() },
 	}))
 }
 

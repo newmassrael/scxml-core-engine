@@ -80,6 +80,9 @@ use tree::static_whole_field_sm::{StaticWholeFieldPersist, StaticWholeFieldPolic
 use tree::static_open_frames_sm::{
     StaticOpenFramesOpen, StaticOpenFramesPersist, StaticOpenFramesPolicy,
 };
+use tree::static_optional_list_payload_sm::{
+    StaticOptionalListPayloadPersist, StaticOptionalListPayloadPolicy,
+};
 use tree::static_optional_record_sm::{StaticOptionalRecordPersist, StaticOptionalRecordPolicy};
 use tree::static_optional_sm::{StaticOptionalPersist, StaticOptionalPolicy};
 use tree::static_optional_widened_sm::{StaticOptionalWidenedPersist, StaticOptionalWidenedPolicy};
@@ -621,6 +624,24 @@ fn static_composed_payload_reads_a_payload_at_any_depth_and_refuses_one_outside_
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_payload.json"
+            ),
+        );
+    });
+}
+
+// A list of a payload that may be absent is measured, indexed and walked where a test
+// proves it present, a loop inside a loop over it included: a list of numbers, of
+// texts and of records, and one each element of a list holds. An absent list and an
+// empty one are two values, and one past its bound is refused whole (docs/adr/0055,
+// section 3; docs/adr/0086, section 6).
+#[test]
+fn static_optional_list_payload_walks_a_list_that_may_be_absent_where_it_is_proven() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticOptionalListPayloadPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional_list_payload.json"
             ),
         );
     });

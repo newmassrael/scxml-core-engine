@@ -199,3 +199,35 @@ fn the_static_regexp_machine_compiles_optimized_with_every_warning_an_error() {
         panic!("static_regexp_sm.c compiles as sce_c_integration_static_scalars does:\n{said}");
     }
 }
+
+/// `static_optional_list_payload` (`sce-build/tests/fixtures/static_datamodel`), a
+/// machine of `sce_c_integration_static_scalars`, compiles: a list of the payload that
+/// may be absent is a flag and the list beside it, and the loop over it, its length and
+/// an element of it read the list, of numbers, of texts and of records alike. Red if a
+/// place of an optional list is read as the struct that holds the flag, which has no
+/// `len`.
+#[test]
+fn the_static_optional_list_payload_machine_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = compiler(
+        "the_static_optional_list_payload_machine_compiles_optimized_with_every_warning_an_error",
+    ) else {
+        return;
+    };
+    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
+    let out = generate(
+        &fixtures.join("static_optional_list_payload.scxml"),
+        &fixtures,
+        true,
+    );
+    if let Some(said) = refused(
+        &cc,
+        out.path(),
+        "static_optional_list_payload_sm.c",
+        &["SCE_MAX_INVOKES=8"],
+    ) {
+        panic!(
+            "static_optional_list_payload_sm.c compiles as sce_c_integration_static_scalars \
+             does:\n{said}"
+        );
+    }
+}

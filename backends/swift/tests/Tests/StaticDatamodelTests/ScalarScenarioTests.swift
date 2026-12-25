@@ -1393,6 +1393,34 @@ private func composedPayload() -> Machine {
     )
 }
 
+private func optionalListPayload() -> Machine {
+    let policy = StaticOptionalListPayloadPolicy()
+    return drive(
+        policy,
+        variables: [
+            "absent": { integer(policy.absent) },
+            "spare_len": { integer(policy.spareLen) },
+            "spare_first": { integer(policy.spareFirst) },
+            "spare_sum": { integer(policy.spareSum) },
+            "spare_indexed": { integer(policy.spareIndexed) },
+            "spare_pairs": { integer(policy.sparePairs) },
+            "nameless": { integer(policy.nameless) },
+            "name_count": { integer(policy.nameCount) },
+            "name_bytes": { integer(policy.nameBytes) },
+            "first_name": { .text(policy.firstName) },
+            "last_name": { .text(policy.lastName) },
+            "untagged": { integer(policy.untagged) },
+            "tag_count": { integer(policy.tagCount) },
+            "tag_bytes": { integer(policy.tagBytes) },
+            "extra_count": { integer(policy.extraCount) },
+            "extra_first": { integer(policy.extraFirst) },
+            "extra_ids": { integer(policy.extraIds) },
+            "extra_tags": { integer(policy.extraTags) },
+            "refusals": { integer(policy.refusals) },
+        ]
+    )
+}
+
 private func composedContent() -> Machine {
     let policy = StaticComposedContentPolicy()
     return drive(
@@ -1639,6 +1667,15 @@ private func recordBytes() -> Machine {
 // once (docs/adr/0086, sections 4.2, 6 and 14.2).
 @Test func aComposedPayloadIsReadAtAnyDepthAndRefusedWholeOutsideItsType() {
     replay("static_composed_payload", composedPayload())
+}
+
+// A list of a payload that may be absent is measured, indexed and walked where a test
+// proves it present, a loop inside a loop over it included: a list of numbers, of
+// texts and of records, and one each element of a list holds. An absent list and an
+// empty one are two values, and one past its bound is refused whole (docs/adr/0055,
+// section 3; docs/adr/0086, section 6).
+@Test func aListThatMayBeAbsentIsWalkedWhereItIsProvenPresent() {
+    replay("static_optional_list_payload", optionalListPayload())
 }
 
 // A <content expr> that names a record carries it whole as the event's data, a

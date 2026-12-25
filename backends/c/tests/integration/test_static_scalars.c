@@ -252,6 +252,7 @@
 #include "static_map_sm.h"
 #include "static_map_take_saved.h"
 #include "static_map_take_sm.h"
+#include "static_optional_list_payload_sm.h"
 #include "static_optional_record_sm.h"
 #include "static_optional_sm.h"
 #include "static_optional_widened_sm.h"
@@ -2209,6 +2210,65 @@ STATIC_SCENARIO_CORE(static_composed_payload, composed_payload_states, composed_
                      composed_payload_lists, no_records, NULL, NULL, NULL, NULL,
                      REQUIRE_STARTED(static_composed_payload_init(&sm), PASTED_START_OK), NULL, NULL, NULL, NULL, NULL,
                      static_composed_payload_presence)
+
+// static_optional_list_payload: a list of a payload that may be absent is measured,
+// indexed and walked where a test proves it present (docs/adr/0055, section 3;
+// docs/adr/0086, section 6), a loop inside a loop over it included: a list of numbers,
+// of texts and of records, and one each element of a list holds. An absent list and an
+// empty one are two values, and one past its bound is refused whole.
+VARIABLE_READER(static_optional_list_payload, absent)
+VARIABLE_READER(static_optional_list_payload, spare_len)
+VARIABLE_READER(static_optional_list_payload, spare_first)
+VARIABLE_READER(static_optional_list_payload, spare_sum)
+VARIABLE_READER(static_optional_list_payload, spare_indexed)
+VARIABLE_READER(static_optional_list_payload, spare_pairs)
+VARIABLE_READER(static_optional_list_payload, nameless)
+VARIABLE_READER(static_optional_list_payload, name_count)
+VARIABLE_READER(static_optional_list_payload, name_bytes)
+VARIABLE_READER(static_optional_list_payload, untagged)
+VARIABLE_READER(static_optional_list_payload, tag_count)
+VARIABLE_READER(static_optional_list_payload, tag_bytes)
+VARIABLE_READER(static_optional_list_payload, extra_count)
+VARIABLE_READER(static_optional_list_payload, extra_first)
+VARIABLE_READER(static_optional_list_payload, extra_ids)
+VARIABLE_READER(static_optional_list_payload, extra_tags)
+VARIABLE_READER(static_optional_list_payload, refusals)
+
+static const char *static_optional_list_payload_text(void *sm, const char *name) {
+    const static_optional_list_payload_t *machine = (const static_optional_list_payload_t *)sm;
+    if (strcmp(name, "first_name") == 0) {
+        return static_optional_list_payload_get_first_name(machine);
+    }
+    if (strcmp(name, "last_name") == 0) {
+        return static_optional_list_payload_get_last_name(machine);
+    }
+    return NULL;
+}
+
+static const name_value_t optional_list_payload_states[] = {
+    {"idle", STATIC_OPTIONAL_LIST_PAYLOAD_STATE_IDLE},
+};
+static const variable_t optional_list_payload_variables[] = {
+    {"absent", static_optional_list_payload_read_absent},
+    {"spare_len", static_optional_list_payload_read_spare_len},
+    {"spare_first", static_optional_list_payload_read_spare_first},
+    {"spare_sum", static_optional_list_payload_read_spare_sum},
+    {"spare_indexed", static_optional_list_payload_read_spare_indexed},
+    {"spare_pairs", static_optional_list_payload_read_spare_pairs},
+    {"nameless", static_optional_list_payload_read_nameless},
+    {"name_count", static_optional_list_payload_read_name_count},
+    {"name_bytes", static_optional_list_payload_read_name_bytes},
+    {"untagged", static_optional_list_payload_read_untagged},
+    {"tag_count", static_optional_list_payload_read_tag_count},
+    {"tag_bytes", static_optional_list_payload_read_tag_bytes},
+    {"extra_count", static_optional_list_payload_read_extra_count},
+    {"extra_first", static_optional_list_payload_read_extra_first},
+    {"extra_ids", static_optional_list_payload_read_extra_ids},
+    {"extra_tags", static_optional_list_payload_read_extra_tags},
+    {"refusals", static_optional_list_payload_read_refusals},
+};
+STATIC_SCENARIO(static_optional_list_payload, optional_list_payload_states, optional_list_payload_variables,
+                static_optional_list_payload_text, no_lists, no_records)
 
 // static_composed_content: a `<content expr>` that names a record carries it whole as
 // the event's data (docs/adr/0086, section 5.2, as amended 2026-12-03): a payload of
@@ -4744,6 +4804,7 @@ int main(void) {
     bad |= static_record_bytes_scenario("static_record_bytes", 36);
     bad |= static_payload_bytes_scenario("static_payload_bytes", 15);
     bad |= static_composed_payload_scenario("static_composed_payload", 16);
+    bad |= static_optional_list_payload_scenario("static_optional_list_payload", 18);
     bad |= static_composed_content_scenario("static_composed_content", 5);
     bad |= static_composed_relay_scenario("static_composed_relay", 4);
     bad |= static_bytes_wire_scenario("static_bytes_wire", 8);

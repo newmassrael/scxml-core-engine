@@ -652,6 +652,15 @@ def test_a_composed_payload_is_read_at_any_depth_and_refused_whole_outside_its_t
     replay("static_composed_payload")
 
 
+# A list of a payload that may be absent is measured, indexed and walked where a test
+# proves it present, a loop inside a loop over it included: a list of numbers, of
+# texts and of records, and one each element of a list holds. An absent list and an
+# empty one are two values, and one past its bound is refused whole (docs/adr/0055,
+# section 3; docs/adr/0086, section 6).
+def test_a_list_that_may_be_absent_is_walked_where_it_is_proven_present() -> None:
+    replay("static_optional_list_payload")
+
+
 # A <content expr> that names a record carries it whole as the event's data, a
 # composed field included: a payload relayed by `_event.data` comes back as it was
 # sent, and a record variable that holds a list is read back field by field

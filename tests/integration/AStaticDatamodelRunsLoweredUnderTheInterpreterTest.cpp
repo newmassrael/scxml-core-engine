@@ -979,6 +979,11 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     // (docs/adr/0086, sections 4.2, 6 and 14.2).
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_composed_payload"), replayed.end())
         << "static_composed_payload was not replayed: a composed payload has no lowering for the Interpreter";
+    // ... and a list of a payload that may be absent, measured, indexed and walked where
+    // a test proves it present (docs/adr/0055, section 3; docs/adr/0086, section 6).
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_optional_list_payload"), replayed.end())
+        << "static_optional_list_payload was not replayed: a list that may be absent has no lowering for the "
+           "Interpreter";
     // ... and the machine that states a duty and a notice, replayed with a recorder
     // that simulates (docs/adr/0038): were it not accepted by name, `start()` would
     // refuse the document and the replay would fail before its first step.

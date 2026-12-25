@@ -3700,6 +3700,16 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                        schema_map_row.scxml
         )
     endforeach()
+    # A list of a payload that may be absent, read where a test proves it present
+    # (docs/adr/0055, section 3; docs/adr/0086, section 6): numbers, texts and records,
+    # and a list each record of a list holds, so the staging carries the schema of each
+    # event it takes and of each record they hold.
+    sce_generate_static_integration_c_test(static_optional_list_payload
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_optional_list_payload.scxml"
+        STAGE_ALSO event_batch.scxml event_batch_item.scxml enum_signal_level.scxml event_notes.scxml
+                   event_note_row.scxml
+    )
     foreach(_STATIC_COMPOSED_CASE a_composed_payload_is_read_at_any_depth:static_composed_payload
                                   a_composed_value_is_sent_by_its_name:static_composed_send
                                   a_composed_text_is_read_as_a_value:static_composed_text)
@@ -3794,6 +3804,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_record_bytes_SOURCES}
         ${INTEGRATION_C_TEST_static_payload_bytes_SOURCES}
         ${INTEGRATION_C_TEST_static_composed_payload_SOURCES}
+        ${INTEGRATION_C_TEST_static_optional_list_payload_SOURCES}
         ${INTEGRATION_C_TEST_static_composed_content_SOURCES}
         ${INTEGRATION_C_TEST_static_composed_relay_SOURCES}
         ${INTEGRATION_C_TEST_static_bytes_wire_SOURCES}

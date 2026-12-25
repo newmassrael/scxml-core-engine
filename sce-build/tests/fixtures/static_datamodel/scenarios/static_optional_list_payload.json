@@ -1,0 +1,93 @@
+{
+  "machine": "static_optional_list_payload",
+  "about": "A statechart reads the lists of a composed payload that may be absent (docs/adr/0055, section 3; docs/adr/0086, section 6) where a test against `null` proves each present. Of `batch.sent`, `spare_len` is the length of `spare`, `spare_first` its first element, `spare_sum` and `spare_indexed` add its elements by a loop over it and by the loop's index, `spare_pairs` counts the turns of a loop over it inside that loop, and `absent` the deliveries it was absent from. Of `notes.sent`, `name_count`, `name_bytes`, `first_name` and `last_name` are read of the list of texts `names` and `nameless` counts the deliveries without it; `tag_count` and `tag_bytes` add the `maybe_tags` of each element of `rows` by its length and by a loop over it, and `untagged` counts the elements without them; `extra_count`, `extra_first`, `extra_ids` and `extra_tags` are read of the list of records `spare_rows`. An absent list and an empty one are two values: only the second writes a length. A delivery outside its type at any depth, the elements of a list that may be absent included, is refused whole where it is read: none of the content runs, nothing of it is kept, and error.execution raised once is counted by `refusals`. Expected values are derived from the documents, not observed from a backend.",
+  "steps": [
+    { "note": "starting values",
+      "expect": { "state": "idle", "variables": { "absent": 0, "spare_len": 0, "spare_first": 0, "spare_sum": 0, "spare_indexed": 0, "spare_pairs": 0, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 0 } } },
+
+    { "note": "`spare` absent: no loop runs, and the content of the other branch does",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 0, "spare_first": 0, "spare_sum": 0, "spare_indexed": 0, "spare_pairs": 0, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 0 } } },
+
+    { "note": "`spare` present and full: measured, its first element read, walked with an index and walked again inside the walk",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [3, 5], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 2, "spare_first": 3, "spare_sum": 8, "spare_indexed": 8, "spare_pairs": 4, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 0 } } },
+
+    { "note": "`spare` present and empty is not absent: its length is written, nothing is walked and `absent` does not move",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 0, "spare_first": 3, "spare_sum": 8, "spare_indexed": 8, "spare_pairs": 4, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 0 } } },
+
+    { "note": "`spare` present with one element",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [7], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 0 } } },
+
+    { "note": "`spare` holds three, one past its two: refused whole",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [1, 2, 3], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 1 } } },
+
+    { "note": "the second element of `spare` is past what a uint8 holds: refused whole",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [1, 256], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 0, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 2 } } },
+
+    { "note": "`names` and `spare_rows` absent, and no row",
+      "event": "notes.sent",
+      "data": { "names": null, "rows": [], "spare_rows": null },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 0, "name_bytes": 0, "first_name": "", "last_name": "", "untagged": 0, "tag_count": 0, "tag_bytes": 0, "extra_count": 0, "extra_first": 0, "extra_ids": 0, "extra_tags": 0, "refusals": 2 } } },
+
+    { "note": "two names, a row without tags, a row of two and a row of none, and two extra rows, the second without tags",
+      "event": "notes.sent",
+      "data": { "names": ["ab", "cde"], "rows": [{ "id": 1, "maybe_tags": null }, { "id": 2, "maybe_tags": ["x", "yz"] }, { "id": 3, "maybe_tags": [] }], "spare_rows": [{ "id": 10, "maybe_tags": ["a", "b"] }, { "id": 20, "maybe_tags": null }] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 2, "name_bytes": 5, "first_name": "ab", "last_name": "cde", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 2, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 2 } } },
+
+    { "note": "`names` and `spare_rows` present and empty are not absent: their lengths are written and nothing is walked",
+      "event": "notes.sent",
+      "data": { "names": [], "rows": [], "spare_rows": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 0, "name_bytes": 5, "first_name": "ab", "last_name": "cde", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 2 } } },
+
+    { "note": "one name of sixty-four bytes, its bound",
+      "event": "notes.sent",
+      "data": { "names": ["nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"], "rows": [], "spare_rows": null },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 1, "name_bytes": 69, "first_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "last_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 2 } } },
+
+    { "note": "a name of sixty-five bytes, one past its bound inside a list that may be absent: refused whole",
+      "event": "notes.sent",
+      "data": { "names": ["ab", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"], "rows": [{ "id": 1, "maybe_tags": null }], "spare_rows": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 1, "name_bytes": 69, "first_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "last_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 3 } } },
+
+    { "note": "sixty-four names, the bound of `names`, in the order they were written",
+      "event": "notes.sent",
+      "data": { "names": ["a", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "z"], "rows": [], "spare_rows": null },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 64, "name_bytes": 133, "first_name": "a", "last_name": "z", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 3 } } },
+
+    { "note": "`names` holds sixty-five, one past its bound: refused whole",
+      "event": "notes.sent",
+      "data": { "names": ["n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n"], "rows": [{ "id": 1, "maybe_tags": null }], "spare_rows": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 64, "name_bytes": 133, "first_name": "a", "last_name": "z", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 4 } } },
+
+    { "note": "the row's `maybe_tags` holds five, one past its four at depth 3: refused whole",
+      "event": "notes.sent",
+      "data": { "names": null, "rows": [{ "id": 1, "maybe_tags": ["a", "b", "c", "d", "e"] }], "spare_rows": null },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 64, "name_bytes": 133, "first_name": "a", "last_name": "z", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 5 } } },
+
+    { "note": "`spare_rows` holds three, one past its two: refused whole",
+      "event": "notes.sent",
+      "data": { "names": null, "rows": [], "spare_rows": [{ "id": 1, "maybe_tags": null }, { "id": 2, "maybe_tags": null }, { "id": 3, "maybe_tags": null }] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 64, "name_bytes": 133, "first_name": "a", "last_name": "z", "untagged": 1, "tag_count": 2, "tag_bytes": 3, "extra_count": 0, "extra_first": 10, "extra_ids": 30, "extra_tags": 2, "refusals": 6 } } },
+
+    { "note": "a row's tags and an extra row's tags at the bound of their list, each of eight bytes at most: a refusal kept nothing of what it refused",
+      "event": "notes.sent",
+      "data": { "names": ["q"], "rows": [{ "id": 4, "maybe_tags": ["tagword0", "tagword1", "tagword2", "tagword3"] }], "spare_rows": [{ "id": 5, "maybe_tags": ["a", "b", "c", "d"] }] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 1, "spare_first": 7, "spare_sum": 15, "spare_indexed": 15, "spare_pairs": 5, "nameless": 1, "name_count": 1, "name_bytes": 134, "first_name": "q", "last_name": "q", "untagged": 1, "tag_count": 6, "tag_bytes": 35, "extra_count": 1, "extra_first": 5, "extra_ids": 35, "extra_tags": 6, "refusals": 6 } } },
+
+    { "note": "`spare` once more, at the bound of its list and of its element",
+      "event": "batch.sent",
+      "data": { "items": [], "grid": [], "levels": [], "maybe": [], "spare": [255, 255], "note": "", "late": [] },
+      "expect": { "state": "idle", "variables": { "absent": 1, "spare_len": 2, "spare_first": 255, "spare_sum": 525, "spare_indexed": 525, "spare_pairs": 9, "nameless": 1, "name_count": 1, "name_bytes": 134, "first_name": "q", "last_name": "q", "untagged": 1, "tag_count": 6, "tag_bytes": 35, "extra_count": 1, "extra_first": 5, "extra_ids": 35, "extra_tags": 6, "refusals": 6 } } }
+  ]
+}
