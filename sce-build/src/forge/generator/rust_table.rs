@@ -29,7 +29,7 @@
 use super::*;
 use crate::forge::codec_constraints::{DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::ElementId;
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{magnitude_bits, RefusalKind};
 use crate::forge::encode_plan::{Absent, Derive, EncodePlan, Measured, NumberInto};
 
 /// Where a generated unit names the runtime's tables.
@@ -459,10 +459,7 @@ fn lower_with(
         let Some(counted) = counted else { continue };
         let carrier = index(&counted.field).unwrap_or_default();
         let range = if counted.whole {
-            m.fields[carrier]
-                .bit_size
-                .number_bits()
-                .map(|width| (0, width))
+            magnitude_bits(&m.fields[carrier]).map(|width| (0, width))
         } else {
             Some((counted.shift, counted.width))
         };
@@ -1858,7 +1855,7 @@ fn derivations(
         match element {
             ElementId::Field(id) => {
                 let at = row(id)?;
-                Some((at, 0, m.fields[at].bit_size.number_bits()?))
+                Some((at, 0, magnitude_bits(&m.fields[at])?))
             }
             ElementId::Flag { field, flag } => {
                 let at = row(field)?;

@@ -5645,6 +5645,21 @@ FIXTURES = {
              "a body of 257 bytes, past the 255 the length's byte says"),
         ],
     ),
+    "codec_encoded_length_narrow": Fixture(
+        [
+            ({"body": {"locator": ""}}, "the body of an empty text is one byte long"),
+            ({"body": {"locator": "a" * 253}},
+             "a body of 255 bytes, the most the eight bits of the length say"),
+        ],
+        "the encoded length of a body in a field of fewer bits than its type: a uint16 a "
+        "frame holds eight bits of. The body's text is of at most 255 bytes behind a VLE of "
+        "one byte or two, so its frame may be past the 255 bytes those bits say, which the "
+        "type holds, and the encode refuses one that is (docs/adr/0065 §5).",
+        [
+            ({"body": {"locator": "a" * 254}}, LENGTH_OUT_OF_RANGE,
+             "a body of 256 bytes, whose low eight bits say an empty one"),
+        ],
+    ),
     "codec_group_enum": Fixture(
         [
             ({"flags": 0x00, "flags.has_session": None}, "has_session clear: the carrier alone"),

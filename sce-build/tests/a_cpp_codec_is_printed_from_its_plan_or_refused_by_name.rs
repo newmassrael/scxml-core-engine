@@ -78,6 +78,7 @@ const PRINTED: &[&str] = &[
     "codec_embed_basic",
     "codec_embed_variant_dispatch",
     "codec_encoded_length_checked",
+    "codec_encoded_length_narrow",
     "codec_enum_fields",
     "codec_enum_gated",
     "codec_every_arm_says",

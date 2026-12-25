@@ -3086,9 +3086,10 @@ impl BitSize {
     /// value (`VleWidthOverflow`); a `quic-varint` those of its type and
     /// sixty-two at most, the two highest bits of its first byte being its
     /// length ([`QUIC_VARINT_MAX`], docs/adr/0198). What a carrier's flags may
-    /// name, what a record view holds a carrier's flags to, and the domain of
-    /// an integer field are read from it. Matched with no catch-all, so a new
-    /// size states whether it is a number and of how many bits.
+    /// name, what a record view holds a carrier's flags to, the domain of an
+    /// integer field and the largest length or count the encode derives into
+    /// one are read from it. Matched with no catch-all, so a new size states
+    /// whether it is a number and of how many bits.
     pub(crate) fn number_bits(&self) -> Option<u32> {
         match self {
             Self::Fixed { bits } => Some(*bits),

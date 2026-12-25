@@ -1162,7 +1162,8 @@ bits holding `C8` is 200. The encode writes the low `N` bits of the value. Every
 in a frame laid out by byte and in one read field by field. A value outside what `N` bits hold (`0` to `2^N - 1`
 unsigned, `-2^(N-1)` to `2^(N-1) - 1` signed) is no value of the field, a width being its bound (docs/adr/0077):
 Python refuses it where the value is made (`BoundedInt`); the other backends hold the field in its type and write
-the low `N` bits of such a value, which reads back as another.
+the low `N` bits of such a value, which reads back as another. A number the encode derives, a length or a count, is
+held to the `N` bits by every backend and refused past them (`LengthOutOfRange`, docs/adr/0065 §5).
 
 The parser refuses as `validation/attribute-rule-violated`, on the field:
 
@@ -1210,9 +1211,9 @@ The parser refuses as `validation/attribute-rule-violated`, on the field:
 The field holds every frame of the embedded codec where it holds that codec's largest frame: each of its fields at
 its full width, a gated one as if it were there, the widest arm of a variant, a byte string, a text and a list at
 its bound, and each codec it holds in turn. The encode then refuses nothing at the field. A field narrower than the
-largest frame, or a body whose codec has none (a `tail` with no `sce:max-size`), leaves the encode refusing a body
-past the field (`LengthOutOfRange`), and the refusal names the number of bytes, or the field of the body that states
-no bound (docs/adr/0065 §6 R9).
+largest frame, by the bits its `sce:bit-size` states and not by its type, or a body whose codec has none (a `tail`
+with no `sce:max-size`), leaves the encode refusing a body past the field (`LengthOutOfRange`), and the refusal names
+the number of bytes, or the field of the body that states no bound (docs/adr/0065 §6 R9).
 
 **What the encode derives** (docs/adr/0058 §1). The field a `length-ref` names (`sce:length-field`), the count
 of a `<sce:repeat count=>`, and the field an embed is bounded by (`sce:length-from`), which is the length of

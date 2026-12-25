@@ -542,39 +542,39 @@ fn unsigned_bits(ty: &SceType) -> Option<u32> {
     })
 }
 
-/// The largest value the field `field` carries: what its integer type holds,
-/// met with what its encoding holds, 2^62 - 1 for a `quic-varint`
-/// (docs/adr/0198 D5); `None` for a field of another type. The one statement
-/// of the bound a derived number is checked against before it is written into
-/// the field, which every backend's encode reads (docs/adr/0065 §5).
-pub fn largest_held(field: &CodecField) -> Option<u64> {
-    let largest = largest_of(&field.sce_type)?;
-    Some(if field.is_quic_varint() {
-        largest.min(QUIC_VARINT_MAX)
-    } else {
-        largest
-    })
+/// How many bits of a number that is never negative, a length or a count, the
+/// integer field `field` carries: the bits a frame holds of it
+/// (`BitSize::number_bits`), which may be fewer than its type's
+/// (SCE_FORGE.md, "Where a fixed field's bits lie"; docs/adr/0198 D5), less
+/// the sign of a signed one. `None` for a field of another type.
+pub(crate) fn magnitude_bits(field: &CodecField) -> Option<u32> {
+    let of_type = field.sce_type.int_bit_width()?;
+    let held = field.bit_size.number_bits()?.min(of_type);
+    Some(held.saturating_sub(u32::from(field.sce_type.is_signed())))
 }
 
-/// The largest value an integer type holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    Some(match ty {
-        SceType::Uint8 => u64::from(u8::MAX),
-        SceType::Uint16 => u64::from(u16::MAX),
-        SceType::Uint32 => u64::from(u32::MAX),
-        SceType::Uint64 => u64::MAX,
-        SceType::Int8 => i8::MAX as u64,
-        SceType::Int16 => i16::MAX as u64,
-        SceType::Int32 => i32::MAX as u64,
-        SceType::Int64 => i64::MAX as u64,
-        _ => return None,
-    })
+/// The largest value the field `field` carries, every bit of
+/// `magnitude_bits` set, or `None` for a field of another type. The one
+/// statement of the bound a derived number is checked against before it is
+/// written into the field, which every backend's encode reads
+/// (docs/adr/0065 §5): a number past it is one whose low bits alone would
+/// reach the frame.
+pub fn largest_held(field: &CodecField) -> Option<u64> {
+    magnitude_bits(field).map(mask_of)
+}
+
+/// [`largest_held`] where it is smaller than the largest value of the field's
+/// type, so that a number the type holds may still be past the field.
+pub fn largest_held_below_type(field: &CodecField) -> Option<u64> {
+    let held = largest_held(field)?;
+    let (_, of_type) = field.sce_type.int_value_range()?;
+    (i128::from(held) < of_type).then_some(held)
 }
 
 /// Whether a derived number (a `usize`) at most `bound` always fits a field
-/// whose type holds at most `largest`: a 64-bit unsigned field holds every
-/// `usize` on every target Rust supports (docs/adr/0065 §5), and another holds
-/// a number whose bound is no larger than its own.
+/// that carries at most `largest` ([`largest_held`]): an unsigned field of 64
+/// bits holds every `usize` on every target Rust supports (docs/adr/0065 §5),
+/// and another holds a number whose bound is no larger than its own.
 pub fn number_fits(largest: Option<u64>, bound: Option<u64>) -> bool {
     match (largest, bound) {
         (Some(u64::MAX), _) => true,
@@ -1169,9 +1169,9 @@ fn derived(
             let Some(field) = field_of(name) else {
                 return;
             };
-            // A 64-bit unsigned field holds every length and count; any other,
-            // a 64-bit `quic-varint` among them, holds the number only where
-            // the number's bound is no larger.
+            // An unsigned field of 64 bits holds every length and count; any
+            // other, a `uint64` in fewer bits and a 64-bit `quic-varint` among
+            // them, holds the number only where the number's bound is no larger.
             let largest = largest_held(field);
             if !number_fits(largest, bound) {
                 push(
@@ -2372,6 +2372,72 @@ mod tests {
                     .to_string()
             ]
         );
+    }
+
+    /// A field of fewer bits than its type carries what those bits hold: the
+    /// encode writes no others (SCE_FORGE.md, "Where a fixed field's bits
+    /// lie"), so a number past them is refused as one past the type is. The top
+    /// bit of a signed field is its sign, and no bit of a length.
+    ///
+    /// Turns red where `largest_held` answers the largest value of the type.
+    #[test]
+    fn a_length_is_held_to_the_bits_of_its_field_and_not_to_its_type() {
+        for (ty, bits, largest, below_type) in [
+            ("uint16", 8, 0xFF_u64, true),
+            ("uint32", 24, 0xFF_FFFF, true),
+            ("uint64", 8, 0xFF, true),
+            ("int16", 8, 0x7F, true),
+            ("uint16", 16, 0xFFFF, false),
+            ("int8", 8, 0x7F, false),
+        ] {
+            let parent = counting(&format!(r#"sce:type="{ty}" sce:bit-size="{bits}""#));
+            let len = &parent.fields[0];
+            assert_eq!(largest_held(len), Some(largest), "{ty} in {bits} bits");
+            assert_eq!(
+                largest_held_below_type(len),
+                below_type.then_some(largest),
+                "{ty} in {bits} bits"
+            );
+            // The record is two bytes and its rest.
+            let rest = |most: u64| record(&format!(r#"sce:max-size="{most}""#));
+            assert!(
+                analyse(&parent, &mut holding(rest(largest - 2))).is_total(),
+                "{ty} in {bits} bits"
+            );
+            assert_eq!(
+                out_of_range(&parent, &mut holding(rest(largest - 1))),
+                vec![format!(
+                    "the number may be past {largest}, the largest its field holds: the body it \
+                     counts encodes to as many as {} bytes",
+                    largest + 1
+                )],
+                "{ty} in {bits} bits"
+            );
+        }
+    }
+
+    /// The length of a byte string and the count of a list need no such check
+    /// in an unsigned field of fewer bits than its type: the content's own type
+    /// holds it to what those bits say (docs/adr/0077 §1), so no value presents
+    /// a number past them.
+    ///
+    /// Turns red where the bound of a content is read from the type of the
+    /// field that carries its length.
+    #[test]
+    fn a_content_is_held_to_the_bits_of_the_field_that_measures_it() {
+        let m = model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t"><datamodel>
+                 <sce:field id="len" sce:type="uint32" sce:byte="0" sce:bit-size="24"/>
+                 <sce:field id="data" sce:type="bytes" sce:byte="3" sce:bit-size="length-ref"
+                            sce:length-field="len"/>
+               </datamodel></scxml>"#,
+        );
+        assert_eq!(
+            byte_bound(&m.fields[1], &m.fields).and_then(|b| b.max),
+            Some(0xFF_FFFF)
+        );
+        assert!(analyse(&m, &mut NoImports).is_total(), "{:?}", kinds(&m));
     }
 
     /// The largest frame of a body is counted through what it holds: a field a

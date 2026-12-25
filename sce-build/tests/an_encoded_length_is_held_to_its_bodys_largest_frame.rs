@@ -45,8 +45,14 @@ fn fixtures() -> PathBuf {
 /// The documents of [`fixtures`] in a directory of their own, the one named
 /// `changed` with its one `from` written as `to`.
 fn documents(changed: &str, from: &str, to: &str) -> TempDir {
+    documents_with(&[(changed, from, to)])
+}
+
+/// [`documents`] with each of `changes` made, a document, its one `from` and
+/// what it is written as, in order.
+fn documents_with(changes: &[(&str, &str, &str)]) -> TempDir {
     let dir = tempdir().expect("a directory for the documents");
-    let mut rewritten = 0usize;
+    let mut made = 0usize;
     for entry in std::fs::read_dir(fixtures()).expect("the fixtures are there") {
         let path = entry.expect("an entry").path();
         let name = path
@@ -55,13 +61,20 @@ fn documents(changed: &str, from: &str, to: &str) -> TempDir {
             .expect("a fixture has a name")
             .to_string();
         let mut text = std::fs::read_to_string(&path).expect("a fixture reads");
-        if name == changed {
-            rewritten = text.matches(from).count();
-            text = text.replace(from, to);
+        for (changed, from, to) in changes {
+            if *changed == name {
+                assert_eq!(
+                    text.matches(from).count(),
+                    1,
+                    "{changed} holds `{from}` once"
+                );
+                text = text.replace(from, to);
+                made += 1;
+            }
         }
         std::fs::write(dir.path().join(&name), text).expect("a document is written");
     }
-    assert_eq!(rewritten, 1, "{changed} holds `{from}` once");
+    assert_eq!(made, changes.len(), "each change names a fixture");
     dir
 }
 
@@ -92,6 +105,13 @@ fn refuses_nothing(dir: &Path, stem: &str) {
 /// What compiling the codec `stem` of `dir` for `lang` answers: the
 /// refusal's text, or `None` when it compiles.
 fn refusal(dir: &Path, stem: &str, lang: Language) -> Option<String> {
+    compiled(dir, stem, lang).err()
+}
+
+/// What the codec `stem` of `dir` compiles to for `lang`, its files one after
+/// another with each run of white space written as one space, or the refusal's
+/// text.
+fn compiled(dir: &Path, stem: &str, lang: Language) -> Result<String, String> {
     let text = std::fs::read_to_string(dir.join(format!("{stem}.scxml")))
         .unwrap_or_else(|err| panic!("{stem}: {err}"));
     let options = ForgeCompileOptions {
@@ -99,8 +119,15 @@ fn refusal(dir: &Path, stem: &str, lang: Language) -> Option<String> {
         ..ForgeCompileOptions::default()
     };
     compile_forge_with_imports(&text, DocumentLabel::symmetric(stem), lang, dir, &options)
-        .err()
-        .map(|e| e.error.to_string())
+        .map(|output| {
+            output
+                .files
+                .iter()
+                .flat_map(|(_, code)| code.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .map_err(|e| e.error.to_string())
 }
 
 /// The backends that emit a codec, from the registry: a backend that gains an
@@ -226,6 +253,102 @@ fn a_size_one_byte_short_of_its_bodys_largest_frame_is_refused() {
             assert!(
                 refused.contains(fragment),
                 "{lang:?} refuses it saying `{fragment}`:\n{refused}"
+            );
+        }
+    }
+}
+
+/// How the encode printed for `lang` compares a number with `largest`, the
+/// most its field holds, white space as [`compiled`] writes it.
+fn comparison(lang: Language, largest: u64) -> String {
+    match lang {
+        Language::Rust => format!("*_m <= 0x{largest:X})"),
+        Language::C11 => format!(", {largest})"),
+        Language::Cpp => format!("> 0x{largest:X}ull"),
+        Language::Kotlin => format!("> 0x{largest:X})"),
+        Language::Go | Language::Swift => format!("> 0x{largest:X} {{"),
+        Language::Python => format!("> 0x{largest:X}:"),
+    }
+}
+
+/// A size in fewer bits than its type is held to its bits: the encode writes
+/// no others (SCE_FORGE.md, "Where a fixed field's bits lie"), so a body past
+/// them would leave with a size that counts another. A record of as many bytes
+/// as the bits say is one no encode refuses, and one a byte longer is refused
+/// at the size, by the document's analysis and by the encode each backend
+/// prints where the document states that it may fail.
+///
+/// Turns red where `codec_totality::largest_held` answers the largest value of
+/// the field's type, or where `rust_source::narrow_number` holds the number to
+/// the type alone.
+#[test]
+fn a_size_in_fewer_bits_than_its_type_is_held_to_its_bits() {
+    const LEN: &str = r#"sce:type="uint8" sce:byte="0" sce:bit-size="8""#;
+    const BODY: &str = r#"type="bounded_body" sce:byte="1""#;
+    const REST: &str = r#"sce:max-size="252""#;
+    const KIND: &str = r#"sce:kind="codec""#;
+    for (len, after, largest) in [
+        (
+            r#"sce:type="uint16" sce:byte="0" sce:bit-size="8""#,
+            r#"type="bounded_body" sce:byte="1""#,
+            0xFF_u64,
+        ),
+        (
+            r#"sce:type="uint32" sce:byte="0" sce:bit-size="24""#,
+            r#"type="bounded_body" sce:byte="3""#,
+            0xFF_FFFF,
+        ),
+    ] {
+        // The record is two bytes and its rest.
+        let fits = format!(r#"sce:max-size="{}""#, largest - 2);
+        let past = format!(r#"sce:max-size="{}""#, largest - 1);
+
+        let dir = documents_with(&[
+            ("embed_length_bound.scxml", LEN, len),
+            ("embed_length_bound.scxml", BODY, after),
+            ("bounded_body.scxml", REST, fits.as_str()),
+        ]);
+        refuses_nothing(dir.path(), "embed_length_bound");
+        assert_eq!(
+            narrowed(dir.path(), "embed_length_bound", "len"),
+            Narrow::Cast,
+            "{len}"
+        );
+
+        let dir = documents_with(&[
+            (
+                "embed_length_bound.scxml",
+                KIND,
+                r#"sce:kind="codec" sce:encode-may-fail="true""#,
+            ),
+            ("embed_length_bound.scxml", LEN, len),
+            ("embed_length_bound.scxml", BODY, after),
+            ("bounded_body.scxml", REST, past.as_str()),
+        ]);
+        assert_eq!(
+            refusals(dir.path(), "embed_length_bound"),
+            vec![(
+                RefusalKind::LengthOutOfRange,
+                "len".to_string(),
+                format!(
+                    "the number may be past {largest}, the largest its field holds: the body it \
+                     counts encodes to as many as {} bytes",
+                    largest + 1
+                )
+            )]
+        );
+        assert_eq!(
+            narrowed(dir.path(), "embed_length_bound", "len"),
+            Narrow::Checked,
+            "{len}"
+        );
+        for lang in every_codec_backend() {
+            let code = compiled(dir.path(), "embed_length_bound", lang)
+                .unwrap_or_else(|refused| panic!("{lang:?} {len}: {refused}"));
+            let held = comparison(lang, largest);
+            assert!(
+                code.contains(&held),
+                "{lang:?}: the encode does not hold the size to `{held}`:\n{code}"
             );
         }
     }

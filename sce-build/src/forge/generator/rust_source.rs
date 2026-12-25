@@ -9240,19 +9240,25 @@ impl<'a> Plan<'a> {
 
     /// The derived number `n`, a `usize`, as the type of the field `field`
     /// (the element `element`) it is written into, as the plan says
-    /// (docs/adr/0065 §5). A 64-bit `quic-varint` holds it within the sixty-two
-    /// bits its encoding carries (`codec_totality::largest_held`).
+    /// (docs/adr/0065 §5). A checked one is held to what the field carries
+    /// ([`codec_totality::largest_held`]), not to its type alone: a 64-bit
+    /// `quic-varint` within the sixty-two bits its encoding carries, and a field
+    /// of fewer bits than its type within those.
     fn narrow_number(&self, element: &str, field: &CodecField, narrow: Narrow, n: &str) -> String {
         let rust = self.l().type_name(&field.sce_type);
         match narrow {
-            Narrow::Checked if field.varint_narrower_than_type() => format!(
-                "{RUNTIME_CODEC}::quic_varint_of({RUNTIME_CODEC}::widen_usize({n})).ok_or({})?",
-                self.refuse(RefusalKind::LengthOutOfRange, element)
-            ),
-            Narrow::Checked => format!(
-                "{rust}::try_from({n}).map_err(|_| {})?",
-                self.refuse(RefusalKind::LengthOutOfRange, element)
-            ),
+            Narrow::Checked => {
+                let refuse = self.refuse(RefusalKind::LengthOutOfRange, element);
+                match codec_totality::largest_held_below_type(field) {
+                    Some(_) if field.varint_narrower_than_type() => format!(
+                        "{RUNTIME_CODEC}::quic_varint_of({RUNTIME_CODEC}::widen_usize({n})).ok_or({refuse})?"
+                    ),
+                    Some(most) => format!(
+                        "{rust}::try_from({n}).ok().filter(|_m| *_m <= 0x{most:X}).ok_or({refuse})?"
+                    ),
+                    None => format!("{rust}::try_from({n}).map_err(|_| {refuse})?"),
+                }
+            }
             Narrow::Widened => format!("::sce_forge_runtime::codec::widen_usize({n})"),
             Narrow::Cast => format!("{n} as {rust}"),
         }

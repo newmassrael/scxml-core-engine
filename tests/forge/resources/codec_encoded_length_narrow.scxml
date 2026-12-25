@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Conformance fixture: the encoded length of a body, held in a field of fewer
+  bits than its type (docs/adr/0058 §1, docs/adr/0065 §5; SCE_FORGE.md, "Where
+  a fixed field's bits lie").
+
+  `body_size` is how many bytes `body` encodes to, a `uint16` a frame holds
+  eight bits of. The body is `codec_zenoh_locator`, a text of at most 255 bytes
+  behind a VLE of one byte or two, so its frame may be as long as 257 bytes.
+  The type holds that many and the eight bits do not: a body past 255 bytes is
+  refused with `LengthOutOfRange`, where its size cut to eight bits would
+  count another body.
+
+  Wire shape: `body_size` (8 bits), then the body.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_encoded_length_narrow">
+  <sce:import src="codec_zenoh_locator.scxml" kind="codec" as="codec_zenoh_locator"/>
+  <datamodel>
+    <sce:field id="body_size" sce:type="uint16" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="codec_zenoh_locator" sce:byte="1"
+               sce:length-from="body_size"/>
+  </datamodel>
+</scxml>

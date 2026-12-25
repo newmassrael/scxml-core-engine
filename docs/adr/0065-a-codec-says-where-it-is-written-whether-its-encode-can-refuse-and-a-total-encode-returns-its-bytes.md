@@ -686,6 +686,19 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
     none. The most bytes an algorithm's call of an encode answers reads the bound above (ADR 0205, "Decided while
     building", 3, which records both).
 
+  *Amended 2026-12-25: the field's bits bound the number, not its type.* A fixed field may have fewer bits than its
+  type (ADR 0095 §3), and an encode writes those bits alone. `largest_held` read the type, so a `uint32` of 24 bits
+  was one that holds 2^32 - 1: a body whose largest frame lay between the two was judged to fit, and a body with no
+  largest frame was checked against the type. Every printed encode then wrote a body of 2^24 bytes behind a length of
+  zero, a frame that says another body, and refused nothing; Rust's table form alone refused it, its rows being
+  written from the field's bits. `largest_held` is now the bits a frame holds of the field (`BitSize::number_bits`),
+  less the sign of a signed one, and the analysis, the seven printed encodes and the table's rows read that one
+  number. The length of a byte string or a text and the count of a list could not lie: the type of what they measure
+  is already held to the bits that carry them (ADR 0077 §1). So a length in a signed field narrower than its type is
+  now a refusal the analysis names, and the content's bound, which counts the sign among the bits, is above it.
+  `codec_encoded_length_narrow` is the case: a `uint16` of eight bits before a body of 255 bytes, and one of 256
+  refused.
+
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.
 
