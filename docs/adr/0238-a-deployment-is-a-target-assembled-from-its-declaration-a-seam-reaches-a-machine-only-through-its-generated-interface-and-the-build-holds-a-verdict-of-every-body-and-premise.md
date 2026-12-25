@@ -707,11 +707,25 @@ documents that it sends.
       request is not answered from it until a write holds it. The first run of a session after a restore is always
       written.
     - **Why no other process's write is missed.** A write is refused to a process whose lease was taken over, and an
-      answer without one asks nobody. So it is given only while the lease has not run out by the server's clock, the
-      clock another process of the store judges it by; past that the run is written, and the fence decides. It is a read
-      under a lease (Gray and Cheriton 1989): it was right at a moment between the request and its answer. What it adds
-      to rest on is what docs/SCE_SERVER_DEPLOY.md section 6 asks for already, that processes which share a store keep
-      their clocks together; two processes of the reference store are on one machine and read one clock.
+      answer without one asks nobody. It is a read under a lease (Gray and Cheriton 1989), right at the moment the lease
+      was seen to hold, which is read after the run and before the answer. Which clock, and from when, decides it:
+      - *Today* the pool reads the wall clock once before it asks the store for a lease or a renewal, and the store
+        keeps that moment and `lease_ttl_ms` as the lease's end. So the term is counted from before the renewal was
+        sent, as it must be. But it is counted by a clock that can be set, and the process that takes over does not wait
+        a term: it takes a key once its own wall clock reads past the end kept (docs/SCE_SERVER_DEPLOY.md section 6).
+        That is enough for writes, which the fence decides, and it is not enough for an answer without one.
+      - *So 8a* counts the term by the monotonic clock as well, read before the call, and holds the lease only while
+        both clocks say so: the monotonic one that less than nine tenths of `lease_ttl_ms` passed, the wall clock that
+        it is a tenth or more before the end kept. A tenth of the term is the stated bound on how far apart two
+        processes of one store read the time; section 6 asks for clocks kept together and names no bound today. Past it
+        the run is written and the fence decides. A clock set forward, and a machine that slept, are seen by the wall
+        clock's part, a clock set back by the monotonic part.
+      - *What it does not hold.* A wall clock set forward past the end of a lease and back again, between two of the
+        holder's looks, lets a standby take the key early, and the holder answers from its state until it next writes or
+        renews, at most `renew_every_ms`. Nothing it writes lands. The remedy would be a taker that waits the whole term
+        by its own monotonic clock from when it first saw that lease, at the price of a term of silence for the first
+        request of each key after a failure; it is not built.
+      - A case holds it: the lease lapses between the last renewal and the answer, and the run is written and fenced.
     - What it saves is the write. Until the tables are kept by their rows the checkpoint compared is still the whole
       state, made and digested in memory.
 
