@@ -1820,6 +1820,14 @@ the one reader of A4 makes, as a value of `regexp[N]` is a text only its check m
   reads an entry of its journal only as a case of the union its read names (`sce:entries`, ADR 0114 D5), so without it
   A6's sentence on what a document reads back, the test A8 asks for and point 11 below would hold of nothing. It admits
   more than was confirmed and refuses nothing that was.
+
+  The record of a change of a page was not in it either, and is added in the same way. An operation of a seam that pulls
+  (ADR 0243 D2) answers its changes as records of the event schemas its `page` names, and the build writes each to the
+  journal, so without it no pulled change could hold the type that A6 and point 11 say one holds. Such a record may hold
+  a field of the type or an `optional` of one, on Rust alone. Nothing else of a seam does: its state, its world's state
+  and calls, a parameter, a result and the record an operation answers refuse it by name and say where it may stand.
+  The body of the operation hands over a value and no text: the type's one constructor reads the source's text by A4's
+  reader, so a text the reader refuses becomes no change, and the body answers it as the `malformed` its contract has.
 - **It has no default.** Nothing in a document writes one (A7), so a variable that starts with no value is
   `optional<json_object[...]>` with `expr="null"`, as a variable of a union is (ADR 0092, amendment of 2026-11-07), and
   a field a later revision adds is `optional`, the one kind that needs no `sce:default`.
@@ -2010,8 +2018,11 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
 - **The journal** (ADR 0114 D1). An entry is the deterministic CBOR of its record, and the field is a CBOR text string
   of the canonical text. Two equal values then make the same bytes, so what ADR 0243 D3 draws from them holds for
   values: where a source states no version, an item pulled again with `1.0` where `1` stood, or with its members in
-  another order, is a repeat and no new entry. The value as CBOR maps and numbers was rejected for D11 and is rejected
-  here for its reason: the conversion chooses a type for each number. The JSON a document reads an entry as holds the
+  another order, is a repeat and no new entry. The version of such a change is the SHA-256 of the entry's CBOR, whose
+  bytes for this field are the head of a text string and the canonical text of A2, and nothing of how the source spelled
+  it. A later change of the canonical form would therefore change the versions of the entries a store already keeps:
+  every item pulled again would be a new entry once. The value as CBOR maps and numbers was rejected for D11 and is
+  rejected here for its reason: the conversion chooses a type for each number. The JSON a document reads an entry as holds the
   object itself.
 - **A saved state** holds the object itself, as the wire does, and a restore reads it by A4's reader: the same value,
   and the same bytes when it is saved again. The schema of a saved state already admits an object as a variable's value,

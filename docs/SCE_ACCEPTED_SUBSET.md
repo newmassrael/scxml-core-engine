@@ -7988,13 +7988,17 @@ value itself the first, and `K` the members of every object it holds together.
 - **Where it stands.** A field of an event schema, a variable of a statechart, and an
   `optional` of either. A record that holds such a field may itself be a field, a
   variable, an `optional`, an element of a list, or the record of a case of a union,
-  which stands where the union does. Every other place refuses the type by name, and
+  which stands where the union does. So may the record of a change of the page of a
+  seam's operation that pulls (docs/adr/0243, D2), with a field of the type or an
+  `optional` of one: the body of the operation makes the value by the runtime's one
+  reader of the type. Every other place refuses the type by name, and
   every record that holds such a field there, as `generate/unsupported-feature` naming
   the place and the type: a list's own element, a map's value, a member of an inductive
   document (a union that is one, and a union a member's field names, among them), the
   entry of a CBOR codec, the rule of a text codec, a test template and a test port's
-  message, a seam's types, a view's tables, parameters and result, and an algorithm's
-  parameters, locals and return. A map's or a set's key of the type is
+  message, every other type of a seam (its state, its world, a parameter, a result and
+  the record an operation answers), a view's tables, parameters and result, and an
+  algorithm's parameters, locals and return. A map's or a set's key of the type is
   `validation/map-key-type`, as every type that is no key is, and a test suite's module
   parameter `validation/attribute-rule-violated`, as every type with no literal is.
 - **What a statechart does with one** (`datamodel="sce-static"`). Nothing in a document

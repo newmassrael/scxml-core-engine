@@ -362,6 +362,36 @@ pub(super) fn result_records(imports: &[ImportContext]) -> BTreeMap<String, Resu
         .collect()
 }
 
+/// The storage a Rust unit of a seam names the payload of `record` in, `None` for
+/// a payload that holds no text and no byte string and so names none
+/// (docs/adr/0086, section 16.3). A seam holds its values inline, as its own byte
+/// strings are (the amendment of 2026-12-07), but a change of a page that holds a
+/// JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)", A1): the
+/// caller lends the page from the frame of the call's body, a page is
+/// `journal_page` changes, and an object of 16384 bytes held in place would make
+/// it a frame of a megabyte. Such a change is held on the heap, which the runner
+/// that ends the call off the engine's thread has. Each field's type is a value of
+/// a seam's (`forge::seam::check`), so it names no record.
+fn record_storage(record: &ResultRecord) -> Option<&'static str> {
+    let holds = |ty: &ValueType| {
+        crate::forge::schema_unit_type::rust_holds_storage(
+            ty,
+            &crate::forge::value_type::TypeScope::default(),
+        )
+    };
+    if record
+        .fields
+        .iter()
+        .any(|(_, ty)| ty.json_object().is_some())
+    {
+        Some("Heap")
+    } else if record.fields.iter().any(|(_, ty)| holds(ty)) {
+        Some("Inline")
+    } else {
+        None
+    }
+}
+
 /// The type of the record `alias` names among `records`, as `language` names
 /// the payload of the event schema that declares it from a unit beside it.
 fn record_type(
@@ -370,25 +400,15 @@ fn record_type(
     language: Language,
 ) -> String {
     match records.get(alias) {
-        // A Rust payload that holds a byte string or a text is generic over
-        // the storage it holds them in (docs/adr/0086, section 16.3); a seam
-        // holds its values inline, as its own byte strings are (the amendment
-        // of 2026-12-07).
-        Some(record)
-            if matches!(language, Language::Rust)
-                && record.fields.iter().any(|(_, ty)| {
-                    matches!(
-                        ty,
-                        TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }
-                    )
-                }) =>
-        {
-            format!(
-                "{}<::sce_forge_runtime::portable::Inline>",
-                event_schema_payload_type(&record.document, language)
-            )
+        Some(record) => {
+            let payload = event_schema_payload_type(&record.document, language);
+            match record_storage(record) {
+                Some(storage) if matches!(language, Language::Rust) => {
+                    format!("{payload}<::sce_forge_runtime::portable::{storage}>")
+                }
+                _ => payload,
+            }
         }
-        Some(record) => event_schema_payload_type(&record.document, language),
         None => unreachable!(
             "the record `{alias}` an operation answers is imported, as forge::seam::check holds \
              it, and these names are made with the seam's imports (with_records)"

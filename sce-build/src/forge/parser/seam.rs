@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::forge::contract::{OLD, RESULT};
-use crate::forge::error::{ForgeError, Located, ValidationError};
+use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     AlgorithmValueType, ContractClause, ForgeKind, NumericLiteral, SceType, SeamBelow, SeamCall,
     SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamModifies,
@@ -21,7 +21,7 @@ use crate::forge::seam::{
     admits, admits_in_function, fixed, CALL_HANDLE, CONTRACT_OPERATIONS, FUNCTION_TYPES,
     HANDLE_TYPES, PULL_CURSOR, PULL_CURSOR_LIMIT, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
 };
-use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
+use crate::forge::value_type::{is_parameter_name, json_object_unlowered, TypeOf, ValueType};
 use crate::DocumentLabel;
 
 use super::{
@@ -663,6 +663,19 @@ fn read_type(
     }
     let written = read_resolved_type(node, doc, element, attr, &text, OptionalElems::Scalar)?;
     let ty = written.bounded().map_err(|_| refused())?;
+    // A JSON object of no schema is refused as what it is, by the places that
+    // hold one, a change of a page among them (docs/adr/0163, "Amendment
+    // (2026-12-25)", A1).
+    if let Some(object) = ty.json_object_inside() {
+        return Err(located(
+            node,
+            doc,
+            GenerateError::unsupported(format!(
+                "{element}: {}",
+                json_object_unlowered(&object.to_string())
+            )),
+        ));
+    }
     let record = slot == Slot::OperationResult && matches!(ty, TypeOf::Record { .. });
     let admitted_here = match slot {
         Slot::Function => admits_in_function(&ty),

@@ -15,10 +15,22 @@ use sce_rust_session_store::{JournalStore, StreamName};
 /// The observed stream a puller's pages are appended to.
 const STREAM: &str = "tickets";
 
+/// The description of a record that holds a JSON object of no schema beside its room
+/// (`sce_build::forge::payload_record::describe`; docs/adr/0163, "Amendment (2026-12-25)", A6).
+const OBJECT_RECORD: &str = r#"{"record":[["room",false,{"text":16},null],["extra",false,{"json_object":{"bytes":64,"depth":3,"members":8}},null]]}"#;
+
+/// The entry data of the record of [`OBJECT_RECORD`] whose object the source spelled `extra`.
+fn object_entry(extra: &str) -> Vec<u8> {
+    let record = alloc::format!(r#"{{"extra":{extra},"room":"r1"}}"#);
+    sce_rust_runtime::record_cbor::encode(&record, OBJECT_RECORD)
+        .unwrap_or_else(|refusal| panic!("an object of its record: {refusal:?}"))
+}
+
 /// A machine that, for each `pull` it is told, takes in one change of the item its data's
-/// `origin` names, the record of [`SAID`] whose fact is its data's `fact`, under the version its
-/// data's `version` gives (none where it is empty), and moves the cursor of [`STREAM`] to its
-/// data's `cursor`. Written by hand in the shape a generated one has to the pool, as the tellers
+/// `origin` names, the record of [`SAID`] whose fact is its data's `fact`, or that of
+/// [`OBJECT_RECORD`] whose object its data's `extra` spells, under the version its data's
+/// `version` gives (none where it is empty), and moves the cursor of [`STREAM`] to its data's
+/// `cursor`. Written by hand in the shape a generated one has to the pool, as the tellers
 /// are.
 struct Puller {
     pulls: u32,
@@ -49,12 +61,17 @@ impl SessionMachine for Puller {
                 continue;
             }
             let data = &event.metadata.data;
-            let fact = alloc::format!(
-                r#"{{"fact":{},"room":"r1"}}"#,
-                json::quote(&text_of(data, "fact"))
-            );
-            let record = sce_rust_runtime::record_cbor::encode(&fact, SAID_RECORD)
-                .unwrap_or_else(|refusal| panic!("a fact of its record: {refusal:?}"));
+            let extra = text_of(data, "extra");
+            let record = if extra.is_empty() {
+                let fact = alloc::format!(
+                    r#"{{"fact":{},"room":"r1"}}"#,
+                    json::quote(&text_of(data, "fact"))
+                );
+                sce_rust_runtime::record_cbor::encode(&fact, SAID_RECORD)
+                    .unwrap_or_else(|refusal| panic!("a fact of its record: {refusal:?}"))
+            } else {
+                object_entry(&extra)
+            };
             self.pulls += 1;
             self.fresh.push(ObservedChange {
                 stream: STREAM,
@@ -303,6 +320,57 @@ fn a_changed_record_with_no_version_appends_a_second_entry() {
         })
         .collect();
     assert_eq!(facts, ["drafted", "published"]);
+}
+
+/// D3 and docs/adr/0163, "Amendment (2026-12-25)", A6: an item whose record holds a JSON object of
+/// no schema, pulled again as the source spells it another way (its members in another order, a
+/// number written `1.0` where `1` stood), is the version the stream already holds, and one whose
+/// object holds another value is a new version; the version is the SHA-256 of the entry's CBOR,
+/// whose bytes for the field are the object's canonical text. Red if the entry holds the text the
+/// source spelled, so that each spelling is a version of its own.
+#[test]
+fn an_object_spelled_another_way_is_the_version_the_stream_holds() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    let pool = pullers(Arc::new(store.clone()), &clock);
+    let spelled = [
+        r#"{"b":[1.0,{"n":9007199254740993}],"a":2}"#,
+        r#"{ "a" : 2, "b" : [ 1, { "n" : 9007199254740993.0 } ] }"#,
+        r#"{"b":[1.0,{"n":9007199254740992}],"a":2}"#,
+    ];
+    for (n, extra) in (1u32..).zip(spelled) {
+        let data = alloc::format!(
+            r#"{{"room":"r1","origin":"item-7","extra":{},"cursor":"c{n}"}}"#,
+            json::quote(extra)
+        );
+        let key = pool
+            .receive("client", from_client("pull", &data, n, false))
+            .expect("placed in a session");
+        pool.run(&key);
+    }
+    let held: Vec<(Vec<u8>, Vec<u8>)> = store
+        .after(0, usize::MAX)
+        .expect("a read of the journal")
+        .entries
+        .into_iter()
+        .map(|entry| {
+            assert_eq!(entry.origin.as_deref(), Some("item-7"));
+            (entry.version, entry.data)
+        })
+        .collect();
+    let first = object_entry(r#"{"a":2,"b":[1,{"n":9007199254740993}]}"#);
+    let changed = object_entry(r#"{"a":2,"b":[1,{"n":9007199254740992}]}"#);
+    assert_eq!(
+        held,
+        [
+            (Sha256::digest(&first).to_vec(), first),
+            (Sha256::digest(&changed).to_vec(), changed),
+        ]
+    );
+    assert_eq!(
+        kept_cursors(&store),
+        BTreeMap::from([(STREAM.to_string(), b"c3".to_vec())]),
+        "each pull's cursor is kept, the repeat's among them"
+    );
 }
 
 /// D2: a session built again from its checkpoint, once it was dropped idle, holds the cursors the

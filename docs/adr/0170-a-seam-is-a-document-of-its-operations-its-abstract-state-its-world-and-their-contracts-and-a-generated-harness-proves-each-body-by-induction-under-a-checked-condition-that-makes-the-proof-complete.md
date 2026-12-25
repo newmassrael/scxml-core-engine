@@ -67,6 +67,9 @@
   runs, a restore starts it again under the identity it had, a cancel reaches it, and its `within` is the engine's
   deadline. Such an operation may pull another system's changes into an observed stream, and a call of one may be made
   for the entry of a journal. Every other operation keeps item 6.
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A1): the record of a change of the page of an operation that pulls may
+  hold a JSON object of no schema, or one that may be absent, on Rust alone, and the seam's Rust unit names such a
+  record's payload in heap storage where it names every other in place. No other type of a seam holds one.
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this

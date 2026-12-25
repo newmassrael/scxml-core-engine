@@ -2916,5 +2916,13 @@ name = "a_json_object_of_a_journal_is_the_value_that_went_in"
 path = "tests/a_json_object_of_a_journal_is_the_value_that_went_in.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` over a seam whose pulled changes hold a JSON object of no schema
+# (docs/adr/0163, "Amendment (2026-12-25)", A1; docs/adr/0243), so it carries the `cli`
+# gate.
+[[test]]
+name = "a_pulled_change_holds_a_json_object"
+path = "tests/a_pulled_change_holds_a_json_object.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
