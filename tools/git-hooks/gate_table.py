@@ -49,6 +49,8 @@
 #                                        what the image is started with beyond
 #                                        what every gate's is, one argument of
 #                                        `docker run` a line
+#   gate_table.py uses <slug>            the actions of bx.toml whose products a
+#                                        unit of the gate is given, one a line
 #
 # A gate's own script asks (`sce_gate_requires_subject` in scripts/gates/lib.sh):
 #   gate_table.py nothing-to-judge <slug>
@@ -435,6 +437,35 @@ def set_here(names, environ=None) -> set[str]:
     return {name for name in names if environ.get(name)}
 
 
+# ── What a unit is given ready made ───────────────────────────────
+#
+# An action of bx.toml can make files for the runs that name it (its `products`,
+# bx RFC 0105), and a unit that names one is given them in the copy it runs in,
+# made once however many units of a landing want them. `uses` maps each such
+# action to the figures of the gate's OWN script that are smaller in a unit given
+# what it makes: `cost_s`, `peak_gb` and `parallelism`, or none where the script
+# does what it did. The generator is the one there is (`sce-codegen`), and
+# `codegen-build`, which compiles it everywhere else, answers there with the one
+# the unit was given.
+#
+# A unit is given what the gate it is planned for names, and not what a gate it
+# depends on does: `codegen-build` is run by gates that find the generator in
+# cargo's own place, and it goes on building it for them. The runner tells the
+# scripts of a unit what it was given (`SCE_GATE_USES`, which it asks for here),
+# since only a plan gives a unit anything: a run by hand and a hosted lane build
+# what they need, as they always have.
+USED_FIGURES = ("cost_s", "peak_gb", "parallelism")
+
+
+def unit_entries(slug: str, closure, table) -> dict[str, dict]:
+    """The entries of `closure`, the gates a unit of `slug` runs, with the
+    figures each has in that unit: its own, less what `slug` is given."""
+    given = table[slug].get("uses", {})
+    return {s: {**table[s], **{key: value for action in given for key, value
+                               in table[s].get("uses", {}).get(action, {}).items()}}
+            for s in closure}
+
+
 def container_placement(order, table) -> list[tuple[str, str, str]]:
     """Where each gate of a run in `order` runs: `(where, slug, containerfile)`.
 
@@ -598,9 +629,9 @@ def main(argv: list[str]) -> int:
     """The runner's questions; see the header for each."""
     if not argv or argv[0] not in ("order", "placement", "shard-env",
                                    "container-env", "container-options",
-                                   "nothing-to-judge", "given"):
+                                   "uses", "nothing-to-judge", "given"):
         print("usage: gate_table.py order|placement|shard-env|container-env|"
-              "container-options|nothing-to-judge <slug>... | given",
+              "container-options|uses|nothing-to-judge <slug>... | given",
               file=sys.stderr)
         return 2
     question, slugs = argv[0], argv[1:]
@@ -634,6 +665,9 @@ def main(argv: list[str]) -> int:
     elif question == "container-options":
         for option in container_options(table[slugs[0]]):
             print(option)
+    elif question == "uses":
+        for action in sorted(table[slugs[0]].get("uses", {})):
+            print(action)
     elif question == "nothing-to-judge":
         why = lacking(slugs[0], table, set_here(subject_names({
             slugs[0]: table[slugs[0]]})))

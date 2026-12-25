@@ -1699,7 +1699,7 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
                 .iter()
                 .flat_map(|s| {
                     [
-                        mapping[s.as_str()]["peak_gb"].as_f64(),
+                        figure_in_unit(&mapping, &name, s, "peak_gb"),
                         mapping[s.as_str()]["image_build_peak_gb"].as_f64(),
                     ]
                 })
@@ -1713,7 +1713,7 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
             );
             let parallelism = closure
                 .iter()
-                .filter_map(|s| mapping[s.as_str()]["parallelism"].as_f64())
+                .filter_map(|s| figure_in_unit(&mapping, &name, s, "parallelism"))
                 .fold(0.0_f64, f64::max);
             assert_eq!(
                 unit["parallelism"].as_f64(),
@@ -1759,7 +1759,20 @@ fn closure_of(mapping: &serde_json::Value, slug: &str) -> BTreeSet<String> {
     seen
 }
 
-/// A unit that runs a build of the generator asks bx for what the build takes.
+/// The figure `key` of `slug` in a unit of `gate`: its own, or the one its entry
+/// has for a unit given what the build in it makes (`uses`, "What a unit is
+/// given ready made" in tools/git-hooks/gate_table.py).
+fn figure_in_unit(mapping: &serde_json::Value, gate: &str, slug: &str, key: &str) -> Option<f64> {
+    mapping[gate]["uses"]
+        .as_object()
+        .into_iter()
+        .flat_map(|uses| uses.keys())
+        .find_map(|action| mapping[slug]["uses"][action.as_str()][key].as_f64())
+        .or_else(|| mapping[slug][key].as_f64())
+}
+
+/// A unit that runs a build of the generator asks bx for what the build takes,
+/// and a unit that is given the generator asks to be given it.
 ///
 /// A unit's reservation is the peak of everything it runs, so a gate whose
 /// closure compiles `sce-codegen` (a gate of `--mapping` whose `builds` names
@@ -1767,8 +1780,12 @@ fn closure_of(mapping: &serde_json::Value, slug: &str) -> BTreeSet<String> {
 /// whatever its own script takes. In landing item 974 the units of
 /// `formal-isolation` and `formal-parse` asked for 5 GiB while the cold
 /// build of the generator in their image took about ten, and ran out of
-/// memory at their limit. The plan of every gate is asked, and every gate
-/// that runs such a build must be run by one of its units. A plan leaves out a
+/// memory at their limit. A gate whose entry names in `uses` the action that
+/// makes the generator is given it: its unit says so to bx, without which the
+/// unit would build one in the memory of a unit that builds none, and what the
+/// gates it runs then take is what their entries say of it. The plan of every
+/// gate is asked, and every gate that runs such a build must be run by one of
+/// its units. A plan leaves out a
 /// gate it was given nothing to judge for (`nothing_to_judge_without` of its
 /// entry), so this one is given every such thing: a range, and each variable a
 /// unit takes from its caller.
@@ -1830,15 +1847,33 @@ fn a_unit_that_builds_the_generator_asks_for_the_builds_peak() {
     }
     let plan = registry_stdout(&root, &ask);
     let mut covered = BTreeSet::new();
+    let mut using = BTreeSet::new();
     for line in plan.lines().filter(|l| !l.trim().is_empty()) {
         let unit: serde_json::Value = serde_json::from_str(line)
             .unwrap_or_else(|e| panic!("plan line {line:?} is not JSON: {e}"));
         let unit_name = unit["name"].as_str().expect("a unit has a name");
         let gate = shard_of(unit_name).map_or(unit_name, |(gate, _, _)| gate);
         let closure = closure_of(&mapping, gate);
+        let named: Vec<&str> = mapping[gate]["uses"]
+            .as_object()
+            .into_iter()
+            .flat_map(|uses| uses.keys().map(String::as_str))
+            .collect();
+        let asked_for: Vec<&str> = unit["uses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|action| action.as_str())
+            .collect();
+        assert_eq!(
+            asked_for, named,
+            "unit {unit_name} does not ask bx for what its gate's entry says it uses"
+        );
+        if !named.is_empty() {
+            using.insert(gate.to_string());
+        }
         for builder in closure.iter().filter(|s| builders.contains(*s)) {
-            let peak = mapping[builder.as_str()]["peak_gb"]
-                .as_f64()
+            let peak = figure_in_unit(&mapping, gate, builder, "peak_gb")
                 .expect("a gate declares peak_gb");
             let asked = unit["mem_gb"].as_f64();
             assert!(
@@ -1854,6 +1889,11 @@ fn a_unit_that_builds_the_generator_asks_for_the_builds_peak() {
         missed.is_empty(),
         "these gates run a build of sce-codegen and no unit of the plan of \
          every gate runs them: {missed:?}"
+    );
+    assert!(
+        using.contains("formal-isolation"),
+        "the units that ask to be given the generator read as {using:?}, without \
+         that of formal-isolation; the test reads too little"
     );
 }
 

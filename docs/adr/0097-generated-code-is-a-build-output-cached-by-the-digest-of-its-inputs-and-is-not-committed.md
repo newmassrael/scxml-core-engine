@@ -1459,6 +1459,82 @@ that runs the emitter is not recorded.
 *Rollback*: revert, and the next landing scans every header, since a stamp of this form is none to the program before
 it. For one run, `SCE_EMBED_MANIFEST_SCAN=1` does the same without a revert.
 
+## Amendment (2026-12-24): the generator is built once for a landing
+
+A landing ran `sce-codegen` in the two actions of `[land] derive` and in the units of the gates that run the program
+(`formal-isolation`, and `generated-deterministic` where a cache is given), whose dependency `codegen-build` compiles
+it. Each compiled it in the slot or the image it landed in unless that held one already. The amendment "the landing queue compiles the generator once" joined fifteen actions into one for
+that reason, and left two compiles in the derive and one more in the image of `formal-isolation`, which ran out of
+memory over it in landing item 974. bx has since gained actions that make a file for the runs that name it (its RFC
+0105), so the generator is built once and handed to each.
+
+- **The decision.** `[actions.sce-codegen]` of `bx.toml` builds the generator (`scripts/build_codegen_product.sh`) and
+  declares it as its product, `bin/sce-codegen`. `regen-trees` and `regen-embed-manifest` name that file among their
+  inputs. A gate says in its entry which such actions its unit is given (`uses`), the plan hands that to bx, and the
+  runner tells the unit's scripts. `scripts/lib/sce_codegen.sh` looks in that place first and takes what it finds only
+  where `verify-generator` answers that it was built from the tree it runs on. A run by hand and a hosted lane find
+  nothing there and build as they did.
+- **What a run does with a wrong one.** An action goes on to a build of its own: it comes out right and late. A unit
+  does not. It was placed for the memory of a run that compiles nothing, so `codegen-build` ends as "could not run"
+  there, which is no verdict about the tree.
+- **Why `bin/`.** bx refuses a product under a directory that holds a `CACHEDIR.TAG` (RFC 0105, 4.3), since it links
+  such a directory into the copies it makes and judges nothing in it. `build/` is one: the gates tag the main CMake
+  tree. So is cargo's `target/`. `bin/` is ignored by git, holds nothing tracked, and no build writes there.
+- **What its bytes rest on.** The script maps Cargo's home, builds with `--locked` and without incremental state,
+  strips the debug information, which is where the checkout's path was, and refuses a binary that names either path.
+  The generator carries no commit and no time. bx is left to check the rest: `reproducible` keeps its default, so the
+  product is made in two copies and kept only where both gave the same bytes.
+- **What that costs.** bx makes the two copies of a product one after the other, in a landing as anywhere, where it
+  lets a cached action of a landing run once and confirms it apart (RFC 0003, 9c). So a landing that has to make the
+  generator waits for two compiles in a row, where the derive had two side by side and the image a third. One that
+  finds it made waits for none. `reproducible = false` would halve the first and leave the bytes unchecked.
+- **A session can make it first.** A landing takes a product a session built, if the session built it as the product:
+  `bx --product sce-codegen`, or `bx --actions`. A cargo build inside a run leaves nothing behind. For now the session
+  names the commit (`--at <commit>`), since bx does not check yet that no file of a working tree changed between the
+  making of the key and the sending. The key is the content of the inputs, the command and the tools, so another
+  landing in between that changes a source of the generator means one more build.
+- **Its inputs are what the build reads, and no file more.** A file too many gives the product another key whenever it
+  moves, and a session's build is then of no use to the landing. So the inputs name what the build compiles in and
+  what cargo reads to load the workspace, and none of the tests of `sce-build`. The self-test holds them both ways, to
+  every file the build reads and to no other. Of the 400 commits of main before this change, 169 moved one of them,
+  and the one that moved most often is a source of the generator (33).
+- **Its bootstrap.** The generator is compiled from `backends/rust/runtime/generated`, which `regen-trees` writes with
+  the generator. Named as an input it would order the action after the one that reads its product. bx declares such
+  files as the action's `bootstrap`: read as the tree holds them, part of the key, and no order. The key is written
+  when the installed bx reads it. Until then the action cannot run, and this change does not land.
+- **The steps stay one action.** They were joined for the compile, and that reason is gone, but it does not argue for
+  splitting them either. A runtime's step takes a second or less, and an action of its own took 4.7 to 16 s with the
+  generator built already; the rest is what any action costs, and apart it is paid nine times. Since every step reads
+  the generator, a landing that calls one calls them all. A split pays once a step can be skipped for what it has
+  kept. `runtime-rust` stays last: it writes the tree the generator is compiled from, and a step after it would find
+  the given one to be of other sources.
+- **What still stands in the way of `cache = true` on the readers.** A cached action runs in a copy of its declared
+  inputs alone. The compile that failed there is gone. `verify-generator` is what is left: it hashes every file the
+  generator is compiled from, so each reader would have to declare them all, the bootstrap too, which puts
+  `regen-embed-manifest` in the chain of `regen-trees`, and bx caches no chain. Beside it, the inputs of `regen-trees`
+  name whole directories (`sce-build/**`, `tests/fixtures/**`), so nearly every landing that calls it would miss, and
+  no traced run has checked them. The first asks for a way to know the generator of a tree without its sources, the
+  second for narrower inputs.
+- **What still compiles it.** `forge-goldens` tests the crate itself: its `cargo test` links the library with the
+  features the dev-dependencies add, so a program made elsewhere serves none of it, and its unit compiles as before.
+  `workspace-compiles` is a `cargo check` of every target of the workspace, the generator's among them, and needs no
+  program. The comparer of `generated-deterministic` has a feature of its own (`remote-cache`) and is still built
+  there. The actions no landing runs build their own; each would read the product by one line in its inputs.
+- **What judges the build.** `codegen-build` stands aside in a landing no gate needs it in (ADR 0196, the amendments of
+  2026-12-25 and 2026-12-26). That the program compiles with its own features is judged by this action.
+- **What holds it.** The registry's self-test, case `the-generator-is-built-once-for-a-landing`, which takes the place
+  of `the-derive-compiles-the-generator-once` and of `DERIVE_APART`. It refuses an action of the derive that runs the
+  generator and does not read the product, a gate a landing plans whose unit runs the generator and is not given it, a
+  gate that is given it and takes the one in `target/`, a place bx would refuse, a file the build reads that the
+  action does not name, and a file the action names that the build does not read. `every_step_is_run_by_one_bx_action`
+  holds the action to making a product and writing no tree.
+
+Not measured when this was written: whether two builds give the same bytes, how long the product takes, and what
+memory a unit takes that is given it (`codegen-build` declares 1 GiB there, `formal-isolation` asks for its image's
+build).
+
+*Rollback*: revert. The locator still looks in `bin/` first, finds nothing, and every run builds its own.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

@@ -713,6 +713,14 @@ _sce_gate_run_cleanups() {
 }
 trap _sce_gate_run_cleanups EXIT
 
+# Whether this run is the unit of a plan that was given what the action `$1` of
+# bx.toml makes ("What a unit is given ready made" in
+# tools/git-hooks/gate_table.py). The runner says which (`SCE_GATE_USES`); a run
+# by hand and a hosted lane were given nothing.
+sce_gate_uses() {
+    [[ " ${SCE_GATE_USES:-} " == *" $1 "* ]]
+}
+
 # Resolve the in-tree sce-codegen the way every other in-repo consumer
 # does, rather than letting a gate reach for whatever is on PATH. A gate
 # that measures "some installed binary against this tree's templates" is

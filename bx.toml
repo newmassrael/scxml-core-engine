@@ -27,6 +27,10 @@ schema = 1
 # never sent.
 send    = "tracked"
 
+# What a release of bx that does not know it must refuse instead of passing over: one that ran the
+# actions below without `products` would hand their readers nothing (bx RFC 0105).
+critical = ["actions.*.products"]
+
 # What crosses is what git tracks. `target` (a symlink into ~/.buildcache) and
 # `build` are untracked and stay home for that reason alone. `embed/` is
 # TRACKED (`embed/MANIFEST.json` is the gate's snapshot of the public API) and
@@ -1066,7 +1070,8 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     this reason, and leave that directory out: naming it would make `regen-trees` read what it writes
 #     and put every other action that builds the generator in its chain.
 #     The tree is the generator's bootstrap, committed (ADR 0097, amendment of 2026-11-17); a traced
-#     run reports the read, and that read is the bootstrap, not an input left out.
+#     run reports the read, and that read is the bootstrap, not an input left out. The action that
+#     makes the generator is the one that runs in a copy of its inputs alone (`[actions.sce-codegen]`).
 #   - The forge goldens compile C11 drivers against the C runtime's public headers, beside which
 #     `runtime-c` writes sce/generated, and link its POSIX clock, whose seam's header it writes
 #     in seams/generated. Their inputs name the hand-written headers (`sce/*.h`, `sce/test/**`),
@@ -1099,19 +1104,17 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # to be inside the outputs of the action that runs the step, or the removal refuses the whole result;
 # `a_regeneration_removes_what_it_no_longer_writes` holds the two lists together.
 #
-# NOT CACHED YET (2026-12-17). A cached action runs isolated, in a copy that holds only its declared
-# inputs, and the first cached derive (landing item 915) failed in 20 of its 23 actions before they
-# generated anything: each step builds sce-codegen with cargo first, and cargo loads every member of
-# the root workspace, whose sources the copy does not hold ("no targets specified" for
-# backends/rust/tests). Declaring every member's sources would key each action on the whole Rust
-# runtime and leave nothing to hit. The generator has to be an artifact of its own, built once from
-# what it compiles in (sce-build/src/generator_witness.rs) and handed to each step as an input, which
-# ADR 0237 D2 decides for the Bazel graph and bx is asked to carry until then. `cache = true` returns
-# with it. Everything else this note required is met by the installed bx: a traced run appends
-# detect_leaks=0 to ASAN_OPTIONS and LSAN_OPTIONS (bx RFC 0003 9a), and an action that reads what it
-# writes is keyed by its inputs before it runs (9d). Until then the generator is compiled once by
-# running the steps that need nothing else in one action ("THE STEPS THAT SHARE THE GENERATOR ARE ONE
-# ACTION"), and the artifact that brings the cache back is what splits them again.
+# NOT CACHED YET. A cached action runs isolated, in a copy that holds only its declared inputs, and the
+# first cached derive (landing item 915, 2026-12-17) failed in 20 of its 23 actions before they
+# generated anything: each step built sce-codegen with cargo first, and cargo loads every member of the
+# root workspace, whose sources the copy does not hold ("no targets specified" for
+# backends/rust/tests). That is over: `[actions.sce-codegen]` builds the generator once and an action
+# is given it. What stands in the way now is how an action knows the generator for the one of its tree:
+# it asks (`verify-generator`), and the answer is a hash of every file the generator is compiled from,
+# read in the copy. A copy of declared inputs alone holds them only where the action declares them all,
+# and backends/rust/runtime/generated is one of them, which `runtime-rust` writes: naming it would put
+# `regen-embed-manifest` in the chain of `regen-trees`, and a chain is not cached. docs/adr/0097 says
+# what is left to decide (the amendment "the generator is built once for a landing").
 #
 # THE TEST TREES' OUTPUTS NAME THE GENERATED FILES ALONE. Restoring a cached result replaces
 # everything its output patterns cover and removes the files the run did not write, and the
@@ -1129,15 +1132,25 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # THE STEPS THAT SHARE THE GENERATOR ARE ONE ACTION (2026-12-17; docs/adr/0097, the amendment "the
 # landing queue compiles the generator once"). The work of each step named in this run is "have the
 # generator, then write a tree with it", and the generator is the one prerequisite they have in
-# common. bx cannot hand what one action of a set built to another: each action starts from the slot it
-# lands in, and where that slot holds no generator it compiles one. Measured on landing item 920, when
-# each step was an action: the derive took 4319 s of wall time for 2676 s of work over 16 actions, ten
-# of which compiled the same sce-codegen in 2m49s to 3m59s, about 31 minutes in all, while where the
-# generator was built already such an action took 4.7 to 16 s. Nearly every landing that calls one of
+# common. bx could not hand what one action of a set built to another then: each action started from the
+# slot it landed in, and where that slot held no generator it compiled one. Measured on landing item
+# 920, when each step was an action: the derive took 4319 s of wall time for 2676 s of work over 16
+# actions, ten of which compiled the same sce-codegen in 2m49s to 3m59s, about 31 minutes in all, while
+# where the generator was built already such an action took 4.7 to 16 s. Nearly every landing that calls one of
 # them calls them all, since each reads the generator's sources, the templates and the standard
 # library, so one action runs no more than they did; the landing that changes one step's own document
 # alone (backends/rust/seam-conformance/documents) runs the others' seconds beside the one compile it
 # waited for already.
+#
+# THEY STAY ONE NOW THAT THE GENERATOR IS HANDED TO EACH (2026-12-24). The reason they were joined for,
+# the compile, is gone: `[actions.sce-codegen]` makes the generator and this action reads it. But a
+# runtime's step takes a second or less (REGEN_SECONDS of scripts/lib/workspace_shards.py), where an
+# action of its own took 4.7 to 16 s with the generator built already. The rest is what any action
+# costs, a place on a machine, a copy of the tree, a bundle carried back and applied, and apart it is
+# paid nine times. Since every step reads the generator, a landing that calls one calls them all. What a
+# split would buy is a kept result for the steps a landing does not touch, and no action here is cached
+# yet ("NOT CACHED YET", above). When one can be, the split is of this table alone, since the script
+# keeps the steps apart.
 #
 # THE LIST OF THE STEPS IS THE RUN LINE, and there is no other: the tests and the planner of
 # `regen-reproduces` read it there. The inputs are the generator's block and what each step reads
@@ -1153,19 +1166,14 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # did in an action of its own, and no byte another step writes depends on that tree ("WHAT LOOKS LIKE
 # A READ-AFTER-WRITE AND IS NOT ONE", above).
 #
-# WHAT STAYS APART, AND WHY. `regen-embed-manifest` runs the generator too, and is the one action of
-# the derive that compiles it a second time (the reason is at its table and in DERIVE_APART of
-# tools/git-hooks/gate_registry.py, whose self-test refuses a third). `regen-mesh-https-corpora`
+# WHAT STAYS APART, AND WHY. `regen-embed-manifest` runs the generator too, and is given the same one
+# (the reason it is no step of this action is at its table). `regen-mesh-https-corpora`
 # reads the trees two of these steps write, so it is ordered after this action and compiles no
 # generator. The steps whose trees git ignores and the forge goldens are derived by no landing.
 #
 # ONE STEP'S NAME IS ALSO A GATE'S. `formal-models` in the run makes the tools whose `needed_by` names
 # that gate this action's requirements (Apalache, the JDK, TLC, Storm, cosign), as it did of
 # `regen-formal-models`: it is placed where the derive as a whole had to be placed before.
-#
-# THEY SPLIT AGAIN when the generator can be handed to each: when bx runs a product action (its
-# RFC 0105) inside a set of actions, or when docs/adr/0237 makes the generator a Bazel target. The
-# split is of this table alone, since the script keeps the steps apart.
 #
 # What each step writes, where that is not said by its name:
 #   - `runtime-c`: the C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), under the
@@ -1224,6 +1232,9 @@ replaces = { actions = [
     "regen-formal-models",
 ] }
 inputs = [
+    # the generator, built once (`[actions.sce-codegen]`); the block after it is what it is asked
+    # about and what it reads at run time
+    "bin/sce-codegen",
     ".cargo/**",
     "Cargo.toml",
     "Cargo.lock",
@@ -1407,6 +1418,248 @@ outputs = [
     "docs/formal/LinkTx.cfg",
     # runtime-rust
     "backends/rust/runtime/generated/**",
+]
+
+# THE GENERATOR, BUILT ONCE FOR EVERY RUN OF A LANDING THAT RUNS IT (docs/adr/0097, the amendment "the
+# generator is built once for a landing"). It is no step of the regeneration and changes no file of the
+# tree: it makes a product (bx RFC 0105), which bx keeps by what it was made from and lays read-only in
+# the copy of each run that names it, the two actions of `[land] derive` by an input and the units of
+# the landing's gates by `uses` of their entries (tools/git-hooks/gates). They find it where
+# scripts/lib/sce_codegen.sh looks first, and take it only where it answers that it was built from the
+# tree they run on. A run that is given none builds its own, as every run by hand and every hosted lane
+# does. `the-generator-is-built-once-for-a-landing` in the self-test of
+# tools/git-hooks/gate_registry.py holds the place, the readers and the inputs.
+#
+# WHERE IT IS PUT. `bin/` is ignored by git and holds nothing tracked. A directory under `build/` would
+# read better, and bx refuses it: the main CMake tree is there, tagged as a build cache (CACHEDIR.TAG),
+# and bx links such a tree into the copies it makes instead of judging what is in it (RFC 0105, 4.3).
+#
+# ITS INPUTS ARE EXACTLY WHAT THE BUILD READS, NO FILE MORE. The actions that run the generator name
+# directories, since what they read at run time is wider than what it is compiled from. This one is kept
+# by the content of its inputs, its command and its tools, and a landing takes the product a session made
+# before it only while that key is still the tree's. So each file too many is a compile of the generator
+# for a change that did not touch it: all of sce-build would be one for every edited test. They are what
+# the build compiles in, and what cargo reads to load a workspace it builds one member of: the manifest
+# and the target roots of every member, and the file of each target a manifest names without a `path`,
+# without which cargo refuses the workspace. A directory is named where the build reads all of it. The
+# self-test refuses the tree both ways: a file the build reads that is not named here, and a file named
+# here, by a pattern too, that it does not read.
+#
+# A SESSION CAN MAKE IT BEFORE THE LANDING: `bx --product sce-codegen --at <commit>`, or `bx --actions`. A
+# cargo build inside a run leaves nothing behind for another. A landing in between that moves one of the
+# inputs makes the key another one, and the generator is built once more.
+#
+# ITS BOOTSTRAP IS NOT AMONG THEM, AND THE RUN NEEDS IT. The generator is compiled from
+# backends/rust/runtime/generated, which `runtime-rust` writes with the generator, so as an input it
+# would order this action after the one that reads its product. bx has a key for such files
+# (`bootstrap`), which its installed release does not read yet; without it the copy this action runs in
+# lacks the tree and the build fails.
+#
+# IT IS BUILT TWICE WHERE IT IS BUILT AT ALL. `reproducible` is left at its default, true, so bx makes
+# the product in two copies, one after the other, and keeps it only where both gave the same bytes. The
+# script makes the bytes rest on the sources alone (its head says how). `reproducible = false` would
+# save the second compile and give up knowing it.
+[actions.sce-codegen]
+run = 'scripts/build_codegen_product.sh'
+products = ["bin/sce-codegen"]
+cache = true
+# What cargo fetches is what Cargo.lock names, by its hash: the script builds with `--locked`.
+network = "pinned"
+inputs = [
+    "scripts/build_codegen_product.sh",
+    "scripts/lib/sce_codegen.sh",
+    "scripts/lib/reproducible_paths.sh",
+    # the workspace cargo loads
+    ".cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "backends/rust/*/Cargo.toml",
+    "backends/rust/mesh/build.rs",
+    "backends/rust/scenarios/build.rs",
+    "backends/rust/tests/build.rs",
+    "backends/rust/world/build.rs",
+    "backends/rust/*/src/lib.rs",
+    "backends/rust/*/src/main.rs",
+    "backends/rust/browser-node/kit/machine/Cargo.toml",
+    "backends/rust/browser-node/kit/machine/build.rs",
+    "backends/rust/browser-node/kit/machine/src/lib.rs",
+    "sce-build/Cargo.toml",
+    "sce-build/build.rs",
+    "sce-build-wasm/Cargo.toml",
+    "sce-build-wasm/src/lib.rs",
+    "sce-codegen-build/Cargo.toml",
+    "sce-revision/Cargo.toml",
+    "sce-revision/src/lib.rs",
+    "sce-specs/Cargo.toml",
+    "sce-specs/build.rs",
+    "sce-specs/src/lib.rs",
+    "sce-ttcn3-validator/Cargo.toml",
+    "sce-ttcn3-validator/src/lib.rs",
+    "tests/server/Cargo.toml",
+    "tests/server/build.rs",
+    "tests/server/src/lib.rs",
+    "tests/server/src/main.rs",
+    # the targets a manifest names without a path
+    "backends/rust/forge-runtime/tests/an_inline_list_is_projected_onto_the_heap_in_a_stack_of_twice_its_size.rs",
+    "backends/rust/mesh/examples/https_echo.rs",
+    "backends/rust/mesh/examples/https_open_instances.rs",
+    "backends/rust/mesh/examples/https_open_instances_cross_language.rs",
+    "backends/rust/mesh/examples/mesh_probe.rs",
+    "backends/rust/mesh/examples/wss_peer.rs",
+    "backends/rust/mesh/examples/zenoh_probe.rs",
+    "backends/rust/mesh/tests/https_conformance.rs",
+    "backends/rust/mesh/tests/https_signature_cross_language.rs",
+    "backends/rust/portable-bytes/tests/a_map_operation_reads_at_most_one_cell_past_its_entries.rs",
+    "backends/rust/portable-bytes/tests/an_inline_collection_never_allocates.rs",
+    "backends/rust/portable-bytes/tests/an_inline_list_moves_onto_the_heap_in_a_stack_of_twice_its_size.rs",
+    # the crates it is compiled from
+    "sce-build/src/**",
+    "sce-codegen-build/src/**",
+    "backends/rust/contract-observer/src/**",
+    "backends/rust/crypto/src/**",
+    "backends/rust/decimal/src/**",
+    "backends/rust/forge-runtime/src/**",
+    "backends/rust/json-text/src/**",
+    "backends/rust/portable-bytes/src/**",
+    "backends/rust/regexp/src/**",
+    "backends/rust/runtime/src/**",
+    "backends/rust/session-store/src/**",
+    "backends/rust/tensor-graph-reference/src/**",
+    "backends/rust/view-reference/src/**",
+    # what it compiles in beside them (sce-build/src/generator_witness.rs)
+    "tools/codegen/templates/**",
+    "tools/codegen/default.clang-format",
+    "stdlib/**",
+    "schemas/sce-annotation-overlay.v2.schema.json",
+    "schemas/sce-authoring-profile.v1.schema.json",
+    "schemas/sce-costs.v1.schema.json",
+    "schemas/sce-diagnostic.v1.schema.json",
+    "schemas/sce-diagram.v1.schema.json",
+    "schemas/sce-discharge-judgment.v1.schema.json",
+    "schemas/sce-discharge-record.v1.schema.json",
+    "schemas/sce-event-run.v1.schema.json",
+    "schemas/sce-forge-ext.xsd",
+    "schemas/sce-forge.xsd",
+    "schemas/sce-formal-allowlist.v1.schema.json",
+    "schemas/sce-formal-executors.v1.schema.json",
+    "schemas/sce-formal-grandfathered.v1.schema.json",
+    "schemas/sce-formal-models.v1.schema.json",
+    "schemas/sce-formal-paths.v1.schema.json",
+    "schemas/sce-formal-proofs.v1.schema.json",
+    "schemas/sce-formal-quantities.v1.schema.json",
+    "schemas/sce-formal-seams.v1.schema.json",
+    "schemas/sce-formal-toolchain.v1.schema.json",
+    "schemas/sce-formal-traces.v1.schema.json",
+    "schemas/sce-formal-unit-list.v1.schema.json",
+    "schemas/sce-formal-verdicts.v1.schema.json",
+    "schemas/sce-kind-catalog.v1.schema.json",
+    "schemas/sce-limits.v1.schema.json",
+    "schemas/sce-manifest.v1.schema.json",
+    "schemas/sce-obligations.v1.schema.json",
+    "schemas/sce-observation-trace.v1.schema.json",
+    "schemas/sce-observed-run.v1.schema.json",
+    "schemas/sce-payload-schema.v1.schema.json",
+    "schemas/sce-saved-state.v1.schema.json",
+    "schemas/sce-saved-state.v2.schema.json",
+    "schemas/sce-saved-state.v3.schema.json",
+    "schemas/sce-saved-state.v4.schema.json",
+    "schemas/sce-saved-state.v5.schema.json",
+    "schemas/sce-scenario-set.v1.schema.json",
+    "schemas/sce-source-hash.v1.schema.json",
+    "schemas/sce-sourcemap.v1.schema.json",
+    "schemas/sce-symbol-lookup.v1.schema.json",
+    "schemas/sce-test-log.v1.schema.json",
+    "schemas/sce-test-trace.v1.schema.json",
+    "schemas/sce-transition-table.v1.schema.json",
+    "schemas/sce-ttcn3-types-manifest.v1.schema.json",
+    "schemas/sce-ttcn3-witness.v1.schema.json",
+    "apis/forge-ast.v1.schema.json",
+    "docs/SCE_ACCEPTED_SUBSET.md",
+    "SCE_ERROR_CONTRACT.md",
+    "SCE_MESH.md",
+    "docs/formal/AppendixD.tla",
+    "docs/formal/AppendixDTimed.tla",
+    "docs/formal/AtMostOnceService.tla",
+    "docs/formal/CausalGroup.tla",
+    "docs/formal/CausalLayer.cfg",
+    "docs/formal/CausalLayer.tla",
+    "docs/formal/CausalLayer_live.cfg",
+    "docs/formal/Checked.tla",
+    "docs/formal/CheckpointService.tla",
+    "docs/formal/CheckpointWrite.cfg",
+    "docs/formal/CheckpointWrite.tla",
+    "docs/formal/CheckpointWrite_live.cfg",
+    "docs/formal/CheckpointWrite_two_requests.cfg",
+    "docs/formal/Clock.tla",
+    "docs/formal/DocumentTables.tla",
+    "docs/formal/DurableReceipt.cfg",
+    "docs/formal/DurableReceipt.tla",
+    "docs/formal/DurableReceipt_live.cfg",
+    "docs/formal/DurableReceipt_window.cfg",
+    "docs/formal/Effects.tla",
+    "docs/formal/EventJournal.tla",
+    "docs/formal/JournalService.tla",
+    "docs/formal/LinkChannel.tla",
+    "docs/formal/Map.tla",
+    "docs/formal/OpenInstances.tla",
+    "docs/formal/OrderService.tla",
+    "docs/formal/OrderingBuffer.cfg",
+    "docs/formal/OrderingBuffer.tla",
+    "docs/formal/OrderingBuffer_durable.cfg",
+    "docs/formal/OrderingBuffer_live.cfg",
+    "docs/formal/OrderingBuffer_live_durable.cfg",
+    "docs/formal/ReceiptService.tla",
+    "docs/formal/Values.tla",
+    "docs/formal/View.tla",
+    "docs/formal/executors.json",
+    "docs/formal/grandfathered.json",
+    "docs/formal/sim_schedule_inbox_service.json",
+    "sce-build/kind-examples/**",
+    "sce-build/tests/fixtures/scenario_sets/**",
+    "sce-build/tests/fixtures/host_processor/host_invoke_deadline_values.json",
+    "sce-build/tests/fixtures/host_processor/host_request_cases.json",
+    "sce-build/tests/fixtures/host_processor/reserved_type_cases.json",
+    "sce-build/tests/fixtures/host_processor/statechart_host_mesh_request.scxml",
+    "sce-build/tests/fixtures/host_processor/statechart_static_answers_an_instance.scxml",
+    "sce/include/parsing/ParseError.h",
+    "sce/include/parsing/PositionMap.h",
+    "sce/include/parsing/SemanticError.h",
+    "sce/include/parsing/TemplateConstants.h",
+    "sce/include/parsing/TemplateError.h",
+    "sce/include/parsing/XIncludeError.h",
+    "sce/include/parsing/XIncludeExpander.h",
+    "sce/include/scripting/ecma_semantics.lua",
+    "sce/include/scripting/json_builtins.lua",
+    "sce/include/static/StaticExecutionEngine.h",
+    "sce/src/parsing/scxml_content_model.json",
+    "backends/c/forge-runtime/include/sce/c/forge/bounded_list.h",
+    "backends/c/forge-runtime/include/sce/c/forge/codec.h",
+    "backends/c/forge-runtime/include/sce/c/forge/limits.h",
+    "backends/c/forge-runtime/include/sce/c/forge/map.h",
+    "backends/c/forge-runtime/include/sce/c/forge/optional.h",
+    "backends/c/runtime/include/sce/event_payload.h",
+    "backends/c/runtime/include/sce/host_processor.h",
+    "backends/c/runtime/include/sce/request_field.h",
+    "backends/c/runtime/include/sce/types.h",
+    "backends/cpp/forge-runtime/include/sce/forge/codec.h",
+    "backends/go/forge-runtime/codec/cbor.go",
+    "backends/go/forge-runtime/codec/codec.go",
+    "backends/go/forge-runtime/codec/content_line.go",
+    "backends/go/tests/go.sum",
+    "backends/go/tests/harness/harness.go",
+    "backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt",
+    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+    "backends/kotlin/test-harness/src/main/**",
+    "backends/python/forge-runtime/sce_forge_runtime/cbor.py",
+    "backends/python/forge-runtime/sce_forge_runtime/codec.py",
+    "backends/python/forge-runtime/sce_forge_runtime/content_line.py",
+    "backends/python/runtime/sce_runtime/policy.py",
+    "backends/python/tests/conftest.py",
+    "backends/rust/tests/src/harness.rs",
+    "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
+    "tests/forge/resources/codec_zenoh_ext_entry.scxml",
+    "tests/mesh/mesh_target_cases.json",
 ]
 
 [actions.regen-go-w3c]
@@ -1908,11 +2161,14 @@ outputs = ["tests/forge/expected/**"]
 # step of that action. It reads two files it writes (embed/MANIFEST.*), which no step of that action
 # may. And where headers moved it is the long one of them, clang over every header that reads one, where
 # `regen-mesh-https-corpora` waits for `regen-trees`: apart, it runs beside them on another machine
-# (scripts/lib/workspace_shards.py holds what it measured). The price is one more compile of the generator, stated in
-# DERIVE_APART of tools/git-hooks/gate_registry.py.
+# (scripts/lib/workspace_shards.py holds what it measured). It costs no compile of the generator: it is
+# given the one `regen-trees` is given (`[actions.sce-codegen]`).
 [actions.regen-embed-manifest]
 run = 'scripts/regen_all_committed_trees.sh embed-manifest'
 inputs = [
+    # the generator, built once (`[actions.sce-codegen]`); the block after it is what it is asked
+    # about and what it reads at run time
+    "bin/sce-codegen",
     ".cargo/**",
     "Cargo.toml",
     "Cargo.lock",
@@ -2306,15 +2562,17 @@ cache = true
 # before landing, and a generated file is never a conflict between two items,
 # since the integrator writes it again on the candidate. A generator change
 # reaches `regen-trees` and `regen-embed-manifest`, since both read
-# sce-build/**; `cache = true` per action, once the generator is an artifact
-# ("NOT CACHED YET" above), is what makes an untouched action free.
+# sce-build/**; `cache = true` per action ("NOT CACHED YET" above) is what
+# would make an untouched action free.
 #
-# THE GENERATOR IS COMPILED ONCE FOR THE TREES (2026-12-17, docs/adr/0097, the
-# amendment of that day). An action named here that runs the generator compiles
-# it in whatever slot it lands in, so the steps that need nothing else are the
-# one action `regen-trees`, and the registry's self-test refuses a second such
-# action here unless DERIVE_APART of tools/git-hooks/gate_registry.py says why
-# it stays apart (`the-derive-compiles-the-generator-once`).
+# THE GENERATOR IS BUILT ONCE FOR A LANDING (docs/adr/0097, the amendment of
+# 2026-12-24). An action named here that runs the generator reads the one
+# `[actions.sce-codegen]` makes, and so does each unit the queue judges the
+# candidate with that runs it. One that did not would compile its own in
+# whatever slot it landed in and come out right, only later, so the registry's
+# self-test refuses it (`the-generator-is-built-once-for-a-landing`). That
+# action is not named here: `derive` lists what writes a tree, and bx makes a
+# product for the actions that read it.
 #
 # `order = "conflicts"` (bx RFC 0083, ADR 0120 Landing step 6): an item waits
 # only for the items whose paths or reusable check units it shares, so a short

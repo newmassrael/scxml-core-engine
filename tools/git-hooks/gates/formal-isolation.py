@@ -13,10 +13,11 @@
 {
     "workflows": ["formal-isolation.yml"],
     "runner_workflow": True,
-    # The judge is `target/debug/sce-codegen formal` (docs/adr/0146).
+    # The judge is `sce-codegen formal` (docs/adr/0146).
     "deps": ["codegen-build"],
-    # Runs in the host image (tools/ci-images/host, docs/adr/0145), where the
-    # generator it runs is built with the libxml2 the image carries.
+    # Runs in the host image (tools/ci-images/host, docs/adr/0145), which carries
+    # the libxml2 the generator is linked against, whether it is built inside or
+    # given to the unit.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # A commit that changes what a check says changes a file of docs/formal, a
@@ -69,9 +70,12 @@
             "which holds the commits it judges: a push's plan and its lane hand "
             "them over with --change-set <base>..<head>",
     },
-    # Its own script's, which reads git. Its unit asks for the build of the
-    # generator it depends on as well, the largest figure of what it runs
-    # (`unit_peak_gb` in gate_registry.py).
+    # Its own script's, which reads git. Its unit asks for the largest figure of
+    # what it runs (`unit_peak_gb` in gate_registry.py), and it is given the
+    # generator, so that is the build of its image and no build of the generator.
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    # The judge is the one the landing built once: its own script does the same
+    # with it, and `codegen-build` inside the image builds none.
+    "uses": {"sce-codegen": {}},
 }

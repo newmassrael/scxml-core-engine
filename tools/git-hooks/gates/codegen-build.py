@@ -19,22 +19,20 @@
                     "counts those steps), so there is no verdict here "
                     "for a workflow to mirror.",
     # What judges each thing it does, in a landing that runs it for no gate.
-    # The second is the queue's derive, whose script builds the generator with
-    # this gate's own command (`sce_codegen_require_built` in
-    # scripts/lib/sce_codegen.sh), and the third is what that leaves: the
-    # derive compiles nothing where a slot of the queue holds a generator its
-    # witness calls current, which reads neither the root manifest, the
-    # toolchain, cargo's configuration nor the templates and the schemas.
+    # The second is the action of bx.toml that makes the generator the queue's
+    # derive and every unit of the landing are given, and the third is what that
+    # leaves: no unit of a landing is without one, so this gate's own command is
+    # run by none.
     "judged_by": {
         "forge-goldens": "that the generator compiles and links with its "
                          "command line, and that the program names no path of "
                          "the machine that built it: its cargo test builds "
                          "the program in the profile `test`, with the features "
                          "the dev-dependencies add",
-        "regen-trees": "that it compiles with the features its own manifest "
+        "sce-codegen": "that it compiles with the features its own manifest "
                        "asks for, before the judge starts",
-        "nl-ir-closure": "the same after the landing, for what the derive "
-                         "found already built",
+        "nl-ir-closure": "the same after the landing, by the command of this "
+                         "gate's own script",
     },
     # Never `ci_only`, however expensive it gets: a landing runs it for each
     # gate it judges that executes its binary.
@@ -79,4 +77,14 @@
     # was read off).
     "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,
+    # In a unit that is given the generator it builds none, and asks the given
+    # one whether it was built from the tree, which hashes the files the witness
+    # names. Not timed yet; its first run in such a unit reads both figures.
+    "uses": {
+        "sce-codegen": {
+            "cost_s": 1,
+            "peak_gb": 1,
+            "parallelism": PARALLELISM_SCRIPT,
+        },
+    },
 }

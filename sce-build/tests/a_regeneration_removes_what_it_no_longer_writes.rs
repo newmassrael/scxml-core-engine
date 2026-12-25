@@ -647,6 +647,9 @@ struct BxAction {
     run: String,
     inputs: Vec<String>,
     outputs: Vec<String>,
+    /// What it makes for the runs that name it, which is no file of the tree
+    /// (`products`, bx RFC 0105).
+    products: Vec<String>,
     /// The actions it declares it runs after (`deps`, bx RFC 0029 section 4.8).
     deps: Vec<String>,
     /// Whether bx keeps its result by the digest of its inputs (`cache = true`,
@@ -664,19 +667,20 @@ fn quoted(line: &str) -> Vec<String> {
 }
 
 fn push_patterns(action: &mut BxAction, key: &str, patterns: Vec<String>) {
-    if key == "inputs" {
-        action.inputs.extend(patterns);
-    } else {
-        action.outputs.extend(patterns);
+    match key {
+        "inputs" => action.inputs.extend(patterns),
+        "outputs" => action.outputs.extend(patterns),
+        "products" => action.products.extend(patterns),
+        _ => panic!("{key} is no list of patterns an action holds"),
     }
 }
 
 /// Every `[actions.<name>]` table of bx.toml, by name.
 ///
 /// Read in the shape bx.toml writes them: `run = '...'`, `deps = [...]` and
-/// `cache = true` each on one line, and `inputs` and `outputs` each either on
-/// one line or as an array of one double-quoted pattern a line. Comment lines
-/// are skipped.
+/// `cache = true` each on one line, and `inputs`, `outputs` and `products` each
+/// either on one line or as an array of one double-quoted pattern a line.
+/// Comment lines are skipped.
 fn bx_actions() -> BTreeMap<String, BxAction> {
     let manifest = read(&common::repository::root(), "bx.toml");
     let mut actions: BTreeMap<String, BxAction> = BTreeMap::new();
@@ -718,10 +722,14 @@ fn bx_actions() -> BTreeMap<String, BxAction> {
             "run" => action.run = value.trim_matches(['\'', '"']).to_string(),
             "deps" => action.deps.extend(quoted(value)),
             "cache" => action.cache = value == "true",
-            "inputs" | "outputs" => {
+            "inputs" | "outputs" | "products" => {
                 push_patterns(action, key, quoted(value));
                 if !value.ends_with(']') {
-                    open_list = Some(if key == "inputs" { "inputs" } else { "outputs" });
+                    open_list = Some(match key {
+                        "inputs" => "inputs",
+                        "outputs" => "outputs",
+                        _ => "products",
+                    });
                 }
             }
             _ => {}
@@ -853,11 +861,22 @@ const SOURCES_OF_THE_STEPS: [(&str, &str); 1] = [(
     "python3 tests/forge/conformance/gen_cases.py",
 )];
 
+/// The actions bx.toml declares that make what the steps run, each with its
+/// command: a product (bx RFC 0105) is laid in the copy of each run that names
+/// it and is no file of the tree, so the action writes nothing and declares no
+/// output. The generator is built so, once for every action and every unit of a
+/// landing that runs it (docs/adr/0097, the amendment "the generator is built
+/// once for a landing"); its readers, its place and its inputs are held by the
+/// self-test of tools/git-hooks/gate_registry.py.
+const PRODUCTS_OF_THE_STEPS: [(&str, &str); 1] =
+    [("sce-codegen", "scripts/build_codegen_product.sh")];
+
 /// Every step of the regeneration is run by one bx action, which is the
 /// script given its steps, and bx.toml declares no other action but those of
-/// [`ACTIONS_BESIDE_THE_STEPS`] and [`SOURCES_OF_THE_STEPS`], each with its
-/// command. An action of one step is named `regen-<step>`; one of several is
-/// named after none of them, so that a name never says one step and runs more.
+/// [`ACTIONS_BESIDE_THE_STEPS`], [`SOURCES_OF_THE_STEPS`] and
+/// [`PRODUCTS_OF_THE_STEPS`], each with its command. An action of one step is
+/// named `regen-<step>`; one of several is named after none of them, so that a
+/// name never says one step and runs more.
 /// The step that writes the generator's own tree is the last of its action,
 /// since a step after it would compile the generator again.
 ///
@@ -918,6 +937,7 @@ fn every_step_is_run_by_one_bx_action() {
     let beside: BTreeSet<&str> = ACTIONS_BESIDE_THE_STEPS
         .iter()
         .chain(SOURCES_OF_THE_STEPS.iter())
+        .chain(PRODUCTS_OF_THE_STEPS.iter())
         .map(|(name, _)| *name)
         .collect();
     assert_eq!(
@@ -934,6 +954,26 @@ fn every_step_is_run_by_one_bx_action() {
         assert!(
             !action.inputs.is_empty() && !action.outputs.is_empty(),
             "[actions.{name}] declares no inputs or no outputs"
+        );
+        assert!(
+            action.products.is_empty(),
+            "[actions.{name}] makes {:?}, and writes files of the tree",
+            action.products
+        );
+    }
+    for (name, run) in PRODUCTS_OF_THE_STEPS {
+        let action = &actions[name];
+        assert_eq!(action.run, run, "[actions.{name}] does not run {run}");
+        assert!(
+            !action.inputs.is_empty() && !action.products.is_empty(),
+            "[actions.{name}] declares no inputs or no products"
+        );
+        assert!(
+            action.outputs.is_empty() && action.cache,
+            "[actions.{name}] makes a product, so bx keeps it by its inputs (`cache = true`) and \
+             it writes no file of the tree; it declares cache = {} and the outputs {:?}",
+            action.cache,
+            action.outputs
         );
     }
 }
@@ -1002,8 +1042,8 @@ fn an_action_of_several_steps_keeps_them_apart() {
     }
     assert!(
         shared >= 1,
-        "no action of bx.toml runs several steps, so nothing holds the generator to one compile \
-         a landing — or the reading of the run lines is broken"
+        "no action of bx.toml runs several steps, so nothing was held here, or the reading of the \
+         run lines is broken"
     );
     assert!(
         problems.is_empty(),
@@ -1109,6 +1149,10 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
 /// the step in its `deps`, and the order is the declaration's and not a
 /// pattern's accident. An action of the steps declares no `deps`, and every action a `deps` names is one whose
 /// outputs the reader's inputs meet, so an order no read asks for is refused.
+/// An action of [`PRODUCTS_OF_THE_STEPS`] is read on purpose: bx makes the
+/// product before its readers and in no chain with them. It is held as a
+/// reader, since one that read what a step writes would run after the action
+/// that reads its product, and its products as what no other action writes.
 /// Turns red if a source reads what any action writes, or if an input over
 /// a whole directory reaches into another step's outputs (`tests/forge/**`
 /// would reach the goldens), or if a language step's output is widened over
@@ -1121,6 +1165,10 @@ fn no_regen_action_reads_or_writes_what_another_writes() {
         .map(|(name, _)| *name)
         .collect();
     let sources: BTreeSet<&str> = SOURCES_OF_THE_STEPS.iter().map(|(name, _)| *name).collect();
+    let made: BTreeSet<&str> = PRODUCTS_OF_THE_STEPS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
     let mut meetings = Vec::new();
     for (name, action) in &actions {
         if !beside.contains(name.as_str()) && !action.deps.is_empty() {
@@ -1149,17 +1197,20 @@ fn no_regen_action_reads_or_writes_what_another_writes() {
             }
             // A source is read where it is written: bx runs its readers after
             // it. What a source reads is no other action's, which the loop
-            // holds it to as a reader like any other.
+            // holds it to as a reader like any other. A product is read
+            // where it is laid, and what makes it is held the same way.
             let ordered = (beside.contains(other.as_str()) && o.deps.contains(writer))
-                || sources.contains(writer.as_str());
-            for out in &w.outputs {
+                || sources.contains(writer.as_str())
+                || made.contains(writer.as_str());
+            for out in w.outputs.iter().chain(&w.products) {
                 for input in o.inputs.iter().filter(|i| !ordered && may_overlap(i, out)) {
                     meetings.push(format!(
                         "{other} reads `{input}`, which can be `{out}`, written by {writer}"
                     ));
                 }
                 if writer < other {
-                    for theirs in o.outputs.iter().filter(|t| may_overlap(t, out)) {
+                    let written = o.outputs.iter().chain(&o.products);
+                    for theirs in written.filter(|t| may_overlap(t, out)) {
                         meetings.push(format!(
                             "{writer} writes `{out}` and {other} writes `{theirs}`, \
                              which can be the same path"

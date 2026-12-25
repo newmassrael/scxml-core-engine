@@ -3699,18 +3699,22 @@ def select(repo_root: Path, changed: list[str], given=None) -> tuple[list[str], 
 #   * a gate a landing judges, never one that is `ci_only` or can have nothing
 #     to judge, whose triggers cover this one's, so no change reaches the
 #     prerequisite and not its judge;
-#   * an action the landing queue's derive runs on the candidate before the judge
-#     starts (bx.toml `[land] derive`), whose failure lands nothing. It runs the
-#     same cargo command, read off the text of its script and of what that
-#     sources, and its inputs and outputs hold everything the generator compiles
-#     in (`generator_witness_globs`);
+#   * an action that makes a product an action of the landing queue's derive
+#     reads (bx.toml `[land] derive`). The derive is run on the candidate before
+#     the judge starts, for every path the product's inputs hold as for its own
+#     (bx RFC 0024, 4.5d), and first makes the product: a failure lands nothing.
+#     The product is kept by the digest of what it is made from, so one taken from
+#     the store was built from this tree's sources. The action's own script runs
+#     the same cargo command, and its inputs and its bootstrap hold everything the
+#     generator compiles in (`generator_witness_globs`). An action that reads the
+#     product is no judge, though a script it sources holds the command: it
+#     compiles only where it is given no generator, which no landing is to do;
 #   * a `ci_only` gate that depends on the prerequisite, for what the first two
 #     leave, after the landing: the workflow that runs it starts on main for
 #     every path the prerequisite's triggers cover. An action always leaves
-#     something: `sce_codegen_require` compiles where no generator built from
-#     these sources is found, and what tells one (`verify-generator`) reads
-#     neither the root manifest, the toolchain, cargo's configuration nor the
-#     templates and the schemas.
+#     something: it builds in its own way (`--locked`, no debug info), and the
+#     units of the landing are given what it built, so the prerequisite's own
+#     command is run by none of them.
 # So a prerequisite names at least one of the first kind, a hosted one beside an
 # action, and between them its judges run every cargo command its script runs and
 # call every check of the gate library it calls
@@ -4772,7 +4776,7 @@ def unit_read_failures(repo_root: Path, table=None) -> list[str]:
     first keyed on its triggers, whose run derives nothing of them.
 
     Each question the runner asks of a unit's gates (`order`, `placement`,
-    `shard-env` for a gate in shards) is run under `RUN_TRACER`, and its
+    `uses`, `shard-env` for a gate in shards) is run under `RUN_TRACER`, and its
     reads are held to three things: of `tools/git-hooks/` it opens
     `gate_table.py` and the entries of the gates the unit runs, it lists no
     directory of the checkout, and every file it
@@ -4812,7 +4816,7 @@ def unit_read_failures(repo_root: Path, table=None) -> list[str]:
             gate_table.entry_input(s) for s in closure}
         inputs = unit_inputs(closure, table, triggers, reads)
         files = [glob_to_regex(p) for p in inputs or [] if not p.endswith("/")]
-        questions = [["order", slug], ["placement", *order]]
+        questions = [["order", slug], ["placement", *order], ["uses", slug]]
         if table[slug].get("shard_env"):
             questions.append(["shard-env", slug])
         for question in questions:
@@ -5263,7 +5267,10 @@ def unit_peak_gb(closure, table) -> float:
     `closure` is the gate and everything its `deps` reach, so a gate that
     runs a build inherits the build's peak: a gate of a script of 1 GiB that
     depends on `codegen-build` asks for `PEAK_GENERATOR_BUILD`
-    (`a-unit-that-builds-the-generator-asks-for-its-peak`)."""
+    (`a-unit-that-builds-the-generator-asks-for-its-peak`). A unit that is
+    given what the build makes runs no build and asks for none: `table` is
+    then the entries as that unit has them (`unit_entries` of
+    gate_table.py)."""
     peak = max(table[s]["peak_gb"] for s in closure)
     if any(table[s].get("container") for s in closure):
         peak = max(peak, IMAGE_BUILD_PEAK_GB)
@@ -5353,6 +5360,11 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     gates it runs name in theirs, sorted, and absent when there is none, as bx
     reads an absent key; `env` is the same of their `caller_env`, the
     variables of its caller bx gives the unit and keys it on.
+
+    A UNIT IS GIVEN WHAT ITS GATE NAMES. `uses` is the actions of bx.toml the
+    unit's own gate names in its entry, and a unit given one asks for the
+    figures its gates have then (`unit_entries` of gate_table.py), which are
+    smaller where the build of what it was given falls away.
     """
     table = GATES if table is None else table
     for name in ([head] if head is not None else []) \
@@ -5370,6 +5382,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
         reads_head = any("HEAD" in table[s].get("commits", []) for s in closure)
         reads_changes = any("CHANGES" in table[s].get("commits", [])
                             for s in closure)
+        figures = gate_table.unit_entries(slug, closure, table)
         can_skip = any(table[s].get("kept_only_from_a_landing") for s in closure)
         kept = (rust is not None and tree_is_head
                 and all(table[s]["cache"] is True for s in closure)
@@ -5391,7 +5404,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
             for change in changes:
                 argv += ["--change-set", change]
         count = (shards or {}).get(slug, 1)
-        cost = sum(table[s].get("cost_s") or 0 for s in closure)
+        cost = sum(figures[s].get("cost_s") or 0 for s in closure)
         inputs = unit_inputs(closure, table, triggers, reads)
         for part in range(1, count + 1):
             name = slug if count == 1 else f"{slug}-shard-{part}-of-{count}"
@@ -5412,8 +5425,13 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
             }
             if cost > 0:
                 unit["secs"] = float(cost) / count
-            unit["mem_gb"] = float(unit_peak_gb(closure, table))
-            unit["parallelism"] = float(max(table[s]["parallelism"] for s in closure))
+            unit["mem_gb"] = float(unit_peak_gb(closure, figures))
+            unit["parallelism"] = float(max(figures[s]["parallelism"]
+                                            for s in closure))
+            # What bx makes once and lays in the copy the unit runs in (bx RFC
+            # 0105, 4.6): its bytes are in the unit's key.
+            if table[slug].get("uses"):
+                unit["uses"] = sorted(table[slug]["uses"])
             for key in UNIT_REQUIRES_KEYS:
                 wanted = {item for s in closure for item in table[s].get(key, [])}
                 if wanted:
@@ -7170,65 +7188,242 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
     return failures
 
 
-# ── The derive compiles the generator once ────────────────────────────
+# ── The generator is built once for a landing ─────────────────────────
 #
-# An action of `[land] derive` that runs the generator has it compiled in
-# whatever slot it lands in, since bx hands nothing from one action of a set to
-# another. Measured on landing item 920 (2026-12-17), when every step of the
-# regeneration was an action: ten of sixteen actions compiled the same
-# sce-codegen in 2m49s to 3m59s each, about 31 of the 45 minutes the actions
-# worked. So the steps that need nothing but the generator are one action,
-# `regen-trees` (docs/adr/0097, the amendment "the landing queue compiles the
-# generator once"), and an action of the derive that runs the generator beside
-# it is named here with why its compile is worth a landing's time. Nothing
-# fails where one is added without: each tree still comes out right, and the
-# landing is only slower, which is why it is held here.
-# `the-derive-compiles-the-generator-once` in the self-test runs it over the
-# tree and over tables of its own. Both come apart again when bx hands a
-# product between the actions of a set (its RFC 0105), or ADR 0237 makes the
-# generator a target.
-DERIVE_APART: dict[str, str] = {
-    "regen-embed-manifest":
-        "it reads C++ sources and headers no step of regen-trees reads, so "
-        "joined, an edit of one would run them all; it reads a file it writes; "
-        "and its clang pass over the public headers runs beside regen-trees, "
-        "which regen-mesh-https-corpora waits for",
-}
+# A landing runs the generator in the actions of `[land] derive` and in the units
+# of the gates it plans. Each had it compiled in whatever slot or image it landed
+# in: measured on landing item 920 (2026-12-17), ten of sixteen actions compiled
+# the same sce-codegen in 2m49s to 3m59s each, about 31 of the 45 minutes the
+# actions worked, and in item 974 the image of `formal-isolation` compiled it
+# from nothing and ran out of its memory doing it. So bx builds it once, as the
+# product of the action `GENERATOR_PRODUCT` of bx.toml (bx RFC 0105), and every
+# such run is given it: an action by an input that names the file, a unit by the
+# `uses` of its gate's entry ("What a unit is given ready made" in
+# gate_table.py), both where scripts/lib/sce_codegen.sh looks first
+# (docs/adr/0097, the amendment "the generator is built once for a landing").
+#
+# Nothing fails where a run is left out: each finds no generator given, builds
+# one, and comes out right. The landing is only slower, or the unit out of the
+# memory it was placed for, which is why it is held here.
+# `the-generator-is-built-once-for-a-landing` in the self-test runs the three
+# functions below over the tree and over tables of its own.
+GENERATOR_PRODUCT = "sce-codegen"
+GENERATOR_LOCATOR = "scripts/lib/sce_codegen.sh"
+_GENERATOR_PLACE = re.compile(r'^SCE_CODEGEN_PRODUCT="([^"]+)"$', re.M)
 
 
-def derive_generator_failures(repo_root: Path, tables=None, derive=None,
-                              apart=None) -> list[str]:
-    """What `the-derive-compiles-the-generator-once` refuses, as sentences:
-    more than one action of `derive` (`bx_land_derive`, by default) that builds
-    or runs the generator (`builds_the_generator`) and that `apart`
-    (DERIVE_APART, by default) does not name with a reason; and an entry of
-    `apart` that excuses nothing, because the derive does not name the action,
-    its run builds no generator, or it gives no reason. `tables`
-    (`bx_action_tables`) says what each action runs.
-    """
-    tables = bx_action_tables(repo_root) if tables is None else tables
-    derive = bx_land_derive(repo_root) if derive is None else derive
-    apart = DERIVE_APART if apart is None else apart
+def generator_place(repo_root: Path) -> str:
+    """The path a run looks for the generator it was given at, as the locator
+    names it (`SCE_CODEGEN_PRODUCT`); "" where it names none."""
+    found = _GENERATOR_PLACE.search(
+        (repo_root / GENERATOR_LOCATOR).read_text(encoding="utf-8"))
+    return found.group(1) if found else ""
+
+
+def uses_failures(table, tables, script_of) -> list[str]:
+    """What breaks a `uses` of the gate table `table`, each failure one
+    sentence: a name that is no action of `tables` (`bx_action_tables`) that
+    makes products; a figure that is none of `USED_FIGURES` or not under the
+    gate's own; and figures without a script (`script_of`, a slug's code) that
+    asks what it was given (`sce_gate_uses`), or the other way round, since a
+    script that does not ask does what it always did."""
+    failures = []
+    for slug, spec in sorted(table.items()):
+        uses = spec.get("uses", {})
+        script = script_of(slug)
+        if not isinstance(uses, dict) or not all(
+                isinstance(figures, dict) for figures in uses.values()):
+            failures.append(f"{slug} declares uses={uses!r}; it maps each action "
+                            f"to the figures that are smaller where the gate is "
+                            f"given what it makes")
+            continue
+        for action, figures in sorted(uses.items()):
+            if not tables.get(action, {}).get("products"):
+                failures.append(f"{slug} uses {action}, which is no action of "
+                                f"bx.toml that makes products")
+            for key, value in sorted(figures.items()):
+                if key not in gate_table.USED_FIGURES:
+                    failures.append(f"{slug} says {key} of a unit given {action}, "
+                                    f"and only {gate_table.USED_FIGURES} are asked")
+                elif not value < (spec.get(key) or 0):
+                    failures.append(f"{slug} given {action} has {key}={value!r}, "
+                                    f"which is not under its own {spec.get(key)!r}")
+            if bool(figures) != (f"sce_gate_uses {action}" in script):
+                failures.append(
+                    f"{slug} "
+                    + (f"has smaller figures where it is given {action}, and its "
+                       f"script never asks `sce_gate_uses {action}`, so it does "
+                       f"there what it does anywhere" if figures else
+                       f"asks `sce_gate_uses {action}` and its entry gives no "
+                       f"figure of what it does then"))
+    return failures
+
+
+def generator_use_failures(repo_root: Path, place: str, tables, derive, table,
+                           runs, script_of) -> list[str]:
+    """Each run of a landing that would build a generator of its own, as a
+    sentence: the action `GENERATOR_PRODUCT` of `tables` not making the file
+    `place`; an action of `derive` that runs the generator
+    (`builds_the_generator`) and has no input that names it; a gate of `table`
+    a landing plans (not `ci_only`) whose unit runs it (`runs`, asked of a
+    slug) and whose `uses` does not name the action; and a gate that names it
+    while its script (`script_of`) takes the generator from cargo's own place,
+    where nothing given is looked for."""
+    failures = []
+    made = tables.get(GENERATOR_PRODUCT, {}).get("products", [])
+    if made != [place]:
+        failures.append(f"[actions.{GENERATOR_PRODUCT}] of bx.toml makes {made}, "
+                        f"and a run looks for the generator it was given at "
+                        f"{place!r} ({GENERATOR_LOCATOR})")
     tracked = set(tracked_paths(repo_root))
     packages = cargo_package_dirs(repo_root)
-    building = [name for name in derive if name in tables
-                and builds_the_generator(repo_root, tables[name]["run"],
-                                         tracked, packages)]
+    for name in derive:
+        action = tables.get(name)
+        if action is None or not builds_the_generator(
+                repo_root, action["run"], tracked, packages):
+            continue
+        if not any(glob_to_regex(p).match(place) for p in action["inputs"]):
+            failures.append(f"[actions.{name}], which [land] derive names, runs "
+                            f"the generator and none of its inputs names {place}, "
+                            f"so a landing compiles the generator once more in it")
+    own_place = shell_functions_reaching(
+        script_code(repo_root / "scripts/gates/lib.sh"),
+        {"sce_codegen_require_built"})
+    for slug, spec in sorted(table.items()):
+        if GENERATOR_PRODUCT not in spec.get("uses", {}):
+            if not spec.get("ci_only") and runs(slug):
+                failures.append(f"a landing plans {slug}, whose unit runs the "
+                                f"generator, and its uses does not name "
+                                f"{GENERATOR_PRODUCT}, so the unit compiles one "
+                                f"of its own")
+            continue
+        script = script_of(slug)
+        beside = sorted(own_place & set(re.findall(r"\w+", script)))
+        if "target/debug/sce-codegen" in script:
+            beside.append("target/debug/sce-codegen")
+        if beside:
+            failures.append(f"{slug} is given the generator at {place} and its "
+                            f"script takes it from where cargo puts it "
+                            f"({', '.join(beside)}), which a unit that was given "
+                            f"one does not build")
+    return failures
+
+
+# The words of a shell line that name a variable a gate keeps a build tree in,
+# and the value such a variable is given as text (a default counts:
+# `"${SCE_W3C_BUILD_DIR:-build}"` is `build`).
+_BUILD_TREE_NAMED = re.compile(r'"\$(\w*BUILD_DIR)"')
+_BUILD_TREE_VALUE = re.compile(
+    r'^\s*(?:local\s+)?(\w*BUILD_DIR)="(?:\$\{\w+:-)?([^"${}]+)\}?"', re.M)
+
+
+def tagged_build_trees(repo_root: Path) -> tuple[set[str], set[str]]:
+    """The directories of the checkout a build tags as a cache (`CACHEDIR.TAG`):
+    cargo's `target`, and each one a gate hands a function of the gate library
+    that reaches `sce_cachedir_tag`. The second set is the variables so handed
+    that no line gives a value as text."""
+    library = script_code(repo_root / "scripts/gates/lib.sh")
+    tagging = shell_functions_reaching(library, {"sce_cachedir_tag"})
+    calls = re.compile(r"\b(?:" + "|".join(sorted(tagging)) + r")\b([^\n]*)")
+    trees, unread = {"target"}, set()
+    for script in sorted((repo_root / "scripts/gates").glob("*.sh")):
+        text = script_code(script).replace("\\\n", " ")
+        values: dict[str, set[str]] = {}
+        for name, value in _BUILD_TREE_VALUE.findall(library + "\n" + text):
+            values.setdefault(name, set()).add(value)
+        for call in calls.finditer(text):
+            for name in _BUILD_TREE_NAMED.findall(call.group(1)):
+                trees |= values.get(name, set())
+                if name not in values:
+                    unread.add(f"{name} in scripts/gates/{script.name}")
+    return trees, unread
+
+
+def product_place_failures(repo_root: Path, place: str, trees) -> list[str]:
+    """Why bx would not take a product at `place` in a checkout whose build
+    trees are `trees` (bx RFC 0105, 4.3), each reason one sentence: a directory
+    tagged as a cache holds it; git does not ignore it; or git tracks a file in
+    its directory, which bx lays read-only."""
+    failures = [f"{place} lies under {tree}/, which a build tags as a cache "
+                f"(CACHEDIR.TAG)" for tree in sorted(trees)
+                if f"{place}/".startswith(f"{tree}/")]
+    if failures:
+        # Refused whatever git says, and git may have no answer: a checkout can
+        # keep a build tree as a link, and git reads no path behind one.
+        return failures
+    ignored = subprocess.run(["git", "check-ignore", "-q", "--", place],
+                             cwd=repo_root, capture_output=True, check=False)
+    if ignored.returncode != 0:
+        failures.append(f"git does not ignore {place}, so the file would be a "
+                        f"change of the tree that is given it")
+    held = tracked_paths(repo_root, posixpath.dirname(place) or place)
+    if held:
+        failures.append(f"git tracks {held[0]}, beside {place}")
+    return failures
+
+
+_SOURCED_BESIDE = re.compile(r'\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([\w./-]+)')
+
+
+def generator_product_reads(repo_root: Path, run: str) -> list[str]:
+    """The tracked files the build `run` of the generator has to find, sorted,
+    less its bootstrap (`GENERATOR_BOOTSTRAP`): what the build compiles
+    (`built_inputs`), what cargo reads of each package to load the workspace
+    (`cargo_package_load_reads`, with `cargo_named_targets` in place of its
+    listings), the release rustup reads, and the scripts the run names and
+    those source. The rest of a crate that has a build script, which cargo
+    fingerprints whole (`built_reads`), is not among them: cargo takes the
+    files of a package from git, and the copy an action runs in is a repository
+    of its inputs alone, so what they leave out is not looked for there."""
+    tracked = tracked_paths(repo_root)
+    names = set(tracked)
+    patterns = built_inputs(repo_root, "sce-codegen") + [
+        p for package in trigger_globs.cargo_loaded_packages(repo_root)
+        for p in trigger_globs.cargo_package_load_reads(repo_root, package)
+        if not p.endswith("/")]
+    wide = [glob_to_regex(p) for p in patterns if "*" in p]
+    files = {p for p in tracked if any(r.match(p) for r in wide)}
+    files |= names & {*patterns, "rust-toolchain.toml",
+                      *trigger_globs.cargo_named_targets(repo_root)}
+    pending = named_files_in(run, names)
+    while pending:
+        script = pending.pop()
+        if script in files:
+            continue
+        files.add(script)
+        text = shell_code((repo_root / script).read_text(encoding="utf-8"))
+        for line in text.splitlines():
+            if line.lstrip().startswith("source "):
+                pending.extend(named_files_in(line, names))
+                pending.extend(
+                    posixpath.join(posixpath.dirname(script), beside)
+                    for beside in _SOURCED_BESIDE.findall(line))
+    bootstrap = [glob_to_regex(p) for p in GENERATOR_BOOTSTRAP]
+    return sorted(f for f in files if not any(r.match(f) for r in bootstrap))
+
+
+def generator_product_input_failures(repo_root: Path, action) -> list[str]:
+    """Where the inputs of `action`, the table that makes the generator, are
+    not exactly `generator_product_reads`, a sentence each way. bx runs it in a
+    copy that holds its inputs and nothing else, so a file left out fails the
+    first run that has to make the generator. And bx keeps the generator by the
+    content of its inputs, so a file that is none of the build's gives the
+    product another key whenever it moves: a generator a session built is then
+    not the landing's, and one that moves with every commit would leave no
+    product to find at all."""
+    held = [glob_to_regex(p) for p in action["inputs"]]
+    reads = set(generator_product_reads(repo_root, action["run"]))
+    named = {f for f in tracked_paths(repo_root) if any(r.match(f) for r in held)}
     failures = []
-    for name, reason in sorted(apart.items()):
-        if name not in building:
-            failures.append(f"DERIVE_APART names {name}, which is no action of "
-                            f"[land] derive that runs the generator, so it "
-                            f"excuses nothing")
-        elif not reason.strip():
-            failures.append(f"DERIVE_APART names {name} and gives no reason")
-    unstated = [name for name in building if name not in apart]
-    if len(unstated) > 1:
-        failures.append(f"[land] derive names {unstated}, each of which runs the "
-                        f"generator on its own, so a landing compiles it "
-                        f"{len(unstated)} times: run their steps in one action, as "
-                        f"regen-trees does, or name the one that stays apart in "
-                        f"DERIVE_APART with why")
+    for files, what in (
+            (sorted(reads - named), "leave out {} file(s) its build opens"),
+            (sorted(named - reads), "name {} file(s) its build does not open, "
+                                    "each of which moves its key")):
+        if files:
+            failures.append(
+                f"the inputs of [actions.{GENERATOR_PRODUCT}] "
+                f"{what.format(len(files))}: {', '.join(files[:8])}"
+                f"{', ...' if len(files) > 8 else ''}")
     return failures
 
 
@@ -7303,10 +7498,12 @@ def generator_compile_failures(repo_root: Path, table=None, script_of=None) -> l
     return failures
 
 
-# A function of the gate library a script calls, and the two that run a command
-# and report it and judge nothing of their own.
+# A function of the gate library a script calls, and those that judge nothing of
+# their own: two run a command and report it, one asks what the unit was given,
+# and two end the gate with what the lines before them found.
 GATE_FUNCTION = re.compile(r"\bsce_gate_[a-z0-9_]+")
-GATE_RUNS_A_COMMAND = {"sce_gate_tested", "sce_gate_fail"}
+GATE_JUDGES_NOTHING = {"sce_gate_tested", "sce_gate_fail", "sce_gate_uses",
+                       "sce_gate_cannot_run", "sce_gate_judged"}
 
 
 def reached_beside(repo_root: Path, globs, by) -> list[str]:
@@ -7345,7 +7542,7 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
                 for command in cargo_commands_in(repo_root, text)}
 
     def checks_in(slug):
-        return set(GATE_FUNCTION.findall(script_of(slug))) - GATE_RUNS_A_COMMAND
+        return set(GATE_FUNCTION.findall(script_of(slug))) - GATE_JUDGES_NOTHING
 
     tracked = set(tracked_paths(repo_root))
     failures = []
@@ -7399,19 +7596,28 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
                 checked |= checks_in(judge)
             elif judge in actions:
                 derived = True
-                if judge not in derive:
-                    failures.append(f"{slug}: is judged by the action {judge}, "
-                                    f"which [land] derive of bx.toml does not "
-                                    f"name, so no landing runs it")
+                made = actions[judge].get("products", [])
+                if not any(glob_to_regex(pattern).match(product) for product in made
+                           for name in derive if name in actions
+                           for pattern in actions[name]["inputs"]):
+                    failures.append(
+                        f"{slug}: is judged by the action {judge}, "
+                        + ("whose product no action of bx.toml's [land] derive "
+                           "reads, so no landing runs it" if made else
+                           "which makes no product: it compiles only where it is "
+                           "given no generator, if it compiles one at all"))
                 left = reached_beside(
                     repo_root, generator_witness_globs(repo_root),
-                    [*actions[judge]["inputs"], *actions[judge]["outputs"]])
+                    [*actions[judge]["inputs"], *GENERATOR_BOOTSTRAP])
                 if left:
                     failures.append(f"{slug}: is judged by the action {judge}, "
-                                    f"whose inputs and outputs do not hold "
+                                    f"whose inputs and bootstrap do not hold "
                                     f"{left[0]}, which the generator compiles in")
-                for text in run_texts(repo_root, actions[judge]["run"], tracked):
-                    ran |= commands_in(text)
+                # Its own script, not what that sources: the locator holds the
+                # command for whoever is given no generator.
+                for script in named_files_in(actions[judge]["run"], tracked):
+                    ran |= commands_in(
+                        (repo_root / script).read_text(encoding="utf-8"))
             else:
                 failures.append(f"{slug}: is judged by {judge}, which is neither a "
                                 f"gate nor an action of bx.toml")
@@ -7419,9 +7625,9 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
             failures.append(f"{slug}: no gate a landing judges is among what "
                             f"judges it ({', '.join(judges)})")
         if derived and not hosted:
-            failures.append(f"{slug}: an action judges it, which compiles nothing "
-                            f"where a generator of these sources is built already, "
-                            f"and no `ci_only` gate is named for what that leaves")
+            failures.append(f"{slug}: an action judges it, which builds in its own "
+                            f"way and never by this gate's script, and no "
+                            f"`ci_only` gate is named for what that leaves")
         for command in sorted(commands_in(script_of(slug)) - ran, key=str):
             failures.append(f"{slug}: its script's cargo {command[0]} of "
                             f"{' '.join(command[1] or ('the workspace',))} is run "
@@ -13188,12 +13394,14 @@ def self_test(repo_root: Path) -> int:
                             f"{order}, without {made} before it")
 
     # a-prerequisite-says-what-judges-it (`prerequisite_failures`). Over the
-    # tree, and over it again with each action a prerequisite names taken out of
-    # the derive, which it must refuse; and then over tables of its own.
+    # tree, and over it again with every reader of the product of an action a
+    # prerequisite names taken out of the derive, which it must refuse; and then
+    # over tables of its own.
     cases += 1
     failures.extend(f"a-prerequisite-says-what-judges-it: {f}"
                     for f in prerequisite_failures(repo_root))
     derived_now = bx_land_derive(repo_root)
+    actions_now = bx_action_tables(repo_root)
     named_actions = {judge for spec in GATES.values()
                      for judge in spec.get("judged_by", {}) if judge not in GATES}
     if not named_actions:
@@ -13201,10 +13409,15 @@ def self_test(repo_root: Path) -> int:
                         "an action, so the case below reads nothing")
     for action in sorted(named_actions):
         found = prerequisite_failures(
-            repo_root, derive=[name for name in derived_now if name != action])
-        if len(found) != 1 or f"the action {action}, which [land] derive" not in found[0]:
-            failures.append(f"a-prerequisite-says-what-judges-it: with {action} out "
-                            f"of the derive the tree gave {found}")
+            repo_root,
+            derive=[name for name in derived_now
+                    if not any(glob_to_regex(pattern).match(product)
+                               for pattern in actions_now[name]["inputs"]
+                               for product in actions_now[action]["products"])])
+        if len(found) != 1 or f"the action {action}, whose product no" not in found[0]:
+            failures.append(f"a-prerequisite-says-what-judges-it: with the readers "
+                            f"of what {action} makes out of the derive the tree "
+                            f"gave {found}")
     beside = reached_beside(repo_root, ["Cargo.lock", "Cargo.toml", "no-such-tree/**"],
                             ["Cargo.lock"])
     if beside != ["Cargo.toml", "no-such-tree/new/file"]:
@@ -13218,7 +13431,11 @@ def self_test(repo_root: Path) -> int:
                         f"not the one it has")
     build_line = "cargo build --bin sce-codegen --features cli -p sce-build"
     judge_scripts = {
-        "made": f"sce_gate_tested -- {build_line} || sce_gate_fail \"it\"\n"
+        "made": f"if sce_gate_uses act; then\n"
+                f"    sce_codegen_given || sce_gate_cannot_run \"it\"\n"
+                f"    sce_gate_judged \"it was given\"\n"
+                f"fi\n"
+                f"sce_gate_tested -- {build_line} || sce_gate_fail \"it\"\n"
                 f"sce_gate_generator_names_no_machine\n",
         "judge": "sce_gate_run_suite \"it\" cargo test -p sce-build --features cli\n"
                  "sce_gate_generator_names_no_machine\n",
@@ -13227,14 +13444,22 @@ def self_test(repo_root: Path) -> int:
     judged_paths = ["Cargo.lock", "docs/formal/executors.json"]
     judge_triggers = {"made": ["sce-build/src/**", *judged_paths],
                       "narrow": ["sce-build/src/forge/**", *judged_paths]}
-    whole_inputs = generator_witness_globs(repo_root)
-    regenerates = "scripts/regen_all_committed_trees.sh runtime-go"
+    whole_inputs = [g for g in generator_witness_globs(repo_root)
+                    if g not in GENERATOR_BOOTSTRAP]
+    builds_it = "scripts/build_codegen_product.sh"
     judge_actions = {
-        "act": {"run": regenerates, "inputs": whole_inputs[1:],
-                "outputs": whole_inputs[:1]},
-        "act-short": {"run": regenerates, "inputs": whole_inputs[1:], "outputs": []},
+        "act": {"run": builds_it, "inputs": whole_inputs, "outputs": [],
+                "products": ["probe/gen"]},
+        "act-idle": {"run": builds_it, "inputs": whole_inputs, "outputs": [],
+                     "products": ["probe/idle"]},
+        "act-short": {"run": builds_it, "inputs": whole_inputs[1:], "outputs": [],
+                      "products": ["probe/gen"]},
         "act-other": {"run": "python3 tests/forge/conformance/gen_cases.py",
-                      "inputs": whole_inputs, "outputs": []}}
+                      "inputs": whole_inputs, "outputs": [],
+                      "products": ["probe/gen"]},
+        "act-given": {"run": "scripts/regen_all_committed_trees.sh runtime-go",
+                      "inputs": [*whole_inputs, "probe/g*"],
+                      "outputs": list(GENERATOR_BOOTSTRAP), "products": []}}
     others = {
         "judge": {}, "blind": {}, "narrow": {}, "user": {"deps": ["made"]},
         "stands-aside": {"judged_by": {"judge": judges_it}},
@@ -13278,8 +13503,13 @@ def self_test(repo_root: Path) -> int:
              ["no workflow of it starts on main for any change"]),
             ("a workflow no change of main starts", ("judge", "act", "after-tag"), {},
              {}, ["no workflow of it starts on main for any change"]),
-            ("an action the derive does not run", ("judge", "act-idle", "after"), {},
-             {}, ["the action act-idle, which [land] derive"]),
+            ("an action whose product the derive does not read",
+             ("judge", "act-idle", "after"), {}, {},
+             ["the action act-idle, whose product no action"]),
+            ("an action of the derive that is given the generator",
+             ("judge", "act-given", "after"), {}, {},
+             ["the action act-given, which makes no product",
+              "cargo build of sce-build is run by none"]),
             ("an action that does not read what is compiled in",
              ("judge", "act", "act-short", "after"), {}, {},
              [f"do not hold {whole_inputs[0]}"]),
@@ -13299,8 +13529,7 @@ def self_test(repo_root: Path) -> int:
                    "made": {"judged_by": dict.fromkeys(names, judges_it), **entry}},
             script_of=lambda slug: judge_scripts.get(slug, ""),
             triggers=judge_triggers,
-            actions={**judge_actions, "act-idle": judge_actions["act"]},
-            derive=["act", "act-short", "act-other"])
+            actions=judge_actions, derive=["act-given"])
         if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
             failures.append(f"a-prerequisite-says-what-judges-it: {label} gave "
                             f"{found}, not {wanted}")
@@ -14223,7 +14452,7 @@ def self_test(repo_root: Path) -> int:
                       if builds_the_generator(repo_root, table["run"],
                                               every_tracked, packages))
     for name in ["regen-trees", "regen-forge-goldens", "capture-cbor-pin",
-                 "regen-mesh-https-corpora"] + sorted(
+                 "regen-mesh-https-corpora", GENERATOR_PRODUCT] + sorted(
             name for name, table in action_tables.items()
             if table["run"].startswith("scripts/regen_all_committed_trees.sh ")):
         if name not in building:
@@ -14548,7 +14777,9 @@ def self_test(repo_root: Path) -> int:
                    "cargo check --workspace --all-targets --manifest-path "
                    "backends/rust/probes/feature-unification/Cargo.toml\n"
                    "sce_gate_run_suite \"the goldens\" \\\n"
-                   "    cargo test -p sce-build --features cli --test forge_conformance\n")
+                   "    cargo test -p sce-build --features cli --test forge_conformance\n"
+                   "cargo rustc --locked --bin sce-codegen --features cli -p sce-build "
+                   "-- -C strip=debuginfo\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
     want_commands = [
         ("clippy", ("backends/rust/json-text",), True, False, (), ()),
@@ -14563,7 +14794,8 @@ def self_test(repo_root: Path) -> int:
         ("check", ("backends/rust/probes/feature-unification/ap",
                    "backends/rust/probes/feature-unification/mcu"),
          False, True, (), ()),
-        ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",))]
+        ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",)),
+        ("build", ("sce-build",), True, False, (), ("cli",))]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
                         f"answered {read_commands}, not {want_commands}")
@@ -15099,6 +15331,15 @@ def self_test(repo_root: Path) -> int:
     # selected gate, name no gate the selection left out, and never make a
     # unit of a gate another unit already runs. A plan that drifted from the
     # selection would be the push verifying something else than it says.
+
+    def figure_in_unit(gate: str, slug: str, key: str):
+        """`key` of `slug` in a unit of `gate`: its own, or the one it has
+        where `gate` is given what that figure is of."""
+        value = GATES[slug][key]
+        for action in GATES[gate].get("uses", {}):
+            value = GATES[slug].get("uses", {}).get(action, {}).get(key, value)
+        return value
+
     for label, selection, landing in (
             ("rust-source", select(repo_root, ["sce-build/src/mesh/deploy.rs"])[0], False),
             ("rust-source-landing", select(repo_root, ["sce-build/src/mesh/deploy.rs"])[0],
@@ -15157,7 +15398,7 @@ def self_test(repo_root: Path) -> int:
                         f"plan[{label}]: unit {unit['name']} asks bx for "
                         f"{key}={unit.get(key, [])}, and what it runs requires "
                         f"{wanted}")
-            peak = max(GATES[s]["peak_gb"] for s in closure)
+            peak = max(figure_in_unit(gate, s, "peak_gb") for s in closure)
             if any(GATES[s].get("container") for s in closure):
                 peak = max(peak, IMAGE_BUILD_PEAK_GB)
             if unit.get("mem_gb") != float(peak):
@@ -15165,12 +15406,17 @@ def self_test(repo_root: Path) -> int:
                     f"plan[{label}]: unit {unit['name']} asks for "
                     f"{unit.get('mem_gb')} GiB, and the largest peak of what "
                     f"it runs, a build of its image counted, is {peak}")
-            cores = max(GATES[s]["parallelism"] for s in closure)
+            cores = max(figure_in_unit(gate, s, "parallelism") for s in closure)
             if unit.get("parallelism") != float(cores):
                 failures.append(
                     f"plan[{label}]: unit {unit['name']} asks for "
                     f"parallelism {unit.get('parallelism')}, and the most of "
                     f"what it runs is {cores}")
+            if unit.get("uses", []) != sorted(GATES[gate].get("uses", {})):
+                failures.append(
+                    f"plan[{label}]: unit {unit['name']} asks to be given "
+                    f"{unit.get('uses', [])}, and its gate uses "
+                    f"{sorted(GATES[gate].get('uses', {}))}")
             if unit["exclusive"] != [UNIT_EXCLUSIVE]:
                 failures.append(
                     f"plan[{label}]: unit {unit['name']} may share a checkout "
@@ -15201,9 +15447,11 @@ def self_test(repo_root: Path) -> int:
     # generator (`builds: ["sce-codegen"]`) asks bx for at least what that
     # build takes, whatever its own script takes. A gate that builds it
     # declares `PEAK_GENERATOR_BUILD` at least, and every unit of the plan of
-    # every gate asks for the figure of each such build it runs. In landing
-    # item 974 the units of `formal-isolation` and `formal-parse` asked for
-    # 5 while the cold build of the generator in their image took about ten.
+    # every gate asks for the figure of each such build it runs, which is the
+    # one it declares for a unit given the generator (`uses`) where the unit
+    # is. In landing item 974 the units of `formal-isolation` and
+    # `formal-parse` asked for 5 while the cold build of the generator in their
+    # image took about ten.
     cases += 1
     generator_builders = {slug for slug, spec in GATES.items()
                           if "sce-codegen" in (spec.get("builds") or [])}
@@ -15227,10 +15475,11 @@ def self_test(repo_root: Path) -> int:
         closure = {gate} | transitive_deps(gate)
         covered_by_plan |= closure
         for builder in sorted(closure & generator_builders):
-            if unit.get("mem_gb", 0.0) < GATES[builder]["peak_gb"]:
+            wanted = figure_in_unit(gate, builder, "peak_gb")
+            if unit.get("mem_gb", 0.0) < wanted:
                 failures.append(
                     f"generator-peak: unit {unit['name']} runs {builder}, a "
-                    f"build of sce-codegen of {GATES[builder]['peak_gb']} GiB, "
+                    f"build of sce-codegen of {wanted} GiB, "
                     f"and asks bx for {unit.get('mem_gb')}")
     if len(inheriting) < 10 or inheriting - covered_by_plan:
         failures.append(
@@ -16972,37 +17221,163 @@ def self_test(repo_root: Path) -> int:
                         f"{sorted(held_to_ceiling(ceiling_fixture))} of a table "
                         f"where it holds a alone")
 
-    # the-derive-compiles-the-generator-once ("The derive compiles the
-    # generator once" above). Over the tree, and then over tables of its own:
-    # one action that runs the generator passes beside one that does not and
-    # one whose reason is stated, a second is refused with both named, and an
-    # excuse that excuses nothing is refused.
+    # the-generator-is-built-once-for-a-landing ("The generator is built once for
+    # a landing" above). Over the tree first: the action that makes it, the runs
+    # that are given it, where it is put and what its build opens. Then over
+    # tables of its own, where each run left out, each place bx refuses, each
+    # file left out of the inputs and each one too many is refused for that
+    # alone; and the plan of a
+    # table whose one gate is given the generator and whose other is not.
     cases += 1
-    failures.extend(f"the-derive-compiles-the-generator-once: {f}"
-                    for f in derive_generator_failures(repo_root))
+    once = "the-generator-is-built-once-for-a-landing"
+    place = generator_place(repo_root)
+
+    def generator_script(slug: str) -> str:
+        script = gate_script(repo_root, slug)
+        return gate_script_code(script) if script.is_file() else ""
+
+    compiling = generator_builds(repo_root)
+    trees, unread = tagged_build_trees(repo_root)
+    failures.extend(f"{once}: {f}" for f in (
+        uses_failures(GATES, action_tables, generator_script)
+        + generator_use_failures(
+            repo_root, place, action_tables, bx_land_derive(repo_root), GATES,
+            lambda slug: runs_the_generator(repo_root, slug, built=compiling),
+            generator_script)
+        + product_place_failures(repo_root, place, trees)
+        + [f"no line of scripts/gates gives {name} a value as text, so the "
+           f"directory it tags as a cache is not known" for name in sorted(unread)]
+        + (generator_product_input_failures(
+            repo_root, action_tables[GENERATOR_PRODUCT])
+           if GENERATOR_PRODUCT in action_tables else [])))
+    if not {"target", "build", "build_wasm"} <= trees:
+        failures.append(f"{once}: the directories a gate tags as a cache read as "
+                        f"{sorted(trees)}, without the main CMake tree, an "
+                        f"emscripten one or cargo's; the reader is broken")
+    given = {GENERATOR_PRODUCT: {}}
     regen = "scripts/regen_all_committed_trees.sh"
-    derive_tables = {"a": {"run": f"{regen} mesh-rust specs"},
-                     "b": {"run": f"{regen} runtime-go"},
-                     "c": {"run": "cargo test -p sce-build --test x"},
-                     "plain": {"run": "python3 tests/forge/conformance/gen_cases.py"}}
-    for label, derive, apart, wanted in (
-            ("one action that runs the generator", ["a", "plain"], {}, []),
-            ("a second one, stated", ["a", "b", "plain"], {"b": "why"}, []),
-            ("a second one, unstated", ["a", "b", "plain"], {},
-             ["['a', 'b'], each of which runs the generator"]),
-            ("a third one beside one stated", ["a", "b", "c"], {"b": "why"},
-             ["['a', 'c'], each of which runs the generator"]),
-            ("one stated with no reason", ["a", "b"], {"b": " "},
-             ["names b and gives no reason"]),
-            ("an excuse for an action not derived", ["a"], {"b": "why"},
-             ["names b, which is no action"]),
-            ("an excuse for an action that runs no generator", ["a", "plain"],
-             {"plain": "why"}, ["names plain, which is no action"])):
-        found = derive_generator_failures(repo_root, tables=derive_tables,
-                                          derive=derive, apart=apart)
+    made = {"run": "scripts/build_codegen_product.sh", "inputs": [], "outputs": [],
+            "products": ["probe/gen"]}
+    reader = {"run": f"{regen} runtime-go", "inputs": ["stdlib/**", "probe/gen"],
+              "outputs": []}
+    alone = {**reader, "inputs": ["stdlib/**"]}
+    plain = {"run": "python3 tests/forge/conformance/gen_cases.py", "inputs": [],
+             "outputs": []}
+    uses_scripts = {
+        "asks": "if sce_gate_uses sce-codegen; then",
+        "obtains": 'codegen="$(sce_gate_codegen)"',
+        "own-tree": "sce_main_build_dir",
+        "by-path": "target/debug/sce-codegen formal models"}
+    for label, tables, table, wanted in (
+            ("an action and a gate given it", {"a": reader, "b": plain},
+             {"obtains": {"uses": given}}, []),
+            ("a hosted gate that builds its own", {"a": reader},
+             {"obtains": {"ci_only": "x"}}, []),
+            ("a gate that runs no generator", {"a": reader}, {"elsewhere": {}}, []),
+            ("an action left out", {"a": reader, "b": alone}, {},
+             ["[actions.b], which [land] derive names"]),
+            ("a gate left out", {"a": reader}, {"obtains": {}},
+             ["a landing plans obtains"]),
+            ("a gate that configures the CMake tree", {"a": reader},
+             {"own-tree": {"uses": given}}, ["(sce_main_build_dir)"]),
+            ("a gate that names cargo's file", {"a": reader},
+             {"by-path": {"uses": given}}, ["(target/debug/sce-codegen)"]),
+            ("a product made elsewhere",
+             {"a": reader, GENERATOR_PRODUCT: {**made, "products": ["probe/x"]}}, {},
+             ["makes ['probe/x']"]),
+            ("no action that makes it", {GENERATOR_PRODUCT: plain}, {},
+             ["makes []"])):
+        found = generator_use_failures(
+            repo_root, "probe/gen", {GENERATOR_PRODUCT: made, **tables},
+            [name for name in tables if name != GENERATOR_PRODUCT], table,
+            uses_scripts.__contains__, lambda slug: uses_scripts.get(slug, ""))
         if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
-            failures.append(f"the-derive-compiles-the-generator-once: {label} gave "
-                            f"{found}, not {wanted}")
+            failures.append(f"{once}: {label} gave {found}, not {wanted}")
+    lighter = {"cost_s": 9, "peak_gb": 4, "parallelism": 2}
+    for label, slug, entry, wanted in (
+            ("smaller figures of a script that asks", "asks",
+             {**lighter, "uses": {GENERATOR_PRODUCT: {"peak_gb": 1}}}, []),
+            ("no figure of a script that does not", "obtains",
+             {**lighter, "uses": given}, []),
+            ("no uses at all", "obtains", lighter, []),
+            ("an action that makes nothing", "obtains",
+             {**lighter, "uses": {"b": {}}}, ["uses b, which is no action"]),
+            ("a figure that is not asked", "asks",
+             {**lighter, "uses": {GENERATOR_PRODUCT: {"needs": 1}}},
+             ["says needs of a unit"]),
+            ("a figure that is no smaller", "asks",
+             {**lighter, "uses": {GENERATOR_PRODUCT: {"peak_gb": 4}}},
+             ["has peak_gb=4, which is not under its own 4"]),
+            ("figures of a script that does not ask", "obtains",
+             {**lighter, "uses": {GENERATOR_PRODUCT: {"cost_s": 1}}},
+             ["never asks"]),
+            ("a script that asks with no figure", "asks",
+             {**lighter, "uses": given}, ["gives no figure"]),
+            ("a script that asks and an entry that does not say", "asks", lighter,
+             []),
+            ("names with no figures", "asks",
+             {**lighter, "uses": [GENERATOR_PRODUCT]}, ["it maps each action"])):
+        found = uses_failures({slug: entry}, {GENERATOR_PRODUCT: made, "b": plain},
+                              lambda slug: uses_scripts.get(slug, ""))
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{once}: {label} gave {found}, not {wanted}")
+    for label, where, wanted in (
+            ("the place it has", place, []),
+            ("a place under a CMake tree", "build/tools/sce-codegen",
+             ["lies under build/"]),
+            ("a place under cargo's", "target/given/sce-codegen",
+             ["lies under target/"]),
+            ("a place git would show", "probe-given/sce-codegen",
+             ["git does not ignore probe-given/sce-codegen"]),
+            ("a place beside the sources", "scripts/sce-codegen",
+             ["git does not ignore", "git tracks "])):
+        found = product_place_failures(repo_root, where, trees)
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{once}: {label} gave {found}, not {wanted}")
+    opened = generator_product_reads(repo_root, made["run"])
+    for needed in ("scripts/build_codegen_product.sh", GENERATOR_LOCATOR,
+                   "scripts/lib/reproducible_paths.sh", "rust-toolchain.toml",
+                   "Cargo.lock", "sce-build/src/lib.rs", "sce-build/build.rs",
+                   "backends/rust/tests/src/lib.rs", "tests/server/Cargo.toml",
+                   "backends/rust/mesh/examples/mesh_probe.rs"):
+        if needed not in opened:
+            failures.append(f"{once}: what a build of the generator opens was "
+                            f"read without {needed}")
+    if any(f.startswith("backends/rust/runtime/generated/") for f in opened):
+        failures.append(f"{once}: the generator's bootstrap was read as an input "
+                        f"of its build, which would order it after the action "
+                        f"that writes it")
+    for label, inputs, wanted in (
+            ("inputs that name every file", opened, []),
+            ("inputs without one", [f for f in opened if f != "Cargo.lock"],
+             ["leave out 1 file(s) its build opens: Cargo.lock"]),
+            ("inputs with one the build does not open", opened + ["README.md"],
+             ["name 1 file(s) its build does not open, each of which moves its "
+              "key: README.md"]),
+            ("a pattern wider than what the build opens",
+             opened + ["sce-build/tests/*.rs"], ["its build does not open"])):
+        found = generator_product_input_failures(repo_root, {**made, "inputs": inputs})
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{once}: {label} gave {found}, not {wanted}")
+    planned = {unit["name"]: unit for unit in plan_units(
+        {"given", "builds"}, rust="1.0.0", table={
+            "maker": {"cost_s": 25, "cache": True, "inputs": ["docs/**"],
+                      "commits": [], "peak_gb": 12, "parallelism": 8,
+                      "uses": {GENERATOR_PRODUCT: {"cost_s": 1, "peak_gb": 1,
+                                                   "parallelism": 1}}},
+            "given": {"cost_s": 3, "cache": True, "inputs": ["docs/**"],
+                      "commits": [], "peak_gb": 2, "parallelism": 1,
+                      "deps": ["maker"], "uses": given},
+            "builds": {"cost_s": 3, "cache": True, "inputs": ["docs/**"],
+                       "commits": [], "peak_gb": 2, "parallelism": 1,
+                       "deps": ["maker"]}})}
+    asked = {name: (unit.get("uses"), unit.get("secs"), unit["mem_gb"],
+                    unit["parallelism"]) for name, unit in planned.items()}
+    if asked != {"given": ([GENERATOR_PRODUCT], 4.0, 2.0, 1.0),
+                 "builds": (None, 28.0, 12.0, 8.0)}:
+        failures.append(f"{once}: a gate that is given the generator and one that "
+                        f"is not, both after the gate that builds it, were "
+                        f"planned as {asked}")
 
     if failures:
         return print_self_test_failures(failures)

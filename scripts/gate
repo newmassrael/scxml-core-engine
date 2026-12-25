@@ -260,6 +260,21 @@ if [[ -n "$SHARD_WANT" ]]; then
     export "$SHARD_ENV=$SHARD_WANT"
 fi
 
+# ── What a plan's unit was given ───────────────────────────────────────
+#
+# A unit is given what the actions its gate's entry names in `uses` make ("What a
+# unit is given ready made" in gate_table.py): the plan asked bx for it, and it is
+# in the copy the unit runs in. Only the plan does, so only a unit says so to its
+# gates' scripts, which build what they need in any other run. The run inside a
+# gate's image is a unit too (`--unit` goes in) and asks for itself. Whatever the
+# caller's environment says is replaced: what was given is the entry's to say.
+SCE_GATE_USES=""
+if (( UNIT && ! PLAN )) && [[ "$MODE" == "named" && ${#SLUGS[@]} -eq 1 ]]; then
+    SCE_GATE_USES="$(python3 -I "$TABLE" uses "${SLUGS[0]}")" || exit 2
+    SCE_GATE_USES="${SCE_GATE_USES//$'\n'/ }"
+fi
+export SCE_GATE_USES
+
 # ── The commit a plan named, and no other ──────────────────────────────
 #
 # A unit whose gate reads HEAD (its objects, its history) carries HEAD's id,

@@ -13,7 +13,9 @@
 //   * a skip leaves its reason for the runner, which counts the gate apart from
 //     the ones that passed, and what a gate starts leaves none in its name;
 //   * `web-vendor-licenses`, which passed where nothing is vendored without
-//     reading the registry or the pages, reads both.
+//     reading the registry or the pages, reads both;
+//   * `codegen-build`, in a unit that is given the generator, builds none and
+//     passes only where the given one was built from the tree.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -36,6 +38,7 @@ fn bash() -> Command {
         "SCE_GATE_REPRO_FILE",
         "SCE_GATE_BUILD_NOTE",
         "SCE_GATE_SKIP_NOTE",
+        "SCE_GATE_USES",
         "GITHUB_STEP_SUMMARY",
     ] {
         command.env_remove(name);
@@ -369,4 +372,95 @@ fn the_vendor_gate_judges_a_tree_that_vendors_nothing() {
         said.contains("holds no library directory"),
         "the refusal does not say the directory is empty:\n{said}"
     );
+}
+
+/// A unit that is given the generator (`uses` of its gate's entry) builds none:
+/// `codegen-build` asks the given one whether it was built from the tree. One
+/// that was passes. One that was not, or that is not there, is no verdict (3)
+/// and starts no build, since the unit was placed for the memory of one that
+/// does not compile. In any other run the gate builds what it always did,
+/// whatever lies in the given place.
+#[test]
+fn a_unit_that_is_given_the_generator_builds_none() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = repo_root();
+    let program = |path: &Path, body: &str| {
+        std::fs::create_dir_all(path.parent().expect("a program has a directory"))
+            .expect("make the program's directory");
+        std::fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).expect("write the program");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("make the program run");
+    };
+    let run = |uses: &str, given: Option<&str>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git init failed");
+        std::os::unix::fs::symlink(root.join("scripts"), dir.path().join("scripts"))
+            .expect("link the scripts");
+        if let Some(body) = given {
+            program(&dir.path().join("bin/sce-codegen"), body);
+        }
+        // A cargo that says it was started and builds nothing.
+        let tools = dir.path().join("stand-ins");
+        program(&tools.join("cargo"), "echo 'cargo was started' >&2; exit 7");
+        let path = format!(
+            "{}:{}",
+            tools.display(),
+            std::env::var("PATH").expect("PATH is set")
+        );
+        let out = bash()
+            .arg("scripts/gates/codegen-build.sh")
+            .current_dir(dir.path())
+            .env("PATH", path)
+            .env("SCE_GATE_USES", uses)
+            .output()
+            .expect("run the gate");
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let current = "[[ \"$1\" == verify-generator ]]";
+    let other = "echo 'built from other sources'; exit 20";
+
+    let (code, said) = run("sce-codegen", Some(current));
+    assert_eq!(code, Some(0), "a generator of this tree was given:\n{said}");
+    assert!(
+        said.contains("(bin/sce-codegen) was built from this tree")
+            && !said.contains("cargo was started"),
+        "the pass does not say what it judged, or built one:\n{said}"
+    );
+    for (given, reason) in [
+        (Some(other), "built from other sources"),
+        (None, "there is none there that was built from this tree"),
+    ] {
+        let (code, said) = run("sce-codegen", given);
+        assert_eq!(
+            code,
+            Some(3),
+            "with {given:?} given, the gate ended otherwise:\n{said}"
+        );
+        assert!(
+            said.contains(reason) && !said.contains("cargo was started"),
+            "with {given:?} given, the end does not say {reason:?}, or it built one:\n{said}"
+        );
+    }
+    // Given nothing, or something else, it builds: a file in the given place
+    // is no reason to leave the build out.
+    for uses in ["", "sce-codegen-build", "another"] {
+        let (code, said) = run(uses, Some(current));
+        assert!(
+            code != Some(0) && said.contains("cargo was started"),
+            "a run given {uses:?} did not build the generator (status {code:?}):\n{said}"
+        );
+    }
 }

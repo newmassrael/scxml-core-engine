@@ -1128,7 +1128,11 @@ _CARGO_ANY_DEP_TABLE = re.compile(
     r"(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 # The directories cargo lists in a package it loads, for the targets its
 # manifest does not name.
-CARGO_DISCOVERED_DIRS = ("src/bin", "tests", "examples", "benches")
+CARGO_TARGET_DIRS = {"bin": "src/bin", "test": "tests", "example": "examples",
+                     "bench": "benches"}
+CARGO_DISCOVERED_DIRS = tuple(CARGO_TARGET_DIRS.values())
+_CARGO_TARGET_TABLE = re.compile(r"^\[\[(bin|test|example|bench)\]\]")
+_CARGO_TARGET_FIELD = re.compile(r'^(name|path)\s*=\s*"([^"]+)"')
 # The readmes cargo looks for in a package whose manifest names none, in its
 # order, up to the first that is there (the Cargo Book, "The readme field").
 CARGO_README_FILES = ("README.md", "README.txt", "README")
@@ -1285,6 +1289,43 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
             reads.append(f"{crate}/**")
             reads.extend(build_script_reads(repo_root, crate)[1])
     return list(dict.fromkeys(reads))
+
+
+def cargo_named_targets(repo_root: Path) -> list[str]:
+    """The files of the targets a manifest cargo loads names without a `path`,
+    sorted: a `[[test]]`, `[[example]]`, `[[bench]]` or `[[bin]]` table with a
+    `name` alone. cargo finds each by looking in the target's directory, and
+    refuses to load the workspace where there is none, whatever it builds. A
+    build that is given the listing of the directory finds the name there
+    (`cargo_package_load_reads`); one that is given files alone, as a bx action
+    kept by its inputs is, needs the file."""
+    named: list[str] = []
+    for package in cargo_loaded_packages(repo_root):
+        try:
+            text = (repo_root / package / "Cargo.toml").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        targets: list[tuple[str, dict[str, str]]] = []
+        fields = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                kind = _CARGO_TARGET_TABLE.match(stripped)
+                fields = {} if kind else None
+                if kind:
+                    targets.append((CARGO_TARGET_DIRS[kind.group(1)], fields))
+                continue
+            field = _CARGO_TARGET_FIELD.match(stripped)
+            if fields is not None and field:
+                fields[field.group(1)] = field.group(2)
+        for folder, found in targets:
+            if "path" in found or "name" not in found:
+                continue
+            named.extend(path for path in (
+                f"{package}/{folder}/{found['name']}.rs",
+                f"{package}/{folder}/{found['name']}/main.rs")
+                if (repo_root / path).is_file())
+    return sorted(named)
 
 
 _READS_CACHE: dict[tuple[str, str], list[str]] = {}
@@ -1692,12 +1733,14 @@ def _declared_reads(repo_root: Path, program: str):
 # suite runner takes before the command it runs (`sce_gate_run_suite "<label>"
 # cargo ...`, scripts/gates/lib.sh), or after assignments to its environment.
 # The same words inside a message (`echo "  cargo build ..."`) are not a
-# command.
+# command. `cargo rustc` is a build of one target that hands its last compile
+# flags of its own, and is read as the `cargo build` of the same words
+# (`cargo_commands_in`).
 _CARGO_COMMAND = re.compile(
     r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env)"
     r"|\bsce_gate_run_suite\s+\"[^\"\n]*\")"
     r"(?:\s+[A-Za-z_][A-Za-z0-9_]*=\S*)*\s*"
-    r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|run|test)\b"
+    r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|run|rustc|test)\b"
     r"(?P<args>[^\n|;&()<>]*)", re.M)
 _CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
 _CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
@@ -1754,7 +1797,7 @@ ALL_FEATURES = "--all-features"
 
 class CargoCommand(NamedTuple):
     """One cargo command of a script (`cargo_commands_in`)."""
-    # `build`, `check`, `clippy`, `run` or `test`.
+    # `build`, `check`, `clippy`, `run` or `test`; `cargo rustc` is a `build`.
     kind: str
     # The directories of the packages it names, from the repository root, or
     # `None` when the text does not say them.
@@ -1796,6 +1839,7 @@ def cargo_commands_in(repo_root: Path, text: str) -> list[CargoCommand]:
                if m != "Cargo.toml"]
     commands = []
     for found in _CARGO_COMMAND.finditer(shell_code(text)):
+        kind = found.group("kind")
         args = _CARGO_TOOL_ARGS.split(found.group("args"), maxsplit=1)[0]
         packages = _CARGO_PACKAGE_ARG.findall(args)
         manifests = _CARGO_MANIFEST_ARG.findall(args)
@@ -1814,7 +1858,7 @@ def cargo_commands_in(repo_root: Path, text: str) -> list[CargoCommand]:
             if whole and crate is not None:
                 crates = _workspace_members(repo_root, crate) or None
         commands.append(CargoCommand(
-            found.group("kind"), crates,
+            "build" if kind == "rustc" else kind, crates,
             not manifests or (crates is not None and crates[0] in members),
             all_targets, tests, _commanded_features(args)))
     return commands
@@ -2360,7 +2404,7 @@ def image_context(containerfile: str) -> str:
 
 def bx_action_tables(repo_root: Path) -> dict[str, dict]:
     """Each `[actions.<name>]` table of bx.toml, by name: its `run` and its
-    `inputs` and `outputs` patterns.
+    `inputs`, `outputs` and `products` patterns.
 
     Read by its lines, as `bx_action_runs` in gate_registry.py reads the
     run: a run is one quoted string on one line, and a list of patterns is
@@ -2384,7 +2428,8 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
             header = re.fullmatch(r"\[actions\.([A-Za-z0-9_.-]+)\]", line)
             current = header.group(1) if header else None
             if current is not None:
-                tables[current] = {"run": "", "inputs": [], "outputs": []}
+                tables[current] = {"run": "", "inputs": [], "outputs": [],
+                                   "products": []}
             continue
         if current is None:
             continue
@@ -2392,7 +2437,7 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
         if pair:
             tables[current]["run"] = pair.group(2)
             continue
-        listed = re.fullmatch(r"(inputs|outputs)\s*=\s*(.*)", line)
+        listed = re.fullmatch(r"(inputs|outputs|products)\s*=\s*(.*)", line)
         if listed:
             key, value = listed.groups()
             tables[current][key].extend(re.findall(r'"([^"]*)"', value))

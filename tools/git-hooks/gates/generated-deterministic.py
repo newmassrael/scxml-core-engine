@@ -53,4 +53,7 @@
     # in gate_table.py).
     "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,
+    # Its unit is given the generator that runs the actions. The comparer has a
+    # feature of its own, so it is still built here and the figures stay.
+    "uses": {"sce-codegen": {}},
 }

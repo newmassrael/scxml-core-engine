@@ -12,10 +12,10 @@
 #
 # Each step is also run by a bx action of bx.toml, whose `run` is this script
 # given that action's steps. The steps whose work is "have the generator, then
-# write a tree with it" are one action, `[actions.regen-trees]`, so that a
-# landing compiles the generator for them once: this script resolves it once a
-# run, where each action of its own compiled it again in the slot it landed in.
-# Every other step is an action of its own, `[actions.regen-<step>]`. bx
+# write a tree with it" are one action, `[actions.regen-trees]`, and every
+# other step is an action of its own, `[actions.regen-<step>]`. This script
+# resolves the generator once a run: the one the run was given, which bx builds
+# once for a landing (`[actions.sce-codegen]`), or a build of its own. bx
 # spreads the actions over the build machines; `bx --actions` runs every one of
 # them, which is "regenerate everything" on the build machines. bx.toml says
 # why the steps are grouped as they are, and its run lines are the one list of

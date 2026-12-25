@@ -284,3 +284,24 @@ script reaches the command is read off its text, not run.
 What is given up: the program `cargo build` makes is no longer read for paths before it lands. The one `cargo test`
 makes is of the same sources, with other features and more optimisation, so a path that only the first carries is
 found by hosted CI. A plan names each prerequisite it does not run and why.
+
+## Amendment, 2026-12-26: the third is judged by the action that makes the generator
+
+Since ADR 0097's amendment "the generator is built once for a landing", `regen-trees` is given the generator and
+compiles none, so it judges nothing of `codegen-build` any more. The action that makes what it is given does:
+`[actions.sce-codegen]` of `bx.toml` builds the program with the features its own manifest asks for, and the derive
+makes it before the judge starts, since `regen-trees` reads it. `judged_by` in the entry names that action.
+
+- **What the derive left is closed.** The product is kept by the digest of all it is made from: the root manifest, the
+  toolchain, cargo's configuration, the templates and the schemas are among its inputs. A change of one of them alone
+  calls the derive (bx RFC 0024, 4.5d reads the inputs of a product as those of the action that reads it) and builds
+  it again.
+- **What was given up is had again.** The action's script reads the program it built for the paths of the machine, so
+  one that only `cargo build`'s program carries is found before the landing.
+- **What stays with hosted CI.** The action builds with `--locked` and leaves the debug info out, and a unit that is
+  given the program runs no build. So the command of `codegen-build`'s own script is run by no unit of a landing, and
+  `nl-ir-closure` runs it after one.
+- **What holds it.** The same case of the self-test: a judge that is an action makes a product that an action of the
+  derive reads, its inputs and its bootstrap hold everything the generator compiles in, and its own script runs the
+  prerequisite's cargo command. What it sources is not counted: every script that locates the generator sources a
+  file that holds the command, for a run that is given none.
