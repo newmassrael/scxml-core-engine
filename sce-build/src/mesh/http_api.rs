@@ -510,14 +510,10 @@ pub fn check_document(
     }
     let request = record(REQUEST_EVENT, REQUEST_RECORD).map_err(|reason| refuse(first, reason))?;
     record(ANSWER_EVENT, ANSWER_RECORD).map_err(|reason| refuse(first, reason))?;
-    // An event a `<send targetexpr>` names is one it may send a client; one it names by
-    // `eventexpr` is known only when it is sent.
-    let by_expression = summary
-        .targetexpr_events
-        .iter()
-        .any(|event| event.as_deref().is_none_or(|event| event == ANSWER_EVENT));
+    // Only a written target reaches a client: a pool keeps machines that are saved, whose data
+    // model declares every route a computed target may take and takes no peer among them.
     for target in &doors {
-        let mut answers = by_expression;
+        let mut answers = false;
         for (_, event) in summary.target_events.iter().filter(|(to, _)| to == *target) {
             if event != ANSWER_EVENT {
                 return Err(refuse(
