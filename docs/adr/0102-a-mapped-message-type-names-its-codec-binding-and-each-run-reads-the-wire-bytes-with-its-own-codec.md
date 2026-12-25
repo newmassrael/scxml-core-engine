@@ -1016,6 +1016,11 @@ flags the view holds and the ones it leaves out name every bit a frame holds of 
 variable-length integer the bits an arm says are part of the number the encode measures, so a body can lengthen the
 header that announces it.
 
+**A stored part.** A value redirect (docs/SCE_TEST_PROFILE.md §11.5) stores a part of a codec message as of a message of
+an event schema, typed by the view (§1.1). The rule that holds a redirect to its template read the template's types
+without the views of its codecs, and so refused every redirect of a codec message, whatever part it named. It reads them
+in the scope the template itself is read in (`record_view::message_scope`).
+
 **One frame, one value.** The door writes the flag from the one that says it. A value that states the field beside a part
 that says the flag is refused, whether or not the two agree, and so is one that leaves the field out where nothing says
 the flag: either would give one frame two values, and a template that matches one would not match the other. The refusal

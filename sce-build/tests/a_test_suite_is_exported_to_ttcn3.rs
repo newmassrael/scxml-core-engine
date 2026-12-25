@@ -761,6 +761,12 @@ fn a_template_of_a_tagged_value_names_no_field_the_arm_of_its_body_says() {
   body := { arm := { number := { amount := 5 } } }
 };"
     );
+    // The parts the tester stores of the number are fields of the same types.
+    let tester = definition(&export.functions, "f_codec_message_tagged_tester");
+    assert!(
+        tester.contains(" -> value (ext := header_ext_id, amount := body.arm.number.amount) {\n"),
+        "{tester}"
+    );
     let manifest = manifest_of(&export);
     let mut bound: Vec<(&str, &str)> = manifest["types"]
         .as_array()

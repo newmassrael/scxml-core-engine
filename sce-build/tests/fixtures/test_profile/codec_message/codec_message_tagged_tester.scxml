@@ -2,12 +2,15 @@
 <!-- docs/adr/0102, amendment of 2026-12-25: a tester that sends a tagged value
      of each arm of its body, and a hint without a body and with one, and
      waits after each for the system under test to send it back. Any other
-     answer fails. -->
+     answer fails. The identifier and the number of the tagged value that holds
+     a number are stored in variables as it is received, each a part of the
+     record view the template proves, and hold what the value was sent with. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="test-component" name="codec_message_tagged_tester"
        datamodel="sce-static" initial="bare_sent">
   <sce:import kind="test-port-type" src="codec_message_tagged_port.scxml" as="TaggedPort"/>
+  <sce:import kind="codec" src="codec_message_tagged.scxml" as="Tagged"/>
   <sce:import kind="test-template" src="codec_message_tagged_bare.scxml" as="Bare"/>
   <sce:import kind="test-template" src="codec_message_tagged_number.scxml" as="Number"/>
   <sce:import kind="test-template" src="codec_message_tagged_blob.scxml" as="Blob"/>
@@ -15,6 +18,10 @@
   <sce:import kind="test-template" src="codec_message_hint_alone.scxml" as="Alone"/>
   <sce:import kind="test-template" src="codec_message_hint_full.scxml" as="Full"/>
   <sce:test-port id="sut" type="TaggedPort"/>
+  <datamodel>
+    <data id="ext" sce:type="uint8" expr="0"/>
+    <data id="amount" sce:type="uint64" expr="0"/>
+  </datamodel>
   <state id="bare_sent">
     <onentry>
       <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Bare"/>
@@ -28,7 +35,13 @@
     <onentry>
       <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Number"/>
     </onentry>
-    <transition sce:receive="sut" sce:test-template="Number" target="blob_sent"/>
+    <transition sce:receive="sut" sce:test-template="Number"
+                sce:value-redirect="ext := header_ext_id, amount := body.arm.number.amount"
+                target="blob_sent">
+      <if cond="ext !== 2 || amount !== 300">
+        <sce:setverdict value="fail"/>
+      </if>
+    </transition>
     <transition sce:receive="sut" target="done">
       <sce:setverdict value="fail"/>
     </transition>

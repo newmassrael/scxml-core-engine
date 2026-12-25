@@ -9500,6 +9500,8 @@ codec reads or writes does.
 - **A codec whose gate reads such a flag beside another** (`sce:present-if="header.a || header.b"`), or that binds an
   input of a body to it, is now said to have an encode that can refuse. A document that does not declare
   `sce:encode-may-fail="true"` is refused with `codec/undeclared-encode-refusal`: declare it.
+- **A value redirect of a codec message** (`sce:value-redirect`) stores a part of its record view. It was refused with
+  `test-profile/message-read` whatever part it named, though an expression of the branch read the same part.
 - **A Rust caller of `codec_roles::classify_with`** no longer passes a list of import contexts: the dispatch of an
   import is read through `InputImports::declared`, which an implementation of the trait answers with the flag binds the
   trait's `flag_binds` answered before.

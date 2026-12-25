@@ -1487,8 +1487,21 @@ fn stored_parts(
     component: &ImportScope,
     c: &Component,
 ) -> Result<(), Located<ForgeError>> {
+    // The scope the template's own document names its types in, a codec's
+    // message by its record view (docs/adr/0102, section 1.1). A codec whose
+    // view is refused is refused where this component reaches it, on the
+    // template's import.
     let scope = template.scope();
-    let types = crate::forge::import_source::type_scope(scope.imports, scope.dir);
+    let types = crate::forge::record_view::message_scope(scope.imports, scope.dir).map_err(
+        |(error, _)| {
+            let line = component
+                .imports
+                .iter()
+                .find(|import| import.alias == alias)
+                .and_then(|import| import.line);
+            Located::new(error, c.diag_label, line, None)
+        },
+    )?;
     let refused = |redirect: &ValueRedirect, why: String| {
         c.refused(
             node,

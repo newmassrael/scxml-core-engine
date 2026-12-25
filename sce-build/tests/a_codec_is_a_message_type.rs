@@ -873,6 +873,127 @@ fn a_template_over_a_codec_reads_its_record_view() {
     assert!(text.contains("kind"), "{text}");
 }
 
+/// What generating a tester says that takes, by one receive branch, what the
+/// template `template` matches of the codec `codec` on a port of the type
+/// `port`, each named by its file in `dir`. The branch stores what `redirect`
+/// says into the variables `ext`, a `uint8`, and `amount`, a `uint64`, and runs
+/// `content`.
+fn tester_over(
+    dir: &Path,
+    (port, template, codec): (&str, &str, &str),
+    redirect: &str,
+    content: &str,
+) -> Result<(), Located<ForgeError>> {
+    let redirect = if redirect.is_empty() {
+        String::new()
+    } else {
+        format!("sce:value-redirect=\"{redirect}\" ")
+    };
+    let text = format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="probe_tester"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="{port}.scxml" as="Port"/>
+  <sce:import kind="test-template" src="{template}.scxml" as="Taken"/>
+  <sce:import kind="codec" src="{codec}.scxml" as="Message"/>
+  <sce:test-port id="sut" type="Port"/>
+  <datamodel>
+    <data id="ext" sce:type="uint8" expr="0"/>
+    <data id="amount" sce:type="uint64" expr="0"/>
+  </datamodel>
+  <state id="waiting">
+    <transition sce:receive="sut" sce:test-template="Taken" {redirect}target="passed">
+      {content}
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+</scxml>"#
+    );
+    let path = dir.join("probe_tester.scxml");
+    std::fs::write(&path, text).expect("the tester is written");
+    sce_build::compile_scxml_lang_typed(
+        path.to_str().expect("a utf-8 path"),
+        &sce_build::find_template_dir_for(Language::Rust),
+        Language::Rust,
+    )
+    .map(|_| ())
+}
+
+/// docs/adr/0102, section 1.1, and docs/SCE_TEST_PROFILE.md §11.5: a value
+/// redirect stores a part of a codec message, typed by the codec's record view,
+/// as it stores one of an event schema's: a field, and a field of the
+/// alternative the template proves the body holds. A part the template does not
+/// prove, one of another type than its variable, and one of a codec that has no
+/// record view are each refused, the last in the words of the view's refusal, on
+/// the import the component reaches the codec by.
+#[test]
+fn a_value_redirect_stores_a_part_of_the_record_view_of_a_codec() {
+    const NUMBER: (&str, &str, &str) = (
+        "codec_message_tagged_port",
+        "codec_message_tagged_number",
+        "codec_message_tagged",
+    );
+    let dir = beside_the_fixtures();
+    let stored = "ext := header_ext_id, amount := body.arm.number.amount";
+    if let Err(err) = tester_over(dir.path(), NUMBER, stored, "") {
+        panic!("a tester that stores two parts of the view is refused: {err:?}");
+    }
+    for (redirect, why) in [
+        (
+            "ext := body.arm.blob.octets",
+            "the template does not match 'body.arm' only in the alternative 'blob'",
+        ),
+        (
+            "ext := body.arm.number.amount",
+            "the part is of uint64, and the variable 'ext' is of uint8",
+        ),
+    ] {
+        let err = tester_over(dir.path(), NUMBER, redirect, "").expect_err("refused");
+        let (code, text) = refusal(&err.error);
+        assert_eq!(code, DiagnosticCode::TestProfileMessageRead.as_str());
+        assert!(text.contains(why), "{redirect}: {text}");
+    }
+
+    // The scope of the key's fields is its caller's to say: a flag input.
+    for (name, text) in [
+        (
+            "key_port",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="key_port">
+  <sce:import kind="codec" src="codec_message_key.scxml" as="Key"/>
+  <sce:message type="Key" direction="in"/>
+</scxml>"#,
+        ),
+        (
+            "key_any",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="key_any" sce:type="record:Key">
+  <sce:import kind="codec" src="codec_message_key.scxml" as="Key"/>
+  <sce:any-value/>
+</scxml>"#,
+        ),
+    ] {
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text)
+            .expect("the document is written");
+    }
+    let err = tester_over(
+        dir.path(),
+        ("key_port", "key_any", "codec_message_key"),
+        "amount := scope",
+        "",
+    )
+    .expect_err("a codec that takes a flag input has no record view");
+    let (code, text) = refusal(&err.error);
+    assert_eq!(
+        code,
+        DiagnosticCode::GenerateUnsupportedFeature.as_str(),
+        "{text}"
+    );
+    assert!(text.contains("takes the flag input 'A'"), "{text}");
+    assert_eq!(err.location.line, Some(5), "{err:?}");
+}
+
 /// docs/adr/0102, sections 1.1 and 2.2: a backend that generates a codec
 /// message type (`CODEC_MESSAGE_BACKENDS`, Rust) writes a template of one,
 /// and a configuration whose system port carries one declares the codec door
