@@ -1045,6 +1045,18 @@ a value past the width are refused on every engine. `scenarios/static_wire_wide.
 holds all of it, and `backends/rust/runtime/tests/a_64_bit_payload_field_is_read_from_the_text_of_its_digits.rs`
 the reader.
 
+A number of a JSON value whose shape no document knows (`json_object`,
+docs/adr/0163, "Amendment (2026-12-25)") is no float, and goes through none: it
+is written by the digits of its exact decimal value, all of them, in the
+placement of the table above, so `9007199254740993` is `9007199254740993`,
+`1.0` is `1` and `10e399` is `1e+400`. One module reads such a value and writes
+that text, on Rust alone so far: `sce_json_text::object` (the crate
+`sce-json-text`), whose placement is the float writers' own.
+`tests/json_text/json_object.json` holds the cases, read by
+`backends/rust/json-text/tests/a_json_object_is_held_as_its_one_canonical_text.rs`
+and, on every way a value comes in, by
+`backends/rust/runtime/tests/a_json_object_of_no_schema_is_read_one_way.rs`.
+
 What the contract does not fix:
 
 - A `float32` is written as its platform spells it; only the 64-bit form is pinned.
