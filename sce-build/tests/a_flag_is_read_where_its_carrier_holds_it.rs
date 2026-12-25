@@ -430,3 +430,173 @@ fn a_cpp_mask_is_as_wide_as_its_carrier() {
         "the mask of the flag at bit 31 is not of sixty-four bits:\n{code}"
     );
 }
+
+// ── Kotlin ──────────────────────────────────────────────────────────────
+
+const KOTLIN_DRIVER: &str = r#"// Decode each frame and hold the encode of what it decoded to the frame.
+import com.sce.forge.runtime.CodecError
+import com.sce.forge.runtime.MutableListSink
+import com.sce.forge.runtime.SceCursor
+import com.sce.forge.runtime.SceSink
+import com.sce.generated.codec_flags_wide.CodecFlagsWide
+import com.sce.generated.codec_flags_wide_tag.CodecFlagsWideTag
+import com.sce.generated.flag_in_a_byte.FlagInAByte
+import kotlin.system.exitProcess
+
+var failed = false
+
+fun hold(truth: Boolean, what: String) {
+    if (!truth) {
+        println(what)
+        failed = true
+    }
+}
+
+fun frame(vararg octets: Int): ByteArray = ByteArray(octets.size) { octets[it].toByte() }
+
+fun <T : Any> roundTrip(
+    frame: ByteArray,
+    decode: (SceCursor) -> T?,
+    encode: (T, SceSink) -> CodecError?,
+) {
+    val value = decode(SceCursor(frame))
+    if (value == null) {
+        hold(false, "${frame.toList()} must decode")
+        return
+    }
+    val out = mutableListOf<Byte>()
+    hold(encode(value, MutableListSink(out)) == null, "${frame.toList()} must encode")
+    hold(out.toByteArray().contentEquals(frame), "the encode wrote $out for ${frame.toList()}")
+}
+
+fun main() {
+@FRAMES@
+    val value = CodecFlagsWide.decode(
+        SceCursor(
+            frame(
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xfe, 0xf0, 0xff, 0xff,
+                0xff, 0xff, 0x07,
+            )
+        )
+    ).valueOrNull()
+    if (value == null) {
+        println("the frame must decode")
+        exitProcess(1)
+    }
+    hold(value.every() == ULong.MAX_VALUE, "every")
+    hold(value.low() == 0x7fffffffu && value.run() == 0x3fffffu, "low and run")
+    hold(value.edge() && !value.hint() && !value.last(), "edge, hint and last")
+    value.setEvery(0x0123456789abcdefuL)
+    hold(value.whole == 0x0123456789abcdefuL, "every set")
+    value.setEdge(false)
+    hold(value.marks == 0x7ffffef07fffffffuL, "edge cleared")
+    value.setEdge(true)
+    value.setLow(0u)
+    value.setRun(1u)
+    value.setLast(true)
+    hold(value.marks == 0x800002f080000000uL, "low, run and last set")
+    value.setLast(false)
+    hold(value.marks == 0x000002f080000000uL, "last cleared")
+    if (failed) {
+        exitProcess(1)
+    }
+}
+"#;
+
+/// The Kotlin forge runtime jar, which Gradle builds into the runtime's
+/// `build/libs`, if it has been built.
+fn kotlin_runtime_jar() -> Option<PathBuf> {
+    std::fs::read_dir(repository("backends/kotlin/forge-runtime").join("build/libs"))
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .find(|path| {
+            path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("sce-forge-runtime-kotlin-jvm") && n.ends_with(".jar")
+            })
+        })
+}
+
+/// The Kotlin codecs write back each frame, and read and set each flag, those
+/// past the bits an `Int` holds and the one at the sign of a `Long` among them.
+///
+/// Turns red where a decode shifts a carrier of sixty-four bits as an `Int`, or
+/// where an accessor shifts or complements a mask that is one.
+#[test]
+fn the_kotlin_flags_are_read_and_set_where_their_carrier_holds_them() {
+    let purpose = "compile and run the Kotlin codecs of wide flags";
+    let Some(kotlinc) = require_or_skip("kotlinc", purpose) else {
+        return;
+    };
+    let Some(java) = require_or_skip("java", purpose) else {
+        return;
+    };
+    let Some(jar) = kotlin_runtime_jar() else {
+        sce_build::toolchain::skipped(
+            "the Kotlin forge runtime jar is not built \
+             (run `./gradlew :sce-forge-runtime-kotlin:jvmJar` from the workspace root)",
+        );
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let mut sources = vec!["Driver.kt".to_string()];
+    for (_, file, code) in generated(Language::Kotlin, "kt") {
+        write(dir.path(), &file, &code);
+        sources.push(file);
+    }
+    let frames = for_each_frame(|codec, bytes| {
+        let ty = type_name(codec);
+        format!(
+            "    roundTrip(frame({bytes}), {{ {ty}.decode(it).valueOrNull() }}, \
+             {{ value, sink -> value.encode(sink) }})"
+        )
+    });
+    write(
+        dir.path(),
+        "Driver.kt",
+        &KOTLIN_DRIVER.replace("@FRAMES@", &frames),
+    );
+    let mut build = common::kotlin::kotlinc(kotlinc);
+    build
+        .args(["-Werror", "-include-runtime", "-d", "driver.jar", "-cp"])
+        .arg(&jar)
+        .args(sources);
+    run(build, dir.path(), "kotlinc");
+    let mut driver = Command::new(java);
+    driver
+        .arg("-cp")
+        .arg(format!("driver.jar:{}", jar.display()))
+        .arg("DriverKt");
+    run(driver, dir.path(), "the Kotlin driver");
+}
+
+/// A carrier of sixty-four bits is shifted as the number it is wherever the
+/// decode reads a flag of it: a length, an input of a body, the arm of a body
+/// and the arm of the codec itself.
+///
+/// Turns red with the test above, where no Kotlin compiler is here to run it.
+#[test]
+fn a_kotlin_decode_shifts_a_wide_carrier_in_its_own_type() {
+    let wide = code_of(Language::Kotlin, "kt", "codec_flags_wide");
+    for read in [
+        "((marks shr 32) and 0xFuL)",
+        "((marks shr 40) and 0x1uL).toUByte()",
+    ] {
+        assert!(wide.contains(read), "no `{read}` in:\n{wide}");
+    }
+    assert!(
+        !wide.contains("marks.toInt()"),
+        "the carrier is read as an Int:\n{wide}"
+    );
+    let tag = code_of(Language::Kotlin, "kt", "codec_flags_wide_tag");
+    for read in [
+        "((head shr 33) and 0x1uL).toUByte()",
+        "((head shr 40) and 0xFFFFuL).toInt()",
+        "((head shr 40) and 0xFFFFuL).toUShort()",
+    ] {
+        assert!(tag.contains(read), "no `{read}` in:\n{tag}");
+    }
+    assert!(
+        !tag.contains("head.toInt()"),
+        "the carrier is read as an Int:\n{tag}"
+    );
+}

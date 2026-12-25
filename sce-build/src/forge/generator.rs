@@ -20423,7 +20423,7 @@ fn render_codec(
                                 };
                                 let (base_decode, base_encode) =
                                     if let Some((c, fl)) = dotted_length_field(lf) {
-                                        let (shift, mask) = dotted_length_resolve(c, fl, &m.fields);
+                                        let (shift, mask, _) = dotted_length_resolve(c, fl, &m.fields);
                                         let c_id = l.codec_field_id(c);
                                         (
                                             format!(
@@ -22673,28 +22673,34 @@ fn render_codec(
                         (expr.clone(), expr)
                     }
                     crate::generator::Language::Kotlin => {
-                        // `inner` widens the carrier through `.toInt()` and
-                        // masks via Kotlin's Int infix `and` — the result is
-                        // therefore already Int (8/16-bit widths). The
-                        // `when` branch's arm value literal carries an `L`
-                        // suffix at 32+ bit widths (line 1717), so the
-                        // 32/64 paths must widen `inner` to Long; 8/16 stay
-                        // bare to avoid a redundant-conversion warning under
-                        // `-Werror`. Store side casts back to result_type
-                        // (UByte/UShort/UInt/ULong) so the Default arm's
-                        // `tag` field type-checks against tag_native_type.
+                        // The bits of a carrier of 8 or 16 bits are read as an
+                        // `Int`, and those of a wider one in its own type
+                        // (`kotlin_bit_extract`). The `when` matches an
+                        // `Int`, or a `Long` where the tag is of 32 bits or
+                        // more, whose arms' literals carry an `L`; the
+                        // default arm stores the tag's own type. Each converts
+                        // only what is of another type, since kotlinc calls a
+                        // conversion to the same one redundant.
                         let (kt_result_ty, kt_match_to) = match result_bits {
-                            8 => ("UByte", ""),
-                            16 => ("UShort", ""),
-                            32 => ("UInt", ".toLong()"),
-                            _ => ("ULong", ".toLong()"),
+                            8 => ("UByte", "toInt"),
+                            16 => ("UShort", "toInt"),
+                            32 => ("UInt", "toLong"),
+                            _ => ("ULong", "toLong"),
                         };
                         let inner =
-                            format!("(({carrier_id}.toInt() shr {bit}) and {value_mask_lit})");
-                        (
-                            format!("{inner}{kt_match_to}"),
-                            format!("{inner}.to{kt_result_ty}()"),
-                        )
+                            kotlin_bit_extract(&carrier_id, &carrier_type, bit, &value_mask_lit);
+                        let wide = matches!(carrier_type, SceType::Uint32 | SceType::Uint64);
+                        let matched = if wide {
+                            format!("{inner}.{kt_match_to}()")
+                        } else {
+                            inner.clone()
+                        };
+                        let stored = if wide && carrier_type == tag_type {
+                            inner
+                        } else {
+                            format!("{inner}.to{kt_result_ty}()")
+                        };
+                        (matched, stored)
                     }
                 }
             }
@@ -28474,12 +28480,16 @@ fn embed_flag_bind_thread_args_supplying(
                             ", static_cast<std::uint8_t>((this->{carrier} >> {bit}) & 0x{mask:X})"
                         ),
                     ),
-                    Language::Kotlin => (
-                        format!(", ((({carrier}.toInt() shr {bit}) and 0x{mask:X}).toUByte())"),
-                        format!(
-                            ", (((this.{carrier}.toInt() shr {bit}) and 0x{mask:X}).toUByte())"
-                        ),
-                    ),
+                    Language::Kotlin => {
+                        let mask_lit = format!("0x{mask:X}");
+                        let read = |carrier: &str| {
+                            format!(
+                                ", ({}.toUByte())",
+                                kotlin_bit_extract(carrier, carrier_ty, bit, &mask_lit)
+                            )
+                        };
+                        (read(carrier), read(&format!("this.{carrier}")))
+                    }
                     Language::Go => {
                         let pascal = filters::to_pascal_case(carrier.clone());
                         (
@@ -28772,7 +28782,13 @@ fn caller_tag_arg_decode(
                             ", static_cast<std::uint8_t>(({carrier_name} >> {bit}) & 0x{mask:X})"
                         ),
                         Language::Kotlin => format!(
-                            ", ((({carrier_name}.toInt() shr {bit}) and 0x{mask:X}).toUByte())"
+                            ", ({}.toUByte())",
+                            kotlin_bit_extract(
+                                carrier_name,
+                                &carrier_field.sce_type,
+                                bit,
+                                &format!("0x{mask:X}")
+                            )
                         ),
                         Language::Go => {
                             // Decode-site carrier is the just-bound local
@@ -31211,6 +31227,42 @@ fn rust_bit_extract(
     }
 }
 
+/// The bits `mask_lit` keeps from `bit` of the Kotlin expression `carrier`, of
+/// the type `ty`: an `Int` off a carrier of 8 or 16 bits, and a number of the
+/// carrier's own unsigned type off one of 32 or 64. An `Int` holds 32 bits and
+/// its shift counts modulo 32, so a flag past them read off `toInt()` would be
+/// another flag's bits.
+fn kotlin_bit_extract(carrier: &str, ty: &SceType, bit: u32, mask_lit: &str) -> String {
+    let (view, suffix) = match ty {
+        SceType::Uint32 => ("", "u"),
+        SceType::Uint64 => ("", "uL"),
+        _ => (".toInt()", ""),
+    };
+    format!("(({carrier}{view} shr {bit}) and {mask_lit}{suffix})")
+}
+
+/// [`kotlin_bit_extract`] of the bits `mask` as a positional decode spells
+/// them, whose shift of an `Int` is `ushr`.
+fn kotlin_positional_bits(local: &str, ty: &SceType, shift: u32, mask: u64) -> String {
+    if matches!(ty, SceType::Uint32 | SceType::Uint64) {
+        kotlin_bit_extract(local, ty, shift, &format!("0x{mask:X}"))
+    } else {
+        format!("(({local}.toInt() ushr {shift}) and 0x{mask:X})")
+    }
+}
+
+/// `n`, in `digits` hexadecimal digits or more, as a Kotlin literal of the type
+/// `Long`. The top bit of a carrier of 64 bits is the sign of a `Long`, which
+/// no `Long` literal may write, so a number that has it is an unsigned literal
+/// converted.
+fn kotlin_long_literal(n: u64, digits: usize) -> String {
+    if i64::try_from(n).is_ok() {
+        format!("0x{n:0digits$X}L")
+    } else {
+        format!("0x{n:0digits$X}uL.toLong()")
+    }
+}
+
 /// The C++ default member initializer of a flags carrier whose flags declare
 /// values (`<sce:flag value=..>`): the OR of them, as a literal of the
 /// carrier's width (`{0x02u}`), which the plan printer's private member takes
@@ -31548,6 +31600,11 @@ fn build_flag_ctx(
             // by this flag, used by setter clear path and bool getter).
             let shifted_mask: u64 = flag_bits(f.bit, width);
             let mask_literal = match lang {
+                // The sign bit of the `Long` a wide carrier is read as; a
+                // lower mask is a literal of either type as it stands.
+                Language::Kotlin if i64::try_from(shifted_mask).is_err() => {
+                    kotlin_long_literal(shifted_mask, carrier_hex_digits)
+                }
                 // The setter complements it, and the complement of a literal
                 // of 32 bits has none of the carrier's upper ones.
                 Language::Cpp if carrier.int_bit_width() == Some(64) => {
@@ -31570,11 +31627,14 @@ fn build_flag_ctx(
             // Unshifted value mask, sized to result type for compact
             // literals (e.g. width=3 → "0x07", width=10 → "0x03FF").
             let value_mask_unshifted: u64 = flag_bits(0, width);
-            let value_mask_literal = format!(
-                "0x{:0width$X}",
-                value_mask_unshifted,
-                width = value_hex_digits
-            );
+            let value_mask_literal = match lang {
+                // The setter shifts it as it stands, where an `Int` would
+                // lose the bits past the thirty-second.
+                Language::Kotlin if matches!(carrier, SceType::Uint32 | SceType::Uint64) => {
+                    kotlin_long_literal(value_mask_unshifted, value_hex_digits)
+                }
+                _ => format!("0x{value_mask_unshifted:0value_hex_digits$X}"),
+            };
             let name_acc = flag_getter_name(&f.name, lang);
             let name_set = match lang {
                 Language::Go => format!("Set{pascal}"),
@@ -33027,7 +33087,7 @@ fn compute_n_c11_with_prefix(
     // backends say the same through `sibling_gated`, which C11 asks the field list.
     let _ = sibling_gated;
     let base = if let Some((c, f)) = dotted_length_field(len_field) {
-        let (shift, mask) = dotted_length_resolve(c, f, fields);
+        let (shift, mask, _) = dotted_length_resolve(c, f, fields);
         let c_id = filters::to_snake_case(c.to_string());
         format!("(size_t)(({struct_prefix}->{c_id} >> {shift}) & 0x{mask:X})")
     } else {
@@ -33066,13 +33126,13 @@ fn carried_length(
 ) -> String {
     use crate::generator::Language;
     if let Some((c, f)) = dotted_length_field(len_field) {
-        let (shift, mask) = dotted_length_resolve(c, f, fields);
+        let (shift, mask, ty) = dotted_length_resolve(c, f, fields);
         return match lang {
             // Rust binds it to `_len` before anything compares it, and its
             // `unused_parens` lint refuses an outer pair on that binding.
             Language::Rust => format!("({c} >> {shift}) & 0x{mask:X}"),
             Language::Cpp => format!("(({c} >> {shift}) & 0x{mask:X})"),
-            Language::Kotlin => format!("(({c}.toInt() shr {shift}) and 0x{mask:X})"),
+            Language::Kotlin => kotlin_bit_extract(c, ty, shift, &format!("0x{mask:X}")),
             Language::Go => {
                 let go_c = filters::to_pascal_case(c.to_string());
                 format!("int(({go_c} >> {shift}) & 0x{mask:X})")
@@ -33309,10 +33369,8 @@ fn positional_bound_guard(
             let local = codec_field_decode_local(sibling, lang);
             let value = match bits {
                 None => local,
-                Some((shift, mask)) => match lang {
-                    Language::Kotlin => {
-                        format!("(({local}.toInt() ushr {shift}) and 0x{mask:X})")
-                    }
+                Some((shift, mask, ty)) => match lang {
+                    Language::Kotlin => kotlin_positional_bits(&local, ty, shift, mask),
                     Language::Go => format!("int(({local} >> {shift}) & 0x{mask:X})"),
                     Language::Rust | Language::Cpp | Language::C11 | Language::Python => {
                         format!("(({local} >> {shift}) & 0x{mask:X})")
@@ -33757,7 +33815,12 @@ fn dotted_length_field(len_field: &str) -> Option<(&str, &str)> {
 /// (`validate_codec_length_field_refs`) guarantees the carrier exists,
 /// is flags-bearing, contains the named flag, and the flag has
 /// `width > 1` — so the lookups `.expect` cleanly.
-fn dotted_length_resolve(carrier_id: &str, flag_name: &str, fields: &[CodecField]) -> (u32, u64) {
+/// The third is the carrier's type, which Kotlin reads the bits in.
+fn dotted_length_resolve<'f>(
+    carrier_id: &str,
+    flag_name: &str,
+    fields: &'f [CodecField],
+) -> (u32, u64, &'f SceType) {
     let carrier = fields
         .iter()
         .find(|x| x.id == carrier_id)
@@ -33768,7 +33831,7 @@ fn dotted_length_resolve(carrier_id: &str, flag_name: &str, fields: &[CodecField
         .find(|f| f.name == flag_name)
         .expect("dotted-path length-field flag validated by parser");
     let mask: u64 = flag_bits(0, flag.width);
-    (flag.bit, mask)
+    (flag.bit, mask, &carrier.sce_type)
 }
 
 /// RFC §synth-5-B item B2 present-if + Vle bit-size: streaming read of one
@@ -35081,12 +35144,17 @@ fn present_if_test_literal_clause(
             // bitwise infix ops with a literal Int/Long mask, so the
             // test widens through `.toInt()` (UByte/UShort) or
             // `.toLong()` (UInt/ULong) before comparing. The hex mask
-            // gets an `L` suffix in the Long path so the literal is
+            // is a `Long` literal in the Long path so the literal is
             // typed.
-            let (view, suffix) = match &carrier_type {
-                SceType::Uint8 | SceType::Uint16 => (".toInt()", ""),
-                SceType::Uint32 | SceType::Uint64 => (".toLong()", "L"),
-                _ => (".toInt()", ""),
+            let (view, mask_lit, suffix) = match &carrier_type {
+                SceType::Uint32 | SceType::Uint64 => {
+                    (".toLong()", kotlin_long_literal(mask, hex_digits), "L")
+                }
+                _ => (
+                    ".toInt()",
+                    format!("0x{mask:0width$X}", width = hex_digits),
+                    "",
+                ),
             };
             // For Input scope the flag-input is a
             // Kotlin function parameter declared in camelCase
@@ -35101,10 +35169,7 @@ fn present_if_test_literal_clause(
             // The trailing `0` literal needs the same `L` suffix as the
             // mask when the view widens to `Long`; comparing `Long != Int`
             // is rejected even when the mask side auto-widened.
-            format!(
-                "({kt_id}{view} and 0x{mask:0width$X}{suffix}) {op} 0{suffix}",
-                width = hex_digits
-            )
+            format!("({kt_id}{view} and {mask_lit}) {op} 0{suffix}")
         }
     }
 }
@@ -36351,27 +36416,28 @@ fn length_ref_end(
     // dotted-path form `<carrier>.<flag>`, the carrier local is shifted +
     // masked to extract the multi-bit subfield value. Plain bare-id form reads
     // the sibling local as-is.
-    let (sibling_id, shift_opt, mask_opt) = match dotted_length_field(length_field) {
-        Some((c, f)) => {
-            let (shift, mask) = dotted_length_resolve(c, f, fields);
-            (c, Some(shift), Some(mask))
-        }
-        None => (length_field, None, None),
+    let (sibling_id, bits) = match dotted_length_field(length_field) {
+        Some((c, f)) => (c, Some(dotted_length_resolve(c, f, fields))),
+        None => (length_field, None),
     };
     let sibling_local = codec_field_decode_local(sibling_id, lang);
-    let bits = shift_opt.zip(mask_opt);
     match lang {
         Language::Cpp | Language::Python => {
             let len = match bits {
-                Some((shift, mask)) => format!("(({sibling_local} >> {shift}) & 0x{mask:X})"),
+                Some((shift, mask, _)) => format!("(({sibling_local} >> {shift}) & 0x{mask:X})"),
                 None => sibling_local,
             };
             format!("{byte_off} + {len}{suffix_signed}")
         }
         Language::Kotlin => {
             let len = match bits {
-                Some((shift, mask)) => {
-                    format!("(({sibling_local}.toInt() ushr {shift}) and 0x{mask:X})")
+                Some((shift, mask, ty)) => {
+                    let len = kotlin_positional_bits(&sibling_local, ty, shift, mask);
+                    if matches!(ty, SceType::Uint32 | SceType::Uint64) {
+                        format!("{len}.toInt()")
+                    } else {
+                        len
+                    }
                 }
                 None => format!("{sibling_local}.toInt()"),
             };
@@ -36383,7 +36449,7 @@ fn length_ref_end(
         // arithmetic operator.
         Language::Go => {
             let len = match bits {
-                Some((shift, mask)) => format!("int(({sibling_local}>>{shift})&0x{mask:X})"),
+                Some((shift, mask, _)) => format!("int(({sibling_local}>>{shift})&0x{mask:X})"),
                 None => format!("int({sibling_local})"),
             };
             let arith = match field.length_arith.unwrap_or(0) {
@@ -36416,7 +36482,7 @@ fn rust_length_ref_slice(field: &CodecField, name: &str, fields: &[CodecField]) 
     let byte_off = field.byte_offset;
     let carried = match dotted_length_field(name) {
         Some((c, f)) => {
-            let (shift, mask) = dotted_length_resolve(c, f, fields);
+            let (shift, mask, _) = dotted_length_resolve(c, f, fields);
             let local = codec_field_decode_local(c, crate::generator::Language::Rust);
             format!("(({local} >> {shift}) & 0x{mask:X})")
         }

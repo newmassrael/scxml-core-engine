@@ -309,13 +309,17 @@ pub(super) fn held_of(ty: &SceType) -> Held {
 /// How a host holds the value a length or count field `name` carries, where
 /// `name` names a sibling field or a dotted `<carrier>.<flag>`. A dotted flag
 /// is extracted in the carrier's type in Rust, C11 and C++ (an unsigned type),
-/// and through the host integer in Kotlin and Go; Python's integers are one
-/// type.
+/// and through the host integer in Go; in Kotlin through `Int` off a carrier of
+/// 8 or 16 bits and in the carrier's type off a wider one
+/// (`kotlin_bit_extract`); Python's integers are one type.
 pub(super) fn carried_held(name: &str, fields: &[CodecField], lang: Language) -> Held {
     let sibling = |id: &str| fields.iter().find(|f| f.id == id);
     match name.split_once('.') {
         Some((carrier, _)) => match lang {
-            Language::Kotlin | Language::Go => Held::HostInt,
+            Language::Go => Held::HostInt,
+            Language::Kotlin => sibling(carrier.trim())
+                .filter(|f| matches!(f.sce_type, SceType::Uint32 | SceType::Uint64))
+                .map_or(Held::HostInt, |f| held_of(&f.sce_type)),
             Language::Rust | Language::C11 | Language::Cpp | Language::Python => {
                 sibling(carrier.trim()).map_or(Held::HostInt, |f| held_of(&f.sce_type))
             }

@@ -9378,6 +9378,12 @@ Landing: the commit that adds this section. No codec of the repository changes a
   one a value set was refused by the encode or left out of the frame. Remove the flag, or widen the carrier. A `width`
   so large that its end is past 2^32 is refused as any other too wide, and is no longer taken for a narrow one.
 - **A flag of `width="64"` is the whole of its carrier.** The code generated for it read and wrote no bit.
+- **A flag of a carrier wider than a byte is read where the carrier holds it, on every backend.** Three were wrong, and
+  the code generated for a carrier of eight bits is unchanged:
+  - Rust did not compile where a body takes a flag of such a carrier as its input or its tag.
+  - C++ cleared the upper half of a `uint64` carrier with the setter of its flag at bit 31.
+  - Kotlin read a length, an input or a tag past bit 31 of a `uint64` as other bits of it, and the accessors of a flag
+    of more than one bit of a `uint32` or a `uint64` did not compile.
 - **`<sce:flags>` on a `sce:bit-size` of `tail` is refused** the same way, at the `sce:bit-size`: octets are no number,
   and no backend had a carrier to read there.
 - **A codec whose flags name every bit of a `vle` or a `quic-varint` is a message type.** Its record view holds each flag

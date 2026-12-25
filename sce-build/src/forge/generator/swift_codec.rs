@@ -705,7 +705,7 @@ fn variable_field_unlowered(m: &CodecModel, f: &CodecField) -> Option<String> {
 fn carried_length_expr(m: &CodecModel, name: &str) -> String {
     // The bits of a flag of a carrier the frame has read, shifted down and masked.
     if let Some((carrier, flag)) = dotted_length_field(name) {
-        let (shift, mask) = dotted_length_resolve(carrier, flag, &m.fields);
+        let (shift, mask, _) = dotted_length_resolve(carrier, flag, &m.fields);
         return format!("(({} >> {shift}) & 0x{mask:X})", decoded(carrier));
     }
     if m.fields
