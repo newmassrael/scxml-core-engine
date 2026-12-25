@@ -2638,6 +2638,11 @@ pub fn emit_model_artifacts(
     // name on every other lane.
     forge::journal::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0238, step 8: a person said to stand no more is ended by the write of
+    // the host core that keeps the members of open machines, the Rust one, and refused
+    // by name on every other lane.
+    forge::revocation::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
+        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0151, D10: no value that leaves a machine depends on a row of a
     // filtered table. Certified where the machine is written, on every lane,
     // before a lane says whether it keeps the views the machine holds; the
@@ -15511,6 +15516,13 @@ pub fn compile_mesh_transport(
     // one stream the deployment names it the `inbound` of, a record of its schemas.
     let observes =
         mesh::topology::resolve_inbound(&effective_machine_name, model, &deploy_cfg, deploy_dir)?;
+    // docs/adr/0238, step 8: a person a machine says stands no more is ended by the write of a
+    // session of its pool.
+    mesh::topology::check_revocations(
+        &effective_machine_name,
+        device.and_then(|d| d.machines.get(&effective_machine_name)),
+        model,
+    )?;
     // docs/adr/0243, D5: a state takes only a journal its machine follows.
     mesh::topology::check_takes(
         &effective_machine_name,

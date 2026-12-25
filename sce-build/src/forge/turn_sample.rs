@@ -16,7 +16,7 @@
 //! a lowered model answers as the document does.
 
 use crate::forge::error::SourceLocation;
-use crate::model::{Action, Datamodel, Invoke, MeshRpcTarget, SCXMLModel, Variable};
+use crate::model::{Action, Datamodel, Invoke, LocalChild, MeshRpcTarget, SCXMLModel, Variable};
 
 /// Whether `model` samples anything when a turn opens: it is a `sce-static`
 /// statechart that declares an input or reads `_x.now_ms`.
@@ -411,46 +411,15 @@ pub fn position_read_in_tree(model: &SCXMLModel) -> bool {
     position_read(model).is_some() || child_reading_position(model).is_some()
 }
 
-/// A child a machine starts locally that reads `_x.position`, or starts one
-/// that does: its name, and where the `<invoke>` that starts it stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildReadingPosition {
-    /// The child's name, a candidate's file stem for a hybrid `<invoke>`.
-    pub child: String,
-    /// Where the `<invoke>` stands, `None` for one that records no place.
-    pub at: Option<SourceLocation>,
-}
-
 /// The first child `model` can start locally (`<invoke type="scxml">`, a
 /// candidate of a hybrid one among them), in document order of its states,
 /// that reads `_x.position` at any depth, as the parse recorded it of each
 /// child document it read.
-pub fn child_reading_position(model: &SCXMLModel) -> Option<ChildReadingPosition> {
-    let mut states: Vec<_> = model.states.values().collect();
-    states.sort_by_key(|state| state.document_order);
-    states
-        .into_iter()
-        .flat_map(|state| &state.invokes)
-        .find_map(|invoke| {
-            let (common, candidates) = match invoke {
-                Invoke::Scxml(info) => (&info.common, None),
-                Invoke::Hybrid(info) => (&info.common, Some(&info.candidates)),
-                Invoke::MeshRpc(_) | Invoke::Unsupported(_) => return None,
-            };
-            let child = if common.child_reads_position {
-                common.child_name.clone()
-            } else {
-                candidates?
-                    .iter()
-                    .find(|candidate| candidate.child_reads_position)?
-                    .stem
-                    .clone()
-            };
-            Some(ChildReadingPosition {
-                child,
-                at: common.base.source_location.clone(),
-            })
-        })
+pub fn child_reading_position(model: &SCXMLModel) -> Option<LocalChild<()>> {
+    model.first_local_child(
+        |child| child.child_reads_position.then_some(()),
+        |candidate| candidate.child_reads_position.then_some(()),
+    )
 }
 
 /// Where the first expression of `model` that reads `path`, a variable the

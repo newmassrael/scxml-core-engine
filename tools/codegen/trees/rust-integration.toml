@@ -314,6 +314,14 @@ arguments = ["generate", "tests/integration/observing/steward.scxml", "-l", "rus
 place = "backends/rust/tests/src/integration/steward"
 keep = ["*_sm.rs"]
 
+# A statechart that says that a person stands no more (docs/adr/0238, step 8),
+# to the processor a keyed pool serves, which only the Rust lane has:
+# tests/a_revocation_reaches_the_processor_its_host_serves.rs runs it.
+[[generation]]
+arguments = ["generate", "tests/integration/revoking/doorkeeper.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/doorkeeper"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by

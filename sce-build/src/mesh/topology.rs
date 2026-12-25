@@ -5340,6 +5340,35 @@ pub fn resolve_inbound(
     Ok(Some(stream.clone()))
 }
 
+/// Refuse a person `machine` says stands no more (`<send type="sce:revocation">`, docs/adr/0238,
+/// step 8) where no write would end them, as [`crate::mesh::error::CodegenError::JournalMismatch`]
+/// placed on the send: a machine that is no keyed pool (`sessions:`; `entry` is the machine's entry
+/// of the deployment) has no write that keeps its state, which is what a revocation goes with.
+pub fn check_revocations(
+    machine: &str,
+    entry: Option<&crate::mesh::deploy::MachineConfig>,
+    model: &SCXMLModel,
+) -> Result<(), crate::mesh::error::MeshError> {
+    if entry.is_some_and(|m| m.sessions.is_some()) {
+        return Ok(());
+    }
+    match crate::forge::revocation::first(model) {
+        None => Ok(()),
+        Some(send) => Err(crate::mesh::error::CodegenError::JournalMismatch {
+            machine: machine.to_string(),
+            reason: format!(
+                "its document says that a person stands no more (<send type=\"{}\" \
+                 event=\"{}\">), and the machine is no keyed pool (`sessions:`), whose write of a \
+                 session is what ends them (docs/adr/0238, step 8)",
+                crate::forge::revocation::SEND_TYPE,
+                send.event
+            ),
+            at: send.source_location.clone(),
+        }
+        .into()),
+    }
+}
+
 /// Refuse a state of `machine` whose `sce:takes` names a journal the machine does not follow
 /// (docs/adr/0243, D5), as [`crate::mesh::error::CodegenError::JournalMismatch`] placed on the
 /// state: the entries a configuration takes are those of a journal its pool reads, one of

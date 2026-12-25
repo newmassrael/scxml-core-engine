@@ -62,9 +62,6 @@ pub const SEND_TYPE: &str = "sce:journal";
 /// Rust host core's.
 pub const JOURNAL_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
-/// How a refusal names the send.
-const CONSTRUCT: &str = "<send type=\"sce:journal\">";
-
 /// Why the send names no target, which would be the stream of its entry.
 const STREAM_UNNAMED: &str = "an entry's stream is the session that says it (docs/adr/0114, D2), \
                               or the observed stream the deployment names the machine the \
@@ -155,16 +152,17 @@ struct EntryOf {
     valid_time: Option<String>,
 }
 
-/// A refusal of one send: the rule it breaks, the attribute it stands on, and
-/// the text it reads there.
-struct Refused {
+/// A refusal of one send that says something the write of its session's state
+/// keeps, an entry here or a revocation ([`crate::forge::revocation`]): the rule it
+/// breaks, the attribute it stands on, and the text it reads there.
+pub(crate) struct Refused {
     rule: String,
     attr: Option<&'static str>,
     observed: Option<String>,
 }
 
 impl Refused {
-    fn on(attr: &'static str, observed: &str, rule: impl Into<String>) -> Self {
+    pub(crate) fn on(attr: &'static str, observed: &str, rule: impl Into<String>) -> Self {
         Self {
             rule: rule.into(),
             attr: Some(attr),
@@ -172,11 +170,12 @@ impl Refused {
         }
     }
 
-    fn whole(rule: impl Into<String>) -> Self {
+    /// The refusal of the send as a whole, which reads its type.
+    pub(crate) fn whole(rule: impl Into<String>) -> Self {
         Self {
             rule: rule.into(),
             attr: None,
-            observed: Some(SEND_TYPE.to_string()),
+            observed: None,
         }
     }
 }
@@ -339,13 +338,17 @@ fn judge(model: &SCXMLModel, action: &Action) -> Result<EntryOf, Refused> {
 }
 
 /// `refused`, placed on the attribute it stands on, or on the send.
-fn locate(
+pub(crate) fn locate(
     model: &SCXMLModel,
     state: &str,
     action: &Action,
     refused: Refused,
     diag_label: &str,
 ) -> Located<ForgeError> {
+    let observed = match refused.attr {
+        Some(_) => refused.observed,
+        None => Some(action.send_type.clone()),
+    };
     let (line, col) = match refused.attr.and_then(|attr| action.spellings.get(attr)) {
         Some(spelling) => (Some(spelling.row()), Some(spelling.col())),
         None => (
@@ -355,11 +358,11 @@ fn locate(
     };
     Located::new(
         ScxmlSemanticError::StaticDatamodelRule {
-            construct: CONSTRUCT.to_string(),
+            construct: format!("<send type=\"{}\">", action.send_type),
             datamodel: model.datamodel.as_str().to_string(),
             rule: refused.rule,
             state: state.to_string(),
-            observed: refused.observed,
+            observed,
         }
         .into(),
         diag_label,
@@ -564,53 +567,16 @@ pub(crate) fn unwritten(
 /// the parse recorded of each child it starts through an `<invoke type="scxml">`
 /// and of each candidate of a hybrid one. `None` when the tree says none.
 pub fn facts_said_in_tree(model: &SCXMLModel) -> Option<String> {
-    first_journal_event(model).or_else(|| first_child_saying_facts(model).map(|facts| facts.event))
+    first_journal_event(model).or_else(|| first_child_saying_facts(model).map(|child| child.said))
 }
 
-/// A child that says facts into a journal: its name, the event of its first
-/// fact, and where the `<invoke>` that starts it stands.
-struct ChildFacts {
-    child: String,
-    event: String,
-    at: Option<crate::forge::error::SourceLocation>,
-}
-
-/// The first child `model` can start that says facts into a journal.
-fn first_child_saying_facts(model: &SCXMLModel) -> Option<ChildFacts> {
-    let mut states: Vec<_> = model.states.values().collect();
-    states.sort_by_key(|state| state.document_order);
-    states
-        .into_iter()
-        .flat_map(|state| &state.invokes)
-        .find_map(|invoke| {
-            let common = match invoke {
-                crate::model::Invoke::Scxml(info) => &info.common,
-                crate::model::Invoke::Hybrid(info) => &info.common,
-                crate::model::Invoke::MeshRpc(_) | crate::model::Invoke::Unsupported(_) => {
-                    return None
-                }
-            };
-            let at = common.base.source_location.clone();
-            if let Some(event) = &common.child_says_facts {
-                return Some(ChildFacts {
-                    child: common.child_name.clone(),
-                    event: event.clone(),
-                    at,
-                });
-            }
-            match invoke {
-                crate::model::Invoke::Hybrid(info) => {
-                    info.candidates.iter().find_map(|candidate| {
-                        candidate.child_says_facts.clone().map(|event| ChildFacts {
-                            child: candidate.stem.clone(),
-                            event,
-                            at: at.clone(),
-                        })
-                    })
-                }
-                _ => None,
-            }
-        })
+/// The first child `model` can start that says facts into a journal, and the event
+/// of its first.
+fn first_child_saying_facts(model: &SCXMLModel) -> Option<crate::model::LocalChild<String>> {
+    model.first_local_child(
+        |child| child.child_says_facts.clone(),
+        |candidate| candidate.child_says_facts.clone(),
+    )
 }
 
 /// Refuse `model` when a child it starts locally (`<invoke type="scxml">`, a
@@ -621,8 +587,12 @@ fn first_child_saying_facts(model: &SCXMLModel) -> Option<ChildFacts> {
 /// naming the child and its fact.
 pub fn refuse_facts_of_children(model: &SCXMLModel) -> Result<(), GenerateError> {
     match first_child_saying_facts(model) {
-        Some(ChildFacts { child, event, at }) => {
-            Err(GenerateError::JournalFactsInChild { child, event, at })
+        Some(crate::model::LocalChild { child, said, at }) => {
+            Err(GenerateError::JournalFactsInChild {
+                child,
+                event: said,
+                at,
+            })
         }
         None => Ok(()),
     }

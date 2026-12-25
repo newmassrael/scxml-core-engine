@@ -30,7 +30,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test host_processor_declaration \
-    --test cli_check_generate_parity
+    --test cli_check_generate_parity --test a_person_is_revoked_by_the_write_that_says_so
 # `sce_codegen.rs` is compiled — into the CLI this suite SPAWNS, not into any
 # test binary — and the cargo runner hashes that binary beside the test
 # executables, so the reach check sees it.
@@ -57,7 +57,8 @@ mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2 \
 # would notice a case that reds by weakening a test rather than breaking code.
 mutation_oracles sce-build/src/host_processor_analyzer.rs \
     sce-build/tests/host_processor_declaration.rs \
-    sce-build/tests/cli_check_generate_parity.rs
+    sce-build/tests/cli_check_generate_parity.rs \
+    sce-build/tests/a_person_is_revoked_by_the_write_that_says_so.rs
 
 # ── The declaration stops being applied ─────────────────────────────
 #
@@ -66,12 +67,21 @@ mutation_oracles sce-build/src/host_processor_analyzer.rs \
 
 mutation_case "the declaration is recorded but never applied" <<'PY'
 edit("sce-build/src/host_processor_analyzer.rs",
-     """    if send_types.is_empty() && invoke_types.is_empty() {
+     """    if served_send_types.is_empty() && invoke_types.is_empty() {
         return Ok(());
     }""",
-     """    if !(send_types.is_empty() && invoke_types.is_empty()) {
+     """    if !(served_send_types.is_empty() && invoke_types.is_empty()) {
         return Ok(());
     }""")
+PY
+
+# The one processor a send of which no host declares: SCE's own
+# (docs/adr/0238, step 8). Left unclaimed, the send is an unsupported one, and
+# nobody could ever serve it, since no host may declare the name.
+mutation_case "a revocation is not claimed for the processor SCE serves" <<'PY'
+edit("sce-build/src/host_processor_analyzer.rs",
+     "        served_send_types.push(crate::forge::revocation::SEND_TYPE.to_string());",
+     "")
 PY
 
 mutation_case "an invoke declaration is recorded but never applied" <<'PY'

@@ -236,6 +236,7 @@ modules = [
     "forge::regexp_value",
     "forge::retention",
     "forge::review_table",
+    "forge::revocation",
     "forge::saved_migration",
     "forge::schema_revision",
     "forge::seam_call",

@@ -138,6 +138,7 @@ pub mod regexp_value;
 pub mod requirement_nodes;
 pub mod retention;
 pub mod review_table;
+pub mod revocation;
 pub mod ring_ops;
 pub(crate) mod rust_algorithm_map;
 pub(crate) mod rust_codec_call;
