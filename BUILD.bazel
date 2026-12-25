@@ -8,13 +8,6 @@
 load("//tools/bazel:sce_tree.bzl", "sce_tree")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 
-# The one file outside sce-build that the library compiles in by a path of the
-# checkout (`include_str!` in sce-build/src/parser.rs).
-exports_files(
-    ["tools/codegen/templates/state_machine.jinja2"],
-    visibility = ["//sce-build:__pkg__"],
-)
-
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
 # which sce-build's build script reads to name the generator by its sources and

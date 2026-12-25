@@ -61,7 +61,7 @@ use std::sync::LazyLock;
 /// is bounded by the template size (static), so the leak does not
 /// grow at runtime.
 pub static RESERVED_CONTEXT_IDS: LazyLock<&'static [&'static str]> = LazyLock::new(|| {
-    const TEMPLATE_SRC: &str = include_str!("../../tools/codegen/templates/state_machine.jinja2");
+    const TEMPLATE_SRC: &str = checkout_file!("tools/codegen/templates/state_machine.jinja2");
     let re = regex::Regex::new(r"using\s+([A-Z][A-Za-z0-9_]*)Type\s*=")
         .expect("RESERVED_CONTEXT_IDS regex must compile");
     let mut ids: Vec<String> = re

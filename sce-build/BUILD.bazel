@@ -81,15 +81,15 @@ rust_library(
         exclude = ["src/bin/**"],
     ),
     # What the library compiles in by a path rather than as a module: the files
-    # of src and kind-examples that are not Rust, and the one file outside the
-    # package it names (`include_str!` in src/parser.rs).
+    # of src and kind-examples that are not Rust. A file outside the package is
+    # compiled in from the copy the build script makes.
     compile_data = glob(
         [
             "kind-examples/**",
             "src/**",
         ],
         exclude = ["src/**/*.rs"],
-    ) + ["//:tools/codegen/templates/state_machine.jinja2"],
+    ),
     crate_features = _FEATURES,
     crate_root = "src/lib.rs",
     edition = "2021",

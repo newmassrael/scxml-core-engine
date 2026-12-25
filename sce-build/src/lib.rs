@@ -30,8 +30,11 @@
 /// Never `include_str!` of its place in the checkout: cargo records such a
 /// file by its absolute path, and a copy of the tree at another path then
 /// compiles this crate again (`generator_witness::WITNESS_FILES` says when
-/// that was measured). Only a member of `WITNESS_FILES` is copied, so a
-/// file the witness does not cover does not compile in.
+/// that was measured). What is copied is what a digest of the generator
+/// covers: the members of `WITNESS_FILES`, and the standard library, the
+/// templates and the schemas the build script embeds. So no other file of the
+/// checkout compiles in. `tools/crate-layers/crate_layers.py` refuses an
+/// `include_str!` of any file outside the package.
 macro_rules! checkout_file {
     ($path:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/tree/", $path))

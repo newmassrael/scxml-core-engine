@@ -17,6 +17,9 @@ it (`by`) where not every one may: a crate is compiled again when one it links c
 The directory of the manifest a source is compiled by is another one after a cut, and no compiler says so: the constant
 PACKAGE_DIR of the root alone reads it, and a test that names that constant finds its fixtures from any crate.
 
+A file outside the package is compiled in from the copy its build script makes and never from its place in the checkout.
+cargo writes down the absolute path of such a file, so a copy of the checkout at another path compiles the crate again.
+
     crate_layers.py                     the check
     crate_layers.py --report            the size of each crate and what is left in the way
     crate_layers.py --into CRATE...     every back reference into the crates named, with its file and line
@@ -195,9 +198,34 @@ def manifest_faults(crate):
                    f"`crate::{PACKAGE_DIR}`, that of the package sce-build in every crate")
 
 
+def package_of(root):
+    """The directory of the manifest that builds the crate whose root file is `root`."""
+    at = os.path.dirname(root)
+    while not os.path.exists(os.path.join(at, "Cargo.toml")):
+        above = os.path.dirname(at)
+        if above == at:
+            raise Unreadable(f"{root}: no manifest stands in a directory above it")
+        at = above
+    return at
+
+
+def place_faults(crate):
+    """Where the crate compiles a file in by its place in the checkout, outside the package.
+
+    A unit test may: what it reads is compiled for a test build alone, and no crate above is built of one."""
+    package = package_of(crate.root)
+    for source in crate.sources:
+        for file, at, test in source.compiled:
+            if not test and os.path.relpath(file, package).split(os.sep)[0] == os.pardir:
+                yield (f"{source.path}:{source.line(at)}: {file} is compiled in by its place, outside the package "
+                       f"{package}: a copy of the checkout at another path compiles the crate again. Have the build "
+                       "script copy it, and compile it in from the copy (`checkout_file!`)")
+
+
 def check(crate, layers):
     """(the faults, the back references that remain where the order is not closed)."""
-    faults, open_sites = [*layers.faults(crate), *link_faults(crate, layers), *manifest_faults(crate)], []
+    faults, open_sites = [*layers.faults(crate), *link_faults(crate, layers), *manifest_faults(crate),
+                          *place_faults(crate)], []
     for site in back_references(crate, layers):
         if site.above in layers.closed:
             faults.append(f"{site}. `{site.above}` is closed: nothing below may name it. Move what is named to the crate "
@@ -355,6 +383,7 @@ def crates_named(layers, names):
 
 
 CASES = {
+    "Cargo.toml": "[package]",
     "lib.rs": """
         pub mod low;
         pub mod high;
@@ -419,6 +448,18 @@ CASE_MANIFEST = """
     fn read() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("..") }
     const TEXT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/a"));
     fn after() { let _ = crate::PACKAGE_DIR; let _ = option_env!("CARGO_MANIFEST_DIR"); }
+"""
+# What a crate may compile in by a path: a file of its package, and one outside it from a copy or in a test.
+CASE_PLACES = """
+    const OWN: &str = include_str!("words.txt");
+    const BESIDE: &[u8] = include_bytes!("../data/words.bin");
+    include!(concat!(env!("OUT_DIR"), "/made.rs"));
+    const COPIED: &str = checkout_file!("docs/words.md");
+    const PLACED: &str = include_str!("../../docs/words.md");
+    fn within() -> usize { include_str!(r"../../docs/more.md").len() }
+    include!("../../shared.rs");
+    #[cfg(test)]
+    mod tests { const READ: &str = include_str!("../../docs/words.md"); }
 """
 CASE_LAYERS = """
 root = "lib.rs"
@@ -489,6 +530,16 @@ def self_test():
         with open(own, "w", encoding="utf-8") as file:
             file.write(CASE_MANIFEST)
         said = [fault.removeprefix(f"{own}:").split(":")[0] for fault in manifest_faults(Crate(own))]
+        assert said == ["6", "7", "8"], said
+        # A file outside the package is compiled in from a copy, but by a test.
+        package = os.path.join(at, "package")
+        os.makedirs(os.path.join(package, "src"))
+        with open(os.path.join(package, "Cargo.toml"), "w", encoding="utf-8") as file:
+            file.write("[package]\n")
+        placed = os.path.join(package, "src", "lib.rs")
+        with open(placed, "w", encoding="utf-8") as file:
+            file.write(CASE_PLACES)
+        said = [fault.removeprefix(f"{placed}:").split(":")[0] for fault in place_faults(Crate(placed))]
         assert said == ["6", "7", "8"], said
         # An entry of a module that is gone, and a module no entry places.
         said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))

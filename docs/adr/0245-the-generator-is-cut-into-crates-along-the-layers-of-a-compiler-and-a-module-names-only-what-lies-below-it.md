@@ -402,6 +402,9 @@ resolves every path, import and `impl` to the item it names, and holds them to `
   refused. A unit test may name any, as a `[dev-dependencies]` line lets it;
 - the directory of the manifest a file is compiled by is read by the constant `PACKAGE_DIR` of the root alone (D7). No
   compiler holds this one: the line compiles in every crate, and the test finds its fixture gone after the cut;
+- a file outside the package is compiled in from the copy the build script makes, but by a test. cargo writes the
+  absolute path of such a file down, so a copy of the checkout at another path compiled the generator again for one
+  template read by its place (`parser::RESERVED_CONTEXT_IDS`), whatever else was the same;
 - the back references into crates not yet closed are counted and refuse nothing, so a branch in flight is held to what
   is done and not to what is planned.
 

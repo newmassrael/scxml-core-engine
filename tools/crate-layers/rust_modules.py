@@ -10,7 +10,8 @@ name them, its imports (grouped, renamed, by glob, inside a block) and every pat
 Not read as a reference: a method or a field reached through a value (`x.f()` names no path), and a name a macro
 makes. Neither hides a reference between modules: the value's type was named by a path, and a path written as a
 macro's argument is read as any other. What `x.f` does need, once the two sides are two crates, is that `f` be
-public, so the names reached through a value and the members that are not public are kept beside the references.
+public, so the names reached through a value and the members that are not public are kept beside the references. So
+are the files a source compiles in by the path of one.
 """
 
 import os
@@ -42,6 +43,8 @@ BEFORE_A_PATH = {"as", "break", "dyn", "else", "for", "if", "impl", "in", "match
                  "while", "yield"}
 # What a literal is read as: its text names nothing.
 LITERAL = '""'
+# The macros that compile a file in, by a path from the file that writes it.
+COMPILES_IN = {"include", "include_bytes", "include_str"}
 
 
 class Unreadable(Exception):
@@ -162,6 +165,7 @@ class Source:
         # None where it is `pub`
         self.members = []
         self.reached = {}     # member -> [(module, at, called, test)]: what is reached through a value
+        self.compiled = []    # (the file, at, test): a file compiled in by the path a literal gives it
         self.test = test
         self._items(0, len(self.words), module)
 
@@ -450,6 +454,12 @@ class Source:
                 called = words[i + 2:i + 3] in (["("], ["::"])
                 self.reached.setdefault(words[i + 1], []).append((module, self.starts[i + 1], called, self.test))
                 i += 2
+            elif word in COMPILES_IN and words[i + 1:i + 4] == ["!", "(", LITERAL]:
+                quoted = self.text[self.starts[i + 3]:self.ends[i + 3]]
+                named = quoted[quoted.index('"') + 1:quoted.rindex('"')]
+                file = os.path.normpath(os.path.join(os.path.dirname(self.path), named))
+                self.compiled.append((file, self.starts[i], self.test))
+                i += 4
             elif word == "::" and is_ident(words[i + 1]) and self._begins(i):
                 path, k = [word, words[i + 1]], i + 2
                 while words[k] == "::" and is_ident(words[k + 1]):
@@ -505,6 +515,7 @@ class Crate:
     """The crate whose root module is the file at root."""
 
     def __init__(self, root):
+        self.root = root
         self.modules, self.sources = {}, []
         base = os.path.dirname(root)
         waiting = [(root, (), False)]
