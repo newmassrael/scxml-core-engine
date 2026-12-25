@@ -9307,3 +9307,24 @@ Landing: the commit that adds this section, Rust alone.
 - A `sce-static` document of the Rust lane may read `_x.position`, the greatest position of the entries its session has
   taken in, a `uint64` (docs/SCE_ACCEPTED_SUBSET.md section 2.15). A machine whose document reads none is generated as
   before.
+
+## A durable client is handed every envelope of its outbox (ADR 0109, D10, amendment of 2026-12-25)
+
+Landing: the commit that adds this section, Rust alone. No name and no signature changes: a defect is gone.
+
+- **Affected** is a server on `sce-rust-mesh` with the feature `https` that accepts a binding of `receipt: durable` and
+  hands `Pool::outboxes` to `HttpsServer::keep_outboxes`, at every commit from `fe45b5bce5`, which brought both, to the
+  one before this. Under `receipt: transport`, the default, there is no outbox and nothing was lost this way.
+- **What was lost** is an envelope the store already held for a client. The process could be told of an entry of the
+  client's outbox before the one ahead of it: two sessions sent to the client, and the threads that wrote them told
+  their writes in the other order, or another process on the same store had appended the one ahead. An exchange answered
+  then carried the later entry alone, the client acknowledged its number, and the store deleted both.
+- **How it showed**: by no error on either side. The client never took the envelope, so an invocation it made ended at
+  its deadline though the server had answered, or an event it was sent did not come. On the wire the response's
+  `Sce-Mesh-First` stood more than one above the request's `Sce-Mesh-Ack` with no `PoolError::OutboxExpired` reported
+  for the client.
+- **To do**: move the pin and build again. What was deleted is in no store, so it is not sent after the move: a session
+  whose client must not miss it sends it again, as after an entry that expired.
+- **A host that reads the outbox itself** calls `Outboxes::open` before each exchange, as `HttpsServer` does, since it
+  now also reads an entry the process was not told of. `Outboxes::response` and `Outboxes::entries` answer up to the
+  first number that is missing, so either may be empty while `Outboxes::holds` answers true.

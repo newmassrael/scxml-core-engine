@@ -16,6 +16,11 @@
 //!   ([`Outboxes::acknowledge`]). The server answers an exchange from it
 //!   ([`Outboxes::response`]), and is woken when an append arrives ([`Outboxes::watch`]), which
 //!   ends a held exchange.
+//! - **No number is passed over.** A client acknowledges by the last number it was handed, which
+//!   deletes every entry up to it, so a response that began past an entry, or left one out, would
+//!   have the client acknowledge what it never saw. The writes of several sessions are made durable
+//!   in one order and told here in another, by the thread of each: an append told before the one it
+//!   follows waits for it, and is carried only behind it.
 //! - **The durable window.** The binding's `mailbox` bounds the client's outbox together with what
 //!   the pool's sessions produced for it and no write appended yet. Every session's router takes a
 //!   place for each envelope it writes to the client ([`Outboxes::window`], a
@@ -87,14 +92,22 @@ impl Client {
     /// How many envelopes the process holds of the outbox: what it adds to
     /// `sce_pool_outbox_depth`.
     fn depth(&self) -> usize {
-        self.held.as_ref().map_or(0, |held| held.entries.len())
+        self.held.as_ref().map_or(0, Held::depth)
     }
 }
 
-/// What the store holds of one client's outbox.
+/// What the store holds of one client's outbox, as far as the process was told.
 struct Held {
     incarnation: String,
+    /// Every entry the outbox holds numbered below `next`, oldest first.
     entries: VecDeque<Cached>,
+    /// The number the next append in the outbox's order takes: every one below it was read of the
+    /// store or told since.
+    next: u64,
+    /// The appends told before one they follow, by number, each above `next`. The one missing is
+    /// told by the thread whose write made it, or was made by another process, and is then read of
+    /// the store at the client's next exchange ([`Outboxes::open`]).
+    ahead: BTreeMap<u64, Cached>,
 }
 
 /// An entry of an outbox: its number, when it was appended, and its envelope.
@@ -117,6 +130,37 @@ impl Held {
                     envelope: entry.envelope,
                 })
                 .collect(),
+            next: outbox.next,
+            ahead: BTreeMap::new(),
+        }
+    }
+
+    /// How many envelopes the process holds of the outbox.
+    fn depth(&self) -> usize {
+        self.entries.len() + self.ahead.len()
+    }
+
+    /// Whether an append was told whose predecessor was not.
+    fn misses_one(&self) -> bool {
+        !self.ahead.is_empty()
+    }
+
+    /// The oldest entry the process holds.
+    fn oldest(&self) -> Option<&Cached> {
+        self.entries.front().or_else(|| self.ahead.values().next())
+    }
+
+    /// A write of this process appended `entry`: take it, and every one that waited for it, behind
+    /// the entries it follows. One numbered below `next` was in the outbox as it was read, and is
+    /// held, or was acknowledged or expired since.
+    fn appended(&mut self, entry: Cached) {
+        if entry.number < self.next {
+            return;
+        }
+        self.ahead.insert(entry.number, entry);
+        while let Some(entry) = self.ahead.remove(&self.next) {
+            self.next = entry.number.saturating_add(1);
+            self.entries.push_back(entry);
         }
     }
 }
@@ -327,28 +371,16 @@ impl Outboxes {
                 if reserved {
                     client.reserved = client.reserved.saturating_sub(1);
                 }
-                // The cache numbers on as the store does; an append that does not follow its
-                // last entry (another process appended between) leaves the cache to be read
-                // again, and one not read yet is read at its first use, this append among its
-                // entries.
-                let follows = client.held.as_ref().map(|held| {
-                    held.incarnation == kept.incarnation
-                        && held
-                            .entries
-                            .back()
-                            .is_none_or(|last| last.number < kept.number)
-                });
-                match follows {
-                    Some(true) => {
-                        if let Some(held) = client.held.as_mut() {
-                            held.entries.push_back(Cached {
-                                number: kept.number,
-                                at_ms,
-                                envelope: envelope.clone(),
-                            });
-                        }
-                    }
-                    Some(false) => client.held = None,
+                match client.held.as_mut() {
+                    Some(held) if held.incarnation == kept.incarnation => held.appended(Cached {
+                        number: kept.number,
+                        at_ms,
+                        envelope: envelope.clone(),
+                    }),
+                    // The outbox ended and was opened again: which numbering stands is read of the
+                    // store.
+                    Some(_) => client.held = None,
+                    // Read at its first use, this append among its entries.
                     None => {}
                 }
                 self.moved(before, client.depth());
@@ -365,12 +397,16 @@ impl Outboxes {
         }
     }
 
-    /// The outbox of `client` for its exchange: read from the store when the process holds none,
-    /// and opened in `incarnation` at `now_ms` when the store holds none either. Answers the
-    /// incarnation it numbers in.
+    /// The outbox of `client` for its exchange: read from the store when the process holds none, or
+    /// misses an entry of it that another process appended, and opened in `incarnation` at `now_ms`
+    /// when the store holds none either. Answers the incarnation it numbers in.
     pub fn open(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<String, Failure> {
         let mut clients = lock(&self.clients);
-        if let Some(held) = clients.get(client).and_then(|held| held.held.as_ref()) {
+        if let Some(held) = clients
+            .get(client)
+            .and_then(|held| held.held.as_ref())
+            .filter(|held| !held.misses_one())
+        {
             return Ok(held.incarnation.clone());
         }
         let outbox = self.store().open_outbox(client, incarnation, now_ms)?;
@@ -406,7 +442,7 @@ impl Outboxes {
             .and_then(|held| held.held.as_mut())
             .filter(|held| held.incarnation == incarnation)
         {
-            let before = held.entries.len();
+            let before = held.depth();
             while held
                 .entries
                 .front()
@@ -414,42 +450,52 @@ impl Outboxes {
             {
                 held.entries.pop_front();
             }
-            self.moved(before, held.entries.len());
+            held.ahead.retain(|number, _| *number > through);
+            self.moved(before, held.depth());
         }
         Ok(deleted)
     }
 
-    /// Whether `client`'s outbox holds an envelope: what ends a held exchange.
+    /// Whether `client`'s outbox holds an envelope: what ends a held exchange. One that waits for
+    /// the one before it ends it too: the client's next exchange reads what is missing
+    /// ([`Self::open`]).
     pub fn holds(&self, client: &str) -> bool {
         lock(&self.clients)
             .get(client)
             .and_then(|held| held.held.as_ref())
-            .is_some_and(|held| !held.entries.is_empty())
+            .is_some_and(|held| held.depth() > 0)
     }
 
     /// What a response to `client` carries (SCE_MESH.md section 22.3): the oldest envelopes of its
     /// outbox that fit in `most` bytes, and always the first, so that an envelope larger than the
-    /// bound still leaves. `None` when the process holds no outbox of the client: one not opened.
+    /// bound still leaves; and none past a number the outbox does not hold, since a response names
+    /// its first number alone and the client counts on from it. `None` when the process holds no
+    /// outbox of the client: one not opened.
     pub fn response(&self, client: &str, most: usize) -> Option<Carried> {
         let clients = lock(&self.clients);
         let held = clients.get(client)?.held.as_ref()?;
+        let first = held.entries.front().map(|entry| entry.number);
+        let mut next = first;
         let mut body = Vec::new();
         for entry in &held.entries {
-            if !body.is_empty() && body.len().saturating_add(entry.envelope.len()) > most {
+            let full = !body.is_empty() && body.len().saturating_add(entry.envelope.len()) > most;
+            if full || next != Some(entry.number) {
                 break;
             }
             body.extend_from_slice(&entry.envelope);
+            next = entry.number.checked_add(1);
         }
         Some(Carried {
             incarnation: held.incarnation.clone(),
-            first: held.entries.front().map(|entry| entry.number),
+            first,
             body,
         })
     }
 
     /// What the process holds of `client`'s outbox, its incarnation and its envelopes by number,
-    /// oldest first: for a host that carries the binding's exchanges itself and frames them as
-    /// it frames them. `None` when the process holds no outbox of the client: one not opened.
+    /// oldest first, up to the first the process was not told of: for a host that carries the
+    /// binding's exchanges itself and frames them as it frames them. `None` when the process holds
+    /// no outbox of the client: one not opened.
     pub fn entries(&self, client: &str) -> Option<HeldOutbox> {
         let clients = lock(&self.clients);
         let held = clients.get(client)?.held.as_ref()?;
@@ -502,12 +548,14 @@ impl Outboxes {
             if expiry.closed {
                 held.held = None;
             } else if let Some(cached) = held.held.as_mut() {
-                cached.entries.retain(|entry| {
+                let kept = |number: u64| {
                     !expiry
                         .expired
                         .iter()
-                        .any(|expired| expired.entry.number == entry.number)
-                });
+                        .any(|expired| expired.entry.number == number)
+                };
+                cached.entries.retain(|entry| kept(entry.number));
+                cached.ahead.retain(|number, _| kept(*number));
             }
             self.moved(depth, held.depth());
         }
@@ -528,7 +576,7 @@ impl Outboxes {
             .iter()
             .filter_map(|(client, held)| {
                 let retain = self.binding(client)?.retain_ms;
-                let first = held.held.as_ref()?.entries.front()?;
+                let first = held.held.as_ref()?.oldest()?;
                 Some(first.at_ms.saturating_add(retain))
             })
             .min()
@@ -551,4 +599,163 @@ impl Window for ClientWindow {
 /// changed in steps that leave it whole.
 fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sce_rust_session_store::{Append, MemoryStore};
+    use std::time::Duration;
+
+    const PHONE: &str = "phone";
+    const FIRST: &str = "a1";
+    const ALL: usize = 1_024;
+    const RETAIN_MS: u64 = 1_000;
+
+    fn outboxes(store: &MemoryStore) -> Outboxes {
+        let binding = OutboxBinding {
+            window: 8,
+            retain_ms: RETAIN_MS,
+        };
+        Outboxes::new(
+            Arc::new(Committer::new(Arc::new(store.clone()), Duration::ZERO)),
+            [(PHONE.to_string(), binding)].into_iter().collect(),
+        )
+    }
+
+    /// The one-byte envelope `byte` appended for the phone in `store` at `at_ms`, as a write of any
+    /// process appends one, and the bytes it is.
+    fn append(store: &MemoryStore, byte: u8, at_ms: u64) -> (Vec<Appended>, [Vec<u8>; 1]) {
+        let envelope = [byte];
+        let appended = store
+            .append(
+                &[Append {
+                    client: PHONE,
+                    incarnation: FIRST,
+                    sender: None,
+                    envelope: &envelope,
+                }],
+                at_ms,
+            )
+            .expect("an append");
+        (appended, [envelope.to_vec()])
+    }
+
+    /// The first number the phone is answered, and the envelopes behind it.
+    fn answered(outboxes: &Outboxes) -> (Option<u64>, Vec<u8>) {
+        let carried = outboxes.response(PHONE, ALL).expect("an opened outbox");
+        (carried.first, carried.body)
+    }
+
+    fn open(outboxes: &Outboxes) {
+        let opened = outboxes.open(PHONE, FIRST, 0).expect("the outbox opened");
+        assert_eq!(opened, FIRST);
+    }
+
+    /// Two writes of two sessions become durable in one order, and the thread of the second is the
+    /// first to tell it. Red if the second is carried then: the phone would acknowledge its number,
+    /// which deletes the first, an envelope it never saw.
+    #[test]
+    fn an_append_told_before_the_one_it_follows_is_carried_behind_it() {
+        let store = MemoryStore::new();
+        let outboxes = outboxes(&store);
+        open(&outboxes);
+        let first = append(&store, 1, 0);
+        let second = append(&store, 2, 0);
+        let third = append(&store, 3, 0);
+
+        outboxes.committed(&second.0, &second.1, 0, false);
+        assert_eq!(answered(&outboxes), (None, vec![]));
+        outboxes.committed(&third.0, &third.1, 0, false);
+        assert_eq!(answered(&outboxes), (None, vec![]));
+        assert_eq!(
+            outboxes.next_expiry_ms(),
+            Some(RETAIN_MS),
+            "one that waits comes to expire as the others do"
+        );
+
+        outboxes.committed(&first.0, &first.1, 0, false);
+        assert_eq!(answered(&outboxes), (Some(1), vec![1, 2, 3]));
+
+        // What the phone was handed is all an acknowledgement of it deletes.
+        outboxes.acknowledge(PHONE, FIRST, 3, 0).expect("the store");
+        assert_eq!(answered(&outboxes), (None, vec![]));
+        let fourth = append(&store, 4, 0);
+        outboxes.committed(&fourth.0, &fourth.1, 0, false);
+        assert_eq!(answered(&outboxes), (Some(4), vec![4]));
+    }
+
+    /// The entry another process appended is told to no thread of this one. Red if the exchange
+    /// that finds it missing does not read the outbox again: the phone would be owed what follows
+    /// it for as long as the process lives, or be handed it with the missing one passed over.
+    #[test]
+    fn an_entry_another_process_appended_is_read_at_the_next_exchange() {
+        let store = MemoryStore::new();
+        let outboxes = outboxes(&store);
+        open(&outboxes);
+        append(&store, 1, 0);
+        let second = append(&store, 2, 0);
+        outboxes.committed(&second.0, &second.1, 0, false);
+        assert_eq!(answered(&outboxes), (None, vec![]));
+        assert!(outboxes.holds(PHONE), "the exchange held meanwhile ends");
+        open(&outboxes);
+        assert_eq!(answered(&outboxes), (Some(1), vec![1, 2]));
+    }
+
+    /// An outbox read between a write and the word of it holds what the write appended. Red if the
+    /// word adds it again, or gives up what was read.
+    #[test]
+    fn an_append_the_outbox_was_read_with_is_held_once() {
+        let store = MemoryStore::new();
+        let outboxes = outboxes(&store);
+        let first = append(&store, 1, 0);
+        let second = append(&store, 2, 0);
+        open(&outboxes);
+        outboxes.committed(&second.0, &second.1, 0, false);
+        outboxes.committed(&first.0, &first.1, 0, false);
+        assert_eq!(answered(&outboxes), (Some(1), vec![1, 2]));
+    }
+
+    /// An entry whose writer read the clock before the one ahead of it expires before it, and leaves
+    /// a number no entry has. Red if a response goes on past it: the phone would count what follows
+    /// under the number of what expired.
+    #[test]
+    fn a_response_ends_at_a_number_no_entry_has() {
+        let store = MemoryStore::new();
+        let outboxes = outboxes(&store);
+        append(&store, 1, 20);
+        append(&store, 2, 10);
+        append(&store, 3, 20);
+        open(&outboxes);
+        let expiry = outboxes
+            .expire(PHONE, RETAIN_MS + 11, 8)
+            .expect("the store");
+        assert_eq!(expiry.expired.len(), 1);
+        assert_eq!(answered(&outboxes), (Some(1), vec![1]));
+        outboxes.acknowledge(PHONE, FIRST, 1, 0).expect("the store");
+        assert_eq!(answered(&outboxes), (Some(3), vec![3]));
+    }
+
+    /// Red if an entry that waits for the one before it outlives its expiry in the process, or an
+    /// acknowledgement that covers it: its expiry would be due for ever.
+    #[test]
+    fn an_entry_that_waits_is_let_go_with_the_store() {
+        let store = MemoryStore::new();
+        let outboxes = outboxes(&store);
+        open(&outboxes);
+        append(&store, 1, 0);
+        let second = append(&store, 2, 0);
+        append(&store, 3, 20);
+        outboxes.committed(&second.0, &second.1, 0, false);
+        let expiry = outboxes.expire(PHONE, RETAIN_MS + 1, 8).expect("the store");
+        assert_eq!(expiry.expired.len(), 2);
+        assert!(!expiry.closed, "the third entry is kept");
+        assert_eq!(outboxes.next_expiry_ms(), None);
+
+        let fourth = append(&store, 4, 20);
+        outboxes.committed(&fourth.0, &fourth.1, 20, false);
+        outboxes.acknowledge(PHONE, FIRST, 4, 0).expect("the store");
+        assert_eq!(outboxes.next_expiry_ms(), None);
+        assert!(!outboxes.holds(PHONE));
+    }
 }

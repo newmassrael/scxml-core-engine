@@ -4779,6 +4779,89 @@ mod tests {
         assert_eq!(restarted.body, alloc::vec![0x02]);
     }
 
+    /// docs/adr/0109, D10, and SCE_MESH.md section 22.3: a durable client takes all its outbox was
+    /// appended, whatever order the process is told of the appends in. Two writes were made durable,
+    /// as entries 1 and 2, the process is told of the second, and an exchange is answered then. Of
+    /// the first it is told after that exchange, or never: another process made that write. Each
+    /// step begins once the one before it ended, so the order is this test's, and no clock's.
+    /// Red if that exchange is answered from entry 2 on: the client acknowledges the number it was
+    /// handed, the store deletes entry 1 with entry 2, and the client never takes it.
+    #[test]
+    fn a_durable_client_takes_all_its_outbox_holds_in_whatever_order_it_is_told() {
+        use super::super::client_mailbox::Mailbox;
+        use super::super::HttpsTransport;
+        use sce_rust_session_store::{Append, MemoryStore, SessionStore};
+
+        let mut handed = Vec::new();
+        for first_is_told in [true, false] {
+            let store = MemoryStore::new();
+            let outboxes = phone_outboxes(&store);
+            let Serving {
+                _runtime,
+                server,
+                address,
+                port,
+            } = serving(|_: Vec<LinkEvent>| {}, Duration::from_secs(5));
+            server.keep_outboxes(Arc::clone(&outboxes));
+
+            // The phone, which counts as the core of its binding does.
+            let mut mailbox = Mailbox::new(false);
+            let mut taken: Vec<u8> = Vec::new();
+            let mut poll = || {
+                let sent = mailbox.acknowledging();
+                let counted = sent.epoch.map(|epoch| alloc::format!("{epoch:032x}"));
+                let answered = port
+                    .exchange(request_acknowledging(
+                        address,
+                        sent.ack,
+                        counted.as_deref(),
+                        0,
+                    ))
+                    .expect("a response");
+                assert_eq!(answered.status, 200);
+                let epoch = answered.header(EPOCH_HEADER).expect("an incarnation");
+                let epoch = u128::from_str_radix(epoch, 16).expect("sixteen bytes");
+                let numbering = mailbox.enter(&sent, epoch);
+                if let Some(first) = answered.header(FIRST_HEADER) {
+                    let first = first.parse().expect("a number");
+                    // Every envelope of this test is one byte.
+                    let count = answered.body.len();
+                    let passed = mailbox
+                        .take(&sent, numbering, first, count as u64)
+                        .expect("a mailbox's numbers");
+                    taken.extend_from_slice(&answered.body[passed as usize..]);
+                }
+            };
+            let append = |envelope: u8| {
+                let appends = [Append {
+                    client: "phone",
+                    incarnation: EPOCH,
+                    sender: Some("k"),
+                    envelope: &[envelope],
+                }];
+                store.append(&appends, 1_000).expect("an append")
+            };
+
+            // The process holds the outbox, empty, from the phone's first exchange on.
+            poll();
+            let first = append(0x01);
+            let second = append(0x02);
+            outboxes.committed(&second, &[alloc::vec![0x02]], 1_000, false);
+            poll();
+            if first_is_told {
+                outboxes.committed(&first, &[alloc::vec![0x01]], 1_000, false);
+            }
+            poll();
+            poll();
+            handed.push(taken);
+        }
+        assert_eq!(
+            handed,
+            [alloc::vec![0x01, 0x02], alloc::vec![0x01, 0x02]],
+            "what the phone took: told of the first write late, and never told of it"
+        );
+    }
+
     /// docs/adr/0109, D10: a stop answers a held exchange at once with what its mailbox holds,
     /// and takes no exchange in after it. Red if the hold waits out its bound, or a new exchange
     /// is answered `200`.

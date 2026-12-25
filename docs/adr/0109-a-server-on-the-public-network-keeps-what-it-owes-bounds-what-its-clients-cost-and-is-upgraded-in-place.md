@@ -599,6 +599,15 @@ not) on Rust and C++; a scenario that tags in one host and verifies in the other
   is refused as `mesh/deploy-invalid-sessions`, naming the binding. ADR 0182 joins the pools of one store without
   it; a durable stream from a pool over a network binding would need the sender's key in the stream's identity, which
   is a record of its own.
+- **Amended 2026-12-25: the cache of an outbox is kept in the store's order.** The store numbers a client's appends in
+  the order their writes commit, and the thread of each write tells the cache of its own, in any order. The cache took
+  each as it was told, so an exchange could be answered from an entry on whose predecessor was still to be told: the
+  client acknowledged the number it was handed, the store deleted every entry up to it, and the predecessor was gone,
+  an envelope it was owed and never saw. An append told before the one it follows waits for it now
+  (`https/server.rs`,
+  `a_durable_client_takes_all_its_outbox_holds_in_whatever_order_it_is_told`); one whose predecessor another process
+  appended is carried once the client's next exchange reads the outbox again; and a response carries consecutive
+  numbers alone, since it names the first of them and the client counts on from it (§22.3).
 
 ### D11. A saved session is restored into a new version of its document by a migration the document declares
 
