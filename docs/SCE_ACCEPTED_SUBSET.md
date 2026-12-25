@@ -8017,6 +8017,16 @@ value itself the first, and `K` the members of every object it holds together.
   one entry however it was spelled. A BasicHTTP `<send>`, the `<param>`s of an
   `<invoke>` the host runs, the records `sce:request` and `sce:result` name and the
   entry of an audit log refuse one by name.
+- **A host hands one over and is told one.** It raises the event with a value the
+  runtime's reader of the type made of a text, which refuses what a delivery refuses;
+  there is no other way to make one. A method of the host takes none as an argument
+  (`validation/native-action-argument`), only the text of a member. A run trace says a
+  variable of the type as a saved state does, and the data of no event that holds one,
+  since the document's model holds no value of it.
+- **A saved state's shape names the type by the numbers of its three bounds.** A step
+  to a version whose every bound is at least the old one's is a widening and needs no
+  element of the `<sce:migration>`; one that shrinks is refused as any other change of
+  type is ("A declared migration", below).
 - **It has no literal**, so a field of the type a later revision adds is `optional` and
   reads absent from a delivery that lacks it; one that is not is
   `validation/attribute-rule-violated` at its `sce:since`.
@@ -11117,7 +11127,8 @@ send to its child with it. A widening needs no element: an integer to a wider
 one of the same sign or an unsigned one to a wider signed one (one of 32 bits
 or fewer widened to 64 is read from its number as the text a 64-bit integer is
 saved as), `float32` to `float64`, a larger bound of a text, a byte string or a
-list, `T` to `optional<T>`, and a record schema or an enum to a later revision,
+list, a JSON object of no schema to one whose three bounds are each at least its
+own, `T` to `optional<T>`, and a record schema or an enum to a later revision,
 which `upgrade` reads as it always has.
 
 The build judges every step against its two shape files where the machine is
