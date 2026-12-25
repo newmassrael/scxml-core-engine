@@ -2077,8 +2077,15 @@ pub trait Admits: sealed::Sealed + Copy {
     /// straight in place ([`Admission`]).
     type Walked: Admits<Bodies = Self::Bodies, Tables = Self::Tables>;
 
-    /// The admission a walk judges by ([`Self::Walked`]).
-    fn walked(self) -> Self::Walked;
+    /// The rule a walk out of line is handed for the chain at `rule`, its
+    /// admission the one that walk judges by ([`Self::Walked`]). It is `rule`
+    /// itself of every admission a walk judges by as it is, so what a site
+    /// hands its walk is the constant its codec states and nothing made of its
+    /// parts: a compiler then hands the address of that constant, where a rule
+    /// made at the site is built in its frame at each of them (docs/adr/0225,
+    /// D7, eleventh amendment). [`Straight`] alone makes one, of the
+    /// admission it wraps.
+    fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<Self::Walked>;
 
     /// What the chain admits, where its document states it: the admission of
     /// its set's table this names ([`ChainTables::ADMITS`]). What a walker a
@@ -2347,8 +2354,8 @@ impl<T> core::fmt::Debug for SiteAdmitted<T> {
 /// (docs/adr/0225, D1, D3 and D7, fifth amendment): each distinct scan once in
 /// one table, and each distinct admission once in another, which the rule of
 /// each chain's site names by place ([`ChainSiteRule`], [`AdmitsReading`]),
-/// so no rule points at a scan or an admission, and a rule is a value a read
-/// hands its walk in registers. The set's module of shared bodies prints one
+/// so no rule points at a scan or an admission, and a rule is a pointer to its
+/// site and a few numbers. The set's module of shared bodies prints one
 /// type of them for the set, and a document generated alone one of its own;
 /// each is a type and not a value, so a walk at it reads them as constants.
 pub trait ChainTables {
@@ -2436,8 +2443,8 @@ impl<T: ChainTables> Admits for AdmitsEvery<T> {
     type Walked = Self;
 
     #[inline(always)]
-    fn walked(self) -> Self {
-        self
+    fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<Self> {
+        rule
     }
 
     #[inline(always)]
@@ -2581,8 +2588,8 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     type Walked = Self;
 
     #[inline(always)]
-    fn walked(self) -> Self {
-        self
+    fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<Self> {
+        rule
     }
 
     /// The admission at the place this holds: within the table by
@@ -2679,9 +2686,15 @@ impl<A: Admits> Admits for Straight<A> {
     type Tables = A::Tables;
     type Walked = A::Walked;
 
+    /// The rule of the admission this wraps, so a site read in place is walked
+    /// out of line by the instance every other site of that admission shares.
     #[inline(always)]
-    fn walked(self) -> A::Walked {
-        self.0.walked()
+    fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<A::Walked> {
+        A::walked(ChainSiteRule {
+            site: rule.site,
+            scan: rule.scan,
+            admit: rule.admit.0,
+        })
     }
 
     #[inline(always)]
@@ -3111,8 +3124,10 @@ fn close_by_rule(reader: &mut SceReader<'_>, end: ChainEnd, depth: Option<u32>, 
 /// constant for each chain its view scans by a table, made by
 /// [`ChainSiteRule::new`], and its read hands the walker that value and its
 /// keep ([`ChainHook::walk`]): a call is the hook, the reader, the site's rule
-/// and the keep, and the rule is held in no `static`, so no image relocates a
-/// rule. The bodies of the chain's known identities are read by what it admits
+/// and the keep. The rule is held in no `static`, and it reaches the walk as
+/// the constant it is ([`Admits::walked`]), so an image that hands it by its
+/// address holds it once, however many sites hand it. The bodies of the
+/// chain's known identities are read by what it admits
 /// ([`Admits::Bodies`]): every chain over one entry that states an admission
 /// names [`AdmitsReading`] of the bodies of its set, whether it reads a body
 /// or none, so the chains over one entry are walked by one instance
@@ -3240,16 +3255,12 @@ impl<A: Admits> ChainSiteRule<A> {
         }
     }
 
-    /// This rule, its admission the one a walk judges by ([`Admits::walked`]):
-    /// the rule a site read in place is walked by where it is not read
-    /// straight.
+    /// The rule a walk out of line is handed for this chain
+    /// ([`Admits::walked`]): this rule itself, whole, but for a site read in
+    /// place, whose walk judges by the admission [`Straight`] wraps.
     #[inline(always)]
     pub fn walked(self) -> ChainSiteRule<A::Walked> {
-        ChainSiteRule {
-            site: self.site,
-            scan: self.scan,
-            admit: self.admit.walked(),
-        }
+        A::walked(self)
     }
 
     /// Read the body of the entry whose identifier carrier is `carrier`, which
@@ -7684,6 +7695,43 @@ mod tests {
             judged.0 > 0 && judged.1 > 0,
             "no frame was read by the document's set where the walker judged an entry: {judged:?}"
         );
+    }
+
+    /// docs/adr/0225, D7, eleventh amendment: the rule a walk out of line is
+    /// handed is the rule the site states, and the admission it is walked at is
+    /// one type for a site read in place and every other site of the
+    /// admission, so handing the rule on whole makes no second instance of a
+    /// walk.
+    ///
+    /// Turns red where `Admits::walked` answers another site, scan or
+    /// admission than the rule's, or where `Admits::Walked` of an admission a
+    /// walk judges by is another type than the admission itself, which does
+    /// not compile here.
+    #[test]
+    fn a_site_read_in_place_and_every_other_hand_one_walk_one_rule() {
+        fn walks_itself<A: Admits<Walked = A>>(rule: ChainSiteRule<A>) -> ChainSiteRule<A> {
+            rule.walked()
+        }
+        fn walks_as<A, S: Admits<Walked = A>>(rule: ChainSiteRule<S>) -> ChainSiteRule<A> {
+            rule.walked()
+        }
+        const ADMITTED: AdmitsReading<Tables, ()> = AdmitsReading::new(0).placing(0, 3);
+        const OUT_OF_LINE: ChainSiteRule<AdmitsReading<Tables, ()>> =
+            ChainSiteRule::new(&SITE, 2, ADMITTED);
+        const IN_PLACE: ChainSiteRule<Straight<AdmitsReading<Tables, ()>>> =
+            ChainSiteRule::new(&SITE, 2, Straight::of(ADMITTED));
+        const EVERY_ENTRY: ChainSiteRule<AdmitsEvery<Tables>> = ChainSiteRule::new(&SITE, 6, EVERY);
+        let said = |rule: ChainSiteRule<AdmitsReading<Tables, ()>>| {
+            (
+                *rule.site(),
+                rule.scan,
+                (rule.admit.at, rule.admit.slot_of, rule.admit.kind_of),
+            )
+        };
+        assert_eq!(said(walks_itself(OUT_OF_LINE)), (SITE, 2, (0, 0, 3)));
+        assert_eq!(said(walks_as(IN_PLACE)), (SITE, 2, (0, 0, 3)));
+        let every = walks_itself(EVERY_ENTRY);
+        assert_eq!((*every.site(), every.scan), (SITE, 6));
     }
 
     /// docs/adr/0173, decision 4, amendment of 2026-12-25: the rank a site held

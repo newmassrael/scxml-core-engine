@@ -3638,6 +3638,57 @@ mod tests {
         }
     }
 
+    /// docs/adr/0225, D7, eleventh amendment: the rule a site hands a walk out
+    /// of line is the constant its codec states, whole. A rule made of the
+    /// parts of another is the same value and no constant, which a compiler
+    /// builds in the frame of each site: a downstream consumer's image grew by
+    /// 39 to 54 bytes at each of 17 sites and by 263 in a walk with one caller,
+    /// which had been folded at its rule. So the runtime writes a rule field
+    /// by field in two places, the constant a codec makes it in
+    /// (`ChainSiteRule::new`) and the site read in place, whose walk judges by
+    /// the admission it wraps (`Straight`).
+    ///
+    /// It reads the source, not an image: that a compiler hands the constant by
+    /// its address is the compiler's, and is measured on an image.
+    ///
+    /// Turns red where `AdmitsEvery` or `AdmitsReading` answers
+    /// `Admits::walked` with a rule it makes, or where a rule is made anywhere
+    /// else in the runtime.
+    #[test]
+    fn a_site_hands_its_walk_the_rule_its_codec_states_whole() {
+        let chain = built(include_str!("chain.rs"));
+        assert_eq!(
+            chain.matches("ChainSiteRule {").count(),
+            1,
+            "a rule is made of the parts of another at one place"
+        );
+        let straight = region(chain, "impl<A: Admits> Admits for Straight<A> {", "\n}\n");
+        assert!(
+            straight.contains("A::walked(ChainSiteRule {"),
+            "a site read in place makes the rule of the admission it wraps:\n{straight}"
+        );
+        for admission in [
+            "impl<T: ChainTables> Admits for AdmitsEvery<T> {",
+            "impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {",
+        ] {
+            let (attrs, body) = function(region(chain, admission, "\n}\n"), "walked");
+            assert!(attrs.contains("#[inline(always)]"), "{admission}: {attrs}");
+            assert_eq!(
+                body.lines().skip(1).map(str::trim).collect::<Vec<_>>(),
+                ["rule", "}"],
+                "{admission} hands its rule on whole:\n{body}"
+            );
+        }
+        let (_, body) = function(
+            region(chain, "impl<A: Admits> ChainSiteRule<A> {", "\n}\n"),
+            "walked",
+        );
+        assert!(
+            body.contains("A::walked(self)"),
+            "a rule asks its admission for the rule its walk is handed:\n{body}"
+        );
+    }
+
     /// A run's length and its write hold in place the match on the run's form
     /// alone, and a walked run's kept length: the loop of each form is one
     /// function out of line, generic over nothing but the sink it writes, so no

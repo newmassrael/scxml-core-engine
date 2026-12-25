@@ -42,6 +42,8 @@
 - Amended: 2026-12-25 (D7, tenth amendment: which bodies a view keeps as their views, and where, is data its read
   hands the walk, of one type for the set's bodies, in place of the eighth amendment's keeper type for each view; at a
   downstream consumer's request, whose images that type grew by 5,792 to 8,048 bytes).
+- Amended: 2026-12-25 (D7, eleventh amendment: what the ninth and the tenth amendment cost the images of the same
+  consumer, read off their listings part by part, and the parts of it that bought nothing taken back).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -1002,6 +1004,31 @@ No verdict moves, and no byte a codec reads or writes. A body is read once, and 
 hook is shown and of what is kept stands. The generated text of a chain's read, of the set's bodies and of a codec that
 keeps a body moves.
 
+Eleventh amendment of 2026-12-25, at the same consumer's request: it built its three x86_64 images (opt-level 3, fat
+LTO, position-independent) on the tenth amendment, nearly every read of its participant naming `ByDocument`, and
+measured them 6,799, 6,623 and 6,575 bytes over its earlier pin, which is older than the eighth. It asked for an
+account whose sum closes. The account is read off the listings of its images, symbol by symbol: the growth of the
+code's symbols is within 66 bytes of the growth of its section in each image, and the sections make the figures above.
+The figures below are of the first image unless they say otherwise. What a listing shows is counted; what was built
+nowhere is said to be an estimate. The changes are not measured on an image here: the consumer measures its images
+again on them.
+
+- **A site hands its walk the rule its codec states, whole.** The ninth amendment handed every walk out of line
+  `rule.walked()`, a rule made of the parts of the one the site holds. For `AdmitsEvery` and `AdmitsReading`, which are
+  every site not read in place, that is the same value, but it is no constant any more: each of the 17 sites built it
+  in its frame, 39 to 54 bytes of code where the earlier pin had 7, 590 bytes in all; the walk of the entry codec
+  one site alone reads, which the compiler had folded at its one rule, read the rule at run time and held the
+  branches it never takes, 263 bytes. `Admits::walked` is asked of the rule now and not of the admission. The two
+  admissions a walk judges by answer the rule they were handed, and `Straight` alone makes one, of the admission it
+  wraps. What the ninth amendment made it for stays: a walk out of line is an instance at `Admits::Walked`, so a site
+  read in place and every other site of its admission share one, and no rule brings a second walker.
+- **An image does hold a rule.** The fifth amendment said that no image holds or relocates one, since none is a
+  `static`. The consumer's pin held each as an anonymous constant whose address the site passes, 23 rules of 16 bytes
+  in the relocated read-only data, 29 in its other images, and that is the form this amendment returns to: 16 bytes
+  and 7 at the site against 39 to 54 at the site.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
@@ -1249,6 +1276,11 @@ keeps a body moves.
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, tenth amendment): the twelve chains of the walks set over
   one entry codec, three of them keeping a body and of two codecs, are walked by one instance of the walker, and its
   sixteen chains by three once equal functions are folded.
+- `backends/rust/forge-runtime/src/codec.rs` and `chain.rs`, `tests` (D7, eleventh amendment): the runtime makes a
+  rule of the parts of another at the site read in place alone
+  (`a_site_hands_its_walk_the_rule_its_codec_states_whole`, which reads the source), and the rule a walk is handed is
+  the site's, at one type for a site read in place and every other
+  (`a_site_read_in_place_and_every_other_hand_one_walk_one_rule`).
 
 ## Consequences
 
