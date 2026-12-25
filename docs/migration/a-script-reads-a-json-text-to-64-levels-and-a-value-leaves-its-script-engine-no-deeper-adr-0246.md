@@ -24,6 +24,9 @@ One for each script engine.
   ended the process, so a script that recursed further there than now stands was never safe.
 - **C++, Lua**: `evaluateExpression`, `getVariable` and `executeScript` answer as on QuickJS. A table that nests past the
   bound, or holds itself, ended the process.
+- **Rust**: `evaluate_expression` and `get_variable` of the Lua engine answer `ScriptError::RuntimeError` for such a value,
+  and `execute_script` answers `ScriptValue::Undefined` for a script that ran and completed with one. A function given to
+  `register_global_function` or `bind_native_object` is not called with one; the script that called it meets an error.
 - **Kotlin**: a value a `<param>`, a `namelist` name or a `<donedata>` carries is copied out of the engine where it is
   evaluated, by `StateMachineEngine.carriedOut`, which generated machines now call: compile a regenerated machine with
   the runtime of the same release. An `<invoke namelist>` name whose value does not leave starts no child, as one that

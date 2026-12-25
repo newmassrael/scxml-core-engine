@@ -32,6 +32,7 @@ use dom::{XmlDoc, XmlRef};
 
 use sce_rust_runtime::event_payload::json_nests_too_deep;
 use sce_rust_runtime::helpers::io_processors::IoProcessorDescriptor;
+use sce_rust_runtime::json::MAX_DEPTH;
 use sce_rust_runtime::scripting::{
     IScriptEngine, NativeMethod, PayloadReading, ScriptError, ScriptResult, ScriptValue,
 };
@@ -286,8 +287,28 @@ fn script_value_to_lua(lua: &Lua, val: &ScriptValue) -> LuaResult<LuaValue> {
     }
 }
 
-fn lua_value_to_script(val: &LuaValue) -> ScriptValue {
-    match val {
+/// `val` as a value outside the session.
+///
+/// It fails for a value that opens a table inside [`MAX_DEPTH`] others, as one
+/// that holds itself does: a value leaves to become JSON text or another
+/// session's data, and no runtime reads either back past the bound
+/// (docs/adr/0246, D2).
+fn lua_value_to_script(val: &LuaValue) -> ScriptResult<ScriptValue> {
+    copied_out(val, 0)
+}
+
+/// The arguments a script calls a host's function with, each copied out as
+/// [`lua_value_to_script`] copies one. The failure is raised into the script
+/// that made the call, and the function is not called.
+fn arguments_to_script(args: LuaMultiValue) -> LuaResult<Vec<ScriptValue>> {
+    args.iter()
+        .map(|arg| lua_value_to_script(arg).map_err(LuaError::external))
+        .collect()
+}
+
+/// [`lua_value_to_script`] of a value that stands in `stands_in` tables.
+fn copied_out(val: &LuaValue, stands_in: usize) -> ScriptResult<ScriptValue> {
+    Ok(match val {
         LuaValue::Nil => ScriptValue::Null,
         LuaValue::Boolean(b) => ScriptValue::Bool(*b),
         LuaValue::Integer(i) => ScriptValue::Int(*i),
@@ -301,6 +322,12 @@ fn lua_value_to_script(val: &LuaValue) -> ScriptValue {
         }
         LuaValue::String(s) => ScriptValue::String(s.to_string_lossy().to_string()),
         LuaValue::Table(t) => {
+            if stands_in >= MAX_DEPTH {
+                return Err(ScriptError::RuntimeError(format!(
+                    "the value nests deeper than the {MAX_DEPTH} levels a value leaves its \
+                     script engine at, or holds itself"
+                )));
+            }
             // A table is read the way a script reads it: its length through
             // `__len`, its elements through `__index` and its entries through
             // `__pairs`. §scxml-5.10: `_scxml_bind_system` binds `_event` and
@@ -318,7 +345,7 @@ fn lua_value_to_script(val: &LuaValue) -> ScriptValue {
                 let mut arr = Vec::with_capacity(len);
                 for i in 1..=len {
                     if let Ok(v) = t.get::<LuaValue>(i) {
-                        arr.push(lua_value_to_script(&v));
+                        arr.push(copied_out(&v, stands_in + 1)?);
                     }
                 }
                 ScriptValue::Array(arr)
@@ -333,7 +360,7 @@ fn lua_value_to_script(val: &LuaValue) -> ScriptValue {
                             LuaValue::Integer(n) => n.to_string(),
                             _ => continue,
                         };
-                        map.insert(key, lua_value_to_script(&v));
+                        map.insert(key, copied_out(&v, stands_in + 1)?);
                     }
                 }
                 if is_empty {
@@ -346,7 +373,7 @@ fn lua_value_to_script(val: &LuaValue) -> ScriptValue {
         }
         LuaValue::Function(_) => ScriptValue::String("[function]".to_string()),
         _ => ScriptValue::Null,
-    }
+    })
 }
 
 /// The entries of `t` as Lua's own `pairs` walks them: through the `__pairs`
@@ -511,7 +538,9 @@ impl IScriptEngine for LuaEngine {
             .load(script)
             .eval::<LuaValue>()
             .map_err(map_lua_err)?;
-        Ok(lua_value_to_script(&result))
+        // The script ran. What it completes with is read by no attribute of a
+        // document, so a value that cannot be copied out is no failure of it.
+        Ok(lua_value_to_script(&result).unwrap_or(ScriptValue::Undefined))
     }
 
     fn evaluate_expression(&self, session_id: &str, expression: &str) -> ScriptResult<ScriptValue> {
@@ -548,7 +577,7 @@ impl IScriptEngine for LuaEngine {
                 session.lua.load(expression).eval::<LuaValue>()
             })
             .map_err(map_lua_err)?;
-        Ok(lua_value_to_script(&result))
+        lua_value_to_script(&result)
     }
 
     fn validate_expression(&self, session_id: &str, expression: &str) -> ScriptResult<bool> {
@@ -596,7 +625,7 @@ impl IScriptEngine for LuaEngine {
             .get(session_id)
             .ok_or_else(|| ScriptError::SessionNotFound(session_id.to_string()))?;
         let val: LuaValue = session.lua.globals().get(name).map_err(map_lua_err)?;
-        Ok(lua_value_to_script(&val))
+        lua_value_to_script(&val)
     }
 
     fn set_variable_as_dom(
@@ -830,9 +859,7 @@ impl IScriptEngine for LuaEngine {
         for session in sessions.values() {
             let cb = cb_arc.clone();
             if let Ok(f) = session.lua.create_function(move |_, args: LuaMultiValue| {
-                let script_args: Vec<ScriptValue> =
-                    args.into_vec().iter().map(lua_value_to_script).collect();
-                let result = cb(&script_args);
+                let result = cb(&arguments_to_script(args)?);
                 Ok(result.to_bool()) // simplified return
             }) {
                 let _ = session.lua.globals().set(fname.as_str(), f);
@@ -861,9 +888,7 @@ impl IScriptEngine for LuaEngine {
         for (name, callback) in methods {
             let cb_arc: SharedNativeMethod = Arc::from(callback);
             let method_fn = match session.lua.create_function(move |_, args: LuaMultiValue| {
-                let script_args: Vec<ScriptValue> =
-                    args.into_vec().iter().map(lua_value_to_script).collect();
-                let result = cb_arc(&script_args);
+                let result = cb_arc(&arguments_to_script(args)?);
                 Ok(match result {
                     ScriptValue::Bool(b) => LuaValue::Boolean(b),
                     ScriptValue::Int(i) => LuaValue::Integer(i),
@@ -987,9 +1012,7 @@ impl IScriptEngine for LuaEngine {
             let cb = cb.clone();
             let f = lua
                 .create_function(move |_, args: LuaMultiValue| {
-                    let script_args: Vec<ScriptValue> =
-                        args.into_vec().iter().map(lua_value_to_script).collect();
-                    let result = cb(&script_args);
+                    let result = cb(&arguments_to_script(args)?);
                     Ok(result.to_bool())
                 })
                 .map_err(map_lua_err)?;
