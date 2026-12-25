@@ -103,16 +103,6 @@ fn change(n: usize) -> (String, String, usize) {
     (format!("i{}", n % ITEMS), format!("s{n}"), n / ITEMS + 1)
 }
 
-/// Whether `server` reported that it reached its halt, of what it reported and was not read yet.
-fn halted(server: &ServerProcess) -> Option<Halt> {
-    std::iter::from_fn(|| server.report_within(Duration::ZERO)).find_map(|reported| match reported
-        .report
-    {
-        Report::Halted(halt) => Some(halt),
-        _ => None,
-    })
-}
-
 /// The entries of the stream in the store of `scratch`, whose server was ended.
 fn entries(scratch: &Scratch) -> Vec<Kept> {
     let file = SqliteStore::open(scratch.store()).expect("the store the servers kept");
@@ -216,7 +206,7 @@ fn a_change_and_its_observation_are_one_write_a_client_is_answered_after() {
             };
             if answer.is_err() {
                 unsure = true;
-                if let Some(halt) = halted(&server) {
+                if let Some(halt) = server.halted() {
                     break halt;
                 }
             }
@@ -301,25 +291,6 @@ fn shows_the_last_entry(answer: &Answer, item: &str, before: &[Kept], context: &
     }
 }
 
-/// The versions of the checkpoints `server` says it wrote: waits for the first, and then for a
-/// quiet moment. A server says a write before it lets go what waited for it, so what it wrote for
-/// an answer the client has is said already.
-fn written(server: &ServerProcess) -> Vec<u64> {
-    let mut versions = Vec::new();
-    while let Some(reported) = server.report_within(if versions.is_empty() {
-        PATIENCE
-    } else {
-        Duration::from_millis(300)
-    }) {
-        match reported.report {
-            Report::Wrote { version, .. } => versions.push(version),
-            Report::Error(text) => panic!("{text}"),
-            _ => {}
-        }
-    }
-    versions
-}
-
 /// A client looks an item up, asks again for what is so already, and asks for what it is refused:
 /// each is answered, the store is written by none of them, and the stream gains nothing. Red if a
 /// run that changed nothing is written, or if the document leaves anything of a request behind.
@@ -331,7 +302,7 @@ fn a_request_that_changes_nothing_is_answered_with_no_write() {
     let open = r#"{"state": "open"}"#;
 
     assert_eq!(asked(&api, "PUT /register/items/a", &[], open).status, 201);
-    let first = written(&server);
+    let first = server.written(PATIENCE);
     assert_eq!(first.len(), 1, "one request, one write: {first:?}");
 
     for _ in 0..5 {
@@ -374,7 +345,7 @@ fn a_request_that_changes_nothing_is_answered_with_no_write() {
         closed,
     );
     assert_eq!((met.status, met.header("etag")), (200, Some("\"2\"")));
-    let then = written(&server);
+    let then = server.written(PATIENCE);
     assert_eq!(
         then,
         [first[0] + 1],

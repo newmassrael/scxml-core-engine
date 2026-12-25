@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "limits": {
+    "scim_accounts": 8,
+    "scim_groups": 4,
+    "scim_group_members": 5,
+    "scim_memberships": 8,
+    "scim_values": 32,
+    "scim_page": 3
+  }
+}

@@ -99,6 +99,11 @@
 //!   of its own to a client that is not SCE's, over HTTP; the change a request makes and the
 //!   observation that says it are one write, killed at every stage of the session's work; the
 //!   client is answered after that write, and a request that changes nothing with no write.
+//! * `a_provisioning_client_writes_accounts_and_groups` (docs/adr/0238, step 8): the endpoint of
+//!   the standard library another system writes accounts and groups into by SCIM 2.0; each
+//!   operation of the protocol, its refusals and its bounds, and the facts of the difference a
+//!   request made, which are one write with the state, killed at every stage of the session's
+//!   work.
 //! * `a_server_of_every_part_opens_again_on_what_it_sealed` (docs/adr/0238, D1): a program of the
 //!   parts the others leave out, a sealed store, an address of each authenticator, a signed
 //!   answer, the host operations with what they are held to; it serves, stops in order and opens
@@ -124,6 +129,8 @@
 //! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
 //! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
 //!   which is the body and the world of its seam, and what reads the stream and the cursors back.
+//! * [`directory`]: the facts an endpoint for provisioning says of accounts and groups, and a
+//!   reader that follows them.
 //! * [`upgrade`]: the document a server is upgraded between, and the keys its servers are
 //!   configured with; [`machines`]: its two versions as the in-process scenario of the session
 //!   contract pools them, with the machine that answers later.
@@ -141,6 +148,7 @@ pub mod campaign;
 pub mod client;
 pub mod clock;
 pub mod desk;
+pub mod directory;
 pub mod draw;
 pub mod journal;
 pub mod ledger;

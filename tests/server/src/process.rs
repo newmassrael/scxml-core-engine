@@ -32,6 +32,9 @@ use crate::protocol::{Halt, Report};
 /// How often a parent that waits for a server looks whether it ended.
 const LOOK: Duration = Duration::from_millis(20);
 
+/// How long a server that says no write is taken to have written all it was going to.
+const QUIET: Duration = Duration::from_millis(300);
+
 /// A server program of the suite: the executable, and what its deployment declares of it, which is
 /// what the program itself was written from.
 #[derive(Clone, Copy)]
@@ -264,6 +267,33 @@ impl ServerProcess {
     /// The next report, waiting at most `wait` for it.
     pub fn report_within(&self, wait: Duration) -> Option<Reported> {
         self.client().report_within(wait)
+    }
+
+    /// The halt the server reported that it reached, of what it reported and was not read yet.
+    pub fn halted(&self) -> Option<Halt> {
+        std::iter::from_fn(|| self.report_within(Duration::ZERO)).find_map(
+            |reported| match reported.report {
+                Report::Halted(halt) => Some(halt),
+                _ => None,
+            },
+        )
+    }
+
+    /// The versions of the checkpoints the server says it wrote and that were not read yet: waits
+    /// at most `patience` for the first, and then for a quiet moment. A server says a write before
+    /// it lets go what waited for it, so what it wrote for an answer its client has is said already.
+    pub fn written(&self, patience: Duration) -> Vec<u64> {
+        let mut versions = Vec::new();
+        while let Some(reported) =
+            self.report_within(if versions.is_empty() { patience } else { QUIET })
+        {
+            match reported.report {
+                Report::Wrote { version, .. } => versions.push(version),
+                Report::Error(text) => panic!("{text}"),
+                _ => {}
+            }
+        }
+        versions
     }
 
     /// Wait at most `patience` for the server to say it serves, and have the client reach it from
