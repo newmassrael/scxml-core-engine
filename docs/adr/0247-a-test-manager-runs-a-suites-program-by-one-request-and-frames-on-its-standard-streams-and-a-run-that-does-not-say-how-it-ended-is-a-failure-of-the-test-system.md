@@ -410,8 +410,9 @@ pub struct TestBedPort {
     pub inputs: Vec<PortMessage>,
     /// The message types the test case may send on it: the `out` list.
     pub outputs: Vec<PortMessage>,
-    /// What its `<sce:map>` hands over with it, by name (D12): the values of
-    /// the module parameters it names, and the values it fixes itself.
+    /// What its `<sce:map>` hands over with it, by the names the type of the
+    /// system port declares (D12): values of module parameters, and values the
+    /// document fixes.
     pub values: ModuleParameters,
 }
 
@@ -495,7 +496,9 @@ impl Stop {
     /// Calls `wake` once: on the thread that raises the stop, after it is
     /// raised, or here where it is raised already. Dropped, the handle takes
     /// the call back, and what `wake` holds is dropped with it; a call that is
-    /// being made on another thread is waited for.
+    /// being made on another thread is waited for. So a handle dropped under a
+    /// lock that `wake` takes hangs: drop it with the lock free. Dropped
+    /// within the call itself, it waits for nothing.
     pub fn on_stop(&self, wake: impl FnOnce() + Send + 'static) -> StopCallback;
 }
 
@@ -543,8 +546,10 @@ What holds for all of them:
 - Whenever the adapter has answered, but for a `send` and for `close`, the run looks for the stop before it looks at
   the answer. An adapter that is woken by a stop may answer anything, at once.
 - An adapter may register a call with the stop for each wait it goes into, however short, and drops the handle when
-  the wait is over. The handle is what `std::stop_callback` is in C++. A call that could not be taken back would keep
-  the socket it holds, and the port with it, for as long as anyone holds the stop.
+  the wait is over. The handle is what `std::stop_callback` is in C++, and as there two things follow from a drop that
+  waits for a call another thread is making: one under a lock the call takes hangs, and one within the call itself
+  does not wait. A call that could not be taken back would keep the socket it holds, and the port with it, for as long
+  as anyone holds the stop.
 - After a failure the only call left is `close`.
 - A panic is no answer. It ends the run as `program-fault`, and the adapter is dropped and not closed.
 
@@ -819,8 +824,9 @@ A manager can only show what a document states, so the documents gain:
 | `<sce:module-parameter>` | `description="…"`, optional | what the value is, for the person who gives it |
 | | `value` becomes optional | a parameter with none has to be given one by whoever runs a test case that reads it |
 | | `secret="true"`, optional | D4; refused beside a `value` |
-| `<sce:map>` of a `test-configuration` | `module-parameters="device_address access_key"`, optional | the module parameters handed to the system adapter with this port: the `param` of a TTCN-3 `map` statement |
-| `<sce:map-param>`, a child of `<sce:map>` | `id="opens_the_link" type="bool" value="true"`, any number | a value the document fixes and hands to the system adapter with this port: a `param` that is a literal |
+| `test-port-type` | `<sce:map-parameter id="opens_the_link" type="bool"/>`, any number | a value the system adapter is handed with a system port of this type: a formal parameter of the `map param` of a TTCN-3 port type |
+| `<sce:map-param>`, a child of `<sce:map>` | `name="device_address" module-parameter="device_address"` | the value of a module parameter of the suite, handed over with this port: an actual parameter of the `param` of a TTCN-3 `map` |
+| | `name="opens_the_link" value="true"` | the same, a value the document fixes |
 
 A document that has nothing to say in one of the texts leaves the attribute out: an empty `sce:suite-version` or
 `description` is refused, so no reader is shown a blank for a word.
@@ -831,35 +837,56 @@ values are module parameters the test management supplies (-6, 6.1.1.1). The two
 frame are read off the documents: what its components declare, and what its configuration's maps name. An adapter's
 factory is given the values of the second list for the test case it is made for, each with its port, and no other.
 
-**What a document fixes is no module parameter.** Which side opens a link, or how long a message of it may be, belongs
-to the test case: with another value it is another test. Written as a module parameter it would be a field somebody
-could fill in wrong. An `<sce:map>` cannot say a value today, so it gains a child for each:
+**What a port is mapped with, its type declares.** An adapter is written for a system port of a type, so the type says
+what the adapter is handed with it, each value with its name and its type, as it says which messages cross. An
+`<sce:map>` then gives each of them, once, from one of two places:
 
 ```xml
-<sce:map component="peer" port="link" system-port="link" module-parameters="device_address">
-  <sce:map-param id="opens_the_link" type="bool" value="true"/>
-  <sce:map-param id="longest_message" type="uint32" value="4096"/>
+<!-- the test-port-type of the system port -->
+<sce:map-parameter id="device_address" type="string[64]"/>
+<sce:map-parameter id="opens_the_link" type="bool"/>
+
+<!-- the test-configuration -->
+<sce:map component="peer" port="link" system-port="link">
+  <sce:map-param name="device_address" module-parameter="device_address"/>
+  <sce:map-param name="opens_the_link" value="true"/>
 </sce:map>
 ```
 
-`<sce:map-param>` has the three attributes of `<sce:module-parameter>`, and its type and its literal are held to the
-same rules (`docs/SCE_TEST_PROFILE.md` §11.8). The build refuses a literal that is none of its type, a type no module
-parameter may have, and an `id` the same map hands over already, by its list or by another child. Two test cases that
-differ in such a value have two configurations, as they would if they mapped other ports. The adapter reads both kinds
-from the one `values` of its port, since what a TTCN-3 `map` hands over is one list too (`paramList` of `triMapParam`,
--5, 5.5.2.3).
+This is where TTCN-3 has the two. A port type has at most one `map param` list of formal parameters (-1, 6.2.9), and
+what a `map` gives conforms to the list of the type of its system port (-1, 21.1.1). A list that stood on the maps
+alone could not be exported: two maps onto ports of one type may give different names, or one name two types, and the
+type has one list. The export writes the declarations as that list and each `<sce:map>` with a `param` in the
+assignment notation (-1, 5.4.2). Where the map is of a PTC the function that makes it is given the `system` clause the
+operation then needs (-1, 21.1.1 g).
+
+**What a document fixes is no module parameter.** Which side opens a link, or how long a message of it may be, belongs
+to the test case: with another value it is another test. Written as a module parameter it would be a field somebody
+could fill in wrong. Two test cases that differ in such a value have two configurations, as they would if they mapped
+other ports.
+
+The type of an `<sce:map-parameter>` is one a module parameter may have, and a `value` is a literal of it as the
+default of a module parameter is (`docs/SCE_TEST_PROFILE.md` §11.8). The build refuses an `<sce:map>` that does not
+give each parameter of its system port's type exactly once, one that gives a name the type does not declare, an
+`<sce:map-param>` with both a `value` and a `module-parameter` or with neither, a literal that is none of its type,
+and, in the suite, a module parameter it does not declare or declares of another type. No parameter has a default: a
+map that leaves one out is a map that forgot it. The adapter reads both kinds from the one `values` of its port, since
+what a TTCN-3 `map` hands over is one list too (`paramList` of `triMapParam`, -5, 5.5.2.3).
 
 A `describe` does not list the fixed values. No manager can give one, so a request that names one is refused as it is
 for any name the suite does not declare (`module-parameter`, `unknown`), and none decides anything by it. What it says
 to a person, the `description` of the test case can say. A frame can still gain them within the version (D2), where a
 name it once had could not be taken away.
 
-*Not chosen.* **A kind of parameter apart for the test bed**: two declarations and two readers for one thing, and a
-value that a component and the adapter both need would have to be declared twice. **Adapter options in the request**,
-which the program would pass on unread: nobody could describe them, judge them or ask for them. **A fixed value as an
-attribute of text**, one string for all of them: the adapter would find the mistake of a document in the middle of a
-run, and each would have a grammar of its own. **Attributes SCE knows**, for the side that opens a link among them:
-words of one kind of link, in a language that has none.
+*Not chosen.* **A kind of parameter apart for the test bed**, which a manager would have to tell from a module
+parameter: two ways to give one thing, and a value that a component and the adapter both need would have to be given
+twice. **A list of module parameters on the `<sce:map>`, and a child with a type for each fixed value**: what the
+first form of this record had. It says nowhere what an adapter of a port may count on, it ties the adapter to the
+names one suite gave its module parameters, and it has no `map param` a port type could be exported with. **Adapter
+options in the request**, which the program would pass on unread: nobody could describe them, judge them or ask for
+them. **A fixed value as an attribute of text**, one string for all of them: the adapter would find the mistake of a
+document in the middle of a run, and each would have a grammar of its own. **Attributes SCE knows**, for the side that
+opens a link among them: words of one kind of link, in a language that has none.
 
 ### D13. What an adapter starts ends with its run
 
@@ -911,8 +938,8 @@ it is read, and a program that dies has not written the last one.
 "A codec or adapter failure" is gone from the list: the codec's is named where it belongs, and the adapter's is not a
 verdict.
 
-**§11.6** says of `<sce:map>` that it hands the system adapter values with the port: those of the module parameters
-`module-parameters` names, and those its `<sce:map-param>` children fix (D12).
+**§11.3** and **§11.6** say of the `<sce:map-parameter>` of a port type and of the `<sce:map-param>` of an `<sce:map>`
+what D12 says. They change with step 2, which brings the forms.
 
 **§12.4** says, in place of the sentence that ends a test case with `error` where a value is missing or no adapter is
 given:
@@ -978,19 +1005,22 @@ Each step is one landing or a few, and is done when its test is green.
    crossed and each message that was not taken to the record directly before it (D8), and the records and crossings of
    each verdict to the log and the record the corpus holds of the same case.
 2. **The documents** (D12): the forms in `schemas/sce-forge-ext.xsd`, the parser and the TTCN-3 export, with the
-   refusals (a `secret` beside a `value`, a map that names no declared parameter, a value a map fixes that is none of
-   its type or whose `id` the map hands over already, an empty version, an empty description of a parameter and of a
-   test case), and the tables each backend's suite unit prints: the version, descriptions, types, the two lists, the
-   source-hash, and for each port a test case maps the port of its component, the message types of its two lists and
-   the values its map fixes. The fixed values belong here and not later, since the `TestBedPort` of step 3 is filled
-   from these tables. *Test:* a refused fixture for each refusal, and the documents of the `bench_suite` that the
-   exchanges describe and run.
+   refusals (a `secret` beside a `value`, a map that does not give what the type of its system port declares, a value
+   a map fixes that is none of its type, a module parameter a map names and the suite does not declare or declares of
+   another type, an empty version, an empty description of a parameter and of a test case). What the backends print
+   for a suite does not change here, but for a module parameter without a default, which a suite's unit then declares
+   and gives no value: a table nothing reads yet would be printed in seven languages and held by no test. Until the
+   runtime of a backend hands an adapter the values of its ports, that backend refuses, by name, a configuration whose
+   maps give any, and generates no program that drops them. *Test:* a refused fixture for each refusal, and the
+   documents of the `bench_suite` the exchanges describe, held to the `suite` and `hello` frames that describe them.
 3. **The Rust runtime**: the adapter of D6, whole, and `TestCaseEnd`'s third end, with the texts of "What the profile
-   says after this" in the same commit; the judgement of whole values, all at once; the recorder's sink; `RealClock`
-   and `Stop::on_stop`; `--managed` beside the runner's command line. The digest of the runtime's sources that
-   `generator` states, which its build does not take today. *Test:* a program linked with the scripted adapters the
-   exchanges name is started for each exchange a suite writes, fed its `stdin.jsonl` and compared with its
-   `stdout.jsonl`, all but the members of D3 that are a backend's or a day's own; an adapter that prints on the
+   says after this" in the same commit; the tables a suite's unit prints for it, which are the version, descriptions,
+   types, the two lists, the source-hash, and for each port a test case maps the port of its component, the message
+   types of its two lists and the values its map gives; the judgement of whole values, all at once; the recorder's
+   sink; `RealClock` and `Stop::on_stop`; `--managed` beside the runner's command line. The digest of the runtime's
+   sources that `generator` states, which its build does not take today. *Test:* a program linked with the scripted
+   adapters the exchanges name is started for each exchange a suite writes, fed its `stdin.jsonl` and compared with
+   its `stdout.jsonl`, all but the members of D3 that are a backend's or a day's own; an adapter that prints on the
    standard output, or starts a child that does and that reads its standard input, leaves the stream whole; an input
    that arrives while a timer runs is taken at its instant and not at the timer's, and one that is read after `until`
    was answered, at `NOW`; a message sent to a link the peer has closed, and one to a link the peer refuses in the
