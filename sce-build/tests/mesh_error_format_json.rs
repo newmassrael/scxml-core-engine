@@ -1462,6 +1462,118 @@ fn a_store_binding_reaches_the_rust_peer_tables_with_the_receiving_pools_keying(
     }
 }
 
+/// What [`CLERK_SCXML`] asks of [`DESK_SCXML`]: the item it is about.
+const ASK_SCHEMA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="ask" sce:kind="event-schema" sce:event-name="desk.ask">
+  <datamodel>
+    <data id="item" sce:type="string[24]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A machine that sends another of its store a command by its name, from inside an `<if>`.
+const CLERK_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="clerk" initial="open" datamodel="ecmascript">
+  <state id="open">
+    <transition event="hit" target="open">
+      <if cond="true">
+        <send target="#desk" event="desk.ask"><param name="item" expr="'lamp'"/></send>
+      </if>
+    </transition>
+  </state>
+</scxml>
+"##;
+
+/// A machine that serves no request: what it takes in is what
+/// [`CLERK_SCXML`] sends it.
+const DESK_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="desk" initial="open">
+  <sce:import kind="event-schema" src="ask.scxml" as="Ask"/>
+  <state id="open">
+    <transition event="desk.ask" target="open"/>
+  </state>
+</scxml>
+"##;
+
+/// docs/adr/0182, D2 and D5: a command between two machines of one store is a send, and the
+/// receiving pool keys it by its `key_from`, so a pool that serves no request and follows nothing
+/// is keyed by what its peer sends it by its name: its own table and the sender's table of it
+/// hold the key the event's schema bounds. A schema without the field is refused, by either
+/// machine's build. Red if what is sent over the store is not among what the key is read from, or
+/// only the sends written directly in a block are.
+#[test]
+fn a_pool_is_keyed_by_what_its_store_peer_sends_it() {
+    let generate = |label: &str, document: &str, ask: &str| {
+        let dir = ScratchDir::new(label);
+        dir.write("ask.scxml", ask);
+        dir.write("clerk.scxml", CLERK_SCXML);
+        dir.write("desk.scxml", DESK_SCXML);
+        let deploy = dir.write(
+            "deploy.yaml",
+            r##"
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      clerk:
+        source: clerk.scxml
+        sessions: { key_from: client, idle_ms: 30000 }
+        bindings:
+          "#desk": { transport: store }
+      desk:
+        source: desk.scxml
+        sessions: { key_from: data.item, idle_ms: 30000 }
+        bindings:
+          "#clerk": { transport: store }
+"##,
+        );
+        let out = run_with_deploy_for("rust", &dir.path().join(document), &deploy, dir.path());
+        (out, dir)
+    };
+    let without_item = ASK_SCHEMA.replace("id=\"item\"", "id=\"title\"");
+    for document in ["desk.scxml", "clerk.scxml"] {
+        let (out, dir) = generate("mesh-store-sent-key", document, ASK_SCHEMA);
+        assert!(
+            out.status.success(),
+            "{document}: the desk is keyed by what the clerk sends it; stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let table = generated_file_under(dir.path(), "_mesh_peers.rs");
+        for expected in [
+            "key_from: sce_rust_mesh::peers::KeyFrom::Field(\"item\"),",
+            "max_key_bytes: 24,",
+        ] {
+            assert!(
+                table.contains(expected),
+                "{document}: missing `{expected}`:\n{table}"
+            );
+        }
+
+        let (out, _dir) = generate("mesh-store-sent-no-key", document, &without_item);
+        assert!(
+            !out.status.success(),
+            "{document}: a send that carries no key is refused"
+        );
+        let stderr = String::from_utf8(out.stderr).expect("stderr utf8");
+        let rec = sole_ndjson_record(&stderr);
+        assert_core_shape(&rec);
+        assert_eq!(
+            rec["code"], "mesh/deploy-sessions-key-not-in-request",
+            "record: {rec}"
+        );
+        assert!(
+            rec["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("machine 'desk'")
+                    && m.contains("'desk.ask' declares no such field")),
+            "record: {rec}"
+        );
+    }
+}
+
 /// A machine a host serves as a keyed pool with no Mesh transport: one instance
 /// per row the host names, each of which ends at its own `close`.
 const ROW_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>

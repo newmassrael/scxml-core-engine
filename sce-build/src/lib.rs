@@ -15539,8 +15539,9 @@ pub fn compile_mesh_transport(
     // docs/adr/0116, D10: a document that reads the person an instance acts for
     // is bound where a person is proved.
     mesh::principal::check_bound(&effective_machine_name, model, &deploy_cfg)?;
-    // docs/adr/0116, "Amendment of 2026-12-25": the position a pool reads of what it is asked is
-    // read of what the machines bound to it over the store send it, too.
+    // docs/adr/0182, D2, and docs/adr/0116, "Amendment of 2026-12-25": the key and the position a
+    // pool reads of what it is asked are read of what the machines bound to it over the store send
+    // it, too.
     let stored_events =
         mesh::topology::stored_events(&effective_machine_name, &deploy_cfg, deploy_dir, reading)?;
     let keyed_pool = device

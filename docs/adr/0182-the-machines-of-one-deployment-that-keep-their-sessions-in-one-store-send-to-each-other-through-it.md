@@ -17,6 +17,8 @@
 - Amended 2026-12-25, by ADR 0116 (section "Amendment of 2026-12-25"): a session refuses, by a notice to the session
   that sent it, an envelope whose `sessions.position_from` names a position that will not come, and D6 gives such a
   notice places of its own.
+- Amended 2026-12-25, under the same order: D2's key is judged by the build for what is sent by name, as a request's
+  is, so a pool may take in the sends of its store alone.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -164,6 +166,15 @@ both written by the sender's process when it appends, so the receiver never read
   build knows the receiving machine's `key_from` from the same deployment; `key_from: client` keys by the sending
   machine's name, as a link's name is the client on any binding. An envelope whose key cannot be read is refused at
   admit, in the sender's session, as `error.communication` with the reason the receiving pool would have given.
+
+(Amended 2026-12-25.) **The build holds what is sent by name to the key.** A pool keyed by `data.<field>` was judged
+against the requests it serves and the entries it follows alone, so one that takes in nothing but the sends of this
+binding, which is what a command between two entities is (D5), was refused as a pool nothing gives a key to, and one
+that serves requests too learnt at admit that a send carried none. The events a machine bound to it over the store
+sends it by its name are read from that machine's document and held to the same rule as a request
+(`stored_events`, `sce-build/src/mesh/topology.rs`; `mesh/deploy-sessions-key-not-in-request`): a schema the
+receiving document imports, which declares the field as a key. A send whose event is an expression is no name the
+build can read, and is refused at admit as before.
 
 ### D3. Receiving is the follow reader, generalised
 

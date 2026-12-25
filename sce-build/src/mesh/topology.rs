@@ -4866,32 +4866,50 @@ fn store_peers<'d>(
     peers
 }
 
-/// The events the machines bound to `machine` over the store may send it (docs/adr/0116,
-/// "Amendment of 2026-12-25"): each event a document of theirs sends it by its name or by the
-/// origin of one of its sessions, and each a `<send targetexpr>` of theirs that may name a
-/// machine sends, since an answer goes back to `_event.origin`. An event named by an
-/// `eventexpr` is not known here. Empty for a machine bound over no store. Each such machine's
-/// document is read as `reading` says ([`parse_machine_source`]).
+/// The events the machines bound to a machine over the store may send it ([`stored_events`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredEvents {
+    /// Each event a document of theirs sends it by its name (`<send target="#machine">`), whose
+    /// session its `key_from` names (docs/adr/0182, D2). A send to the origin of a session names
+    /// the session itself.
+    pub by_name: BTreeSet<String>,
+    /// Each event they may send it at all, in whose data its `position_from` is read
+    /// (docs/adr/0116, "Amendment of 2026-12-25"): those of [`Self::by_name`], those sent to the
+    /// origin of one of its sessions, and those a `<send targetexpr>` that may name a machine
+    /// sends, since an answer goes back to `_event.origin`.
+    pub sent: BTreeSet<String>,
+}
+
+/// The events the machines bound to `machine` over the store may send it, read of their
+/// documents. An event named by an `eventexpr` is not known here: the sender's pool holds it to
+/// the key as it is sent. None for a machine bound over no store. Each such machine's document is
+/// read as `reading` says ([`parse_machine_source`]).
 pub fn stored_events(
     machine: &str,
     deploy: &DeployConfig,
     deploy_dir: &Path,
     reading: &crate::DocumentReading<'_>,
-) -> Result<BTreeSet<String>, TopologyError> {
-    let mut events = BTreeSet::new();
+) -> Result<StoredEvents, TopologyError> {
+    let to_it = |target: Option<TargetId>| target.is_some_and(|target| target.name() == machine);
+    let mut events = StoredEvents::default();
     for (peer, entry) in store_peers(machine, deploy) {
         let Some(model) = parse_machine_source(peer, entry, deploy_dir, reading)? else {
             continue;
         };
-        let sends = collect_send_summary(&model);
-        events.extend(
-            sends
-                .target_events
-                .into_iter()
-                .filter(|(target, event)| target.name() == machine && !event.is_empty())
-                .map(|(_, event)| event),
-        );
-        events.extend(sends.targetexpr_events.into_iter().flatten());
+        // Every send of the document, one inside an `<if>` or a `<foreach>` included.
+        for (_, send) in model.sends() {
+            if send.event.is_empty() {
+                continue;
+            }
+            if to_it(TargetId::new(&send.target)) {
+                events.by_name.insert(send.event.clone());
+            }
+            if to_it(addressed_target(&send.target))
+                || crate::host_processor_analyzer::may_name_a_mesh_peer(send)
+            {
+                events.sent.insert(send.event.clone());
+            }
+        }
     }
     Ok(events)
 }
@@ -5536,7 +5554,7 @@ pub struct FollowedRecord {
 /// [`MAX_SESSION_KEY_BYTES`], or an integer, whose digits are the key. A field
 /// a request may leave out, or whose value is a record, a list, a number with
 /// a fraction or a flag, names no session, and is refused here rather than at
-/// the first request that arrives
+/// the first event that arrives
 /// ([`DeployError::SessionKeyNotInRequest`]). A pool keyed by `client` reads
 /// nothing of the document. A pool that keeps one session (`key_from: none`,
 /// docs/adr/0114, D4) reads no key, so it holds no request or followed entry to
@@ -5550,7 +5568,13 @@ pub fn resolve_keyed_pool(
     sessions: &crate::mesh::deploy::SessionsConfig,
     model: &SCXMLModel,
 ) -> Result<KeyedPool, crate::mesh::error::DeployError> {
-    resolve_keyed_pool_following(machine, sessions, model, &BTreeSet::new(), &BTreeSet::new())
+    resolve_keyed_pool_following(
+        machine,
+        sessions,
+        model,
+        &BTreeSet::new(),
+        &StoredEvents::default(),
+    )
 }
 
 /// [`resolve_keyed_pool`] of a pool that also takes in the entries of the
@@ -5562,15 +5586,18 @@ pub fn resolve_keyed_pool(
 /// follows a journal and serves no request is a view of what it follows.
 ///
 /// `stored` are the events the machines bound to it over the store may send it
-/// ([`stored_events`]), whose position field is read as a request's is
-/// (docs/adr/0116, "Amendment of 2026-12-25"). Their key is the sender's to read:
-/// a send that names no session is refused as it is made (docs/adr/0182, D2).
+/// ([`stored_events`]). Those sent by its name are keyed the same way
+/// (docs/adr/0182, D2), so they are held to the same; and the position field of
+/// each is read as a request's is (docs/adr/0116, "Amendment of 2026-12-25"). A
+/// pool served by such sends alone serves no request and follows nothing: a
+/// command between two machines of one store is a send, and no request waits
+/// there (docs/adr/0182, D5).
 pub fn resolve_keyed_pool_following(
     machine: &str,
     sessions: &crate::mesh::deploy::SessionsConfig,
     model: &SCXMLModel,
     followed: &BTreeSet<String>,
-    stored: &BTreeSet<String>,
+    stored: &StoredEvents,
 ) -> Result<KeyedPool, crate::mesh::error::DeployError> {
     use super::pattern::CommunicationPattern;
     use crate::mesh::deploy::{SessionKeySource, MAX_SESSION_KEY_BYTES};
@@ -5636,7 +5663,12 @@ pub fn resolve_keyed_pool_following(
         Some(field) => key_field_bytes(
             machine,
             field,
-            served.iter().chain(followed.iter()).cloned().collect(),
+            served
+                .iter()
+                .chain(followed)
+                .chain(&stored.by_name)
+                .cloned()
+                .collect(),
             model,
         )?,
         // The empty key, the one key of a pool that keeps one session.
@@ -5675,7 +5707,7 @@ pub fn resolve_keyed_pool_following(
     }
     let position_field = position
         .map(|position| {
-            let asked = served.union(stored).map(String::as_str);
+            let asked = served.union(&stored.sent).map(String::as_str);
             position_in_what_it_is_asked(machine, &position, asked, model).map(|()| position)
         })
         .transpose()?;
@@ -5693,8 +5725,9 @@ pub fn resolve_keyed_pool_following(
 }
 
 /// The most bytes the key field `field` of `machine`'s pool holds: the widest
-/// of its types across `keyed`, the requests the machine serves and the
-/// entries it follows, each of which carries the field as a key. Refused, as
+/// of its types across `keyed`, the requests the machine serves, the entries it
+/// follows and what is sent it by its name over the store, each of which
+/// carries the field as a key. Refused, as
 /// [`DeployError::SessionKeyNotInRequest`], when there is none of them, or one
 /// has no schema the document imports, declares no such field, declares it as
 /// no key, or as a text longer than [`MAX_SESSION_KEY_BYTES`].
@@ -9363,6 +9396,27 @@ topology:
         }
     }
 
+    /// Give `model` the schema of `event` that declares `fields`, as an
+    /// import of it would.
+    fn import_schema(
+        model: &mut SCXMLModel,
+        event: &str,
+        fields: Vec<crate::forge::model::ForgeField<crate::forge::value_type::ValueType>>,
+    ) {
+        model.imported_event_schemas.insert(
+            event.to_string(),
+            crate::forge::model::EventSchemaModel {
+                name: event.replace('.', "_"),
+                event_name: event.to_string(),
+                fields,
+                payload_none: false,
+                datamodel_markers: Vec::new(),
+                revision: None,
+                source_location: None,
+            },
+        );
+    }
+
     /// [`ROOMS_SCXML`] with `fields` as the schema of each of the two
     /// requests it serves; `None` leaves a request without one.
     fn rooms_with(
@@ -9375,18 +9429,7 @@ topology:
             ("service.request.leave", leave),
         ] {
             if let Some(fields) = fields {
-                model.imported_event_schemas.insert(
-                    event.to_string(),
-                    crate::forge::model::EventSchemaModel {
-                        name: event.replace('.', "_"),
-                        event_name: event.to_string(),
-                        fields,
-                        payload_none: false,
-                        datamodel_markers: Vec::new(),
-                        revision: None,
-                        source_location: None,
-                    },
-                );
+                import_schema(&mut model, event, fields);
             }
         }
         model
@@ -9654,7 +9697,10 @@ topology:
                 &positioned("none"),
                 &model,
                 &BTreeSet::new(),
-                &BTreeSet::from(["ask".to_string()]),
+                &StoredEvents {
+                    sent: BTreeSet::from(["ask".to_string()]),
+                    ..StoredEvents::default()
+                },
             )
         };
         assert_eq!(
@@ -9669,6 +9715,69 @@ topology:
             }
             other => panic!("expected InvalidSessions, got {other:?}"),
         }
+    }
+
+    /// docs/adr/0182, D2: what the machines bound to a pool over the store send it by its name
+    /// is keyed by its `key_from`, as a request is. A pool that serves no request and is sent
+    /// such events is keyed by them, its key as wide as the widest of theirs, and one of them
+    /// that is no key refuses it. Red if what is sent by its name is not among what the key is
+    /// read from.
+    #[test]
+    fn a_pool_is_keyed_by_what_is_sent_it_over_the_store() {
+        use crate::mesh::error::{DeployError, SessionKeyFault};
+        let mut model = parse_model(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="null" name="stock" initial="open">
+    <state id="open"><transition event="stock.reserve stock.release" target="open"/></state>
+</scxml>"##,
+            "stock",
+        );
+        import_schema(
+            &mut model,
+            "stock.reserve",
+            vec![schema_field("item", text(12))],
+        );
+        import_schema(
+            &mut model,
+            "stock.release",
+            vec![schema_field("item", text(20))],
+        );
+        let sent: BTreeSet<String> = ["stock.reserve", "stock.release"]
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        let resolve = |model: &SCXMLModel, sent: &BTreeSet<String>| {
+            resolve_keyed_pool_following(
+                "stock",
+                &sessions("data.item"),
+                model,
+                &BTreeSet::new(),
+                &StoredEvents {
+                    by_name: sent.clone(),
+                    sent: sent.clone(),
+                },
+            )
+        };
+        let pool = resolve(&model, &sent).expect("a key of every event sent it");
+        assert_eq!(pool.max_key_bytes, 20);
+        assert!(pool.followed.is_empty(), "{pool:?}");
+
+        let fault = |model: &SCXMLModel, sent: &BTreeSet<String>| match resolve(model, sent) {
+            Err(DeployError::SessionKeyNotInRequest { fault, .. }) => fault,
+            other => panic!("expected SessionKeyNotInRequest, got {other:?}"),
+        };
+        assert_eq!(fault(&model, &BTreeSet::new()), SessionKeyFault::NoRequest);
+        import_schema(
+            &mut model,
+            "stock.release",
+            vec![schema_field("order", text(20))],
+        );
+        assert_eq!(
+            fault(&model, &sent),
+            SessionKeyFault::NoField {
+                event: "stock.release".to_string()
+            }
+        );
     }
 
     /// docs/adr/0114, D4 (amended 2026-11-28): a pool whose `key_from` is `none` keeps one
@@ -9714,7 +9823,7 @@ topology:
             &sessions("none"),
             &serves_none,
             &followed,
-            &BTreeSet::new(),
+            &StoredEvents::default(),
         ) {
             Err(DeployError::InvalidSessions { machine, reason }) => {
                 assert_eq!(machine, "rooms");

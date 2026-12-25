@@ -244,8 +244,9 @@ pub struct Peer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyFrom {
     /// `data.<field>`: the top-level field of the envelope's data, by its
-    /// name. The build checked that every request the machine serves carries
-    /// it, as a text or an integer.
+    /// name. The build checked that every request the machine serves, every
+    /// entry it follows and every event a machine bound to it over the store
+    /// sends it by its name carries it, as a text or an integer.
     Field(&'static str),
     /// `client`: the name of the peer whose link the envelope arrived on.
     Client,

@@ -766,8 +766,9 @@ fn a_follower_is_told_where_an_event_over_the_store_carries_a_position() {
             "which 'ask' declares as `uint32`",
         ),
         (
+            // By a session's origin: a send by the name is held to the key too (docs/adr/0182, D2).
             "uint64",
-            r##"<send target="#probe" event="note"/>"##,
+            r#"<send targetexpr="'mesh://probe/east'" event="note"/>"#,
             "no event a machine bound to it over the store sends it, declares",
         ),
     ] {

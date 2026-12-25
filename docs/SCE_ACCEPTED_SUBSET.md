@@ -2285,7 +2285,9 @@ stream's schemas, each of which must be an event schema,
 `mesh/topology-receiver-source-parse` otherwise) key its sessions as its requests
 do, each schema the document imports declaring the `key_from` field as a key
 (`mesh/deploy-sessions-key-not-in-request`), so a pool that serves no request
-and follows a journal is a view of it. A pool whose `key_from` is `none` reads no
+and follows a journal is a view of it; the events a machine bound to it over the
+store sends it by its name (`transport: store`, docs/adr/0182, D2) are held to the
+same, so a pool may take in such sends alone. A pool whose `key_from` is `none` reads no
 field of them, and a followed entry whose schema its document does not import is
 refused (`mesh/deploy-invalid-sessions`), since nothing says the record it is read
 by.

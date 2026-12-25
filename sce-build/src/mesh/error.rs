@@ -985,22 +985,25 @@ fn pointer_clause(pointer: &str) -> String {
     }
 }
 
-/// Why the field a keyed pool reads its key from is not a key of the requests
-/// the machine serves (SCE_MESH.md §mesh-14.4, "Keyed session pool").
+/// Why the field a keyed pool reads its key from is not a key of what the pool
+/// takes in: the requests the machine serves, the entries it follows, and what
+/// the machines bound to it over the store send it by its name
+/// (SCE_MESH.md §mesh-14.4, "Keyed session pool").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionKeyFault {
-    /// The machine serves no request (`service.request.*`), so no request
-    /// carries the field.
+    /// The machine serves no request (`service.request.*`), follows no journal
+    /// and is sent nothing by its name over the store, so nothing carries the
+    /// field.
     NoRequest,
-    /// The request `event` has no event schema the document imports, so
+    /// The event `event` has no event schema the document imports, so
     /// nothing says it carries the field.
     NoSchema { event: String },
-    /// The schema of the request `event` declares no field of that name.
+    /// The schema of the event `event` declares no field of that name.
     NoField { event: String },
-    /// The schema of the request `event` declares the field as
+    /// The schema of the event `event` declares the field as
     /// `written_type`, which is neither a bounded text nor an integer.
     NotAKey { event: String, written_type: String },
-    /// The schema of the request `event` declares the field as a text of up
+    /// The schema of the event `event` declares the field as a text of up
     /// to `max` bytes, more than a session key holds.
     TooLong { event: String, max: u32 },
 }
@@ -1023,30 +1026,33 @@ impl std::fmt::Display for SessionKeyFault {
         match self {
             Self::NoRequest => write!(
                 f,
-                "the machine serves no request (`service.request.*`) to carry it; key the pool \
-                 by `client`, or serve the requests that carry the key"
+                "nothing it takes in carries it: the machine serves no request \
+                 (`service.request.*`), follows no journal, and is sent no event by its name \
+                 over the store; key the pool by `client`, or serve the requests that carry the \
+                 key"
             ),
             Self::NoSchema { event } => write!(
                 f,
-                "the request '{event}' has no event schema the document imports, so nothing \
-                 says it carries the field; import the request's schema"
+                "the event '{event}' has no event schema the document imports, so nothing \
+                 says it carries the field; import the event's schema"
             ),
             Self::NoField { event } => write!(
                 f,
-                "the schema of the request '{event}' declares no such field; every request the \
-                 machine serves carries the key of the session it is for"
+                "the schema of the event '{event}' declares no such field; every request the \
+                 machine serves, every entry it follows and every event sent it by its name over \
+                 the store carries the key of the session it is for"
             ),
             Self::NotAKey {
                 event,
                 written_type,
             } => write!(
                 f,
-                "the schema of the request '{event}' declares it as `{written_type}`; a key is a \
+                "the schema of the event '{event}' declares it as `{written_type}`; a key is a \
                  text of a stated bound (`string[N]`) or an integer"
             ),
             Self::TooLong { event, max } => write!(
                 f,
-                "the schema of the request '{event}' declares it as a text of up to {max} bytes, \
+                "the schema of the event '{event}' declares it as a text of up to {max} bytes, \
                  more than the {} a session key holds",
                 super::deploy::MAX_SESSION_KEY_BYTES
             ),
@@ -1482,13 +1488,14 @@ pub enum DeployError {
         binding: OneWayBinding,
     },
 
-    /// A keyed pool reads its key from a field of the requests' data, and a
-    /// request the machine serves does not carry that field as a key
-    /// (SCE_MESH.md §mesh-14.4). Judged against the machine's document, when
-    /// it is generated.
+    /// A keyed pool reads its key from a field of the data of what it takes in,
+    /// and a request the machine serves, an entry it follows or an event a
+    /// machine bound to it over the store sends it by its name does not carry
+    /// that field as a key (SCE_MESH.md §mesh-14.4). Judged against the
+    /// machine's document, when it is generated.
     #[error(
-        "machine '{machine}': `sessions.key_from` names the field '{field}' of a request's \
-         data, and {fault}."
+        "machine '{machine}': `sessions.key_from` names the field '{field}' of the data of what \
+         the pool takes in, and {fault}."
     )]
     SessionKeyNotInRequest {
         machine: String,

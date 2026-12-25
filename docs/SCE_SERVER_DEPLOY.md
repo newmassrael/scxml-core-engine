@@ -319,8 +319,10 @@ sessions:
 and a `commit_delay_us` past its bound are each refused as `mesh/deploy-invalid-sessions`, with the reason.
 `key_from: client` keys a session by the name the client posts under, so one client is one session; `key_from:
 data.<field>` keys it by a field of the request's data, which the event schema of every `service.request.*` the
-machine handles must declare as a `string[N]` of at most 256 bytes or as an integer
-(`mesh/deploy-sessions-key-not-in-request`); `key_from: none` reads no key: the pool keeps one session, whose key
+machine handles must declare as a `string[N]` of at most 256 bytes or as an integer, and so must that of every entry
+it follows and every event a machine bound to it over the store sends it by its name
+(`mesh/deploy-sessions-key-not-in-request`), so a machine may serve no request at all; `key_from: none` reads no key:
+the pool keeps one session, whose key
 is the empty key, and every input it takes is that session's, a request a client sends and an entry of each journal
 and observed stream it follows alike, so a read model of the whole deployment needs no field shared by the entries it
 follows (docs/adr/0114, D4, amended 2026-11-28). The block stands beside no `server:` block, no binding with `ordering:

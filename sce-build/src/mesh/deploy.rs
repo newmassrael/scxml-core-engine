@@ -2583,7 +2583,9 @@ pub const MAX_SESSION_KEY_BYTES: u32 = 256;
 #[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
     /// Where the key of an envelope is read: `data.<field>`, a top-level
-    /// field of its data, which every request the machine serves carries;
+    /// field of its data, which every request the machine serves carries, and
+    /// every entry it follows and every event sent it by its name over the
+    /// store;
     /// `client`, the name of the peer whose link it arrived on; or `none`,
     /// read from nowhere: the pool keeps one session, whose key is the empty
     /// key, and every input it takes is that session's (docs/adr/0114, D4).

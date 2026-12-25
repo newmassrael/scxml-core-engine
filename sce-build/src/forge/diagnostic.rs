@@ -25133,7 +25133,7 @@ mod tests {
                     },
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:28e78c52e22db9cc","code":"mesh/deploy-sessions-key-not-in-request","stage":"mesh-deploy","spec":"SCE Mesh §14.4","message":"machine 'rooms': `sessions.key_from` names the field 'room' of a request's data, and the schema of the request 'service.request.join' declares no such field; every request the machine serves carries the key of the session it is for.","actual":"room"}"#,
+                r#"{"v":1,"id":"fnv1a:28e78c52e22db9cc","code":"mesh/deploy-sessions-key-not-in-request","stage":"mesh-deploy","spec":"SCE Mesh §14.4","message":"machine 'rooms': `sessions.key_from` names the field 'room' of the data of what the pool takes in, and the schema of the event 'service.request.join' declares no such field; every request the machine serves, every entry it follows and every event sent it by its name over the store carries the key of the session it is for.","actual":"room"}"#,
             ),
             (
                 // docs/adr/0109, D12: a value the document declares and the
