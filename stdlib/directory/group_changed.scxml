@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/directory/group_changed.scxml: what a directory says of a group that
+  began or changed.
+
+  `group` is the group's name in the directory, as an account's is
+  (sce:std/directory/person_changed.scxml). `key` is the attribute the
+  deployment chose to know a group by, absent where the group has none, and
+  `name` is what people read. A group is known by its key and never by its name,
+  which another group may share and which may change. `at` is when it changed.
+  Who is in it is said by member_added.scxml and member_removed.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="group_changed"
+       sce:event-name="directory.group_changed">
+  <datamodel>
+    <data id="group" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="key" sce:type="optional&lt;string[directory_key=256]&gt;" sce:direction="in"/>
+    <data id="name" sce:type="string[directory_name=1024]" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>

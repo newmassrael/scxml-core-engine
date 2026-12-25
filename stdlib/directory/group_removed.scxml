@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/directory/group_removed.scxml: a group a directory removed, with the
+  `key` it had (sce:std/directory/group_changed.scxml). Its memberships ended
+  before it, each said by its own sce:std/directory/member_removed.scxml.
+  `at` is when it was removed.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="group_removed"
+       sce:event-name="directory.group_removed">
+  <datamodel>
+    <data id="group" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="key" sce:type="optional&lt;string[directory_key=256]&gt;" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>

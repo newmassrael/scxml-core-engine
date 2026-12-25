@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/directory/member_added.scxml: an account that came into a group, both
+  by their names in the directory. Both were said before it
+  (sce:std/directory/person_changed.scxml, group_changed.scxml), so a reader that
+  has read the stream up to here knows them. `at` is when it came.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="member_added"
+       sce:event-name="directory.member_added">
+  <datamodel>
+    <data id="group" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="account" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>

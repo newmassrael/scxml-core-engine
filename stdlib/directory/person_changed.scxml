@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/directory/person_changed.scxml: what a directory says of an account
+  that began or changed.
+
+  `account` is the account's name in the directory: opaque, one for the
+  account's whole life and never given to another. `issuer` and `subject` are
+  the pair a person signs in as (sce:std/auth/identity_finished.scxml): the
+  issuer is what the deployment calls the directory's identity provider, and the
+  subject the attribute the deployment chose, absent where the account has none.
+  An absent subject is no empty text: an account without one is nobody who signs
+  in, and no two of them are one person. `active` is whether the account may be
+  used. `at` is when it changed.
+
+  An entry holds the whole of these after the change, so the last entry of an
+  account is its state (docs/adr/0238, items 5 and 6 of step 8).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="person_changed"
+       sce:event-name="directory.person_changed">
+  <datamodel>
+    <data id="account" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:direction="in"/>
+    <data id="subject" sce:type="optional&lt;string[directory_subject=256]&gt;" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="active" sce:type="bool" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
