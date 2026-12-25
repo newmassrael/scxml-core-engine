@@ -660,4 +660,50 @@ mod tests {
         );
         assert_eq!(opened(&wider(past.as_str())), FAILURE);
     }
+
+    /// docs/adr/0163, "Amendment (2026-12-25)", "What was confirmed": a page of 65536 bytes, the
+    /// bound a build gives it, holds three facts whose JSON object is of 16384 bytes, and hands
+    /// each out byte for byte; a fourth makes it past the bound, so the host answers that the
+    /// page is too large and the reader asks for fewer or raises the bound. Red if an entry takes
+    /// so much beside its object that three no longer fit, or if four do.
+    #[test]
+    fn a_page_holds_three_json_objects_of_sixteen_kibibytes() {
+        const OBJECT: &str = r#"{"record":[["extra",false,{"json_object":{"bytes":16384,"depth":4,"members":64}},null]]}"#;
+        const PAGE: u64 = 65_536;
+        let object = format!(r#"{{"a":"{}"}}"#, "x".repeat(16_384 - 8));
+        let fact = crate::record_cbor::encode(&format!(r#"{{"extra":{object}}}"#), OBJECT)
+            .expect("an object of the bound itself");
+        let said = |position| PageEntry {
+            position,
+            recorded_ms: 1_700_000_000_000,
+            holds_ms: 1_700_000_000_000,
+            origin: "",
+            schema: "item.noted",
+            revision: 1,
+            data: &fact,
+        };
+        let three = write_page(&[said(1), said(2), said(3)], 64, PAGE, ORIGIN)
+            .expect("a page of three facts of the full size");
+        let opened = open_page(
+            &completion(&three),
+            "entries",
+            64,
+            PAGE,
+            ORIGIN,
+            &format!(r#"[["item.noted","kind","noted",{OBJECT}]]"#),
+            FAILURE,
+        );
+        assert_eq!(
+            opened.matches(&format!(r#""extra":{object}"#)).count(),
+            3,
+            "each fact holds the object that was said"
+        );
+        let past = write_page(&[said(1), said(2), said(3), said(4)], 64, PAGE, ORIGIN)
+            .expect_err("a fourth fact of the full size");
+        assert!(past.reason.contains("65536"), "{}", past.reason);
+        assert!(
+            write_page(&[said(1), said(2), said(3), said(4)], 64, 2 * PAGE, ORIGIN).is_ok(),
+            "under a bound that was raised"
+        );
+    }
 }
