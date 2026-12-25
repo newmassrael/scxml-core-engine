@@ -16,11 +16,15 @@
  */
 
 #include "common/JsonText.h"
-#include "events/EventRaiserImpl.h"
+#include "events/EventDispatcherImpl.h"
+#include "events/EventSchedulerImpl.h"
+#include "events/EventTargetFactoryImpl.h"
+#include "runtime/EventRaiserImpl.h"
 #include "runtime/StateMachine.h"
 #include "scripting/IScriptEngine.h"
 #include "scripting/ScriptSource.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -169,9 +173,26 @@ void expectAHostIsNotCalledWithAValueThatStays(SCE::IScriptEngine &engine, const
 // The same refusal where a document meets it: the `<param>` whose value stays
 // in the engine is one that could not be read, which is error.execution, and
 // the `<script>` before it is no error at all.
+//
+// The machine is given a dispatcher, since without one every `<send>` is an
+// error.execution, whatever its arguments were: a value that left as nothing
+// would then reach `refused` too, where it sends `carried` now.
 void expectTheDocumentMeetsErrorExecution(SCE::IScriptEngine &engine) {
     auto machine = std::make_shared<SCE::StateMachine>(engine);
-    machine->setEventRaiser(std::make_shared<SCE::EventRaiserImpl>());
+    auto scheduler = std::make_shared<SCE::EventSchedulerImpl>(
+        [](const SCE::EventDescriptor &event, std::shared_ptr<SCE::IEventTarget> target, const std::string &) -> bool {
+            try {
+                return target->send(event).get().isSuccess;
+            } catch (...) {
+                return false;
+            }
+        });
+    auto raiser = std::make_shared<SCE::EventRaiserImpl>();
+    raiser->setScheduler(scheduler);
+    raiser->setImmediateMode(false);
+    machine->setEventRaiser(raiser);
+    machine->setEventDispatcher(
+        std::make_shared<SCE::EventDispatcherImpl>(scheduler, std::make_shared<SCE::EventTargetFactoryImpl>(raiser)));
     ASSERT_TRUE(machine->loadSCXMLFromString(R"(<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" initial="carrying">
     <datamodel>
@@ -193,6 +214,11 @@ void expectTheDocumentMeetsErrorExecution(SCE::IScriptEngine &engine) {
     <state id="otherwise"/>
 </scxml>)"));
     ASSERT_TRUE(machine->start());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (machine->getCurrentState() == "carrying" && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        raiser->processQueuedEvents();
+    }
     EXPECT_EQ(machine->getCurrentState(), "refused");
 }
 

@@ -2196,6 +2196,8 @@ add_test(NAME AnAssignmentStaysInTheEngine COMMAND an_assignment_stays_in_the_en
 # How deep a script reads a JSON text and how deep a value leaves its engine
 # (docs/adr/0246). A case that loses its bound ends the process, so it is a
 # program of its own. Names the engines for the reason the seam target above does.
+# `sce/src` is on the include path for the event dispatcher a machine that
+# `<send>`s is given.
 add_executable(a_value_leaves_its_engine_to_a_bound_test
     engine/AValueLeavesItsEngineToABoundTest.cpp
 )
@@ -2204,6 +2206,7 @@ target_include_directories(a_value_leaves_its_engine_to_a_bound_test
     PRIVATE
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/sce/include
+        ${CMAKE_SOURCE_DIR}/sce/src
         ${CMAKE_SOURCE_DIR}/tests
 )
 
