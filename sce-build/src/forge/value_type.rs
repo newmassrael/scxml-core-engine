@@ -3318,7 +3318,8 @@ pub fn json_object_unlowered(place: &str) -> String {
     format!(
         "`{place}`: a JSON object of no schema is a field of an event schema, a variable of a \
          statechart or an optional of either, in a record that is itself a field, a variable, an \
-         optional or an element of a list, and nothing else holds one yet ({JSON_OBJECT_LANDING})"
+         optional, an element of a list or the case of a union that stands in one of these, and \
+         nothing else holds one yet ({JSON_OBJECT_LANDING})"
     )
 }
 

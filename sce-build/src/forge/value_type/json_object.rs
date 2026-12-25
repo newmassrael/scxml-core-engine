@@ -157,6 +157,11 @@ pub enum JsonStep {
     Member(String),
     /// Every element of an array.
     Each,
+    /// The object of a union the way stands at, where its tag `tag` holds the
+    /// case `variant`. A case's fields lie beside the tag, so the step enters no
+    /// part of its own; two cases may each hold a field of one name, of two
+    /// types, and it says in which of them the way goes on.
+    Case { tag: String, variant: String },
 }
 
 /// A place of a type's JSON form that holds a JSON object of no schema.
@@ -189,10 +194,11 @@ pub fn json_object_places(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonObjectStands {
     /// A field of an event schema or a variable of a statechart, or an optional
-    /// of either: the object itself may stand here, and a record that holds one.
+    /// of either: the object itself may stand here, and a record that holds one,
+    /// or a union a case of which holds such a record.
     Held,
     /// An element of a list that stands where one is held: a record that holds
-    /// one may stand here, and no object of its own.
+    /// one may stand here, and such a union, and no object of its own.
     Element,
     /// Any other place: no object, and nothing that holds one.
     Nowhere,
@@ -229,8 +235,9 @@ pub struct HeldJsonObject {
 /// The first JSON object of no schema a value of `ty` would hold in a place that
 /// holds none (A1), where the value stands at `stands`: the type's own parts in
 /// the order they are written, and each field of the records it names and of the
-/// records the cases of the unions it names hold, read in their own documents. No
-/// case of a union and no key or value of a map holds one. A record met again
+/// records the cases of the unions it names hold, read in their own documents. The
+/// record of a union's case stands where the union does, and no key and no value
+/// of a map holds one. A record met again
 /// inside itself ends the walk ([`super::contains_itself`] refuses it), and a name
 /// `env` does not hold is another rule's to refuse. A member of an inductive
 /// document is held to this rule where its own document is read.
@@ -273,9 +280,7 @@ fn misplaced_on<B: BoundSlot>(
                 .cases
                 .iter()
                 .filter_map(|case| case.record.as_deref())
-                .find_map(|record| {
-                    misplaced_in_record(record, JsonObjectStands::Nowhere, &union.scope, on_path)
-                })
+                .find_map(|record| misplaced_in_record(record, stands, &union.scope, on_path))
         }
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
@@ -340,7 +345,12 @@ fn collect(
             let union = enter_union(alias, env, records)?;
             for case in &union.cases {
                 let (fields, inner) = enter_case(union, case, records)?;
+                way.push(JsonStep::Case {
+                    tag: union.tag.clone(),
+                    variant: case.variant.name.clone(),
+                });
                 collect_fields(&fields, inner, records, way, found)?;
+                way.pop();
                 leave_case(case, records);
             }
             records.pop();
@@ -381,7 +391,8 @@ mod tests {
     use crate::forge::value_type::{
         container_depth, fits, gbnf_of, json_binding, json_schema_of, longest_pointer,
         own_container_depth, saved_depth, GbnfRules, GrammarError, JsonBindingError, MisfitReason,
-        SchemaDefs, ScopedEnum, ScopedUnion, TypeIdentity, WrittenType,
+        SchemaDefs, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant, TypeIdentity,
+        TypeScope, WrittenType,
     };
 
     /// Records by alias, each field's type read in the same table.
@@ -415,6 +426,56 @@ mod tests {
         fn same_member(&self, from: &str, to: &str) -> bool {
             from == to
         }
+    }
+
+    /// A page of entries whose fact is one of three records: two hold an object
+    /// under one name, at two depths, and the third a list of lists there.
+    fn facts() -> TypeScope {
+        let record = |name: &str, field: &str, text: &str| ScopedRecord {
+            identity: name.to_string(),
+            name: name.to_string(),
+            fields: vec![(field.to_string(), ty(text))],
+            ..ScopedRecord::default()
+        };
+        let mut cases = TypeScope::default();
+        for (name, text) in [
+            ("Narrow", "json_object[64, depth 2, members 8]"),
+            ("Wide", "optional<json_object[64, depth 4, members 8]>"),
+            ("Lists", "list<list<uint8>[2]>[2]"),
+        ] {
+            cases
+                .records
+                .insert(name.to_string(), record(name, "extra", text));
+        }
+        let mut entry = record("Entry", "fact", "union:Fact");
+        let fact = ScopedUnion {
+            identity: "fact".to_string(),
+            name: "fact".to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "Kind".to_string(),
+            cases: ["Narrow", "Wide", "Lists"]
+                .iter()
+                .zip(0..)
+                .map(|(name, value)| ScopedCase {
+                    variant: ScopedVariant {
+                        name: name.to_lowercase(),
+                        value,
+                    },
+                    record: Some(name.to_string()),
+                })
+                .collect(),
+            scope: cases,
+        };
+        entry.scope.unions.insert("Fact".to_string(), fact.clone());
+        let mut page = record("Page", "entries", "list<record:Entry>[3]");
+        page.scope
+            .records
+            .insert("Entry".to_string(), entry.clone());
+        let mut scope = TypeScope::default();
+        scope.unions.insert("Fact".to_string(), fact);
+        scope.records.insert("Entry".to_string(), entry);
+        scope.records.insert("Page".to_string(), page);
+        scope
     }
 
     fn ty(text: &str) -> ValueType {
@@ -655,6 +716,42 @@ mod tests {
         );
     }
 
+    /// A union opens one container, its case's fields beside its tag, so the
+    /// levels of a value in a case count from the union's own; and each case's
+    /// part is found by its case, since two may hold one name at two depths.
+    #[test]
+    fn a_value_in_a_case_is_held_where_its_case_holds_it() {
+        let env = facts();
+        for (text, carried, own) in [
+            ("union:Fact", 5, 3),
+            ("record:Entry", 6, 4),
+            ("record:Page", 8, 6),
+        ] {
+            assert_eq!(container_depth(&ty(text), &env), Ok(carried), "{text}");
+            assert_eq!(saved_depth(&ty(text), &env), Ok(carried), "{text}");
+            assert_eq!(own_container_depth(&ty(text), &env), Ok(own), "{text}");
+        }
+        let member = |name: &str| JsonStep::Member(name.to_string());
+        let way = |variant: &str| {
+            vec![
+                member("entries"),
+                JsonStep::Each,
+                member("fact"),
+                JsonStep::Case {
+                    tag: "kind".to_string(),
+                    variant: variant.to_string(),
+                },
+                member("extra"),
+            ]
+        };
+        let found: Vec<_> = json_object_places(&ty("record:Page"), &env)
+            .expect("a page has a form")
+            .into_iter()
+            .map(|place| (place.way, place.ty.depth.max))
+            .collect();
+        assert_eq!(found, [(way("narrow"), 2), (way("wide"), 4)]);
+    }
+
     /// A payload schema states any object with the three bounds beside it, which
     /// a reader enforces; a grammar that must be exact, and a print of a value,
     /// refuse the type by name.
@@ -722,6 +819,24 @@ mod tests {
         }
         let held = record_held_json_object("Item", &env).expect("an item holds one");
         assert_eq!(held.ty.to_string(), "json_object[64, depth 4, members 8]");
+        // The record of a union's case stands where the union does.
+        let env = facts();
+        for (text, stands, misplaced) in [
+            ("union:Fact", Held, None),
+            ("optional<union:Fact>", Held, None),
+            ("list<union:Fact>[2]", Held, None),
+            ("record:Page", Held, None),
+            ("map<uint8, union:Fact>[2]", Held, at("extra")),
+            ("union:Fact", Nowhere, at("extra")),
+            ("record:Page", Nowhere, at("entries.fact.extra")),
+        ] {
+            let found = misplaced_json_object(&ty(text), stands, &env);
+            assert_eq!(
+                found.map(|held| held.field),
+                misplaced,
+                "{text} where {stands:?}"
+            );
+        }
     }
 
     /// The type is no key, and no slot but a statechart's variable holds it.
