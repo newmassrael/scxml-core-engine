@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What register.scxml keeps of an item: its state, and how many times another
+  system changed it, which is the version of the item's last change.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="register_item"
+       sce:event-name="register.item">
+  <datamodel>
+    <data id="state" sce:type="string[16]" sce:direction="in"/>
+    <data id="version" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

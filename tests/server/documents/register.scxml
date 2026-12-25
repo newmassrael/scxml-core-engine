@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The register of tests/server (docs/adr/0238, step 8): the state of each item
+  of another system, which that system's client writes and reads over HTTP. The
+  protocol is this document's and no standard's:
+
+  - `PUT /items/<item>` with the body `{"state": "<state>"}` gives the item the
+    state, and is answered with the item: `201` for one the register did not
+    hold, `200` for one it did. A state the item has already changes nothing. A
+    body that states none is `400`, an `If-Match` that names another version
+    `412`, and an item past the most the register holds `507`;
+  - `GET /items/<item>` is answered with the item, or `404`;
+  - any other method is `405`, and any other path `404`.
+
+  Each change is one version of its item, counted from 1, and one observation of
+  the stream the deployment names the machine the `inbound` of, under the item
+  and that version. The answer's entity tag is the version.
+
+  What a request is worked out in is empty again before the run ends, so a
+  request that changed no item leaves the state it found.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="register">
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="put_outcome"/>
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <sce:import kind="enum" src="sce:std/json/json_read.scxml" as="json_read"/>
+  <sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>
+  <sce:import kind="event-schema" src="sce:std/http/http_request.scxml" as="HttpRequest"/>
+  <sce:import kind="event-schema" src="sce:std/http/http_answer.scxml" as="HttpAnswer"/>
+  <sce:import kind="event-schema" src="register_item.scxml" as="Item"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="ItemChanged"/>
+  <datamodel>
+    <data id="items" sce:type="map&lt;string[32], record:Item&gt;[register_items=8]"/>
+
+    <!-- What one request is worked out in. -->
+    <data id="name" sce:type="string[32]" expr="''"/>
+    <data id="item" sce:type="record:Item">
+      <sce:set name="state" expr="''"/>
+      <sce:set name="version" expr="0"/>
+    </data>
+    <data id="state" sce:type="string[16]" expr="''"/>
+    <data id="tag" sce:type="string[16]" expr="''"/>
+    <data id="met" sce:type="bool" expr="true"/>
+    <data id="put" sce:type="enum:put_outcome" expr="put_outcome.inserted"/>
+    <data id="status" sce:type="uint16" expr="0"/>
+    <data id="path" sce:type="list&lt;string[json_name=256]&gt;[16]"/>
+    <data id="node" sce:type="record:JsonNode">
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </data>
+    <data id="shown" sce:type="list&lt;record:JsonNode&gt;[3]"/>
+  </datamodel>
+
+  <state id="serving">
+    <transition event="service.request.http" type="internal">
+      <assign location="status" expr="404"/>
+      <if cond="len(_event.data.path) === 2 &amp;&amp; _event.data.path[0] === 'items' &amp;&amp; len(_event.data.path[1]) &lt;= 32">
+        <assign location="name" expr="_event.data.path[1]"/>
+        <if cond="has(items, name)">
+          <assign location="item" expr="items[name]"/>
+        </if>
+        <if cond="_event.data.method === 'GET'">
+          <if cond="item.version &gt; 0">
+            <assign location="status" expr="200"/>
+          </if>
+        <elseif cond="_event.data.method === 'PUT'"/>
+          <!-- The state the body gives, the empty text where it gives none. -->
+          <foreach array="_event.data.body" item="each">
+            <if cond="len(each.path) === 1 &amp;&amp; each.path[0] === 'state' &amp;&amp; each.kind === json_kind.text &amp;&amp; len(each.text) &lt;= 16">
+              <assign location="state" expr="each.text"/>
+            </if>
+          </foreach>
+          <!-- An `If-Match` is met by the version the item has, and by `*` where
+               it is there at all. -->
+          <if cond="len(_event.data.if_match) &gt; 0">
+            <assign location="met" expr="false"/>
+            <assign location="tag" expr="'&quot;' + item.version + '&quot;'"/>
+            <foreach array="_event.data.if_match" item="named">
+              <if cond="item.version &gt; 0 &amp;&amp; (named === tag || named === '*')">
+                <assign location="met" expr="true"/>
+              </if>
+            </foreach>
+          </if>
+          <if cond="_event.data.body_read !== json_read.complete || state === ''">
+            <assign location="status" expr="400"/>
+          <elseif cond="!met"/>
+            <assign location="status" expr="412"/>
+          <elseif cond="item.state === state"/>
+            <assign location="status" expr="200"/>
+          <else/>
+            <assign location="item.state" expr="state"/>
+            <assign location="item.version" expr="item.version + 1"/>
+            <sce:put target="items" key="name" expr="item" outcome="put"/>
+            <if cond="put === put_outcome.full">
+              <assign location="status" expr="507"/>
+            <else/>
+              <assign location="status" expr="item.version === 1 ? 201 : 200"/>
+              <assign location="tag" expr="'' + item.version"/>
+              <send type="sce:journal" event="tracker.item_changed" sce:origin="name" sce:version="tag">
+                <param name="item" expr="name"/>
+                <param name="state" expr="item.state"/>
+                <param name="at" expr="_event.data.at"/>
+              </send>
+            </if>
+          </if>
+        <else/>
+          <assign location="status" expr="405"/>
+        </if>
+      </if>
+
+      <!-- The item as the answer's body, `{"item": ..., "state": ...}`. -->
+      <if cond="status === 200 || status === 201">
+        <assign location="tag" expr="'&quot;' + item.version + '&quot;'"/>
+        <sce:append target="shown" expr="node"/>
+        <sce:append target="path" expr="'item'"/>
+        <assign location="node.path" expr="path"/>
+        <assign location="node.kind" expr="json_kind.text"/>
+        <assign location="node.text" expr="name"/>
+        <sce:append target="shown" expr="node"/>
+        <sce:clear target="path"/>
+        <sce:append target="path" expr="'state'"/>
+        <assign location="node.path" expr="path"/>
+        <assign location="node.text" expr="item.state"/>
+        <sce:append target="shown" expr="node"/>
+        <send target="#requester" event="service.response.http">
+          <param name="status" expr="status"/>
+          <param name="entity_tag" expr="tag"/>
+          <param name="media_type" expr="'application/json'"/>
+          <param name="body" expr="shown"/>
+        </send>
+      <else/>
+        <send target="#requester" event="service.response.http">
+          <param name="status" expr="status"/>
+          <param name="body" expr="shown"/>
+        </send>
+      </if>
+
+      <assign location="name" expr="''"/>
+      <assign location="item.state" expr="''"/>
+      <assign location="item.version" expr="0"/>
+      <assign location="state" expr="''"/>
+      <assign location="tag" expr="''"/>
+      <assign location="met" expr="true"/>
+      <assign location="put" expr="put_outcome.inserted"/>
+      <assign location="status" expr="0"/>
+      <sce:clear target="path"/>
+      <assign location="node.path" expr="path"/>
+      <assign location="node.kind" expr="json_kind.object"/>
+      <assign location="node.text" expr="''"/>
+      <sce:clear target="shown"/>
+    </transition>
+  </state>
+</scxml>

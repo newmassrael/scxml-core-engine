@@ -20,7 +20,7 @@ use sce_server_suite::ledger::key_data;
 use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::pulling::{
     compacting, cursor_at, is_entry_of, log_of, read_cursor_of, read_stream, whole_state, CHANGES,
-    COMPACT_AFTER, PAGE, PULL, PULLER,
+    COMPACT_AFTER, PAGE, PULL, PULLER, STREAM,
 };
 use sce_server_suite::scratch::Scratch;
 
@@ -88,7 +88,7 @@ fn a_cursor_the_source_no_longer_serves_reads_the_whole_state_again() {
 
     let file = SqliteStore::open(scratch.store()).expect("the store the server kept");
     let sessions = file.of_machine(PULLER);
-    let stream = read_stream(&file).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let stream = read_stream(&file, STREAM).unwrap_or_else(|error| panic!("{error}; {summary}"));
     let read_before = usize::try_from(COMPACT_AFTER).unwrap_or(usize::MAX) * PAGE;
     for session in 0..SESSIONS {
         let key = format!("k{session}");

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -170,8 +170,10 @@ pub struct ServerProcess {
 }
 
 struct Running {
-    /// The address the client reaches, as the declaration names it: the first.
-    listen: &'static str,
+    /// The address the client reaches, as the declaration names it, for a server that has one.
+    listen: Option<&'static str>,
+    /// Each address the server took, by the `listen` of its declaration, once it said it serves.
+    taken: OnceLock<Vec<(String, SocketAddr)>>,
     child: Child,
     input: ChildStdin,
     client: Client,
@@ -215,6 +217,7 @@ impl ServerProcess {
         Ok(ServerProcess {
             running: Some(Running {
                 listen: asked_on(options.program.declared),
+                taken: OnceLock::new(),
                 child,
                 input,
                 client,
@@ -276,8 +279,11 @@ impl ServerProcess {
                     report: Report::Ready { taken },
                     ..
                 }) => {
-                    self.client()
-                        .reach(taken_for(self.running().listen, &taken)?);
+                    if let Some(listen) = self.running().listen {
+                        self.client().reach(taken_for(listen, &taken)?);
+                    }
+                    // A server says once that it serves.
+                    let _ = self.running().taken.set(taken);
                     return Ok(before);
                 }
                 Some(other) => before.push(other),
@@ -294,6 +300,17 @@ impl ServerProcess {
                 ));
             }
         }
+    }
+
+    /// Where the server took the address its declaration names `listen`, for a client that is not
+    /// this handle's. It has to have said that it serves ([`Self::await_ready`]).
+    pub fn address(&self, listen: &str) -> Result<SocketAddr, String> {
+        let taken = self
+            .running()
+            .taken
+            .get()
+            .ok_or("the server has not said that it serves")?;
+        taken_for(listen, taken)
     }
 
     /// Kill the server with `SIGKILL` (on Unix; the process is terminated at once elsewhere): its
