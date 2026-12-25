@@ -625,8 +625,9 @@ const CONTRADICTIONS: [(&str, &[&str]); 7] = [
     (
         "codec_repeat_flag_aligned_group",
         &[
-            "cursor.settle(",
-            ".and_then(|_s| ::sce_forge_runtime::codec::Aligned::new(links, _s)",
+            "cursor.require(weights, CodecError::PresentIfMismatch)",
+            ".and_then(|_s| cursor.require(::sce_forge_runtime::codec::Aligned::new(links, _s), \
+             CodecError::InconsistentSource))",
         ],
     ),
     (
@@ -700,6 +701,136 @@ fn a_contradiction_of_the_gates_is_recorded_in_the_reader() {
         "codec_variant_peek_basic records an undeclared tag in fewer than its eager \
          and its view read:\n{code}"
     );
+}
+
+/// Codecs whose reads make a list, or what is refined of one, by a
+/// construction that can refuse, and the constructions each makes: a list
+/// always there, one that may be absent, one of one entry or more held to a
+/// law, one held to a law after a gate, a chain placed at the entry a gate
+/// asks for, a chain refined to the kinds it holds, and two lists of one count.
+const LISTS_MADE: [(&str, &[&str]); 8] = [
+    ("codec_tlv_chain_basic", &["Bounded::new("]),
+    ("codec_repeat_basic", &["Bounded::new("]),
+    ("codec_zenoh_msg_put", &["Bounded::new("]),
+    (
+        "codec_chain_prev_carrier",
+        &[
+            "NonEmptyListView::scanned(",
+            "Bounded::new(",
+            "_law.lawful(",
+        ],
+    ),
+    ("codec_chain_prev_gated", &["Bounded::new(", "_law.lawful("]),
+    ("codec_chain_has_marker", &["place_noted::<"]),
+    ("codec_chain_has_envelope", &["Chain::from_scan("]),
+    ("codec_repeat_flag_aligned_group", &["Aligned::new("]),
+];
+
+/// Every construction that makes a list, or refines one, in a read; a bound is
+/// put on a byte string and on a text as well ([`lists_made`]).
+const LIST_CONSTRUCTIONS: [&str; 8] = [
+    "Bounded::new(",
+    "NonEmptyListView::scanned(",
+    "_law.lawful(",
+    "place_noted::<",
+    "place_first::<",
+    "Chain::from_scan(",
+    "Chain::new(",
+    "Aligned::new(",
+];
+
+/// What a bound is put on that is no list: a byte string and a text, each an
+/// address and a length of its own (docs/adr/0128, amendment of 2026-12-26,
+/// "What stays settled").
+const BOUNDED_NO_LIST: [&str; 2] = [
+    "Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(",
+    "Bounded::new(::sce_forge_runtime::codec::FrameText::new(",
+];
+
+/// Each place in `text` where `construction` makes a list, as the text from it
+/// on.
+fn lists_made<'t>(text: &'t str, construction: &'t str) -> impl Iterator<Item = &'t str> {
+    text.match_indices(construction)
+        .map(move |(at, _)| &text[at..])
+        .filter(|made| BOUNDED_NO_LIST.iter().all(|other| !made.starts_with(other)))
+}
+
+/// Where the call that opens at the first `(` of `text` ends, past its `)`.
+fn call_end(text: &str) -> usize {
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("a call does not close:\n{text}")
+}
+
+/// A list a read makes is in no `Result` on its way to its field
+/// (docs/adr/0128, amendment of 2026-12-26). A `Result` of a list and a
+/// `CodecError` is told apart by the address of the list's bytes and writes the
+/// error's one byte over their length, so a compiler that takes the value
+/// apart stores the length of every list in pieces. Each construction answers an
+/// `Option`, handed to the reader that records its refusal
+/// (`SceReader::require`), and no read makes a `Result` of what it answers or
+/// settles one.
+///
+/// Turns red where a construction of a list is given `.ok_or(..)` or
+/// `.map_err(..)`, or is settled (`cursor.settle(..)`).
+#[test]
+fn a_list_a_read_makes_is_held_in_no_result() {
+    for (name, makes) in LISTS_MADE {
+        let code = rust_of(name);
+        let reads: Vec<String> = ["read", "read_into", "read_with", "read_into_with"]
+            .into_iter()
+            .flat_map(|fun| bodies(&code, fun))
+            .map(|body| body.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        for construction in makes {
+            assert!(
+                reads
+                    .iter()
+                    .any(|body| body.match_indices("cursor.require(").any(|(at, _)| {
+                        let call = &body[at..];
+                        lists_made(&call[..call_end(call)], construction)
+                            .next()
+                            .is_some()
+                    })),
+                "{name} hands its reader no `{construction}`:\n{}",
+                reads.join("\n")
+            );
+        }
+        for body in &reads {
+            for (at, _) in body.match_indices("cursor.settle(") {
+                let call = &body[at..];
+                let call = &call[..call_end(call)];
+                for construction in LIST_CONSTRUCTIONS {
+                    assert!(
+                        lists_made(call, construction).next().is_none(),
+                        "{name} settles a `Result` of a list: {call}"
+                    );
+                }
+            }
+            for construction in LIST_CONSTRUCTIONS {
+                for made in lists_made(body, construction) {
+                    let after = &made[call_end(made)..];
+                    for result in [".ok_or(", ".map_err("] {
+                        assert!(
+                            !after.starts_with(result),
+                            "{name} makes a `Result` of what `{construction}` answers:\n{body}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A walk reads each entry with the view's total read, inlined, and tests no

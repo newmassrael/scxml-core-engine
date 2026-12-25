@@ -295,6 +295,29 @@ impl<'a> SceReader<'a> {
         self.settle(result)
     }
 
+    /// `value`, or none with `refused` recorded where there is none: what a
+    /// construction that can refuse answers, its refusal said once, in this
+    /// reader, and not carried beside its value.
+    ///
+    /// It is how a read holds a list a view reads in place, and what is made
+    /// of one. A list is the address of its bytes, their length and a count,
+    /// and a `Result` of one is no larger: it says which it is by the address,
+    /// and writes the one byte of a `CodecError` over the length after it. A
+    /// compiler that takes such a value apart takes the length apart too, as
+    /// the byte and the rest of it, and stores, loads and moves it in pieces
+    /// wherever it goes, which a downstream consumer's listing showed of the
+    /// chains of its views. An `Option` writes nothing over the value
+    /// it does not hold (docs/adr/0128, amendment of 2026-12-26).
+    ///
+    /// Held in place, so the value is moved nowhere for the test.
+    #[inline(always)]
+    pub fn require<T>(&mut self, value: Option<T>, refused: CodecError) -> Option<T> {
+        if value.is_none() {
+            self.fail(refused);
+        }
+        value
+    }
+
     /// The value of `result` a storing decode holds: past a capacity, the zero
     /// of its type with the capacity noted and the reads going on; any other
     /// refusal recorded as [`Self::settle`] records it.
@@ -1012,6 +1035,31 @@ mod tests {
         assert_eq!(r.verdict(), Err(CodecError::CapacityExceeded));
         r.fail(CodecError::LengthOutOfRange);
         assert_eq!(r.verdict(), Err(CodecError::LengthOutOfRange));
+    }
+
+    /// A required value is itself, and one not there is its refusal recorded in
+    /// the reader and nothing in its place, whatever was refused before it
+    /// (docs/adr/0128, amendment of 2026-12-26).
+    ///
+    /// Turns red where `require` records a refusal of a value that is there,
+    /// records none of one that is not, or puts a refusal in place of the
+    /// frame's first.
+    #[test]
+    fn a_required_value_is_itself_and_one_not_there_is_the_refusal_recorded() {
+        let bytes = [1u8, 2];
+        let mut r = SceReader::new(&bytes);
+        assert_eq!(
+            r.require(Some(&bytes[1..]), CodecError::TooManyElements),
+            Some(&[2u8][..])
+        );
+        assert!(r.clean());
+        assert_eq!(r.remaining(), 2);
+        assert_eq!(r.require(None::<&[u8]>, CodecError::TooManyElements), None);
+        assert_eq!(r.remaining(), 0);
+        assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
+        assert_eq!(r.require(None::<u8>, CodecError::PresentIfMismatch), None);
+        assert_eq!(r.require(Some(7u8), CodecError::PresentIfMismatch), Some(7));
+        assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
     }
 
     #[test]

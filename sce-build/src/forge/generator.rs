@@ -16330,23 +16330,25 @@ fn rust_group_storage(
         // kind. A view of a bare entry's chain holds it over its bytes, so it
         // reads the others without the named entry. The gates the decode
         // tested say which, so no construction fails on a frame the reader
-        // read whole; each is still a `Result`, whose refusal the frame's
-        // reader records ([`rust_arm_made`]), so the decode stays total
-        // (docs/adr/0128).
-        let chain_built = |f: &CodecField, arm: &GroupArm, view: bool| -> String {
+        // read whole; each is still an `Option` whose refusal the frame's
+        // reader records where there is none (`SceReader::require`), so the
+        // decode stays total and the chain is held in no `Result`, which would
+        // write its refusal over the length of the list's bytes
+        // (docs/adr/0128, amendment of 2026-12-26).
+        let chain_built = |f: &CodecField, arm: &GroupArm, view: bool| -> RustArmElement {
+            let name = acc(f);
             let local = codec_field_decode_local(&f.id, l.lang);
             let bound = rust_bound_most(crate::forge::codec_totality::list_bound(f, &m.fields));
-            // A construction `make` of the list the chain was read as: a gated
-            // chain's local holds the list where the arm says it is present.
+            // The construction `make` of the list the chain was read as: a
+            // gated chain's local holds the list where the arm says it is
+            // present, and none there is the same refusal.
             let from_list = |make: &dyn Fn(&str) -> String| -> String {
-                if f.present_if.is_some() {
-                    format!(
-                        "{local}.ok_or(CodecError::PresentIfMismatch).and_then(|_l| {})",
-                        make("_l.into_inner()")
-                    )
+                let made = if f.present_if.is_some() {
+                    format!("{local}.and_then(|_l| {})", make("_l.into_inner()"))
                 } else {
                     make(&format!("{local}.into_inner()"))
-                }
+                };
+                format!("cursor.require({made}, CodecError::PresentIfMismatch)")
             };
             let bare = group.member_is_bare();
             let (held, _) = group.kinds_in(arm);
@@ -16357,17 +16359,16 @@ fn rust_group_storage(
             let noted = chain_has_values(&m.fields, &f.id).len();
             if bare && !held.is_empty() {
                 let key = key_type(&struct_name, &f.id, held[0]);
-                return from_list(&|list: &str| {
+                let made = from_list(&|list: &str| {
                     if view {
                         format!(
-                            "{RUNTIME_CODEC}::place_noted::<_, {key}, {bound}, {noted}>({list}, &{notes}).map_err(|_| CodecError::PresentIfMismatch)"
+                            "{RUNTIME_CODEC}::place_noted::<_, {key}, {bound}, {noted}>({list}, &{notes}).ok()"
                         )
                     } else {
-                        format!(
-                            "{RUNTIME_CODEC}::place_first::<_, {key}, {bound}>({list}).map_err(|_| CodecError::PresentIfMismatch)"
-                        )
+                        format!("{RUNTIME_CODEC}::place_first::<_, {key}, {bound}>({list}).ok()")
                     }
                 });
+                return RustArmElement::Made { name, made };
             }
             let refined = |list: &str| {
                 if view {
@@ -16376,22 +16377,26 @@ fn rust_group_storage(
                     } else {
                         list.to_string()
                     };
-                    format!(
-                        "{RUNTIME_CODEC}::Chain::from_scan({list}, &{notes}).ok_or(CodecError::PresentIfMismatch)"
-                    )
+                    format!("{RUNTIME_CODEC}::Chain::from_scan({list}, &{notes})")
                 } else {
-                    format!(
-                        "{RUNTIME_CODEC}::Chain::new({list}).ok_or(CodecError::PresentIfMismatch)"
-                    )
+                    format!("{RUNTIME_CODEC}::Chain::new({list})")
                 }
             };
             if chain_optional_in(group, f, arm) {
-                format!(
-                    "{local}.map(|_l| {}).transpose()",
-                    refined("_l.into_inner()")
-                )
+                // The arm holds the `Option` the construction answers: a chain
+                // that is there and refused is recorded, and absent in the arm.
+                RustArmElement::Value {
+                    name,
+                    value: format!(
+                        "{local}.and_then(|_l| cursor.require({}, CodecError::PresentIfMismatch))",
+                        refined("_l.into_inner()")
+                    ),
+                }
             } else {
-                from_list(&refined)
+                RustArmElement::Made {
+                    name,
+                    made: from_list(&refined),
+                }
             }
         };
         // Each element of an arm as the arm is built of it: its name in the
@@ -16402,16 +16407,13 @@ fn rust_group_storage(
                 .map(|f| {
                     let local = codec_field_decode_local(&f.id, l.lang);
                     if holds_chain(group, f) {
-                        RustArmElement::Made {
-                            name: acc(f),
-                            made: chain_built(f, arm.0, view),
-                        }
+                        chain_built(f, arm.0, view)
                     } else if let Some(second) = second_in(arm.0, f) {
                         // The one count read both lists, and the gate the second.
                         RustArmElement::Made {
                             name: held_name(arm.0, f),
                             made: format!(
-                                "{}.ok_or(CodecError::PresentIfMismatch).and_then(|_s| {RUNTIME_CODEC}::Aligned::new({local}, _s).ok_or(CodecError::InconsistentSource))",
+                                "cursor.require({}, CodecError::PresentIfMismatch).and_then(|_s| cursor.require({RUNTIME_CODEC}::Aligned::new({local}, _s), CodecError::InconsistentSource))",
                                 codec_field_decode_local(&second.id, l.lang),
                             ),
                         }
@@ -16430,7 +16432,8 @@ fn rust_group_storage(
                 .collect()
         };
         // Whether an arm is made of a construction: then every arm, and the
-        // value of no arm, is a `Result` the frame's reader settles.
+        // value of no arm, is an `Option`, none where a construction refused,
+        // which the frame's reader has recorded.
         let made = arms.iter().any(|arm| {
             elements(arm, false)
                 .iter()
@@ -16445,7 +16448,7 @@ fn rust_group_storage(
         // (docs/adr/0201), as a variant's tag of an arm left out is.
         let not_built = rust_arm_not_built(made);
         let assign_in = |view: bool| -> String {
-            let none = if made { "Ok(None)" } else { "None" };
+            let none = if made { "Some(None)" } else { "None" };
             let otherwise = if group.unbuilt.is_empty() {
                 optional.then_some(none)
             } else {
@@ -16455,7 +16458,7 @@ fn rust_group_storage(
                 rust_arm_made(&arm.2, &elements(arm, view), optional, made)
             });
             if made {
-                format!("cursor.settle({select})")
+                format!("Option::unwrap_or_default({select})")
             } else {
                 select
             }
@@ -17522,12 +17525,12 @@ const RUST_ARM_NOT_HELD: &str = "cursor.fail(CodecError::PresentIfMismatch)";
 
 /// The value of a group whose gates select an arm this build leaves out
 /// (docs/adr/0201): the refusal a variant's tag of an arm left out has
-/// (docs/adr/0072), as the `Result` an arm made of a construction is, or
-/// recorded on the frame's reader beside the group's default, which no
+/// (docs/adr/0072), recorded on the frame's reader beside no arm, where the
+/// arms are made of a construction, or beside the group's default, which no
 /// caller sees past the refusal.
 fn rust_arm_not_built(made: bool) -> &'static str {
     if made {
-        "Err(CodecError::VariantArmNotBuilt)"
+        "cursor.require(None, CodecError::VariantArmNotBuilt)"
     } else {
         "{ cursor.fail(CodecError::VariantArmNotBuilt); Default::default() }"
     }
@@ -17667,8 +17670,9 @@ fn bounded_list(ty: &str) -> String {
 
 /// An element of an arm of a group as a Rust decode builds the arm of it
 /// ([`rust_group_storage`]): a value it is set to, or a construction that
-/// answers `Result<_, CodecError>` and holds on every frame the reader read
-/// whole, the gates having been read off the same frame.
+/// answers an `Option`, its refusal recorded in the frame's reader where it is
+/// none, and holds on every frame the reader read whole, the gates having been
+/// read off the same frame.
 enum RustArmElement {
     /// The element's name in the arm and the value it is set to.
     Value { name: String, value: String },
@@ -17678,16 +17682,17 @@ enum RustArmElement {
 
 /// The arm whose path is `path` built of `elements`, in `Some` where the group
 /// is `optional`, as a total decode reads it (docs/adr/0128). Where
-/// `in_result` (some arm of the group is made of a construction) it is a
-/// `Result` that holds the arm: each construction taken in order where those
-/// before it held, and the first refusal answered. The caller settles that
-/// `Result` in the frame's reader, so no construction is answered with `?`
-/// and none panics. Otherwise it is the arm itself.
+/// `in_option` (some arm of the group is made of a construction) it is an
+/// `Option` that holds the arm: each construction taken in order where those
+/// before it held, and none where one refused, which that one has recorded in
+/// the frame's reader. The caller takes the group's default for none, so no
+/// construction is answered with `?` and none panics. Otherwise it is the arm
+/// itself.
 fn rust_arm_made(
     path: &str,
     elements: &[RustArmElement],
     optional: bool,
-    in_result: bool,
+    in_option: bool,
 ) -> String {
     let mut fields: Vec<String> = Vec::new();
     let mut steps: Vec<(String, &str)> = Vec::new();
@@ -17708,7 +17713,7 @@ fn rust_arm_made(
         literal
     };
     match steps.split_last() {
-        None if in_result => format!("Ok({literal})"),
+        None if in_option => format!("Some({literal})"),
         None => literal,
         Some(((binding, last), before)) => before.iter().rev().fold(
             format!("{last}.map(|{binding}| {literal})"),

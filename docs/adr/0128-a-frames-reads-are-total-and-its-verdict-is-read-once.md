@@ -17,6 +17,8 @@
 - Amended by: ADR 0227, amendment of 2026-12-13: a view that holds a body it reads where it stands is read by one
   body, its read into place, and its value read is that read into its default; an arm the place does not hold is made
   holding its body's default and read into (section 4).
+- Amended 2026-12-26 (section "Amendment, 2026-12-26"): a list a read makes is held in no `Result`; its construction
+  answers an `Option` whose refusal the reader records (sections 1 and 3).
 - Requested by: a downstream bare-metal consumer, 2026-11-25.
 
 ## Context
@@ -54,8 +56,9 @@ success.
 
 A step that can refuse and is not a read (`Bounded::new`, an enum's `from_underlying`, a UTF-8 check, a narrowing of
 a length) is settled into the reader (`settle`, `settle_with`): its value, or its type's zero with the refusal
-recorded. A refusal a decode states itself (a count past its bound, a chain cut short, an arm the build leaves out) is
-recorded (`fail`); the failure table's statement for Rust is that call (`CodecFailure::raise_stmt`).
+recorded. One that makes a list, or refines one, is required of the reader (`require`, amendment of 2026-12-26). A
+refusal a decode states itself (a count past its bound, a chain cut short, an arm the build leaves out) is recorded
+(`fail`); the failure table's statement for Rust is that call (`CodecFailure::raise_stmt`).
 
 ### 2. The verdict is read once
 
@@ -85,9 +88,9 @@ refused. A list's fill answers its capacity to the list it fills (`Bounded::refi
 the reader holds that answer. A group whose construction relies on what the gates the reads found (`Chain::new(..)`,
 `Aligned::new(..)`) is built only on a frame read with no refusal and no capacity (`cursor.clean()`), as it was built
 only with no capacity before: a total read gives such a construction no input its type does not describe. The
-construction is still a `Result`, settled in the reader, and a branch the gates leave no frame to take (an arm that does
-not hold what they read, a chain read again that lacks the kinds it was read with) records `PresentIfMismatch`
-(`fail`), so no panic path is added and no `?` either.
+construction still answers whether it holds, and the reader records where it does not (`require`), and a branch the
+gates leave no frame to take (an arm that does not hold what they read, a chain read again that lacks the kinds it was
+read with) records `PresentIfMismatch` (`fail`), so no panic path is added and no `?` either.
 
 ### 4. A view is built once as a value, and its walk reads with the same total read
 
@@ -150,3 +153,32 @@ than the wire named. `SceReader::within` takes the length in its field's own int
 (the byte count it names, or none for a negative one), and the reader refuses a length the target cannot hold as
 `LengthOutOfRange`. Where `usize` is 64 bits wide and the field unsigned, the test folds away; the generated read
 is `cursor.within(len, ..)` with no conversion.
+
+## Amendment, 2026-12-26: a list is held in no `Result`
+
+The same consumer read in its x86_64 listings that the reads of its views store one word of each chain in four pieces,
+two of one byte, one of two and one of four. Read against the generated text, the word is each time the length of the
+list's bytes, and what splits it is the `Result` the list was made through. A `Result<Bounded<ListView>, CodecError>`
+is as large as the list: it is told apart by the address of the list's bytes, which is never null, and an error is
+written as one byte over the word after the address, the length. A compiler that takes the value apart into its words
+takes that one apart into the byte an error would be and the rest, and once it is apart it is stored, loaded and moved
+so, wherever the read hands it: the word is `settle(Bounded::new(..).ok_or(..))`'s where the view holds the list, and
+where a group refines it, the `Result`s of `Chain::from_scan` and of the arm split words of their own. 17 words of the
+smallest of its three images are stored so, each at about 30 bytes where one store takes 4 to 8 (counted in the
+listing).
+
+- **`SceReader::require(value, refused)`** answers the `Option` it is handed, and records `refused` in the reader where
+  it is none. An `Option` of a list writes nothing where the list is not, so no word of it is ever two. It is held in
+  place.
+- **Every construction of a list, or of what is refined of one, is required and never settled:** `Bounded::new`,
+  `NonEmptyListView::scanned`, `Judging::lawful`, `Chain::from_scan`, `Chain::new`, `place_noted`, `place_first` and
+  `Aligned::new`. A gated list is the `Option` its construction answers, which is what its field holds; one always
+  there is that or its type's default. A group's arm is an `Option` of the arm, none where a construction in it
+  refused, and the group is that or its default. A chain an arm may be without is absent in the arm where it was
+  refused.
+- **What stays settled, and why.** A byte string and a text are an address and a length too, and are settled: in the
+  same listings each is handed on as the pair and no word of one is split. A number, an enum's value and a length are
+  one word or less, whose `Result` holds the error beside it. The `Result` of a list filled in place holds no list.
+- **What does not change.** A frame is accepted, refused, and refused for the same reason, as before: the first refusal
+  recorded is the frame's, and a construction the gates make hold refuses no frame. What a refused read left in a
+  group is not to be read, as before.

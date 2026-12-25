@@ -1118,9 +1118,11 @@ impl ViewList<'_> {
     /// constructor. The scan has refused an entry past the bound already, with
     /// the error the eager decode gives, and a chain closed by an entry flag
     /// with no entry as short (R7), so the constructor's refusal is never
-    /// reached on a frame read whole. The constructors are one chain, a
-    /// `Result` the field's value settles in the frame's reader
-    /// ([`Self::value`]).
+    /// reached on a frame read whole. Each constructor answers an `Option`, and
+    /// the frame's reader records the refusal of the one that answers none
+    /// (`SceReader::require`), so the list is held in no `Result`: one writes its
+    /// refusal over the length of the list's bytes, which the compiler then
+    /// stores in pieces (docs/adr/0128, amendment of 2026-12-26).
     fn build(&self) -> String {
         let list = format!("ListView::new(_rest, _count, [{}])", self.start_args());
         // An always-present list of one entry or more is its first entry and
@@ -1129,10 +1131,10 @@ impl ViewList<'_> {
         // so no entry is read again (docs/adr/0180, D6).
         let bounded = if self.headed() {
             format!(
-                "{RUNTIME_CODEC}::NonEmptyListView::scanned({list}, _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements))"
+                "cursor.require({RUNTIME_CODEC}::NonEmptyListView::scanned({list}, _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements))"
             )
         } else {
-            format!("Bounded::new({list}).ok_or(CodecError::TooManyElements)")
+            format!("cursor.require(Bounded::new({list}), CodecError::TooManyElements)")
         };
         // Each entry the scan read was read under the start, so the list follows
         // its law and this refusal is never reached either (docs/adr/0065 §6 R8).
@@ -1140,26 +1142,26 @@ impl ViewList<'_> {
         // law from that judgement and not read again.
         match self.law {
             Some(_) => format!(
-                "{bounded}.and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch))"
+                "{bounded}.and_then(|_l| cursor.require(_law.lawful(_l), CodecError::PresentIfMismatch))"
             ),
             None => bounded,
         }
     }
 
-    /// The field's value, from `build`, as the field holds it, settled in the
-    /// frame's reader (docs/adr/0128): on a frame that failed it is the
-    /// field's default, and the reader keeps the first refusal.
+    /// The field's value, from `build`, as the field holds it (docs/adr/0128):
+    /// on a frame that failed it is the field's default, and the reader keeps
+    /// the first refusal.
     ///
-    /// A gated list is settled as the `Option` the field holds, whose default
-    /// is the absent list: a gated list of one entry or more is a `ListView`
-    /// held to that fewest ([`list_type`]), which has no default of its own,
-    /// so settling the list itself would ask the build for one.
+    /// A gated list is the `Option` the field holds, as `build` answers it: the
+    /// absent list where a constructor refused. A gated list of one entry or
+    /// more is a `ListView` held to that fewest ([`list_type`]), which has no
+    /// default of its own, so no default of the list is asked for.
     fn value(&self) -> String {
         let list = self.build();
         if self.field.present_if.is_some() {
-            format!("cursor.settle({list}.map(Some))")
+            list
         } else {
-            format!("cursor.settle({list})")
+            format!("{list}.unwrap_or_default()")
         }
     }
 }
