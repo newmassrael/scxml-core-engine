@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "d444811",
+  "embed_version": "d2d7d31",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 961,
+  "symbol_count": 964,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -395,6 +395,12 @@
       "kind": "function",
       "name": "SCE::JsonText::escaped",
       "signature": "std::string SCE::JsonText::escaped(std::string_view)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
+      "name": "SCE::JsonText::nestsTooDeep",
+      "signature": "bool SCE::JsonText::nestsTooDeep(std::string_view)"
     },
     {
       "header": "common/JsonText.h",
@@ -3169,6 +3175,12 @@
     {
       "header": "saved/SavedJson.h",
       "kind": "function",
+      "name": "SCE::Saved::depthOf",
+      "signature": "std::size_t SCE::Saved::depthOf(const JsonValue &)"
+    },
+    {
+      "header": "saved/SavedJson.h",
+      "kind": "function",
       "name": "SCE::Saved::detail::malformed",
       "signature": "JsonError SCE::Saved::detail::malformed(const std::string &)"
     },
@@ -3195,6 +3207,12 @@
       "kind": "function",
       "name": "SCE::Saved::parseJson",
       "signature": "JsonValue SCE::Saved::parseJson(std::string_view)"
+    },
+    {
+      "header": "saved/SavedJson.h",
+      "kind": "function",
+      "name": "SCE::Saved::parseJsonAround",
+      "signature": "JsonValue SCE::Saved::parseJsonAround(std::string_view, std::size_t)"
     },
     {
       "header": "saved/SavedJson.h",
@@ -3600,7 +3618,9 @@
         "method std::int64_t (const std::string &) const hostInvokeStart",
         "method std::int64_t (const std::string &) const invokeStart",
         "method std::optional<std::string> () const boundSessionId",
-        "method std::string () const toJson"
+        "method std::size_t () const levelsAtMost",
+        "method std::string () const toJson",
+        "method void () const requireReadBack"
       ],
       "name": "SCE::Saved::SavedState"
     },
@@ -5690,7 +5710,8 @@
         "CborUnionEntries",
         "FixedValueMismatch",
         "ChainEntryRefused",
-        "ReadToEndNotLast"
+        "ReadToEndNotLast",
+        "ValueOutOfRange"
       ]
     },
     {
