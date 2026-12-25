@@ -7543,6 +7543,10 @@ and the narrowing, an `<sce:append>` of each element in a `<foreach>`. A
 composed value (a list, a record, an optional value of either) as an operand, or
 two compared, is `expression/unsupported-construct`; it is read through its
 fields, elements and length, and tested against `null` where it may be absent.
+An optional list the payload, a loop's item or a record of either holds is read by
+a test against `null` and, where that test proves it present, by `len(x.value)`,
+an index (`x.value[i]`) and a `<foreach>` over `x.value`, and it is still the type
+of no variable.
 
 The Rust backend reads a composed payload (docs/adr/0086, sections 4 and 6): its
 payload struct holds each field in the machine's own type (`BoundedList<T, N>`,
