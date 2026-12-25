@@ -512,7 +512,9 @@ documents that it sends.
      `sce:std/http/answer.scxml`: the status, the entity tag, the location, the media type and the body.
    - The client is answered once the write that holds the run is durable, never before (SCE_MESH.md section 10.11), so a
      client that has an answer has what it says. A write the store refused, a session past its inbox and a machine that
-     answered nothing within `answer_ms` are `503`.
+     answered nothing within `answer_ms` are `503`. After such a `503` the client does not know whether its request was
+     carried out: a run may still be written after the door gave up waiting. It does not have to know, since a request
+     that comes again meets item 8. A run that changed nothing is answered without a write (item 18).
    - It draws the request's id, 128 bits of the operating system's random source in hexadecimal, which correlates the
      answer as any request's does (`_event.invokeid`).
 3. **A JSON body crosses the door as the list of its nodes, and not as a record of a schema.** D4 said the resources are
@@ -562,8 +564,10 @@ documents that it sends.
 6. **State and facts are one write, and the facts are the difference.** The machine says a fact with `<send
    type="sce:journal" event="..." sce:origin="..." sce:version="...">`: with an origin it is an observation of the
    stream the machine is the `inbound` of, without one a fact of its own journal, as before. It goes the way a pulled
-   page goes, through `Write::observed` in the write of the checkpoint. A request that is refused half way leaves the
-   state it found and says nothing (RFC 7644 section 3.5.2, a patch is atomic).
+   page goes, through `Write::observed` in the write of the checkpoint. It raises nothing in the machine that says it: a
+   fact of a machine's own journal comes back to the machine, which folds it, and an observation is of another system's
+   change, which this machine's state holds already when it says it. A request that is refused half way leaves the state
+   it found and says nothing (RFC 7644 section 3.5.2, a patch is atomic).
    - `sce:std/directory/` holds the facts, named for a directory and not for SCIM, so that another protocol says the
      same: `person_changed` (account, issuer, subject, active), `person_removed`, `group_changed` (group, key, name),
      `group_removed`, `member_added` and `member_removed` (group, account), each with the moment `at` its valid time,
@@ -577,6 +581,12 @@ documents that it sends.
    - A change of an attribute no fact holds is a new version and no fact. The removal of an account is said with the end
      of each of its memberships, each at the new version of its group, and that of a group with the end of each of its
      members, so a follower that keeps memberships alone is right with no rule of its own.
+   - **The facts of one write have an order.** Of what ends, the memberships are said first: `member_removed` before
+     `person_removed` and before `group_removed`. Of what begins they are said last: `person_changed` and
+     `group_changed` before `member_added`. A request that does both, as a replace of a group whose members are partly
+     others, says the group, then the ends, then the beginnings. Within one kind the order is that of the ids, so two
+     runs of one request say one text. So the state a follower holds after any prefix of the entries names no membership
+     of an account or a group it does not know. A scenario checks it at every prefix, not at the last entry alone.
 7. **What the server reads its state from, and what a restart does.** The one session of the pool holds every account
    and group, so a query, an `If-Match` and the uniqueness of a name are read from the state the previous request left,
    in one run. A restart restores the last durable checkpoint, which is also where the stream ends: a request that was
@@ -607,9 +617,10 @@ documents that it sends.
      group. That is how the client removes one member, so the letter would end every membership of a group for one that
      left. A value given to a `remove` of any attribute that holds several names the elements that go; without one, all
      of them go. A scenario holds both.
-   - `add` of what is there already, and `remove` of what is not, succeed and change nothing. A `replace` whose filter
-     matches no element is `noTarget`; an `add` whose filter matches none makes the element the filter describes, which
-     is how a first address of a type is given.
+   - `add` of what is there already, and `remove` of what is not, succeed and change nothing. A `replace` whose path
+     names an attribute the resource has not is an `add` of it (RFC 7644 section 3.5.2.3); a `replace` whose path has a
+     filter that matches no element is `noTarget`, by the same section. An `add` whose filter matches none makes the
+     element the filter describes, which is how a first address of a type is given.
    - A member is an account of this server: a value that names none is `invalidValue`. A group in a group is refused so
      too.
 10. **What is not served is said.** `ServiceProviderConfig` says `supported: true` of `patch`, `filter` and `etag`, and
@@ -637,26 +648,30 @@ documents that it sends.
     none to end. An account made active again gives none back: whoever is behind it joins anew.
 15. **What a request costs, and what must change for a large directory.** Today a write holds a session's whole state.
     By arithmetic, not measured: 16384 accounts of some 1.5 KB and 262144 memberships of some 70 bytes are about 40 MB,
-    written for each request, a `GET` among them. That is right for a few hundred accounts and wrong for the sizes
+    written for each request that changes something. That is right for a few hundred accounts and wrong for the sizes
     above. The remedy is general and not SCIM's: **a table of a session is kept by its rows**. The checkpoint holds the
     state without the tables the deployment names, and the write carries the entries put and removed since the last one,
     in the same transaction, under the same fence and version; a restore reads the rows back in their order. Then a
     patch of one member writes the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever
-    the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership,
-    and writes the small checkpoint. A query for a `userName` is a lookup; one for another attribute reads every account
-    in memory. The rows are a facet of the store, with its layout, its sealed form, its kit and its model, so they have
-    a record of their own.
+    the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership
+    and writes nothing (item 18). A query for a `userName` is a lookup; one for another attribute reads every account in
+    memory. The rows are a facet of the store, with its layout, its sealed form, its kit and its model, so they have a
+    record of their own. That record has a second use beside this one: a session that follows a journal and holds what
+    it folds of it in tables, the accounts and the memberships of this stream among them, writes its whole state for
+    each entry it takes in, by reading and not measured.
 16. **Four landings, each whole by itself.**
     - **8a, the door.** `http_api`, the request, the answer and the nodes, `inbound:`, an observation said by a
       document, and `source: sce:std/...`. *Accepted when*: a protocol written by the fixture deployment as a document
       is served by its generated server; an observation and the state that says it are kept by one write, under the
-      suite's kill points; a client is answered only after it; and each refusal below has its case.
+      suite's kill points; a client is answered only after it; a request that changed nothing is answered with the count
+      of the store's writes unmoved (item 18); and each refusal below has its case.
     - **8b, SCIM.** The documents of `sce:std/scim` and `sce:std/directory`, and a deployment that is `deploy.yaml` and
       a configuration alone. *Accepted when*: the scenarios of step 8 pass, with both forms of a patch, the `remove`
-      with a value, the repeats and races of item 8, the bounds of item 12 and a restart. It serves small directories.
+      with a value, the repeats and races of item 8, the order of item 6 at every prefix, the bounds of item 12 and a
+      restart. It serves small directories.
     - **8c, the revocation** of item 14.
-    - **8d, tables by their rows**, which is what serves the sizes of item 15, with the writes of one patch counted at
-      two sizes of the directory and equal.
+    - **8d, tables by their rows**, which is what serves the sizes of item 15, with the writes of one patch, and those
+      of one entry a following session takes in, each counted at two sizes of the tables and equal.
 17. **What the build refuses**, by name:
     - with a stream (`mesh/deploy-invalid-journal`): `inbound:` beside `pull:`, naming no machine, a machine that is no
       keyed pool or has no `http_api` binding, or one machine for two streams;
@@ -667,8 +682,41 @@ documents that it sends.
       `authenticator` other than `bearer`, a key of the `https` binding that has no meaning here, one address for two
       machines or for both transports, a machine that is no keyed pool, one whose document takes no
       `service.request.http` of the library's record, and any language but Rust.
+18. **A request that changed nothing is answered without a write.** A client of this kind looks an account up before
+    each create, so about half of its requests change nothing, and a write for each would make nothing durable that was
+    not.
+    - **What decides is the checkpoint itself, not the method.** After the run the pool takes the checkpoint as it does
+      for a write and compares the digest of its text, without its number, with that of the last one the store kept.
+      Equal, with no fact, no observation, no revocation, no change of a published value and no envelope for any other
+      peer, nothing is owed to the store, and the answer is released. A `GET` that changed the state is written, and a
+      `PATCH` that did not is not. An answer to the door is in no checkpoint: the endpoint holds it until the write
+      answered, and the exchange that waits for it ends with the process, so a restore has nobody to give it to.
+    - **What moves in a run and is not state.** The moment of the last event, by which an idle session is let go, the
+      metrics and the engine's clock are the process's own and are in no checkpoint. The machine's variables, its
+      configuration, its waiting sends by the moment each is due, and its counters (of starts, of tokens and of the ids
+      it drew) are state and are compared. So a document that keeps something of a request in a variable changed its
+      state; the documents of the library empty what they work in before they answer.
+    - **What of the engine stood in the way.** An endpoint keeps, for each link, a window of the ids it took in and the
+      answers it gave, so that a peer that sends an envelope again is given its answer again; both are in the checkpoint
+      and move with every request. The door draws a new id for each request and sends none again, so its link keeps
+      neither, and what makes a request that comes again harmless is item 8. A send that waits is written as a moment of
+      the wall clock in whole milliseconds, which two readings of the clocks may round to two numbers: a machine with
+      one waiting may be written once more than it had to be, and is never written once too few.
+    - **Why a crash after such an answer loses nothing.** The answer says what the last kept checkpoint holds, and that
+      is what a restart restores. A run whose write failed leaves a state that differs from the kept one, so the next
+      request is not answered from it until a write holds it. The first run of a session after a restore is always
+      written.
+    - **Why no other process's write is missed.** A write is refused to a process whose lease was taken over, and an
+      answer without one asks nobody. So it is given only while the lease has not run out by the server's clock, the
+      clock another process of the store judges it by; past that the run is written, and the fence decides. It is a read
+      under a lease (Gray and Cheriton 1989): it was right at a moment between the request and its answer. What it adds
+      to rest on is what docs/SCE_SERVER_DEPLOY.md section 6 asks for already, that processes which share a store keep
+      their clocks together; two processes of the reference store are on one machine and read one clock.
+    - What it saves is the write. Until the tables are kept by their rows the checkpoint compared is still the whole
+      state, made and digested in memory.
 
-Left open by reading, for whoever runs it against the client:
+Three answers no document of the client settles. They stand as written, and whoever runs it against the client looks at
+them first:
 
 - The answer to a repeated create (item 8). The other reading, `201` with the resource where the body equals what an
   account still at version 1 was made from, contradicts a MUST and is not built.
@@ -723,6 +771,8 @@ Worse, and what pays for each:
 - Andrey Mokhov, Neil Mitchell, Simon Peyton Jones, "Build Systems a la Carte", ICFP 2018.
 - Santiago Torres-Arias et al., "in-toto: Providing farm-to-table guarantees for bits and bytes", USENIX Security 2019;
   SLSA v1.0, Build track; George C. Necula, "Proof-Carrying Code", POPL 1997.
+- Cary G. Gray and David R. Cheriton, "Leases: an efficient fault-tolerant mechanism for distributed file cache
+  consistency", SOSP 1989.
 - Kathleen Fisher and Robert Gruber, "PADS: a domain-specific language for processing ad hoc data", PLDI 2005.
 - RFC 7643 and RFC 7644 (SCIM 2.0).
 - ADR 0107, 0109, 0111, 0112, 0113, 0114, 0169, 0170, 0182, 0212, 0214, 0220, 0226, 0237.
