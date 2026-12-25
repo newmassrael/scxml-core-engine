@@ -1063,7 +1063,9 @@ fn a_suite_that_binds_the_codecs_its_system_port_carries_is_accepted() {
             ("Ping", "frame_types", false),
             ("Envelope", "frame_types", false),
             ("Batch", "frame_types", false),
-            ("Bundle", "frame_types", false)
+            ("Bundle", "frame_types", false),
+            ("Packed", "frame_types", false),
+            ("Parcel", "frame_types", false)
         ]
     );
 }

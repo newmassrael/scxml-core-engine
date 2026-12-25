@@ -25,7 +25,8 @@ use sce_rust_tests::integration::static_datamodel::{
     codec_message_attr_arm, codec_message_attr_body_arm, codec_message_batch_message,
     codec_message_bundle_message, codec_message_configuration, codec_message_envelope_arm,
     codec_message_envelope_message, codec_message_ext_arm, codec_message_frame_arm,
-    codec_message_frame_message, codec_message_mood, codec_message_suite, codec_message_unit_arm,
+    codec_message_frame_message, codec_message_mood, codec_message_packed_message,
+    codec_message_parcel_message, codec_message_suite, codec_message_unit_arm,
 };
 
 type Frame = codec_message_frame_message::CodecMessageFrameMessagePayload<Inline>;
@@ -34,6 +35,8 @@ type Mood = codec_message_mood::CodecMessageMood;
 type Envelope = codec_message_envelope_message::CodecMessageEnvelopeMessagePayload<Inline>;
 type Batch = codec_message_batch_message::CodecMessageBatchMessagePayload<Inline>;
 type Bundle = codec_message_bundle_message::CodecMessageBundleMessagePayload<Inline>;
+type Packed = codec_message_packed_message::CodecMessagePackedMessagePayload<Inline>;
+type Parcel = codec_message_parcel_message::CodecMessageParcelMessagePayload<Inline>;
 use codec_message_attr_arm::CodecMessageAttrArm as AttrArm;
 use codec_message_attr_body_arm::CodecMessageAttrBodyArm as AttrBodyArm;
 use codec_message_envelope_arm::CodecMessageEnvelopeArm as EnvelopeArm;
@@ -61,6 +64,12 @@ const BATCH: &str = "codec_message_batch";
 
 /// The name of the bundle's type in the test log.
 const BUNDLE: &str = "codec_message_bundle";
+
+/// The name of the packed message's type in the test log.
+const PACKED: &str = "codec_message_packed";
+
+/// The name of the parcel's type in the test log.
+const PARCEL: &str = "codec_message_parcel";
 
 /// An envelope of a call: the header 0xE1, the identifier 0x01 with A, S and Z
 /// set, each derived; the sequence 3; the key's scope 5 and its name "hi" of
@@ -103,6 +112,62 @@ const BATCH_OTHER: [u8; 2] = [0x47, 0x02];
 /// item, the identifier 2, holds no chain.
 const BUNDLE_FRAME: [u8; 11] = [
     0x81, 0xA1, 0x05, 0xA3, 0x07, 0x95, 0x54, 0x02, 0xAA, 0xBB, 0x02,
+];
+
+/// The identifier of a packed message, and the octets of its first number, a
+/// variable-length integer of the identifier above has_schema: with has_schema
+/// clear, then with it set. Each is the last or the first identifier of a
+/// length: of one octet and of two, the last of four and the first of five, and
+/// the largest of thirty-one bits.
+const PACKED_IDS: [(u32, &[u8], &[u8]); 7] = [
+    (63, &[0x7E], &[0x7F]),
+    (64, &[0x80, 0x01], &[0x81, 0x01]),
+    (8191, &[0xFE, 0x7F], &[0xFF, 0x7F]),
+    (8192, &[0x80, 0x80, 0x01], &[0x81, 0x80, 0x01]),
+    (
+        (1 << 27) - 1,
+        &[0xFE, 0xFF, 0xFF, 0x7F],
+        &[0xFF, 0xFF, 0xFF, 0x7F],
+    ),
+    (
+        1 << 27,
+        &[0x80, 0x80, 0x80, 0x80, 0x01],
+        &[0x81, 0x80, 0x80, 0x80, 0x01],
+    ),
+    (
+        (1 << 31) - 1,
+        &[0xFE, 0xFF, 0xFF, 0xFF, 0x0F],
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F],
+    ),
+];
+
+/// The schema "hi" of a packed message: its length of one octet, then its two.
+const SCHEMA: [u8; 3] = [0x02, 0x68, 0x69];
+
+/// The serial of a tally that holds no mark, and the octets of its first number,
+/// a QUIC variable-length integer whose highest bit but the two of its length is
+/// Z, clear: the last serial of each length and the first of the next, and the
+/// largest of sixty-one bits.
+const TALLY_SERIALS: [(u64, &[u8]); 7] = [
+    (63, &[0x3F]),
+    (64, &[0x40, 0x40]),
+    (16383, &[0x7F, 0xFF]),
+    (16384, &[0x80, 0x00, 0x40, 0x00]),
+    ((1 << 30) - 1, &[0xBF, 0xFF, 0xFF, 0xFF]),
+    (1 << 30, &[0xC0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00]),
+    (
+        (1 << 61) - 1,
+        &[0xDF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+    ),
+];
+
+/// A parcel of the trailer 9 whose tally holds the serial 5 and two marks, the
+/// codes 5 and 6 of the rank 0. The length says eleven octets: the tally's first
+/// number takes eight, since Z, which the marks set, is its sixty-second bit,
+/// where the serial alone would take one; the first mark takes two, since the
+/// chain sets its Z, the eighth bit, and the last, whose Z is clear, takes one.
+const PARCEL_MARKED: [u8; 13] = [
+    0x0B, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x85, 0x01, 0x06, 0x09,
 ];
 
 /// The system under test on the system port `sut`: it hands the run its
@@ -361,7 +426,8 @@ fn refused(message: &Message) -> String {
 /// reads its envelopes to the end, and a bundle whose attributes read their
 /// tags from a header but the flag their chain writes, is decoded into its
 /// record view and the view is encoded back to the same octets: the codec's
-/// own encode writes every derived bit.
+/// own encode writes every derived bit. The amendment of 2026-12-25 adds the
+/// frame whose headers are variable-length integers.
 #[test]
 fn a_frame_of_derived_flags_round_trips_through_its_record_view() {
     for (type_name, octets) in [
@@ -372,6 +438,7 @@ fn a_frame_of_derived_flags_round_trips_through_its_record_view() {
         (BATCH, BATCH_FRAME.as_slice()),
         (BATCH, BATCH_OTHER.as_slice()),
         (BUNDLE, BUNDLE_FRAME.as_slice()),
+        (PARCEL, PARCEL_MARKED.as_slice()),
     ] {
         let message = decoded_as(type_name, octets);
         assert_eq!(message.type_name(), type_name);
@@ -646,4 +713,167 @@ fn a_batch_whose_carry_is_not_its_last_unit_is_refused() {
     batch.units.as_mut_slice().swap(0, 1);
     let why = refused(&message_of(BATCH, batch));
     assert!(why.contains("ReadToEndNotLast"), "{why}");
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: a carrier of thirty-two bits
+/// written as a variable-length integer is held by the thirty-one its
+/// encoding leaves. At the edge of each length of the integer, with has_schema
+/// clear and set, the octets are read into the identifier and the schema, and
+/// the two the other way: the identifier is written into the carrier with
+/// has_schema clear, and the encode derives has_schema and the length from the
+/// schema.
+#[test]
+fn a_packed_identifier_round_trips_at_the_edge_of_each_length() {
+    for (id, clear, set) in PACKED_IDS {
+        for (octets, schema) in [
+            (clear.to_vec(), None),
+            ([set, SCHEMA.as_slice()].concat(), Some("hi")),
+        ] {
+            let message = decoded_as(PACKED, &octets);
+            let packed = message.value_as::<Packed>().expect("the packed view");
+            assert_eq!(packed.packed_id_id, id, "{octets:02X?}");
+            assert_eq!(
+                packed.schema.as_ref().map(|text| text.as_str()),
+                schema,
+                "{octets:02X?}"
+            );
+            assert_eq!(encoded(&message), octets, "{id}");
+
+            // The value alone, of another frame's schema or none.
+            let mut value = decoded_as(PACKED, &[0x03, 0x02, 0x68, 0x69])
+                .value_as::<Packed>()
+                .expect("the packed view")
+                .clone();
+            value.packed_id_id = id;
+            if schema.is_none() {
+                value.schema = None;
+            }
+            assert_eq!(encoded(&message_of(PACKED, value)), octets, "{id}");
+        }
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: the door refuses an identifier past
+/// the thirty-one bits of its flag, which the type of the view's field admits,
+/// and the codec's decode refuses a first number past the thirty-two bits of
+/// its type, so no bit of a frame is one the view does not hold.
+#[test]
+fn a_packed_identifier_past_its_bits_is_refused_both_ways() {
+    let mut value = decoded_as(PACKED, &[0x7E])
+        .value_as::<Packed>()
+        .expect("the packed view")
+        .clone();
+    value.packed_id_id = 1 << 31;
+    let why = refused(&message_of(PACKED, value));
+    assert!(why.contains("holds more than its codec's bounds"), "{why}");
+
+    let refusal =
+        (codec_message_configuration::CODECS.decode)(PACKED, &[0x80, 0x80, 0x80, 0x80, 0x10])
+            .expect("the packed message is a codec type of the configuration")
+            .expect_err("a number of thirty-three bits is refused");
+    assert!(refusal.contains("VleWidthOverflow"), "{refusal}");
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: a tally's serial is written in the
+/// length its own bits take while Z is clear, and the parcel's length says that
+/// length, at the edge of each length of a QUIC variable-length integer.
+#[test]
+fn a_tally_with_no_mark_round_trips_at_the_edge_of_each_length() {
+    for (serial, number) in TALLY_SERIALS {
+        let length = u8::try_from(number.len()).expect("a length of one octet");
+        let octets = [&[length][..], number, &[0x09]].concat();
+        let message = decoded_as(PARCEL, &octets);
+        let parcel = message.value_as::<Parcel>().expect("the parcel's view");
+        assert_eq!(parcel.tally.header_serial, serial, "{octets:02X?}");
+        assert!(parcel.tally.marks.is_none(), "{octets:02X?}");
+        assert_eq!(parcel.trailer, 9, "{octets:02X?}");
+        assert_eq!(encoded(&message), octets, "{serial}");
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: the length of a number that holds a
+/// derived flag is the length it takes once the flag is set. The value of the
+/// view holds no Z; the encode sets the tally's, its sixty-second bit, and with
+/// it the eight octets the parcel's length counts, and the chain sets the first
+/// mark's, its eighth bit, and with it the mark's second octet.
+#[test]
+fn a_number_is_measured_with_the_flags_its_encoding_derives() {
+    let message = decoded_as(PARCEL, &PARCEL_MARKED);
+    let marked = message
+        .value_as::<Parcel>()
+        .expect("the parcel's view")
+        .clone();
+    assert_eq!(marked.tally.header_serial, 5);
+    let marks = marked
+        .tally
+        .marks
+        .as_ref()
+        .expect("Z announces the chain")
+        .as_slice();
+    let held: Vec<(u8, u8)> = marks
+        .iter()
+        .map(|mark| (mark.header_code, mark.header_rank))
+        .collect();
+    assert_eq!(held, [(5, 0), (6, 0)]);
+
+    // Without its marks the serial takes one octet; each mark swapped, the
+    // one the chain sets Z of is the other.
+    let mut bare = marked.clone();
+    bare.tally.marks = None;
+    assert_eq!(encoded(&message_of(PARCEL, bare)), [0x01, 0x05, 0x09]);
+    let mut swapped = marked.clone();
+    swapped
+        .tally
+        .marks
+        .as_mut()
+        .expect("the chain")
+        .as_mut_slice()
+        .swap(0, 1);
+    assert_eq!(
+        encoded(&message_of(PARCEL, swapped)),
+        [0x0B, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x86, 0x01, 0x05, 0x09]
+    );
+
+    // Every bit of each number: the largest serial with Z set, and the largest
+    // mark with Z set and clear, of three octets either way.
+    let mut full = marked;
+    full.tally.header_serial = (1 << 61) - 1;
+    for mark in full.tally.marks.as_mut().expect("the chain").as_mut_slice() {
+        mark.header_code = 0x7F;
+        mark.header_rank = 0xFF;
+    }
+    let octets = [
+        0x0E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x03, 0xFF, 0xFE, 0x03,
+        0x09,
+    ];
+    let full = message_of(PARCEL, full);
+    assert_eq!(encoded(&full), octets);
+    let read = decoded_as(PARCEL, &octets);
+    let read = read.value_as::<Parcel>().expect("the parcel's view");
+    assert_eq!(read.tally.header_serial, (1 << 61) - 1);
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: the door refuses a serial past the
+/// sixty-one bits of its flag, whose sixty-second bit is Z and whose next two
+/// no QUIC variable-length integer carries, and a code of a mark past seven.
+#[test]
+fn a_serial_or_a_code_past_its_bits_is_refused() {
+    let marked = decoded_as(PARCEL, &PARCEL_MARKED)
+        .value_as::<Parcel>()
+        .expect("the parcel's view")
+        .clone();
+    for serial in [1 << 61, 1 << 62, 1 << 63] {
+        let mut value = marked.clone();
+        value.tally.header_serial = serial;
+        let why = refused(&message_of(PARCEL, value));
+        assert!(
+            why.contains("holds more than its codec's bounds"),
+            "{serial:#x}: {why}"
+        );
+    }
+    let mut value = marked;
+    let marks = value.tally.marks.as_mut().expect("the chain");
+    marks.as_mut_slice()[0].header_code = 0x80;
+    let why = refused(&message_of(PARCEL, value));
+    assert!(why.contains("holds more than its codec's bounds"), "{why}");
 }

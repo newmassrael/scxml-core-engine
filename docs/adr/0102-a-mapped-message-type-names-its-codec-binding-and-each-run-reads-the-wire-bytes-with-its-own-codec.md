@@ -963,3 +963,14 @@ as one the entry's encode takes from the chain, and the entry's encode took only
 size, so the code generated for a chain of entries that end on a flag of a variable-length integer named a member its
 entries do not have, in every language. The flags a parent may set are now the one-bit flags the value presents,
 whatever the size of their carrier.
+
+**Acceptance.** The fixture of `sce-build/tests/fixtures/test_profile/codec_message/` gains a packed message, whose
+first number is a `uint32` `vle` of a flag that gates the schema after it and an identifier of thirty-one bits; and a
+parcel, a tally behind its length, whose first number is a `uint64` `quic-varint` of a serial of sixty-one bits and the
+flag that gates its chain, and whose entries end on the eighth bit of a `uint16` `vle`. The port type carries both,
+both ways, and the suite binds them. `a_codec_is_a_message_type.rs` holds the view of each and, for a fixed size, a
+`vle` and a `quic-varint`, a carrier whose every bit is named held and one with a bit unnamed refused;
+`a_codec_message_crosses_its_door.rs` holds the round trip of each at the edge of each length of its integers, with
+the derived bit clear and set, the length of a tally whose serial alone would be one octet and whose derived bit makes
+it eight, and the refusal of a value past the bits of its flag. The tests of the parser and of the encode plan hold the
+bits a flag may name and the flags a parent may set, for each size.

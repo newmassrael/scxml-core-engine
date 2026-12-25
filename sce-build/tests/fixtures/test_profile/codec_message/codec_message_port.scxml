@@ -5,7 +5,9 @@
      an envelope and a batch of units, whose headers hold flags the encoding
      derives beside flags the value says, and a bundle of items, whose
      attributes read their tags from a header but the flag their chain
-     writes (the amendment of 2026-12-22). -->
+     writes (the amendment of 2026-12-22); and, both ways, a packed message
+     and a parcel, whose flags are bits of variable-length integers (the
+     amendment of 2026-12-25). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="test-port-type" name="codec_message_port">
@@ -14,9 +16,13 @@
   <sce:import kind="codec" src="codec_message_envelope.scxml" as="Envelope"/>
   <sce:import kind="codec" src="codec_message_batch.scxml" as="Batch"/>
   <sce:import kind="codec" src="codec_message_bundle.scxml" as="Bundle"/>
+  <sce:import kind="codec" src="codec_message_packed.scxml" as="Packed"/>
+  <sce:import kind="codec" src="codec_message_parcel.scxml" as="Parcel"/>
   <sce:message type="Frame" direction="inout"/>
   <sce:message type="Ping" direction="out"/>
   <sce:message type="Envelope" direction="inout"/>
   <sce:message type="Batch" direction="inout"/>
   <sce:message type="Bundle" direction="inout"/>
+  <sce:message type="Packed" direction="inout"/>
+  <sce:message type="Parcel" direction="inout"/>
 </scxml>

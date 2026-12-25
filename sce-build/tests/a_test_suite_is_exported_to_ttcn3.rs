@@ -634,7 +634,8 @@ type record codecs_tag {{
 /// module writes none of the closure, the frame's view, the ping's, the
 /// option's, the arm's union and its tag, the catch-all's record, the
 /// pong's and the mood, nor the records, unions and tags of the envelope's,
-/// the batch's and the bundle's views, and declares no codec function; the
+/// the batch's and the bundle's views, nor the packed message's view, the
+/// parcel's, its tally's and the mark's, and declares no codec function; the
 /// behaviour module imports the module and names each codec type by its
 /// view's name.
 #[test]
@@ -682,11 +683,15 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
             ("codec_message_frame_other", "frame_types"),
             ("codec_message_item", "frame_types"),
             ("codec_message_key", "frame_types"),
+            ("codec_message_mark", "frame_types"),
             ("codec_message_mood", "frame_types"),
             ("codec_message_number", "frame_types"),
             ("codec_message_option", "frame_types"),
+            ("codec_message_packed", "frame_types"),
+            ("codec_message_parcel", "frame_types"),
             ("codec_message_ping", "frame_types"),
             ("codec_message_pong", "frame_types"),
+            ("codec_message_tally", "frame_types"),
             ("codec_message_unit", "frame_types"),
             ("codec_message_unit_arm", "frame_types"),
             ("codec_message_unit_arm_tag", "frame_types"),
@@ -708,6 +713,8 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
   inout codec_message_envelope;
   inout codec_message_batch;
   inout codec_message_bundle;
+  inout codec_message_packed;
+  inout codec_message_parcel;
 }"
     );
 }
