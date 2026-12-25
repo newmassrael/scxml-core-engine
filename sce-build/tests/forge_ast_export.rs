@@ -45,7 +45,7 @@ use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::value_type::{
     Bound, DecimalType, MemberSort, TypeOf, ValueType, WrittenType,
 };
-use sce_build::DocumentLabel;
+use sce_build::{DocumentLabel, GENERATOR_SOURCE_DIGEST};
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -188,7 +188,7 @@ fn a_test_component_is_exported_through_the_statechart_arm() {
         .expect("checked-in schema must be valid JSON Schema");
     let parsed = parse_fixture(&fixture("test_component_ast_export_min.scxml"));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     let json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
     if let Err(errors) = validator.validate(&json) {
         let collected: Vec<String> = errors
@@ -273,9 +273,9 @@ fn schema_kind_discriminator_matches_forge_kind() {
 #[test]
 fn round_trip_transform_fixture() {
     let parsed = parse_fixture(&fixture("transform_multi_output.scxml"));
-    let envelope = ForgeAstEnvelope::new(&parsed);
+    let envelope = ForgeAstEnvelope::new(GENERATOR_SOURCE_DIGEST, &parsed);
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
     let json: Value = serde_json::from_slice(&buf).expect("emitted JSON parses");
 
     assert_eq!(json["v"], Value::from(FORGE_AST_WIRE_VERSION));
@@ -304,7 +304,7 @@ fn round_trip_transform_fixture() {
 fn round_trip_lookup_fixture() {
     let parsed = parse_fixture(&fixture("lookup_gear_position.scxml"));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
     let json: Value = serde_json::from_slice(&buf).expect("emitted JSON parses");
 
     assert_eq!(json["ast"]["document"]["kind"], Value::from("lookup"));
@@ -352,7 +352,7 @@ fn emitted_envelope_kind_is_in_schema_discriminator_set() {
     ] {
         let parsed = parse_fixture(&fixture(name));
         let mut buf = Vec::new();
-        write_envelope(&mut buf, &parsed).expect("write_envelope");
+        write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
         let json: Value = serde_json::from_slice(&buf).expect("parse emitted");
         let emitted_kind = json["ast"]["document"]["kind"]
             .as_str()
@@ -489,7 +489,8 @@ fn round_trip_every_kind() {
 
         // Round-trip: parse → serialize → re-parse JSON → check kind.
         let mut buf = Vec::new();
-        write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+        write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed)
+            .expect("write_envelope succeeds");
         let json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
 
         // Real JSON Schema validation — the strongest sanity check.
@@ -642,10 +643,9 @@ fn schema_self_validates() {
 #[test]
 fn producer_stamps_the_generator_digest() {
     let parsed = parse_fixture(&fixture("transform_multi_output.scxml"));
-    let env = ForgeAstEnvelope::new(&parsed);
+    let env = ForgeAstEnvelope::new(GENERATOR_SOURCE_DIGEST, &parsed);
     assert_eq!(
-        env.generator,
-        sce_build::GENERATOR_SOURCE_DIGEST,
+        env.generator, GENERATOR_SOURCE_DIGEST,
         "production constructor must stamp the generator's source digest \
          — the same constant the stdout manifest and every diagnostic \
          record carry, so one run's surfaces agree on who produced them"
@@ -677,7 +677,7 @@ fn producer_stamps_the_generator_digest() {
 fn envelope_trailing_newline_for_git_diff() {
     let parsed = parse_fixture(&fixture("transform_multi_output.scxml"));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
     assert_eq!(
         buf.last().copied(),
         Some(b'\n'),
@@ -705,7 +705,7 @@ fn statechart_typed_inject_events_published_for_native_guard() {
     let path = repo_root().join("sce-build/tests/fixtures/event_schema/statechart_minimal.scxml");
     let parsed = parse_fixture(&path);
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
     let json: Value = serde_json::from_slice(&buf).expect("emitted JSON parses");
 
     assert_eq!(json["ast"]["document"]["kind"], Value::from("statechart"));
@@ -743,7 +743,7 @@ fn statechart_typed_inject_events_published_for_native_guard() {
 fn statechart_typed_inject_events_absent_when_schemaless() {
     let parsed = parse_fixture(&fixture("statechart_ast_export_min.scxml"));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope");
     let json: Value = serde_json::from_slice(&buf).expect("emitted JSON parses");
 
     assert_eq!(json["ast"]["document"]["kind"], Value::from("statechart"));
@@ -782,7 +782,7 @@ fn ast_schema_rejects_an_envelope_missing_a_required_field() {
     let (_, fixture_name) = FIXTURE_PER_KIND[0];
     let parsed = parse_fixture(&fixture(fixture_name));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     let mut json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
 
     assert!(
@@ -824,7 +824,7 @@ fn ast_schema_rejects_a_generator_that_names_no_sources() {
     let (_, fixture_name) = FIXTURE_PER_KIND[0];
     let parsed = parse_fixture(&fixture(fixture_name));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     let control: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
 
     assert!(
@@ -890,7 +890,7 @@ fn ast_schema_rejects_an_undeclared_envelope_field() {
     let (_, fixture_name) = FIXTURE_PER_KIND[0];
     let parsed = parse_fixture(&fixture(fixture_name));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     let mut json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
 
     assert!(
@@ -917,7 +917,7 @@ fn ast_schema_rejects_an_undeclared_envelope_field() {
 fn a_seams_frame_reaches_the_export() {
     let parsed = parse_fixture(&fixture("seam_ast_export_min.scxml"));
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     let json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
     let seam = object_with(&json, "operations").expect("the seam's model is exported");
     let listed = |value: &Value| -> Vec<String> {
@@ -1215,7 +1215,7 @@ fn exported(path: &Path) -> Option<Value> {
         Err(_) => return None,
     };
     let mut buf = Vec::new();
-    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    write_envelope(&mut buf, GENERATOR_SOURCE_DIGEST, &parsed).expect("write_envelope succeeds");
     Some(serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON"))
 }
 

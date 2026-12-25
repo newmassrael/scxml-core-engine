@@ -587,18 +587,21 @@ pub struct Written {
 /// The obligations of `documents` at `limits`, in the order the documents are
 /// given, with the exemptions each writes; or the parser's refusal of a
 /// document, a document with no model (`formal/no-translation`), or one that
-/// cannot be read (`formal/declaration`).
+/// cannot be read (`formal/declaration`). The manifest names `generator`, the
+/// digest of the sources of the generator that derives it.
 pub fn derive(
+    generator: &'static str,
     documents: &[PathBuf],
     limits: Limits<'_>,
     reading: document_model::Reading<'_>,
 ) -> Result<Manifest, Unread> {
-    derive_written(documents, limits, reading).map(|(manifest, _)| manifest)
+    derive_written(generator, documents, limits, reading).map(|(manifest, _)| manifest)
 }
 
 /// [`derive()`], with the model of each statechart the obligations were
 /// derived from, in the order of the documents.
 pub fn derive_written(
+    generator: &'static str,
     documents: &[PathBuf],
     limits: Limits<'_>,
     reading: document_model::Reading<'_>,
@@ -625,7 +628,7 @@ pub fn derive_written(
     let mut manifest = Manifest {
         manifest: MANIFEST,
         v: VERSION,
-        generator: crate::GENERATOR_SOURCE_DIGEST,
+        generator,
         limits: limits_record,
         documents: Vec::new(),
         obligations: Vec::new(),
@@ -689,6 +692,7 @@ pub fn derive_written(
         let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
         if kind == ForgeKind::TensorGraph.as_attr() {
             let graph = GraphStated {
+                generator,
                 document: &shown,
                 source_hash: source_hash(path, &shown, reading)?,
                 features: serde_json::to_string(&manifest.limits.features)
@@ -939,6 +943,8 @@ fn graph_obligations(
 /// What every obligation of one tensor graph is stated over (docs/adr/0177,
 /// order step 6).
 struct GraphStated<'a> {
+    /// The digest of the sources of the generator that derives the manifest.
+    generator: &'a str,
     document: &'a str,
     /// The document's source hash.
     source_hash: String,
@@ -961,7 +967,7 @@ impl GraphStated<'_> {
             .field("node", node.as_bytes())
             .field("document", self.source_hash.as_bytes())
             .field("features", self.features.as_bytes())
-            .field("generator", crate::GENERATOR_SOURCE_DIGEST.as_bytes())
+            .field("generator", self.generator.as_bytes())
             .key();
         Obligation {
             name: format!("{kind}:{}:{node}", self.document),
@@ -972,7 +978,7 @@ impl GraphStated<'_> {
             dischargers: obligation.kind.dischargers(),
             inputs: ObligationInputs::Graph(GraphInputs {
                 document: self.source_hash.clone(),
-                generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+                generator: self.generator.to_string(),
             }),
             key: key.as_str().to_string(),
             why: None,
@@ -1960,6 +1966,18 @@ mod tests {
 
     /// One change of a valid manifest the schema must refuse, by what it breaks.
     type Mutation = (&'static str, fn(&mut Value));
+
+    /// The generator the manifests of these tests are derived by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    /// [`super::derive`], by [`WRITER`].
+    fn derive(
+        documents: &[PathBuf],
+        limits: Limits<'_>,
+        reading: document_model::Reading<'_>,
+    ) -> Result<Manifest, Unread> {
+        super::derive(WRITER, documents, limits, reading)
+    }
 
     const LAMP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -3401,7 +3419,7 @@ mod tests {
             match &obligation.inputs {
                 ObligationInputs::Graph(inputs) => {
                     assert_eq!(inputs.document, source_hash);
-                    assert_eq!(inputs.generator, crate::GENERATOR_SOURCE_DIGEST);
+                    assert_eq!(inputs.generator, WRITER);
                 }
                 _ => panic!("{} reads no graph's inputs", obligation.name),
             }

@@ -3323,8 +3323,10 @@ fn the_seams_lane_is_started_by_every_file_a_judgement_reads() {
     const LANE: &str = "formal-seams.yml";
 
     let root = repo_root();
-    let units = sce_build::formal::seams::units(&root.join("docs/formal/seams.json"), &root, &[])
-        .expect("the units of the seams manifest");
+    let manifest = root.join("docs/formal/seams.json");
+    let units =
+        sce_build::formal::seams::units(sce_build::GENERATOR_SOURCE_DIGEST, &manifest, &root, &[])
+            .expect("the units of the seams manifest");
     let read: BTreeSet<&str> = units
         .iter()
         .flat_map(|unit| unit.inputs.iter().map(|input| input.path.as_str()))

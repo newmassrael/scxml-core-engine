@@ -2474,7 +2474,8 @@ fn refusal(path: &Path) -> serde_json::Value {
         Err(ExportError::NotASuite(what)) => panic!("{what}"),
         Err(ExportError::Refused(refused)) => {
             let records = refused.to_diagnostics();
-            serde_json::to_value(&records[0]).expect("a diagnostic is JSON")
+            serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                .expect("a record is JSON")
         }
     }
 }

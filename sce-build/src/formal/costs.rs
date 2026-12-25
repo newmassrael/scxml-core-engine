@@ -152,8 +152,10 @@ pub struct Transition {
 /// The cost listing of `documents`, in the order they are given, each
 /// statechart read as the variant `features` select, or as written where they
 /// are `None`; or the parser's refusal of a document, or one that cannot be
-/// read (`formal/declaration`).
+/// read (`formal/declaration`). The listing names `generator`, the digest of
+/// the sources of the generator that computes it.
 pub fn derive(
+    generator: &'static str,
     documents: &[PathBuf],
     features: Option<&[String]>,
     reading: document_model::Reading<'_>,
@@ -161,7 +163,7 @@ pub fn derive(
     let mut listing = Listing {
         listing: LISTING,
         v: VERSION,
-        generator: crate::GENERATOR_SOURCE_DIGEST,
+        generator,
         features: features.map(<[String]>::to_vec),
         documents: Vec::new(),
     };
@@ -379,6 +381,9 @@ mod tests {
     /// One change of a valid listing the schema must refuse, by what it breaks.
     type Mutation = (&'static str, fn(&mut Value));
 
+    /// The generator the listings of these tests are computed by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     /// What `tests/fixtures/cost_budget/pairs.scxml` costs a call: a walk of
     /// `known` inside a walk of `known`, at the 4096 bytes it states.
     const PAIRS_TERM: &str = "7*|known|^2 + 3*|known| + 6";
@@ -393,7 +398,7 @@ mod tests {
     /// The listing of the fixtures `names`, read as written.
     fn listed(names: &[&str]) -> Listing {
         let paths: Vec<PathBuf> = names.iter().copied().map(fixture).collect();
-        match derive(&paths, None, document_model::Reading::default()) {
+        match derive(WRITER, &paths, None, document_model::Reading::default()) {
             Ok(listing) => listing,
             Err(Unread::Document(refused)) => panic!("{names:?} is refused: {refused:?}"),
             Err(Unread::Formal(err)) => panic!("{names:?} is not read: {err}"),

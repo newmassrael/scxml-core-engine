@@ -416,15 +416,17 @@ pub struct Listed {
 /// declaration, then each unit in the order the judge judges them, each
 /// with what the judge reads when it judges it and its key ([`Listed`]).
 /// Nothing is judged and no tool is admitted; what the manifest imports is
-/// resolved, and refused by name, as every judgement of it resolves it.
+/// resolved, and refused by name, as every judgement of it resolves it. The
+/// lines are of the generator whose sources have the digest `generator`.
 pub fn listed(
+    generator: &'static str,
     manifest_path: &Path,
     units: Units,
     report: &mut Report<'_>,
 ) -> Result<Vec<Listed>, FormalError> {
     let opened = models::opened(manifest_path, report)?;
     let sources = Sources::read(&opened.formal, &opened.imported);
-    let judge = verdicts::tool_digest();
+    let judge = Judge::of_models(generator);
     let mut listed = vec![declaration_listed(manifest_path, &opened, &sources, &judge)];
     for unit in units_of(&opened.manifest, units) {
         let read = sources.reads(&unit);
@@ -449,11 +451,12 @@ pub fn listed(
 /// `manifest_path` that `units` takes ([`listed`]) to `report`, one JSON
 /// line per unit.
 pub fn list(
+    generator: &'static str,
     manifest_path: &Path,
     units: Units,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
-    let listed = listed(manifest_path, units, report)?;
+    let listed = listed(generator, manifest_path, units, report)?;
     write_lines(&listed, report)
 }
 
@@ -478,7 +481,7 @@ fn declaration_listed(
     manifest_path: &Path,
     opened: &models::Opened,
     sources: &Sources,
-    judge: &str,
+    judge: &Judge,
 ) -> Listed {
     let mut files: Vec<(String, &Source)> = sources
         .files
@@ -511,7 +514,7 @@ fn line_of(
     weight: u64,
     entry: &Value,
     read: &[(String, &Source)],
-    judge: &str,
+    judge: &Judge,
 ) -> Listed {
     let read: Vec<Held<'_>> = read
         .iter()
@@ -532,10 +535,31 @@ pub(super) struct Held<'a> {
     pub bytes: &'a [u8],
 }
 
+/// The judge that lists a unit.
+pub(super) struct Judge {
+    /// The digest of the sources of the generator it is part of, which the
+    /// line names ([`Listed::generator`]).
+    pub generator: &'static str,
+    /// Its own digest, which a unit's key holds: of that generator and of the
+    /// tools it judges with.
+    pub digest: String,
+}
+
+impl Judge {
+    /// The judge of models and of properties ([`verdicts::tool_digest`]) of
+    /// the generator whose sources have the digest `generator`.
+    fn of_models(generator: &'static str) -> Self {
+        Self {
+            generator,
+            digest: verdicts::tool_digest(generator),
+        }
+    }
+}
+
 /// The line of the unit `unit` of kind `kind`, weighing `weight`, whose
-/// entry in the manifest is `entry`, which reads `read`, by the judge whose
-/// digest is `judge` ([`verdicts::tool_digest`], and of a seams manifest
-/// `super::seams::judge_digest`). Its key is the sha256 of, in order: the
+/// entry in the manifest is `entry`, which reads `read`, by `judge`
+/// ([`Judge::of_models`], and of a seams manifest
+/// `super::seams::judge_of`). Its key is the sha256 of, in order: the
 /// tag of the discharge store's keys and the field `unit` holding
 /// [`UNIT_KEY_SCHEME`] (`KeyInputs::unit`), then the fields `kind`,
 /// `unit`, `judge`, `entry` (the entry as JSON with the keys of each
@@ -549,12 +573,12 @@ pub(super) fn line(
     weight: u64,
     entry: &Value,
     read: &[Held<'_>],
-    judge: &str,
+    judge: &Judge,
 ) -> Listed {
     let mut key = KeyInputs::unit(UNIT_KEY_SCHEME)
         .field("kind", kind.name().as_bytes())
         .field("unit", unit.as_bytes())
-        .field("judge", judge.as_bytes())
+        .field("judge", judge.digest.as_bytes())
         .field("entry", imports::canonical(entry).as_bytes());
     let mut inputs = Vec::new();
     for file in read {
@@ -573,7 +597,7 @@ pub(super) fn line(
         packages: Vec::new(),
         key: key.key().as_str().to_string(),
         scheme: UNIT_KEY_SCHEME,
-        generator: crate::GENERATOR_SOURCE_DIGEST,
+        generator: judge.generator,
     }
 }
 
@@ -633,8 +657,14 @@ fn properties_declaration(documents: &Documents) -> String {
 /// the environment waits, and each capacity declared; of a guarantee, the
 /// graph where it is a check of the states, its own run otherwise, and the
 /// runs of its parts made stronger and of its witness.
-pub fn properties_listed(documents: &Documents, written: &PropertiesModule) -> Vec<Listed> {
-    let judge = verdicts::tool_digest();
+///
+/// The lines are of the generator whose sources have the digest `generator`.
+pub fn properties_listed(
+    generator: &'static str,
+    documents: &Documents,
+    written: &PropertiesModule,
+) -> Vec<Listed> {
+    let judge = Judge::of_models(generator);
     let mut read: Vec<(String, Source)> = vec![
         document("machine", &documents.machine.path, &documents.machine.text),
         document(
@@ -873,11 +903,12 @@ fn guarantee_reads(written: &PropertiesModule, guarantee: &Guarantee) -> UnitRun
 /// module `documents` are written as ([`properties_listed`]), to `report`,
 /// one JSON line per unit.
 pub fn properties_list(
+    generator: &'static str,
     documents: &Documents,
     written: &PropertiesModule,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
-    write_lines(&properties_listed(documents, written), report)
+    write_lines(&properties_listed(generator, documents, written), report)
 }
 
 /// What a judgement of `written`, the properties module `documents` are
@@ -945,6 +976,9 @@ mod tests {
 
     use crate::formal::WorkDir;
 
+    /// The generator the lists of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
     }
@@ -958,7 +992,7 @@ mod tests {
             out: &mut out,
             detail: &mut detail,
         };
-        listed(manifest, Units::All, &mut report).expect("a list")
+        listed(WRITER, manifest, Units::All, &mut report).expect("a list")
     }
 
     /// The file names in `dir`, each with the sha256 of its bytes.
@@ -1285,12 +1319,13 @@ mod tests {
     fn every_unit_of_the_seams_of_this_repository_validates_against_the_wire_schema() {
         let (_, validator) = list_schema();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let units = crate::formal::seams::units(&root.join("docs/formal/seams.json"), &root, &[])
-            .expect("a list");
+        let manifest = root.join("docs/formal/seams.json");
+        let units = crate::formal::seams::units(WRITER, &manifest, &root, &[]).expect("a list");
         for line in &units {
             let value = serde_json::to_value(line).expect("a line is JSON");
             let found = schema_errors(&validator, &value);
             assert!(found.is_empty(), "{}: {found:?}", line.unit);
+            assert_eq!(line.generator, WRITER, "{}", line.unit);
         }
         assert_eq!(units[0].kind, Kind::Declaration.name());
         assert!(
@@ -1416,7 +1451,7 @@ mod tests {
     /// `dir`, by its name.
     fn properties_keys(dir: &Path) -> BTreeMap<String, String> {
         let (documents, written) = turnstile_in(dir);
-        properties_listed(&documents, &written)
+        properties_listed(WRITER, &documents, &written)
             .into_iter()
             .map(|line| (line.unit, line.key))
             .collect()
@@ -1432,7 +1467,7 @@ mod tests {
     fn a_list_of_properties_names_each_unit_and_validates_against_the_schema() {
         let dir = turnstile_copy();
         let (documents, written) = turnstile_in(dir.path());
-        let list = properties_listed(&documents, &written);
+        let list = properties_listed(WRITER, &documents, &written);
         let module = &written.module;
         let names: Vec<&str> = list.iter().map(|line| line.unit.as_str()).collect();
         let mut expected = vec![
@@ -1467,7 +1502,7 @@ mod tests {
             out: &mut write,
             detail: &mut detail,
         };
-        properties_list(&documents, &written, &mut report).expect("listed");
+        properties_list(WRITER, &documents, &written, &mut report).expect("listed");
         assert_eq!(out.len(), list.len(), "one JSON line per unit");
     }
 

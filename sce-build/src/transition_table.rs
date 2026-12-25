@@ -588,13 +588,14 @@ pub struct TransitionTableHeader {
 }
 
 impl TransitionTableHeader {
-    /// `machine` is the model's own name; `source_hash` is the 64 hex
-    /// characters of the digest the caller computed for the document set.
-    pub fn new(machine: &str, source_hash: String) -> Self {
+    /// `generator` is the digest of the writer's own sources; `machine` is
+    /// the model's own name; `source_hash` is the 64 hex characters of the
+    /// digest the caller computed for the document set.
+    pub fn new(generator: &'static str, machine: &str, source_hash: String) -> Self {
         Self {
             record: HEADER_RECORD_KIND,
             v: TRANSITION_TABLE_VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
+            generator,
             machine: machine.to_string(),
             source_hash,
         }
@@ -764,8 +765,11 @@ mod tests {
             .collect()
     }
 
+    /// The generator the header of these tests is written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     fn a_header() -> TransitionTableHeader {
-        TransitionTableHeader::new("machine", "0".repeat(64))
+        TransitionTableHeader::new(WRITER, "machine", "0".repeat(64))
     }
 
     /// The stream of the product-line fixture every lane reads, a document
@@ -886,7 +890,7 @@ mod tests {
         let with = stream_of(DOC, Some(&header));
         assert_eq!(with.len(), without.len() + 1);
         assert_eq!(with[0]["record"], "header");
-        assert_eq!(with[0]["generator"], crate::GENERATOR_SOURCE_DIGEST);
+        assert_eq!(with[0]["generator"], WRITER);
         assert_eq!(with[0]["machine"], "machine");
         assert_eq!(&with[1..], &without[..], "the rows do not move");
     }

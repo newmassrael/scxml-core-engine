@@ -2780,7 +2780,9 @@ fn the_library_file_entry_rejects_on_the_first_record() {
         Ok(_) => panic!("the library compiled an impure declaration"),
         Err(err) => err,
     };
-    let record = serde_json::to_value(&refused.to_diagnostics()[0]).expect("a record serializes");
+    let records = refused.to_diagnostics();
+    let record = serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+        .expect("a record serializes");
     assert_eq!(record, first, "the library and check disagree");
 }
 
@@ -2804,7 +2806,9 @@ fn the_library_in_memory_entry_rejects_on_the_first_record() {
         Ok(_) => panic!("the in-memory entry compiled an impure declaration"),
         Err(err) => err,
     };
-    let record = serde_json::to_value(&refused.to_diagnostics()[0]).expect("a record serializes");
+    let records = refused.to_diagnostics();
+    let record = serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+        .expect("a record serializes");
     for field in ["code", "actual", "expected"] {
         assert_eq!(
             record[field], first[field],

@@ -1462,8 +1462,9 @@ pub struct KindCatalog {
 }
 
 impl KindCatalog {
-    /// Every kind, in [`ForgeKind::ALL_ATTR_NAMES`] order — or only `only`.
-    pub fn new(only: Option<ForgeKind>) -> Self {
+    /// Every kind, in [`ForgeKind::ALL_ATTR_NAMES`] order — or only `only`,
+    /// written by the generator whose sources have the digest `generator`.
+    pub fn new(generator: &'static str, only: Option<ForgeKind>) -> Self {
         let kinds = ForgeKind::ALL_ATTR_NAMES
             .iter()
             .filter_map(|name| ForgeKind::from_attr(name))
@@ -1472,7 +1473,7 @@ impl KindCatalog {
             .collect();
         KindCatalog {
             v: KIND_CATALOG_SCHEMA_VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
+            generator,
             declaration: Declaration {
                 attribute: "kind",
                 namespace: SCE_NAMESPACE,
@@ -1541,13 +1542,19 @@ mod tests {
         );
     }
 
-    /// The whole catalog, as produced, is what the schema describes.
+    /// The generator the catalogs of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    /// The whole catalog, as produced, is what the schema describes, and it
+    /// names the generator it was handed.
     #[test]
     fn the_catalog_validates_against_the_wire_schema() {
         let instance: serde_json::Value =
-            serde_json::from_str(&KindCatalog::new(None).to_line()).expect("the line is JSON");
+            serde_json::from_str(&KindCatalog::new(WRITER, None).to_line())
+                .expect("the line is JSON");
         let found = violations(&instance);
         assert!(found.is_empty(), "{found:?}");
+        assert_eq!(instance["generator"], WRITER);
     }
 
     /// The control is the valid catalog; the one change is a kind the
@@ -1555,7 +1562,8 @@ mod tests {
     #[test]
     fn the_catalog_schema_rejects_a_kind_the_product_does_not_have() {
         let mut instance: serde_json::Value =
-            serde_json::from_str(&KindCatalog::new(None).to_line()).expect("the line is JSON");
+            serde_json::from_str(&KindCatalog::new(WRITER, None).to_line())
+                .expect("the line is JSON");
         assert!(violations(&instance).is_empty(), "control must be valid");
         instance["kinds"][0]["name"] = serde_json::json!("state-machine");
         assert!(
@@ -1580,13 +1588,13 @@ mod tests {
     /// Every kind once, in declaration order; a filter keeps exactly one.
     #[test]
     fn the_catalog_lists_every_kind_once() {
-        let names: Vec<&str> = KindCatalog::new(None)
+        let names: Vec<&str> = KindCatalog::new(WRITER, None)
             .kinds
             .iter()
             .map(|k| k.name.as_attr())
             .collect();
         assert_eq!(names, ForgeKind::ALL_ATTR_NAMES);
-        let one = KindCatalog::new(Some(ForgeKind::Lookup));
+        let one = KindCatalog::new(WRITER, Some(ForgeKind::Lookup));
         assert_eq!(one.kinds.len(), 1);
         assert_eq!(one.kinds[0].name, ForgeKind::Lookup);
     }
@@ -1596,7 +1604,7 @@ mod tests {
     /// separates a kind from itself or names a neighbour twice.
     #[test]
     fn every_entry_gives_evidence_and_a_distinction() {
-        for record in KindCatalog::new(None).kinds {
+        for record in KindCatalog::new(WRITER, None).kinds {
             let name = record.name.as_attr();
             assert!(!record.summary.is_empty(), "{name}: summary");
             assert!(!record.choose_when.is_empty(), "{name}: choose_when");
@@ -1615,7 +1623,7 @@ mod tests {
     /// SCE namespace.
     #[test]
     fn every_example_is_a_document_of_its_kind() {
-        for record in KindCatalog::new(None).kinds {
+        for record in KindCatalog::new(WRITER, None).kinds {
             if let ExampleRecord::Document { path, text } = record.example {
                 let read = crate::manifest::DocumentKind::of(text)
                     .unwrap_or_else(|| panic!("{path}: the root cannot be read"));

@@ -9160,8 +9160,8 @@ mod tests {
     #[test]
     fn the_verdict_is_of_the_variant_judged() {
         let digest = |exploration: &str| {
-            super::super::verdicts::Digests::of(&read_door(exploration).expect("the documents"))
-                .machine
+            let documents = read_door(exploration).expect("the documents");
+            super::super::verdicts::Digests::of("a generator", &documents).machine
         };
         assert_ne!(
             digest("door_alarm_exploration.scxml"),

@@ -117,8 +117,8 @@ struct ForgeAstEnvelopeOwned {
 }
 
 impl<'a> ForgeAstEnvelope<'a> {
-    /// The only constructor — stamps the producing generator's source
-    /// digest into `generator`. Used by every `--emit-ast` call site.
+    /// The only constructor — stamps `generator`, the digest of the
+    /// producing generator's sources. Used by every `--emit-ast` call site.
     ///
     /// There is deliberately no stamp-suppressing variant. One existed
     /// for "byte-equal goldens across SCE versions", but no such
@@ -128,17 +128,17 @@ impl<'a> ForgeAstEnvelope<'a> {
     /// did provide was a way for production code to emit an
     /// unattributable envelope, guarded only by a doc comment saying
     /// not to.
-    pub fn new(ast: &'a ParsedForge) -> Self {
+    pub fn new(generator: &'a str, ast: &'a ParsedForge) -> Self {
         Self {
             v: FORGE_AST_WIRE_VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
+            generator,
             ast,
         }
     }
 }
 
-/// Serialise an envelope to any `std::io::Write` sink as
-/// pretty-printed JSON with a trailing newline.
+/// Serialise the envelope of `parsed`, stamped `generator`, to any
+/// `std::io::Write` sink as pretty-printed JSON with a trailing newline.
 ///
 /// Pretty-printed because the primary consumer is human inspection +
 /// `jq`-style tooling; the diff guard test in
@@ -148,9 +148,10 @@ impl<'a> ForgeAstEnvelope<'a> {
 /// regeneration.
 pub fn write_envelope<W: std::io::Write>(
     sink: &mut W,
+    generator: &str,
     parsed: &ParsedForge,
 ) -> std::io::Result<()> {
-    let env = ForgeAstEnvelope::new(parsed);
+    let env = ForgeAstEnvelope::new(generator, parsed);
     serde_json::to_writer_pretty(&mut *sink, &env).map_err(std::io::Error::other)?;
     sink.write_all(b"\n")?;
     Ok(())
@@ -159,9 +160,13 @@ pub fn write_envelope<W: std::io::Write>(
 /// Serialise an envelope to a file path. Wraps `write_envelope` with
 /// `std::fs::File::create`; intended for direct CLI use. Atomically
 /// truncates the destination per `File::create` semantics.
-pub fn write_envelope_to_path(path: &std::path::Path, parsed: &ParsedForge) -> std::io::Result<()> {
+pub fn write_envelope_to_path(
+    path: &std::path::Path,
+    generator: &str,
+    parsed: &ParsedForge,
+) -> std::io::Result<()> {
     let mut f = std::fs::File::create(path)?;
-    write_envelope(&mut f, parsed)
+    write_envelope(&mut f, generator, parsed)
 }
 
 /// Wrap a parsed-and-analyzed `SCXMLModel` in the `ParsedForge`

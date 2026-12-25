@@ -90,7 +90,8 @@ pub fn annotation_overlay(scxml_content: &str, scxml_name: &str) -> Result<Strin
     let model = parser
         .parse_string(scxml_content, scxml_name)
         .map_err(|e| JsValue::from_str(&format!("{e}")))?;
-    let overlay = sce_build::annotation_overlay::overlay(&model);
+    let overlay =
+        sce_build::annotation_overlay::overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
     serde_json::to_string(&overlay).map_err(|e| JsValue::from_str(&format!("JSON error: {e}")))
 }
 
@@ -252,8 +253,13 @@ fn lowering_answer(
             Ok(serde_json::json!({ "documents": documents }))
         }
         Err(refusal) => {
-            let diagnostics = serde_json::to_value(refusal.to_diagnostics())
-                .map_err(|e| format!("JSON error: {e}"))?;
+            let refused = refusal.to_diagnostics();
+            let records: Vec<_> = refused
+                .iter()
+                .map(|diagnostic| diagnostic.written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                .collect();
+            let diagnostics =
+                serde_json::to_value(records).map_err(|e| format!("JSON error: {e}"))?;
             Ok(serde_json::json!({ "diagnostics": diagnostics }))
         }
     }
@@ -444,6 +450,12 @@ mod tests {
             "a.scxml is not here: {answer}"
         );
         let records = answer["diagnostics"].as_array().expect("a refusal");
+        assert!(
+            records
+                .iter()
+                .all(|record| record["generator"] == sce_build::GENERATOR_SOURCE_DIGEST),
+            "a record names the generator this build carries: {answer}"
+        );
         let names_it =
             |text: &serde_json::Value| text.as_str().is_some_and(|t| t.contains("a.scxml"));
         assert!(

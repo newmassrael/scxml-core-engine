@@ -112,7 +112,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::cbmc::{self, Cbmc};
-use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::discharge::{self, Conclusion, Discharger, Key, KeyInputs, Record, Store};
 use super::kani::{self, Kani};
 use super::models::Report;
 use super::seam_rule;
@@ -327,6 +327,9 @@ pub struct Mutant {
 /// How to judge a manifest's implementations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options<'a> {
+    /// The digest of the sources of the generator the judge is part of, which
+    /// a discharge it keeps names as its writer.
+    pub generator: &'static str,
     /// The directory every path of the manifest is read from.
     pub root: &'a Path,
     /// The megabytes of data a checker and each process it starts may use.
@@ -1167,8 +1170,12 @@ impl Opened {
 
     /// The units of a judgement of the manifest at `manifest_path`
     /// (docs/adr/0238, D3): its declaration, then each implementation in its
-    /// order.
-    fn units(&self, manifest_path: &Path) -> Result<Vec<Listed>, FormalError> {
+    /// order, listed by the judge of `generator` ([`judge_of`]).
+    fn units(
+        &self,
+        generator: &'static str,
+        manifest_path: &Path,
+    ) -> Result<Vec<Listed>, FormalError> {
         let mut read: Vec<(String, String, Vec<u8>)> = Vec::new();
         for (name, path) in &self.files {
             let bytes = crate::confine::read(path).map_err(|e| {
@@ -1190,7 +1197,7 @@ impl Opened {
             1,
             &at_the_limits(&self.value, &crate::limits::current()),
             &held,
-            &judge_digest(""),
+            &judge_of(generator, ""),
         )];
         for (at, judged) in self.judged.iter().enumerate() {
             let implementation = &judged.implementation;
@@ -1217,7 +1224,7 @@ impl Opened {
                     1 + implementation.mutants.len() as u64,
                     &entry,
                     &held,
-                    &judge_digest(checkers(&implementation.lane, judged.pure)),
+                    &judge_of(generator, checkers(&implementation.lane, judged.pure)),
                 )
             });
         }
@@ -1236,13 +1243,13 @@ fn at_the_limits(entry: &Value, limits: &Limits) -> Value {
     }
 }
 
-/// The digest of the judge of a unit whose checkers are `judged_by`
-/// ([`checkers`]; none for the declaration): the sources of this generator,
-/// which holds the rules and the readers and writes every harness, and each of
-/// those checkers as it is pinned.
-fn judge_digest(judged_by: &str) -> String {
+/// The judge of a unit whose checkers are `judged_by` ([`checkers`]; none for
+/// the declaration). Its digest is of the sources of the generator, by their
+/// digest `generator`, which holds the rules and the readers and writes every
+/// harness, and of each of those checkers as it is pinned.
+fn judge_of(generator: &'static str, judged_by: &str) -> units::Judge {
     let pins = toolchain::pinned();
-    let mut parts: Vec<&[u8]> = vec![b"sce-codegen", crate::GENERATOR_SOURCE_DIGEST.as_bytes()];
+    let mut parts: Vec<&[u8]> = vec![b"sce-codegen", generator.as_bytes()];
     for checker in judged_by.split(',').filter(|checker| !checker.is_empty()) {
         parts.push(checker.as_bytes());
         match checker {
@@ -1257,7 +1264,10 @@ fn judge_digest(judged_by: &str) -> String {
             _ => parts.push(pins.cbmc.sha256.as_bytes()),
         }
     }
-    super::verdicts::digest(&parts)
+    units::Judge {
+        generator,
+        digest: super::verdicts::digest(&parts),
+    }
 }
 
 /// The units of a judgement of the manifest at `manifest_path` over the tree
@@ -1265,24 +1275,30 @@ fn judge_digest(judged_by: &str) -> String {
 /// then each implementation in the order the judge judges them, each with
 /// every file the judge reads when it judges it and the key of those, in the
 /// shape of the list of a models manifest (docs/adr/0226). Nothing is judged
-/// and no tool is admitted.
+/// and no tool is admitted. The lines are of the generator whose sources have
+/// the digest `generator`.
 pub fn units(
+    generator: &'static str,
     manifest_path: &Path,
     root: &Path,
     include_dirs: &[PathBuf],
 ) -> Result<Vec<Listed>, FormalError> {
     let root = rooted(manifest_path, root)?;
-    Opened::read(manifest_path, &root, include_dirs)?.units(manifest_path)
+    Opened::read(manifest_path, &root, include_dirs)?.units(generator, manifest_path)
 }
 
 /// Write the list of [`units()`] to `report`, one JSON line each.
 pub fn list_units(
+    generator: &'static str,
     manifest_path: &Path,
     root: &Path,
     include_dirs: &[PathBuf],
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
-    units::write_lines(&units(manifest_path, root, include_dirs)?, report)
+    units::write_lines(
+        &units(generator, manifest_path, root, include_dirs)?,
+        report,
+    )
 }
 
 /// The checkers that judge an implementation in `lane`, as `--list` names
@@ -1729,6 +1745,8 @@ struct RustProver<'a> {
     verus: Option<&'a Verus>,
     /// Where each specification Verus verifies and its output are kept.
     verus_logs: &'a Path,
+    /// The writer a discharge kept in `store` names.
+    generator: &'static str,
     store: Option<&'a Store>,
     checker: Checker,
     implementation: &'a Implementation,
@@ -1980,6 +1998,7 @@ impl Prover for RustProver<'_> {
                 (report.out)(&format!("ok   {label}: specified"));
                 if let Some(store) = self.store {
                     let record = seam_verus::record_of(
+                        self.generator,
                         &key,
                         &verus.pin,
                         &label,
@@ -2268,6 +2287,8 @@ struct Judge<'a> {
     /// The pinned Verus, admitted where a Rust implementation of a pure seam
     /// is declared (the amendment in order step 7).
     verus: Option<&'a Verus>,
+    /// The writer a discharge kept in `store` names ([`Options::generator`]).
+    generator: &'static str,
     store: Option<&'a Store>,
     logs: Logs<'a>,
 }
@@ -2382,6 +2403,7 @@ impl Judge<'_> {
                     pin,
                     verus: self.verus,
                     verus_logs: self.logs.verus,
+                    generator: self.generator,
                     store: self.store,
                     checker: Checker::kani(pin),
                     implementation,
@@ -2579,7 +2601,15 @@ impl Judge<'_> {
                 ));
             }
             if let (true, Some(store), Some(proved)) = (held, self.store, &proved) {
-                let record = record_of(&key, checker, &label, proved, harnesses, &output);
+                let record = record_of(
+                    self.generator,
+                    &key,
+                    checker,
+                    &label,
+                    proved,
+                    harnesses,
+                    &output,
+                );
                 if let Err(problem) = store.put(&record) {
                     (report.detail)(&format!("the discharge cache was not written: {problem}"));
                 }
@@ -2791,9 +2821,11 @@ fn key_of(
     inputs.key()
 }
 
-/// The record of a discharge: the harnesses `checker` verified and the covers
-/// each satisfied.
+/// The record of a discharge, written by the judge of the generator whose
+/// sources have the digest `generator`: the harnesses `checker` verified and
+/// the covers each satisfied.
 fn record_of(
+    generator: &str,
     key: &Key,
     checker: &Checker,
     label: &str,
@@ -2815,22 +2847,22 @@ fn record_of(
         .iter()
         .map(|(function, held)| serde_json::json!({"name": function, "covers": held}))
         .collect();
-    let result = serde_json::json!({ "harnesses": entries });
-    Record::discharged(
+    Conclusion {
         key,
-        checker.discharger,
-        label,
-        checker.tool.clone(),
-        BTreeMap::from([
+        discharger: checker.discharger,
+        subject: label,
+        tool: checker.tool.clone(),
+        counts: BTreeMap::from([
             ("harnesses".to_string(), covers.len() as u64),
             (
                 "covers".to_string(),
                 covers.iter().map(|(_, held)| held).sum(),
             ),
         ]),
-        output.as_bytes(),
-        result,
-    )
+        output: output.as_bytes(),
+        result: serde_json::json!({ "harnesses": entries }),
+    }
+    .written_by(generator)
 }
 
 /// Judge every implementation `manifest_path` declares, over the tree at the
@@ -2975,6 +3007,7 @@ pub fn check(
         kani: kani.as_ref().map(|kani| (kani, &pins.kani)),
         cbmc: cbmc.as_ref().map(|cbmc| (cbmc, &pins.cbmc)),
         verus: verus.as_ref(),
+        generator: options.generator,
         store: store.as_ref(),
         logs: Logs {
             kani: &kani_logs,
@@ -4046,6 +4079,9 @@ mod tests {
         (fixture, path)
     }
 
+    /// The generator the units of these tests are listed by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     /// The names of the units of [`deployed`]'s manifest.
     const DECLARATION_UNIT: &str = "seams.json/declaration";
     const RUST_UNIT: &str = "rust/bodies/src/stock_bodies.rs [Stock]";
@@ -4053,7 +4089,7 @@ mod tests {
 
     /// The units of the manifest at `manifest` over the tree at `root`.
     fn listed(manifest: &Path, root: &Path) -> Vec<Listed> {
-        units(manifest, root, &[]).expect("the units are listed")
+        units(WRITER, manifest, root, &[]).expect("the units are listed")
     }
 
     /// The paths of the files `unit` reads.
@@ -4253,7 +4289,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
     #[test]
     fn a_body_whose_packages_no_lock_holds_is_refused() {
         let (fixture, manifest) = deployed_of_a_registry();
-        let refused = || match units(&manifest, fixture.root(), &[]) {
+        let refused = || match units(WRITER, &manifest, fixture.root(), &[]) {
             Err(FormalError::Declaration { problems, .. }) => problems.join("; "),
             other => panic!("the declaration is refused, not {other:?}"),
         };
@@ -4420,7 +4456,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
         );
         std::fs::remove_file(copy.path().join("charts/outcome.scxml")).expect("removed");
         assert!(
-            super::units(&copy.path().join("seams.json"), copy.path(), &[]).is_err(),
+            super::units(WRITER, &copy.path().join("seams.json"), copy.path(), &[]).is_err(),
             "a document that is not there refuses the declaration"
         );
     }

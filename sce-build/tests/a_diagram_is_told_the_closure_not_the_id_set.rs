@@ -60,7 +60,7 @@ fn parse() -> sce_build::model::SCXMLModel {
 #[test]
 fn the_fragment_reaches_nodes_that_carry_no_id() {
     let model = parse();
-    let ov = overlay(&model);
+    let ov = overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
 
     let claims: std::collections::BTreeMap<&str, &Vec<String>> = ov
         .nodes
@@ -111,7 +111,7 @@ fn the_fragment_reaches_nodes_that_carry_no_id() {
 #[test]
 fn the_control_an_unrelated_element_is_not_in_the_fragment() {
     let model = parse();
-    let ov = overlay(&model);
+    let ov = overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
     let frag = ov
         .fragments
         .iter()
@@ -136,7 +136,7 @@ fn the_control_an_unrelated_element_is_not_in_the_fragment() {
 #[test]
 fn the_overlay_carries_the_unclaimed_elements_it_is_asked_to_mark() {
     let model = parse();
-    let ov = overlay(&model);
+    let ov = overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
 
     // The reviewer's question is which element NOTHING claims, so those
     // rows must survive into the overlay rather than being filtered out.
@@ -156,7 +156,7 @@ fn the_overlay_carries_the_unclaimed_elements_it_is_asked_to_mark() {
 #[test]
 fn the_overlay_is_the_reports_closure_and_not_a_second_one() {
     let model = parse();
-    let ov = overlay(&model);
+    let ov = overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
 
     for frag in &ov.fragments {
         let from_report: std::collections::BTreeSet<String> = fragment(&model, &frag.requirement)

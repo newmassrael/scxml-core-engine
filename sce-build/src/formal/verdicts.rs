@@ -115,14 +115,15 @@ pub struct Digests {
 }
 
 impl Digests {
-    /// The digests of `documents`, judged by this judge.
-    pub fn of(documents: &Documents) -> Self {
+    /// The digests of `documents`, judged by the judge of the generator whose
+    /// sources have the digest `generator`.
+    pub fn of(generator: &str, documents: &Documents) -> Self {
         let documents = super::paths::Digests::of(documents);
         Self {
             machine: documents.machine,
             properties: documents.properties,
             exploration: documents.exploration,
-            tool: tool_digest(),
+            tool: tool_digest(generator),
         }
     }
 }
@@ -198,18 +199,19 @@ pub fn properties_digest(
     digest(&parts)
 }
 
-/// The digest of this judge: [`judge_digest`] of the pinned tools.
-pub fn tool_digest() -> String {
-    judge_digest(&toolchain::pinned())
+/// The digest of the judge of the generator whose sources have the digest
+/// `generator`: [`judge_digest`] of the pinned tools.
+pub fn tool_digest(generator: &str) -> String {
+    judge_digest(generator, &toolchain::pinned())
 }
 
 /// The digest of a judge whose tools are pinned as `pins`: the TLC, by
 /// everything its jar is built from, the Java runtime it runs on and the
 /// Apalache whose standard modules TLC is given where a module a run reads
 /// extends one, as the semantics' values do ([`reads`]; docs/adr/0156,
-/// D17); the sources of this generator, which writes the models; and the
-/// modules of the semantics they extend.
-fn judge_digest(pins: &toolchain::Toolchain) -> String {
+/// D17); the sources of the generator, which writes the models, by their
+/// digest `generator`; and the modules of the semantics they extend.
+fn judge_digest(generator: &str, pins: &toolchain::Toolchain) -> String {
     let tlc = pins.tlc_build().digest();
     let mut parts: Vec<&[u8]> = Vec::new();
     parts.extend_from_slice(&[
@@ -220,7 +222,7 @@ fn judge_digest(pins: &toolchain::Toolchain) -> String {
         b"apalache",
         pins.apalache.sha256.as_bytes(),
         b"sce-codegen",
-        crate::GENERATOR_SOURCE_DIGEST.as_bytes(),
+        generator.as_bytes(),
     ]);
     for (module, text) in SEMANTICS_MODULES {
         parts.push(module.as_bytes());
@@ -675,15 +677,17 @@ impl Default for Asked<'_> {
 
 /// Judge every guarantee of `documents` with the pinned TLC, `resources`
 /// the processors and memory each run is given, and write what each is said
-/// to be.
+/// to be. The judgement names the judge by `generator`, the digest of the
+/// sources of the generator it is part of.
 pub fn judge(
+    generator: &str,
     documents: &Documents,
     resources: tlc::Resources,
     asked: Asked<'_>,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = super::properties::write(documents)?;
-    judge_written(documents, &written, resources, asked, report_to)
+    judge_written(generator, documents, &written, resources, asked, report_to)
 }
 
 /// [`judge`] over the module `written` of `documents`' properties, which a
@@ -704,6 +708,7 @@ pub fn judge(
 /// which a guarantee that holds is expected to break, is run alone once its
 /// guarantee holds.
 pub fn judge_written(
+    generator: &str,
     documents: &Documents,
     written: &PropertiesModule,
     resources: tlc::Resources,
@@ -861,8 +866,8 @@ pub fn judge_written(
     Ok(Judgement {
         record: RECORD.to_string(),
         v: VERSION,
-        generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
-        digests: Digests::of(documents),
+        generator: generator.to_string(),
+        digests: Digests::of(generator, documents),
         macrosteps,
         settles: settles.map(|(verdict, _)| verdict),
         capacities: capacities.map(|(verdict, _)| verdict),
@@ -2542,6 +2547,9 @@ mod tests {
     use crate::formal::tlc::said;
     use std::time::Duration;
 
+    /// The generator the judgements of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     /// Turns red if the account of a violation keeps what TLC printed of the
     /// run rather than of its answer ([`OF_THE_RUN`]), so that two runs of
     /// one check by one worker give two accounts, or if it loses the counts
@@ -2603,8 +2611,16 @@ mod tests {
         let mut moved = pins.clone();
         moved.apalache.sha256 = "0".repeat(64);
         assert_ne!(pins.apalache.sha256, moved.apalache.sha256);
-        assert_ne!(judge_digest(&pins), judge_digest(&moved));
-        assert_eq!(tool_digest(), judge_digest(&pins));
+        assert_ne!(judge_digest(WRITER, &pins), judge_digest(WRITER, &moved));
+        assert_eq!(tool_digest(WRITER), judge_digest(WRITER, &pins));
+    }
+
+    /// The judge's digest is of the generator it is handed. Turns red if
+    /// `judge_digest` leaves the generator out, so that a record judged by
+    /// another generator would be read back as current.
+    #[test]
+    fn the_judges_digest_moves_with_the_generator() {
+        assert_ne!(tool_digest(WRITER), tool_digest(&"0".repeat(64)));
     }
 
     /// A run that passes a queue's capacity is refused by name, whatever it
@@ -2684,7 +2700,7 @@ mod tests {
         Judgement {
             record: RECORD.to_string(),
             v: VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+            generator: WRITER.to_string(),
             digests: digests(),
             macrosteps: Verdict::HoldsWithin {
                 bounds: vec!["the most events from outside (4)".to_string()],
@@ -4728,6 +4744,7 @@ mod tests {
             let mut out = |_: &str| {};
             let mut detail = |_: &str| {};
             let judged = judge_written(
+                WRITER,
                 &documents,
                 &written,
                 resources,
@@ -4843,6 +4860,7 @@ mod tests {
         let mut progress = |line: &str| shown(heading, line);
         let mut runs = |_: &str| {};
         let judged = judge_written(
+            WRITER,
             documents,
             written,
             resources,

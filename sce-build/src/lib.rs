@@ -569,12 +569,19 @@ pub mod xinclude;
 /// every diagnostic record and symbol-lookup record, on the forge-AST
 /// export, the kind catalog and the transition table's header) carries
 /// *this* constant, and `--version` reports it in parentheses, so two
-/// surfaces cannot name the generator differently. (`--version` and
-/// [`forge::diagnostic::Diagnostic::TERMINAL_FALLBACK_NDJSON`] spell
+/// surfaces cannot name the generator differently. (`--version` and the
+/// last line of a failed diagnostic, `LAST_LINE` of the command line, spell
 /// `env!` because `concat!` takes literals, not constants; they read the
 /// same build-script variable in the same compilation, and
 /// `manifest_generator_matches_version_output` and
-/// `terminal_fallback_line_matches_what_serde_would_emit` hold them to it.)
+/// `the_last_line_is_the_record_serde_would_write` hold them to it.)
+///
+/// A record does not take it by itself. What makes a record is a stage of the
+/// generator, and the digest covers every stage and the writer: it is handed
+/// to the record where the record is written
+/// ([`forge::diagnostic::Diagnostic::written_by`], and the `generator`
+/// argument of the others), by the command line, the browser's generator or a
+/// caller of this library.
 ///
 /// A function of the bytes in [`generator_witness::WITNESS_FILES`] and
 /// [`generator_witness::WITNESS_TREES`] and of nothing else, recomputable at

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use quote::ToTokens;
 use syn::{FnArg, ImplItem, Item};
 
-use super::discharge::{self, Discharger, Key, KeyInputs, Record};
+use super::discharge::{self, Conclusion, Discharger, Key, KeyInputs, Record};
 use super::proofs;
 use super::seam_rule::{self, Body};
 use super::seams::Implementation;
@@ -233,9 +233,11 @@ pub fn key_of(
     inputs.key()
 }
 
-/// The record of a discharge: the operations the specification verified, and
-/// the functions Verus counted.
+/// The record of a discharge, written by the judge of the generator whose
+/// sources have the digest `generator`: the operations the specification
+/// verified, and the functions Verus counted.
 pub fn record_of(
+    generator: &str,
     key: &Key,
     pin: &VerusPin,
     label: &str,
@@ -243,22 +245,23 @@ pub fn record_of(
     output: &str,
 ) -> Record {
     let verified = proofs::results(output).map_or(0, |(verified, _)| verified);
-    Record::discharged(
+    Conclusion {
         key,
-        Discharger::Verus,
-        label,
-        discharge::Tool {
+        discharger: Discharger::Verus,
+        subject: label,
+        tool: discharge::Tool {
             name: "verus".to_string(),
             version: pin.version.clone(),
             sha256: pin.sha256.clone(),
         },
-        BTreeMap::from([
+        counts: BTreeMap::from([
             ("operations".to_string(), operations.len() as u64),
             ("verified".to_string(), verified),
         ]),
-        output.as_bytes(),
-        serde_json::json!({ "operations": operations }),
-    )
+        output: output.as_bytes(),
+        result: serde_json::json!({ "operations": operations }),
+    }
+    .written_by(generator)
 }
 
 /// Where the `run`th specification of `implementation`, a Rust body

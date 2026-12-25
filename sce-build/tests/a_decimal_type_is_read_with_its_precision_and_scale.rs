@@ -309,7 +309,9 @@ fn the_ttcn3_export_refuses_a_decimal_by_name() {
         Ok(export) => panic!("a decimal is exported:\n{}", export.types_module),
         Err(ExportError::NotASuite(what)) => panic!("{what}"),
         Err(ExportError::Refused(refused)) => {
-            serde_json::to_value(&refused.to_diagnostics()[0]).expect("a diagnostic is JSON")
+            let records = refused.to_diagnostics();
+            serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                .expect("a record is JSON")
         }
     };
     assert_eq!(record["code"], "generate/unsupported-feature", "{record}");

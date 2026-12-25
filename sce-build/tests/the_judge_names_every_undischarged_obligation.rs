@@ -123,6 +123,7 @@ impl Scratch {
     fn discharge(&self, at: usize) {
         let (name, key) = self.obligation(at);
         let judgment = Judgment::of(Run {
+            generator: sce_build::GENERATOR_SOURCE_DIGEST,
             obligation: &name,
             key: &key,
             discharger: "apalache",

@@ -261,22 +261,41 @@ pub struct Record {
     pub result: Value,
 }
 
-impl Record {
-    /// A record under `key` of what `discharger` concluded, written by this
-    /// judge: the one verdict the store keeps of it ([`Discharger::kept`]).
-    pub fn discharged(
-        key: &Key,
-        discharger: Discharger,
-        subject: &str,
-        tool: Tool,
-        counts: BTreeMap<String, u64>,
-        output: &[u8],
-        result: Value,
-    ) -> Self {
-        Self {
+/// What a discharger concluded of what one key is the digest of, before a
+/// judge writes it down as a [`Record`] ([`Conclusion::written_by`]).
+#[derive(Debug, Clone)]
+pub struct Conclusion<'a> {
+    pub key: &'a Key,
+    pub discharger: Discharger,
+    /// What was discharged, for a person reading the store: a module's name.
+    pub subject: &'a str,
+    pub tool: Tool,
+    /// The counts the tool reported, by what they count.
+    pub counts: BTreeMap<String, u64>,
+    /// What the tool printed.
+    pub output: &'a [u8],
+    /// What the discharger reads back as its result, in its own shape.
+    pub result: Value,
+}
+
+impl Conclusion<'_> {
+    /// The record of it, written by the judge of the generator whose sources
+    /// have the digest `generator`: the one verdict the store keeps of its
+    /// discharger ([`Discharger::kept`]).
+    pub fn written_by(self, generator: &str) -> Record {
+        let Self {
+            key,
+            discharger,
+            subject,
+            tool,
+            counts,
+            output,
+            result,
+        } = self;
+        Record {
             record: RECORD.to_string(),
             v: VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+            generator: generator.to_string(),
             key: key.as_str().to_string(),
             discharger,
             subject: subject.to_string(),
@@ -421,26 +440,36 @@ mod tests {
             .key()
     }
 
+    /// The generator the records of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     fn record() -> Record {
-        Record::discharged(
-            &key(),
-            Discharger::Tlaps,
-            "M",
-            Tool {
+        Conclusion {
+            key: &key(),
+            discharger: Discharger::Tlaps,
+            subject: "M",
+            tool: Tool {
                 name: "tlaps".to_string(),
                 version: "1.5.0".to_string(),
                 sha256: "e".repeat(64),
             },
-            BTreeMap::from([("obligations".to_string(), 3)]),
-            b"@!!BEGIN\n",
-            serde_json::json!({"obligations": [{
+            counts: BTreeMap::from([("obligations".to_string(), 3)]),
+            output: b"@!!BEGIN\n",
+            result: serde_json::json!({"obligations": [{
                 "id": 1,
                 "line": 4,
                 "status": "proved",
                 "rlimit": 30_000_000,
                 "rlimit_count": 27_816_998
             }]}),
-        )
+        }
+        .written_by(WRITER)
+    }
+
+    /// Turns red if a record names another writer than the one it was handed.
+    #[test]
+    fn a_record_names_the_generator_that_wrote_it() {
+        assert_eq!(record().generator, WRITER);
     }
 
     #[test]
@@ -668,23 +697,24 @@ mod tests {
     #[test]
     fn a_run_of_tlc_is_kept_as_its_answer() {
         let key = KeyInputs::of(Discharger::Tlc).field("x", b"1").key();
-        let answered = Record::discharged(
-            &key,
-            Discharger::Tlc,
-            "Turnstile under Turnstile.cfg",
-            Tool {
+        let answered = Conclusion {
+            key: &key,
+            discharger: Discharger::Tlc,
+            subject: "Turnstile under Turnstile.cfg",
+            tool: Tool {
                 name: "tla2tools".to_string(),
                 version: "1.8.0".to_string(),
                 sha256: "e".repeat(64),
             },
-            BTreeMap::from([("distinct_states".to_string(), 12)]),
-            b"Model checking completed. No error has been found.\n",
-            serde_json::json!({
+            counts: BTreeMap::from([("distinct_states".to_string(), 12)]),
+            output: b"Model checking completed. No error has been found.\n",
+            result: serde_json::json!({
                 "status": 0,
                 "output": "Model checking completed. No error has been found.\n",
                 "read": null
             }),
-        );
+        }
+        .written_by(WRITER);
         assert_eq!(answered.verdict, Verdict::Answered);
         let schema = schema();
         let validator = jsonschema::JSONSchema::options()

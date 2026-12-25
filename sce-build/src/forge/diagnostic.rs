@@ -135,7 +135,6 @@ pub trait SingleDiagnostic: ToDiagnostics {
         Diagnostic {
             schema_version: SCHEMA_VERSION,
             id,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
             code: payload.code,
             stage: payload.stage,
             spec: payload.code.spec_anchor(),
@@ -477,47 +476,24 @@ pub const SCHEMA_STATUS: &str = "pre-release";
 /// surfaces that do have a file.
 pub const PROVENANCE_ROSTER_STATUS: &str = "pre-release";
 
-/// A single machine-readable diagnostic, one record per NDJSON line.
+/// What a stage says of one rejection.
 ///
-/// Serialized field order is fixed: `v` first so any consumer can
-/// version-gate before reading anything else, `id` second so streams
-/// can dedup without a full parse, `generator` third so attribution
-/// is available without reading the payload.
-#[derive(Debug, Clone, Serialize)]
+/// It is no record yet. A record names the generator that wrote it, which no
+/// stage knows and no stage may answer for: the digest covers every source of
+/// the generator, the writer's among them. So this type does not serialise, and
+/// the one way to a line of the wire is [`Diagnostic::written_by`], which takes
+/// the writer's name.
+#[derive(Debug, Clone)]
 pub struct Diagnostic {
     /// Wire-format version. Always present, always first. Consumers that
     /// see a higher value than they were built against should fall
     /// back to a best-effort parse rather than crash.
-    #[serde(rename = "v")]
     pub schema_version: u32,
 
     /// Content-hash id. Prefix names the algorithm so future migration
     /// (e.g. to blake3) can be rolled out without breaking consumers
     /// that pattern-match the format.
     pub id: String,
-
-    /// Digest of the sources of the generator that emitted this record —
-    /// the same value the stdout manifest carries as `generator` and
-    /// `--version` reports in parentheses. `"unavailable"` on a build
-    /// that could not read its sources; see
-    /// [`crate::GENERATOR_SOURCE_DIGEST`].
-    ///
-    /// Present on **every** record because a rejected run writes no
-    /// manifest at all: stdout stays empty and the exit code carries the
-    /// failure, so on the path a repair loop actually iterates on, this
-    /// record is the only thing the consumer receives. §8.1 tells
-    /// consumers to pin the SCE they read rather than rely on `v1` while
-    /// the schema is `pre-release` — an instruction that cannot be
-    /// followed if the payload does not name the generator it came from.
-    ///
-    /// Per-record rather than once per stream: a consumer that quotes a
-    /// single NDJSON line in a bug report must carry the attribution
-    /// with it, and a record that needs a sibling line to be interpreted
-    /// is not self-describing.
-    ///
-    /// Third rather than first so `v` and `id` keep the positions the
-    /// version-gate and stream-dedup below rely on.
-    pub generator: &'static str,
 
     /// Closed enum, serialized as a slash-path string. Consumers dispatch
     /// on this field and may safely enumerate all variants at build time.
@@ -529,7 +505,6 @@ pub struct Diagnostic {
 
     /// Specification reference that justifies the rule, when applicable.
     /// Enables LLM grounding against known documents.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub spec: Option<&'static str>,
 
     /// English, one-line. Not machine-parsed — kept for UI rendering
@@ -539,7 +514,6 @@ pub struct Diagnostic {
 
     /// Source location, present when the error was raised through a
     /// call-site that wrapped it in `Located<ForgeError>`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
 
     /// The `<sce:use>` whose parameters synthesised the rejected
@@ -559,14 +533,12 @@ pub struct Diagnostic {
     /// Its presence is also the signal that the value is synthetic,
     /// which is why no substitution `fix` accompanies it — see
     /// [`Fix::with_a_choice_to_offer`]'s call site.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub expanded_from: Option<Location>,
 
     /// The other places the rejection involves, when it is a relation
     /// between sites — the earlier call whose signature this one
     /// contradicts. `location` and `actual` remain the one site a
     /// consumer edits. See SCE_ERROR_CONTRACT.md §2.4.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub related: Vec<Related>,
 
     /// Non-repair expectation metadata — parser-level expectations
@@ -576,28 +548,23 @@ pub struct Diagnostic {
     /// disjoint by contract: a consumer that needs a repair signal
     /// reads `fix`, a consumer that needs to know what the producer
     /// was grammatically expecting reads `expected`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<Vec<String>>,
 
     /// Observed value that triggered the rejection.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub actual: Option<String>,
 
     /// Structured repair proposal. The sole channel for repair
     /// signals — when populated, consumers apply (or choose) based on
     /// the variant; when absent, no structured repair exists and
     /// there is no fallback to `expected`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<Fix>,
 
     /// NL→IR Mapping Roadmap Item 6 — spec-document anchors that
     /// justify the rejected node. SCE never infers this; IR
     /// generators (NL→IR pipelines, ARXML transcoders) populate it
     /// when they know the spec origin. Pass-through field on the
-    /// diagnostic wire — `Vec::is_empty()` skips serialisation so
-    /// the existing byte-stable goldens stay byte-stable for any
-    /// diagnostic the upstream did not populate.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    /// diagnostic wire, absent from the record of any diagnostic the
+    /// upstream did not populate.
     pub spec_provenance: Vec<crate::provenance::SpecProvenance>,
 
     /// NL→IR Mapping Roadmap Item 6 — coarse routing label so IDE
@@ -606,8 +573,66 @@ pub struct Diagnostic {
     /// rather than memorising the full code catalogue. Absent on
     /// purely structural rejections that map cleanly onto
     /// [`Self::code`] alone.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub question_kind: Option<QuestionKind>,
+}
+
+/// One record of the diagnostic wire: a [`Diagnostic`] and the generator that
+/// wrote it, made by [`Diagnostic::written_by`]. One record is one NDJSON line.
+///
+/// Serialized field order is fixed: `v` first so any consumer can
+/// version-gate before reading anything else, `id` second so streams
+/// can dedup without a full parse, `generator` third so attribution
+/// is available without reading the payload. What a field means is said at the
+/// field of the same name of [`Diagnostic`].
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WrittenDiagnostic<'a> {
+    #[serde(rename = "v")]
+    schema_version: u32,
+    id: &'a str,
+
+    /// Digest of the sources of the generator that emitted this record —
+    /// the same value the stdout manifest carries as `generator` and
+    /// `--version` reports in parentheses. `"unavailable"` on a build
+    /// that could not read its sources.
+    ///
+    /// Present on **every** record because a rejected run writes no
+    /// manifest at all: stdout stays empty and the exit code carries the
+    /// failure, so on the path a repair loop actually iterates on, this
+    /// record is the only thing the consumer receives. §8.1 tells
+    /// consumers to pin the SCE they read rather than rely on `v1` while
+    /// the schema is `pre-release` — an instruction that cannot be
+    /// followed if the payload does not name the generator it came from.
+    ///
+    /// Per-record rather than once per stream: a consumer that quotes a
+    /// single NDJSON line in a bug report must carry the attribution
+    /// with it, and a record that needs a sibling line to be interpreted
+    /// is not self-describing.
+    ///
+    /// Third rather than first so `v` and `id` keep the positions the
+    /// version-gate and stream-dedup above rely on.
+    generator: &'a str,
+
+    code: DiagnosticCode,
+    stage: Stage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec: Option<&'static str>,
+    message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<&'a Location>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expanded_from: Option<&'a Location>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    related: &'a [Related],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actual: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<&'a Fix>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    spec_provenance: &'a [crate::provenance::SpecProvenance],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question_kind: Option<QuestionKind>,
 }
 
 /// NL→IR Mapping Roadmap Item 6 — diagnostic routing label.
@@ -6075,6 +6100,49 @@ impl Diagnostic {
             )
     }
 
+    /// This diagnostic as a record of the wire, written by the generator whose
+    /// sources have the digest `generator`: the caller's own, which a program that
+    /// links this library reads from `sce_build::GENERATOR_SOURCE_DIGEST`.
+    ///
+    /// The fields are taken one by one from the whole value, so a field added to
+    /// [`Diagnostic`] does not compile until it is said here what the wire does
+    /// with it.
+    pub fn written_by<'a>(&'a self, generator: &'a str) -> WrittenDiagnostic<'a> {
+        let Diagnostic {
+            schema_version,
+            id,
+            code,
+            stage,
+            spec,
+            message,
+            location,
+            expanded_from,
+            related,
+            expected,
+            actual,
+            fix,
+            spec_provenance,
+            question_kind,
+        } = self;
+        WrittenDiagnostic {
+            schema_version: *schema_version,
+            id,
+            generator,
+            code: *code,
+            stage: *stage,
+            spec: *spec,
+            message,
+            location: location.as_ref(),
+            expanded_from: expanded_from.as_ref(),
+            related,
+            expected: expected.as_deref(),
+            actual: actual.as_deref(),
+            fix: fix.as_ref(),
+            spec_provenance,
+            question_kind: *question_kind,
+        }
+    }
+
     /// Construct a last-resort diagnostic for failures in the
     /// diagnostic pipeline itself — e.g. serde serialization error,
     /// OOM during `to_diagnostic`. Flowing even this path through
@@ -6089,7 +6157,6 @@ impl Diagnostic {
         Diagnostic {
             schema_version: SCHEMA_VERSION,
             id,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
             code,
             stage,
             // A meta failure has no document behind it, so nothing
@@ -6106,41 +6173,6 @@ impl Diagnostic {
             question_kind: None,
         }
     }
-
-    /// Message carried by the terminal-fallback record.
-    pub const TERMINAL_FALLBACK_MESSAGE: &'static str = "double serialization failure";
-
-    /// Last-resort NDJSON line for the case where serializing a
-    /// diagnostic fails twice.
-    ///
-    /// A literal, because at that point serde is the thing that
-    /// failed. It lives here rather than at the emitter so the tests
-    /// that own the wire contract can hold it to that contract: one
-    /// line, valid against `schemas/sce-diagnostic.v1.schema.json`,
-    /// and byte-identical to what [`Diagnostic::meta_failure`] would
-    /// have produced for the same message.
-    ///
-    /// A hand-built literal no test compares against the schema is the
-    /// drift the rest of this module exists to prevent. The earlier
-    /// spelling of this line carried `"id":"fnv1a:0"`, which the
-    /// schema's `^fnv1a:[0-9a-f]{16}$` pattern rejects — a record
-    /// documented as "the shortest legal NDJSON record" that no
-    /// consumer's validator would have accepted.
-    ///
-    /// `generator` is spliced with `concat!`/`env!` rather than read
-    /// from [`crate::GENERATOR_SOURCE_DIGEST`] because `concat!` takes
-    /// literals, not constants. Both read the same build-script
-    /// variable in the same compilation, and
-    /// `terminal_fallback_line_matches_what_serde_would_emit` pins
-    /// this line to what the struct serializes to, so the two spellings
-    /// cannot disagree without a test failing. The stamp matters most
-    /// here: this is the record a consumer receives when everything
-    /// else about the diagnostic pipeline has already failed.
-    pub const TERMINAL_FALLBACK_NDJSON: &'static str = concat!(
-        "{\"v\":1,\"id\":\"fnv1a:2d6d674d44088d0d\",\"generator\":\"",
-        env!("SCE_GENERATOR_SOURCE_DIGEST"),
-        "\",\"code\":\"io/filesystem\",\"stage\":\"io\",\"message\":\"double serialization failure\"}"
-    );
 }
 
 impl DiagnosticCode {
@@ -17668,6 +17700,21 @@ mod tests {
         v.pop().unwrap()
     }
 
+    /// Who the records of these tests are written by: 64 hex digits, as a
+    /// digest of sources is, and the digest of nothing. A record must name the
+    /// writer it was handed, which the generator's own digest would not show.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    /// The wire line of the one record `err` makes, written by [`WRITER`].
+    pub(super) fn written(err: &impl ToDiagnostics) -> String {
+        line_of(&single(err))
+    }
+
+    /// The wire line of `diagnostic`, written by [`WRITER`].
+    pub(super) fn line_of(diagnostic: &Diagnostic) -> String {
+        serde_json::to_string(&diagnostic.written_by(WRITER)).expect("a record serializes")
+    }
+
     #[test]
     fn id_is_stable_across_calls() {
         let err = missing_attr("id");
@@ -17743,7 +17790,7 @@ mod tests {
     #[test]
     fn code_serializes_as_slash_path() {
         let err = missing_attr("id");
-        let json = serde_json::to_string(&single(&err)).unwrap();
+        let json = written(&err);
         assert!(json.contains("\"code\":\"validation/missing-attribute\""));
     }
 
@@ -17876,7 +17923,7 @@ mod tests {
             id: "armed".into(),
         }
         .into();
-        let json = serde_json::to_string(&single(&err)).unwrap();
+        let json = written(&err);
         assert!(!json.contains('\n'), "NDJSON records must be single-line");
         assert!(json.starts_with('{'));
         assert!(json.ends_with('}'));
@@ -17890,7 +17937,7 @@ mod tests {
             path: std::path::PathBuf::from("/tmp/x"),
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         };
-        let json = serde_json::to_string(&single(&err)).unwrap();
+        let json = written(&err);
         for absent in [
             "\"expected\"",
             "\"actual\"",
@@ -27494,8 +27541,8 @@ mod tests {
         ]
     }
 
-    /// Assert the generator stamp is present and correct, and return the
-    /// line without it.
+    /// Assert the generator stamp is present, correct and where the wire has
+    /// it, and return the line without it.
     ///
     /// The goldens pin the wire *shape* of each record. The generator
     /// stamp names the whole generator: its value changes with every edit
@@ -27507,14 +27554,20 @@ mod tests {
     /// coverage keeps the assertion strictly stronger than a byte match
     /// would have been: every entry in the table is checked for the
     /// stamp *and* for its exact value, against a value no golden could
-    /// have written down.
+    /// have written down. The place is held too, between `id` and `code`:
+    /// cut out of the line wherever it stood, a stamp that had moved would
+    /// leave the golden bytes behind it, and the wire's order is part of
+    /// what the goldens pin.
     fn without_generator_stamp(line: &str) -> String {
-        let stamp = format!(",\"generator\":\"{}\"", crate::GENERATOR_SOURCE_DIGEST);
+        let stamp = format!(",\"generator\":\"{WRITER}\"");
+        let (before, after) = line
+            .split_once(&stamp)
+            .unwrap_or_else(|| panic!("every diagnostic record must carry {stamp}: {line}"));
         assert!(
-            line.contains(&stamp),
-            "every diagnostic record must carry {stamp}: {line}"
+            before.starts_with("{\"v\":1,\"id\":\"") && after.starts_with(",\"code\":\""),
+            "the stamp stands after `id` and before `code`: {line}"
         );
-        line.replacen(&stamp, "", 1)
+        format!("{before}{after}")
     }
 
     /// Byte-stable goldens: each error variant in
@@ -27533,7 +27586,7 @@ mod tests {
     fn diagnostic_goldens_are_byte_stable() {
         let mut mismatches: Vec<String> = Vec::new();
         for (label, err, golden) in forge_golden_entries() {
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -27541,7 +27594,7 @@ mod tests {
             }
         }
         for (label, err, golden) in mesh_golden_entries() {
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -27553,7 +27606,7 @@ mod tests {
             // diagnostic instance so `single()` applies. Structure is
             // validated the same way as forge/mesh: serialize and
             // compare to the pinned JSON.
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -27561,7 +27614,7 @@ mod tests {
             }
         }
         for (label, err, golden) in cli_golden_entries() {
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -27569,7 +27622,7 @@ mod tests {
             }
         }
         for (label, err, golden) in formal_golden_entries() {
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -27577,7 +27630,7 @@ mod tests {
             }
         }
         for (label, err, golden) in located_golden_entries() {
-            let actual = without_generator_stamp(&serde_json::to_string(&single(&err)).unwrap());
+            let actual = without_generator_stamp(&written(&err));
             if actual != golden {
                 mismatches.push(format!(
                     "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
@@ -31721,8 +31774,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
 #[cfg(test)]
 mod anchor_contract_tests {
     use super::tests::{
-        cli_golden_entries, forge_golden_entries, formal_golden_entries, mesh_golden_entries,
-        non_overlap_class, single, xsd_golden_entries, NonOverlapClass,
+        cli_golden_entries, forge_golden_entries, formal_golden_entries, line_of,
+        mesh_golden_entries, non_overlap_class, single, written, xsd_golden_entries,
+        NonOverlapClass,
     };
     use super::*;
 
@@ -34134,22 +34188,22 @@ mod anchor_contract_tests {
     fn all_golden_json() -> Vec<(&'static str, String)> {
         let mut out: Vec<(&'static str, String)> = Vec::new();
         for (label, err, _golden) in forge_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         for (label, err, _golden) in mesh_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         for (label, err, _golden) in xsd_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         for (label, err, _golden) in cli_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         for (label, err, _golden) in formal_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         for (label, err, _golden) in located_golden_entries() {
-            out.push((label, serde_json::to_string(&single(&err)).unwrap()));
+            out.push((label, written(&err)));
         }
         out
     }
@@ -34366,35 +34420,18 @@ mod anchor_contract_tests {
         );
     }
 
-    /// The terminal fallback is the one record that never goes through
-    /// serde, so nothing else in the suite would notice it drifting
-    /// from the shape serde produces.
+    /// A meta failure is made of no error, so no golden table reaches one.
+    /// The command line's last line, which no serializer writes, is held to
+    /// this record (`the_last_line_is_the_record_serde_would_write` there), so
+    /// what is shown here of the record is shown of that line.
     #[test]
-    fn terminal_fallback_line_matches_what_serde_would_emit() {
-        let expected = serde_json::to_string(&Diagnostic::meta_failure(
-            Diagnostic::TERMINAL_FALLBACK_MESSAGE,
-        ))
-        .expect("meta_failure serializes");
-        assert_eq!(
-            Diagnostic::TERMINAL_FALLBACK_NDJSON,
-            expected,
-            "the hand-built fallback line drifted from the shape \
-             Diagnostic serializes to; update the constant",
-        );
-    }
-
-    #[test]
-    fn terminal_fallback_line_validates_against_the_wire_schema() {
-        assert!(
-            !Diagnostic::TERMINAL_FALLBACK_NDJSON.contains('\n'),
-            "the fallback must be one NDJSON line",
-        );
-        let msgs = diagnostic_schema_violations(Diagnostic::TERMINAL_FALLBACK_NDJSON);
+    fn a_meta_failure_validates_against_the_wire_schema() {
+        let line = line_of(&Diagnostic::meta_failure("double serialization failure"));
+        assert!(!line.contains('\n'), "a record is one NDJSON line: {line}");
+        let msgs = diagnostic_schema_violations(&line);
         assert!(
             msgs.is_empty(),
-            "the terminal fallback record violates the wire schema \
-             {msgs:?}: {}",
-            Diagnostic::TERMINAL_FALLBACK_NDJSON,
+            "the meta failure violates the wire schema {msgs:?}: {line}",
         );
     }
 

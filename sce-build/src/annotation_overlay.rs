@@ -309,11 +309,12 @@ fn place(subject: &NodeSubject<'_>) -> Option<Place> {
     })
 }
 
-/// The overlay for this document.
+/// The overlay for this document, written by the generator whose sources have
+/// the digest `generator`.
 ///
 /// Composes the shared walk with the acceptance report's closure. There
 /// is deliberately no third source of truth here — see the module header.
-pub fn overlay(model: &SCXMLModel) -> AnnotationOverlay {
+pub fn overlay(generator: &'static str, model: &SCXMLModel) -> AnnotationOverlay {
     let walked = walk_nodes(model);
 
     let mut nodes: Vec<OverlayNode> = Vec::with_capacity(walked.len());
@@ -357,7 +358,7 @@ pub fn overlay(model: &SCXMLModel) -> AnnotationOverlay {
 
     AnnotationOverlay {
         v: OVERLAY_WIRE_VERSION,
-        generator: crate::GENERATOR_SOURCE_DIGEST,
+        generator,
         nodes,
         fragments,
     }
@@ -369,6 +370,9 @@ mod tests {
     use crate::parser::SCXMLParser;
 
     const SCHEMA: &str = include_str!("../../schemas/sce-annotation-overlay.v2.schema.json");
+
+    /// The generator the overlay of these tests is written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
     /// A statechart reaching every kind of node the walk yields and every
     /// place an overlay node can have: a state, a transition and an invoke on
@@ -395,7 +399,7 @@ mod tests {
         let model = SCXMLParser::new()
             .parse_string(DOC, "overlay")
             .expect("parses");
-        serde_json::to_value(overlay(&model)).expect("serialises")
+        serde_json::to_value(overlay(WRITER, &model)).expect("serialises")
     }
 
     fn schema() -> serde_json::Value {
@@ -443,7 +447,7 @@ mod tests {
     fn every_overlay_the_product_writes_validates_against_the_wire_schema() {
         let doc = wire();
         assert_eq!(violations(&doc), Vec::<String>::new(), "{doc:#}");
-        assert_eq!(doc["generator"], crate::GENERATOR_SOURCE_DIGEST);
+        assert_eq!(doc["generator"], WRITER);
 
         // The sweep is only as wide as what the document reaches: every
         // kind of key a node is, and every kind of element a node sits in.

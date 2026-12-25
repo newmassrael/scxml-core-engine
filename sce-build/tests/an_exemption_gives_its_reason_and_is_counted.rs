@@ -359,6 +359,7 @@ fn the_obligation_manifest_lists_every_exemption() {
     .expect("write the lamp");
     let documents = [fixture("pairs_exempt"), lamp.clone()];
     let manifest = match obligations::derive(
+        sce_build::GENERATOR_SOURCE_DIGEST,
         &documents,
         Limits {
             outside: &[],

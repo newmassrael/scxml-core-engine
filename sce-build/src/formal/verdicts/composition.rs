@@ -239,8 +239,10 @@ const BROKEN_ALONE: &str =
 /// `stored`, the store of runs, where it is given and holds the run
 /// (docs/adr/0230): a run of a machine is keyed by what that machine's
 /// judgement reads, so a machine whose documents did not move is judged of
-/// the answers its runs gave before.
+/// the answers its runs gave before. Each machine's judgement names the judge
+/// by `generator`, the digest of its generator's sources.
 pub fn judge(
+    generator: &str,
     documents: &Documents,
     resources: tlc::Resources,
     at_once: NonZeroUsize,
@@ -257,6 +259,7 @@ pub fn judge(
         let mut silent = |_: &str| {};
         let _step = progress::step(format!("member {} of {count}, {}", at + 1, member.name));
         let judgement = judge_written(
+            generator,
             &member.documents,
             &member.written,
             resources,
@@ -1087,7 +1090,7 @@ mod tests {
             judgement: crate::formal::verdicts::Judgement {
                 record: RECORD.to_string(),
                 v: VERSION,
-                generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+                generator: "0".repeat(64),
                 digests: Digests {
                     machine: "a".repeat(64),
                     properties: "b".repeat(64),

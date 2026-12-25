@@ -2077,7 +2077,7 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
     let dir =
         std::env::temp_dir().join(format!("sce-formal-properties-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
-    let current = Digests::of(&documents);
+    let current = Digests::of(sce_build::GENERATOR_SOURCE_DIGEST, &documents);
     let recorded = dir.join("current.json");
     std::fs::write(&recorded, judgement(current.clone()).to_text()).expect("written");
     let other = dir.join("other.json");

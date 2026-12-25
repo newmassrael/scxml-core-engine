@@ -6259,7 +6259,10 @@ fn the_matrix_emits_for_the_registered_backends_and_writes_the_log_in_part_for_s
 
 #[test]
 fn the_catalog_teaches_the_kind_and_names_the_backends_that_emit_it() {
-    let catalog = KindCatalog::new(Some(ForgeKind::BroadcastLog));
+    let catalog = KindCatalog::new(
+        sce_build::GENERATOR_SOURCE_DIGEST,
+        Some(ForgeKind::BroadcastLog),
+    );
     assert_eq!(catalog.kinds.len(), 1);
     let record = &catalog.kinds[0];
     assert_eq!(record.name, ForgeKind::BroadcastLog);

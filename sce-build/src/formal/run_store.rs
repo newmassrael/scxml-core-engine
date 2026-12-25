@@ -48,7 +48,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::discharge::{self, sha256_hex, Discharger, Key, KeyInputs, Record, Store};
+use super::discharge::{self, sha256_hex, Conclusion, Discharger, Key, KeyInputs, Store};
 use super::{progress, tlc, toolchain, FormalError};
 
 /// The word that names the definition of a run's key: a new definition is a
@@ -64,6 +64,9 @@ const ANSWER: &str = "answer";
 #[derive(Debug)]
 pub struct RunStore {
     store: Store,
+    /// The digest of the sources of the generator the judge is part of, which
+    /// a record names as its writer.
+    generator: String,
     /// The digest of the judge (`super::verdicts::tool_digest`).
     judge: String,
     /// The pinned TLC, as a record names it.
@@ -80,20 +83,22 @@ struct Held<T> {
 }
 
 impl RunStore {
-    /// This machine's store (`discharge::Store::local`), of the judge this
-    /// generator is; none of a generator that carries no digest of its
-    /// sources ([`witnessed`]).
-    pub fn local() -> Result<Self, FormalError> {
-        witnessed(crate::GENERATOR_SOURCE_DIGEST)?;
-        Ok(Self::at(Store::local()?))
+    /// This machine's store (`discharge::Store::local`), of the judge of the
+    /// generator whose sources have the digest `generator`; none of a
+    /// generator that carries no digest of its sources ([`witnessed`]).
+    pub fn local(generator: &str) -> Result<Self, FormalError> {
+        witnessed(generator)?;
+        Ok(Self::at(generator, Store::local()?))
     }
 
-    /// The store under `store`, of the judge this generator is.
-    pub fn at(store: Store) -> Self {
+    /// The store under `store`, of the judge of the generator whose sources
+    /// have the digest `generator`.
+    pub fn at(generator: &str, store: Store) -> Self {
         let pins = toolchain::pinned();
         Self::of_judge(
+            generator,
             store,
-            super::verdicts::tool_digest(),
+            super::verdicts::tool_digest(generator),
             discharge::Tool {
                 name: "tla2tools".to_string(),
                 version: pins.tlc.version.clone(),
@@ -102,11 +107,12 @@ impl RunStore {
         )
     }
 
-    /// The store under `store`, of the judge whose digest is `judge` and
-    /// whose TLC is `tool`.
-    fn of_judge(store: Store, judge: String, tool: discharge::Tool) -> Self {
+    /// The store under `store`, of the judge of `generator` whose digest is
+    /// `judge` and whose TLC is `tool`.
+    fn of_judge(generator: &str, store: Store, judge: String, tool: discharge::Tool) -> Self {
         Self {
             store,
+            generator: generator.to_string(),
             judge,
             tool,
             said: Mutex::new(Vec::new()),
@@ -239,19 +245,20 @@ impl RunStore {
             .map(|states| ("distinct_states".to_string(), states))
             .into_iter()
             .collect();
-        let record = Record::discharged(
+        let record = Conclusion {
             key,
-            Discharger::Tlc,
-            &format!("{} under {}", run.module, run.config_name),
-            self.tool.clone(),
+            discharger: Discharger::Tlc,
+            subject: &format!("{} under {}", run.module, run.config_name),
+            tool: self.tool.clone(),
             counts,
-            answer.output.as_bytes(),
-            serde_json::json!({
+            output: answer.output.as_bytes(),
+            result: serde_json::json!({
                 "status": answer.status,
                 "output": answer.output,
                 "read": read,
             }),
-        );
+        }
+        .written_by(&self.generator);
         self.store.put(&record).map(|_| ())
     }
 }
@@ -365,6 +372,7 @@ mod tests {
     /// A store of runs under `dir`, of the judge whose digest is `judge`.
     fn store_of(dir: &Path, judge: &str) -> RunStore {
         RunStore::of_judge(
+            &"0".repeat(64),
             Store::at(dir),
             judge.to_string(),
             discharge::Tool {

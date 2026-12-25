@@ -650,32 +650,56 @@ fn finish_generated_output() {
     });
 }
 
-/// Write a `Diagnostic` as a single NDJSON record to stderr.
+/// Write a `Diagnostic` as a single NDJSON record to stderr, stamped with
+/// the digest of this generator's sources.
 ///
 /// The wire contract is *one JSON object per line*. If the diagnostic
 /// itself fails to serialize — only possible under an OOM-class
 /// failure given our schema has no floats or non-UTF-8 bytes — fall
 /// back to `Diagnostic::meta_failure`, which still flows through
-/// serde. Hand-built JSON literals are forbidden: they bypass the
-/// schema and drift silently when the struct changes.
+/// serde. Hand-built JSON literals are forbidden, [`LAST_LINE`] apart,
+/// which a test holds to what serde writes: they bypass the schema and
+/// drift silently when the struct changes.
 fn emit_ndjson(diag: &Diagnostic) {
-    match serde_json::to_string(diag) {
+    match serde_json::to_string(&diag.written_by(crate::GENERATOR_SOURCE_DIGEST)) {
         Ok(line) => eprintln!("{line}"),
         Err(e) => {
             let meta = Diagnostic::meta_failure(format!("diagnostic serialization failed: {e}"));
             // Second serde pass on a schema-identical value. If this
             // also fails the process is terminally wedged; emit the
             // pre-serialized fallback record so downstream parsers at
-            // least advance past the line. It lives on `Diagnostic`
-            // because the tests there hold it to the schema — a
-            // literal spelled here would be the one record no
-            // validator ever sees.
-            let line = serde_json::to_string(&meta)
-                .unwrap_or_else(|_| Diagnostic::TERMINAL_FALLBACK_NDJSON.to_string());
-            eprintln!("{line}");
+            // least advance past the line.
+            match serde_json::to_string(&meta.written_by(crate::GENERATOR_SOURCE_DIGEST)) {
+                Ok(line) => eprintln!("{line}"),
+                Err(_) => eprintln!("{LAST_LINE}"),
+            }
         }
     }
 }
+
+/// The NDJSON line written when serializing a diagnostic fails twice.
+///
+/// A literal, because at that point serde is the thing that failed. A
+/// hand-built literal no test compares with the record is the drift the
+/// diagnostic module exists to prevent, so
+/// `the_last_line_is_the_record_serde_would_write` holds it, byte for byte, to
+/// the record of a [`Diagnostic::meta_failure`] of the same message, which the
+/// tests of that module hold to `schemas/sce-diagnostic.v1.schema.json`. An
+/// earlier spelling of this line carried `"id":"fnv1a:0"`, which the schema's
+/// `^fnv1a:[0-9a-f]{16}$` pattern rejects: a record no consumer's validator
+/// would have accepted.
+///
+/// `generator` is spliced with `concat!` and `env!` rather than read from
+/// [`crate::GENERATOR_SOURCE_DIGEST`] because `concat!` takes literals, not
+/// constants. Both read the same build-script variable in the same
+/// compilation, and the test compares the two spellings. The stamp matters
+/// most here: this is the record a consumer receives when everything else
+/// about the diagnostic pipeline has already failed.
+const LAST_LINE: &str = concat!(
+    "{\"v\":1,\"id\":\"fnv1a:2d6d674d44088d0d\",\"generator\":\"",
+    env!("SCE_GENERATOR_SOURCE_DIGEST"),
+    "\",\"code\":\"io/filesystem\",\"stage\":\"io\",\"message\":\"double serialization failure\"}"
+);
 
 /// Emit one NDJSON record per W3C batch forge failure, JSON mode only.
 ///
@@ -6692,6 +6716,12 @@ fn document_set_depfile_entry(reads: DocumentSetReads<'_>) -> DepfileEntry {
     })
 }
 
+/// Write the AST export of `parsed` to `path`, stamped with the digest of this
+/// generator's sources.
+fn write_ast(path: &Path, parsed: &crate::forge::model::ParsedForge) -> std::io::Result<()> {
+    crate::forge::ast_export::write_envelope_to_path(path, crate::GENERATOR_SOURCE_DIGEST, parsed)
+}
+
 /// Multi-doc AST emit helper for [`cmd_orchestrate`]. For every
 /// `--forge` input that parses as a forge document, writes
 /// `<doc_stem>.ast.json` under `dir`. `--scxml` inputs and any forge
@@ -6746,7 +6776,7 @@ fn emit_orchestrate_asts(
         }
         let parsed = crate::forge::ast_export::statechart_parsed_forge(model);
         let out_path = dir_path.join(format!("{stem}.ast.json"));
-        if let Err(e) = crate::forge::ast_export::write_envelope_to_path(&out_path, &parsed) {
+        if let Err(e) = write_ast(&out_path, &parsed) {
             error_format.emit_and_exit(
                 &CliError::WriteOutput {
                     path: out_path.display().to_string(),
@@ -6795,7 +6825,7 @@ fn emit_orchestrate_asts(
             };
 
         let out_path = dir_path.join(format!("{}.ast.json", label.identifier));
-        if let Err(e) = crate::forge::ast_export::write_envelope_to_path(&out_path, &parsed) {
+        if let Err(e) = write_ast(&out_path, &parsed) {
             error_format.emit_and_exit(
                 &CliError::WriteOutput {
                     path: out_path.display().to_string(),
@@ -10001,7 +10031,7 @@ fn cmd_generate(
 
             if let Some(ast_path) = emit_ast_path {
                 let path = std::path::Path::new(ast_path);
-                if let Err(e) = crate::forge::ast_export::write_envelope_to_path(path, &parsed) {
+                if let Err(e) = write_ast(path, &parsed) {
                     error_format.emit_and_exit(
                         &CliError::WriteOutput {
                             path: ast_path.to_string(),
@@ -10306,7 +10336,7 @@ fn cmd_generate(
         if !model.document_rejected {
             let parsed = crate::forge::ast_export::statechart_parsed_forge(model.clone());
             let path = Path::new(ast_path);
-            if let Err(e) = crate::forge::ast_export::write_envelope_to_path(path, &parsed) {
+            if let Err(e) = write_ast(path, &parsed) {
                 error_format.emit_and_exit(
                     &CliError::WriteOutput {
                         path: ast_path.to_string(),
@@ -14960,7 +14990,11 @@ fn cmd_transition_table(
                 platform_class: None,
             },
         );
-        crate::transition_table::TransitionTableHeader::new(&model.name, ctx.header.source_hex())
+        crate::transition_table::TransitionTableHeader::new(
+            crate::GENERATOR_SOURCE_DIGEST,
+            &model.name,
+            ctx.header.source_hex(),
+        )
     });
     out_stream(|w| {
         crate::transition_table::emit_transition_table_ndjson(&model, header.as_ref(), w)
@@ -14981,7 +15015,7 @@ fn cmd_annotation_overlay(scxml: &str, error_format: ErrorFormat) {
     let model = parser
         .parse_file(scxml)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
-    let overlay = crate::annotation_overlay::overlay(&model);
+    let overlay = crate::annotation_overlay::overlay(crate::GENERATOR_SOURCE_DIGEST, &model);
     out_stream(|w| {
         let line = serde_json::to_string(&overlay)
             .expect("AnnotationOverlay serialises; every field is owned or 'static");
@@ -15390,6 +15424,7 @@ fn cmd_diagram(
         if format == DiagramFormat::Json {
             use crate::diagram::json;
             let document = json::document(
+                crate::GENERATOR_SOURCE_DIGEST,
                 &printed,
                 json::Paper {
                     page: name.to_string(),
@@ -16994,7 +17029,8 @@ fn cmd_kinds(kind: Option<&str>) {
     // clap has already refused a name outside `ALL_ATTR_NAMES`, which is
     // the set `from_attr` accepts.
     let only = kind.map(|name| ForgeKind::from_attr(name).expect("clap admits only kind names"));
-    outln!("{}", KindCatalog::new(only).to_line());
+    let catalog = KindCatalog::new(crate::GENERATOR_SOURCE_DIGEST, only);
+    outln!("{}", catalog.to_line());
 }
 
 fn cmd_provenance_roster() {
@@ -17899,6 +17935,7 @@ fn cmd_source_hash(args: &SourceHashArgs) {
             .map(|document| Path::new(document.as_str()))
             .collect();
         SourceHashLine::of(
+            crate::GENERATOR_SOURCE_DIGEST,
             SourceHashForm::Documents,
             documents.to_vec(),
             &closure_of_documents(&seeds, options),
@@ -17914,6 +17951,7 @@ fn cmd_source_hash(args: &SourceHashArgs) {
     };
     lines.extend(args.directory.iter().map(|root| {
         SourceHashLine::of(
+            crate::GENERATOR_SOURCE_DIGEST,
             SourceHashForm::Directory,
             vec![root.clone()],
             &closure_of_directory(Path::new(root), options),
@@ -19913,6 +19951,12 @@ fn cmd_view_eval(
 fn cmd_formal(judge: FormalCommand) {
     use crate::formal::{models, toolchain, FormalError};
 
+    /// The generator every judge of this command is part of, by the digest of
+    /// its sources: what a judge's own digest is of, and what a record, a
+    /// list and a manifest name as their writer. No judge knows it by itself,
+    /// so it is named here once and handed to each.
+    const GENERATOR: &str = crate::GENERATOR_SOURCE_DIGEST;
+
     fn leave(err: FormalError) -> ! {
         current_error_format().emit_and_exit(&err, "")
     }
@@ -19949,7 +19993,7 @@ fn cmd_formal(judge: FormalCommand) {
                 delayed: limits.delayed_slots,
             },
         };
-        match obligations::derive_written(documents, at, reading.reading()) {
+        match obligations::derive_written(GENERATOR, documents, at, reading.reading()) {
             Ok(derived) => derived,
             Err(Unread::Document(refused)) => current_error_format().emit_and_exit(&*refused, ""),
             Err(Unread::Formal(err)) => leave(err),
@@ -20049,9 +20093,9 @@ fn cmd_formal(judge: FormalCommand) {
                 });
             }
             if list {
-                if let Err(err) =
-                    judged(|report| crate::formal::units::list(&manifest, units.into(), report))
-                {
+                if let Err(err) = judged(|report| {
+                    crate::formal::units::list(GENERATOR, &manifest, units.into(), report)
+                }) {
                     leave(err);
                 }
                 return;
@@ -20103,6 +20147,7 @@ fn cmd_formal(judge: FormalCommand) {
         } => {
             use crate::formal::tlaps;
             let options = tlaps::Options {
+                generator: GENERATOR,
                 only: only.as_deref(),
                 budget: tlaps::Budget::of(jobs, memory),
                 record,
@@ -20141,13 +20186,14 @@ fn cmd_formal(judge: FormalCommand) {
                     Err(err) => leave(err),
                 }
             } else if list_units {
-                if let Err(err) =
-                    judged(|report| seams::list_units(&manifest, &root, &include_dir, report))
-                {
+                if let Err(err) = judged(|report| {
+                    seams::list_units(GENERATOR, &manifest, &root, &include_dir, report)
+                }) {
                     leave(err);
                 }
             } else {
                 let options = seams::Options {
+                    generator: GENERATOR,
                     root: &root,
                     megabytes: tlaps::Budget::of(
                         tlaps::Jobs::Count(std::num::NonZeroUsize::MIN),
@@ -20238,7 +20284,7 @@ fn cmd_formal(judge: FormalCommand) {
             // docs/adr/0230, D5: the store of runs is read only where it is
             // asked for, which no gate and no landing judge does.
             let store = if stored {
-                match RunStore::local() {
+                match RunStore::local(GENERATOR) {
                     Ok(store) => Some(store),
                     Err(err) => leave(err),
                 }
@@ -20305,6 +20351,7 @@ fn cmd_formal(judge: FormalCommand) {
                         // machines' own judgements are composed.
                         let judged = if documents.exploration.model.composed {
                             verdicts::composition::judge(
+                                GENERATOR,
                                 &documents,
                                 resources,
                                 jobs,
@@ -20372,7 +20419,7 @@ fn cmd_formal(judge: FormalCommand) {
                 // them, refused alike, and no tool is admitted.
                 let listing = judged(|report| -> Result<(), FormalError> {
                     let written = judged_properties::write(&documents)?;
-                    judged_units::properties_list(&documents, &written, report)
+                    judged_units::properties_list(GENERATOR, &documents, &written, report)
                 });
                 if let Err(err) = listing {
                     leave(err);
@@ -20389,12 +20436,14 @@ fn cmd_formal(judge: FormalCommand) {
                                 problems: vec![format!("cannot be read: {e}")],
                             }
                         })?;
+                        let current = verdicts::Digests::of(GENERATOR, &documents);
                         let judgement =
-                            verdicts::read_record(&text, &verdicts::Digests::of(&documents))
-                                .map_err(|problems| FormalError::Declaration {
+                            verdicts::read_record(&text, &current).map_err(|problems| {
+                                FormalError::Declaration {
                                     manifest: shown,
                                     problems,
-                                })?;
+                                }
+                            })?;
                         verdicts::report(&judgement, report);
                         judgement
                     }
@@ -20412,6 +20461,7 @@ fn cmd_formal(judge: FormalCommand) {
                             }
                         };
                         let judged = verdicts::judge_written(
+                            GENERATOR,
                             &documents,
                             &written,
                             crate::formal::tlc::Resources { workers, memory },
@@ -20549,7 +20599,13 @@ fn cmd_formal(judge: FormalCommand) {
         } => {
             use crate::formal::{costs, properties::Unread};
             let features = selected_features(features);
-            let listing = match costs::derive(&documents, features.as_deref(), reading.reading()) {
+            let computed = costs::derive(
+                GENERATOR,
+                &documents,
+                features.as_deref(),
+                reading.reading(),
+            );
+            let listing = match computed {
                 Ok(listing) => listing,
                 Err(Unread::Document(refused)) => {
                     current_error_format().emit_and_exit(&*refused, "")
@@ -20819,6 +20875,7 @@ fn cmd_formal(judge: FormalCommand) {
                 let name = &one.obligation.name;
                 let ended = discharger::discharge(one, with).unwrap_or_else(|err| leave(err));
                 let Some(judgment) = discharger::judgment(
+                    GENERATOR,
                     name,
                     &one.obligation.key,
                     &ended,
@@ -22159,5 +22216,23 @@ fn cmd_sce2sym(sourcemap_dirs: &[String], query: crate::forge::sourcemap::Symbol
             query: "the query".to_string(),
             searched: format!("{} sourcemap(s)", sourcemap_dirs.len()),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last line is the one record no serializer writes, so nothing else
+    /// would notice it drifting from the shape serde writes.
+    #[test]
+    fn the_last_line_is_the_record_serde_would_write() {
+        let failure = Diagnostic::meta_failure("double serialization failure");
+        let written = serde_json::to_string(&failure.written_by(crate::GENERATOR_SOURCE_DIGEST))
+            .expect("a meta failure serializes");
+        assert_eq!(
+            LAST_LINE, written,
+            "the hand-built last line drifted from the record it stands for; update the constant",
+        );
     }
 }

@@ -163,6 +163,8 @@ pub struct Judgment {
 /// A run of a discharger, as its executor saw it end.
 #[derive(Debug, Clone)]
 pub struct Run<'a> {
+    /// The digest of the sources of the generator whose judge ran it.
+    pub generator: &'a str,
     pub obligation: &'a str,
     pub key: &'a str,
     pub discharger: &'a str,
@@ -184,7 +186,7 @@ impl Judgment {
         Some(Self {
             judgment: JUDGMENT.to_string(),
             v: VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+            generator: run.generator.to_string(),
             obligation: run.obligation.to_string(),
             key: run.key.to_string(),
             discharger: run.discharger.to_string(),
@@ -676,6 +678,7 @@ mod tests {
 
     fn judgment(discharger: &str, bounds: Option<BTreeMap<String, u64>>) -> Judgment {
         Judgment::of(Run {
+            generator: &"0".repeat(64),
             obligation: "inductive:lamp.scxml:/scxml:Safe:On",
             key: KEY,
             discharger,

@@ -287,8 +287,10 @@ pub fn apalache_tool() -> Tool {
 
 /// The judgment of the obligation `name`, keyed `key`, that `ended`
 /// concludes, made by `tool` and signed as record `sequence` of
-/// `executor`; none where the run reached no verdict.
+/// `executor`, written by the judge of the generator whose sources have the
+/// digest `generator`; none where the run reached no verdict.
 pub fn judgment(
+    generator: &str,
     name: &str,
     key: &str,
     ended: &Ended,
@@ -297,6 +299,7 @@ pub fn judgment(
     sequence: u64,
 ) -> Option<Judgment> {
     Judgment::of(Run {
+        generator,
         obligation: name,
         key,
         discharger: DISCHARGER,
@@ -343,6 +346,8 @@ mod tests {
 
     const KEY: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
     const NAME: &str = "inductive:lamp.scxml:/scxml:TypeOK:Arrive";
+    /// The generator whose judge writes the judgments of these tests.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
     fn answer(status: i32, output: &str) -> apalache::Answer {
         apalache::Answer {
@@ -403,8 +408,16 @@ mod tests {
     fn a_judgment_is_written_once_for_one_run_and_read_back_as_written() {
         let refuted = ended("Arrive", "TypeOK", answer(apalache::VIOLATED, "Error\n"));
         let made = |sequence| {
-            judgment(NAME, KEY, &refuted, &tool(), "integrator-1", sequence)
-                .expect("a refutation is a verdict")
+            judgment(
+                WRITER,
+                NAME,
+                KEY,
+                &refuted,
+                &tool(),
+                "integrator-1",
+                sequence,
+            )
+            .expect("a refutation is a verdict")
         };
         let first = attestation::attest(&made(4), &pair());
         let again = attestation::attest(&made(4), &pair());
@@ -447,7 +460,7 @@ mod tests {
         }
         let unjudged = ended("Arrive", "TypeOK", answer(255, ""));
         assert_eq!(
-            judgment(NAME, KEY, &unjudged, &tool(), "integrator-1", 5),
+            judgment(WRITER, NAME, KEY, &unjudged, &tool(), "integrator-1", 5),
             None
         );
     }

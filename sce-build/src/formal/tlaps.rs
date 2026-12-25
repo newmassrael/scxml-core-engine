@@ -76,7 +76,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::discharge::{self, Conclusion, Discharger, Key, KeyInputs, Record, Store};
 use super::document_model::semantics_read_by;
 use super::imports;
 use super::iteration::Reader;
@@ -267,6 +267,9 @@ impl Budget {
 
 /// How to judge a manifest's theorems.
 pub struct Options<'a> {
+    /// The digest of the sources of the generator the judge is part of, which
+    /// a discharge it keeps names as its writer.
+    pub generator: &'static str,
     /// One model's theorems, by the model's module, or one theorem, by its own.
     pub only: Option<&'a str>,
     pub budget: Budget,
@@ -1513,22 +1516,23 @@ pub fn check(
         let job = &jobs[at];
         if let Some(store) = &store {
             if reading.complete() && reading.failed() == 0 {
-                let record = Record::discharged(
-                    &job.key,
-                    Discharger::Tlaps,
-                    &job.module,
-                    discharge::Tool {
+                let record = Conclusion {
+                    key: &job.key,
+                    discharger: Discharger::Tlaps,
+                    subject: &job.module,
+                    tool: discharge::Tool {
                         name: "tlaps".to_string(),
                         version: pins.tlaps.version.clone(),
                         sha256: pins.tlaps.sha256.clone(),
                     },
-                    BTreeMap::from([("obligations".to_string(), reading.proved())]),
-                    output.as_bytes(),
-                    serde_json::to_value(Discharged {
+                    counts: BTreeMap::from([("obligations".to_string(), reading.proved())]),
+                    output: output.as_bytes(),
+                    result: serde_json::to_value(Discharged {
                         obligations: reading.obligations.values().cloned().collect(),
                     })
                     .unwrap_or(Value::Null),
-                );
+                }
+                .written_by(options.generator);
                 if let Err(problem) = store.put(&record) {
                     (report.detail)(&format!("the discharge cache was not written: {problem}"));
                 }
@@ -2897,19 +2901,20 @@ mod tests {
     fn a_discharge_is_read_back_as_the_reading_it_kept() {
         let reading = read(SUMMARY, &messages("proved"), Some(0));
         let record = |obligations: Vec<Obligation>| {
-            Record::discharged(
-                &KeyInputs::of(Discharger::Tlaps).field("module", b"M").key(),
-                Discharger::Tlaps,
-                "M",
-                discharge::Tool {
+            Conclusion {
+                key: &KeyInputs::of(Discharger::Tlaps).field("module", b"M").key(),
+                discharger: Discharger::Tlaps,
+                subject: "M",
+                tool: discharge::Tool {
                     name: "tlaps".to_string(),
                     version: "1.6.0".to_string(),
                     sha256: "a".repeat(64),
                 },
-                BTreeMap::from([("obligations".to_string(), 3)]),
-                b"output",
-                serde_json::to_value(Discharged { obligations }).expect("serialized"),
-            )
+                counts: BTreeMap::from([("obligations".to_string(), 3)]),
+                output: b"output",
+                result: serde_json::to_value(Discharged { obligations }).expect("serialized"),
+            }
+            .written_by(&"0".repeat(64))
         };
         let kept = record(reading.obligations.values().cloned().collect());
         let back = reading_of(&kept).expect("a discharge");

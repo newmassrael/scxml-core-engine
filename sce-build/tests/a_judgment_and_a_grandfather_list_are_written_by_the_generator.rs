@@ -182,6 +182,7 @@ impl Scratch {
         let detail = (outcome == Outcome::Refuted)
             .then(|| "a step of on ends in a state that violates it".to_string());
         let judgment = Judgment::of(Run {
+            generator: sce_build::GENERATOR_SOURCE_DIGEST,
             obligation: &name,
             key: &key,
             discharger: "apalache",

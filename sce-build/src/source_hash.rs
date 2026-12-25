@@ -79,13 +79,19 @@ pub struct SourceHashLine {
 }
 
 impl SourceHashLine {
-    /// The line of `closure`, taken in `form` for `inputs`.
-    pub fn of(form: SourceHashForm, inputs: Vec<String>, closure: &InputClosure) -> Self {
+    /// The line of `closure`, taken in `form` for `inputs` and written by the
+    /// generator whose sources have the digest `generator`.
+    pub fn of(
+        generator: &'static str,
+        form: SourceHashForm,
+        inputs: Vec<String>,
+        closure: &InputClosure,
+    ) -> Self {
         let header = DriftHeader::of(closure);
         let source_hash = header.source_hex();
         Self {
             v: SOURCE_HASH_VERSION,
-            generator: crate::GENERATOR_SOURCE_DIGEST,
+            generator,
             form,
             inputs,
             source_hash,
@@ -225,6 +231,9 @@ mod tests {
         }
     }
 
+    /// The generator the lines of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     /// The line of the closure of `documents` under `options`.
     fn line_of(documents: &[&Path], options: ClosureOptions<'_>) -> SourceHashLine {
         let closure = InputClosure::of(documents, options).expect("the closure is read");
@@ -232,7 +241,7 @@ mod tests {
             .iter()
             .map(|document| document.display().to_string())
             .collect();
-        SourceHashLine::of(SourceHashForm::Documents, inputs, &closure)
+        SourceHashLine::of(WRITER, SourceHashForm::Documents, inputs, &closure)
     }
 
     /// The line of `charts/machine.scxml`, its fragment found through
@@ -266,6 +275,7 @@ mod tests {
         )
         .expect("the set is read");
         SourceHashLine::of(
+            WRITER,
             SourceHashForm::Directory,
             vec![root.display().to_string()],
             &closure,

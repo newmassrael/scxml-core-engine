@@ -135,6 +135,7 @@ mod tests {
         let key = sha256_hex(&n.to_be_bytes());
         let name = format!("inductive:lamp.scxml:/scxml:Safe{n}:initial");
         Judgment::of(Run {
+            generator: &"0".repeat(64),
             obligation: &name,
             key: &key,
             discharger: "apalache",

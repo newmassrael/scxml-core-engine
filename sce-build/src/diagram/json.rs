@@ -286,14 +286,15 @@ pub struct RowJson {
     pub top: f64,
 }
 
-/// The document of the figures `printed`, drawn for `paper`.
-pub fn document(printed: &[Printed], paper: Paper) -> DiagramDocument {
+/// The document of the figures `printed`, drawn for `paper` and written by the
+/// generator whose sources have the digest `generator`.
+pub fn document(generator: &'static str, printed: &[Printed], paper: Paper) -> DiagramDocument {
     let split = Diagram {
         figures: printed.iter().map(|p| p.figure.clone()).collect(),
     };
     DiagramDocument {
         v: DIAGRAM_VERSION,
-        generator: crate::GENERATOR_SOURCE_DIGEST,
+        generator,
         paper,
         figures: printed.iter().map(|p| figure(p, &split)).collect(),
     }
@@ -498,6 +499,9 @@ mod tests {
 
     const PAGE: &str = "a3-landscape";
 
+    /// The generator the documents of these tests are written by.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     fn parse(body: &str) -> SCXMLModel {
         SCXMLParser::new()
             .parse_string(body, "diagram-json")
@@ -518,6 +522,7 @@ mod tests {
         let page = Page::named(PAGE, 7.0).expect("a page of the list");
         let printed = print(model, &EN, page).expect("fits");
         document(
+            WRITER,
             &printed,
             Paper {
                 page: PAGE.to_string(),
@@ -605,7 +610,7 @@ mod tests {
         for (name, model) in [("lock", parse(LOCK)), ("job_tester", job_tester())] {
             let doc = wire(&model);
             assert_eq!(violations(&doc), Vec::<String>::new(), "{name}: {doc:#}");
-            assert_eq!(doc["generator"], crate::GENERATOR_SOURCE_DIGEST);
+            assert_eq!(doc["generator"], WRITER);
         }
 
         // The sweep is only as wide as what the documents reach.
@@ -824,7 +829,7 @@ mod tests {
   </state>
 </scxml>"#,
         );
-        let overlay = crate::annotation_overlay::overlay(&model);
+        let overlay = crate::annotation_overlay::overlay(WRITER, &model);
         let (is, _) = overlay_keys(&overlay);
         let (boxes, transitions) = drawn_keys(&drawn(&model));
         let drawn: BTreeSet<NodeKey> = boxes.union(&transitions).cloned().collect();
@@ -868,7 +873,7 @@ mod tests {
   </state>
 </scxml>"#,
         );
-        let overlay = crate::annotation_overlay::overlay(&model);
+        let overlay = crate::annotation_overlay::overlay(WRITER, &model);
         let (is, within) = overlay_keys(&overlay);
         let unique: BTreeSet<&NodeKey> = is.iter().collect();
         assert_eq!(
