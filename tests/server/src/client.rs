@@ -29,6 +29,7 @@ use sce_rust_mesh::https::{
 };
 use sce_rust_mesh::link::LinkEvent;
 use sce_rust_mesh::reconnect::Backoff;
+use sce_rust_server::declaration::Accepts;
 use sce_rust_server::Declaration;
 
 use crate::clock::wall_ms;
@@ -229,30 +230,44 @@ pub struct Met {
     pub incarnations: u64,
 }
 
-/// The address the suite's client asks the server `declared` on: the first it declares.
-pub(crate) fn asked_on(declared: &'static Declaration) -> &'static str {
-    let Some(listener) = declared.listeners.first() else {
-        panic!("the server {} accepts no client", declared.name);
-    };
-    listener.listen
+/// The address the suite's client asks the server `declared` on: the first it takes for the https
+/// binding. `None` for a server only other systems' clients ask ([`crate::api`]).
+pub(crate) fn asked_on(declared: &'static Declaration) -> Option<&'static str> {
+    declared
+        .listeners
+        .iter()
+        .find(|listener| matches!(listener.accepts, Accepts::Https { .. }))
+        .map(|listener| listener.listen)
 }
 
 /// The client of one server. See the module documentation.
 pub struct Client {
     /// The name the client knows its server by.
     server: &'static str,
-    road: Arc<Road>,
-    binding: HttpsClient,
-    out: HttpsClientTransport,
+    /// `None` for a server that takes no https binding: the client is then only where what the
+    /// server's process says is read from.
+    bound: Option<Bound>,
     sink: Sender<Reported>,
     reports: Receiver<Reported>,
 }
 
-impl Client {
-    /// The client of the server `declared`, which it asks on the first address it declares, over a
-    /// road that fails it as `faults` say, or that fails it only while the server has no address.
-    pub fn new(declared: &'static Declaration, faults: Option<Faults>) -> Client {
-        let base = format!("http://{}", asked_on(declared));
+/// The https binding of a client, and the road it goes by.
+struct Bound {
+    road: Arc<Road>,
+    binding: HttpsClient,
+    out: HttpsClientTransport,
+}
+
+impl Bound {
+    /// The binding of a client of the server `name`, which it asks on the address `listen`, over a
+    /// road that fails it as `faults` say. What it is handed is told to `told`.
+    fn new(
+        name: &'static str,
+        listen: &'static str,
+        faults: Option<Faults>,
+        told: Sender<Reported>,
+    ) -> Bound {
+        let base = format!("http://{listen}");
         let carrier = HyperTransport::new(
             AdapterSettings {
                 proxy: ProxyPolicy::Direct,
@@ -269,12 +284,10 @@ impl Client {
                 ..Way::default()
             }),
         });
-        let (sink, reports) = mpsc::channel();
-        let told = sink.clone();
         let settings = ClientSettings {
             hold: HOLD,
             backoff: BACKOFF,
-            ..ClientSettings::new(base, CLIENT, declared.name, Credential::Install(SECRET))
+            ..ClientSettings::new(base, CLIENT, name, Credential::Install(SECRET))
         };
         let port: Arc<dyn HttpsTransport> = road.clone();
         let binding = HttpsClient::start(settings, port, move |event| {
@@ -287,11 +300,24 @@ impl Client {
             }
         })
         .expect("the client's binding");
-        Client {
-            server: declared.name,
+        Bound {
             road,
             out: binding.transport(),
             binding,
+        }
+    }
+}
+
+impl Client {
+    /// The client of the server `declared`, which it asks on the first address the server takes for
+    /// the https binding, over a road that fails it as `faults` say, or that fails it only while the
+    /// server has no address.
+    pub fn new(declared: &'static Declaration, faults: Option<Faults>) -> Client {
+        let (sink, reports) = mpsc::channel();
+        Client {
+            server: declared.name,
+            bound: asked_on(declared)
+                .map(|listen| Bound::new(declared.name, listen, faults, sink.clone())),
             sink,
             reports,
         }
@@ -300,9 +326,17 @@ impl Client {
     /// Send the server `envelope`. Never blocks: the binding's own thread carries it, and an
     /// exchange that failed is told as [`Report::Unsent`].
     pub fn send(&self, envelope: &[u8]) {
-        if let Err(failure) = self.out.clone().transmit(self.server, envelope) {
+        let sent = match &self.bound {
+            Some(bound) => bound
+                .out
+                .clone()
+                .transmit(self.server, envelope)
+                .map_err(|failure| format!("{failure:?}")),
+            None => Err("the server takes no https binding".to_string()),
+        };
+        if let Err(why) = sent {
             self.tell(Report::Error(format!(
-                "the client's binding took no envelope: {failure:?}"
+                "the client's binding took no envelope: {why}"
             )));
         }
     }
@@ -319,7 +353,10 @@ impl Client {
 
     /// What the client met on its road so far.
     pub fn met(&self) -> Met {
-        let way = self.road.way();
+        let Some(bound) = &self.bound else {
+            return Met::default();
+        };
+        let way = bound.road.way();
         Met {
             lost: way.lost,
             absences: way.failing.as_ref().map_or(0, |failing| failing.absences),
@@ -330,27 +367,33 @@ impl Client {
     /// Lose the next response that carries envelopes on its way to the client, which takes none of
     /// them in and acknowledges none, and polls again.
     pub fn lose_next(&self) {
-        self.road.way().lose_next = true;
+        if let Some(bound) = &self.bound {
+            bound.road.way().lose_next = true;
+        }
     }
 
     /// Stop the client, once the exchanges it has in flight end, and answer what was reported and
     /// not read yet.
     pub fn stop(self) -> Vec<Reported> {
-        let Client {
-            binding, reports, ..
-        } = self;
-        binding.stop();
+        let Client { bound, reports, .. } = self;
+        if let Some(bound) = bound {
+            bound.binding.stop();
+        }
         reports.try_iter().collect()
     }
 
     /// The server took `to`: from here on the client's exchanges reach it.
     pub(crate) fn reach(&self, to: SocketAddr) {
-        self.road.way().to = Some(to);
+        if let Some(bound) = &self.bound {
+            bound.road.way().to = Some(to);
+        }
     }
 
     /// The server is about to end: no exchange is begun from here on.
     pub(crate) fn part(&self) {
-        self.road.way().to = None;
+        if let Some(bound) = &self.bound {
+            bound.road.way().to = None;
+        }
     }
 
     /// Where what the server's process says is told, beside what the binding hands the client.

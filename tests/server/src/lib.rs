@@ -95,6 +95,10 @@
 //! * `a_pulled_entry_holds_from_the_sources_time_of_change` (docs/adr/0243, D4): each entry of
 //!   the stream holds from the moment the source made its change, though the source showed the
 //!   changes out of the order of those moments.
+//! * `an_api_answers_what_one_write_kept` (docs/adr/0238, step 8): a machine that speaks a protocol
+//!   of its own to a client that is not SCE's, over HTTP; the change a request makes and the
+//!   observation that says it are one write, killed at every stage of the session's work; the
+//!   client is answered after that write, and a request that changes nothing with no write.
 //! * `a_server_of_every_part_opens_again_on_what_it_sealed` (docs/adr/0238, D1): a program of the
 //!   parts the others leave out, a sealed store, an address of each authenticator, a signed
 //!   answer, the host operations with what they are held to; it serves, stops in order and opens
@@ -107,6 +111,7 @@
 //!
 //! * [`servers`]: the server programs, generated (the tree `rust-server-suite`), and [`process`],
 //!   the parent's handle on a process of one: configure it, start it, stall it, kill it, stop it.
+//! * [`api`]: the client of a server's `http_api` address, which knows nothing of SCE's binding.
 //! * [`client`]: the client a server process is asked by, and the road it may be made to fail on;
 //!   [`protocol`]: what the process and the client report, and the stages a process is halted at.
 //! * [`campaign`]: the driver of a server killed again and again while its client keeps asking.
@@ -131,6 +136,7 @@
 // no module could lift.
 #![deny(unsafe_code)]
 
+pub mod api;
 pub mod campaign;
 pub mod client;
 pub mod clock;

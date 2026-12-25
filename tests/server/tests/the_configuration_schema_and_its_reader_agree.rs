@@ -44,8 +44,9 @@ macro_rules! servers {
 }
 
 /// A server for each thing a declaration may ask of a configuration beside another: an address
-/// alone, a seam's world, the keys its documents name, and all the rest at once.
-const SERVERS: [Server; 4] = servers![ledger, pulling, upgrade_2, whole];
+/// alone, a seam's world, the tokens of an API, the keys its documents name, and all the rest at
+/// once.
+const SERVERS: [Server; 5] = servers![ledger, pulling, register, upgrade_2, whole];
 
 /// A configuration that states everything `declared` lets one state.
 fn whole(declared: &Declaration) -> Value {

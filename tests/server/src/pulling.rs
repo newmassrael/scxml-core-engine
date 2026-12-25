@@ -282,7 +282,7 @@ fn entry_of(change: &Change) -> TrackerChangesEntry {
     }
 }
 
-/// An entry of [`STREAM`] as a store keeps it: the change its record says, and the origin id,
+/// An entry of an observed stream as a store keeps it: the change its record says, and the origin id,
 /// version and valid time it was appended under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
@@ -294,14 +294,14 @@ pub struct Kept {
     pub change: Change,
 }
 
-/// Every entry of [`STREAM`] in `store`, in the order of their positions, read up to the
-/// horizon; refused for an entry that is no record of [`CHANGED`].
-pub fn read_stream(store: &impl JournalStore) -> Result<Vec<Kept>, String> {
+/// Every entry of the observed stream `name` in `store`, in the order of their positions, read up
+/// to the horizon; refused for an entry that is no record of [`CHANGED`].
+pub fn read_stream(store: &impl JournalStore, name: &str) -> Result<Vec<Kept>, String> {
     let mut kept = Vec::new();
     let mut after = 0;
     loop {
         let page = store
-            .stream(Stream::Observed { name: STREAM }, after, 512)
+            .stream(Stream::Observed { name }, after, 512)
             .map_err(|error| error.to_string())?;
         let Some(last) = page.entries.last().map(|entry| entry.position) else {
             return Ok(kept);

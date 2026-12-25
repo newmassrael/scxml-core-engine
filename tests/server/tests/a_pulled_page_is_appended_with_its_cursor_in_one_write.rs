@@ -22,6 +22,7 @@ use sce_server_suite::ledger::key_data;
 use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::pulling::{
     cursor_at, is_entry_of, log_of, read_cursor_of, read_stream, CHANGES, PAGE, PULL, PULLER,
+    STREAM,
 };
 use sce_server_suite::scratch::Scratch;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
@@ -80,7 +81,7 @@ fn a_pulled_page_is_appended_with_its_cursor_in_one_write() {
 
     let file = SqliteStore::open(scratch.store()).expect("the store the servers kept");
     let sessions = file.of_machine(PULLER);
-    let stream = read_stream(&file).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let stream = read_stream(&file, STREAM).unwrap_or_else(|error| panic!("{error}; {summary}"));
     let keys: BTreeSet<String> = campaign
         .asked()
         .iter()

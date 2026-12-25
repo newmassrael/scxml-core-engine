@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The register (docs/adr/0238, step 8; tests/server/documents/register.scxml):
+# the items of another system, which that system's client writes over HTTP. The
+# one session holds them all, and each change of one is an entry of the stream
+# `tracked`.
+#
+# The session stays in memory for a whole run, so that it is loaded once in the
+# life of a server and a write that a scenario counts is one a request made. A
+# lease lasts longer than a run, so that no live session spends a write on
+# renewing it; a server started again takes its lease over at once, under the
+# same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      register:
+        source: ../../documents/register.scxml
+        sessions: { key_from: none, idle_ms: 600000 }
+        bindings:
+          "#requester": { transport: http_api, listen: "127.0.0.1:9441", path: /register, authenticator: bearer, rate: none }
+    servers:
+      register:
+        machines: [register]
+        lease: { ttl_ms: 1800000, renew_every_ms: 900000 }
+        store: clear
+        stop_within_ms: 20000
+streams:
+  tracked:
+    schemas: [../../documents/item_changed.scxml]
+    inbound: register

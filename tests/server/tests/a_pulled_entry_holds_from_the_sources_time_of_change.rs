@@ -16,7 +16,7 @@ use sce_server_suite::campaign::{Campaign, Plan};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::ledger::key_data;
 use sce_server_suite::process::{Program, ServerOptions};
-use sce_server_suite::pulling::{is_entry_of, log_of, read_stream, CHANGES, PAGE, PULL};
+use sce_server_suite::pulling::{is_entry_of, log_of, read_stream, CHANGES, PAGE, PULL, STREAM};
 use sce_server_suite::scratch::Scratch;
 
 /// The server (tests/server/deployments/pulling), its source keeping its whole log.
@@ -50,7 +50,7 @@ fn a_pulled_entry_holds_from_the_sources_time_of_change() {
     );
 
     let file = SqliteStore::open(scratch.store()).expect("the store the server kept");
-    let stream = read_stream(&file).unwrap_or_else(|error| panic!("{error}; {summary}"));
+    let stream = read_stream(&file, STREAM).unwrap_or_else(|error| panic!("{error}; {summary}"));
     let log = log_of(key);
     assert_eq!(stream.len(), log.len(), "{stream:?}; {summary}");
     for (kept, change) in stream.iter().zip(&log) {
