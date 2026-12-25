@@ -88,6 +88,10 @@ pub mod graph;
 #[cfg(test)]
 mod held_list;
 pub mod interpolation;
+// The value of `json_object[B, depth D, members K]`, a JSON object of a shape the
+// document does not know held as its canonical text (docs/adr/0163, "Amendment
+// (2026-12-25)"), with no allocator.
+pub mod json_object;
 // Lists whose entries say their inputs by a law (docs/adr/0065 §6 R8),
 // re-exported from [`codec`].
 pub mod law;

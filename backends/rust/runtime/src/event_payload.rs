@@ -63,6 +63,10 @@ use core::fmt;
 
 use sce_portable_bytes::{BoundedList, ListStorage};
 
+mod json_object;
+
+pub use json_object::{held_to_depths, lift_record_holding, lift_value_holding, JsonPlace, Way};
+
 /// The class of a refusal: the enum `sce:std/lift/refusal_code.scxml`
 /// declares, each variant at the number that document gives it
 /// (docs/adr/0087, section 2.3).
@@ -465,7 +469,7 @@ fn log_lift<T>(what: &str, schema: &str, lifted: &Result<T, PayloadRefusal>) {
 /// room of the refusal record's `path`. The bound is `depth`. The scan keeps
 /// one entry per open container, at most `depth` of them.
 pub fn lift_too_deep(text: &str, depth: u32, path_bound: u32) -> Option<PayloadRefusal> {
-    scan_too_deep(text, depth as usize, path_bound).map(|pointer| {
+    scan_too_deep(text, depth as usize, &[], path_bound).map(|(pointer, _)| {
         PayloadRefusal::new(
             RefusalCode::TooDeep,
             pointer,
@@ -496,7 +500,7 @@ const DELIVERY_PATH_BOUND: u32 = 256;
 /// sender is built.
 fn delivery_too_deep(data: &str) -> Option<PayloadRefusal> {
     use crate::json::MAX_DEPTH;
-    scan_too_deep(data, MAX_DEPTH, DELIVERY_PATH_BOUND).map(|pointer| {
+    scan_too_deep(data, MAX_DEPTH, &[], DELIVERY_PATH_BOUND).map(|(pointer, _)| {
         PayloadRefusal::new(
             RefusalCode::TooDeep,
             pointer,
@@ -514,13 +518,20 @@ fn delivery_too_deep(data: &str) -> Option<PayloadRefusal> {
 /// ([`lift_too_deep`]): what is asked of a text before a reader that is not
 /// this runtime's, a script engine's, which holds a bound of its own or none.
 pub fn json_nests_too_deep(text: &str) -> bool {
-    scan_too_deep(text, crate::json::MAX_DEPTH, 0).is_some()
+    scan_too_deep(text, crate::json::MAX_DEPTH, &[], 0).is_some()
 }
 
 /// The pointer to the first container `text` opens past `depth`, held to
-/// `path_bound` bytes, or `None` when it opens none: the walk
-/// [`lift_too_deep`] describes.
-fn scan_too_deep(text: &str, depth: usize, path_bound: u32) -> Option<String> {
+/// `path_bound` bytes, and the bound it is past, or `None` when it opens none:
+/// the walk [`lift_too_deep`] describes. The container at one of `places`, and
+/// every one inside it, is held to the depth of that place instead, counted from
+/// the container itself ([`JsonPlace`]).
+fn scan_too_deep(
+    text: &str,
+    depth: usize,
+    places: &[JsonPlace],
+    path_bound: u32,
+) -> Option<(String, usize)> {
     let bytes = text.as_bytes();
     let mut open: Vec<ScanLevel<'_>> = Vec::new();
     let mut at = 0;
@@ -552,14 +563,22 @@ fn scan_too_deep(text: &str, depth: usize, path_bound: u32) -> Option<String> {
                 }
             }
             b'{' | b'[' => {
-                if open.len() >= depth {
-                    return Some(scan_pointer(&open, path_bound));
+                let held = match open.last() {
+                    Some(ScanLevel {
+                        held: Some(held), ..
+                    }) => Some(*held),
+                    _ => json_object::depth_here(places, &open),
+                };
+                let (most, bound) = held.unwrap_or((depth, depth));
+                if open.len() >= most {
+                    return Some((scan_pointer(&open, path_bound), bound));
                 }
                 open.push(ScanLevel {
                     array: bytes[at] == b'[',
                     index: 0,
                     last_text: None,
                     member: None,
+                    held,
                 });
             }
             b'}' | b']' => {
@@ -573,13 +592,15 @@ fn scan_too_deep(text: &str, depth: usize, path_bound: u32) -> Option<String> {
 }
 
 /// One container [`scan_too_deep`] stands in: whether it is an array, the
-/// elements it has passed, the last text closed in it, and the member a `:`
-/// after that text named.
+/// elements it has passed, the last text closed in it, the member a `:` after
+/// that text named, and, where it stands in the part of a [`JsonPlace`], the most
+/// containers that may stand open there and the bound a refusal gives.
 struct ScanLevel<'t> {
     array: bool,
     index: u64,
     last_text: Option<&'t str>,
     member: Option<&'t str>,
+    held: Option<(usize, usize)>,
 }
 
 /// The pointer to the place `open` stands at, as [`lift_too_deep`] writes it.
