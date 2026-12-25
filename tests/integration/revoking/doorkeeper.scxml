@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  doorkeeper.scxml - a statechart that says that a person stands no more
+  (docs/adr/0238, step 8): <send type="sce:revocation"> of the library's
+  sce:std/auth/person_revoked.scxml, which the keyed pool that keeps its session
+  serves. The document declares no processor, and nothing it says is raised.
+
+  `person.out` says one person, and `person.merged` two in one block, of one
+  issuer. `refused` counts the sends that were `error.execution`, and `answered`
+  the blocks that ran to their end, which one with a send that reached nobody
+  does.
+
+  backends/rust/tests/tests/a_revocation_reaches_the_processor_its_host_serves.rs
+  runs it, by hand and as the one session of a keyed pool.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="doorkeeper">
+  <sce:import kind="event-schema" src="person_out.scxml" as="PersonOut"/>
+  <sce:import kind="event-schema" src="person_merged.scxml" as="PersonMerged"/>
+  <sce:import kind="event-schema" src="sce:std/auth/person_revoked.scxml" as="PersonRevoked"/>
+  <datamodel>
+    <data id="answered" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refused" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="serving">
+    <transition event="person.out" type="internal">
+      <send type="sce:revocation" event="person.revoked">
+        <param name="issuer" expr="_event.data.issuer"/>
+        <param name="subject" expr="_event.data.subject"/>
+      </send>
+      <assign location="answered" expr="answered + 1"/>
+    </transition>
+    <transition event="person.merged" type="internal">
+      <send type="sce:revocation" event="person.revoked">
+        <param name="issuer" expr="_event.data.issuer"/>
+        <param name="subject" expr="_event.data.was"/>
+      </send>
+      <send type="sce:revocation" event="person.revoked">
+        <param name="issuer" expr="_event.data.issuer"/>
+        <param name="subject" expr="_event.data.subject"/>
+      </send>
+      <assign location="answered" expr="answered + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="refused" expr="refused + 1"/>
+    </transition>
+  </state>
+</scxml>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/person_revoked.scxml: a person who stands no more (docs/adr/0238,
+  step 8; docs/adr/0116, D6).
+
+  `issuer` and `subject` are the pair a proof of the person names, as
+  sce:std/auth/identity_finished.scxml answers it. A machine served as a keyed pool
+  says it by <send type="sce:revocation">: the write that keeps the state that says
+  so ends every incarnation that acts for the person, whichever machine of the
+  store it is a member of. The person may join anew where whoever proves them
+  still does.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="person_revoked"
+       sce:event-name="person.revoked">
+  <datamodel>
+    <data id="issuer" sce:type="string[1024]" sce:direction="in"/>
+    <data id="subject" sce:type="string[256]" sce:direction="in" sce:sensitivity="personal"/>
+  </datamodel>
+</scxml>

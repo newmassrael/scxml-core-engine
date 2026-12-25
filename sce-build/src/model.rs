@@ -3257,6 +3257,16 @@ pub struct InvokeSessionCommon {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_reads_position: bool,
+    /// Codegen-internal: whether the child says that a person stands no more
+    /// (`<send type="sce:revocation">`, docs/adr/0238, step 8), its own children
+    /// included; `false` for one the build could not read. The processor such a
+    /// send reaches is the one a keyed pool serves its session, which no child
+    /// is, so its parent is refused
+    /// ([`crate::forge::revocation::refuse_unserved`]). Derived beside
+    /// [`Self::child_says_facts`]; not part of the IR.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_revokes: bool,
     /// Codegen-internal: what the child reads of each event it is sent, when it
     /// is a `datamodel="sce-static"` document this build read ([`ChildReceives`]).
     /// A static parent holds a `<param>` of a `<send>` to the child to the field
@@ -4130,6 +4140,12 @@ pub struct InvokeCandidate {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_reads_position: bool,
+    /// Codegen-internal: whether this candidate says that a person stands no
+    /// more — [`InvokeSessionCommon::child_revokes`], per candidate. Outside the
+    /// IR contract.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_revokes: bool,
     /// Codegen-internal: what the candidate reads of each event it is sent —
     /// [`InvokeSessionCommon::child_receives`], per candidate. Outside the IR
     /// contract.
@@ -6868,6 +6884,18 @@ pub enum BlockContent<'a> {
     Transition(&'a Transition),
 }
 
+/// A child session a document can start in its own process, and what was asked of
+/// it ([`SCXMLModel::first_local_child`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalChild<T> {
+    /// The child's name, a candidate's file stem for a hybrid `<invoke>`.
+    pub child: String,
+    /// What was answered of it.
+    pub said: T,
+    /// Where the `<invoke>` stands, `None` for one that records no place.
+    pub at: Option<crate::forge::error::SourceLocation>,
+}
+
 /// One block of a document's executable content: the state it belongs to,
 /// where in that state it sits, and what it holds
 /// ([`SCXMLModel::content_blocks`]).
@@ -7601,6 +7629,46 @@ impl SCXMLModel {
             }
         }
         sends
+    }
+
+    /// The first child session the document can start in this process, by
+    /// `<invoke type="scxml">` with its document or as a candidate of a hybrid
+    /// one, that `of_child` or, for a candidate, `of_candidate` answers
+    /// something of, in document order of its states: what it answered, the
+    /// child's name and where the `<invoke>` stands.
+    ///
+    /// One definition of "the children a document starts itself", for the
+    /// passes that ask what the parse recorded of each: the facts a child says
+    /// ([`InvokeSessionCommon::child_says_facts`]), the position it reads, the
+    /// persons it says stand no more.
+    pub fn first_local_child<T>(
+        &self,
+        of_child: impl Fn(&InvokeSessionCommon) -> Option<T>,
+        of_candidate: impl Fn(&InvokeCandidate) -> Option<T>,
+    ) -> Option<LocalChild<T>> {
+        let mut states: Vec<_> = self.states.values().collect();
+        states.sort_by_key(|state| state.document_order);
+        states
+            .into_iter()
+            .flat_map(|state| &state.invokes)
+            .find_map(|invoke| {
+                let (common, candidates): (_, &[InvokeCandidate]) = match invoke {
+                    Invoke::Scxml(info) => (&info.common, &[]),
+                    Invoke::Hybrid(info) => (&info.common, &info.candidates),
+                    Invoke::MeshRpc(_) | Invoke::Unsupported(_) => return None,
+                };
+                let (child, said) = match of_child(common) {
+                    Some(said) => (common.child_name.clone(), said),
+                    None => candidates.iter().find_map(|candidate| {
+                        Some((candidate.stem.clone(), of_candidate(candidate)?))
+                    })?,
+                };
+                Some(LocalChild {
+                    child,
+                    said,
+                    at: common.base.source_location.clone(),
+                })
+            })
     }
 
     /// True iff any state declares a static [`Invoke::Scxml`]. The

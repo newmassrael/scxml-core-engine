@@ -4707,6 +4707,9 @@ impl SCXMLParser {
             // schema too (docs/adr/0114, D1): judged against the same map, and
             // what its entry is made by written onto the send.
             crate::forge::journal::resolve(&mut model, diag_label)?;
+            // A person a session says stands no more is a record of an imported
+            // schema as well (docs/adr/0238, step 8): judged against the same map.
+            crate::forge::revocation::resolve(&model, diag_label)?;
             // A read of the event journal names its stream and the union of the
             // facts it reads (docs/adr/0114, D5), judged against the same scope.
             crate::forge::journal::resolve_reads(&model, diag_label)?;
@@ -11388,6 +11391,9 @@ fn populate_child_metadata_from_model(
     // docs/adr/0116, "Amendment of 2026-12-25": whether it reads the position its
     // session has taken in, asked the same way.
     common.child_reads_position = crate::forge::turn_sample::position_read_in_tree(child_model);
+    // docs/adr/0238, step 8: whether it says that a person stands no more, asked the
+    // same way.
+    common.child_revokes = crate::forge::revocation::said_in_tree(child_model);
 }
 
 /// §scxml-6.4: the document a child an `<invoke>` names, by `src`
@@ -11547,6 +11553,7 @@ impl SCXMLParser {
         candidate.child_swift_saves = common.child_swift_saves;
         candidate.child_says_facts = common.child_says_facts;
         candidate.child_reads_position = common.child_reads_position;
+        candidate.child_revokes = common.child_revokes;
         candidate.child_receives = common.child_receives;
         Ok(())
     }

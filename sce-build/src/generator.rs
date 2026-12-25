@@ -6133,6 +6133,16 @@ fn render_rust(
                  (docs/adr/0114, D1)"
             )));
         }
+        // docs/adr/0238, step 8: a revocation is sent to a processor the keyed pool
+        // serves, through the registry of the engine's `std` profile.
+        if let Some(send) = crate::forge::revocation::first(model) {
+            return Err(GenerateError::unsupported(format!(
+                "<send type=\"{}\" event=\"{}\">: a no_std Rust machine is no session of a keyed \
+                 pool, whose write ends what the send names (docs/adr/0238, step 8)",
+                crate::forge::revocation::SEND_TYPE,
+                send.event
+            )));
+        }
         // docs/adr/0170, the amendment of order step 6, item 5: a breach of a
         // seam's contract is raised with the JSON that names what broke, built
         // by the runtime's `SeamBreach`, which a `no_std` build does not carry.

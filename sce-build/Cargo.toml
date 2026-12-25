@@ -2618,6 +2618,13 @@ name = "an_observation_is_said_into_the_stream_its_deployment_names"
 path = "tests/an_observation_is_said_into_the_stream_its_deployment_names.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen check`, `lower` and `generate --deploy` for a machine
+# that says a person stands no more, so it carries the `cli` gate.
+[[test]]
+name = "a_person_is_revoked_by_the_write_that_says_so"
+path = "tests/a_person_is_revoked_by_the_write_that_says_so.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen generate --deploy` for a machine an HTTP client asks, so
 # it carries the `cli` gate.
 [[test]]

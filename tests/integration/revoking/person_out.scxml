@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  person_out.scxml - what doorkeeper.scxml beside it is told of a person who is to be
+  turned out: who they are known to, and who they are there.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="person_out" sce:event-name="person.out">
+  <datamodel>
+    <data id="issuer" sce:type="string[1024]" sce:direction="in"/>
+    <data id="subject" sce:type="string[256]" sce:direction="in"/>
+  </datamodel>
+</scxml>

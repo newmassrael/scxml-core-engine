@@ -128,6 +128,12 @@
 //! the Rust lane serves. It lives with the records it says at
 //! `tests/integration/observing/steward.scxml`, and
 //! `tests/an_observation_is_an_entry_of_the_stream_its_machine_says.rs` runs it.
+//!
+//! `doorkeeper` is the forty-fourth: a statechart that says that a person stands
+//! no more (docs/adr/0238, step 8), to the processor a keyed pool serves. It lives
+//! with the records of what it is told at
+//! `tests/integration/revoking/doorkeeper.scxml`, and
+//! `tests/a_revocation_reaches_the_processor_its_host_serves.rs` runs it.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

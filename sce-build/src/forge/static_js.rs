@@ -2706,6 +2706,13 @@ fn lower_parsed(
     // said into one is refused by name here too.
     crate::forge::journal::refuse_unkept(model, crate::forge::standard_host::HostLane::Interpreter)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0238, step 8: nor the members of an open machine, so a person said to
+    // stand no more is refused by name here too.
+    crate::forge::revocation::refuse_unserved(
+        model,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )
+    .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     // docs/adr/0151, D10: what leaves a machine is certified on the Interpreter's
     // lane too, before its views are refused.
     crate::forge::view::flows::certify(model, label)

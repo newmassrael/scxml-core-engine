@@ -5586,6 +5586,7 @@ line of the element or attribute that breaks it:
 | a `<send targetexpr>` that declares no `sce:targets`, one written beside a `target`, or a `sce:targets` that names a route the SCXML Event I/O Processor cannot address, a Mesh peer, two entries of one route, no entry, a send with no `targetexpr`, or a `type` other than the SCXML processor | See **A computed target** below. A `targetexpr` is a string expression; the routes it can take are declared, since a machine with no script engine has nothing to learn them from when the send runs. Refused at the attribute as `scxml/static-datamodel-rule` (the missing declaration and the two targets) or where `sce:targets` is written (`validation/incompatible-attributes`, `validation/empty-value`) |
 | a `<send sce:answers>` whose event is computed or of no `service.response.*` name, or whose target is no Mesh peer the document writes and no instance of an open machine | See **The request a reply answers** below. The attribute names a request the target sent, so it has a meaning only on a send the target's peer table lists as a reply; on any other it would be dropped in silence |
 | a `<send>` that writes `sce:origin` or `sce:version` and is not `type="sce:journal"`, or that writes one of the two alone | See **An observation said into an observed stream** below. The two name the entry of a stream that only a journal send makes, so on any other they would be dropped in silence; and an entry named by one of them would be taken for a repeat of another |
+| a `<send type="sce:revocation">` whose event is of no imported record of an issuer and a subject alone, that leaves one of them out or gives it twice, or that writes a target, a delay, an id, a `namelist` or a `<content>` | See **A person who stands no more** below. The write that keeps the run carries the send out, so there is nobody it goes to, no moment to wait for and nothing to cancel; and a person is one issuer and one subject |
 | a hybrid `<invoke>` that declares no `sce:candidates`, one whose `<content expr>` produces the child's document, a candidate that is not a `sce-static` document this build read, a `srcexpr` that is not a string, or an argument no candidate declares a variable for or of another type than the candidate's variable | See **A hybrid `<invoke>`** under §2.13. Refused at the `<invoke>` (or its `<param>`) as `scxml/static-datamodel-rule`: with no declared set there is no finite list of children to lower, and an argument every candidate would drop is refused as a static invoke's is |
 | `<invoke idlocation>` on a host-run invocation or a Mesh request | Refused: such an invocation is started under the id the build wrote (the `id`, or `<state>.platform_N`), so there is no generated id to keep; a document that must name it writes `id`, which `done.invoke.<id>` and `error.invoke.<id>` already match. On a child session (`type="scxml"`, in-line, by `src` or hybrid) it is admitted: each start is started under `<state>.<start>.<id>` (docs/adr/0045), the id the child's events carry and a saved tree holds as the child's `invokeid`, and `idlocation` names a string variable the document declares whose `sce:capacity` exceeds the longest such id (the start a count of up to twenty digits), or is refused on its line. Every backend that saves writes it |
 | a `<param>` or a `namelist` name of an `<invoke type="scxml">` whose child is not a `sce-static` document this build read, does not declare the name as a top-level `<data>`, declares it as a list, a record, an enum or bytes (or an optional value of an enum, bytes or a record), is handed it twice, is handed a value not of the variable's type, or is a variable of `optional<T>` that starts at a value and is handed a value that may be absent | See **Child sessions** below. Refused at the `<param>` as `scxml/static-datamodel-rule` (a value of the wrong type as the expression's own refusal) rather than accepted and never delivered |
@@ -7282,6 +7283,31 @@ refuses one that says a fact, and the formal model refuses it by name
 (`formal/no-translation`), since no model of the document alone holds the stream
 (`an_observation_is_said_into_the_stream_its_deployment_names`; run by
 `an_observation_is_an_entry_of_the_stream_its_machine_says`).
+
+**A person who stands no more: `<send type="sce:revocation">`** (docs/adr/0238, step 8;
+docs/adr/0116, D6). A document whose state holds what a directory says of a person says
+that the person stands no more by a send of the event of an imported schema whose
+record is that of the library's `sce:std/auth/person_revoked.scxml`: `issuer` and
+`subject`, two texts, which together are one person. The type names a processor SCE
+serves, as `sce:link-dial` does, so a build declares none for it and a host can declare
+none of that name. The processor is the keyed pool's: it keeps the person with what else
+the run made, and the write of the checkpoint that holds the run ends every incarnation
+that acts for them (`Write::revoked`; SCE_MESH.md section 10.11). The send raises
+nothing. An issuer or a subject that cannot be evaluated is `error.execution` and ends
+the block, as any argument is, and the send is `error.execution` in a machine no pool
+runs. Refused as `scxml/static-datamodel-rule` where it is written:
+the send under any data model but `sce-static`; one that names its event by an
+expression, or that writes a `target`, `targetexpr`, `typeexpr`, `delay`, `delayexpr`,
+`id`, `idlocation`, `namelist` or `<content>`, since the write carries it out and no
+message is sent; an event of no schema the document imports, or of a record that is not an
+issuer and a subject alone; and an issuer or a subject no `<param>` gives, or two do.
+A deployment that runs the machine as no keyed pool is refused as
+`mesh/codegen-journal-mismatch`, and a parent whose child says one as
+`generate/unsupported-feature` on its `<invoke>`, since a child is no session of a pool:
+the child tells its parent, and the parent says it. Rust prints it; every other lane, and
+a `no_std` build, refuses the machine as `generate/unsupported-feature`
+(`a_person_is_revoked_by_the_write_that_says_so`; run by
+`a_revocation_reaches_the_processor_its_host_serves`).
 
 **A page of the event journal: `<invoke type="sce-host-journal-read">`**
 (docs/adr/0114, D5; docs/SCE_HOST_FEATURES.md, section 16). A document reads the

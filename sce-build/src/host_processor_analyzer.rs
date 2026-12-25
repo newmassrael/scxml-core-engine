@@ -325,7 +325,8 @@ pub fn declare_host_processors(
 }
 
 /// The prefix SCE keeps for the Event I/O Processors and invoke types it
-/// defines itself: [`MESH_PROCESSOR_TYPE`] and `sce:mesh-rpc`.
+/// defines itself: [`MESH_PROCESSOR_TYPE`], `sce:mesh-rpc` and
+/// [`crate::forge::revocation::SEND_TYPE`] among them.
 ///
 /// §scxml-6.2.5 leaves the processor set open to the platform, and a
 /// platform that shares a namespace with its host has to say which half
@@ -472,12 +473,21 @@ pub fn parse_deadline_ms(written: &str) -> Option<u64> {
 /// they join the declared list here, after it, in the order the document first
 /// names them. A build for a lane the table does not list refuses the machine
 /// where it is written ([`crate::forge::standard_host::refuse_unserved`]).
+///
+/// So is the processor a revocation is sent to
+/// ([`crate::forge::revocation::SEND_TYPE`]), which a keyed pool serves: a document
+/// that says one needs no declaration, and none can name the type, so
+/// [`SCXMLModel::host_processor_types`], what the host declared, holds none of it.
 pub fn declare_host_surfaces(
     model: &mut SCXMLModel,
     send_types: &[String],
     invoke_types: &[String],
 ) -> Result<(), ReservedHostType> {
     check_host_declarations(send_types, invoke_types)?;
+    let mut served_send_types = send_types.to_vec();
+    if crate::forge::revocation::first(model).is_some() {
+        served_send_types.push(crate::forge::revocation::SEND_TYPE.to_string());
+    }
     let mut served_invoke_types = invoke_types.to_vec();
     for standard in crate::forge::standard_host::types_used_by(model) {
         if !served_invoke_types.contains(&standard) {
@@ -574,10 +584,10 @@ pub fn declare_host_surfaces(
         // analysis — run before this declaration — could not know it would.
         crate::script_engine_analyzer::record_host_invoke_causes(model);
     }
-    if send_types.is_empty() && invoke_types.is_empty() {
+    if served_send_types.is_empty() && invoke_types.is_empty() {
         return Ok(());
     }
-    claim_sends(model, send_types);
+    claim_sends(model, &served_send_types);
     // No Mesh branch yet: that is the per-language lowering's, which
     // re-derives this answer with it.
     record_delayed_host_sends(model, false);
@@ -2295,6 +2305,26 @@ mod tests {
         let mut model = parse(&doc(body));
         declare_host_processors(&mut model, &["x-sce:mesh".to_string()])
             .expect("only a leading prefix is reserved");
+    }
+
+    /// The processor of a revocation is SCE's, so a send of its type is host-served
+    /// though nothing declared it, and what the host declared is still what it wrote
+    /// (docs/adr/0238, step 8). Red if the type is left unclaimed, where the send
+    /// would be an unsupported one, or is written into the host's own list, which
+    /// says what an integrator has to register.
+    #[test]
+    fn a_revocation_is_served_without_a_declaration() {
+        let mut model = parse(&doc(
+            r#"<state id="s"><onentry><send type="x-host" event="e"/></onentry></state>"#,
+        ));
+        visit_actions_mut(&mut model, &mut |action| {
+            action.send_type = crate::forge::revocation::SEND_TYPE.to_string();
+        });
+        declare_host_surfaces(&mut model, &["x-other".to_string()], &[])
+            .expect("x- is not reserved");
+        assert_eq!(model.host_processor_types, ["x-other"]);
+        assert!(any_action(&model, &mut |action| action.send_type_host_served));
+        assert!(model.host_processor_causes.is_empty());
     }
 
     /// The set is decided here at build time and again by
