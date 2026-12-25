@@ -1,6 +1,8 @@
 # ADR 0246 — An author's `JSON.parse` reads to the depth every runtime reads, and a value leaves its script engine no deeper
 
-- Status: Proposed (2026-12-25)
+- Status: Accepted (2026-12-25), under the owner's standing rule for design: the most long-term correct, textbook
+  structure, cost ignored; decided, not asked. Of the change, the Rust Lua engine alone has been compiled and its tests
+  run; nothing of the other lanes (C++, C11, Go, Python, Swift, Kotlin) has been compiled yet
 - Date: 2026-12-25
 - Scope: the script engines this repository links or ships a library for: QuickJS (`sce/src/scripting/JSEngine.cpp`,
   `JSEngineImpl.cpp`, `PlatformExecutionHelper.cpp`; `backends/kotlin/quickjs`), Rhino (`backends/kotlin/rhino`) and the
@@ -30,9 +32,9 @@ wrote to the reader of the script library.
 
 **2. A value a script builds, copied out of its engine.** No text is needed: a loop of `a = [a]` nests as deep as it
 runs, and `a.self = a` nests without end. The host copies a value out by recursion wherever one leaves the data model (a
-`<param>`, a `<content expr>`, a `namelist`, the arguments of a function a host registered), and on C++ after every
-`<script>`, whose completion value it converted though no document reads it: **`<script>a.self = a</script>` alone ended
-a C++ process.**
+`<param>`, a `<content expr>`, a `namelist`, the arguments of a function a host registered), and on C++ with QuickJS
+after every `<script>`, whose completion value it converted though no document reads it: **`<script>a.self = a</script>`
+alone ended such a process** (a Lua engine's `<script>` is lowered to statements, which complete with no value).
 
 | Lane | Conversion | Past its stack |
 |------|-----------|----------------|
@@ -51,6 +53,17 @@ part of it in use and part of it guard pages, so the check could not fire before
 unbounded recursion, or `JSON.stringify` of a value 5000 deep, ended the JVM rather than raising. The C++ engine runs on
 a `std::thread` of the platform's default size: 8 MiB on glibc, where the check is honest, 512 KiB on macOS, 128 KiB on
 musl, 1 MiB on Windows and 64 KiB under Emscripten, where it is not.
+
+**How this was established.** By reading, at main 4b7c974c0b: the runtimes of this repository, the source of QuickJS-ng
+0.13.0 and the classes of the Rhino 1.7.15 jar. No engine was run into any of the failures above, and no log of one
+exists. For `<script>a.self = a</script>` on C++ what was read is this: the completion value of the script is the object
+`a`; `JSEngine::executeScriptInternal` hands it to `quickJSToJSValue` (`JSEngineImpl.cpp`, 52); that calls itself for
+each member of an object and each element of an array (863, 847) with no count and no memory of the objects it stands
+in, and asks the engine's own stack check nowhere, so it returns only when the thread's stack has ended. The bytes a
+level were read from the disassembly of release builds for x86-64 that were at hand, and the depths are computed from
+them. One such failure was run and not read, and it is ADR 0087's: the Rust runtime's own reader of JSON, which ended
+with `SIGABRT` at 200000 brackets. The tests of this change hold what each engine answers now, and that each is red
+without its change is a reading too.
 
 ## Decision
 
@@ -176,7 +189,8 @@ the readings the runtime itself makes (`_event.data`, `<data>` content) already 
 - it is only as good as the allowance it compares with, which D3 is about;
 - the sources of QuickJS are a pinned release this repository fetches and does not patch (ADR 0176), and Rhino is a jar.
 
-So moving the pin to 0.14.0 or later is recommended, under D1 and D3 and not in place of them.
+So moving the pin to 0.14.0 or later is recommended, under D1 and D3 and not in place of them, and stands first in "What
+is left".
 
 **A `SyntaxError`, or `undefined`.** The first is weighed in D1. The second is no answer of the function: a document
 would read a member of it and raise `TypeError` somewhere else.
@@ -202,6 +216,11 @@ the engine's own check refuses once it is honest.
 
 ## What is left
 
+- **The pin of QuickJS-ng moves to 0.14.0 or later: recommended work.** From that release on `json_parse_value` asks the
+  engine's stack check before it descends ("Alternatives"), which stands under D1's bound for any text that reaches the
+  parser by a way this record did not close, and is honest since D3. It is a change of its own: one entry of
+  `third_party/dependencies.json`, and every lane that links QuickJS (C++, Kotlin on the JVM and on Android) judged
+  again on the new release.
 - **A condition that is an object** is converted on C++ (`GuardHelper.h`, `StateMachine.cpp`) before its truth is taken,
   so `cond="cyclic"` is a failed evaluation there and true elsewhere. It ended the process before.
 - **Interpreted Rhino has no limit on an author's recursion** (D4). A limit is one call,

@@ -2,7 +2,8 @@
 
 ## Who it concerns
 
-One for each script engine.
+One for each script engine. What an engine did before was read
+from its code and its library's, and not run (ADR 0246, "How this was established").
 
 ## What to do
 

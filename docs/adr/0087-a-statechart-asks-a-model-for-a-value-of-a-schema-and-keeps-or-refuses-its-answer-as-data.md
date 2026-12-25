@@ -49,7 +49,7 @@
   another, so a delivery applies a depth bound as a lift does (`tooDeep`, bound 64), a state no restore could read back
   is not saved, and a type whose values nest past it is refused when it is generated. Sections 2.1 (items 4 and 5), 2.3
   and 2.5 and the fifth consequence are to be read with it.
-- Amended by: ADR 0246 (2026-12-25, proposed): the amendment's "What is not bounded here" is bounded at the same 64, an
+- Amended by: ADR 0246 (2026-12-25): the amendment's "What is not bounded here" is bounded at the same 64, an
   author's `JSON.parse` (D1) and a value that leaves its script engine (D2).
 - Amends:
   - ADR 0086 section 4.2: a refused delivery keeps its sentence, whose path that section calls a JSON Pointer; it is
