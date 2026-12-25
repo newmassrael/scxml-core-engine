@@ -10,6 +10,8 @@
     "`medium`, `Item` the batch item of docs/adr/0086, section 14.1, and `Shape`",
     "the union of docs/adr/0092, section 12. A regular expression is the text it",
     "is (docs/adr/0149, D3), and an optional is as long as `null` or its value.",
+    "A JSON object of no schema is its canonical text, which JSON holds as it is",
+    "and CBOR as a text string of it (docs/adr/0163, its amendment of 2026-12-25).",
     "",
     "Read by `each_constructor_has_the_size_the_table_states`, which holds the",
     "calculus to each row, and by",
@@ -37,6 +39,8 @@
     { "type": "record:Item", "json": 401, "cbor": 112 },
     { "type": "union:Shape", "json": 73, "cbor": 31 },
     { "type": "list<uint8>[3]", "json": 13, "cbor": 7 },
-    { "type": "list<list<uint8>[2]>[2]", "json": 21, "cbor": 11 }
+    { "type": "list<list<uint8>[2]>[2]", "json": 21, "cbor": 11 },
+    { "type": "json_object[30, depth 2, members 2]", "json": 30, "cbor": 32 },
+    { "type": "optional<json_object[2, depth 1, members 1]>", "json": 4, "cbor": 3 }
   ]
 }

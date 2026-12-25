@@ -188,6 +188,7 @@ pub fn composed_defaults_wire(
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
                     | ValueType::Param { .. }
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. } => return None,
                 },
             };
@@ -237,6 +238,7 @@ impl PresentEnum for ValueType {
                 | ValueType::Set { .. }
                 | ValueType::Decimal(_)
                 | ValueType::Param { .. }
+                | ValueType::JsonObject(_)
                 | ValueType::Inductive { .. } => None,
             },
             ValueType::Scalar(_)
@@ -250,6 +252,7 @@ impl PresentEnum for ValueType {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -1107,6 +1110,11 @@ fn type_parting<'a>(
             declared(one.max == other.max && one.expr == other.expr)
         }
         (ValueType::Decimal(one), ValueType::Decimal(other)) => declared(one == other),
+        // Each of its three bounds is a bound, and none is raised either; the
+        // name a build moves one by is not what a value is held to.
+        (ValueType::JsonObject(one), ValueType::JsonObject(other)) => {
+            declared(one.numbers() == other.numbers())
+        }
         (ValueType::Optional { elem: one }, ValueType::Optional { elem: other }) => {
             type_parting(one, other, revisions, sides, on_the_way)
         }

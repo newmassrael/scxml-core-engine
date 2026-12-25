@@ -518,6 +518,19 @@ pub const UNION_BACKENDS: &[Language] = &[
 /// naming the order of work ([`crate::forge::value_type::DECIMAL_LANDING`]).
 pub const DECIMAL_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that serve a JSON object of no schema, `json_object[B, depth D,
+/// members K]` (docs/adr/0163, "Amendment (2026-12-25)", A5): the lanes whose
+/// runtime reads one into its canonical text by the one reader of the type and
+/// whose generator holds it wherever the type may stand. A backend joins this
+/// list in the change that lands its reader and its run of the type's shared
+/// table, `tests/json_text/json_object.json`, and in no other change. A backend
+/// not listed refuses every document that holds one by name
+/// (`generate/unsupported-feature`,
+/// [`crate::forge::json_object_lanes::refusal`]), naming the place, the type and
+/// the lanes listed here; so do the Interpreter and the TTCN-3 export, which are
+/// no [`Language`].
+pub const JSON_OBJECT_BACKENDS: &[Language] = &[];
+
 /// The backends that open a machine with an open value, `<data sce:from="open">`
 /// (docs/adr/0206, D7): the lanes whose generated constructor takes the values
 /// and, with no heap, the storage the bounds that name them hold. A backend

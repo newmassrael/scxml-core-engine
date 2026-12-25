@@ -848,6 +848,15 @@ impl LentNames<'_> {
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
+            // No parameter and no return of an algorithm holds a JSON object of
+            // no schema (docs/adr/0163, "Amendment (2026-12-25)", A1).
+            AlgorithmValueType::JsonObject(_) => {
+                return Err(format!(
+                    "its {} holds {}",
+                    self.what,
+                    crate::forge::value_type::json_object_unlowered(&ty.to_string())
+                ))
+            }
             // docs/adr/0164, D13: no call crosses a tree of a member of an
             // inductive document yet.
             AlgorithmValueType::Inductive { .. } => {
@@ -1072,11 +1081,13 @@ fn value_signature(
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
             },
             AlgorithmValueType::Decimal(_) => Err(composed(ty)),
             AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => Err(composed(ty)),
             AlgorithmValueType::Optional { elem } => match &**elem {
                 // A value that may be absent, of a number, a `bool` or a text: the
@@ -1112,6 +1123,7 @@ fn value_signature(
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
             },
             AlgorithmValueType::Param { .. } => {
@@ -1163,6 +1175,7 @@ fn value_signature(
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => slot(&name, ty),
             }
         })
@@ -1184,6 +1197,7 @@ fn value_signature(
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. }) => slot("return", t),
         })
         .transpose()?;
@@ -1230,6 +1244,7 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. }) => returned,
     };
     if !matches!(

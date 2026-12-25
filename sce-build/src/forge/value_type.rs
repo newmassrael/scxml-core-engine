@@ -18,6 +18,7 @@
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
 //!     | map<K, T, order:<alias>>[B] | set<K, order:<alias>>[B]
+//!     | json_object[N, depth N, members N]              -- a JSON object of no schema
 //!     | $<name>                    -- a type parameter of the document (docs/adr/0166, D1)
 //! K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
 //!     | decimal(P, S)
@@ -37,6 +38,12 @@
 //! equality being exact and its every value bounded (D2). Which lanes serve it
 //! is one table, [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`], and every
 //! other lane refuses it by name ([`decimal_unserved`]).
+//!
+//! A JSON object of a shape no document declares, `json_object[B, depth D,
+//! members K]`, is held as its canonical text, of at most `B` bytes, `D` levels
+//! and `K` members ([`JsonObjectType`], docs/adr/0163, "Amendment (2026-12-25)").
+//! It is no key and no text. Which lanes serve it is one table too,
+//! [`crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS`].
 //!
 //! A record is a product, holding every one of its fields; a union is a sum,
 //! holding exactly one of the cases its document declares, told apart by a tag
@@ -99,7 +106,13 @@ use crate::forge::bound_expr::{BoundExpr, ExprRefusal};
 use crate::forge::model::{EntryType, SceType};
 use crate::forge::term::{Atom, Term};
 
+mod json_object;
 mod node_bound;
+
+pub use json_object::{
+    json_object_places, misplaced_json_object, record_held_json_object, HeldJsonObject,
+    JsonObjectPlace, JsonObjectStands, JsonObjectType, JsonStep, JSON_OBJECT, JSON_OBJECT_LANDING,
+};
 
 /// A bound written in a type: the most elements of a list, or the most bytes of
 /// a text or a byte string. `limit` is the name a build may give another number
@@ -604,6 +617,12 @@ pub enum TypeOf<B> {
         nodes: Box<Bound>,
         depth: Option<Box<Bound>>,
     },
+    /// `json_object[B, depth D, members K]`: a JSON object of a shape no
+    /// document declares, held as its canonical text and made only by the one
+    /// reader of it (docs/adr/0163, "Amendment (2026-12-25)", A1). Its three
+    /// bounds are part of the type as written, whatever stands in the other
+    /// bound slots, and boxed as a member's are.
+    JsonObject(Box<JsonObjectType>),
 }
 
 /// The constructor a member of an inductive document is (docs/adr/0164, D1):
@@ -831,6 +850,15 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 }
                 map.end()
             }
+            // docs/adr/0163, "Amendment (2026-12-25)", A1: keyed by its
+            // constructor with its bound of bytes, its other two beside it.
+            Self::JsonObject(object) => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry(JsonObjectType::WORD, &object.bytes)?;
+                map.serialize_entry("depth", &object.depth)?;
+                map.serialize_entry("members", &object.members)?;
+                map.end()
+            }
         }
     }
 }
@@ -935,6 +963,11 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                     "type": "object",
                     "required": ["union", "nodes"],
                     "properties": {"union": {"type": "string"}, "nodes": bound, "depth": bound}
+                },
+                {
+                    "type": "object",
+                    "required": ["json_object", "depth", "members"],
+                    "properties": {"json_object": bound, "depth": bound, "members": bound}
                 }
             ]
         });
@@ -1065,6 +1098,7 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 sort.word(),
                 member_bracket(nodes, depth.as_deref())
             ),
+            Self::JsonObject(object) => write!(f, "{object}"),
         }
     }
 }
@@ -1090,6 +1124,7 @@ impl<B> TypeOf<B> {
             // docs/adr/0164, D3: the grammar gains no constructor; a member's
             // use is its record or its union.
             Self::Inductive { sort, .. } => sort.word().to_string(),
+            Self::JsonObject(_) => JsonObjectType::WORD.to_string(),
         }
     }
 
@@ -1120,6 +1155,7 @@ impl<B> TypeOf<B> {
             | Self::List { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1139,6 +1175,7 @@ impl<B> TypeOf<B> {
             | Self::List { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1186,6 +1223,7 @@ impl<B> TypeOf<B> {
             | Self::Set { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1233,10 +1271,13 @@ impl<B> TypeOf<B> {
                 | Self::Set { .. }
                 | Self::Decimal(_)
                 | Self::Param { .. }
+                | Self::JsonObject(_)
                 | Self::Inductive { .. } => false,
             },
             Self::Map { value, .. } => value.held_at_a_key(),
             Self::Optional { .. } | Self::Union { .. } | Self::Inductive { .. } => false,
+            // docs/adr/0163, "Amendment (2026-12-25)", A1: a map holds none.
+            Self::JsonObject(_) => false,
             // A decimal is held at a key where a lowering holds one (docs/adr/0162,
             // Order of work), and no lowering of a statechart's map does yet.
             Self::Decimal(_) => false,
@@ -1356,6 +1397,7 @@ impl<B> TypeOf<B> {
                 | Self::Union { .. }
                 | Self::Decimal(_)
                 | Self::Param { .. }
+                | Self::JsonObject(_)
                 | Self::Inductive { .. } => None,
             };
             if let Some(open) = stated.and_then(|bound| bound.open.as_ref()) {
@@ -1385,6 +1427,7 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => {}
         }
     }
@@ -1405,6 +1448,7 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => 1,
         }
     }
@@ -1427,6 +1471,7 @@ impl<B> TypeOf<B> {
             | Self::Optional { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1449,8 +1494,44 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => false,
         }
+    }
+
+    /// The JSON object of no schema a value of the type is, where present:
+    /// `json_object[...]` or `optional<json_object[...]>` (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A1), and `None` for every other type.
+    pub fn json_object(&self) -> Option<&JsonObjectType> {
+        match self {
+            Self::JsonObject(object) => Some(object),
+            Self::Optional { elem } => elem.json_object(),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Regexp { .. }
+            | Self::Bytes { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
+        }
+    }
+
+    /// The first JSON object of no schema the type holds at any depth, itself
+    /// included, in the order its parts are written; `None` for a type that
+    /// holds none. A record's and a union's are their own documents'.
+    pub fn json_object_inside(&self) -> Option<&JsonObjectType> {
+        let mut found = None;
+        self.walk(&mut |ty| {
+            if let (None, Self::JsonObject(object)) = (found, ty) {
+                found = Some(&**object);
+            }
+        });
+        found
     }
 
     /// The element of an optional value, or `None` for any other type. A
@@ -1469,6 +1550,7 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1520,6 +1602,9 @@ impl<B: BoundSlot> TypeOf<B> {
                 // A member's bracket is read by its own rule, which names no
                 // bound parameter (docs/adr/0164, D3).
                 Self::Inductive { .. } => None,
+                // Nor do the three of a JSON object of no schema (docs/adr/0163,
+                // "Amendment (2026-12-25)", A1), each a number or `name=N`.
+                Self::JsonObject(_) => None,
             };
             if let Some(bound) = max {
                 out.push(bound);
@@ -1548,6 +1633,7 @@ fn not_a_key_by_constructor<B>(key: &TypeOf<B>) -> Option<NotAKeyWhy> {
             Some(NotAKeyWhy::Collection)
         }
         TypeOf::Inductive { .. } => Some(NotAKeyWhy::Inductive),
+        TypeOf::JsonObject(_) => Some(NotAKeyWhy::JsonObject),
         // docs/adr/0166, D2 and D4: a parameter is a key where it holds the
         // class `key`, which the check once decides of its declaration.
         TypeOf::Param { .. } => None,
@@ -1626,6 +1712,13 @@ pub enum TypeRefusal {
     /// leading zero (a limit name among them), or a parameter left out. `place`
     /// is the decimal as written.
     DecimalParameters { place: String },
+    /// `json_object` that does not state its three bounds in their one form
+    /// (docs/adr/0163, "Amendment (2026-12-25)", A1): `place` is the type as
+    /// written.
+    JsonObjectBounds { place: String },
+    /// `json_object` whose bound of bytes, as written or after a build moved it,
+    /// is below those of `{}`: the type has no value.
+    JsonObjectTooSmall { place: String, bytes: u32 },
 }
 
 /// What makes a type no key of a map or a set (docs/adr/0108, D1). A key's
@@ -1646,6 +1739,8 @@ pub enum NotAKeyWhy {
     /// values are bounded only through its bracket, and a key held inside a
     /// node of its own document would put one node in two places of a term.
     Inductive,
+    /// A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)", A7).
+    JsonObject,
     /// A record one of whose fields is no key: the field's name, its path from
     /// the key's record where it lies in a record of a field
     /// (`peer.half`), and why its type is none.
@@ -1669,6 +1764,9 @@ impl NotAKeyWhy {
             Self::Inductive => "a value of a member of an inductive document is no key: it is a \
                                 tree, and nothing asks for a tree as a key (docs/adr/0164, D9)"
                 .to_string(),
+            Self::JsonObject => {
+                format!("a JSON object of no schema is no key ({JSON_OBJECT}, A7)")
+            }
             Self::Field { field, ty, why } => format!(
                 "its field `{field}` is a `{ty}`, and every field of a record key is itself a \
                  key: {}",
@@ -1703,7 +1801,7 @@ impl TypeRefusal {
                 "`{written}` names no type: a type is a number (uint8 to uint64, int8 to \
                  int64, float32, float64, decimal(P, S)), bool, enum:<alias>, string[N], \
                  bytes[N], optional<T>, record:<alias>, union:<alias>, list<T>[N], \
-                 map<K, T>[N] or set<K>[N]"
+                 map<K, T>[N], set<K>[N] or json_object[N, depth D, members K]"
             ),
             Self::Malformed { place, expected } => {
                 format!("the type is not complete after `{place}`: {expected}")
@@ -1804,6 +1902,18 @@ impl TypeRefusal {
                  each in decimal digits with no sign and no leading zero, as in \
                  `decimal(9, 2)` (docs/adr/0162, D1)",
                 max = DecimalType::MAX_PRECISION
+            ),
+            Self::JsonObjectBounds { place } => format!(
+                "`{place}` does not state its three bounds: a JSON object of no schema is \
+                 `json_object[B, depth D, members K]`, as in `json_object[16384, depth 4, \
+                 members 64]`, a value of at most B bytes of canonical text, D levels and K \
+                 members, each bound a whole number of at least one or `name=N` with such a \
+                 number ({JSON_OBJECT_LANDING})"
+            ),
+            Self::JsonObjectTooSmall { place, bytes } => format!(
+                "`{place}` holds texts of at most {bytes} byte(s), and the shortest JSON object, \
+                 `{{}}`, takes {least}: the type has no value ({JSON_OBJECT_LANDING})",
+                least = JsonObjectType::LEAST_BYTES
             ),
         }
     }
@@ -1934,6 +2044,7 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -1956,6 +2067,7 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -2016,6 +2128,7 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => Err(TypeRefusal::NothingToBound {
                 place: place.to_string(),
             }),
@@ -2070,6 +2183,12 @@ impl WrittenType {
                     depth,
                 }
             }
+            // docs/adr/0163, "Amendment (2026-12-25)", A1: judged again after a
+            // build moved a bound.
+            Self::JsonObject(object) => match object.refusal() {
+                Some(refusal) => return Err(refusal),
+                None => ValueType::JsonObject(object),
+            },
             Self::Optional { elem } => ValueType::Optional {
                 elem: Box::new(elem.bounded()?),
             },
@@ -2150,6 +2269,7 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
             Self::Optional { elem } => elem.unbounded_inside(),
             Self::List { elem, .. } => (**elem).clone().bounded().err(),
@@ -2190,6 +2310,8 @@ impl WrittenType {
                 nodes,
                 depth,
             },
+            // Nor are those of a JSON object of no schema.
+            Self::JsonObject(object) => Self::JsonObject(object),
             Self::Text { max } => Self::Text { max: bound(max)? },
             Self::Regexp { max } => Self::Regexp { max: bound(max)? },
             Self::Bytes { max } => Self::Bytes { max: bound(max)? },
@@ -2262,6 +2384,11 @@ impl WrittenType {
                 nodes: Box::new(bound(Some(*nodes)).expect("a stated bound stays stated")),
                 depth: bound(depth.map(|depth| *depth)).map(Box::new),
             },
+            // docs/adr/0163, "Amendment (2026-12-25)", A1: so is each bound of
+            // a JSON object of no schema.
+            Self::JsonObject(object) => Self::JsonObject(Box::new(
+                object.each_bound(|b| bound(Some(b)).expect("a stated bound stays stated")),
+            )),
             Self::Text { max } => Self::Text { max: bound(max) },
             Self::Regexp { max } => Self::Regexp { max: bound(max) },
             Self::Bytes { max } => Self::Bytes { max: bound(max) },
@@ -2336,6 +2463,7 @@ fn value_leaf(ty: &ValueType) -> Option<(SceType, Option<&Bound>)> {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     }
 }
@@ -2365,6 +2493,7 @@ impl ValueType {
             | Self::Set { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => Err(Composition::of(self)),
         }
     }
@@ -2410,6 +2539,7 @@ impl ValueType {
             | Self::Set { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -2429,6 +2559,7 @@ impl ValueType {
             | Self::Set { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -2451,6 +2582,7 @@ impl ValueType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -2511,6 +2643,7 @@ impl ValueType {
                 nodes: nodes.clone(),
                 depth: depth.clone(),
             },
+            Self::JsonObject(object) => WrittenType::JsonObject(object.clone()),
         }
     }
 }
@@ -2663,6 +2796,11 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
         }
         // docs/adr/0162, D1: both parameters, in parentheses.
         "decimal" => WrittenType::Decimal(read_decimal_parameters(cursor, start)?),
+        // docs/adr/0163, "Amendment (2026-12-25)", A1: its three bounds.
+        JsonObjectType::WORD => {
+            let object = json_object::read(cursor, start)?;
+            return Ok(WrittenType::JsonObject(Box::new(object)));
+        }
         "enum" | "record" | "union" => {
             if cursor.peek() != Some(':') {
                 return Err(TypeRefusal::Malformed {
@@ -2799,6 +2937,34 @@ fn read_decimal_parameter(cursor: &mut Cursor<'_>) -> Option<u8> {
     }
 }
 
+/// One bound of a bracket that states several, written as every bound is, `N` or
+/// `name=N` with `N` a whole number of at least one that fits 32 bits, or
+/// `None`.
+fn inner_bound(text: &str) -> Option<Bound> {
+    let positive = |value: &str| -> Option<u32> {
+        let value = value.trim();
+        if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        value.parse::<u32>().ok().filter(|n| *n > 0)
+    };
+    let text = text.trim();
+    match text.split_once('=') {
+        Some((name, value)) => {
+            let name = name.trim();
+            let starts_well = name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+            if !starts_well || !name.chars().all(is_limit_name) {
+                return None;
+            }
+            Some(Bound::named(name, positive(value)?))
+        }
+        None => positive(text).map(Bound::of),
+    }
+}
+
 /// The bracket after a use of a member of an inductive document
 /// (docs/adr/0164, D3): its node bound, written as every bound is (`N` or
 /// `name=N`), and after a comma, where it states one, `depth` and its depth
@@ -2825,33 +2991,7 @@ fn read_member_bracket(
         place: place.clone(),
         written: written.trim().to_string(),
     };
-    let one_bound = |text: &str| -> Result<Bound, TypeRefusal> {
-        let text = text.trim();
-        let positive = |value: &str| -> Option<u32> {
-            let value = value.trim();
-            if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            value.parse::<u32>().ok().filter(|n| *n > 0)
-        };
-        match text.split_once('=') {
-            Some((name, value)) => {
-                let name = name.trim();
-                let starts_well = name
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-                if !starts_well || !name.chars().all(is_limit_name) {
-                    return Err(refused(text));
-                }
-                Ok(Bound::named(
-                    name,
-                    positive(value).ok_or_else(|| refused(text))?,
-                ))
-            }
-            None => Ok(Bound::of(positive(text).ok_or_else(|| refused(text))?)),
-        }
-    };
+    let one_bound = |text: &str| inner_bound(text).ok_or_else(|| refused(text));
     let (nodes_text, depth_text) = match inside.split_once(',') {
         Some((nodes, depth)) => (nodes, Some(depth)),
         None => (inside, None),
@@ -3139,6 +3279,7 @@ impl Composition {
             "map" | "set" => Some(MAP_LANDING),
             "decimal" => Some(DECIMAL_LANDING),
             "regexp" => Some(REGEXP_LANDING),
+            JsonObjectType::WORD => Some(JSON_OBJECT_LANDING),
             _ => None,
         }
     }
@@ -3166,6 +3307,50 @@ pub fn inductive_unlowered(place: &str) -> String {
     format!(
         "`{place}`: a value of a member of an inductive document is a type of the \
          language, and no lowering holds one here yet ({INDUCTIVE_LANDING})"
+    )
+}
+
+/// The sentence of the refusal of a JSON object of no schema, spelled `place`,
+/// where one stands in a place that holds none: the places that do are said, as
+/// the record lists them (docs/adr/0163, "Amendment (2026-12-25)", A1). One
+/// wording for every such refusal.
+pub fn json_object_unlowered(place: &str) -> String {
+    format!(
+        "`{place}`: a JSON object of no schema is a field of an event schema, a variable of a \
+         statechart or an optional of either, in a record that is itself a field, a variable, an \
+         optional or an element of a list, and nothing else holds one yet ({JSON_OBJECT_LANDING})"
+    )
+}
+
+/// The sentence of the refusal of a JSON object of no schema, spelled `place`,
+/// by `lane`, a backend (`the kotlin backend`) or a lane that is no backend
+/// (`the Interpreter`), which does not serve one: the lanes that do are the ones
+/// [`crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS`] lists (docs/adr/0163,
+/// "Amendment (2026-12-25)", A5). One wording for every lane's refusal.
+pub fn json_object_unserved(place: &str, lane: &str) -> String {
+    let served: Vec<&str> = crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS
+        .iter()
+        .map(|lang| crate::forge::codegen_matrix::language_wire_name(*lang))
+        .collect();
+    let served = if served.is_empty() {
+        "none yet".to_string()
+    } else {
+        served.join(", ")
+    };
+    format!(
+        "`{place}`: a JSON object of no schema is a type of the language, and {lane} does not \
+         serve one; the lanes that serve one are {served} ({JSON_OBJECT}, A5)"
+    )
+}
+
+/// [`json_object_unserved`] for the backend `lang`.
+pub fn json_object_unserved_on(place: &str, lang: crate::generator::Language) -> String {
+    json_object_unserved(
+        place,
+        &format!(
+            "the {} backend",
+            crate::forge::codegen_matrix::language_wire_name(lang)
+        ),
     )
 }
 
@@ -3399,6 +3584,7 @@ impl WrittenType {
             | Self::Optional { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -3430,6 +3616,7 @@ impl WrittenType {
             | Self::Optional { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -3450,6 +3637,7 @@ impl WrittenType {
             | Self::Optional { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
     }
@@ -3522,6 +3710,7 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => Err(Composition::of(self)),
             Self::List { elem, .. } => match &**elem {
                 Self::Scalar(t) if Self::list_elem_admitted(t) => Ok(self),
@@ -3536,6 +3725,7 @@ impl WrittenType {
                 | Self::Map { .. }
                 | Self::Set { .. }
                 | Self::Decimal(_)
+                | Self::JsonObject(_)
                 | Self::Inductive { .. }) => Err(Composition::of(other)),
             },
             Self::Optional { elem } => match &**elem {
@@ -3551,6 +3741,7 @@ impl WrittenType {
                 | Self::Map { .. }
                 | Self::Set { .. }
                 | Self::Decimal(_)
+                | Self::JsonObject(_)
                 | Self::Inductive { .. }) => Err(Composition::of(other)),
             },
         }
@@ -3588,6 +3779,7 @@ impl WrittenType {
             | Self::Set { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => self.slot_view(),
         }
     }
@@ -3656,6 +3848,7 @@ impl WrittenType {
             | Self::List { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. } => self.slot_view(),
         }
     }
@@ -3777,6 +3970,7 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Decimal(_)
             | Self::Param { .. }
+            | Self::JsonObject(_)
             | Self::Inductive { .. }) => (other, None),
         }
     }
@@ -4488,6 +4682,16 @@ fn size_term(
                 Measure::Cbor(_) => add_terms(&b.cbor_head(), &b),
             }
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A9: the wire's text of a
+        // JSON object of no schema is its canonical text itself, and its CBOR
+        // form that text as a text.
+        ValueType::JsonObject(object) => {
+            let b = object.bytes.term();
+            match measure {
+                Measure::Json => Ok(b),
+                Measure::Cbor(_) => add_terms(&b.cbor_head(), &b),
+            }
+        }
         ValueType::Optional { elem } => {
             let inner = size_term(elem, measure, env, records)?;
             Ok(match measure {
@@ -5169,6 +5373,11 @@ enum Nested {
     /// each an array of the key and its value, and a set an array of its keys
     /// (docs/adr/0108, D8).
     Saved,
+    /// The one a delivery carries, each JSON object of no schema counted as no
+    /// container: what the type's own constructors open. The part of a text such
+    /// an object stands in is held to its own bound (docs/adr/0163, "Amendment
+    /// (2026-12-25)", A4).
+    Own,
 }
 
 fn depth_at(
@@ -5183,6 +5392,10 @@ fn depth_at(
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => Ok(0),
+        ValueType::JsonObject(object) => Ok(match form {
+            Nested::Carried | Nested::Saved => object.depth.max,
+            Nested::Own => 0,
+        }),
         ValueType::Optional { elem } => depth_at(elem, form, env, records),
         ValueType::List { elem, .. } => Ok(depth_at(elem, form, env, records)?.saturating_add(1)),
         ValueType::Record { alias } => {
@@ -5257,6 +5470,15 @@ pub fn container_depth(ty: &ValueType, env: &dyn TypeEnv) -> Result<u32, SizeErr
     depth_at(ty, Nested::Carried, env, &mut Vec::new())
 }
 
+/// [`container_depth`] of a value of `ty` with each JSON object of no schema
+/// counted as no container: the depth a lift holds a text to outside the parts
+/// such an object stands in, each of which is held to its own
+/// ([`json_object_places`]; docs/adr/0163, "Amendment (2026-12-25)", A4). The
+/// same as [`container_depth`] for a type that holds none.
+pub fn own_container_depth(ty: &ValueType, env: &dyn TypeEnv) -> Result<u32, SizeError> {
+    depth_at(ty, Nested::Own, env, &mut Vec::new())
+}
+
 /// [`container_depth`] of a value of `ty` as a saved state holds it: a map and
 /// a set have a form there, two levels and one around what they hold, and every
 /// other type the one a delivery carries.
@@ -5275,6 +5497,10 @@ fn pointer_at(
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => Ok((String::new(), 0)),
+        // No name below it is one the type declares, so a refusal names the
+        // object, and a container inside it too deep is named as far as the
+        // pointer's bound lets whole tokens stand (docs/adr/0087, section 2.4).
+        ValueType::JsonObject(_) => Ok((String::new(), 0)),
         ValueType::Optional { elem } => pointer_at(elem, env, records),
         ValueType::List { elem, max } => {
             // A list of no element has no index to point at.
@@ -5458,6 +5684,10 @@ pub enum JsonBindingError {
     /// text is written by a walk of its own (docs/adr/0164, D4), which no
     /// binding plan holds yet.
     Inductive { place: String },
+    /// A JSON object of no schema, spelled `place`: no print of a value and no
+    /// place of a text codec holds one (docs/adr/0163, "Amendment
+    /// (2026-12-25)", A1).
+    JsonObject { place: String },
 }
 
 impl From<SizeError> for JsonBindingError {
@@ -5472,6 +5702,7 @@ impl fmt::Display for JsonBindingError {
         match self {
             Self::Size(error) => fmt::Display::fmt(error, f),
             Self::Inductive { place } => f.write_str(&inductive_unlowered(place)),
+            Self::JsonObject { place } => f.write_str(&json_object_unlowered(place)),
         }
     }
 }
@@ -5646,6 +5877,11 @@ fn binding_site(
                 place: ty.to_string(),
             })
         }
+        ValueType::JsonObject(_) => {
+            return Err(JsonBindingError::JsonObject {
+                place: ty.to_string(),
+            })
+        }
         ValueType::Param { .. } => {
             return Err(SizeError::Parameter {
                 place: ty.to_string(),
@@ -5722,6 +5958,10 @@ pub enum GrammarError {
     /// unfolding the type into rules for each count, and one that recurses
     /// would let a model write a term past its bound, which the lift refuses.
     NoExactGrammar { place: String },
+    /// A JSON object of no schema, spelled `place`, in a GBNF grammar
+    /// (docs/adr/0163, "Amendment (2026-12-25)", A5): a grammar counts neither
+    /// the members nor the bytes of a value nested in another.
+    JsonObjectUncounted { place: String },
 }
 
 impl fmt::Display for GrammarError {
@@ -5775,6 +6015,12 @@ impl fmt::Display for GrammarError {
                  GBNF grammar states only by unfolding the type into rules for each count of \
                  nodes, and a grammar that recurses would let a model write a value past it \
                  (docs/adr/0164, D4)"
+            ),
+            Self::JsonObjectUncounted { place } => write!(
+                f,
+                "`{place}` is a JSON object of no schema, and a GBNF grammar counts neither the \
+                 members nor the bytes of a value nested in another, so one that recurses would \
+                 let a model write a value past its bounds ({JSON_OBJECT}, A5)"
             ),
         }
     }
@@ -6112,6 +6358,7 @@ pub enum Keyword {
     MaxBytes,
     MaxNodes,
     MaxDepth,
+    MaxMembers,
     Pattern,
     Items,
     MinItems,
@@ -6142,6 +6389,7 @@ impl Keyword {
             Keyword::MaxBytes => "x-sce-max-bytes",
             Keyword::MaxNodes => "x-sce-max-nodes",
             Keyword::MaxDepth => "x-sce-max-depth",
+            Keyword::MaxMembers => "x-sce-max-members",
             Keyword::Pattern => "pattern",
             Keyword::Items => "items",
             Keyword::MinItems => "minItems",
@@ -6569,6 +6817,12 @@ fn json_schema(
             }
             reference
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: any object, its three
+        // bounds beside it, which a reader enforces and a validator does not.
+        ValueType::JsonObject(object) => SchemaObject::typed("object")
+            .with(Keyword::MaxBytes, SchemaNode::value(object.bytes.max))
+            .with(Keyword::MaxDepth, SchemaNode::value(object.depth.max))
+            .with(Keyword::MaxMembers, SchemaNode::value(object.members.max)),
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
@@ -7155,6 +7409,11 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
+        ValueType::JsonObject(_) => {
+            return Err(GrammarError::JsonObjectUncounted {
+                place: ty.to_string(),
+            })
+        }
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
@@ -7409,6 +7668,7 @@ pub fn count_left_to_send(from: &ValueType, to: &ValueType) -> Option<u32> {
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => other,
     };
     match (from, to) {
@@ -7595,6 +7855,15 @@ fn fits_at(
                 Ok(())
             }
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A1: a JSON object of no
+        // schema fits a place whose three bounds are each at least its own.
+        (ValueType::JsonObject(held), ValueType::JsonObject(place)) => {
+            if held.fits(place) {
+                Ok(())
+            } else {
+                Err(misfit(MisfitReason::Bound))
+            }
+        }
         (
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -7607,6 +7876,7 @@ fn fits_at(
             | ValueType::Union { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. },
             _,
         ) => Err(misfit(MisfitReason::Constructor)),
@@ -8889,6 +9159,10 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_text(*decimal),
+            // One member whose text fills what `{"":""}` leaves.
+            ValueType::JsonObject(object) => {
+                format!("{{\"\":\"{}\"}}", "a".repeat(object.bytes.max as usize - 7))
+            }
             ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_IN_TABLE}"),
             ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
@@ -9136,6 +9410,12 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_cbor(*decimal),
+            ValueType::JsonObject(_) => {
+                let text = maximal_json(t, env);
+                let mut v = cbor_head(3, text.len() as u64);
+                v.extend(text.as_bytes());
+                v
+            }
             ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_IN_TABLE}"),
             ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
@@ -9180,6 +9460,11 @@ mod tests {
             "decimal(38, 38)",
             "optional<decimal(5, 3)>",
             "list<decimal(9, 2)>[2]",
+            // docs/adr/0163, "Amendment (2026-12-25)", A9: at the edges of the
+            // head of a text of 24 and of 256 bytes.
+            "json_object[23, depth 1, members 1]",
+            "json_object[24, depth 1, members 1]",
+            "optional<json_object[256, depth 4, members 8]>",
         ] {
             let t = ty(text);
             assert_eq!(
@@ -9418,6 +9703,14 @@ mod tests {
                 keyed_values("map", &values_of(key), Some(values.as_slice()), max.max)
             }
             ValueType::Set { key, max, .. } => keyed_values("set", &values_of(key), None, max.max),
+            // One value for each count of bytes, of levels and of members.
+            ValueType::JsonObject(object) => (2..=object.bytes.max)
+                .flat_map(|bytes| (1..=object.depth.max).map(move |depth| (bytes, depth)))
+                .flat_map(|(bytes, depth)| {
+                    (0..=object.members.max)
+                        .map(move |members| format!("j{bytes}/{depth}/{members}"))
+                })
+                .collect(),
             ValueType::Inductive { .. } => {
                 unreachable!(
                     "the types \"fits\" is held to here hold no member of an inductive document"

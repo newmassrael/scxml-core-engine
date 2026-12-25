@@ -705,6 +705,10 @@ fn not_a_pattern(
         TypeOf::Map { .. } | TypeOf::Set { .. } => {
             Some("a pattern is no map and no set, which no record's field holds".to_string())
         }
+        TypeOf::JsonObject(_) => Some(format!(
+            "a pattern is no JSON object of no schema, whose record no algorithm takes ({})",
+            crate::forge::value_type::JSON_OBJECT_LANDING
+        )),
     }
 }
 
@@ -895,7 +899,9 @@ enum Form {
 }
 
 impl Form {
-    /// Every form a record's field has: no map and no set, which none holds.
+    /// Every form a field of a record an algorithm takes has: no map and no
+    /// set, which no record holds, and no JSON object of no schema, whose
+    /// record no algorithm takes (docs/adr/0163, "Amendment (2026-12-25)", A1).
     const ALL: [Form; 20] = [
         Form::Uint8,
         Form::Uint16,
@@ -1012,7 +1018,10 @@ impl Form {
             TypeOf::Union { .. } => Form::Union,
             TypeOf::Decimal(_) => Form::Decimal,
             TypeOf::Inductive { .. } => Form::Inductive,
-            TypeOf::Param { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => return None,
+            TypeOf::Param { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::JsonObject(_) => return None,
         })
     }
 }

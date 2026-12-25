@@ -5501,6 +5501,10 @@ refuses none.
   session pulls are kept beside the saved state, by the checkpoint, and never in
   it (below, where a restore's host-run invocations are read).
 
+- Amended by: ADR 0163 (its amendment of 2026-12-25, A1 and A5): the type grammar
+  has `json_object[B, depth D, members K]`, a JSON object whose shape no schema
+  declares, held as one canonical text ("A JSON object of no schema", below).
+
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
 variables are native fields of the generated machine and whose
@@ -7944,6 +7948,44 @@ backend that does not lower them, naming the backend, where that backend is
 generated. A host-run request or result and an algorithm that name such a
 record are refused where they are read. The paragraphs below name the attribute
 spelling where they were written with it; the bracket states the same bound.
+
+**A JSON object of no schema** (docs/adr/0163, "Amendment (2026-12-25)").
+`sce:type="json_object[B, depth D, members K]"` holds one JSON object whose shape the
+document does not know. It is held as its canonical text and nothing else: no white
+space, the members of every object in the order of their names, each number by its
+exact decimal value. So two values are equal exactly when they say the same thing.
+`B` bounds the UTF-8 bytes of that text, `D` the levels of objects and arrays, the
+value itself the first, and `K` the members of every object it holds together.
+
+- **All three bounds are required**, in that order, each a number or `name=N`, moved
+  by `--limit` (docs/adr/0050). A bracket that lacks one, a depth of 0 and a `B` below
+  2, the bytes of `{}`, are `validation/attribute-rule-violated` at the attribute,
+  judged again after `--limit`. So is a depth with which a value would nest past what a
+  runtime's JSON reader reads back where it stands: a delivery's field, a saved
+  variable (docs/adr/0087, amendment of 2026-12-25).
+- **Where it stands.** A field of an event schema, a variable of a statechart, and an
+  `optional` of either. A record that holds such a field may itself be a field, a
+  variable, an `optional` or an element of a list. Every other place refuses the type
+  by name, and every record that holds such a field there, as
+  `generate/unsupported-feature` naming the place and the type: a list's own element, a
+  map's value, a member of an inductive document, the case of a union, a module's
+  parameter, the entry of a CBOR codec, the rule of a text codec, a test template and a
+  test port's message, a seam's types, a view's tables, parameters and result, and an
+  algorithm's parameters, locals and return. A map's or a set's key of the type is
+  `validation/map-key-type`, as every type that is no key is.
+- **It has no literal**, so a field of the type a later revision adds is `optional` and
+  reads absent from a delivery that lacks it; one that is not is
+  `validation/attribute-rule-violated` at its `sce:since`.
+- **A schema handed to a model** states it as `{"type":"object"}` beside
+  `x-sce-max-bytes`, `x-sce-max-depth` and `x-sce-max-members`. No GBNF grammar counts
+  the members or the bytes of a value nested in another, so `payload-schema --format
+  gbnf` and an answer schema refuse the type by name.
+- **Which lanes serve it** is one table, `JSON_OBJECT_BACKENDS`
+  (`sce-build/src/forge/codegen_matrix.rs`). A backend outside it, the Interpreter, the
+  TTCN-3 export and the surface a page is written against refuse a document that holds
+  one, as `generate/unsupported-feature` naming the place, the type and the lanes that
+  serve it. So does every backend a statechart of another data model than `sce-static`,
+  whose script engine holds a number as a double. No lane serves one yet.
 
 **String variables.** `sce:type="string"` holds text, and declares the most
 UTF-8 **bytes** it ever holds with `sce:capacity`, a whole number of at least one

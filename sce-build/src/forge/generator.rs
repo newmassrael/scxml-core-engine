@@ -6340,6 +6340,7 @@ fn render_event_schema(
                 | ValueType::Record { .. }
                 | ValueType::Union { .. }
                 | ValueType::Decimal(_)
+                | ValueType::JsonObject(_)
                 | ValueType::Inductive { .. } => return None,
                 ValueType::Param { .. } => {
                     unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -46029,6 +46030,7 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => false,
         })
     }
@@ -52298,6 +52300,7 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         | crate::forge::value_type::ValueType::Set { .. }
         | crate::forge::value_type::ValueType::Decimal(_)
         | crate::forge::value_type::ValueType::Param { .. }
+        | crate::forge::value_type::ValueType::JsonObject(_)
         | crate::forge::value_type::ValueType::Inductive { .. }) => {
             unreachable!("a list element of {other} has no scalar type")
         }
@@ -52593,6 +52596,7 @@ fn c11_algorithm_optional(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Optional { .. }
@@ -53796,6 +53800,7 @@ fn c11_algorithm_map_held(
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => None,
     };
     let key_held = part_of(key)?;
@@ -53924,6 +53929,7 @@ fn c11_map_part_type(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
             "the map `{map}` an algorithm is lent holds a key or a value of type `{part}`, \
              which a c11 algorithm reads in no type of a map's entry ({})",
@@ -55861,6 +55867,7 @@ impl<'a> ListSpelling<'a> {
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. }) => {
                 return Err(crate::forge::static_lowering::composition_not_lowered(
                     &format!("list<{other}>"),
@@ -57467,6 +57474,7 @@ fn c11_algorithm_map_part_value(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
             "`{name}` as a key or a value of type `{ty}` of a map ({})",
             crate::forge::value_type::MAP_LANDING
@@ -57763,6 +57771,7 @@ fn lower_c11_map_walk(
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. },
                 )
                 | None => format!("const {held} {local} = *(const {held} *){read_at};"),
@@ -58183,6 +58192,7 @@ fn lower_rust_map_stmt(
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. }
             | AlgorithmValueType::Decimal(_) => Err(pipeline(format!(
                 "`{name}` as a part of a map of {ty}, which the map's declaration refused"
@@ -59694,6 +59704,7 @@ fn lower_algorithm_stmt(
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
                     | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::JsonObject(_)
                     | AlgorithmValueType::Inductive { .. }) => {
                         return Err(crate::forge::static_lowering::composition_not_lowered(
                             "<sce:append>",
@@ -64809,6 +64820,7 @@ impl<'a> AlgorithmTypes<'a> {
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
                     | ValueType::Param { .. }
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. } => return None,
                 },
                 _ => return None,
@@ -65770,6 +65782,7 @@ fn render_algorithm(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }
                 | AlgorithmValueType::Decimal(_) => None,
                 AlgorithmValueType::Param { .. } => {

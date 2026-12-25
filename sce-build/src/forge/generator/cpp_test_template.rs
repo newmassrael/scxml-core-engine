@@ -840,6 +840,7 @@ impl CppSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{}.size()", at.at.expr),
         }
     }
@@ -977,6 +978,7 @@ impl TemplateSpelling for CppSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

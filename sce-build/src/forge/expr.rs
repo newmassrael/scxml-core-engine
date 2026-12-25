@@ -4699,6 +4699,11 @@ pub(crate) fn slot_admits(slot: InferredType, got: InferredType) -> bool {
         // when their fields agree (SCE_FORGE.md §4.12).
         (T::Record(want), got) => got == T::Record(want),
         (_, T::Record(_)) => false,
+        // A JSON object of no schema stands only where one is declared, its
+        // bounds judged by the two declared types (docs/adr/0163, "Amendment
+        // (2026-12-25)", A1), and is no text.
+        (T::JsonObject, got) => got == T::JsonObject,
+        (_, T::JsonObject) => false,
         _ => true,
     }
 }
@@ -9578,6 +9583,7 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         | crate::forge::value_type::ValueType::Set { .. }
                         | crate::forge::value_type::ValueType::Decimal(_)
                         | crate::forge::value_type::ValueType::Param { .. }
+                        | crate::forge::value_type::ValueType::JsonObject(_)
                         | crate::forge::value_type::ValueType::Inductive { .. }) => other,
                     };
                     match held {
@@ -9607,6 +9613,7 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         | crate::forge::value_type::ValueType::Set { .. }
                         | crate::forge::value_type::ValueType::Decimal(_)
                         | crate::forge::value_type::ValueType::Param { .. }
+                        | crate::forge::value_type::ValueType::JsonObject(_)
                         | crate::forge::value_type::ValueType::Inductive { .. } => false,
                     }
                 })
@@ -9910,6 +9917,7 @@ pub fn concat_operand(ty: InferredType) -> ConcatOperand {
         InferredType::TextBuffer => ConcatOperand::Refused("a text buffer"),
         InferredType::List(_) | InferredType::ListBuffer(_) => ConcatOperand::Refused("a list"),
         InferredType::Record(_) => ConcatOperand::Refused("a record"),
+        InferredType::JsonObject => ConcatOperand::Refused("a JSON object of no schema"),
         InferredType::Quantity { .. } => ConcatOperand::Refused("a quantity"),
         InferredType::Unknown => ConcatOperand::Refused("a value whose type is not known here"),
     }
@@ -10990,6 +10998,7 @@ fn rust_unit_enum(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => (other, false),
     };
     let ValueType::Scalar(SceType::Enum(reference)) = elem else {
@@ -11410,6 +11419,7 @@ fn c_unit_record<'c>(
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
             | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::JsonObject(_)
             | crate::forge::value_type::ValueType::Inductive { .. } => None,
         },
         _ => None,
@@ -11602,6 +11612,7 @@ fn c_map_probe(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => {
             return Err(unspelled(span, &format!("a key of type `{other}`")))
         }
@@ -11782,6 +11793,7 @@ fn judge_key(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => {
             if enum_held_by(key, ctx).is_some() || is_enum_value(key, ctx) {
                 return Err(unfit(
@@ -12236,6 +12248,7 @@ fn reject_undeclared_member(
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
             | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::JsonObject(_)
             | crate::forge::value_type::ValueType::Inductive { .. }) => {
                 Err(ExprError::MemberOfNonRecord {
                     name: base,
@@ -13727,7 +13740,10 @@ fn cpp_optional_type(elem: OptionalElem, present: &str) -> String {
         OptionalElem::Bool => "bool".to_string(),
         OptionalElem::Str => "std::string".to_string(),
         OptionalElem::Bytes => "std::vector<uint8_t>".to_string(),
-        OptionalElem::Enum | OptionalElem::Record | OptionalElem::List(_) => {
+        OptionalElem::Enum
+        | OptionalElem::Record
+        | OptionalElem::List(_)
+        | OptionalElem::JsonObject => {
             format!("std::decay_t<decltype({present})>")
         }
     };

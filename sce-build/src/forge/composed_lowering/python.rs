@@ -195,6 +195,14 @@ fn python_saved_writer(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Python serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Python,
+            ))
+        }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
         ValueType::Inductive { .. } => {
@@ -263,6 +271,14 @@ fn python_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Python serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Python,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
@@ -389,6 +405,9 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
         // Nor a tree of a member of an inductive document, refused by name
         // where the payload is lowered (docs/adr/0164, D13).
         ValueType::Inductive { .. } => None,
+        // Nor a JSON object of no schema (docs/adr/0163, "Amendment
+        // (2026-12-25)", A5).
+        ValueType::JsonObject(_) => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -718,6 +737,7 @@ impl ComposedSpelling for PythonComposed<'_> {
             ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }

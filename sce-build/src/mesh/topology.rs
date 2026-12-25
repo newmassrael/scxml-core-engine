@@ -5748,6 +5748,7 @@ fn position_in_what_it_is_asked<'a>(
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => false,
         };
         if !holds_a_position {
@@ -5800,6 +5801,7 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

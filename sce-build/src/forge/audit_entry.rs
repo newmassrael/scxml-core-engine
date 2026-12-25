@@ -29,7 +29,8 @@
 //! - **It refuses what it cannot carry** ([`resolve`]): an append that names
 //!   no entry schema, a schema that holds a record or a union in a field (whose
 //!   own marks the build does not carry into the request yet, so a mark there
-//!   would not be honoured), a record whose JSON may be longer than the
+//!   would not be honoured), one that holds a JSON object of no schema (whose
+//!   numbers the reader that applies the marks would round), a record whose JSON may be longer than the
 //!   request's `entry` holds, and marks longer than its `sensitivity` holds.
 
 use crate::forge::error::{ForgeError, Located, SourceLocation, ValidationError};
@@ -121,6 +122,20 @@ pub fn resolve(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
                 "names no event schema this document imports".to_string(),
             ));
         };
+        // docs/adr/0163, "Amendment (2026-12-25)", A6.
+        if let Some((field, object)) = scoped
+            .fields
+            .iter()
+            .find_map(|(id, ty)| Some((id, ty.json_object_inside()?)))
+        {
+            return Err(refuse(format!(
+                "names {}, whose field `{field}` is `{object}`: the marks of an entry are \
+                 applied by a reader that holds a number with a fraction as a double, which would \
+                 append another value than the entry holds, so an entry of an audit log holds no \
+                 JSON object of no schema",
+                schema.name
+            )));
+        }
         if let Some((field, _)) = scoped.fields.iter().find(|(_, ty)| holds_composite(ty)) {
             return Err(refuse(format!(
                 "names {}, whose field `{field}` holds a record, a union, a map or a set: the \
@@ -179,6 +194,7 @@ fn holds_composite(ty: &ValueType) -> bool {
         | TypeOf::Text { .. }
         | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Decimal(_) => false,
         TypeOf::Optional { elem } | TypeOf::List { elem, .. } => holds_composite(elem),
         TypeOf::Record { .. }
@@ -235,6 +251,8 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
             let each = value_json_max(elem, record) + 1;
             2 + each * u64::from(max.max)
         }
+        // Refused by name before a size is asked for ([`resolve`]).
+        TypeOf::JsonObject(object) => u64::from(object.bytes.max),
         // Refused before a size is asked for ([`holds_composite`]).
         TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -269,6 +287,7 @@ fn request_text_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo, name: &s
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         })
 }

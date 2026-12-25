@@ -412,6 +412,7 @@ fn unit_element_as_it_is(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -679,6 +680,14 @@ pub(crate) fn c11_path_len(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: C11 serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::C11,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
@@ -1335,6 +1344,7 @@ impl ComposedSpelling for C11Composed<'_> {
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
                     | ValueType::Param { .. }
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. } => return None,
                 };
                 let list = self.list_type(&elem, max.max);
@@ -1347,6 +1357,7 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -1389,6 +1400,7 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => false,
         }
     }
@@ -2244,6 +2256,14 @@ fn c11_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: C11 serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::C11,
+            ))
+        }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
         ValueType::Inductive { .. } => {
@@ -2359,6 +2379,14 @@ fn c11_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: C11 serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::C11,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.

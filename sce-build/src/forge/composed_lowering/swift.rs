@@ -136,6 +136,14 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Swift serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Swift,
+            ))
+        }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
         ValueType::Inductive { .. } => {
@@ -247,6 +255,14 @@ impl SavedReader<'_, '_> {
             // docs/adr/0108, D10: no Swift machine holds a map yet.
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+            }
+            // docs/adr/0163, "Amendment (2026-12-25)", A5: Swift serves no
+            // JSON object of no schema.
+            ValueType::JsonObject(_) => {
+                return Err(crate::forge::value_type::json_object_unserved_on(
+                    &ty.to_string(),
+                    crate::generator::Language::Swift,
+                ))
             }
             // docs/adr/0164, D13: no lowering holds a value of a member of an
             // inductive document yet.
@@ -505,6 +521,14 @@ fn swift_bound_check(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Swift serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Swift,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.

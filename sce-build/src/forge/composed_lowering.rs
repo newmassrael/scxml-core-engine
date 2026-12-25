@@ -46,7 +46,7 @@
 use std::collections::BTreeMap;
 
 use crate::forge::model::{EventSchemaModel, SceType};
-use crate::forge::value_type::{ScopedCase, ScopedUnion, TypeScope, ValueType};
+use crate::forge::value_type::{JsonObjectType, ScopedCase, ScopedUnion, TypeScope, ValueType};
 
 mod c11;
 mod cpp;
@@ -91,10 +91,10 @@ pub(crate) use python::{
 };
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
-    rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type,
-    rust_read_bytes, rust_read_regexp, rust_read_text, rust_regexp_checks, rust_text_type,
-    rust_union_member, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE,
-    RUST_STORAGE,
+    rust_empty_map, rust_json_object_type, rust_machine_keeps_inline, rust_machine_storage,
+    rust_map_type, rust_read_bytes, rust_read_regexp, rust_read_text, rust_regexp_checks,
+    rust_text_type, rust_union_member, rust_union_tag_method, rust_unit_union_read,
+    RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -430,6 +430,7 @@ pub fn statechart_type(
         | ValueType::Union { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => ty.clone(),
     })
 }
@@ -478,6 +479,7 @@ fn holds_map_through(
             | ValueType::List { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => false,
         };
         if holds {
@@ -532,6 +534,7 @@ pub fn keyed_members(
             | ValueType::List { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => continue,
         };
         let ty = members
@@ -695,6 +698,21 @@ pub trait ComposedSpelling {
     fn read_regexp(&self, max: u32, states: u32, value: &str) -> String;
     /// The reader of a byte string of at most `max` bytes.
     fn read_bytes(&self, max: u32, value: &str) -> String;
+    /// The type a JSON object of no schema is held in, its three bounds on it
+    /// (docs/adr/0163, "Amendment (2026-12-25)", A1), and `None`, the default,
+    /// for a backend that serves none
+    /// ([`crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS`]), which every
+    /// walk refuses by name. A backend that answers one answers
+    /// [`Self::read_json_object`], [`Self::write_json_object`] and
+    /// [`Self::copy_json_object`] too.
+    fn json_object_type(&self, _ty: &JsonObjectType) -> Option<String> {
+        None
+    }
+    /// The reader of a JSON object of no schema: the runtime's one reader of A4,
+    /// which makes the canonical text or refuses the value.
+    fn read_json_object(&self, _ty: &JsonObjectType, _value: &str) -> Option<String> {
+        None
+    }
     /// The reader of a value that may be absent, `elem` the reader of its
     /// present value bound to [`Self::read_binding`], and `elem_ty` the type the
     /// machine holds that present value in, which a backend whose function
@@ -749,6 +767,13 @@ pub trait ComposedSpelling {
     }
     /// The JSON of a byte string.
     fn write_bytes(&self, held: &Held) -> String;
+    /// The JSON of a JSON object of no schema: the object itself, in its
+    /// canonical text, and never a string that holds one (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A6). `None` as for
+    /// [`Self::json_object_type`].
+    fn write_json_object(&self, _held: &Held) -> Option<String> {
+        None
+    }
     /// The type the machine holds a part of the type `ty` in, written in the
     /// scope `within` names, for a spelling whose writer binds a reference to a
     /// part by a pointer that names its type ([`Self::write_optional`],
@@ -817,6 +842,12 @@ pub trait ComposedSpelling {
     /// A copy of the byte string `held` into a place of `max` bytes, at least
     /// its own.
     fn copy_bytes(&self, max: u32, held: &Held) -> String;
+    /// A copy of the JSON object of no schema `held` into a place of `to`, each
+    /// of whose bounds is at least its own. `None` as for
+    /// [`Self::json_object_type`].
+    fn copy_json_object(&self, _to: &JsonObjectType, _held: &Held) -> Option<String> {
+        None
+    }
     /// A copy of the value that may be absent `held`, `elem` the copy of its
     /// present value, a reference bound to [`Self::copy_binding`], into a place
     /// whose present value the machine holds in `elem_ty`.
@@ -1539,6 +1570,7 @@ fn plain(ty: &ValueType) -> bool {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -1644,6 +1676,7 @@ pub fn copier(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => other,
         };
         return Ok(match present {
@@ -1659,6 +1692,7 @@ pub fn copier(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => spelling.copy_whole(held, plain(from)),
         });
     }
@@ -1689,6 +1723,9 @@ pub fn copier(
         (ValueType::Bytes { .. }, ValueType::Bytes { max }) => {
             Ok(spelling.copy_bytes(max.max, held))
         }
+        (ValueType::JsonObject(_), ValueType::JsonObject(object)) => spelling
+            .copy_json_object(object, held)
+            .ok_or_else(|| json_object_unspelled(to)),
         (ValueType::Optional { elem: from }, ValueType::Optional { elem: to }) => {
             Ok(spelling.copy_optional(held, &part(from, to, &element)?, &typed(to)?))
         }
@@ -1795,6 +1832,9 @@ pub fn machine_type(
                 .map_type(&key, None, max.max)
                 .ok_or_else(|| crate::forge::value_type::map_unlowered(&ty.to_string()))?
         }
+        ValueType::JsonObject(object) => spelling
+            .json_object_type(object)
+            .ok_or_else(|| json_object_unspelled(ty))?,
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
         }
@@ -1840,6 +1880,7 @@ pub fn held_records(
         | ValueType::Text { .. }
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Decimal(_) => {}
         ValueType::Optional { elem } | ValueType::List { elem, .. } => {
             held_records(elem, within, records, reached)?;
@@ -1933,6 +1974,7 @@ pub fn union_reached(
             | ValueType::Text { .. }
             | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Decimal(_) => None,
             ValueType::Optional { elem } | ValueType::List { elem, .. } => {
                 walk(elem, within, records, seen)
@@ -2159,6 +2201,9 @@ pub fn reader(
             value,
         ),
         ValueType::Bytes { max } => spelling.read_bytes(max.max, value),
+        ValueType::JsonObject(object) => spelling
+            .read_json_object(object, value)
+            .ok_or_else(|| json_object_unspelled(ty))?,
         ValueType::Optional { elem } => spelling.read_optional(
             value,
             &reader(elem, within, records, enums, spelling, bound)?,
@@ -2304,6 +2349,9 @@ pub fn writer(
             held,
         ),
         ValueType::Bytes { .. } => spelling.write_bytes(held),
+        ValueType::JsonObject(_) => spelling
+            .write_json_object(held)
+            .ok_or_else(|| json_object_unspelled(ty))?,
         ValueType::Optional { elem } => spelling.write_optional(
             held,
             &writer(elem, within, records, spelling, &bound)?,
@@ -2412,11 +2460,18 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
         | ValueType::Text { .. }
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Decimal(_) => false,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
+}
+
+/// The refusal of the JSON object of no schema `ty` by a spelling that holds
+/// none, by the one sentence every lane refuses the type with.
+fn json_object_unspelled(ty: &ValueType) -> String {
+    crate::forge::value_type::json_object_unserved(&ty.to_string(), "this lowering")
 }
 
 /// The sentence of `what`, a part of a value the backend makes no machine's
@@ -2589,6 +2644,7 @@ fn part_from_unit(
         | ValueType::Text { .. }
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Optional { .. }
         | ValueType::List { .. } => spelling
             .unit_whole(held, ty)
@@ -2682,6 +2738,7 @@ fn field_from_unit(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
         },
         ValueType::Scalar(_)
@@ -2694,6 +2751,7 @@ fn field_from_unit(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
     }
 }

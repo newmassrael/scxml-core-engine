@@ -2519,6 +2519,7 @@ fn read_given_type(
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => false,
     };
     if given {
@@ -7568,6 +7569,7 @@ fn read_cbor_entry_type(
             | WrittenType::Set { .. }
             | WrittenType::Decimal(_)
             | WrittenType::Param { .. }
+            | WrittenType::JsonObject(_)
             | WrittenType::Inductive { .. } => {
                 return Err(refuse(ValidationError::AttributeRuleViolated {
                     element: element.to_string(),
@@ -22164,7 +22166,8 @@ fn read_sensitivity(
         ValueType::Optional { elem } => {
             matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. })
         }
-        ValueType::Scalar(_)
+        ValueType::JsonObject(_)
+        | ValueType::Scalar(_)
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -22498,6 +22501,25 @@ fn read_field_revision(
                 },
             ));
         }
+        // Nor has a JSON object of no schema one (docs/adr/0163, "Amendment
+        // (2026-12-25)", A1), and it is held to the rule a record is.
+        (Some(added), None) if field.sce_type.json_object().is_some() => {
+            return Err(located(
+                data,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr: "sce:since".into(),
+                    value: added.to_string(),
+                    rule: format!(
+                        "a field of the first revision, or one a delivery that lacks it can \
+                         read — a JSON object of no schema has no literal default, so one a \
+                         later revision adds is declared `optional<{}>` and reads absent",
+                        field.sce_type
+                    ),
+                },
+            ));
+        }
         (Some(_), Some(value)) if matches!(field.sce_type, ValueType::List { .. }) => {
             return Err(located(
                 data,
@@ -22599,6 +22621,7 @@ fn read_field_revision(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     };
     field.since = since;

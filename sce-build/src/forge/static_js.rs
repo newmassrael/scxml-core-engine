@@ -854,6 +854,7 @@ pub(crate) fn key_descriptor(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

@@ -1036,6 +1036,7 @@ pub(crate) fn sites(ty: &WrittenType, slot: Slot) -> Vec<(&str, Site)> {
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
             | TypeOf::Decimal(_)
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => {}
         }
     }
@@ -1602,6 +1603,7 @@ impl<'p> Generic<'p> {
             | TypeOf::Union { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         }
     }
@@ -2881,6 +2883,7 @@ impl Generic<'_> {
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
             | TypeOf::Decimal(_)
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         }
     }

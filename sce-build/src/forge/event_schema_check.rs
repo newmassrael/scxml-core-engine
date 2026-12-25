@@ -759,7 +759,10 @@ fn first_unlowered_composed_use(
         // holds one (docs/adr/0108, D10); the checker refuses one held inside
         // another type, and one of a value it does not read
         // ([`crate::forge::static_datamodel::check`]).
-        let view = if lowers_maps && ty.map_key().is_some() {
+        // So is a JSON object of no schema, which every lane that serves none
+        // refuses by name before it is asked this
+        // ([`crate::forge::json_object_lanes`]).
+        let view = if (lowers_maps && ty.map_key().is_some()) || ty.json_object().is_some() {
             Ok(ty)
         } else {
             ty.variable_view(lowers_unions, lowers_text_lists)

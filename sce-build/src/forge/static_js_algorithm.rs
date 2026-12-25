@@ -441,6 +441,7 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::Set { .. }
                         | AlgorithmValueType::Decimal(_)
                         | AlgorithmValueType::Param { .. }
+                        | AlgorithmValueType::JsonObject(_)
                         | AlgorithmValueType::Inductive { .. } => None,
                     },
                     AlgorithmValueType::Text { .. } => Some(BufferElement::Text),
@@ -453,6 +454,7 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
                     | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::JsonObject(_)
                     | AlgorithmValueType::Inductive { .. } => None,
                 };
                 if let Some(element) = element {
@@ -851,6 +853,7 @@ impl Body<'_> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => Err(refusal(
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
@@ -1546,6 +1549,7 @@ fn holds(ty: &AlgorithmValueType) -> bool {
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => false,
         },
         AlgorithmValueType::Record { .. } => true,
@@ -1560,6 +1564,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => true,
         // The Interpreter serves no decimal (docs/adr/0162, D12).
         AlgorithmValueType::Decimal(_) => false,
+        // No slot of an algorithm holds a JSON object of no schema (docs/adr/0163,
+        // "Amendment (2026-12-25)", A1), refused by the view above.
+        AlgorithmValueType::JsonObject(_) => false,
         // A value of a member of an inductive document is no slot's yet
         // (docs/adr/0164, D13), refused by the view above.
         AlgorithmValueType::Inductive { .. } => false,
@@ -1595,6 +1602,7 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
@@ -1790,6 +1798,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. },
         ) => InferredType::Unknown,
         // An optional return takes `null`, a value of its element or an optional

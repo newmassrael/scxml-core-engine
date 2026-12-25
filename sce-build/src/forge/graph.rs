@@ -647,6 +647,7 @@ pub(crate) fn held_bound(ty: &ValueType) -> Option<&Bound> {
         | ValueType::Union { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     }
 }
@@ -676,6 +677,7 @@ pub(crate) fn computed(ty: &ValueType) -> bool {
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -773,6 +775,7 @@ pub(crate) fn is_result(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => false,
         },
     }

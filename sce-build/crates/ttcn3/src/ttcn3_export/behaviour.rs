@@ -423,6 +423,7 @@ fn literal(ty: &ValueType, text: &str) -> Option<String> {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
     }
 }
@@ -781,6 +782,7 @@ impl<'r> Writer<'r> {
                 | TypeOf::Set { .. }
                 | TypeOf::Decimal(_)
                 | TypeOf::Param { .. }
+                | TypeOf::JsonObject(_)
                 | TypeOf::Inductive { .. } => false,
             };
             if !scalar {
@@ -1071,6 +1073,7 @@ impl<'r> Writer<'r> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Ok(value),
         }
     }

@@ -2893,5 +2893,12 @@ name = "a_codec_of_another_crate_is_named_by_its_path"
 path = "tests/a_codec_of_another_crate_is_named_by_its_path.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen check` over documents that write the type of a JSON object of no
+# schema (docs/adr/0163, "Amendment (2026-12-25)", A1), so it carries the `cli` gate.
+[[test]]
+name = "a_json_object_type_is_read_with_its_three_bounds"
+path = "tests/a_json_object_type_is_read_with_its_three_bounds.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

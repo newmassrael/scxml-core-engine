@@ -82,6 +82,7 @@ impl Site {
                 | WrittenType::Set { .. }
                 | WrittenType::Decimal(_)
                 | WrittenType::Param { .. }
+                | WrittenType::JsonObject(_)
                 | WrittenType::Inductive { .. } => Some((Some(SCE_NAMESPACE), "max-size")),
             },
             Self::Variable => Some((Some(SCE_NAMESPACE), "capacity")),
@@ -102,6 +103,7 @@ impl Site {
                 | WrittenType::Set { .. }
                 | WrittenType::Decimal(_)
                 | WrittenType::Param { .. }
+                | WrittenType::JsonObject(_)
                 | WrittenType::Inductive { .. } => None,
             },
         }

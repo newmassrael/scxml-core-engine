@@ -4798,6 +4798,10 @@ impl SCXMLParser {
             // its event's data, a send of its event and a lift into it are
             // each refused where they are written (docs/adr/0108, D13).
             crate::forge::record_map::check_statechart(&model, diag_label)?;
+            // A JSON object of no schema stands in a variable and in a record
+            // the document imports, and in no other place of either
+            // (docs/adr/0163, "Amendment (2026-12-25)", A1).
+            crate::forge::json_object_positions::check_statechart(&model, diag_label)?;
             // A record or a variable that nests deeper than a runtime reads a
             // JSON text would be delivered or restored by none (docs/adr/0087,
             // "Amendment (2026-12-25)"): asked once every record the build

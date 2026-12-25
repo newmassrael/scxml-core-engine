@@ -538,6 +538,7 @@ pub fn scoped_lineage(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         },
         ValueType::Scalar(_)
@@ -551,6 +552,7 @@ pub fn scoped_lineage(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     };
     crate::forge::value_type::ScopedLineage {

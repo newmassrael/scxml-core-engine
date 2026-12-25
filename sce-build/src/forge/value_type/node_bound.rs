@@ -396,6 +396,7 @@ fn part(ty: &ValueType, fold: Fold, group: &ScopedGroup) -> Result<Part, SizeErr
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => Part::Fixed(fold.fixed(ty, &group.scope)?),
     })
 }

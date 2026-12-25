@@ -1915,6 +1915,12 @@ fn reject_static_datamodel_in_unsupported_lang(
         .copied()
         .collect();
     reject_static_datamodel_outside(model, language, &accepted)?;
+    // docs/adr/0163, "Amendment (2026-12-25)", A5: a backend that serves no JSON
+    // object of no schema refuses a document that holds one by name, before it
+    // asks what it lowers of the record that does.
+    if let Some(refused) = crate::forge::json_object_lanes::refusal_in_statechart(model, language) {
+        return Err(refused);
+    }
     // docs/adr/0206, D7: a backend that opens no machine with an open value
     // refuses the document for that value before it asks anything of the
     // types the value bounds, which it could hold in no machine it opens.

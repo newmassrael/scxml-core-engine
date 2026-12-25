@@ -160,6 +160,7 @@ impl BoundedPart {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. }
             | AlgorithmValueType::Decimal(_) => None,
             AlgorithmValueType::Param { .. } => {
@@ -514,6 +515,7 @@ impl RustAlgorithmMaps {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => return,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -781,6 +783,7 @@ impl MapSpelling {
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }
                 | AlgorithmValueType::Decimal(_) => None,
                 AlgorithmValueType::Param { .. } => {
@@ -829,6 +832,7 @@ impl MapSpelling {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => None,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

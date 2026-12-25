@@ -252,6 +252,9 @@ fn in_place_at(ty: &ValueType, inline: bool, env: &dyn TypeEnv, records: &mut Ve
             let each = in_place_at(key, inline, env, records);
             reserved(inline, max, each)
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A4: the value is held in the
+        // bytes of its canonical text, at its bound.
+        ValueType::JsonObject(object) => reserved(inline, &object.bytes, 1),
         // The carrier `rust_decimal_type` holds the coefficient in.
         ValueType::Decimal(decimal) => match decimal.precision() {
             0..=9 => 4,

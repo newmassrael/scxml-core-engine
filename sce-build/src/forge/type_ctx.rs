@@ -2371,6 +2371,7 @@ impl StaticScope {
                         | ValueType::Set { .. }
                         | ValueType::Decimal(_)
                         | ValueType::Param { .. }
+                        | ValueType::JsonObject(_)
                         | ValueType::Inductive { .. } => None,
                     };
                     let Some(value) = value else {
@@ -2394,6 +2395,7 @@ impl StaticScope {
                             | ValueType::Map { .. }
                             | ValueType::Decimal(_)
                             | ValueType::Param { .. }
+                            | ValueType::JsonObject(_)
                             | ValueType::Inductive { .. }) => format!(
                                 "`{reached}` is a value of `{other}`, which holds no entry at a \
                                  key"

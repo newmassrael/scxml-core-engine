@@ -861,6 +861,8 @@ fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<
                 order: order.comparison().map(str::to_string),
             }
         }
+        // The canonical text it is held as, of at most its bound of bytes.
+        TypeOf::JsonObject(object) => Shape::Text(fixed_length(of, Some(&object.bytes))),
         TypeOf::Union { .. } | TypeOf::Param { .. } | TypeOf::Inductive { .. } => Shape::Unknown,
     }
 }

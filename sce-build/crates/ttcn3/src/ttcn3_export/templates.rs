@@ -276,6 +276,7 @@ fn record_at<'s>(at: &Position<'s>) -> Option<&'s ScopedRecord> {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
     }
 }
@@ -333,6 +334,7 @@ fn matcher(
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => return Err(unread()),
         },
         TestMatcherForm::RecordMatch { fields } => {

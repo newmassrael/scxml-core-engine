@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A JSON object of no schema, `json_object[B, depth D, members K]`, is a type of
+//! the one type grammar (docs/adr/0163, "Amendment (2026-12-25)"): read with its
+//! three bounds, each a number or one a build moves by its name (A1), held by a
+//! field of an event schema, a variable of a statechart, an optional of either
+//! and a record that is a list's element, and refused by name in every other
+//! place (A1), by every lane, reader and place that does not serve one (A5, A6)
+//! and by a lowering of its schema into a grammar (A5).
+//!
+//! What it holds is not here: its reader and its canonical text are the
+//! runtime's (`tests/json_text/json_object.json`).
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use common::profile_suite::{write_event_schema, write_suite};
+use sce_build::forge::codegen_matrix::{language_wire_name, JSON_OBJECT_BACKENDS};
+use sce_build::forge::diagnostic::ToDiagnostics;
+use sce_build::forge::error::{ForgeError, Located};
+use sce_build::forge::model::ForgeDocument;
+use sce_build::generator::Language;
+use sce_build::ttcn3_export::{export_suite, ExportError};
+use sce_build::DocumentLabel;
+
+/// The type the probes of a place write.
+const OBJECT: &str = "json_object[16, depth 2, members 3]";
+
+/// What a refusal of a place names (A1).
+const PLACES: &str = "Amendment (2026-12-25)\", A1";
+
+/// What a refusal of a lane names (A5).
+const LANES: &str = "Amendment (2026-12-25)\", A5";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// `ty` as an attribute spells it, `<` and `>` escaped.
+fn escaped(ty: &str) -> String {
+    ty.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// A document of `attributes` that holds `body`.
+fn document(attributes: &str, body: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+         version=\"1.0\" {attributes}>\n{body}</scxml>\n"
+    )
+}
+
+/// The `<sce:import>` of each record of `aliases`, an alias and its file.
+fn imports(aliases: &[(&str, &str)]) -> String {
+    aliases
+        .iter()
+        .map(|(alias, src)| {
+            format!("  <sce:import kind=\"event-schema\" src=\"{src}\" as=\"{alias}\"/>\n")
+        })
+        .collect()
+}
+
+/// An event schema named `name` of the fields `fields`, each an id, a type and
+/// its other attributes, that imports the records `aliases`.
+fn schema(name: &str, aliases: &[(&str, &str)], fields: &[(&str, &str, &str)]) -> String {
+    let revised = fields.iter().any(|(_, _, more)| more.contains("sce:since"));
+    let revision = if revised { " sce:revision=\"2\"" } else { "" };
+    let fields: String = fields
+        .iter()
+        .map(|(id, ty, more)| {
+            format!(
+                "    <data id=\"{id}\" sce:type=\"{}\" sce:direction=\"in\" {more}/>\n",
+                escaped(ty)
+            )
+        })
+        .collect();
+    document(
+        &format!(
+            "sce:kind=\"event-schema\" name=\"{name}\" sce:event-name=\"{name}.sent\"{revision}"
+        ),
+        &format!(
+            "{}  <datamodel>\n{fields}  </datamodel>\n",
+            imports(aliases)
+        ),
+    )
+}
+
+/// The record every probe of a place imports: an id, and an object that may be
+/// absent.
+fn item() -> (&'static str, String) {
+    let extra = format!("optional<{OBJECT}>");
+    (
+        "item.scxml",
+        schema("item", &[], &[("id", "uint32", ""), ("extra", &extra, "")]),
+    )
+}
+
+/// `sce-codegen <args> probe.scxml <more>` over `probe` beside `siblings`, in a
+/// directory of their own: whether it passed, and what it said.
+fn run(args: &[&str], probe: &str, siblings: &[(&str, String)], more: &[&str]) -> (bool, String) {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for (name, text) in siblings {
+        std::fs::write(dir.path().join(name), text).expect("write a sibling");
+    }
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, probe).expect("write the probe");
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .args(args)
+        .arg(&path)
+        .args(more)
+        .output()
+        .expect("invoke sce-codegen");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout),
+    )
+}
+
+/// `sce-codegen check -l <lang>` refuses `probe` beside `siblings` with `code`,
+/// naming each of `naming`. A check that names no backend answers with the verdict
+/// of each and passes, so one is always named.
+fn refused_on(
+    lang: Language,
+    what: &str,
+    probe: &str,
+    siblings: &[(&str, String)],
+    code: &str,
+    naming: &[&str],
+) {
+    let name = lang.canonical_name();
+    let (ok, out) = run(&["check", "-l", name], probe, siblings, &[]);
+    assert!(!ok, "{what} is accepted on {name}:\n{out}");
+    assert!(
+        out.contains(&format!("\"code\":\"{code}\"")),
+        "{what} on {name}: {out}"
+    );
+    for named in naming {
+        // A message is JSON text in the record.
+        let named = named.replace('"', "\\\"");
+        assert!(
+            out.contains(&named),
+            "{what} on {name} does not name {named}: {out}"
+        );
+    }
+}
+
+/// [`refused_on`] the one lane that is to serve the type, whose refusal is so of the
+/// place and not of the type.
+fn refused(what: &str, probe: &str, siblings: &[(&str, String)], code: &str, naming: &[&str]) {
+    refused_on(Language::Rust, what, probe, siblings, code, naming);
+}
+
+fn code_of(refusal: &Located<ForgeError>) -> String {
+    serde_json::to_value(refusal.error.to_diagnostics()[0].code)
+        .expect("a code serialises")
+        .as_str()
+        .expect("a code is a string")
+        .to_string()
+}
+
+fn parsed(document: &str) -> Result<ForgeDocument, Located<ForgeError>> {
+    sce_build::forge::parser::parse_forge_with_imports(document, DocumentLabel::symmetric("probe"))
+        .map(|parsed| parsed.expect("a forge document").document)
+}
+
+/// A1: each bound is required, a depth of 0 and a text no object fits are no
+/// type, and each is refused at the attribute that writes it.
+#[test]
+fn a_bound_that_is_left_out_or_leaves_no_value_is_refused_at_the_attribute() {
+    let Ok(ForgeDocument::EventSchema(read)) = parsed(&schema(
+        "item",
+        &[],
+        &[(
+            "extra",
+            "json_object[extra_text=16384, depth extra_depth=4, members extra_members=64]",
+            "",
+        )],
+    )) else {
+        panic!("a field of three named bounds is read")
+    };
+    let extra = read.fields[0].sce_type.json_object().expect("an object");
+    assert_eq!(
+        (extra.bytes.max, extra.depth.max, extra.members.max),
+        (16384, 4, 64)
+    );
+    for ty in [
+        "json_object",
+        "json_object[16]",
+        "json_object[16, depth 2]",
+        "json_object[16, members 3]",
+        "json_object[16, members 3, depth 2]",
+        "json_object[1, depth 2, members 3]",
+        "json_object[16, depth 0, members 3]",
+        "json_object[16, depth 2, members 0]",
+        "json_object[16, 2, 3]",
+    ] {
+        let refusal = parsed(&schema("item", &[], &[("extra", ty, "")])).expect_err(ty);
+        assert_eq!(
+            code_of(&refusal),
+            "validation/attribute-rule-violated",
+            "{ty}: {refusal}"
+        );
+    }
+}
+
+/// A1: a bound a build moves by its name is judged again after it moved, and a
+/// value past the room of the reader of a delivery is no type of a field.
+#[test]
+fn a_moved_bound_is_judged_as_a_written_one() {
+    let named = "json_object[extra_text=16, depth extra_depth=2, members extra_members=3]";
+    let probe = schema("item", &[], &[("extra", named, "")]);
+    let (ok, out) = run(&["check"], &probe, &[], &[]);
+    assert!(ok, "a field of three named bounds:\n{out}");
+    for (moved, ok) in [
+        ("extra_text=2", true),
+        ("extra_text=1", false),
+        ("extra_depth=63", true),
+        ("extra_depth=64", false),
+    ] {
+        let (passed, out) = run(&["check"], &probe, &[], &["--limit", moved]);
+        assert_eq!(passed, ok, "{moved}:\n{out}");
+        assert!(
+            ok || out.contains("validation/attribute-rule-violated"),
+            "{moved}: {out}"
+        );
+    }
+}
+
+/// A1: a field a later revision adds has no literal to be read by where a
+/// delivery lacks it, so it is optional.
+#[test]
+fn an_object_a_later_revision_adds_is_optional() {
+    let added = |ty: &str| {
+        schema(
+            "item",
+            &[],
+            &[("id", "uint8", ""), ("extra", ty, "sce:since=\"2\"")],
+        )
+    };
+    assert!(parsed(&added(&format!("optional<{OBJECT}>"))).is_ok());
+    let refusal = parsed(&added(OBJECT)).expect_err("a field no delivery of the first carries");
+    assert_eq!(
+        code_of(&refusal),
+        "validation/attribute-rule-violated",
+        "{refusal}"
+    );
+    assert!(
+        refusal
+            .to_string()
+            .contains(&format!("declared `optional<{OBJECT}>` and reads absent")),
+        "{refusal}"
+    );
+}
+
+/// A1: a field holds one, an optional one, and a record that holds one, itself,
+/// optional or as an element of a list.
+#[test]
+fn a_field_holds_an_object_and_a_record_that_holds_one() {
+    for ty in [
+        OBJECT.to_string(),
+        format!("optional<{OBJECT}>"),
+        "record:Item".to_string(),
+        "optional<record:Item>".to_string(),
+        "list<record:Item>[4]".to_string(),
+    ] {
+        let aliases: &[(&str, &str)] = if ty.contains("Item") {
+            &[("Item", "item.scxml")]
+        } else {
+            &[]
+        };
+        let probe = schema("probe", aliases, &[("f", &ty, "")]);
+        let (ok, out) = run(&["check"], &probe, &[item()], &[]);
+        assert!(ok, "{ty} in a field:\n{out}");
+    }
+}
+
+/// A1: every other place refuses the type by name, and every record that holds
+/// a field of it there, naming the place, the type and the rule.
+#[test]
+fn every_other_place_refuses_an_object_and_a_record_that_holds_one() {
+    let unsupported = "generate/unsupported-feature";
+    // A field that holds one inside another type, refused for its place on a lane
+    // that serves none of the type as well.
+    for ty in [
+        format!("list<{OBJECT}>[2]"),
+        format!("list<optional<{OBJECT}>>[2]"),
+        format!("map<uint8, {OBJECT}>[2]"),
+    ] {
+        let probe = schema("probe", &[], &[("f", &ty, "")]);
+        for lang in Language::ALL {
+            refused_on(
+                *lang,
+                &ty,
+                &probe,
+                &[],
+                unsupported,
+                &["field 'f'", OBJECT, PLACES],
+            );
+        }
+    }
+    let through_a_map = schema(
+        "probe",
+        &[("Item", "item.scxml")],
+        &[("f", "map<uint8, record:Item>[2]", "")],
+    );
+    refused(
+        "a record as the value of a map",
+        &through_a_map,
+        &[item()],
+        unsupported,
+        &["field 'f'", "holds the field 'extra' of", OBJECT, PLACES],
+    );
+    // A key is refused as every type that is none is (docs/adr/0108, D1).
+    for ty in [
+        format!("map<{OBJECT}, uint8>[2]"),
+        format!("set<{OBJECT}>[2]"),
+    ] {
+        let probe = schema("probe", &[], &[("f", &ty, "")]);
+        refused(&ty, &probe, &[], "validation/map-key-type", &[OBJECT]);
+    }
+    // A record member of an inductive document.
+    let inductive = document(
+        "sce:kind=\"inductive\" name=\"probe\"",
+        &format!(
+            "  <sce:record name=\"Node\">\n    <datamodel>\n      \
+             <data id=\"extra\" sce:type=\"{OBJECT}\" sce:direction=\"in\"/>\n      \
+             <data id=\"children\" sce:type=\"list&lt;record:Node&gt;[4]\" sce:direction=\"in\"/>\n    \
+             </datamodel>\n  </sce:record>\n"
+        ),
+    );
+    refused(
+        "a member of an inductive document",
+        &inductive,
+        &[],
+        unsupported,
+        &["field 'extra' of the member 'Node'", OBJECT, PLACES],
+    );
+    // An entry of a CBOR codec.
+    let codec = document(
+        "sce:kind=\"codec\" sce:encoding=\"cbor\" sce:codec-format=\"2\" name=\"probe\"",
+        &format!(
+            "  <datamodel>\n    <data id=\"raw\" sce:type=\"bytes\" sce:direction=\"in\"/>\n    \
+             <data id=\"v\" sce:type=\"{OBJECT}\" sce:key=\"0\" sce:direction=\"out\"/>\n  \
+             </datamodel>\n"
+        ),
+    );
+    refused(
+        "an entry of a CBOR codec",
+        &codec,
+        &[],
+        unsupported,
+        &["entry 'v'", OBJECT, PLACES],
+    );
+    // A rule of a text codec, by the record it reads.
+    let text_codec = document(
+        "sce:kind=\"codec\" sce:encoding=\"grammar\" sce:type=\"record:Item\" name=\"probe\"",
+        &format!(
+            "{}  <sce:token name=\"digits\" regexp=\"[0-9]{{1,9}}\" value=\"decimal\"/>\n  \
+             <sce:rule name=\"item\" type=\"record:Item\">\n    \
+             <sce:field name=\"id\" token=\"digits\"/>\n  </sce:rule>\n",
+            imports(&[("Item", "item.scxml")])
+        ),
+    );
+    refused(
+        "a rule of a text codec",
+        &text_codec,
+        &[item()],
+        unsupported,
+        &["rule 'item'", "holds the field 'extra' of", OBJECT, PLACES],
+    );
+    // A case of a union, by the record it holds.
+    let kind = document(
+        "sce:kind=\"enum\" name=\"kind\" sce:underlying-type=\"uint8\"",
+        "  <datamodel>\n    <data id=\"variants\">\n      \
+         <sce:variant name=\"none\" value=\"0\"/>\n      \
+         <sce:variant name=\"held\" value=\"1\"/>\n    </data>\n  </datamodel>\n",
+    );
+    let union = document(
+        "sce:kind=\"union\" name=\"probe\"",
+        &format!(
+            "  <sce:import kind=\"enum\" src=\"kind.scxml\" as=\"Kind\"/>\n{}  <datamodel>\n    \
+             <data id=\"kind\" sce:type=\"enum:Kind\">\n      <sce:case variant=\"none\"/>\n      \
+             <sce:case variant=\"held\" record=\"Item\"/>\n    </data>\n  </datamodel>\n",
+            imports(&[("Item", "item.scxml")])
+        ),
+    );
+    refused(
+        "a case of a union",
+        &union,
+        &[("kind.scxml", kind), item()],
+        unsupported,
+        &[
+            "variant=\"held\"",
+            "holds the field 'extra' of",
+            OBJECT,
+            PLACES,
+        ],
+    );
+}
+
+/// ... an algorithm's parameters, its locals and its return among them.
+#[test]
+fn an_algorithm_holds_no_object_and_no_record_that_holds_one() {
+    let algorithm = |aliases: &[(&str, &str)], param: &str, local: &str, returned: &str| {
+        document(
+            "sce:kind=\"algorithm\" name=\"probe\"",
+            &format!(
+                "{}  <sce:signature>\n    <sce:param name=\"given\" type=\"{}\"/>\n    \
+                 <sce:return type=\"{}\"/>\n  </sce:signature>\n  <sce:body>\n{local}    \
+                 <sce:return expr=\"1\"/>\n  </sce:body>\n",
+                imports(aliases),
+                escaped(param),
+                escaped(returned)
+            ),
+        )
+    };
+    let unsupported = "generate/unsupported-feature";
+    let local = format!("    <sce:var name=\"kept\" type=\"{OBJECT}\"/>\n");
+    for (what, probe) in [
+        ("a parameter", algorithm(&[], OBJECT, "", "int64")),
+        ("a local", algorithm(&[], "int64", &local, "int64")),
+        ("the return", algorithm(&[], "int64", "", OBJECT)),
+    ] {
+        refused(what, &probe, &[], unsupported, &[OBJECT, PLACES]);
+    }
+    refused(
+        "a parameter of a record that holds one",
+        &algorithm(&[("Item", "item.scxml")], "record:Item", "", "int64"),
+        &[item()],
+        unsupported,
+        &["holds the field 'extra' of", OBJECT, PLACES],
+    );
+}
+
+/// A5: a backend outside the table refuses an event schema that holds one by
+/// name, with the place, the type and the lanes that serve it, and one inside it
+/// writes the schema's unit.
+#[test]
+fn a_lane_serves_an_object_or_refuses_it_by_name() {
+    let (_, probe) = item();
+    for lang in Language::ALL {
+        let name = lang.canonical_name();
+        let (ok, out) = run(&["check"], &probe, &[], &["-l", name]);
+        if JSON_OBJECT_BACKENDS.contains(lang) {
+            assert!(ok, "{name} serves an object:\n{out}");
+            continue;
+        }
+        assert!(!ok, "{name} takes an object in silence:\n{out}");
+        let served = if JSON_OBJECT_BACKENDS.is_empty() {
+            "none yet".to_string()
+        } else {
+            JSON_OBJECT_BACKENDS
+                .iter()
+                .map(|lang| language_wire_name(*lang))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        for named in [
+            "generate/unsupported-feature",
+            "the field 'extra'",
+            OBJECT,
+            &format!(
+                "the {} backend does not serve one",
+                language_wire_name(*lang)
+            ),
+            &format!("the lanes that serve one are {served}"),
+            &LANES.replace('"', "\\\""),
+        ] {
+            assert!(out.contains(named), "{name} does not name {named}: {out}");
+        }
+    }
+}
+
+/// A5: the schema handed to a model states the bounds beside any object, and a
+/// position that needs the exact grammar refuses the type by name.
+#[test]
+fn the_schema_of_an_object_is_written_and_its_exact_grammar_refused() {
+    let (_, probe) = item();
+    let (ok, out) = run(&["payload-schema"], &probe, &[], &[]);
+    assert!(ok, "a JSON Schema of an object:\n{out}");
+    assert!(
+        out.contains(
+            "{\"type\":\"object\",\"x-sce-max-bytes\":16,\"x-sce-max-depth\":2,\
+             \"x-sce-max-members\":3}"
+        ),
+        "{out}"
+    );
+    let (ok, out) = run(&["payload-schema"], &probe, &[], &["--format", "gbnf"]);
+    assert!(!ok, "a grammar of an object:\n{out}");
+    assert!(
+        out.contains(OBJECT) && out.contains("counts neither the members nor the bytes"),
+        "{out}"
+    );
+}
+
+/// A5: the TTCN-3 export is a lane outside the table.
+#[test]
+fn the_ttcn3_export_refuses_an_object_by_name() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    write_event_schema(
+        dir.path(),
+        "item",
+        "probe.item",
+        "",
+        &format!("    <data id=\"extra\" sce:type=\"{OBJECT}\" sce:direction=\"in\"/>\n"),
+    );
+    let suite = write_suite(dir.path(), "item", false);
+    let record = match export_suite(&suite, &[]) {
+        Ok(export) => panic!("an object is exported:\n{}", export.types_module),
+        Err(ExportError::NotASuite(what)) => panic!("{what}"),
+        Err(ExportError::Refused(refused)) => {
+            let records = refused.to_diagnostics();
+            serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                .expect("a record is JSON")
+        }
+    };
+    assert_eq!(record["code"], "generate/unsupported-feature", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(OBJECT) && m.contains("Amendment (2026-12-25)")),
+        "{record}"
+    );
+}

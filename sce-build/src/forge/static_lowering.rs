@@ -3751,6 +3751,15 @@ pub trait StaticTarget {
     fn opens_values(&self) -> bool {
         false
     }
+    /// Whether the target holds a JSON object of no schema (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A5) in a variable and reads one out of an
+    /// event's data. A target listed in
+    /// [`crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS`] does; every other,
+    /// the Interpreter's among them, refuses a statechart that holds one by name
+    /// before it reads a variable.
+    fn holds_json_objects(&self) -> bool {
+        false
+    }
     /// The type a map whose values lie in stripes is held in ([`StripedField`],
     /// docs/adr/0206, D4), its keys of `key`, its count bounded by `bound` and
     /// walked in `order` where its type names one; `None` for a target that
@@ -6944,6 +6953,7 @@ fn rust_lent_map_type(
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => return None,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -6962,6 +6972,7 @@ fn rust_lent_map_type(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return None,
         AlgorithmValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -9480,6 +9491,7 @@ impl StaticTarget for RustTarget<'_> {
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => "::core::clone::Clone::clone".to_string(),
         };
         Some(match to {
@@ -9504,6 +9516,7 @@ impl StaticTarget for RustTarget<'_> {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => return None,
         })
     }
@@ -10604,6 +10617,7 @@ impl StaticTarget for RustTarget<'_> {
             | InferredType::BytesBuffer
             | InferredType::List(_)
             | InferredType::ListBuffer(_)
+            | InferredType::JsonObject
             | InferredType::Record(_) => true,
             InferredType::Optional(elem) => !matches!(
                 elem,
@@ -10894,6 +10908,7 @@ fn map_units_of(
                         | AlgorithmValueType::List { .. }
                         | AlgorithmValueType::Decimal(_)
                         | AlgorithmValueType::Param { .. }
+                        | AlgorithmValueType::JsonObject(_)
                         | AlgorithmValueType::Inductive { .. }) => parts.push(held),
                     }
                 }
@@ -10908,6 +10923,7 @@ fn map_units_of(
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. } => {}
             }
         }
@@ -10945,6 +10961,7 @@ fn map_units_of(
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. } => {}
             }
         }
@@ -11349,6 +11366,7 @@ fn held_whole_at_a_key(ty: &crate::forge::value_type::ValueType, rewrites: &Rewr
         | crate::forge::value_type::ValueType::Set { .. }
         | crate::forge::value_type::ValueType::Decimal(_)
         | crate::forge::value_type::ValueType::Param { .. }
+        | crate::forge::value_type::ValueType::JsonObject(_)
         | crate::forge::value_type::ValueType::Inductive { .. }) => other.is_container(),
     }
 }
@@ -11546,6 +11564,10 @@ fn map_part(
         ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
             "`{written}`: {}",
             crate::forge::value_type::inductive_unlowered(&ty.to_string())
+        ))),
+        ValueType::JsonObject(_) => Err(GenerateError::unsupported(format!(
+            "`{written}`: {}",
+            crate::forge::value_type::json_object_unlowered(&ty.to_string())
         ))),
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -11760,6 +11782,7 @@ impl UnionStart {
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => None,
         }
     }
@@ -11815,6 +11838,7 @@ fn union_variable_field(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => other.clone(),
     };
     let ValueType::Union { alias } = &union_ty else {
@@ -13241,6 +13265,19 @@ pub fn lower(
             value.source_location.clone(),
         ));
     }
+    // docs/adr/0163, "Amendment (2026-12-25)", A5: a JSON object of no schema is
+    // refused by name on a target that holds none, the Interpreter's ecmascript
+    // among them, whose event data is a value of the script engine.
+    if !target.holds_json_objects() {
+        if let Some(site) = crate::forge::json_object_lanes::first_in_statechart(model) {
+            let lane = format!("the {} lowering", target.name());
+            let why = crate::forge::value_type::json_object_unserved(&site.ty.to_string(), &lane);
+            return Err(GenerateError::unsupported_at(
+                format!("{}: {why}", site.place),
+                site.at,
+            ));
+        }
+    }
     // docs/adr/0165, D7: a graph, or a statement over one, is refused by its
     // name on a target that lowers none, before anything of the maps it reads
     // is asked of the target; each lane's entry asks it first too.
@@ -14324,6 +14361,7 @@ pub fn lower(
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
                     | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::JsonObject(_)
                     | AlgorithmValueType::Inductive { .. }) => {
                         return Err(composition_not_lowered(
                             &format!("<data id=\"{}\">", var.id),
@@ -16231,6 +16269,7 @@ impl<'t> TypeDeclarations<'t> {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => {
                 return Err(unheld(crate::forge::value_type::map_unlowered(
                     &part.to_string(),
@@ -16306,6 +16345,7 @@ impl Striped {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -16367,6 +16407,7 @@ fn striped_field(
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return Err(unheld()),
     };
     let (Some(count_open), Some(width_open)) = (count.open.as_ref(), width.open.as_ref()) else {
@@ -16588,6 +16629,7 @@ impl PlaceTypes<'_, '_, '_> {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => Ok(()),
         }
     }
@@ -16641,6 +16683,7 @@ impl PlaceTypes<'_, '_, '_> {
                 | ValueType::List { .. }
                 | ValueType::Decimal(_)
                 | ValueType::Param { .. }
+                | ValueType::JsonObject(_)
                 | ValueType::Inductive { .. } => {}
             }
         }
@@ -16679,6 +16722,7 @@ fn map_type_of(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return Err(map_not_lowered(element, lang)),
     };
     let key = declarations.map_part(key_part, true, records, element)?;
@@ -16813,6 +16857,7 @@ fn map_value_part(
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => {
                     return Err(unheld(format!(
                         "a list of `{other}` held at a key of a map has no {lang} lowering yet \
@@ -16853,6 +16898,7 @@ fn map_value_part(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => HeldMapValue {
             held: declarations.map_part(value, false, records, element)?,
             elem: None,
@@ -17180,6 +17226,7 @@ fn saved_composed_record(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => false,
         }
     }
@@ -17199,6 +17246,7 @@ fn saved_composed_record(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => (other, false),
         };
         let (saved_type, bound) = match present {
@@ -17221,6 +17269,7 @@ fn saved_composed_record(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => (other.to_string(), None),
         };
         fields.push(StaticRecordField {
@@ -17351,6 +17400,7 @@ fn held_records(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => Vec::new(),
     }
 }
@@ -17999,6 +18049,7 @@ fn records_held<'a, B>(
         | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => {}
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -18087,6 +18138,7 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                         | ValueType::Set { .. }
                         | ValueType::Decimal(_)
                         | ValueType::Param { .. }
+                        | ValueType::JsonObject(_)
                         | ValueType::Inductive { .. } => return None,
                     },
                 };
@@ -19271,6 +19323,7 @@ impl Rewrites<'_> {
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
             | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::JsonObject(_)
             | crate::forge::value_type::ValueType::Inductive { .. } => return None,
         };
         let own = self.target.record_type(self.machine, &alias);
@@ -25204,6 +25257,7 @@ fn c11_map_order_def(
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return None,
     };
     let before = c11_map_order_before(order, held);
@@ -25338,6 +25392,7 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => value.to_string(),
     }
 }
@@ -25367,6 +25422,7 @@ fn map_part_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -25446,6 +25502,7 @@ fn c11_map_key_feed(part: (&str, &crate::forge::model::AlgorithmValueType)) -> O
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
@@ -25479,6 +25536,7 @@ fn c11_map_part_saved_write(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
@@ -25535,6 +25593,7 @@ fn c11_map_part_saved_read(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
@@ -25777,6 +25836,7 @@ fn c11_map_key_is_lent(ty: &crate::forge::model::AlgorithmValueType) -> bool {
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => false,
     }
 }
@@ -26610,6 +26670,7 @@ impl CTarget {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => value.to_string(),
         }
     }
@@ -28065,6 +28126,7 @@ impl StaticTarget for CTarget {
                         | crate::forge::model::AlgorithmValueType::Set { .. }
                         | crate::forge::model::AlgorithmValueType::Decimal(_)
                         | crate::forge::model::AlgorithmValueType::Param { .. }
+                        | crate::forge::model::AlgorithmValueType::JsonObject(_)
                         | crate::forge::model::AlgorithmValueType::Inductive { .. } => false,
                     });
             }
@@ -28117,6 +28179,7 @@ impl StaticTarget for CTarget {
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
                 | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::JsonObject(_)
                 | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
             };
             let held = [
@@ -31050,6 +31113,7 @@ fn c_log_seam(label: &str, value: &str, ty: InferredType) -> String {
         | InferredType::ListBuffer(_)
         | InferredType::BytesBuffer
         | InferredType::TextBuffer
+        | InferredType::JsonObject
         | InferredType::Record(_)
         | InferredType::Null
         | InferredType::Optional(_)
@@ -34849,6 +34913,7 @@ fn lower_action(
                     | crate::forge::value_type::ValueType::Set { .. }
                     | crate::forge::value_type::ValueType::Decimal(_)
                     | crate::forge::value_type::ValueType::Param { .. }
+                    | crate::forge::value_type::ValueType::JsonObject(_)
                     | crate::forge::value_type::ValueType::Inductive { .. } => {
                         lower(&action.expr, slot)?
                     }
@@ -35104,6 +35169,7 @@ fn lower_action(
                             | crate::forge::model::AlgorithmValueType::Set { .. }
                             | crate::forge::model::AlgorithmValueType::Decimal(_)
                             | crate::forge::model::AlgorithmValueType::Param { .. }
+                            | crate::forge::model::AlgorithmValueType::JsonObject(_)
                             | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
                         })
                         .and_then(|(elem, capacity)| {
@@ -35444,6 +35510,7 @@ fn lower_action(
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
                 | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::JsonObject(_)
                 | crate::forge::model::AlgorithmValueType::Inductive { .. }) => {
                     return Err(composition_not_lowered(
                         &format!("<sce:append target=\"{list}\">"),
@@ -36009,6 +36076,7 @@ fn lower_action(
                 | crate::forge::value_type::ValueType::List { .. }
                 | crate::forge::value_type::ValueType::Decimal(_)
                 | crate::forge::value_type::ValueType::Param { .. }
+                | crate::forge::value_type::ValueType::JsonObject(_)
                 | crate::forge::value_type::ValueType::Inductive { .. } => None,
             }
             .ok_or_else(|| unlowered("its target names no map or set of a stated bound"))?;
@@ -36518,6 +36586,7 @@ fn lower_action(
                         | crate::forge::model::AlgorithmValueType::Set { .. }
                         | crate::forge::model::AlgorithmValueType::Decimal(_)
                         | crate::forge::model::AlgorithmValueType::Param { .. }
+                        | crate::forge::model::AlgorithmValueType::JsonObject(_)
                         | crate::forge::model::AlgorithmValueType::Inductive { .. }) => {
                             return Err(composition_not_lowered(
                                 &format!("<foreach array=\"{list}\">"),
@@ -37074,6 +37143,7 @@ fn walk_copies(rewrites: &Rewrites<'_>, at: &crate::forge::value_path::Place) ->
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -37135,6 +37205,7 @@ impl EntryBinding {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         };
         let record_item = record_of(&item.place);
@@ -37321,6 +37392,7 @@ fn graph_vertex(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => {
             map_part(written, ty, ctx, renames, rewrites, &lower, &lower_bounded)?
         }
@@ -38355,6 +38427,7 @@ fn whole_composed_copy(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => return None,
         };
         Some((to, kind))
@@ -39746,6 +39819,7 @@ fn landing_field_type(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     }
 }

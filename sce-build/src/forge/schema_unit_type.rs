@@ -20,6 +20,12 @@
 //! | Swift | `[T]` | `String` / `[UInt8]` | `T?` | its struct |
 //! | C11 | `{ uint32_t len; T items[N]; }` | `sce_static_string_<N>_t` / `{ uint32_t len; uint8_t data[N]; }` | `{ bool present; T value; }` | its struct |
 //!
+//! A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)") is
+//! spelled on a backend that serves one
+//! ([`crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS`]): on Rust the forge
+//! runtime's `JsonObject<B, D, K, SceStorage>`, its canonical text in the
+//! storage a text is held in. Every other backend refuses it by name.
+//!
 //! A union (docs/adr/0092, section 7) is spelled on a backend that lowers one
 //! ([`crate::forge::codegen_matrix::UNION_BACKENDS`]) as the sum type its own
 //! unit declares, named as the import names the union's unit: on Rust the enum
@@ -44,7 +50,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::forge::composed_lowering::RUST_STORAGE;
+use crate::forge::composed_lowering::{rust_json_object_type, RUST_STORAGE};
 use crate::forge::model::SceType;
 use crate::forge::value_type::{ScopedEnum, ScopedRecord, ScopedUnion, TypeScope, ValueType};
 use crate::generator::Language;
@@ -121,6 +127,10 @@ pub(crate) fn unit_type(
     // No unit holds a value of a member of an inductive document yet
     // (docs/adr/0164, D13), and it is refused by name.
     let tree = |ty: &ValueType| crate::forge::value_type::inductive_unlowered(&ty.to_string());
+    // A JSON object of no schema is a type of the lanes that hold its reader
+    // (docs/adr/0163, "Amendment (2026-12-25)", A5), and every other refuses it.
+    let object =
+        |ty: &ValueType| crate::forge::value_type::json_object_unserved_on(&ty.to_string(), lang);
     let inner = |elem: &ValueType, c11: &mut C11Declarations| unit_type(lang, elem, names, c11);
     Ok(match lang {
         Language::Rust => match ty {
@@ -143,6 +153,7 @@ pub(crate) fn unit_type(
             ValueType::Decimal(decimal) => {
                 crate::forge::composed_lowering::rust_decimal_type(*decimal)
             }
+            ValueType::JsonObject(object) => rust_json_object_type(object, "::sce_forge_runtime"),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => format!(
@@ -167,6 +178,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("List<{}>", inner(elem, c11)?),
@@ -189,6 +201,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => {
@@ -211,6 +224,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("[]{}", inner(elem, c11)?),
@@ -231,6 +245,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("list[{}]", inner(elem, c11)?),
@@ -251,6 +266,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("[{}]", inner(elem, c11)?),
@@ -283,6 +299,7 @@ pub(crate) fn unit_type(
                     lang,
                 ))
             }
+            ValueType::JsonObject(_) => return Err(object(ty)),
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => {
@@ -344,6 +361,12 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
         ValueType::Decimal(decimal) => {
             format!("decimal_{}_{}", decimal.precision(), decimal.scale())
         }
+        // By its three bounds, as a list is by its one; [`unit_type`] refuses one
+        // before it names one.
+        ValueType::JsonObject(object) => {
+            let (bytes, depth, members) = object.numbers();
+            format!("json_object_{bytes}_{depth}_{members}")
+        }
         // By its member and its node bound; [`unit_type`] refuses one before it
         // names one (docs/adr/0164, D13).
         ValueType::Inductive {
@@ -356,7 +379,7 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
 }
 
 /// Whether a Rust value of `ty`, its aliases read in `scope`, holds a text, a
-/// byte string or a list at any depth (docs/adr/0086, section 16.3): each of
+/// byte string, a JSON object of no schema or a list at any depth (docs/adr/0086, section 16.3): each of
 /// those names the storage its holder chose, so a record or a union that holds
 /// one is generic over that storage, `<SceStorage: ListStorage>`, and every
 /// type that names it names the storage too. A map or a set is held by no
@@ -366,6 +389,7 @@ pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
         ValueType::Text { .. }
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
         | ValueType::List { .. } => true,
         ValueType::Map { .. } | ValueType::Set { .. } => true,
         ValueType::Optional { elem } => rust_holds_storage(elem, scope),
@@ -448,7 +472,10 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
         return value.to_string();
     }
     match ty {
-        ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. } => {
+        ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_) => {
             format!("{value}.into_storage()")
         }
         ValueType::List { elem, .. } if !rust_holds_storage(elem, scope) => {

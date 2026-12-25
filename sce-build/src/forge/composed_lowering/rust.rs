@@ -253,6 +253,9 @@ pub enum RustCarrier {
 /// The runtime module the Rust readers and writers are in.
 const RUST_PAYLOAD: &str = "::sce_rust_runtime::event_payload";
 
+/// The runtime a Rust machine is held by.
+const RUST_RUNTIME: &str = "::sce_rust_runtime";
+
 /// The runtime's dynamic value, which a Rust `<send>` holds its params in.
 const RUST_SCRIPT_VALUE: &str = "::sce_rust_runtime::ScriptValue";
 
@@ -445,6 +448,32 @@ pub(crate) fn rust_bytes_type(max: u32) -> String {
     format!("{RUST_PORTABLE}::SceBytes<{max}, {RUST_STORAGE}>")
 }
 
+/// The type a Rust unit holds a JSON object of no schema in (docs/adr/0163,
+/// "Amendment (2026-12-25)", A2): its canonical text, its three bounds the
+/// type's parameters, in the storage a text beside it is held in. `runtime` is
+/// the runtime crate the unit names it through, `::sce_rust_runtime` for a
+/// machine and `::sce_forge_runtime` for a schema's unit; the two paths are one
+/// type, as [`RUST_PORTABLE`]'s are.
+pub(crate) fn rust_json_object_type(
+    ty: &crate::forge::value_type::JsonObjectType,
+    runtime: &str,
+) -> String {
+    let (bytes, depth, members) = ty.numbers();
+    format!("{runtime}::json_object::JsonObject<{bytes}, {depth}, {members}, {RUST_STORAGE}>")
+}
+
+/// The runtime's reader of the JSON object of no schema of type `ty` at `value`,
+/// a JSON value (`PayloadValue::json_object`), answered in the storage
+/// `storage`.
+pub(crate) fn rust_read_json_object(
+    ty: &crate::forge::value_type::JsonObjectType,
+    value: &str,
+    storage: &str,
+) -> String {
+    let (bytes, depth, members) = ty.numbers();
+    format!("{value}.json_object::<{bytes}, {depth}, {members}, {storage}>()")
+}
+
 /// The type a Rust unit holds a decimal in (docs/adr/0162, D12): the value of
 /// the `sce-decimal` crate the portable crate re-exports, named through the
 /// forge runtime (`::sce_forge_runtime::portable::decimal`), its coefficient in
@@ -533,6 +562,9 @@ pub(crate) fn rust_saved_read(
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
         | ValueType::Inductive { .. } => None,
+        // A JSON object of no schema is read by its own `SavedValue`, the one
+        // reader of the type (docs/adr/0163, "Amendment (2026-12-25)", A6).
+        ValueType::JsonObject(_) => None,
     }
 }
 
@@ -657,6 +689,7 @@ pub(crate) fn rust_regexp_check(
         ValueType::Scalar(_)
         | ValueType::Text { .. }
         | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Decimal(_) => None,
         // docs/adr/0108, D7: no payload holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
@@ -845,6 +878,14 @@ impl ComposedSpelling for RustComposed<'_> {
     fn read_bytes(&self, max: u32, value: &str) -> String {
         rust_read_bytes(max, value, RUST_STORAGE)
     }
+    // The runtime's own type and its one reader (docs/adr/0163, "Amendment
+    // (2026-12-25)", A4), in the machine's storage.
+    fn json_object_type(&self, ty: &JsonObjectType) -> Option<String> {
+        Some(rust_json_object_type(ty, RUST_RUNTIME))
+    }
+    fn read_json_object(&self, ty: &JsonObjectType, value: &str) -> Option<String> {
+        Some(rust_read_json_object(ty, value, RUST_STORAGE))
+    }
     // A Rust closure's types are inferred, so the element's type is not
     // spelled.
     fn read_optional(&self, value: &str, elem: &str, _elem_ty: &str) -> String {
@@ -960,6 +1001,18 @@ impl ComposedSpelling for RustComposed<'_> {
             ),
         }
     }
+    // The canonical text is the JSON of the object, so it is written where it
+    // stands, and no walk of it is a second writer (docs/adr/0163, "Amendment
+    // (2026-12-25)", A6).
+    fn write_json_object(&self, held: &Held) -> Option<String> {
+        Some(match self.carrier {
+            RustCarrier::Json => format!("{}.as_str().to_string()", held.text),
+            RustCarrier::ScriptValue => format!(
+                "{RUST_SCRIPT_VALUE}::Json({}.as_str().to_string())",
+                held.text
+            ),
+        })
+    }
     fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             RustCarrier::Json => format!(
@@ -1031,6 +1084,13 @@ impl ComposedSpelling for RustComposed<'_> {
             "{RUST_PORTABLE}::SceBytes::<{max}, {RUST_STORAGE}>::widened({})",
             held.borrowed()
         )
+    }
+    fn copy_json_object(&self, to: &JsonObjectType, held: &Held) -> Option<String> {
+        Some(format!(
+            "<{}>::widened({})",
+            rust_json_object_type(to, RUST_RUNTIME),
+            held.borrowed()
+        ))
     }
     fn copy_optional(&self, held: &Held, elem: &str, _elem_ty: &str) -> String {
         format!("{}.as_ref().map(|v| {elem})", held.text)

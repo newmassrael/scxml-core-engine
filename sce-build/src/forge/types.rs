@@ -135,6 +135,14 @@ pub enum InferredType {
     /// alone.
     TextBuffer,
 
+    /// A JSON object of no schema, `json_object[B, depth D, members K]`
+    /// (docs/adr/0163, "Amendment (2026-12-25)"): one value held as its one
+    /// canonical text. Read by `===` and `!==` against another, whatever the
+    /// bounds of each, by `member(v, 'name')`, and whole where a place holds
+    /// one, which judges the bounds by the declared types; no text, so no
+    /// operand of anything else.
+    JsonObject,
+
     /// A record — a value of the event-schema document `RecordId` names
     /// (SCE_FORGE.md §4.12). It is passed whole by name, as an argument to
     /// an algorithm whose parameter is that record or as the value a record
@@ -357,6 +365,7 @@ impl ListElem {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -378,6 +387,7 @@ impl ListElem {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -415,6 +425,8 @@ pub enum OptionalElem {
     /// A list of the element it holds (docs/adr/0086, section 1): an optional
     /// value may hold a list, as a list may hold optional values.
     List(ListElem),
+    /// A JSON object of no schema ([`InferredType::JsonObject`]).
+    JsonObject,
 }
 
 impl OptionalElem {
@@ -459,15 +471,18 @@ impl OptionalElem {
             Self::Bool => SceType::Bool,
             Self::Str => SceType::String,
             Self::Bytes => SceType::Bytes,
-            Self::Enum | Self::Record | Self::List(_) => return None,
+            Self::Enum | Self::Record | Self::List(_) | Self::JsonObject => return None,
         })
     }
 
     /// The element of the `optional<elem>` a variable declares: a scalar, a
-    /// text, a byte string, a record or a list. A list whose element leaves a
-    /// bound out is no type of the language, and is held as the record no
-    /// expression reads.
+    /// text, a byte string, a record, a list or a JSON object of no schema. A
+    /// list whose element leaves a bound out is no type of the language, and is
+    /// held as the record no expression reads.
     pub fn of_value(elem: &crate::forge::model::AlgorithmValueType) -> Self {
+        if elem.json_object().is_some() {
+            return Self::JsonObject;
+        }
         match (elem.scalar(), elem.list_elem()) {
             (Some(ty), _) => Self::of(ty),
             (None, Some(list)) => ListElem::of_list(list).map_or(Self::Record, Self::List),
@@ -502,6 +517,7 @@ impl OptionalElem {
             // no operand type; no statechart holds one yet (docs/adr/0164,
             // D13), so it is refused by name before an expression is typed.
             ValueType::Inductive { .. } => Self::Record,
+            ValueType::JsonObject(_) => Self::JsonObject,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
             ValueType::Param { .. } => {
@@ -524,6 +540,7 @@ impl OptionalElem {
             Self::Bytes => InferredType::Bytes,
             Self::Enum | Self::Record => InferredType::Unknown,
             Self::List(elem) => InferredType::List(elem),
+            Self::JsonObject => InferredType::JsonObject,
         }
     }
 
@@ -548,6 +565,7 @@ impl OptionalElem {
             InferredType::Str => Self::Str,
             InferredType::Bytes => Self::Bytes,
             InferredType::Record(_) => Self::Record,
+            InferredType::JsonObject => Self::JsonObject,
             _ => return None,
         })
     }
@@ -694,6 +712,7 @@ impl InferredType {
             Self::List(elem) | Self::ListBuffer(elem) => format!("list<{}>", elem.value()),
             Self::BytesBuffer => "bytes".into(),
             Self::TextBuffer => "string".into(),
+            Self::JsonObject => crate::forge::value_type::JsonObjectType::WORD.into(),
             // By the schema document itself: two records of one `name` in
             // different places are different types, and the diagnostic
             // that refuses one for the other must say which is which.
@@ -816,6 +835,7 @@ impl InferredType {
             | Self::ListBuffer(_)
             | Self::BytesBuffer
             | Self::TextBuffer
+            | Self::JsonObject
             | Self::Record(_)
             | Self::Optional(_) => return None,
         })
@@ -868,6 +888,7 @@ impl InferredType {
             | Self::ListBuffer(_)
             | Self::BytesBuffer
             | Self::TextBuffer
+            | Self::JsonObject
             | Self::Record(_)
             | Self::Optional(_) => None,
         }
@@ -1005,6 +1026,8 @@ impl InferredType {
             // A tree is read through its places, never as an operand
             // (docs/adr/0164, D6).
             ValueType::Inductive { .. } => Self::Unknown,
+            // docs/adr/0163, "Amendment (2026-12-25)", A3 and A6.
+            ValueType::JsonObject(_) => Self::JsonObject,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -2243,6 +2266,7 @@ impl MapUnits {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -2266,6 +2290,7 @@ impl MapUnits {
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => None,
         }
     }
@@ -2390,6 +2415,7 @@ impl<'a> TypeCtx<'a> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }

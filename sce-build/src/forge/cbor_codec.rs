@@ -119,6 +119,7 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     };
     (!printed).then_some(present)
@@ -447,6 +448,7 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     }
 }
@@ -881,6 +883,7 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => String::new(),
     }
 }
@@ -1590,6 +1593,7 @@ fn record_contexts(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         };
         serde_json::json!({

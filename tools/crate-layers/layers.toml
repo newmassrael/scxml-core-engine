@@ -207,6 +207,8 @@ modules = [
     "forge::int_ranges",
     "forge::journal",
     "forge::json_depth",
+    "forge::json_object_lanes",
+    "forge::json_object_positions",
     "forge::lent",
     "forge::link_close",
     "forge::link_coupling",

@@ -89,6 +89,7 @@ pub fn path_bound(alias: &str, scope: &TypeScope) -> Option<u32> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         })
 }
