@@ -9682,3 +9682,15 @@ The build read the actions a transition, an `<onentry>` or an `<onexit>` holds d
   a SOME/IP server names the method of each such event in its `server:` block, as for any other.
 - **An unsubscribe under an `<if>` in `<onexit>` is the author's own**, so none is generated beside it, as none is
   beside one written directly.
+
+## Native code under `<if>` or `<foreach>` needs its context object declared
+
+Landing: the commit that adds this section. It concerns a document that declares no `<sce:context>` and whose native
+code names an object, such as `hw.reset()`, under an `<if>` or in a `<foreach>`, or in a `cpp:` or `kt:` condition of
+an `<if>` or an `<elseif>`. It is refused with `validation/missing-context`, as the same code directly in a transition
+was. Before, the machine was generated and its source named an object nothing declares, which the host's compiler
+refused unless something of that name was in scope there.
+
+Declare the object: `<sce:context id="hw"/>`, with `cpp:type` and `cpp:include` for C++ code that is to name the type
+rather than take it as a template parameter. The generated machine takes the object at its construction, as it takes
+every context object, and the code reaches it through the machine.

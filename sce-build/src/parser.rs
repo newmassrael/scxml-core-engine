@@ -9108,7 +9108,8 @@ impl SCXMLParser {
         Ok(())
     }
 
-    /// Validate that cpp:/kt: code referencing objects has <sce:context> declarations.
+    /// Validate that cpp:/kt: code referencing objects has <sce:context> declarations, wherever the
+    /// document runs it.
     fn validate_context_usage(
         &self,
         model: &SCXMLModel,
@@ -9133,48 +9134,79 @@ impl SCXMLParser {
         static RE_OBJ: LazyLock<regex::Regex> =
             LazyLock::new(|| regex::Regex::new(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\.").unwrap());
         let re_obj = &*RE_OBJ;
+        // A native condition, of a `<transition>`, an `<if>` or an `<elseif>`.
+        let of_condition = |is_cpp: bool, cond_cpp: &str, is_kt: bool, cond_kt: &str| {
+            let (site, code) = match (is_cpp, is_kt) {
+                (true, _) => ("cpp: condition", cond_cpp),
+                (false, true) => ("kt: condition", cond_kt),
+                (false, false) => return None,
+            };
+            re_obj.is_match(code).then(|| {
+                missing_context(
+                    site,
+                    format!("'{code}' references objects but no <sce:context> declarations found"),
+                )
+            })
+        };
         for state in model.states.values() {
             for trans in &state.transitions {
-                if trans.is_cpp_condition && re_obj.is_match(&trans.cond_cpp) {
-                    return Err(missing_context(
-                        "cpp: condition",
-                        format!(
-                            "'{}' references objects but no <sce:context> declarations found",
-                            trans.cond_cpp
-                        ),
-                    ));
-                }
-                if trans.is_kt_condition && re_obj.is_match(&trans.cond_kt) {
-                    return Err(missing_context(
-                        "kt: condition",
-                        format!(
-                            "'{}' references objects but no <sce:context> declarations found",
-                            trans.cond_kt
-                        ),
-                    ));
+                if let Some(refused) = of_condition(
+                    trans.is_cpp_condition,
+                    &trans.cond_cpp,
+                    trans.is_kt_condition,
+                    &trans.cond_kt,
+                ) {
+                    return Err(refused);
                 }
             }
         }
-        // Every block of executable content for native code references.
-        for block in model.content_blocks() {
-            for action in block.actions() {
-                if action.is_cpp_function && re_obj.is_match(&action.content) {
-                    return Err(missing_context(
-                        "<cpp>",
-                        "action references objects but no <sce:context> declarations found"
-                            .to_string(),
-                    ));
-                }
-                if action.is_kt_function && re_obj.is_match(&action.content) {
-                    return Err(missing_context(
-                        "<kt>",
-                        "action references objects but no <sce:context> declarations found"
-                            .to_string(),
-                    ));
-                }
+        // Every action the document runs, at whatever depth of an `<if>` or a
+        // `<foreach>`: a generated machine writes the native code of each. A
+        // `<finalize>` is none of them, being script a machine runs in its
+        // engine, and one that holds a native block is refused by that element
+        // ([`finalize_script`]).
+        let mut refused = None;
+        crate::host_processor_analyzer::walk_model_actions(model, &mut |_state, action| {
+            if refused.is_some() {
+                return;
             }
+            let native = match (action.is_cpp_function, action.is_kt_function) {
+                (true, _) => Some("<cpp>"),
+                (false, true) => Some("<kt>"),
+                (false, false) => None,
+            };
+            refused = native
+                .filter(|_| re_obj.is_match(&action.content))
+                .map(|site| {
+                    missing_context(
+                        site,
+                        "action references objects but no <sce:context> declarations found"
+                            .to_string(),
+                    )
+                })
+                .or_else(|| {
+                    of_condition(
+                        action.is_cpp_condition,
+                        &action.cond_cpp,
+                        action.is_kt_condition,
+                        &action.cond_kt,
+                    )
+                })
+                .or_else(|| {
+                    action.branch_conditions().find_map(|branch| {
+                        of_condition(
+                            branch.is_cpp_condition,
+                            &branch.cond_cpp,
+                            branch.is_kt_condition,
+                            &branch.cond_kt,
+                        )
+                    })
+                });
+        });
+        match refused {
+            Some(refused) => Err(refused),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -13753,6 +13785,86 @@ mod tests {
             "expected ValidationError::MissingContext(site=\"cpp: condition\"), got: {:?}",
             err.error,
         );
+    }
+
+    /// Native code is held to a declaration wherever the document runs it: an object it names under
+    /// an `<if>` or in a `<foreach>`, or in the condition of an `<if>` or an `<elseif>`, is refused
+    /// with no `<sce:context>` as one a transition holds directly is, and taken with one. Red while
+    /// only what a block holds directly is read, or only a transition's condition: the generated
+    /// source names an object nothing declares.
+    #[test]
+    fn native_code_under_control_needs_its_context_declared() {
+        use crate::forge::error::{ForgeError, ValidationError};
+        let parsed = |declared: &str, content: &str| {
+            SCXMLParser::new().parse_string(
+                &format!(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                        xmlns:sce="http://sce.dev/ext" datamodel="ecmascript"
+                        version="1.0" initial="s1">
+            {declared}
+            <datamodel><data id="on" expr="true"/><data id="xs" expr="[1]"/><data id="x"/></datamodel>
+            <state id="s1"><transition event="go">{content}</transition></state>
+        </scxml>"#
+                ),
+                "test",
+            )
+        };
+        let cpp = "<script><cpp>hw.reset();</cpp></script>";
+        let kt = "<script><kt>hw.reset()</kt></script>";
+        let log = r#"<log expr="on"/>"#;
+        for (site, content) in [
+            ("<cpp>", cpp.to_string()),
+            ("<cpp>", format!(r#"<if cond="on">{cpp}</if>"#)),
+            ("<kt>", format!(r#"<if cond="on">{kt}</if>"#)),
+            (
+                "<cpp>",
+                format!(r#"<if cond="on">{log}<elseif cond="!on"/>{cpp}</if>"#),
+            ),
+            ("<kt>", format!(r#"<if cond="on">{log}<else/>{kt}</if>"#)),
+            (
+                "<cpp>",
+                format!(r#"<foreach array="xs" item="x">{cpp}</foreach>"#),
+            ),
+            (
+                "<kt>",
+                format!(r#"<foreach array="xs" item="x"><if cond="on">{kt}</if></foreach>"#),
+            ),
+            (
+                "cpp: condition",
+                format!(r#"<if cond="cpp:hw.ready()">{log}</if>"#),
+            ),
+            (
+                "kt: condition",
+                format!(r#"<if cond="kt:hw.ready()">{log}</if>"#),
+            ),
+            (
+                "cpp: condition",
+                format!(r#"<if cond="on">{log}<elseif cond="cpp:hw.ready()"/>{log}</if>"#),
+            ),
+        ] {
+            let refused = parsed("", &content)
+                .map(|_| ())
+                .expect_err("an object nothing declares");
+            assert!(
+                matches!(
+                    refused.error,
+                    ForgeError::Validation(ref boxed)
+                        if matches!(**boxed, ValidationError::MissingContext { site: ref at, .. } if at == site),
+                ),
+                "{content}: {:?}",
+                refused.error,
+            );
+            if let Err(e) = parsed(r#"<sce:context id="hw"/>"#, &content) {
+                panic!(
+                    "{content}: refused with its context declared: {:?}",
+                    e.error
+                );
+            }
+        }
+        let free = r#"<if cond="cpp:ready()"><script><cpp>reset();</cpp></script></if>"#;
+        if let Err(e) = parsed("", free) {
+            panic!("{free}: names no object: {:?}", e.error);
+        }
     }
 
     #[test]

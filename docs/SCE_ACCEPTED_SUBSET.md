@@ -1821,6 +1821,11 @@ Per-kind context objects carrying stateful scratch data. Rules:
 - Kinds that require a context object (e.g. Validator for history
   tracking) reject documents that omit it
   (`validation/missing-context`).
+- Native code that names an object (`hw.reset()`) in a document that
+  declares no context object is refused under the same code, wherever
+  the document runs it: a `<cpp>` or a `<kt>` at any depth of an `<if>`
+  or a `<foreach>`, and a `cpp:` or `kt:` condition of a
+  `<transition>`, an `<if>` or an `<elseif>`.
 
 ### §2.4 Cross-file composition — `<sce:import>`
 
