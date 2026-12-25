@@ -54115,6 +54115,25 @@
       "refused": [
         {"source": {"body": {"locator": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "error": "length-out-of-range", "note": "a body of 256 bytes, whose low eight bits say an empty one"}
       ]
+    },
+    "codec_flags_wide": {
+      "fixture": "CodecFlagsWide",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. flags of carriers of sixty-four bits: one as wide as its carrier, and on another a length, a gate of a body and a gate of a field past the thirty-second bit, which the encode derives and the decode reads by a shift of the whole carrier.",
+      "sources": [
+        {"source": {"whole": 0, "marks": 0, "payload": [], "near": {"id": 7, "suffix": null}, "note": null}, "encoded": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7], "note": "no bit set: an empty payload, a body with no suffix, and no note"},
+        {"source": {"whole": 18446744073709551615, "marks": 9223370872918638591, "payload": [], "near": {"id": 7, "suffix": null}, "note": null}, "encoded": [255, 255, 255, 255, 255, 255, 255, 255, 127, 255, 254, 240, 255, 255, 255, 255, 7], "note": "every bit of the first carrier, and of the second every one the frame does not derive"},
+        {"source": {"whole": 9223372036854775808, "marks": 9223373202938396672, "payload": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "near": {"id": 1, "suffix": [97, 98]}, "note": 255}, "encoded": [128, 0, 0, 0, 0, 0, 0, 0, 128, 0, 1, 15, 128, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 1, 2, 97, 98, 255], "note": "the length at its bound, the body's gate and the note's set past the thirty-second bit, and the bit at the sign of thirty-two kept"},
+        {"source": {"whole": 81985529216486895, "marks": 9223375339684626432, "payload": [9], "near": {"id": 2, "suffix": []}, "note": 0}, "encoded": [1, 35, 69, 103, 137, 171, 205, 239, 128, 0, 3, 1, 0, 0, 0, 0, 9, 2, 0, 0], "note": "the bit above the body's gate set by the value, and an empty suffix still there"}
+      ]
+    },
+    "codec_flags_wide_tag": {
+      "fixture": "CodecFlagsWideTag",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the tags of two variants in one carrier of sixty-four bits, each past its thirty-second bit: one the codec hands the body it embeds, and one of its own, of sixteen bits.",
+      "sources": [
+        {"source": {"head": 1099511627776, "near": {"body": {"arm": "codec_variant_session_open", "body": {"version": 7}}}, "body": {"arm": "codec_variant_session_open", "body": {"version": 258}}}, "encoded": [0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 1, 2], "note": "the open arm of each: the inner tag clear, the outer one"},
+        {"source": {"head": 283682589900802, "near": {"body": {"arm": "codec_variant_session_close", "body": {"reason": 4}}}, "body": {"arm": "codec_variant_session_close", "body": {"reason": 5}}}, "encoded": [0, 1, 2, 2, 0, 0, 0, 2, 4, 5], "note": "the close arm of each, and the bit thirty-two below the inner tag kept"},
+        {"source": {"head": 9295428531381075968, "near": {"body": {"arm": "codec_variant_session_open", "body": {"version": 1}}}, "body": {"tag": 65535, "body": {"reason": 9}}}, "encoded": [128, 255, 255, 0, 0, 0, 0, 0, 0, 1, 9], "note": "a tag no arm names, every bit of it, beside a bit no flag names"}
+      ]
     }
   },
   "string_lookups": {

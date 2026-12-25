@@ -5660,6 +5660,45 @@ FIXTURES = {
              "a body of 256 bytes, whose low eight bits say an empty one"),
         ],
     ),
+    "codec_flags_wide": Fixture(
+        [
+            ({"whole": 0, "marks": 0, "payload": [], "near": {"id": 7, "suffix": None},
+              "note": None},
+             "no bit set: an empty payload, a body with no suffix, and no note"),
+            ({"whole": 2**64 - 1, "marks": 0x7FFFFEF0FFFFFFFF, "payload": [],
+              "near": {"id": 7, "suffix": None}, "note": None},
+             "every bit of the first carrier, and of the second every one the frame does not "
+             "derive"),
+            ({"whole": 1 << 63, "marks": 0x8000010F80000000, "payload": list(range(15)),
+              "near": {"id": 1, "suffix": [0x61, 0x62]}, "note": 0xFF},
+             "the length at its bound, the body's gate and the note's set past the thirty-second "
+             "bit, and the bit at the sign of thirty-two kept"),
+            ({"whole": 0x0123456789ABCDEF, "marks": 0x8000030100000000, "payload": [9],
+              "near": {"id": 2, "suffix": []}, "note": 0},
+             "the bit above the body's gate set by the value, and an empty suffix still there"),
+        ],
+        "flags of carriers of sixty-four bits: one as wide as its carrier, and on another a "
+        "length, a gate of a body and a gate of a field past the thirty-second bit, which the "
+        "encode derives and the decode reads by a shift of the whole carrier.",
+    ),
+    "codec_flags_wide_tag": Fixture(
+        [
+            ({"head": 0x0000010000000000,
+              "near": {"body": {"arm": "codec_variant_session_open", "body": {"version": 7}}},
+              "body": {"arm": "codec_variant_session_open", "body": {"version": 0x0102}}},
+             "the open arm of each: the inner tag clear, the outer one"),
+            ({"head": 0x0001020200000002,
+              "near": {"body": {"arm": "codec_variant_session_close", "body": {"reason": 4}}},
+              "body": {"arm": "codec_variant_session_close", "body": {"reason": 5}}},
+             "the close arm of each, and the bit thirty-two below the inner tag kept"),
+            ({"head": 0x80FFFF0000000000,
+              "near": {"body": {"arm": "codec_variant_session_open", "body": {"version": 1}}},
+              "body": {"tag": 0xFFFF, "body": {"reason": 9}}},
+             "a tag no arm names, every bit of it, beside a bit no flag names"),
+        ],
+        "the tags of two variants in one carrier of sixty-four bits, each past its thirty-second "
+        "bit: one the codec hands the body it embeds, and one of its own, of sixteen bits.",
+    ),
     "codec_group_enum": Fixture(
         [
             ({"flags": 0x00, "flags.has_session": None}, "has_session clear: the carrier alone"),

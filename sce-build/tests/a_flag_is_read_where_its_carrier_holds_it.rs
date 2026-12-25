@@ -31,6 +31,10 @@ use sce_build::{DocumentLabel, ForgeCompileOptions};
 /// `go.mod` declares.
 const GO_MODULE: &str = "example.com/sce-wide-flags";
 
+/// The package the Python run puts the generated modules in; the driver
+/// imports from it.
+const PYTHON_PACKAGE: &str = "flags";
+
 /// The fixtures of the tree the set holds, each after those it imports.
 const FIXTURES: [&str; 7] = [
     "codec_every_arm_says_near",
@@ -312,6 +316,107 @@ fn main() {
     );
 }
 
+// ── C11 ─────────────────────────────────────────────────────────────────
+
+const C_DRIVER: &str = r#"/* Decode each frame and hold the encode of what it decoded to the frame. */
+#include "codec_flags_wide.h"
+#include "codec_flags_wide_tag.h"
+#include "flag_in_a_byte.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fail(const char *what, int line) {
+    printf("line %d: %s\n", line, what);
+    return 1;
+}
+
+#define HOLD(truth) failed |= (truth) ? 0 : fail(#truth, __LINE__)
+
+#define ROUND_TRIP(codec)                                                   \
+    static int codec##_round_trip(const uint8_t *frame, size_t len) {       \
+        int failed = 0;                                                     \
+        sce_forge_cursor_t cursor = sce_forge_cursor_init(frame, len);      \
+        codec##_t value;                                                    \
+        memset(&value, 0, sizeof value);                                    \
+        HOLD(codec##_decode(&cursor, &value) == SCE_FORGE_CODEC_OK);        \
+        uint8_t buf[64];                                                    \
+        sce_forge_writer_t writer = sce_forge_writer_init_buf(buf, sizeof buf); \
+        HOLD(codec##_encode(&value, &writer) == SCE_FORGE_CODEC_OK);        \
+        HOLD(writer.pos == len && memcmp(buf, frame, len) == 0);            \
+        return failed;                                                      \
+    }
+
+ROUND_TRIP(codec_flags_wide)
+ROUND_TRIP(codec_flags_wide_tag)
+ROUND_TRIP(flag_in_a_byte)
+
+int main(void) {
+    int failed = 0;
+@FRAMES@
+    codec_flags_wide_t value;
+    memset(&value, 0, sizeof value);
+    value.whole = UINT64_MAX;
+    value.marks = 0x7ffffef0ffffffffu;
+    HOLD(codec_flags_wide_every(&value) == UINT64_MAX);
+    HOLD(codec_flags_wide_low(&value) == 0x7fffffffu);
+    HOLD(codec_flags_wide_run(&value) == 0x3fffffu);
+    HOLD(codec_flags_wide_edge(&value));
+    HOLD(!codec_flags_wide_hint(&value));
+    HOLD(!codec_flags_wide_last(&value));
+    codec_flags_wide_set_every(&value, 0x0123456789abcdefu);
+    HOLD(value.whole == 0x0123456789abcdefu);
+    codec_flags_wide_set_edge(&value, false);
+    HOLD(value.marks == 0x7ffffef07fffffffu);
+    codec_flags_wide_set_edge(&value, true);
+    codec_flags_wide_set_low(&value, 0);
+    codec_flags_wide_set_run(&value, 1);
+    codec_flags_wide_set_last(&value, true);
+    HOLD(value.marks == 0x800002f080000000u);
+    codec_flags_wide_set_last(&value, false);
+    HOLD(value.marks == 0x000002f080000000u);
+    return failed;
+}
+"#;
+
+/// The C codecs write back each frame, and read and set each flag.
+///
+/// Turns red where the mask of a flag of sixty-four bits is none.
+#[test]
+fn the_c_flags_are_read_and_set_where_their_carrier_holds_them() {
+    let Some(gcc) = require_or_skip("gcc", "compile and run the C codecs of wide flags") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    for (_, file, code) in generated(Language::C11, "h") {
+        write(dir.path(), &file, &code);
+    }
+    let frames = for_each_frame(|codec, bytes| {
+        format!(
+            "    {{\n        const uint8_t frame[] = {{{bytes}}};\n        \
+             failed |= {codec}_round_trip(frame, sizeof frame);\n    }}"
+        )
+    });
+    write(
+        dir.path(),
+        "driver.c",
+        &C_DRIVER.replace("@FRAMES@", &frames),
+    );
+    let mut build = Command::new(gcc);
+    build
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(repository("backends/c/forge-runtime/include"))
+        .arg("-I")
+        .arg(repository("backends/c/runtime/include"))
+        .args(["-I.", "-o", "driver", "driver.c"]);
+    run(build, dir.path(), "gcc");
+    run(
+        Command::new(dir.path().join("driver")),
+        dir.path(),
+        "the C driver",
+    );
+}
+
 // ── C++ ─────────────────────────────────────────────────────────────────
 
 const CPP_DRIVER: &str = r#"// Decode each frame and hold the encode of what it decoded to the frame.
@@ -429,6 +534,191 @@ fn a_cpp_mask_is_as_wide_as_its_carrier() {
         code.contains("~0x0000000080000000ull"),
         "the mask of the flag at bit 31 is not of sixty-four bits:\n{code}"
     );
+}
+
+// ── Python ──────────────────────────────────────────────────────────────
+
+const PYTHON_DRIVER: &str = r#"# Decode each frame and hold the encode of what it decoded to the frame.
+import sys
+
+from sce_forge_runtime.codec import SceCursor
+
+from flags.codec_flags_wide import CodecFlagsWide
+from flags.codec_flags_wide_tag import CodecFlagsWideTag
+from flags.flag_in_a_byte import FlagInAByte
+
+failed = False
+
+
+def hold(truth, what):
+    global failed
+    if not truth:
+        print(what)
+        failed = True
+
+
+def round_trip(codec, frame):
+    value = codec.decode(SceCursor(frame))
+    if value is None:
+        hold(False, f"{frame.hex()} must decode")
+    else:
+        hold(value.encode_to_bytes() == frame, f"the encode must write back {frame.hex()}")
+
+
+@FRAMES@
+value = CodecFlagsWide.decode(SceCursor(bytes.fromhex("ffffffffffffffff7ffffef0ffffffff07")))
+hold(value.every() == 0xFFFFFFFFFFFFFFFF, "every")
+hold((value.low(), value.run()) == (0x7FFFFFFF, 0x3FFFFF), "low and run")
+hold((value.edge(), value.hint(), value.last()) == (True, False, False), "edge, hint and last")
+value.set_every(0x0123456789ABCDEF)
+hold(value.whole == 0x0123456789ABCDEF, "every set")
+value.set_edge(False)
+hold(value.marks == 0x7FFFFEF07FFFFFFF, "edge cleared")
+value.set_edge(True)
+value.set_low(0)
+value.set_run(1)
+value.set_last(True)
+hold(value.marks == 0x800002F080000000, "low, run and last set")
+value.set_last(False)
+hold(value.marks == 0x000002F080000000, "last cleared")
+sys.exit(1 if failed else 0)
+"#;
+
+/// The Python codecs write back each frame, and read and set each flag.
+///
+/// Turns red where the mask of a flag of sixty-four bits is none.
+#[test]
+fn the_python_flags_are_read_and_set_where_their_carrier_holds_them() {
+    let Some(python) = require_or_skip("python3", "run the Python codecs of wide flags") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    write(dir.path(), &format!("{PYTHON_PACKAGE}/__init__.py"), "");
+    for (_, file, code) in generated(Language::Python, "py") {
+        write(dir.path(), &format!("{PYTHON_PACKAGE}/{file}"), &code);
+    }
+    let frames = for_each_frame(|codec, bytes| {
+        format!("round_trip({}, bytes([{bytes}]))", type_name(codec))
+    });
+    write(
+        dir.path(),
+        "driver.py",
+        &PYTHON_DRIVER.replace("@FRAMES@", &frames),
+    );
+    let mut driver = Command::new(python);
+    driver
+        .args(["-W", "error", "driver.py"])
+        .env("PYTHONPATH", repository("backends/python/forge-runtime"));
+    run(driver, dir.path(), "the Python driver");
+}
+
+// ── Go ──────────────────────────────────────────────────────────────────
+
+const GO_DRIVER: &str = r#"// Decode each frame and hold the encode of what it decoded to the frame.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"math"
+	"os"
+
+	"github.com/newmassrael/sce-forge-runtime/codec"
+
+	"example.com/sce-wide-flags/codec_flags_wide"
+	"example.com/sce-wide-flags/codec_flags_wide_tag"
+	"example.com/sce-wide-flags/flag_in_a_byte"
+)
+
+var failed bool
+
+func hold(truth bool, what string) {
+	if !truth {
+		fmt.Println(what)
+		failed = true
+	}
+}
+
+type encoder interface {
+	Encode(w codec.SceSink) error
+}
+
+func roundTrip[T encoder](decode func(*codec.SceCursor) (T, error), frame []byte) {
+	cursor := codec.NewSceCursor(frame)
+	value, err := decode(&cursor)
+	if err != nil {
+		hold(false, fmt.Sprintf("%x must decode: %v", frame, err))
+		return
+	}
+	var out []byte
+	hold(value.Encode(codec.NewBytesSink(&out)) == nil, fmt.Sprintf("%x must encode", frame))
+	hold(bytes.Equal(out, frame), fmt.Sprintf("the encode wrote %x for %x", out, frame))
+}
+
+func main() {
+@FRAMES@
+	value := codec_flags_wide.CodecFlagsWide{Whole: math.MaxUint64, Marks: 0x7ffffef0ffffffff}
+	hold(value.Every() == math.MaxUint64, "every")
+	hold(value.Low() == 0x7fffffff && value.Run() == 0x3fffff, "low and run")
+	hold(value.Edge() && !value.Hint() && !value.Last(), "edge, hint and last")
+	value.SetEvery(0x0123456789abcdef)
+	hold(value.Whole == 0x0123456789abcdef, "every set")
+	value.SetEdge(false)
+	hold(value.Marks == 0x7ffffef07fffffff, "edge cleared")
+	value.SetEdge(true)
+	value.SetLow(0)
+	value.SetRun(1)
+	value.SetLast(true)
+	hold(value.Marks == 0x800002f080000000, "low, run and last set")
+	value.SetLast(false)
+	hold(value.Marks == 0x000002f080000000, "last cleared")
+	if failed {
+		os.Exit(1)
+	}
+}
+"#;
+
+/// The Go codecs write back each frame, and read and set each flag.
+///
+/// Turns red where the mask of a flag of sixty-four bits is none.
+#[test]
+fn the_go_flags_are_read_and_set_where_their_carrier_holds_them() {
+    let Some(go) = require_or_skip("go", "build and run the Go codecs of wide flags") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    for (_, file, code) in generated(Language::Go, "go") {
+        let package = file.strip_suffix(".go").expect("a Go file");
+        write(dir.path(), &format!("{package}/{file}"), &code);
+    }
+    write(
+        dir.path(),
+        "go.mod",
+        &format!(
+            "module {GO_MODULE}\n\n\
+             go 1.23.0\n\n\
+             require github.com/newmassrael/sce-forge-runtime v0.0.0\n\n\
+             replace github.com/newmassrael/sce-forge-runtime => {}\n",
+            repository("backends/go/forge-runtime").display()
+        ),
+    );
+    let frames = for_each_frame(|codec, bytes| {
+        format!(
+            "\troundTrip({codec}.Decode{}, []byte{{{bytes}}})",
+            type_name(codec)
+        )
+    });
+    write(
+        dir.path(),
+        "main.go",
+        &GO_DRIVER.replace("@FRAMES@", &frames),
+    );
+    let mut vet = Command::new(&go);
+    vet.args(["vet", "./..."]);
+    run(vet, dir.path(), "go vet");
+    let mut driver = Command::new(go);
+    driver.args(["run", "."]);
+    run(driver, dir.path(), "the Go driver");
 }
 
 // ── Kotlin ──────────────────────────────────────────────────────────────
