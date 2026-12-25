@@ -8,6 +8,11 @@
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
   first; the contract is general; what is special to one application stays in the application.
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A1 and A6), D2 and D3: a change of a page may hold a JSON object of no
+  schema. The body makes it by the type's one reader, and answers `malformed` for a text that reader refuses. The entry
+  holds the object's canonical text, so the version D3 draws from the entry is one for every spelling of a value. The
+  page is lent from the frame of the call's body, and an object of 16384 bytes held in place would make a page of 64
+  changes a frame of a megabyte, so such a change is held on the heap.
 - Requested by: a downstream consumer that keeps an outside store, a work tracker, in step with a deployment's facts
   both ways, and asked that the application write no code between the tracker and the deployment but the tracker's
   seam. Its four requests are stated here as general features: a pull observation (D2, D3), the source's valid time on

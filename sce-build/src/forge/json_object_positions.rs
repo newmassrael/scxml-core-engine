@@ -15,7 +15,10 @@
 //! and the value of a map or a set, a member of an inductive document, with the
 //! record of each case of one that is a union, the entry of a CBOR codec, a rule
 //! of a text codec, a test profile's type and parameters, a seam's types, a view's
-//! tables and result, and an algorithm's parameters, locals and return.
+//! tables and result, and an algorithm's parameters, locals and return. A record a
+//! change of the page of an operation of a seam that pulls may be is written into
+//! the page and read by no type of the seam, so it stands where a case of a union
+//! does (docs/adr/0243, D2).
 //!
 //! The rule is read off a type and where it stands
 //! ([`crate::forge::value_type::misplaced_json_object`]); this module says where
@@ -27,7 +30,9 @@ use std::path::Path;
 
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::inductive::typed_positions;
-use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, MemberBody, ParsedForge};
+use crate::forge::model::{
+    ForgeDocument, ForgeImport, ForgeKind, MemberBody, ParsedForge, SeamModel,
+};
 use crate::forge::value_type::{
     json_object_unlowered, misplaced_json_object, HeldJsonObject, JsonObjectStands, TypeScope,
     WrittenType,
@@ -80,6 +85,18 @@ fn imported(imports: &[ForgeImport]) -> impl Iterator<Item = Position> + '_ {
             import.line,
         ))
     })
+}
+
+/// Whether `ty` is a record a change of the page of an operation of `seam` that
+/// pulls may be (docs/adr/0243, D2).
+fn in_a_page(seam: &SeamModel, ty: &WrittenType) -> bool {
+    let WrittenType::Record { alias } = ty else {
+        return false;
+    };
+    seam.operations
+        .iter()
+        .filter_map(|operation| operation.pull.as_ref())
+        .any(|pull| pull.page.contains(alias))
 }
 
 /// Every position of `parsed` that holds a value of the one type grammar, in
@@ -169,7 +186,14 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
             .value_types()
             .into_iter()
             .map(|ty| Position::nowhere(format!("seam '{}'", seam.name), ty.written(), None))
-            .chain(imported(&parsed.imports))
+            .chain(imported(&parsed.imports).map(|mut position| {
+                // A record an operation answers as well is held to that place
+                // by the operation's result, above.
+                if in_a_page(seam, &position.ty) {
+                    position.stands = JsonObjectStands::Held;
+                }
+                position
+            }))
             .collect(),
         ForgeDocument::View(view) => view
             .params

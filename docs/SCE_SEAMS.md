@@ -753,6 +753,12 @@ one, whose page holds records of two schemas the seam imports:
   holds what it wrote to what it answered: a page is empty and `next` is empty unless the outcome is `pulled`, and
   `changes` is the page's count. The document reads the record alone, never the page: the outcome, whether the source
   has `more`, and `changes`.
+- **A change may hold a JSON object of no schema**, `json_object[B, depth D, members K]` or an `optional` of one
+  (docs/SCE_ACCEPTED_SUBSET.md, section 2.15), which nothing else of a seam holds. The body makes one of the source's
+  text by `sce_rust_runtime::json_object::read`, the one way there is, and answers `malformed` where that refuses the
+  text. The object is kept as its canonical text, so an item pulled again in another spelling is the change the stream
+  already holds. The payload of such a record is named with `Heap` storage, since the page stands in the frame of the
+  body's call, so the crate that holds the seam's unit takes `sce-forge-runtime` with its feature `alloc`.
 - **The write is the session's.** The changes are appended to the stream by the write that keeps the session's
   checkpoint, with the cursor past them, each change once for its id and its version (SCE_MESH.md §10.11); a change
   whose version the source does not state is given the SHA-256 of its record.

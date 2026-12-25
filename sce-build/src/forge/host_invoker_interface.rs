@@ -42,6 +42,8 @@ use crate::forge::static_lowering::StaticEnumType;
 use crate::generator::Language;
 use crate::model::{Invoke, SCXMLModel};
 
+mod page_record;
+
 /// Why the renderers of the lanes other than Rust and C++ never meet an enum
 /// field of a host-run record: a result's is refused where the document is
 /// parsed ([`crate::forge::typed_invoke::validate`]) but the completion of a
@@ -425,32 +427,34 @@ pub fn render_rust(
             continue;
         };
         for page in &call.page {
-            let Some(schema) = entry_records.get(&page.record) else {
-                continue;
-            };
             let name = rust_record_type(
                 machine_name,
                 &info.base.field_suffix,
                 &crate::forge::seam_call::page_record_role(&page.alias),
             );
-            records.push_str(&rust_record(
-                &name,
-                &format!(
-                    "/// A change of the record `{}` of the page of `<invoke id=\"{}\">`\n/// (docs/adr/0243, D2).\n",
-                    page.alias, info.base.invoke_id
-                ),
-                schema,
-                static_enums,
-            ));
-            records.push_str(&record_wire(
-                &name,
-                &format!(
-                    "an entry of the observed stream `{}`",
-                    call.observes.as_deref().unwrap_or_default()
-                ),
-                schema,
-                static_enums,
-            ));
+            let doc = format!(
+                "/// A change of the record `{}` of the page of `<invoke id=\"{}\">`\n/// (docs/adr/0243, D2).\n",
+                page.alias, info.base.invoke_id
+            );
+            let carrier = format!(
+                "an entry of the observed stream `{}`",
+                call.observes.as_deref().unwrap_or_default()
+            );
+            // A record that holds a JSON object of no schema is no schema of
+            // entries, and is written by the walks of a composed payload.
+            let Some(schema) = entry_records.get(&page.record) else {
+                let (members, written) = page_record::rust(model, machine_name, page, static_enums);
+                records.push_str(&rust_struct(
+                    &name,
+                    &doc,
+                    "Clone, Debug, PartialEq",
+                    &members,
+                ));
+                records.push_str(&wire_impl(&name, &carrier, &written));
+                continue;
+            };
+            records.push_str(&rust_record(&name, &doc, schema, static_enums));
+            records.push_str(&record_wire(&name, &carrier, schema, static_enums));
         }
     }
 
@@ -652,20 +656,30 @@ fn rust_record(
     } else {
         "Clone, Debug, Default, PartialEq"
     };
-    let fields = schema
+    let members: Vec<(String, String)> = schema
         .fields
         .iter()
-        .map(|f| {
-            format!(
-                "    pub {}: {},\n",
-                f.id,
-                record_enum(f, static_enums).map_or_else(
-                    || crate::forge::generator::rust_record_type(f),
-                    |declared| declared.ty.clone()
-                )
-            )
-        })
-        .collect::<String>();
+        .map(|f| (f.id.clone(), rust_field_type(f, static_enums)))
+        .collect();
+    rust_struct(name, doc, derives, &members)
+}
+
+/// The Rust type the field `f` of a host-run record is held in: the machine's
+/// own for an enum (`static_enums`).
+fn rust_field_type(f: &EntryField, static_enums: &[StaticEnumType]) -> String {
+    record_enum(f, static_enums).map_or_else(
+        || crate::forge::generator::rust_record_type(f),
+        |declared| declared.ty.clone(),
+    )
+}
+
+/// The Rust struct `name`, documented by `doc`, of `members`, each a field's id
+/// and its type.
+fn rust_struct(name: &str, doc: &str, derives: &str, members: &[(String, String)]) -> String {
+    let fields: String = members
+        .iter()
+        .map(|(id, ty)| format!("    pub {id}: {ty},\n"))
+        .collect();
     format!("{doc}#[derive({derives})]\npub struct {name} {{\n{fields}}}\n\n")
 }
 
@@ -696,16 +710,25 @@ fn record_wire(
     schema: &EntrySchema,
     static_enums: &[StaticEnumType],
 ) -> String {
-    format!(
-        "impl {name} {{\n    \
-/// The JSON {carrier} carries this record as.\n    \
-pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {}\n    }}\n}}\n\n",
-        crate::forge::generator::rust_record_wire_of(
+    wire_impl(
+        name,
+        carrier,
+        &crate::forge::generator::rust_record_wire_of(
             &schema.fields,
             "self",
             "        ",
-            static_enums
-        )
+            static_enums,
+        ),
+    )
+}
+
+/// The `wire` of the Rust struct `name`, which `carrier` carries the record as:
+/// `written`, the expression that answers it.
+fn wire_impl(name: &str, carrier: &str, written: &str) -> String {
+    format!(
+        "impl {name} {{\n    \
+/// The JSON {carrier} carries this record as.\n    \
+pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {written}\n    }}\n}}\n\n"
     )
 }
 

@@ -583,7 +583,11 @@ fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
             view("", "Plain", "Item"),
             "<sce:import as=\"Item\">",
         ),
-        ("the answer of a seam", seam(OBJECT), "seam 'probe'"),
+        (
+            "the answer of a seam",
+            seam(OBJECT),
+            "<sce:operation name=\"ask\">",
+        ),
         ("the record a seam answers", seam("record:Item"), held),
         ("the type of a template", template(OBJECT), OBJECT),
         ("the record of a template", template("record:Item"), held),

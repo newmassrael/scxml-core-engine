@@ -1361,6 +1361,56 @@ fn a_record_an_operation_answers_is_its_schema_s_payload_in_both_languages() {
     }
 }
 
+/// A record whose one text may be absent is held in the storage a record of a
+/// text is, since its schema's payload is generic over it either way
+/// (docs/adr/0086, section 16.3), and one that holds a JSON object of no schema,
+/// in a change of a page alone, on the heap (docs/adr/0163, "Amendment
+/// (2026-12-25)", A1): a page is lent from the frame of the call's body. Red if
+/// the storage is asked of the fields' own types and not of what each holds
+/// (`record_storage` in `seam_interface`), so that the first names no storage and
+/// its unit does not compile, or if a page keeps an object in place.
+#[test]
+fn a_record_is_named_in_the_storage_of_what_its_fields_hold() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let schema = |name: &str, field: &str| {
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="seam.{name}">
+  <datamodel>
+    <data id="held" sce:type="{field}" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
+"#
+        );
+        std::fs::write(work.path().join(format!("{name}.scxml")), text).expect("write a record");
+    };
+    schema("noted", "optional&lt;string[8]&gt;");
+    schema(
+        "extra",
+        "optional&lt;json_object[64, depth 2, members 4]&gt;",
+    );
+    let body = r#"  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="noted.scxml" as="noted"/>
+  <sce:import kind="event-schema" src="extra.scxml" as="extra"/>
+  <sce:operation name="read" result="record:noted"/>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="noted extra">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:returns within="5000000us"/>
+  </sce:operation>"#;
+    let (_, rust) = generate(&seam("probe", body), "probe", Language::Rust, work.path())
+        .unwrap_or_else(|why| panic!("{why}"));
+    for named in [
+        "-> noted::NotedPayload<::sce_forge_runtime::portable::Inline>;",
+        "Noted(noted::NotedPayload<::sce_forge_runtime::portable::Inline>)",
+        "Extra(extra::ExtraPayload<::sce_forge_runtime::portable::Heap>)",
+    ] {
+        assert!(rust.contains(named), "missing `{named}` in:\n{rust}");
+    }
+}
+
 /// The unit `language` generates from the fixture `inquiry`, a seam of a
 /// value that may be absent and of a list of a count at every place a seam
 /// writes one.

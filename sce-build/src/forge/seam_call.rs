@@ -782,6 +782,10 @@ pub(crate) enum Carriage {
     Taken,
     /// The operation's result, or a field of the record it answers.
     Answered,
+    /// A field of a record a change of the page of an operation that pulls may
+    /// be (docs/adr/0243, D2), which the body of the call reads for the entry
+    /// it makes of the change and the statechart never does.
+    Changed,
 }
 
 /// Whether `scalar` is a `bool` or a fixed-width integer, which a call carries
@@ -801,8 +805,10 @@ fn plain(scalar: &SceType) -> bool {
 /// `bool`, an integer and a byte string either way (docs/adr/0212, the order
 /// of work, step 6) and a text an operation answers; and, of the lists of a
 /// count, one of integers and one of texts an operation takes (the amendment
-/// for a value that may be absent). Why a call carries no value
-/// of `ty`, as a refusal of one ends, for every other type.
+/// for a value that may be absent); and, in a change of a page alone, a JSON
+/// object of no schema, or one that may be absent (docs/adr/0163, "Amendment
+/// (2026-12-25)", A1). Why a call carries no value of `ty`, as a refusal of one
+/// ends, for every other type.
 pub(crate) fn carried(
     ty: &SeamType,
     imported: &ImportedSeam,
@@ -820,11 +826,16 @@ pub(crate) fn carried(
         Some(absent @ ValueType::Optional { elem }) => match (&**elem, carriage) {
             (ValueType::Scalar(scalar), _) if plain(scalar) => Ok(absent.clone()),
             (ValueType::Bytes { .. }, _) => Ok(absent.clone()),
-            (ValueType::Text { .. } | ValueType::Regexp { .. }, Carriage::Answered) => {
-                Ok(absent.clone())
-            }
+            (
+                ValueType::Text { .. } | ValueType::Regexp { .. },
+                Carriage::Answered | Carriage::Changed,
+            ) => Ok(absent.clone()),
+            (ValueType::JsonObject(_), Carriage::Changed) => Ok(absent.clone()),
             _ => Err(ABSENT.to_string()),
         },
+        Some(object @ ValueType::JsonObject(_)) if carriage == Carriage::Changed => {
+            Ok(object.clone())
+        }
         Some(list @ ValueType::List { elem, max }) if !crate::forge::seam::fixed(max) => {
             if carriage == Carriage::Taken && listed(elem) {
                 Ok(list.clone())
@@ -1382,7 +1393,7 @@ fn judge(
                 carried(
                     &SeamType::Value(ty.clone()),
                     found.imported,
-                    Carriage::Answered,
+                    Carriage::Changed,
                 )
                 .map(|held| (field.clone(), held))
                 .map_err(|why| {
@@ -2279,6 +2290,9 @@ fn rust_record_field(machine_name: &str, name: &str, ty: &ValueType, value: Stri
         // machine's records choose, at the same bound, and a
         // text as the engine's event text.
         ValueType::Bytes { .. } => format!("{name}: {value}.into_storage()"),
+        // A JSON object of no schema is the value the body of the seam made
+        // by the reader of its type, moved into that storage as it is.
+        ValueType::JsonObject(_) => format!("{name}: {value}.into_storage()"),
         ValueType::Text { .. } | ValueType::Regexp { .. } => {
             format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
         }
@@ -2294,8 +2308,10 @@ fn rust_record_field(machine_name: &str, name: &str, ty: &ValueType, value: Stri
         }
         // A byte string that may be absent is held where it is
         // present in the storage the machine's records choose,
-        // as one that is always present is.
-        ValueType::Optional { elem } if matches!(**elem, ValueType::Bytes { .. }) => {
+        // as one that is always present is, and so is an object of no schema.
+        ValueType::Optional { elem }
+            if matches!(**elem, ValueType::Bytes { .. } | ValueType::JsonObject(_)) =>
+        {
             format!("{name}: {value}.map(|present| present.into_storage())")
         }
         _ => match rust_enum_crossing(machine_name, ty) {

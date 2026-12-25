@@ -271,6 +271,16 @@ fn admits_in_record(ty: &ValueType) -> bool {
     }
 }
 
+/// Whether a record a change of the page of an operation that pulls may be
+/// (docs/adr/0243, D2) takes a field of `ty`: what a record an operation
+/// answers does, and a JSON object of no schema, or one that may be absent
+/// (docs/adr/0163, "Amendment (2026-12-25)", A1). The body writes the page and
+/// no contract, state or world of the seam reads a change of it, so the object is
+/// the body's alone until the change is an entry.
+fn admits_in_page(ty: &ValueType) -> bool {
+    admits_in_record(ty) || ty.json_object().is_some()
+}
+
 /// `bool`, a fixed-width integer or `enum:<alias>`.
 fn admits_scalar(ty: &ValueType) -> bool {
     match ty {
@@ -478,7 +488,8 @@ fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i Forg
 /// absent (the amendment for a value that may be absent), and each
 /// enumeration one the seam imports by the alias the record imports it by.
 /// Each record a change of the page of an operation that pulls may be is held
-/// to the same (docs/adr/0243, D2), and the operation to [`check_pull`].
+/// to the same (docs/adr/0243, D2), but that it takes a JSON object of no schema
+/// ([`admits_in_page`]), and the operation to [`check_pull`].
 /// Answered by alias, as [`result_records`] answers them.
 fn check_records(
     parsed: &ParsedForge,
@@ -546,14 +557,41 @@ fn check_records(
             };
             let schema_dir = source.path.parent().unwrap_or(base_dir);
             let record = ResultRecord::of(declared);
+            let in_page = attr == "page";
             for (field, ty) in &record.fields {
-                let rule = if !admits_in_record(ty) {
+                // An object of no schema is refused as what it is, by the places
+                // that hold one, whichever reader of the seam comes first.
+                if let (false, Some(object)) = (in_page, ty.json_object_inside()) {
+                    return Err(Located::new(
+                        GenerateError::unsupported(format!(
+                            "{element}: `{written}` holds the field '{field}' of {}",
+                            crate::forge::value_type::json_object_unlowered(&object.to_string())
+                        ))
+                        .into(),
+                        document,
+                        op.source_line,
+                        None,
+                    ));
+                }
+                let admitted = if in_page {
+                    admits_in_page(ty)
+                } else {
+                    admits_in_record(ty)
+                };
+                let rule = if !admitted {
+                    let more = if in_page {
+                        "; a change of a page takes a JSON object of no schema besides, present or \
+                         one that may be absent (docs/adr/0163, \"Amendment (2026-12-25)\", A1)"
+                    } else {
+                        ""
+                    };
                     Some(format!(
                         "each field of a record an operation answers is a `bool`, a fixed-width \
                          integer, an enumeration, a byte string or a text of a bound, or one of \
                          these, its bound a written number, that may be absent (docs/adr/0170, \
                          the amendment in order step 5, the amendment of 2026-12-07 and the \
-                         amendment for a value that may be absent); the field `{field}` is `{ty}`"
+                         amendment for a value that may be absent){more}; the field `{field}` is \
+                         `{ty}`"
                     ))
                 } else {
                     ty.enum_aliases().into_iter().find_map(|enum_alias| {
