@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use sce_rust_metrics::openmetrics::OpenMetrics;
 use sce_rust_metrics::{
-    AuthenticatorKind, Counter, Eviction, ExchangeOutcome, Gauge, Histogram, HostFailure,
-    HostOperation, Kind, Metrics, PoolShed, ResponseStatus, RestoredFrom, ServerShed, FAMILIES,
-    REGISTRY,
+    AnsweredBy, AuthenticatorKind, Counter, Eviction, ExchangeOutcome, Gauge, Histogram,
+    HostFailure, HostOperation, Kind, Metrics, PoolShed, RequestStatus, ResponseStatus,
+    RestoredFrom, ServerShed, FAMILIES, REGISTRY,
 };
 
 /// The labels of a sample, each its name and its value, in the order the line gives them.
@@ -463,6 +463,14 @@ fn every_counter() -> Vec<Counter> {
     let mut all = Vec::new();
     for status in ResponseStatus::ALL {
         all.push(Counter::ServerExchanges { status: *status });
+    }
+    for answered_by in AnsweredBy::ALL {
+        for status in RequestStatus::ALL {
+            all.push(Counter::ServerRequests {
+                answered_by: *answered_by,
+                status: *status,
+            });
+        }
     }
     for status in ExchangeOutcome::ALL {
         all.push(Counter::ClientExchanges { status: *status });

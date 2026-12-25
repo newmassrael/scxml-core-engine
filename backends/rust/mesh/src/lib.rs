@@ -63,6 +63,8 @@ pub mod generated_rate {
     include!(concat!(env!("OUT_DIR"), "/generated_rate.rs"));
 }
 pub mod health;
+#[cfg(feature = "https")]
+pub mod http_api;
 #[cfg(any(feature = "https", feature = "browser"))]
 pub mod https;
 pub mod inbound;

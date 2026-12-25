@@ -18,3 +18,10 @@ calls the generator as a library. A deployment that names no such binding genera
   `mesh::error::DeployError` or `forge::diagnostic::DiagnosticCode` finds a new variant in each: `HttpApi`, `HttpApi`,
   `InvalidHttpApiBinding` and `MeshDeployInvalidHttpApiBinding`. `MeshCodegenInputs` has a field `http_request`, the
   bounds `mesh::http_api::check_document` reads, `None` for a machine without the binding.
+- **A host that assembles its server by hand** serves such a machine by `sce_rust_mesh::http_api::Door` (feature
+  `https`), on what `DoorSettings::on` reads from its peer table: the pool's transport hands the peer's envelopes to
+  `Door::transport`, and the host's `ApiHost` hands the pool what the door takes in (SCE_MESH.md section 23.4).
+- **The metrics have the family `sce_server_requests` and the shed reason `unanswered`** (docs/SCE_SERVER_DEPLOY.md,
+  section 10.1): the enums `Counter` and `ServerShed` of `sce_rust_metrics` have a variant more each.
+- **`https::rate::Edge`** takes the name of a client that has none as `None`: `may_authenticate` and `failed` take
+  an `Option<&str>`.

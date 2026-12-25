@@ -8,9 +8,9 @@
   what no document can: the path the binding serves, the token, the size of
   the body and the rate. What the request means is the document's, which
   answers each with `service.response.http`
-  (sce:std/http/http_answer.scxml). `_event.invokeid` is the request's id, 128
-  bits of the operating system's random source, so a document that needs an id
-  that was never given takes this one.
+  (sce:std/http/http_answer.scxml). `_event.invokeid` is the request's id, a
+  UUID of version 4 (RFC 9562) drawn from the operating system's random source,
+  so a document that needs an id that was never given takes this one.
 
   - `method`: as sent, which is with regard to case (RFC 9110, section 9.1);
   - `path`: the segments of the target below the binding's `path`, each
@@ -29,8 +29,9 @@
   - `body`: its values, empty unless `body_read` is `complete`.
 
   The door refuses a request past the bounds of the other fields by itself
-  (`414` for the target, `431` for a header, `501` for the method), and tells
-  the document of a body past its own.
+  (`414` for the target, `431` for a header, `501` for the method), and one
+  whose target or header is no text (`400`); it tells the document of a body
+  past its own.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

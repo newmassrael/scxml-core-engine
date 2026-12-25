@@ -5022,7 +5022,9 @@ What the request says is read before the machine sees it, so a document compares
 - `media_type` is the body's, in lower case and without its parameters.
 - `body` is the values of its JSON text in document order, each at its place (`sce:std/json/json_node.scxml`), and `body_read` says how the reading ended. A body that is no JSON, nests too deep or holds more than the record has room for is told as such, and the document answers it.
 
-The answer is written the same way back: its `body` is a list of values, and the server writes the text. An answer no HTTP message can say is not sent: the client is answered `500`, and the host is told.
+The request's id is a UUID of version 4 (RFC 9562): 122 bits of the operating system's random source, so it was never given before and tells nothing of when it was drawn.
+
+The answer is written the same way back: its `body` is a list of values, and the server writes the text. An answer no HTTP message can say is not sent (§23.4).
 
 ### 23.2 Keys
 
@@ -5048,3 +5050,35 @@ A key that holds no value above is `mesh/topology-invalid-binding-field`, and on
 - the document has no transition for `service.request.http`, imports another record for either event or none, sends the target another event, or answers it nothing.
 
 A `<invoke type="sce:mesh-rpc">` that may reach the client is `mesh/topology-request-over-one-way-binding`: the client asks and takes no request.
+
+### 23.4 What the Server Answers by Itself
+
+What no document can judge the server refuses without telling the machine. It asks in this order, and the first that refuses is the answer, so a client without a token learns whether a path is served and nothing else:
+
+| The request | Is answered |
+|---|---|
+| reaches a server that is stopping | `503` |
+| passes the rate of its address | `429` |
+| is for a path that is not under the binding's | `404` |
+| would be one more in flight than the server takes at once | `503` |
+| comes from an address whose failed authentications passed their rate; no token is looked at | `429` |
+| holds none of the tokens | `401` with `WWW-Authenticate: Bearer` |
+| has a method longer than the record holds | `501` |
+| has more in its target than the record holds: segments, parameters, or the length of one | `414` |
+| has a target that is no text: a `%` without two digits after it, bytes that are no UTF-8, U+0000 | `400` |
+| has a conditional header that is no list of entity tags and not `*` alone, more than one `Content-Type`, or one that is no text | `400` |
+| has more in one of those headers than the record holds | `431` |
+| has a body longer than `max_body_bytes` | `413` |
+| has a body that did not arrive in its time | `408` |
+
+Of the target and the headers, the first at fault in the order method, path, query, `If-Match`, `If-None-Match`, `Content-Type` is the answer. A precondition nobody can read is refused and never left out, since a request without it is another request.
+
+After these the machine is told, and the answer is the machine's, whatever its status. The server gives one of its own in three cases more:
+
+- `503` where no answer can come any more: the write that would hold the run was refused, or the session was dropped before it was made. The client is told at once.
+- `503` where the machine said nothing within `answer_ms`.
+- `500` where the machine's answer is one no HTTP message can say: a status outside `200` to `599`, an entity tag that is none, a value no header holds, a list of values that is no JSON text, a body without a media type or under a status that has none (`204`, `205`, `304`). The machine is told as of every send that failed (`error.communication`).
+
+A client that got `503` after its request was told does not know whether it was carried out, and learns it by asking again. The client is never answered before what the machine did is kept: a machine that checkpoints hands its answer to the server only once the write that holds the run is durable (§10.11).
+
+Every answer of the server's own has an empty body, and a `429` and a `503` say in `Retry-After` how long to wait. A `HEAD` is a request like any other, and is answered with the length of the body the machine gave and without it. The host is told of each `5xx` of the machine's and of each `500` of the server's, without a text of the client's.
