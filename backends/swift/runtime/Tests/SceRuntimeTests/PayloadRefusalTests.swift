@@ -209,14 +209,20 @@ private func bytesOfHex(_ hex: String) -> [UInt8] {
     }
 }
 
+/// What a thread answered, handed to the test thread. A `Mutex` is noncopyable, so the thread's closure holds it
+/// through a class.
+private final class SmallStackAnswer: Sendable {
+    let wrong = Mutex<[String]?>(nil)
+}
+
 /// What `work` answers on a thread of the least stack a Swift thread is given unless it asks for more
 /// (512 KiB, a secondary thread of Apple's platforms); nil, recorded as an issue, when it never returned.
 private func onASmallStack(_ work: @escaping @Sendable () -> [String]) -> [String]? {
-    let answer = Mutex<[String]?>(nil)
+    let answer = SmallStackAnswer()
     let done = DispatchSemaphore(value: 0)
     let thread = Thread {
         let wrong = work()
-        answer.withLock { $0 = wrong }
+        answer.wrong.withLock { $0 = wrong }
         done.signal()
     }
     thread.stackSize = 512 * 1024
@@ -225,7 +231,7 @@ private func onASmallStack(_ work: @escaping @Sendable () -> [String]) -> [Strin
         Issue.record("the work on a small stack never returned")
         return nil
     }
-    return answer.withLock { $0 }
+    return answer.wrong.withLock { $0 }
 }
 
 /// Why `read` does not refuse with `code`, `pointer` and `bound`, or nil where it does.
