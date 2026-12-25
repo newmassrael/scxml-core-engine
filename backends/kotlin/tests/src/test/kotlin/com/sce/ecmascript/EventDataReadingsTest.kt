@@ -129,6 +129,42 @@ class EventDataReadingsTest {
         }
     }
 
+    /**
+     * The table's payload one container past what a runtime reads as JSON
+     * (docs/adr/0087, "Amendment (2026-12-25)"), at a depth a table does not
+     * hold: 200000 arrays, one inside another, are the text they are. Red where
+     * an engine hands them to the JSON reader of its library: QuickJS's ends the
+     * process and Rhino's throws `StackOverflowError` out of the delivery.
+     */
+    @Test
+    fun aPayloadOfBracketsIsTheTextItIsOnEveryEngine() {
+        val payload = "[".repeat(200_000) + "]".repeat(200_000)
+        val engines = listOf<Pair<String, () -> ScxmlScriptEngine>>(
+            "Rhino" to { RhinoScriptEngine() },
+            "QuickJS" to { QuickJSScriptEngine() },
+            "Lua" to { LuaScriptEngine() },
+        )
+        for ((engineName, create) in engines) {
+            val engine = create()
+            val sessionId = "event_data_brackets"
+            engine.createSession(sessionId)
+            try {
+                engine.setupSystemVariables(sessionId, sessionId)
+                engine.setCurrentEvent(
+                    sessionId,
+                    SetCurrentEventArgs(name = "brief", data = payload, type = "external"),
+                )
+                val answered = engine.evaluateExpr(sessionId, "_event.data")
+                assertTrue(
+                    answered is String && answered == payload,
+                    "$engineName answered ${describe(answered).take(80)} for a payload of brackets",
+                )
+            } finally {
+                engine.destroySession(sessionId)
+            }
+        }
+    }
+
     private fun measure(engineName: String, create: () -> ScxmlScriptEngine) {
         val cases = loadCases()
         val engine = create()

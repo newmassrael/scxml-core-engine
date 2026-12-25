@@ -138,6 +138,39 @@ fn every_json_kind_is_read() {
     }
 }
 
+/// A text is read to the containers, one inside another, every runtime reads one
+/// to (docs/adr/0087, "Amendment (2026-12-25)"), and one that opens another is
+/// no JSON to this reader, an answer and not an error of the chunk that asked.
+/// Red where the reader does not count what a value stands in: one past the
+/// bound is read, and the deepest ends by Lua's own stack.
+#[test]
+fn a_text_is_read_to_the_depth_every_runtime_reads_one_to() {
+    let bound = sce_build::forge::json_depth::MAX_DEPTH as usize;
+    let arrays = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
+    let objects = |depth: usize| r#"{"a":"#.repeat(depth) + "1" + &"}".repeat(depth);
+    let lua = shared_reader();
+    let own: usize = lua
+        .load("return JSON._MAX_DEPTH")
+        .eval()
+        .expect("the reader names its bound");
+    assert_eq!(own, bound, "the shared reader's bound is every runtime's");
+    for text in [arrays(bound), objects(bound)] {
+        assert!(!parses_to_nil(&lua, &text), "`{text}` is at the bound");
+    }
+    for text in [
+        arrays(bound + 1),
+        objects(bound + 1),
+        arrays(200_000),
+        "[".repeat(200_000),
+    ] {
+        assert!(
+            parses_to_nil(&lua, &text),
+            "a text of {} bytes nests past the bound",
+            text.len()
+        );
+    }
+}
+
 /// JSON `null` is a successful parse of an absent value, which is why the
 /// reader answers with two returns: a caller that cannot tell it from a
 /// refusal would fall back to the string reading and hand the document the

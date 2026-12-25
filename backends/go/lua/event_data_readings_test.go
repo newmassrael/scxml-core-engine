@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
@@ -100,6 +101,43 @@ func TestEventDataReadsEveryPayloadTheClauseNames(t *testing.T) {
 				testCase.Payload, testCase.Lua, got, got, testCase.Clause,
 				describeExpectation(testCase.Expect))
 		}
+	}
+}
+
+// The table's payload at the depth a runtime reads JSON to and past it (docs/adr/0087, "Amendment
+// (2026-12-25)"), for an arriving event and an author's JSON.parse alike: 64 arrays, one inside
+// another, are read, one more and 200000 are the text they are. Red where decodeJSON does not ask
+// how deep the text nests, or where a nested table does not ask go-lua's stack, which starts at
+// forty slots, for its own: the text at the bound then ends in an index out of range.
+func TestAPayloadIsReadToTheDepthOfEveryRuntimeAndSpendsNoStack(t *testing.T) {
+	nested := func(depth int) string {
+		return strings.Repeat("[", depth) + strings.Repeat("]", depth)
+	}
+	for _, read := range []struct {
+		depth int
+		json  bool
+	}{{64, true}, {65, false}, {200_000, false}} {
+		payload := nested(read.depth)
+		value := deliverAndRead(t, payload, "_event.data")
+		if text, isText := value.(string); isText == read.json || (isText && text != payload) {
+			t.Errorf("a payload of %d arrays answered a %T", read.depth, value)
+		}
+
+		engine := NewLuaEngine()
+		if err := engine.CreateSession("parse"); err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		if err := engine.SetVariable("parse", "wire", payload); err != nil {
+			t.Fatalf("SetVariable: %v", err)
+		}
+		parsed, err := engine.EvaluateExpression("parse", "JSON.parse(wire) ~= nil")
+		if err != nil {
+			t.Fatalf("JSON.parse of %d arrays: %v", read.depth, err)
+		}
+		if parsed != read.json {
+			t.Errorf("JSON.parse of %d arrays answered a value: %v, want %v", read.depth, parsed, read.json)
+		}
+		engine.DestroySession("parse")
 	}
 }
 

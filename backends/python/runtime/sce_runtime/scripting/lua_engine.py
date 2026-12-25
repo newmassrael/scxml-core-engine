@@ -44,6 +44,7 @@ import xml.dom.minidom as _minidom
 from threading import RLock
 from typing import Any, Callable, Dict, List, Optional
 
+from ..event_payload import json_nests_too_deep
 from ..io_processors import IoProcessorDescriptor
 from ..payload_reading import PayloadReading, payload_reading_of_text
 
@@ -1030,9 +1031,14 @@ def _json_to_lua_table(text: str) -> Optional[str]:
 
     A bare word like `hold the line` is still not JSON and still lands on
     the string rung, which is what makes the two readings distinguishable
-    at all."""
+    at all.
+
+    A text nested past what any runtime reads as JSON is not JSON to this
+    one either (docs/adr/0087, "Amendment (2026-12-25)"), and is not handed
+    to `json.loads`, which descends by recursion and raises the
+    `RecursionError` no caller of it here takes for an answer."""
     stripped = text.strip()
-    if not stripped:
+    if not stripped or json_nests_too_deep(stripped):
         return None
     try:
         import json

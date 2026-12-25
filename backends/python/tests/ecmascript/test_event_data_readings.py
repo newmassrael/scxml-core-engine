@@ -36,6 +36,7 @@ from typing import Any, Dict, List
 import pytest
 
 from sce_runtime.scripting.i_script_engine import (
+    ScriptValue,
     ScriptValueKind,
     SetCurrentEventArgs,
 )
@@ -120,6 +121,37 @@ def test_event_data_reads_every_payload_the_clause_names(
         )
     finally:
         engine.destroy_session("reading")
+
+
+@pytest.mark.parametrize(
+    "depth, is_json", [(64, True), (65, False), (200_000, False)]
+)
+def test_a_payload_is_read_to_the_depth_of_every_runtime(
+    depth: int, is_json: bool
+) -> None:
+    """The table's payload at the depth a runtime reads JSON to and past it
+    (docs/adr/0087, "Amendment (2026-12-25)"), for an arriving event and an
+    author's `JSON.parse` alike: 64 arrays, one inside another, are read, one
+    more and 200000 are the text they are. Red where `_json_to_lua_table` does
+    not ask how deep the text nests: the deepest is a `RecursionError` of
+    `json.loads` out of the delivery."""
+    payload = "[" * depth + "]" * depth
+    engine = LuaScriptEngine()
+    engine.create_session("depth")
+    try:
+        engine.set_current_event(
+            "depth",
+            SetCurrentEventArgs(
+                event_name="brief", event_data=payload, event_type="external"
+            ),
+        )
+        kind = engine.evaluate_expression("depth", "type(_event.data)")
+        assert _answer(kind) == ("table" if is_json else "string")
+        engine.set_variable("depth", "wire", ScriptValue.of(payload))
+        parsed = engine.evaluate_expression("depth", "JSON.parse(wire) ~= nil")
+        assert _answer(parsed) is is_json
+    finally:
+        engine.destroy_session("depth")
 
 
 def test_a_payload_that_is_a_call_leaves_the_session_alone() -> None:

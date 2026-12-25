@@ -98,6 +98,55 @@ fn matches(actual: &ScriptValue, expect: &serde_json::Value) -> bool {
     false
 }
 
+/// The table's payload at the depth a runtime reads JSON to and past it
+/// (docs/adr/0087, "Amendment (2026-12-25)"), for an arriving event and an
+/// author's `JSON.parse` alike: 64 arrays, one inside another, are read, one
+/// more and 200000 are the text they are. Red where `json_to_lua_value` does not
+/// ask how deep the text nests, when the one past the bound is read.
+#[test]
+fn a_payload_is_read_to_the_depth_of_every_runtime() {
+    let engine = LuaEngine::new();
+    for (depth, is_json) in [(64, true), (65, false), (200_000, false)] {
+        let payload = "[".repeat(depth) + &"]".repeat(depth);
+        let session = format!("depth_{depth}");
+        engine
+            .create_session(&session)
+            .expect("the session is created");
+        engine
+            .set_current_event(
+                &session,
+                SetCurrentEventArgs {
+                    event_name: "brief",
+                    event_data: &payload,
+                    event_type: "external",
+                    send_id: "",
+                    origin: "",
+                    origin_type: "",
+                    invoke_id: "",
+                },
+            )
+            .expect("set_current_event");
+        let answered = |expression: &str| {
+            engine
+                .evaluate_expression(&session, expression)
+                .unwrap_or_else(|e| panic!("{expression}, {depth} deep: {e:?}"))
+        };
+        let kind = if is_json { "table" } else { "string" };
+        assert!(
+            matches!(answered("type(_event.data)"), ScriptValue::String(found) if found == kind),
+            "a payload of {depth} arrays is not a {kind}"
+        );
+        engine
+            .set_variable(&session, "wire", ScriptValue::String(payload))
+            .expect("the text is bound");
+        assert!(
+            matches!(answered("JSON.parse(wire) ~= nil"), ScriptValue::Bool(read) if read == is_json),
+            "JSON.parse of {depth} arrays"
+        );
+        engine.destroy_session(&session);
+    }
+}
+
 #[test]
 fn the_binding_reads_every_payload_the_clause_names() {
     let table = cases();

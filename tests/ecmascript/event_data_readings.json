@@ -131,6 +131,23 @@
       "lua": "_event.data",
       "expect": { "string": "(function() breached = true return 'x' end)()" },
       "clause": "§scxml-B-2-8-1 — otherwise the Processor MUST treat the content as a space-normalized string literal"
+    },
+    {
+      "group": "the depth a text is read to as JSON (docs/adr/0087, amendment of 2026-12-25)",
+      "note": "The most containers one inside another that any runtime reads, 64: an object and the 63 arrays of its first member. The member after them is asked for, so an engine that keeps too little room to build the value answers another thing than 2, or ends.",
+      "payload": "{\"held\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"turns\":2}",
+      "source": "_event.data.turns",
+      "lua": "_event.data.turns",
+      "expect": { "number": 2 },
+      "clause": "§scxml-B-2-8-1 — JSON becomes the corresponding object"
+    },
+    {
+      "note": "One container more is no JSON to any runtime, whatever the reader of its script engine would take: QuickJS's and Rhino's hold no bound of their own and end by their stack, and the others stop at a depth each chose for itself. The payload is the text it is, as for any other text that is not JSON.",
+      "payload": "{\"held\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "source": "_event.data",
+      "lua": "_event.data",
+      "expect": { "string": "{\"held\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}" },
+      "clause": "§scxml-B-2-8-1 — otherwise the Processor MUST treat the content as a space-normalized string literal"
     }
   ]
 }

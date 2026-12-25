@@ -30,6 +30,7 @@ use mlua::prelude::*;
 
 use dom::{XmlDoc, XmlRef};
 
+use sce_rust_runtime::event_payload::json_nests_too_deep;
 use sce_rust_runtime::helpers::io_processors::IoProcessorDescriptor;
 use sce_rust_runtime::scripting::{
     IScriptEngine, NativeMethod, PayloadReading, ScriptError, ScriptResult, ScriptValue,
@@ -389,7 +390,14 @@ fn table_entries(t: &LuaTable) -> LuaResult<Vec<(LuaValue, LuaValue)>> {
 /// reported — it fell through to the string branch, so `_event.data` quietly
 /// stopped being a table and every field read on it came back nil. Decoding
 /// removes the whole class rather than patching its instances.
+///
+/// A text that nests past what any runtime reads is no JSON to this engine
+/// either (docs/adr/0087, "Amendment (2026-12-25)"), whatever the limit of the
+/// decoder below is.
 fn json_to_lua_value(lua: &Lua, json: &str) -> Option<LuaValue> {
+    if json_nests_too_deep(json) {
+        return None;
+    }
     let parsed: serde_json::Value = serde_json::from_str(json).ok()?;
     json_value_to_lua(lua, &parsed).ok()
 }

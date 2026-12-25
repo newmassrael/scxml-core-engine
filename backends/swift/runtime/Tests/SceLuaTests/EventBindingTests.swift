@@ -38,6 +38,18 @@ private func boundState(_ event: LuaEvent) throws -> LuaState {
     #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
 }
 
+// The table's payload one container past what a runtime reads as JSON (docs/adr/0087, "Amendment
+// (2026-12-25)"), at a depth a table does not hold: 200000 arrays, one inside another, are the text
+// they are, to `_event.data` and to an author's `JSON.parse` alike. Red where the library's reader
+// does not count what a value stands in, when it descends until the state's own stack is spent.
+@Test func aPayloadOfBracketsIsTheTextItIsAndSpendsNoStack() throws {
+    let payload = String(repeating: "[", count: 200_000) + String(repeating: "]", count: 200_000)
+    let lua = try boundState(LuaEvent(name: "brief", type: "external", data: payload))
+    let read = try lua.evaluate("_event.data") == .string(payload)
+    #expect(read, "the payload is not the text it is")
+    #expect(try lua.evaluate("JSON.parse(_event.data)") == .nilValue)
+}
+
 @Test func anEventWithNoDataLeavesTheFieldUndefinedAndTheReadOfAFieldOffItFails() throws {
     let lua = try boundState(LuaEvent(name: "judge", type: "external"))
     #expect(try lua.evaluate("_event.data") == .nilValue)

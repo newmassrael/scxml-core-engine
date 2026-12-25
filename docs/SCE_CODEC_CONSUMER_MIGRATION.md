@@ -9353,4 +9353,5 @@ Landing: the commits that hold this section's change, one for each runtime.
   document generated before; no delivery or no saved state of it could be read now, so it is refused where it is
   written.
 - Untyped event data (a machine with a script engine) past the bound is no JSON to any runtime, so `_event.data` is the
-  text, its white space normalized, as for any other text that is no JSON.
+  text, its white space normalized, as for any other text that is no JSON. On the Lua engines an author's
+  `JSON.parse` reads by the same reader and answers nothing for such a text.

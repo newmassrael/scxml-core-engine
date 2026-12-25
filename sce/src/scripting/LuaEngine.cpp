@@ -1580,6 +1580,19 @@ void LuaEngine::setStateQueryCallback(StateQueryCallback callback, const std::st
 
 // === Type Conversion ===
 
+namespace {
+
+/// The slots one container takes of the Lua stack while its members cross, asked for before it
+/// is opened. Lua answers for no more slots than it was asked for (LUA_MINSTACK, twenty, at a
+/// call), and each container a value stands in holds some of them: going to Lua its table, the
+/// key under way and the member's value; coming back the metafield, the view's function and its
+/// three results or the key and the value under way. A value nested past the few tens of
+/// containers those twenty hold was written past the stack's end.
+constexpr int kContainerSlots = 6;
+constexpr const char *kContainerPastStack = "a value nests past the Lua stack";
+
+}  // namespace
+
 void LuaEngine::pushScriptValue(lua_State *L, const ScriptValue &value) {
     std::visit(
         [L](auto &&val) {
@@ -1599,6 +1612,7 @@ void LuaEngine::pushScriptValue(lua_State *L, const ScriptValue &value) {
                 // By its length, as `luaText` reads one: a 0x00 is a byte of it.
                 lua_pushlstring(L, val.data(), val.size());
             } else if constexpr (std::is_same_v<T, std::shared_ptr<ScriptArray>>) {
+                luaL_checkstack(L, kContainerSlots, kContainerPastStack);
                 lua_newtable(L);
                 if (val) {
                     for (size_t i = 0; i < val->elements.size(); ++i) {
@@ -1612,6 +1626,7 @@ void LuaEngine::pushScriptValue(lua_State *L, const ScriptValue &value) {
                     }
                 }
             } else if constexpr (std::is_same_v<T, std::shared_ptr<ScriptObject>>) {
+                luaL_checkstack(L, kContainerSlots, kContainerPastStack);
                 lua_newtable(L);
                 if (val) {
                     for (auto &[key, objVal] : val->properties) {
@@ -1642,6 +1657,7 @@ ScriptValue LuaEngine::luaToScriptValue(lua_State *L, int index) {
     case LUA_TSTRING:
         return luaText(L, index);
     case LUA_TTABLE: {
+        luaL_checkstack(L, kContainerSlots, kContainerPastStack);
         const int top = lua_gettop(L);
         int absIndex = index < 0 ? top + index + 1 : index;
         // §scxml-5.10: a system variable is a read-only VIEW whose own table

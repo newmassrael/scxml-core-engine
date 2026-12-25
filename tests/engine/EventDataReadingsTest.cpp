@@ -220,6 +220,28 @@ std::string joined(const std::vector<std::string> &failures) {
     return text;
 }
 
+/// The table's payload one container past what a runtime reads as JSON (docs/adr/0087, "Amendment
+/// (2026-12-25)"), at a depth a table does not hold: 200000 arrays, one inside another, are the text
+/// they are. Red where the engine hands them to its JSON reader, which ends the process where that
+/// reader, or what copies its value, descends by recursion.
+void assertBracketsAreText(SCE::IScriptEngine &engine, const std::string &sessionId) {
+    const std::string payload = std::string(200000, '[') + std::string(200000, ']');
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+    SCE::SetCurrentEventArgs args;
+    args.eventName = "brief";
+    args.eventData = payload;
+    args.eventType = "external";
+    auto bound = engine.setCurrentEvent(sessionId, args).get();
+    ASSERT_TRUE(bound.status.isSuccess()) << bound.status.getErrorMessage();
+    auto result = engine.evaluateExpression(sessionId, "_event.data").get();
+    ASSERT_TRUE(result.isSuccess()) << result.getErrorMessage();
+    const ::ScriptValue answered = result.getInternalValue();
+    ASSERT_TRUE(std::holds_alternative<std::string>(answered)) << "answered " << describe(answered);
+    EXPECT_TRUE(std::get<std::string>(answered) == payload)
+        << "answered another text, of " << std::get<std::string>(answered).size() << " bytes";
+    engine.destroySession(sessionId);
+}
+
 /// A floor, not an equality: adding a case must not have to touch this number,
 /// but a table that stopped being read must not pass either.
 void assertTableWasRead(const std::vector<Case> &table) {
@@ -242,7 +264,15 @@ TEST(EventDataReadings, TheSelectedEngineReadsEveryPayloadTheClauseNames) {
                                   << joined(failures);
 }
 
+TEST(EventDataReadings, APayloadOfBracketsIsTheTextItIsAndSpendsNoStack) {
+    assertBracketsAreText(SCE::ScriptEngineProvider::getScriptEngine(), "provider_brackets");
+}
+
 #ifdef SCE_ENABLE_LUA
+TEST(EventDataReadingsOnLuaEngine, APayloadOfBracketsIsTheTextItIsAndSpendsNoStack) {
+    assertBracketsAreText(SCE::LuaEngine::instance(), "lua_brackets");
+}
+
 TEST(EventDataReadingsOnLuaEngine, TheLuaEngineReadsEveryPayloadTheClauseNames) {
     const auto table = loadCases();
     assertTableWasRead(table);

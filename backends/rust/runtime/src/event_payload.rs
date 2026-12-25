@@ -509,6 +509,14 @@ fn delivery_too_deep(data: &str) -> Option<PayloadRefusal> {
     })
 }
 
+/// Whether `text` opens a container past the depth any JSON text is read to
+/// ([`crate::json::MAX_DEPTH`]), decided over the brackets alone
+/// ([`lift_too_deep`]): what is asked of a text before a reader that is not
+/// this runtime's, a script engine's, which holds a bound of its own or none.
+pub fn json_nests_too_deep(text: &str) -> bool {
+    scan_too_deep(text, crate::json::MAX_DEPTH, 0).is_some()
+}
+
 /// The pointer to the first container `text` opens past `depth`, held to
 /// `path_bound` bytes, or `None` when it opens none: the walk
 /// [`lift_too_deep`] describes.
@@ -2018,6 +2026,13 @@ mod tests {
             )
         };
         let bound = u32::try_from(MAX_DEPTH).ok();
+        // What a reader that is not this runtime's is asked for first.
+        assert!(super::json_nests_too_deep(&"[".repeat(MAX_DEPTH + 1)));
+        assert!(!super::json_nests_too_deep(&"[".repeat(MAX_DEPTH)));
+        assert!(!super::json_nests_too_deep(&format!(
+            r#""{}""#,
+            "[".repeat(MAX_DEPTH + 1)
+        )));
         std::thread::Builder::new()
             .stack_size(SMALL_STACK)
             .spawn(move || {

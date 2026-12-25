@@ -247,6 +247,14 @@ end
 -- JSON. A caller taking only the first return keeps the old contract; one
 -- that must tell JSON `null` from "not JSON" -- the event-payload decoders
 -- must -- takes the second.
+--
+-- A text is read to the containers, one inside another, that every runtime
+-- reads one to (docs/adr/0087, "Amendment (2026-12-25)"), and one that opens
+-- another is not JSON to this reader: `open` below is how many a value stands
+-- in. Without it the reader descends until Lua's own stack is spent, which is
+-- an error of the chunk that asked, at a depth of each Lua's choosing.
+JSON._MAX_DEPTH = 64
+
 function JSON._skip_ws(s, i)
     local n = #s
     while i <= n do
@@ -377,13 +385,13 @@ end
 
 -- 1-based, the way every other sequence in this datamodel is; the
 -- ECMAScript-to-Lua frontend rewrites `[0]` to `[1]`.
-function JSON._parse_array(s, i)
+function JSON._parse_array(s, i, open)
     i = _sce_engine.JSON._skip_ws(s, i + 1)
     local arr = {}
     if _sce_engine.string.sub(s, i, i) == "]" then return arr, i + 1, true end
     local count = 0
     while true do
-        local v, ni, ok = _sce_engine.JSON._parse_value(s, i)
+        local v, ni, ok = _sce_engine.JSON._parse_value(s, i, open)
         if not ok then return nil, ni, false end
         count = count + 1
         arr[count] = v
@@ -399,7 +407,7 @@ function JSON._parse_array(s, i)
     end
 end
 
-function JSON._parse_object(s, i)
+function JSON._parse_object(s, i, open)
     i = _sce_engine.JSON._skip_ws(s, i + 1)
     local obj = {}
     if _sce_engine.string.sub(s, i, i) == "}" then return obj, i + 1, true end
@@ -410,7 +418,7 @@ function JSON._parse_object(s, i)
         if not kok then return nil, ki, false end
         i = _sce_engine.JSON._skip_ws(s, ki)
         if _sce_engine.string.sub(s, i, i) ~= ":" then return nil, i, false end
-        local v, ni, ok = _sce_engine.JSON._parse_value(s, i + 1)
+        local v, ni, ok = _sce_engine.JSON._parse_value(s, i + 1, open)
         if not ok then return nil, ni, false end
         obj[key] = v
         i = _sce_engine.JSON._skip_ws(s, ni)
@@ -428,13 +436,16 @@ end
 -- JSON `null` has no Lua value of its own; `nil` is what this datamodel
 -- reads as absent, and the third return is what tells a caller the parse
 -- succeeded rather than refused.
-function JSON._parse_value(s, i)
+function JSON._parse_value(s, i, open)
     i = _sce_engine.JSON._skip_ws(s, i)
     if i > #s then return nil, i, false end
     local c = _sce_engine.string.sub(s, i, i)
     if c == '"' then return _sce_engine.JSON._parse_string(s, i) end
-    if c == "{" then return _sce_engine.JSON._parse_object(s, i) end
-    if c == "[" then return _sce_engine.JSON._parse_array(s, i) end
+    if c == "{" or c == "[" then
+        if open >= _sce_engine.JSON._MAX_DEPTH then return nil, i, false end
+        if c == "{" then return _sce_engine.JSON._parse_object(s, i, open + 1) end
+        return _sce_engine.JSON._parse_array(s, i, open + 1)
+    end
     if _sce_engine.string.sub(s, i, i + 3) == "true" then return true, i + 4, true end
     if _sce_engine.string.sub(s, i, i + 4) == "false" then return false, i + 5, true end
     if _sce_engine.string.sub(s, i, i + 3) == "null" then return nil, i + 4, true end
@@ -448,7 +459,7 @@ end
 -- the data model's string reading of an arriving payload.
 function JSON._parse_document(s)
     if _sce_engine.type(s) ~= "string" or s == "" then return nil, false end
-    local value, i, ok = _sce_engine.JSON._parse_value(s, 1)
+    local value, i, ok = _sce_engine.JSON._parse_value(s, 1, 0)
     if not ok then return nil, false end
     i = _sce_engine.JSON._skip_ws(s, i)
     -- RFC 8259: one value, and nothing after it. Trailing text is how

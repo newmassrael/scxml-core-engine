@@ -840,13 +840,13 @@ func (e *LuaEngine) pushGoValue(l *lua.State, value interface{}) {
 	case string:
 		l.PushString(v)
 	case []interface{}:
-		l.NewTable()
+		nestedTable(l)
 		for i, item := range v {
 			e.pushGoValue(l, item)
 			l.RawSetInt(-2, i+1)
 		}
 	case map[string]interface{}:
-		l.NewTable()
+		nestedTable(l)
 		for k, val := range v {
 			l.PushString(k)
 			e.pushGoValue(l, val)
@@ -958,7 +958,14 @@ func (e *LuaEngine) registerNativeJSONParse(sess *session) {
 // The trailing-token check makes the accepted set a whole document rather than
 // a prefix of one: `Decode` alone stops at the end of the first value, so
 // `{"a":1} garbage` would otherwise parse.
+//
+// A text nested past what any runtime reads a JSON text to is no JSON to any of
+// them (docs/adr/0087, "Amendment (2026-12-25)"), whatever encoding/json's own
+// limit is.
 func decodeJSON(s string) (interface{}, bool) {
+	if sce.JSONNestsTooDeep(s) {
+		return nil, false
+	}
 	dec := json.NewDecoder(strings.NewReader(s))
 	var val interface{}
 	if err := dec.Decode(&val); err != nil {
@@ -968,6 +975,16 @@ func decodeJSON(s string) (interface{}, bool) {
 		return nil, false
 	}
 	return val, true
+}
+
+// nestedTable pushes the new table a nested value is held in, with the slots its
+// members are set through asked for first: each container a value stands in keeps
+// its table on the stack, and an object the name under way, while go-lua's stack
+// starts at forty and grows only where it is asked to, so a push past its end is
+// an index out of range.
+func nestedTable(l *lua.State) {
+	lua.CheckStackWithMessage(l, 3, "pushing a nested value")
+	l.NewTable()
 }
 
 // pushJSONValue pushes a parsed JSON value onto the Lua stack.
@@ -990,13 +1007,13 @@ func pushJSONValue(l *lua.State, val interface{}) {
 	case string:
 		l.PushString(v)
 	case []interface{}:
-		l.NewTable()
+		nestedTable(l)
 		for i, item := range v {
 			pushJSONValue(l, item)
 			l.RawSetInt(-2, i+1) // Lua 1-based indexing
 		}
 	case map[string]interface{}:
-		l.NewTable()
+		nestedTable(l)
 		for k, item := range v {
 			l.PushString(k)
 			pushJSONValue(l, item)
