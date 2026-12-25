@@ -55,6 +55,8 @@
 
 #![cfg(feature = "std")]
 
+mod json_object;
+
 use core::fmt;
 
 use crate::helpers::configuration::ConfigurationRejection;
