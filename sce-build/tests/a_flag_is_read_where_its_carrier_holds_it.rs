@@ -162,6 +162,15 @@ fn generated(language: Language, ext: &str) -> Vec<(&'static str, String, String
     files
 }
 
+/// The code `language` writes for the document `name`.
+fn code_of(language: Language, ext: &str, name: &str) -> String {
+    generated(language, ext)
+        .into_iter()
+        .find(|(document, _, _)| *document == name)
+        .map(|(_, _, code)| code)
+        .unwrap_or_else(|| panic!("{language:?} writes a file for {name}"))
+}
+
 /// What `line` answers for the codec and the bytes of each frame of
 /// [`FRAMES`], one line each; the bytes are `0x..` separated by commas.
 fn for_each_frame(line: impl Fn(&str, &str) -> String) -> String {
@@ -300,5 +309,124 @@ fn main() {
         Command::new(dir.path().join("driver")),
         dir.path(),
         "the Rust driver",
+    );
+}
+
+// ── C++ ─────────────────────────────────────────────────────────────────
+
+const CPP_DRIVER: &str = r#"// Decode each frame and hold the encode of what it decoded to the frame.
+#include "codec_flags_wide.h"
+#include "codec_flags_wide_tag.h"
+#include "flag_in_a_byte.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int failed = 0;
+
+void hold(bool truth, const char* what) {
+    if (!truth) {
+        std::printf("%s\n", what);
+        failed = 1;
+    }
+}
+
+template <typename Codec>
+void round_trip(const std::vector<std::uint8_t>& frame) {
+    ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+    const ::SCE::Forge::Decoded<Codec> decoded = Codec::decode(cursor);
+    if (!decoded.has_value()) {
+        hold(false, "the frame must decode");
+        return;
+    }
+    std::vector<std::uint8_t> written;
+    ::SCE::Forge::VectorSink sink(written);
+    hold(!decoded->encode(sink).has_value(), "the decoded value must encode");
+    hold(written == frame, "the encode must write back the frame it decoded");
+}
+
+}  // namespace
+
+int main() {
+    using ::SCE::Generated::CodecFlagsWide::CodecFlagsWide;
+@FRAMES@
+    const std::vector<std::uint8_t> frame{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+                                          0xff, 0xfe, 0xf0, 0xff, 0xff, 0xff, 0xff, 0x07};
+    ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+    const ::SCE::Forge::Decoded<CodecFlagsWide> decoded = CodecFlagsWide::decode(cursor);
+    if (!decoded.has_value()) {
+        hold(false, "the frame must decode");
+        return failed;
+    }
+    CodecFlagsWide value = *decoded;
+    hold(value.every() == 0xffffffffffffffffull, "every");
+    hold(value.low() == 0x7fffffffu, "low");
+    hold(value.run() == 0x3fffffu, "run");
+    hold(value.edge() && !value.hint() && !value.last(), "edge, hint and last");
+    value.set_edge(false);
+    hold(value.edge() == false && value.run() == 0x3fffffu, "a cleared edge clears nothing else");
+    value.set_last(true);
+    value.set_run(1);
+    value.set_low(0);
+    hold(value.last() && !value.edge(), "last set and edge still clear");
+    hold(value.run() == 1u && value.low() == 0u, "run and low set");
+    value.set_last(false);
+    hold(!value.last() && value.run() == 1u, "last cleared alone");
+    value.set_every(0x0123456789abcdefull);
+    hold(value.every() == 0x0123456789abcdefull, "every set");
+    return failed;
+}
+"#;
+
+/// The C++ codecs write back each frame, and read and set each flag: clearing
+/// one at the thirty-second bit of a carrier of sixty-four leaves the bits above
+/// it.
+///
+/// Turns red where `build_flag_ctx` writes the mask of such a flag as a literal
+/// of thirty-two bits, whose complement has none of the upper ones.
+#[test]
+fn the_cpp_flags_are_read_and_set_where_their_carrier_holds_them() {
+    let Some(gxx) = require_or_skip("g++", "compile and run the C++ codecs of wide flags") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    for (_, file, code) in generated(Language::Cpp, "h") {
+        write(dir.path(), &file, &code);
+    }
+    let frames = for_each_frame(|codec, bytes| {
+        let ty = type_name(codec);
+        format!("    round_trip<::SCE::Generated::{ty}::{ty}>({{{bytes}}});")
+    });
+    write(
+        dir.path(),
+        "driver.cpp",
+        &CPP_DRIVER.replace("@FRAMES@", &frames),
+    );
+    let mut build = Command::new(gxx);
+    build
+        .args(["-std=c++17", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(repository("backends/cpp/forge-runtime/include"))
+        .args(["-I.", "-o", "driver", "driver.cpp"]);
+    run(build, dir.path(), "g++");
+    run(
+        Command::new(dir.path().join("driver")),
+        dir.path(),
+        "the C++ driver",
+    );
+}
+
+/// The setter of a flag complements a mask as wide as the carrier.
+///
+/// Turns red with the test above, where no C++ compiler is here to run it.
+#[test]
+fn a_cpp_mask_is_as_wide_as_its_carrier() {
+    let code = code_of(Language::Cpp, "h", "codec_flags_wide");
+    assert!(
+        code.contains("~0x0000000080000000ull"),
+        "the mask of the flag at bit 31 is not of sixty-four bits:\n{code}"
     );
 }

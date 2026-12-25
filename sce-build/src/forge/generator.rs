@@ -31547,7 +31547,14 @@ fn build_flag_ctx(
             // Shifted mask in carrier width (full bit-range claimed
             // by this flag, used by setter clear path and bool getter).
             let shifted_mask: u64 = flag_bits(f.bit, width);
-            let mask_literal = format!("0x{:0width$X}", shifted_mask, width = carrier_hex_digits);
+            let mask_literal = match lang {
+                // The setter complements it, and the complement of a literal
+                // of 32 bits has none of the carrier's upper ones.
+                Language::Cpp if carrier.int_bit_width() == Some(64) => {
+                    format!("0x{shifted_mask:0carrier_hex_digits$X}ull")
+                }
+                _ => format!("0x{shifted_mask:0carrier_hex_digits$X}"),
+            };
             // Result-type natural width: the smallest unsigned int
             // type that holds `width` bits.
             let result_bits: u32 = if width <= 8 {
