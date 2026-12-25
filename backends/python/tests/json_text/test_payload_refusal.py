@@ -13,9 +13,10 @@ to refusing it.
 from __future__ import annotations
 
 import json
+import threading
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import pytest
 
@@ -33,12 +34,14 @@ from sce_runtime.event_payload import (
     UnionOf,
     Whole,
     WideOf,
+    json_nests_too_deep,
     lift,
     lift_record,
     lift_text,
     lift_too_deep,
     pointer_below,
 )
+from sce_runtime.saved_json import JSON_MAX_DEPTH
 
 # The repository root, from this file's own location: the shared table is
 # named by the same path every other reader uses.
@@ -211,6 +214,46 @@ def test_a_lift_refuses_a_container_past_its_depth_before_it_reads_the_text(
         return
     assert refusal is not None
     assert (refusal.code, refusal.pointer, refusal.bound) == (RefusalCode.TOO_DEEP, pointer, depth)
+
+
+@pytest.mark.parametrize("opened, closed, token", [("[", "]", "/0"), ('{"a":', "}", "/a")])
+def test_a_delivery_of_brackets_is_refused_as_data_and_spends_no_stack(
+        opened: str, closed: str, token: str) -> None:
+    """A text of nothing but opening brackets, and the same text closed, is refused as
+    data through a delivery, one handed as its bytes, its defaults and a lift handed a
+    depth past the reader's, on a thread of a quarter of a mebibyte. Red by the
+    interpreter's `RecursionError`, which is no refusal, if `_read_json` hands
+    `json.loads` the text unasked, and by its answer if `_decode` leaves the scan out."""
+    answers: List[Any] = []
+
+    def refused(read: Any) -> Tuple[RefusalCode, str, Any]:
+        with pytest.raises(TypedPayloadError) as refusal:
+            read()
+        return refusal.value.code, refusal.value.pointer, refusal.value.bound
+
+    def deliver() -> None:
+        for text in (opened * 200_000, opened * 200_000 + "0" + closed * 200_000):
+            try:
+                answers.append(json_nests_too_deep(text))
+                answers.append(refused(lambda: lift(text, [("v", int, 0, 255)])))
+                answers.append(refused(lambda: lift(text.encode("utf-8"), [("v", int, 0, 255)])))
+                # Bytes that are no UTF-8 are judged for their nesting all the same.
+                answers.append(refused(lambda: lift(text.encode("utf-8") + b"\xff", [("v", int, 0, 255)])))
+                answers.append(refused(lambda: lift(text, [("v", int, 0, 255)], '{"v":7}')))
+                answers.append(refused(lambda: lift_text(text, 1_000_000, 256)))
+            except BaseException as escaped:  # Handed to the test's own thread, which reports it.
+                answers.append(repr(escaped)[:200])
+
+    previous = threading.stack_size(256 * 1024)
+    try:
+        thread = threading.Thread(target=deliver)
+        thread.start()
+    finally:
+        threading.stack_size(previous)
+    thread.join()
+    too_deep = (RefusalCode.TOO_DEEP, token * JSON_MAX_DEPTH, JSON_MAX_DEPTH)
+    assert answers == [True, *[too_deep] * 5] * 2
+    assert not json_nests_too_deep(opened * JSON_MAX_DEPTH + "0" + closed * JSON_MAX_DEPTH)
 
 
 def test_a_lift_reads_a_record_or_answers_its_refusal() -> None:

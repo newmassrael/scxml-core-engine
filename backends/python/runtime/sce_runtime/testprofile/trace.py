@@ -21,7 +21,7 @@ unit) knows which records each system port takes and reads each with the reader
 of its record (``from_canonical``). A trace that does not fit is refused whole
 before the run starts, which then ends with ``error`` (P13).
 
-The text is read by ``sce_runtime.saved_json.parse_json``, not by the ``json``
+The text is read by ``sce_runtime.saved_json``'s reader, not by the ``json``
 module, which reads ``NaN`` and ``Infinity``, holds a number past a double as a
 ``float`` and keeps the last of two members of one name: none of those is a
 trace's one canonical spelling, and each is refused here, the first by the
@@ -38,7 +38,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, List, Optional, Sequence, Tuple
 
-from ..saved_json import JsonError, NotCanonical, parse_json, write_jcs
+from ..saved_json import JsonError, NotCanonical, parse_json_around, write_jcs
 from .from_canonical import INT64, decimal
 from .port import Instant, Message
 from .run import SystemInput
@@ -52,6 +52,11 @@ TEST_TRACE_SCHEMA = "sce-test-trace.v1"
 #: ``schema_file_declares_status`` of the Rust one. ``SCE_WIRE_CONTRACTS.md``
 #: requires one commit to move both.
 TEST_TRACE_SCHEMA_STATUS = "pre-release"
+
+#: The containers the value of an input stands in below the root of a trace: the trace, its
+#: inputs and the input. A trace is read as much deeper than a delivery is, so it holds any
+#: value a delivery carries (docs/adr/0087, "Amendment (2026-12-25)").
+_MESSAGE_WITHIN = 3
 
 #: The reader of the inputs of a test case's configuration: the message an input
 #: of the record type ``type_name`` on the system port ``system_port`` carries,
@@ -145,14 +150,9 @@ class Trace:
         """
         body = text[:-1] if text.endswith("\n") else text
         try:
-            value = parse_json(body)
+            value = parse_json_around(body, _MESSAGE_WITHIN)
         except JsonError as refused:
             raise TraceRefusal(f"the trace is {refused}") from None
-        except RecursionError:
-            # The reader descends once per array or object it opens, so a text
-            # that nests past the interpreter's stack is refused by name rather
-            # than ending the runner.
-            raise TraceRefusal("the trace is not JSON (it nests deeper than the reader reads)") from None
         schema, suite, test_case, inputs = _members(value, ("schema", "suite", "test_case", "inputs"), "the trace")
         if schema != TEST_TRACE_SCHEMA:
             raise TraceRefusal(f"the trace's schema is not {TEST_TRACE_SCHEMA}")

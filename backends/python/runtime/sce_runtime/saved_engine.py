@@ -177,7 +177,10 @@ def save_session(
     top-level ``<final>``, where there is nothing left to resume), for one whose
     last macrostep stopped at the microstep ceiling (its configuration is not a
     settled one, and a restore would resume it as if it were), for one with no
-    session id, and when `children` are not the children the machine is running."""
+    session id, when `children` are not the children the machine is running, and
+    when its text would nest deeper than a reader reads one (``JSON_MAX_DEPTH``): a
+    state no restore could read is refused here, where the machine still runs, and
+    not where its process is gone."""
     policy = engine.policy
     if not _saves(policy):
         raise StateRefusal("this machine has no saved state, so a session it runs cannot be saved")
@@ -263,7 +266,7 @@ def save_session(
                 host_invoke_token=metadata.host_invoke_token,
             )
         )
-    return state
+    return state.would_be_read()
 
 
 def _running_host_invokes(engine: Any) -> List[Tuple[HostInvokeRequest, Optional[int]]]:

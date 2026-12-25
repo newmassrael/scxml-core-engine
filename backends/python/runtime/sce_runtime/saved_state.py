@@ -47,7 +47,7 @@ from .io_processors import (
     scxml_origin_of,
     stored_origin_text,
 )
-from .saved_json import JsonError, JsonNumber, parse_json, write_json
+from .saved_json import JSON_MAX_DEPTH, JsonError, JsonNumber, json_depth, parse_json, write_json
 from .session_id import incarnation_of_text, incarnation_text
 from .session_id import refusal_of as session_id_refusal_of
 
@@ -321,6 +321,16 @@ class SavedSend:
     act: SavedAct
 
 
+#: The containers a child's session stands in below its parent's session: the parent's
+#: ``invokes``, the child, and the session's own object counted there.
+_CHILD_LEVELS = 3
+
+#: The most containers a session nests besides its variables and its children: the values
+#: of one parameter of a waiting ``<send>``, an array in ``params``, in the send, in
+#: ``pending``, in the session.
+_OWN_LEVELS = 5
+
+
 @dataclass
 class SavedState:
     """A machine's whole state at a macrostep boundary.
@@ -417,6 +427,32 @@ class SavedState:
             if started.id == id:
                 return started.count
         return 0
+
+    def _levels_at_most(self) -> int:
+        """The most containers the text of the state nests, one inside another: a
+        variable stands in the session's object and ``variables``, and a child's
+        session in the ``invokes`` of its parent's, whose own other members nest at
+        most ``_OWN_LEVELS``."""
+        variables = (2 + json_depth(value) for value in self.variables.values())
+        children = (_CHILD_LEVELS + child.session._levels_at_most() for child in self.invokes.children)
+        return max([_OWN_LEVELS, *variables, *children])
+
+    def would_be_read(self) -> "SavedState":
+        """This state, where a restore reads its text: one that nests past
+        ``JSON_MAX_DEPTH`` is refused by every reader of every backend, so it is
+        refused as it is saved, while the machine still runs. The text itself is read
+        back only where it could nest so deep.
+
+        Cross-language sibling: ``sce_rust_runtime::saved_state::save``."""
+        if self._levels_at_most() > JSON_MAX_DEPTH:
+            try:
+                parse_json(self.to_json())
+            except JsonError as err:
+                raise StateRefusal(
+                    f"the saved state would be {err}, so no restore would read it: each session "
+                    f"running inside another nests its state {_CHILD_LEVELS} levels deeper"
+                ) from None
+        return self
 
     def to_json(self) -> str:
         """The state as ``sce-saved-state`` JSON, in the format it is of: the root

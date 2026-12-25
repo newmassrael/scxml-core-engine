@@ -104,7 +104,7 @@ from .saved_engine import (
     save_history,
     save_session,
 )
-from .saved_json import JsonError, JsonNumber, parse_json, write_json
+from .saved_json import JSON_MAX_DEPTH, JsonError, JsonNumber, parse_json, write_json
 from .saved_state import (
     SAVED_FORMAT,
     SAVED_FORMAT_1,
@@ -214,6 +214,7 @@ __all__ = [
     "InboxPort",
     "InboxWaker",
     "Invoke",
+    "JSON_MAX_DEPTH",
     "JsonError",
     "JsonNumber",
     "LuaScriptEngine",

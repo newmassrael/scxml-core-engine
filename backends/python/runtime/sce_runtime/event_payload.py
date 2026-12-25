@@ -31,7 +31,10 @@ A refusal is a `TypedPayloadError`: the sentence the delivery's
 pointer (`/items/2/tags/0`, `~` written `~0` and `/` written `~1`, empty for the
 whole text) and the bound the value broke. A repeated name anywhere in the
 text, and a text holding U+0000, are refused, so every runtime's reader holds
-one set of texts (tests/json_text/payload_refusal.json).
+one set of texts (tests/json_text/payload_refusal.json). So is a text that opens
+a container past the depth every runtime reads a JSON text to
+(`saved_json.JSON_MAX_DEPTH`), which `json.loads` answers with the
+interpreter's own `RecursionError` or not at all.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .iregexp import regexp_why
 from .number_text import number_text
 from .payload_reading import PayloadReading, payload_reading_of_text
+from .saved_json import JSON_MAX_DEPTH
 
 # The largest finite binary32: a payload number past it does not fit a field a
 # schema declares `float32`.
@@ -748,7 +752,12 @@ def _scalar_values(text: str) -> None:
 
 def _read_json(text: str) -> Any:
     """One JSON text read by RFC 8259 alone, as every runtime reads it: no
-    repeated name, no `NaN`, no half of a UTF-16 pair, and `-0` told from 0."""
+    repeated name, no `NaN`, no half of a UTF-16 pair, `-0` told from 0, and no
+    container past `JSON_MAX_DEPTH` others, which is judged before `json.loads`
+    descends: its own limit is the interpreter's, and it answers that one with
+    `RecursionError`, which is no refusal of a text."""
+    if json_nests_too_deep(text):
+        raise ValueError(f"nested deeper than the {JSON_MAX_DEPTH} levels a JSON text is read to")
     _scalar_values(text)
     _paired_escapes(text)
     return json.loads(text, object_pairs_hook=_object_of_distinct_names,
@@ -768,6 +777,11 @@ def _decode(data: Any) -> dict:
     path must not need. A natively lowered guard machine runs with no Lua
     session at all, and reaching into the script engine to read a payload would
     hand the session back.
+
+    A delivery that opens a container past the depth a JSON text is read to is
+    refused whole for that before anything else is said of its text
+    (`JSON_MAX_DEPTH`, `tooDeep`): only a text the reader refuses is scanned for
+    where.
     """
     # §scxml-B-2-8-1: Read structured event data before projecting schema fields.
     if isinstance(data, dict):
@@ -781,13 +795,18 @@ def _decode(data: Any) -> dict:
         try:
             data = bytes(data).decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise TypedPayloadError(
+            # Its brackets are judged all the same, as a runtime that is handed
+            # the bytes judges them.
+            raise _delivery_too_deep(bytes(data).decode("utf-8", "surrogateescape")) or TypedPayloadError(
                 "the event's data is not UTF-8, so it is no JSON text",
                 RefusalCode.NOT_JSON, "") from exc
     if isinstance(data, str):
         try:
             decoded = _read_json(data)
         except ValueError as exc:
+            refusal = _delivery_too_deep(data)
+            if refusal is not None:
+                raise refusal from exc
             rung = payload_reading_of_text(data)
             reading = (
                 "announced structure and could not be read"
@@ -983,7 +1002,7 @@ def lift(data: Any, fields: Sequence[tuple], defaults: str | None = None) -> lis
 
 
 class _ScanLevel:
-    """One container ``lift_too_deep`` stands in: whether it is an array, the
+    """One container ``_scan_too_deep`` stands in: whether it is an array, the
     elements it has passed, the last text closed in it, and the member a `:`
     after that text named."""
 
@@ -997,7 +1016,7 @@ class _ScanLevel:
 
 
 def _scan_pointer(open_levels: List[_ScanLevel], path_bound: int) -> str:
-    """The pointer to the place ``open_levels`` stands at, as ``lift_too_deep``
+    """The pointer to the place ``open_levels`` stands at, as ``_scan_too_deep``
     writes it."""
     pointer = ""
     for level in open_levels:
@@ -1043,6 +1062,49 @@ def lift_too_deep(text: str, depth: int, path_bound: int) -> Optional[TypedPaylo
     or a token that would take the pointer past ``path_bound`` UTF-8 bytes, the
     room of the refusal record's `path`. The bound is ``depth``. The scan keeps
     one entry per open container, at most ``depth`` of them."""
+    pointer = _scan_too_deep(text, depth, path_bound)
+    if pointer is None:
+        return None
+    return TypedPayloadError(
+        f"the text opens a container deeper than the {depth} levels a value "
+        f"of its schema holds", RefusalCode.TOO_DEEP, pointer, depth)
+
+
+#: The most UTF-8 bytes of the pointer a delivery refused for its nesting names the
+#: container by: the room the standard refusal's `path` has
+#: (`stdlib/lift/refusal.scxml`), since the names on the way are the sender's.
+_DELIVERY_PATH_BOUND = 256
+
+
+def _delivery_too_deep(data: str) -> Optional[TypedPayloadError]:
+    """The refusal of a delivery that opens a container past the depth any JSON text
+    is read to (``JSON_MAX_DEPTH``), or None when it opens none: `tooDeep` with that
+    bound, named as a lift names one (``lift_too_deep``) and decided over the
+    brackets alone as a lift's is, so a text that breaks the grammar as well is
+    refused for its nesting on every runtime (docs/adr/0087, "Amendment
+    (2026-12-25)")."""
+    pointer = _scan_too_deep(data, JSON_MAX_DEPTH, _DELIVERY_PATH_BOUND)
+    if pointer is None:
+        return None
+    return TypedPayloadError(
+        f"the event's data opens a container deeper than the {JSON_MAX_DEPTH} levels "
+        f"a JSON text is read to", RefusalCode.TOO_DEEP, pointer, JSON_MAX_DEPTH)
+
+
+def json_nests_too_deep(text: str) -> bool:
+    """Whether ``text`` opens a container past ``JSON_MAX_DEPTH``, decided over its
+    brackets alone (``lift_too_deep``): what is asked of a text before a reader that
+    descends by recursion is handed it. A text that holds no more brackets than the
+    bound, almost every one, is not walked."""
+    if text.count("[") + text.count("{") <= JSON_MAX_DEPTH:
+        return False
+    return _scan_too_deep(text, JSON_MAX_DEPTH, 0) is not None
+
+
+def _scan_too_deep(text: str, depth: int, path_bound: int) -> Optional[str]:
+    """The pointer to the first container ``text`` opens past ``depth``, held to
+    ``path_bound`` bytes, or None when it opens none: the walk ``lift_too_deep``
+    describes."""
     open_levels: List[_ScanLevel] = []
     at = 0
     while at < len(text):
@@ -1064,10 +1126,7 @@ def lift_too_deep(text: str, depth: int, path_bound: int) -> Optional[TypedPaylo
             top.index += 1
         elif c in "{[":
             if len(open_levels) >= depth:
-                return TypedPayloadError(
-                    f"the text opens a container deeper than the {depth} levels a value "
-                    f"of its schema holds", RefusalCode.TOO_DEEP,
-                    _scan_pointer(open_levels, path_bound), depth)
+                return _scan_pointer(open_levels, path_bound)
             open_levels.append(_ScanLevel(c == "["))
         elif c in "}]" and top is not None:
             open_levels.pop()

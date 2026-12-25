@@ -26,7 +26,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runtime"))
 
 from sce_runtime import saved_values  # noqa: E402 -- path inserted above
-from sce_runtime.saved_json import parse_json  # noqa: E402
+from sce_runtime.saved_json import JSON_MAX_DEPTH, parse_json  # noqa: E402
 from sce_runtime.testprofile import (  # noqa: E402
     RUNNER_USAGE,
     TEST_TRACE_SCHEMA,
@@ -156,7 +156,7 @@ def test_a_trace_that_is_not_of_its_shape_is_refused_by_name() -> None:
         # JSON allows the whitespace; the one canonical text does not.
         (ONE_INPUT + "\r\n", "one canonical text"),
         (ONE_INPUT + "\n\n", "one canonical text"),
-        ("[" * 100000, "nests deeper than the reader reads"),
+        ("[" * 100000, "nested deeper than the 67 levels"),
     ]:
         reason = refused(text)
         assert expected in reason, (expected, reason)
@@ -166,6 +166,20 @@ def test_a_trace_that_is_not_of_its_shape_is_refused_by_name() -> None:
         '"schema":"sce-test-trace.v1","suite":"s","test_case":"c"}'
     )
     assert "input 1, at 4, comes after an input at 5" in refused(out_of_order)
+
+
+def test_a_trace_holds_a_value_as_deep_as_a_delivery_carries() -> None:
+    """The value of an input stands three containers inside a trace, which is read as much
+    deeper than a delivery: one as deep as a delivery carries is read and written back, and
+    one container more is refused. Red if ``Trace.parse`` reads a trace to the depth of a
+    delivery."""
+
+    def holding(depth: int) -> str:
+        return changed('{"code":"0","job":"7"}', "[" * depth + "]" * depth)
+
+    deepest = holding(JSON_MAX_DEPTH)
+    assert Trace.parse(deepest).canonical_text() == deepest
+    assert "nested deeper than" in refused(holding(JSON_MAX_DEPTH + 1))
 
 
 def test_a_trace_whose_value_holds_a_number_past_a_double_is_refused() -> None:

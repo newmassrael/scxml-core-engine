@@ -11,6 +11,10 @@ that takes the last would read two values from one text. A value is a ``dict``
 (an object, in the order its members were written), a ``list``, a ``str``, a
 ``bool``, a :class:`JsonNumber` or ``None``.
 
+A text is read to a stated depth (:data:`JSON_MAX_DEPTH`), judged as each container
+opens, so no caller has to scan a text before it hands it over, and none is answered
+with the interpreter's ``RecursionError`` (docs/adr/0087, "Amendment (2026-12-25)").
+
 The same values are written a second way, in the JSON Canonicalization Scheme
 (:func:`write_jcs`), which the test log of the test profile is written in
 (docs/SCE_TEST_PROFILE.md §12.5).
@@ -23,11 +27,31 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, List
+from typing import Any, Callable, List
 
 from .number_text import number_text
 
-__all__ = ["JsonError", "JsonNumber", "NotCanonical", "parse_json", "write_jcs", "write_json"]
+__all__ = [
+    "JSON_MAX_DEPTH",
+    "JsonError",
+    "JsonNumber",
+    "NotCanonical",
+    "json_depth",
+    "parse_json",
+    "parse_json_around",
+    "write_jcs",
+    "write_json",
+]
+
+#: The most containers a JSON text nests that any runtime reads: an object or an array
+#: that would stand in this many others is refused as it opens. RFC 8259 (section 9)
+#: lets a reader set the limit.
+#:
+#: One number on every runtime, since a state one saves another reads and a delivery one
+#: refuses every other refuses: ``sce_rust_runtime::json::MAX_DEPTH``, which says why it
+#: is this one. The shared cases at the bound and one past it
+#: (tests/json_text/payload_refusal.json) hold this runtime to it.
+JSON_MAX_DEPTH = 64
 
 
 class JsonNumber:
@@ -57,8 +81,17 @@ def _malformed(what: str) -> JsonError:
 
 
 def parse_json(text: str) -> Any:
-    """Read ``text`` as exactly one JSON value, surrounding whitespace aside."""
-    reader = _Reader(text)
+    """Read ``text`` as exactly one JSON value, surrounding whitespace aside, of at most
+    :data:`JSON_MAX_DEPTH` containers one inside another."""
+    return parse_json_around(text, 0)
+
+
+def parse_json_around(text: str, above: int) -> Any:
+    """:func:`parse_json` for a text that holds, ``above`` containers below its root, a
+    value another text held at its own root: a trace holds the data of a delivery three
+    below. It is read to :data:`JSON_MAX_DEPTH` and ``above`` more, so a value read where
+    it stood is read where it was put."""
+    reader = _Reader(text, JSON_MAX_DEPTH + above)
     value = reader.read_value()
     reader.skip_whitespace()
     if not reader.at_end():
@@ -66,10 +99,23 @@ def parse_json(text: str) -> Any:
     return value
 
 
+def json_depth(value: Any) -> int:
+    """How many containers ``value`` nests: 0 for a value that is none, 1 for an object or
+    an array that holds none, and one more for each inside another."""
+    if isinstance(value, dict):
+        return 1 + max(map(json_depth, value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max(map(json_depth, value), default=0)
+    return 0
+
+
 class _Reader:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, bound: int) -> None:
         self._text = text
         self._at = 0
+        #: The containers the reader stands in, and the most it does.
+        self._open = 0
+        self._bound = bound
 
     def at_end(self) -> bool:
         return self._at >= len(self._text)
@@ -84,9 +130,9 @@ class _Reader:
             raise _malformed("it ends where a value was expected")
         c = self._text[self._at]
         if c == "{":
-            return self._read_object()
+            return self._within(self._read_object)
         if c == "[":
-            return self._read_array()
+            return self._within(self._read_array)
         if c == '"':
             return self._read_string()
         if c == "t":
@@ -98,6 +144,16 @@ class _Reader:
         if c == "-" or "0" <= c <= "9":
             return self._read_number()
         raise _malformed(f"unexpected '{c}'")
+
+    def _within(self, read: Callable[[], Any]) -> Any:
+        """The container the reader stands before, read by ``read``: refused where it would
+        stand in more than the bound, before anything of it is read."""
+        if self._open >= self._bound:
+            raise JsonError(f"nested deeper than the {self._bound} levels a JSON text is read to")
+        self._open += 1
+        value = read()
+        self._open -= 1
+        return value
 
     def _read_object(self) -> dict:
         self._at += 1  # '{'

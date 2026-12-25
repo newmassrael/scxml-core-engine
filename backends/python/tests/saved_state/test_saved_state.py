@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Dict
 
 import pytest
@@ -19,7 +20,16 @@ import pytest
 from integration.shared_fixture_identity import FIXTURE_INCARNATION, FIXTURE_INCARNATION_TEXT
 from sce_runtime.event_origin import EventOrigin
 from sce_runtime.io_processors import SCXML_EVENT_PROCESSOR_URI, scxml_origin
-from sce_runtime.saved_json import JsonNumber, parse_json, write_json
+from sce_runtime.saved_engine import save_session
+from sce_runtime.saved_json import (
+    JSON_MAX_DEPTH,
+    JsonError,
+    JsonNumber,
+    json_depth,
+    parse_json,
+    parse_json_around,
+    write_json,
+)
 from sce_runtime.saved_state import (
     AddedField,
     AddedVariant,
@@ -30,6 +40,8 @@ from sce_runtime.saved_state import (
     SAVED_FORMAT,
     SAVED_FORMAT_1,
     SAVED_FORMAT_5,
+    SavedChild,
+    SavedInvokeStart,
     SavedInvokes,
     SavedRevision,
     SavedShape,
@@ -888,11 +900,90 @@ def test_a_json_object_keeps_the_order_its_members_were_written_in() -> None:
     ],
 )
 def test_a_text_that_is_not_one_json_value_is_refused(text: str, want: str) -> None:
-    from sce_runtime.saved_json import JsonError
-
     with pytest.raises(JsonError) as refused:
         parse_json(text)
     assert str(refused.value) == want
+
+
+def _nested(depth: int) -> str:
+    """``depth`` arrays, one inside another."""
+    return "[" * depth + "]" * depth
+
+
+def test_a_text_is_read_to_the_bound_and_refused_one_container_past_it() -> None:
+    # docs/adr/0087, "Amendment (2026-12-25)". Red if `_Reader._within` lets one more
+    # open, or if `parse_json_around` leaves `above` out.
+    assert write_json(parse_json(_nested(JSON_MAX_DEPTH))) == _nested(64)
+    assert json_depth(parse_json(_nested(JSON_MAX_DEPTH))) == 64
+    assert json_depth(parse_json('{"a":[1,{"b":[]}],"c":{}}')) == 4
+    assert json_depth(parse_json_around(_nested(JSON_MAX_DEPTH + 3), 3)) == 67
+    for text, above, levels in [
+        (_nested(65), 0, 64),
+        ("[" * 200_000, 0, 64),
+        ('{"a":' * 65, 0, 64),
+        (_nested(68), 3, 67),
+    ]:
+        with pytest.raises(JsonError) as refused:
+            parse_json_around(text, above)
+        assert str(refused.value) == f"nested deeper than the {levels} levels a JSON text is read to"
+
+
+def test_a_state_no_restore_would_read_is_not_saved() -> None:
+    # docs/adr/0087, "Amendment (2026-12-25)": a variable stands two containers inside the
+    # state, each running child nests its session three deeper, and a text is read to 64.
+    # Red if `save_session` leaves `would_be_read` out, if `_levels_at_most` counts a
+    # state's parts short, or if a state a restore does read is refused.
+    policy = SimpleNamespace(
+        running_invokes=lambda: [],
+        invoke_starts=lambda: [],
+        get_document_order=lambda state: 0,
+        get_state_name=lambda state: state,
+    )
+    engine = SimpleNamespace(
+        policy=policy,
+        is_running=True,
+        now_us=0,
+        current_state="a",
+        active_configuration=lambda: ["a"],
+        _macrostep_truncated=False,
+        _session_id="root",
+        _scheduler=SimpleNamespace(pending=lambda: []),
+        _started_host_invokes={},
+        _restored_host_invokes=[],
+        _host_invoke_starts={},
+        _next_host_invoke_token=0,
+        _auto_send_seq=0,
+        _incarnation=None,
+        _external_queue=[],
+    )
+    shape = SavedShape("s", "s", "s", "s")
+
+    def saving(depth: int) -> SavedState:
+        held = parse_json_around(_nested(depth), depth)
+        return save_session(engine, shape, {"held": held}, [], [], 0)
+
+    deepest = saving(JSON_MAX_DEPTH - 2).to_json()
+    assert saved_state_from_json(deepest).to_json() == deepest
+    with pytest.raises(StateRefusal, match="no restore would read it"):
+        saving(JSON_MAX_DEPTH - 1)
+
+    def tree(running: int) -> SavedState:
+        state = saving(1)
+        for _ in range(running):
+            state = replace(
+                saving(1),
+                invokes=SavedInvokes(resumed=True, children=[SavedChild("kid", 1, "kid", "kid", state)]),
+                invoke_starts=[SavedInvokeStart("kid", 1)],
+            )
+        return state
+
+    read = tree(20).would_be_read()
+    assert saved_state_from_json(read.to_json()).to_json() == read.to_json()
+    with pytest.raises(StateRefusal, match="no restore would read it"):
+        tree(21).would_be_read()
+    with pytest.raises(StateRefusal) as refused:
+        saved_state_from_json(tree(21).to_json())
+    assert str(refused.value) == "the saved state is nested deeper than the 64 levels a JSON text is read to"
 
 
 def test_a_lone_surrogate_reads_as_the_replacement_character() -> None:
