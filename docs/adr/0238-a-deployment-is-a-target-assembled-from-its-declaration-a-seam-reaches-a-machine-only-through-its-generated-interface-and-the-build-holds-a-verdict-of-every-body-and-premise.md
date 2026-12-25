@@ -664,11 +664,24 @@ documents that it sends.
     time, so an old and a new one stand together while the client is changed over. `deploy.yaml` holds none. The bearer
     tokens of the credential store are not used: they prove the name in a mailbox's path, and this path has none.
 14. **An account that is disabled or removed ends its person's delegations in the same write** (ADR 0116, D6). The
-    machine says so with `<send type="sce:revocation" event="...">` of the library's `sce:std/auth/person_revoked.scxml`
-    (issuer, subject), and the write ends every incarnation that person stands behind, as `MembershipStore::end_revoked`
-    does in a write of its own. It is a statement and not a reading of the facts, so which fact ends a delegation is in
-    the document. A subject that is replaced ends the delegations of the pair it was. An account without a subject has
-    none to end. An account made active again gives none back: whoever is behind it joins anew.
+    machine says so with `<send type="sce:revocation" event="person.revoked">`, of the library's
+    `sce:std/auth/person_revoked.scxml` (issuer, subject), and the write that keeps the run ends every incarnation that
+    person stands behind. It is a statement and not a reading of the facts, so which fact ends a delegation is in the
+    document.
+    - **Whom the library's endpoint names**: the subject an account had when the account is removed or the subject is
+      replaced, and the subject it has when `active` becomes false or an inactive account is given one. An account
+      without a subject has none to end. An account made active again gives none back: whoever is behind it joins anew.
+    - **The type is a processor of SCE's own**, served by the keyed pool as a dial is served by a link (ADR 0111, D1): a
+      document declares nothing, a host can declare none of that name, and where no pool runs the machine the send is
+      `error.execution`, as one to any processor nobody registered. A deployment that makes the machine no pool is
+      refused, and so is a parent whose child says one, a child being no session. So nothing is taken that no write will
+      carry out. The pool keeps the person as it keeps a fact: a write that failed leaves them to the next, a session
+      that ends takes them into its removal, and a run that only says so has something to keep (item 18).
+    - **An incarnation ended so is not deleted by that write: its delegation's `until` becomes the first moment there
+      is.** It stands at no moment from then on: an exchange under it is fenced, a run made under it keeps nothing, and no
+      renewal revives it. The sweep of members that ran out (`Pool::end_members`) then removes the row and tells the
+      sessions that bind the instance, of whichever pool and process, and ends its outbox, as it does of every member. A
+      row deleted by the write of another machine's session would be an end that nobody who binds the instance hears of.
 15. **What a request costs, and what must change for a large directory.** Today a write holds a session's whole state.
     By arithmetic, not measured: 16384 accounts of some 1.5 KB and 262144 memberships of some 70 bytes are about 40 MB,
     written for each request that changes something. That is right for a few hundred accounts and wrong for the sizes
@@ -701,7 +714,9 @@ documents that it sends.
       keyed pool or has no `http_api` binding, or one machine for two streams;
     - with a document (`mesh/codegen-journal-mismatch`): an observation said by a machine no stream names, or a stream
       whose machine says none; a schema the stream does not list; `sce:origin` without `sce:version` or the reverse, or
-      either of a type or a bound the store refuses;
+      either of a type or a bound the store refuses; a person said to stand no more by a machine that is no keyed pool;
+    - with a document alone (`scxml/static-datamodel-rule`): a `<send type="sce:revocation">` whose event is of a record
+      that is not an issuer and a subject, that leaves one of the two out, or that has a target, a delay or an id;
     - with a binding: a peer that is a machine of the deployment, a `path` that is no plain absolute path, an
       `authenticator` other than `bearer`, a key of the `https` binding that has no meaning here, one address for two
       machines or for both transports, a machine that is no keyed pool, one whose document takes no
