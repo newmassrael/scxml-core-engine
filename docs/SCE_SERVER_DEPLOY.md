@@ -682,8 +682,11 @@ leaves before the checkpoint that holds it is durable. So, when the process stop
 - **`RESTORED` or not.** A session that was dropped as idle, or saved by an orderly stop (below), was saved as a
   clean checkpoint, and its restore raises nothing. A session that was in memory when the process stopped without
   one restores from a checkpoint that is not clean, and its machine receives SCE_MESH.md section 16.7 row 17
-  (`restored`) once per peer source it holds state for: an envelope that source sent after the checkpoint may have
-  been taken in and lost.
+  (`restored`) once per peer source it holds state for whose envelopes may have been taken in after the checkpoint
+  and lost with neither side told. A client over `https` is no such source: its exchange is answered `200` only once a
+  durable checkpoint holds what it carried, so the client knows of what was lost (ADR 0107, D5); and neither is
+  another pool of the store (ADR 0182, D3). A server of those two bindings alone, as a generated one is, receives no
+  `restored`.
 - **Repeated requests get the first answer.** A request the client's core sends again (under the binding's retry
   policy, after a transport failure) is answered from the reply cache the checkpoint holds (ADR 0107, D4), across the
   restart.
@@ -715,7 +718,7 @@ serves next), answers every held exchange at once with what its mailbox holds, a
 to end; `Pool::stop(deadline)` admits nothing more, runs what each session's inbox holds, waits for a run another
 thread is in the middle of, saves every session as a clean checkpoint, and releases its leases. It answers a report:
 `saved`, and `not_saved` with the reason of each (a run still going at the deadline, a write that failed, a lease
-lost); a session not saved restores with `restored`, as after a crash, so report them.
+lost); a session not saved restores as after a crash, so report them.
 
 Catching the signal is the program's. On Unix a service manager sends `SIGTERM` and waits before `SIGKILL`
 (systemd's `TimeoutStopSec=`, 90 s by default; Kubernetes' `terminationGracePeriodSeconds`, 30 s): give the two
@@ -861,8 +864,8 @@ Open question 2). The deployment this supports is one active process with a stan
   `RpcStatus::Unavailable`, which tells the client to try again, and the key is left alone until that lease runs out
   (`PoolError::LeaseHeld`). A session that comes due is left to the process that leases it (`Pool::due`).
 - **Takeover.** When the active process stops, its leases run out `lease_ttl_ms` after their last renewal, and the
-  standby then takes each key at its next request or due; the session restores from its last durable checkpoint and
-  raises `restored` (section 4).
+  standby then takes each key at its next request or due; the session restores from its last durable checkpoint, as
+  after a crash (section 4).
 - **A process that comes back.** A process paused for longer than its lease (a stopped virtual machine, a long
   collection) still believes it holds its keys. Its next renewal is refused, and the pool drops the session without
   saving it and answers what waits for it `RpcStatus::Unavailable` (`PoolError::LeaseLost`); a write it makes before
@@ -939,9 +942,11 @@ it may be restored.
 Restoring a copy of the store moves every session back to the moment of the copy. Stop every process that uses the
 store first, and start them after: a process left running holds leases and fences from the newer store, and the copy's
 counter of versions and fences is behind the numbers it handed out since. After the restore a session restores from a
-checkpoint that is not clean and raises `restored`, and a request it answered after the copy is no duplicate any more:
-sent again, it is handled again. The rest of the file moves back with it: a token issued or a key generated after the
-copy is gone, a revocation made after it is undone, a durable client's outbox holds what it held at the copy,
+checkpoint that is not clean, and a request it answered after the copy is no duplicate any more: sent again, it is
+handled again. No client over `https` is told of what the copy lacks, since it was acknowledged before: a copy is no
+last durable checkpoint, which is all a restore can tell of (section 4). The rest of the file moves back with it: a
+token issued or a key generated after the copy is gone, a revocation made after it is undone, a durable client's
+outbox holds what it held at the copy,
 the audit log ends at the copy's last entry, and so does the event journal: the positions it gave after the copy are
 given again to the entries made after the restore, while each reader's mark and the positions each follower's sessions
 took in are the copy's, in step with the journal they read.
@@ -1024,7 +1029,7 @@ value.
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
 | `sce_pool_live_sessions` | gauge | none | a session brought into memory, and one dropped from it (finished, evicted, lost, stopped) |
 | `sce_pool_loads_total` | counter | none | each session brought into memory, started or restored |
-| `sce_pool_restores_total` | counter | `checkpoint`: `clean`, `not_clean` | each session restored from its last durable checkpoint; a `not_clean` one raises `restored` (SCE_MESH.md section 16.7 row 17) |
+| `sce_pool_restores_total` | counter | `checkpoint`: `clean`, `not_clean` | each session restored from its last durable checkpoint; a `not_clean` one is told what SCE_MESH.md section 16.7 row 17 says of its peers (`restored`) |
 | `sce_pool_evictions_total` | counter | `reason`: `idle`, `max_live` | each session saved clean and dropped: idle past `idle_ms`, or to make room at `sessions.max_live` |
 | `sce_pool_sheds_total` | counter | `reason`: `max_live`, `max_inbox`, `stopping` | each envelope shed before a session took it in (`PoolError::Shed`, or `Unavailable`, or a lost receipt) |
 | `sce_pool_lease_renewals_refused_total` | counter | none | each lease renewal the store refused: a key this process lost (`PoolError::LeaseLost` from `Pool::renew_leases`) |
@@ -1091,8 +1096,8 @@ the same names, and chooses its own buckets.
   server is too small for its clients, `durability` and `store` when the store is slow or failing.
 - **Durability**: `sce_store_commit_duration_seconds` is the disk's sync; `sce_store_commit_batch_size` shows whether
   group commit fills (section 3.1).
-- **Restarts that were not clean**: `sce_pool_restores_total{checkpoint="not_clean"}` counts the restores that raised
-  `restored`; after an orderly stop (section 4.1) it stays flat.
+- **Restarts that were not clean**: `sce_pool_restores_total{checkpoint="not_clean"}` counts the sessions restored after
+  a process that did not save them; after an orderly stop (section 4.1) it stays flat.
 - **A process that lost its keys**: `sce_pool_lease_renewals_refused_total` above zero (section 6).
 - **Clients that do not come back**: `sce_pool_outbox_depth` rising and `sce_pool_outbox_expiries_total`.
 - **A pool over the store that does not keep up**: `sce_pool_queue_depth` near the windows of its queues, and

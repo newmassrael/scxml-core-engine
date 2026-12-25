@@ -192,7 +192,7 @@ pub static POOL_RESTORES: Family = Family {
     kind: Kind::Counter,
     unit: "",
     help: "Sessions the keyed pool restored from their last durable checkpoint, by whether it \
-           was clean; one that was not raises restored in its machine.",
+           was clean; one that was not is of a process that did not save the session.",
     labels: &["checkpoint"],
     buckets: &[],
 };
@@ -552,8 +552,8 @@ label_set! {
     RestoredFrom {
         /// Saved idle or by an orderly stop: the restore raises nothing.
         Clean => "clean",
-        /// Written while the session ran: the restore raises `restored` (SCE_MESH.md section
-        /// 16.7 row 17).
+        /// Written while the session ran: the restore raises `restored` for each source
+        /// SCE_MESH.md section 16.7 row 17 names.
         NotClean => "not_clean",
     }
 }

@@ -6684,6 +6684,32 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// docs/adr/0107, D5 (amended 2026-12-25): a session in memory when another process takes its
+    /// key over restores from a checkpoint that is not clean. It is told `restored` of a client
+    /// over `wss`, whose link acknowledged what the lost run took in, and not of a client over an
+    /// `https` binding the pool accepts, which answers an exchange once a durable checkpoint holds
+    /// what it carried. Red if `Machine::router` tells the router of no such binding.
+    #[test]
+    fn a_takeover_tells_a_session_of_no_loss_from_a_client_over_https() {
+        for (machine, told) in [(ROOMS, 1), (rooms_durable(8, 60_000), 0)] {
+            let (store, clock, probe) =
+                (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+            let (first, _wire) = pool_of(machine, "p1", Arc::new(store.clone()), &clock, &probe);
+            deliver(&first, join("r1", 1));
+            clock.advance(LEASE_TTL_MS + 1);
+            let (second, _wire) = pool_of(machine, "p2", Arc::new(store.clone()), &clock, &probe);
+            deliver(&second, join("r1", 2));
+            assert_eq!(probe.restored.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                lock(&probe.unhandled).len(),
+                told,
+                "{} told of {:?}",
+                machine.peers[0].config.transport,
+                lock(&probe.unhandled)
+            );
+        }
+    }
+
     /// docs/adr/0109, D10: what a session sends a durable client is appended to the client's
     /// outbox by the write that keeps the session's checkpoint, and by no other path: nothing of
     /// it reaches the transport, the checkpoint holds nothing for it, and the outboxes the server

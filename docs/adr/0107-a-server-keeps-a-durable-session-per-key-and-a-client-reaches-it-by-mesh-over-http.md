@@ -12,6 +12,8 @@
 - Amended by: ADR 0112 (D1 to D3): a server program is still each deployment's, its composition root; the adapter
   that serves a generated machine as a keyed pool's session (`sce_rust_mesh::served`) is a part SCE publishes and
   the program composes, given the deployment's policy and host operations (`SessionHost`).
+- Amended 2026-12-25 (D5): a restore tells no `RESTORED` of a client over `https`, whose exchange is answered only once
+  a durable checkpoint holds what it carried. The scenarios of the server suite found it, served by generated machines.
 - Amended by: ADR 0181 (D12): an envelope the client hands back, for a status it does not take in or a failure at the
   transport, comes back with the attempts made to send it, and the core counts on from them toward row 3.
 - Amended by: ADR 0182, in D3: A session of a pool sends to a session of another pool of its store through the store
@@ -205,6 +207,18 @@ What ADR 0045 decided lands as decided, on the Rust host core first:
 - `receipt: durable` on the `https` binding: the server answers an exchange only after the checkpoint that took in
   its envelopes is durable, and the client keeps an envelope until an answered exchange carried it.
 - A restore raises `RESTORED` (§16.7 row 17).
+- (Amended 2026-12-25.) **A restore tells of no loss from a client over `https`.** `RESTORED` says that an envelope
+  may have been taken in after the checkpoint and lost with the process, "which neither side can know" (ADR 0045,
+  section 4: a transport "saw it received"). An `https` server of a machine that checkpoints answers `200` only once a
+  durable checkpoint holds what the exchange carried, under either `receipt:` (SCE_MESH.md section 22.8), so what the
+  process lost was acknowledged to nobody: the client sends it again, or is told that it did not arrive. The dialing
+  side under `receipt: durable` acknowledges in the same way (ADR 0109, D10), and what its server keeps for it is sent
+  again, except to an instance of an open machine, whose restore ends the incarnation its mailbox is kept for (ADR
+  0113, D4). The router is told which bindings do so (`PeerLink::acknowledges_once_durable`,
+  `Router::acknowledges_once_durable`) and a restore asks its one question of them with the others
+  (`Router::loses_nothing_across_a_restore`). Before this, a session taken over from a stopped process was told of a
+  loss that had not happened: a generated machine, whose `error.communication` carries no payload its document can
+  read, took it for the failure of its own send, and ended an order whose reserve had been taken in.
 - **Timers of sessions that are not loaded.** The store keeps, for each saved session, the earliest `due` of its
   waiting delayed sends, written in the same transaction as the saved state. The host core keeps a timer on the least
   of them, loads the session when it comes due and lets its restore arm the send as format 3 already does. A crash

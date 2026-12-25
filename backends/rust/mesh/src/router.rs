@@ -279,6 +279,9 @@ struct Peer {
     /// What it keeps of the peer's stream when the peer sends to it with
     /// durable receipt ([`Router::receive_durably`]).
     durable_in: Option<DurableIn>,
+    /// Whether its binding acknowledges what the peer sends only once a durable checkpoint of
+    /// this machine holds it ([`Router::acknowledges_once_durable`]).
+    acknowledges_once_durable: bool,
     /// The window every envelope to the peer takes a place in, when its binding keeps one
     /// ([`Router::bound_window`]).
     window: Option<Arc<dyn Window>>,
@@ -400,6 +403,9 @@ struct OpenMachine {
     /// Whether its instances send to this machine with durable receipt: each is then judged by
     /// its completion records (docs/adr/0113, D5; [`Router::receive_member`]).
     durable: bool,
+    /// Whether its binding acknowledges what an instance sends only once a durable checkpoint of
+    /// this machine holds it ([`Router::acknowledges_once_durable`]).
+    acknowledges_once_durable: bool,
 }
 
 /// How the keyed pool of a machine bound over the store (docs/adr/0182, D1) keys what it is sent:
@@ -583,6 +589,7 @@ impl Router {
                 config,
                 max_instances,
                 durable: false,
+                acknowledges_once_durable: false,
             },
         );
         Ok(())
@@ -596,10 +603,10 @@ impl Router {
         self.open_of(peer).is_some_and(|open| open.durable)
     }
 
-    /// Whether nothing `source` sends this machine can be lost across a restore of it, so that
-    /// the restore tells it no `restored` (SCE_MESH.md section 16.7, row 17): what this machine
-    /// took in from it after the checkpoint, and lost with the process, reaches it again. Each
-    /// of these routes keeps it:
+    /// Whether nothing `source` sends this machine can be lost across a restore of it with
+    /// neither side told, so that the restore tells it no `restored` (SCE_MESH.md section 16.7,
+    /// row 17): what this machine took in from it after the checkpoint, and lost with the process,
+    /// reaches it again, or was never acknowledged to its sender. Each of these routes keeps it:
     ///
     /// * a binding that receives durably (SCE_MESH.md section 10.11): its sender holds every
     ///   envelope until this machine acknowledges it from a durable checkpoint, and sends it
@@ -612,16 +619,23 @@ impl Router {
     ///   queue of the two, appended by the write that keeps the state that sent it, and deleted
     ///   only once the reader's mark passes it, which it passes only below what a durable
     ///   checkpoint of the receiving session took in, its position written with its effect; so
-    ///   the reader hands the restored session again every row the lost run took in.
+    ///   the reader hands the restored session again every row the lost run took in;
+    /// * a binding that acknowledges only what a durable checkpoint of this machine holds
+    ///   ([`Self::acknowledges_once_durable`]): what was lost was acknowledged to nobody, so its
+    ///   sender sends it again, or is told that it did not arrive.
     ///
     /// Any other route (`receipt: transport`) meets its receipt up to this process, and what
     /// this process took in after the checkpoint is lost with it, its sender not told.
     fn loses_nothing_across_a_restore(&self, source: &str) -> bool {
-        self.peers
-            .get(source)
-            .is_some_and(|bound| bound.durable_in.is_some() || bound.config.causal.is_some())
-            || self.judges_by_records(source)
-            || self.binds_over_store(source)
+        let bound = self.peers.get(source).is_some_and(|bound| {
+            bound.durable_in.is_some()
+                || bound.config.causal.is_some()
+                || bound.acknowledges_once_durable
+        });
+        let open = self
+            .open_of(source)
+            .is_some_and(|open| open.durable || open.acknowledges_once_durable);
+        bound || open || self.binds_over_store(source)
     }
 
     /// The open machine `peer` names an instance of, when it names one.
@@ -696,6 +710,7 @@ impl Router {
                 causal: None,
                 durable_out: None,
                 durable_in: None,
+                acknowledges_once_durable: false,
                 window: None,
             },
         );
@@ -845,6 +860,26 @@ impl Router {
             return Ok(());
         }
         self.durable_peer(peer)?.durable_in = Some(DurableIn::default());
+        Ok(())
+    }
+
+    /// The binding from `peer`, or from each instance of the open machine `peer`, acknowledges by
+    /// its own means, and only what a durable checkpoint of this machine holds: an `https` server
+    /// answers an exchange `200` no sooner, whatever the binding's `receipt:` (SCE_MESH.md section
+    /// 22.8), and an `https` client under `receipt: durable` names no other number in
+    /// `Sce-Mesh-Ack` (section 10.11). What this machine takes in after its last durable checkpoint
+    /// and loses with its process is then known to its sender, so a restore tells of no loss from
+    /// it (section 16.7, row 17). Nothing else of the router changes: no envelope is numbered or
+    /// answered for it.
+    pub fn acknowledges_once_durable(&mut self, peer: &str) -> Result<(), RouterError> {
+        if let Some(open) = self.open.get_mut(peer) {
+            open.acknowledges_once_durable = true;
+            return Ok(());
+        }
+        self.peers
+            .get_mut(peer)
+            .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?
+            .acknowledges_once_durable = true;
         Ok(())
     }
 
@@ -6625,7 +6660,8 @@ mod tests {
     /// binding takes the transport's receipt may have lost what it sent after the checkpoint, so
     /// a restore from one that is not clean tells it `restored`, once, and a clean one tells it
     /// nothing. Red if `Router::loses_nothing_across_a_restore` answers yes for a binding that
-    /// neither receives durably, repairs, judges by records nor is bound over the store.
+    /// neither receives durably, repairs, judges by records, acknowledges once durable nor is
+    /// bound over the store.
     #[test]
     fn a_restore_tells_a_peer_whose_binding_can_lose_what_it_sent() {
         let state = rooms_that_took_in_from_the_store_and_from_hmi();
@@ -6643,5 +6679,49 @@ mod tests {
             Ok(Vec::new()),
             "a clean checkpoint took nothing in after it"
         );
+    }
+
+    /// SCE_MESH.md section 16.7, row 17, and docs/adr/0107, D5 (amended 2026-12-25): a binding
+    /// that acknowledges only what a durable checkpoint holds acknowledged nothing a restore
+    /// loses, so the restore from a checkpoint that is not clean raises no `restored` of its peer,
+    /// nor of an instance of an open machine bound so. Red if
+    /// `Router::loses_nothing_across_a_restore` leaves such a binding out, or
+    /// `Router::acknowledges_once_durable` marks only a peer bound by its name.
+    #[test]
+    fn a_restore_tells_no_loss_of_a_binding_that_acknowledges_once_durable() {
+        let state = rooms_that_took_in_from_the_store_and_from_hmi();
+        let mut rooms = rooms_over_the_store_and_to_hmi();
+        rooms.acknowledges_once_durable("hmi").unwrap();
+        assert_eq!(
+            rooms.restore(&state, &[], 1, false, CLOCKS),
+            Ok(Vec::new()),
+            "what was lost was acknowledged to nobody"
+        );
+        assert_eq!(
+            rooms.acknowledges_once_durable("nobody"),
+            Err(RouterError::UnknownPeer("nobody".to_string()))
+        );
+
+        let instances = |acknowledges: bool| {
+            let mut server = Router::new("rooms", 8, 50).unwrap();
+            server.enable_checkpoints();
+            server
+                .open_machine(
+                    "phone",
+                    PeerConfig {
+                        buffer: None,
+                        responders: Responders::Instance,
+                        ..UNORDERED
+                    },
+                    4,
+                )
+                .unwrap();
+            if acknowledges {
+                server.acknowledges_once_durable("phone").unwrap();
+            }
+            server.loses_nothing_across_a_restore("phone/a1")
+        };
+        assert!(!instances(false), "the transport's receipt can lose it");
+        assert!(instances(true));
     }
 }

@@ -120,6 +120,31 @@ pub enum PeerLink {
     },
 }
 
+impl PeerLink {
+    /// Whether the binding acknowledges what the peer sends a machine that runs as `instances`
+    /// only once a durable checkpoint of the machine holds it (docs/adr/0107, D5;
+    /// [`Router::acknowledges_once_durable`]):
+    ///
+    /// * the accepting side of `https`, which answers an exchange `200` no sooner, under either
+    ///   `receipt:` (SCE_MESH.md section 22.8);
+    /// * the dialing side of `https` under `receipt: durable`, whose `Sce-Mesh-Ack` names no
+    ///   other number (section 10.11), of a machine that is one: the restore of an instance of an
+    ///   open machine ends the incarnation its server keeps a mailbox for, and what waited in it
+    ///   is not sent again (docs/adr/0113, D4).
+    fn acknowledges_once_durable(&self, instances: Instances) -> bool {
+        match self {
+            PeerLink::HttpsAccept { .. } => true,
+            PeerLink::HttpsDial { receipt, .. } => {
+                matches!(receipt, Receipt::Durable { .. }) && instances == Instances::One
+            }
+            PeerLink::WssDial { .. }
+            | PeerLink::WssAccept { .. }
+            | PeerLink::ZenohInbox
+            | PeerLink::Store { .. } => false,
+        }
+    }
+}
+
 /// Which of SCE_MESH.md section 10.11's two receipt guarantees a binding gets: deploy.yaml's
 /// `receipt:` (docs/adr/0109, D10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -513,7 +538,9 @@ impl Machine {
     /// keeps the checkpoint (D2), and read the key of each send with the peer's pool's
     /// [`StoreKeying`] ([`Router::store_machine`]). An open machine whose instances post
     /// to this one under `receipt: durable` makes the router checkpoint and judge each instance's
-    /// requests by their completion records (docs/adr/0113, D5; [`Router::receive_durably`]).
+    /// requests by their completion records (docs/adr/0113, D5; [`Router::receive_durably`]). The
+    /// router is told of each binding that acknowledges only what a durable checkpoint holds, which
+    /// a restore tells of no loss ([`Router::acknowledges_once_durable`]).
     pub fn router(&self) -> Result<Router, ConfigError> {
         let mut router = Router::new(self.name, self.dedup_window, self.gap_timeout_ms)?;
         for peer in self.peers {
@@ -556,6 +583,13 @@ impl Machine {
                     .map_err(|_| ConfigError::BadStorePeer { peer: peer.name })?;
             }
         }
+        for peer in self.peers {
+            if peer.link.acknowledges_once_durable(self.instances) {
+                router
+                    .acknowledges_once_durable(peer.name)
+                    .map_err(|_| ConfigError::BadReceipt { peer: peer.name })?;
+            }
+        }
         for open in self.open_peers {
             router
                 .open_machine(
@@ -566,6 +600,13 @@ impl Machine {
                 .map_err(|_| ConfigError::BadOpenMachine {
                     machine: open.peer.name,
                 })?;
+            if open.peer.link.acknowledges_once_durable(self.instances) {
+                router
+                    .acknowledges_once_durable(open.peer.name)
+                    .map_err(|_| ConfigError::BadOpenMachine {
+                        machine: open.peer.name,
+                    })?;
+            }
             if let PeerLink::HttpsAccept {
                 receipt: Receipt::Durable { .. },
                 ..
@@ -1085,5 +1126,33 @@ mod tests {
             durable_dialer(0).router().err(),
             Some(ConfigError::BadReceipt { peer: "cloud" })
         );
+    }
+
+    /// docs/adr/0107, D5 (amended 2026-12-25): each `https` binding whose acknowledgement waits
+    /// for a durable checkpoint, and no other binding. Red if
+    /// `PeerLink::acknowledges_once_durable` asks an accepting side for `receipt: durable`, which
+    /// answers no exchange sooner without it; if it takes a dialing side under the transport's
+    /// receipt, which acknowledges what it handed its host; or if it takes a dialing instance,
+    /// whose restore ends the incarnation its server keeps the mailbox of.
+    #[test]
+    fn an_https_binding_that_waits_for_a_checkpoint_says_so() {
+        let accepting = HTTPS_SERVER.peers[0].link;
+        assert!(accepting.acknowledges_once_durable(Instances::One));
+
+        let dialing = durable_dialer(4).peers[0].link;
+        assert!(dialing.acknowledges_once_durable(Instances::One));
+        assert!(!dialing.acknowledges_once_durable(Instances::Open));
+        let at_receipt_of_transport = PeerLink::HttpsDial {
+            url: "https://cal.example",
+            authenticator: HttpsAuthenticator::Bearer,
+            hold_ms: 25_000,
+            verify: None,
+            receipt: Receipt::Transport,
+            subscribed: &[],
+        };
+        assert!(!at_receipt_of_transport.acknowledges_once_durable(Instances::One));
+        assert!(!MACHINE.peers[0]
+            .link
+            .acknowledges_once_durable(Instances::One));
     }
 }
