@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A fact of an item (docs/adr/0092; docs/adr/0163, "Amendment (2026-12-25)", A1): a union
+  two of whose cases hold a JSON object of a shape no schema declares, under one name and
+  two depths. Held by `json_fact_told.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="json_fact">
+  <sce:import kind="enum" src="json_fact_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="json_fact_added.scxml" as="Added"/>
+  <sce:import kind="event-schema" src="json_fact_changed.scxml" as="Changed"/>
+  <sce:import kind="event-schema" src="json_fact_dropped.scxml" as="Dropped"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="added" record="Added"/>
+      <sce:case variant="changed" record="Changed"/>
+      <sce:case variant="dropped" record="Dropped"/>
+    </data>
+  </datamodel>
+</scxml>

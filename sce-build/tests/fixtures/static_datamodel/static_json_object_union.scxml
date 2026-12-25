@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15; docs/adr/0163,
+  "Amendment (2026-12-25)", A1): a JSON object of a shape no schema declares in a case of
+  a union, which is where a document reads one out of a page of its journal.
+
+  `fact.told` carries a union two of whose cases hold such an object under one name, two
+  levels deep at most in one and three in the other. The fact is kept whole in `last`;
+  the object of a change is compared with the one `held` holds, counted in `same` where
+  the two are one value, and then taken; and `kept` counts the changes whose object,
+  read back out of `last`, is the one just taken. `fact.said` lifts a text into `last`,
+  or keeps why it is no fact in `why`.
+
+  Expected values are derived from the document and the record, not observed from a
+  backend. scenarios/static_json_object_union.json replays it on every engine that holds
+  the type; every other engine refuses it by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="watching" datamodel="sce-static" name="static_json_object_union">
+  <sce:import kind="enum" src="json_fact_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="json_fact_added.scxml" as="Added"/>
+  <sce:import kind="event-schema" src="json_fact_changed.scxml" as="Changed"/>
+  <sce:import kind="event-schema" src="json_fact_dropped.scxml" as="Dropped"/>
+  <sce:import kind="union" src="json_fact.scxml" as="Fact"/>
+  <sce:import kind="event-schema" src="json_fact_told.scxml" as="Told"/>
+  <sce:import kind="event-schema" src="json_fact_said.scxml" as="Said"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <datamodel>
+    <data id="last" sce:type="optional&lt;union:Fact&gt;" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
+    <data id="held" sce:type="optional&lt;json_object[128, depth 3, members 8]&gt;" expr="null"/>
+    <data id="same" sce:type="uint32" expr="0"/>
+    <data id="kept" sce:type="uint32" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="watching">
+    <transition event="fact.told" type="internal">
+      <assign location="last" expr="_event.data.fact"/>
+      <if cond="_event.data.fact.kind === Kind.changed">
+        <if cond="_event.data.fact.extra === held">
+          <assign location="same" expr="same + 1"/>
+        </if>
+        <assign location="held" expr="_event.data.fact.extra"/>
+      </if>
+      <if cond="last !== null &amp;&amp; last.value.kind === Kind.changed &amp;&amp; last.value.extra === held">
+        <assign location="kept" expr="kept + 1"/>
+      </if>
+    </transition>
+    <transition event="fact.said" type="internal">
+      <sce:lift text="_event.data.text" schema="Fact" location="last" refusal="why"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

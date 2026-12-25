@@ -1,0 +1,57 @@
+{
+  "machine": "static_json_object_union",
+  "about": "A JSON object of a shape no schema declares, in two cases of one union, under one name and two depths (docs/adr/0163, \"Amendment (2026-12-25)\", A1 and A4). `fact.told` carries the union, which `last` takes whole; the object of a change is compared with `held`, counted in `same` where the two are one value, and taken; `kept` counts the changes whose object, read back out of `last`, is the one just taken. The tag says how deep the part under the name may be, wherever the text writes it, on a delivery and on a lift alike; a delivery past it is counted in `errors`, and a lift past it leaves `last` as it was and its refusal in `why`. Expected values are derived from the document and the record, not observed from a backend.",
+  "steps": [
+    { "note": "no fact is known yet",
+      "expect": {"state": "watching", "variables": {"last": null, "why": null, "held": null, "same": 0, "kept": 0, "errors": 0}} },
+
+    { "note": "an item added, its object two levels deep, which is the most that case holds",
+      "event": "fact.told", "data": {"fact": {"kind": "added", "id": 1, "extra": {"a": [1.0]}}},
+      "expect": {"variables": {"last": {"kind": "added", "id": 1, "extra": {"a": [1]}}, "held": null, "same": 0, "kept": 0, "errors": 0}} },
+
+    { "note": "an item added with an object of three levels, which the other case holds and this one does not: the delivery is refused whole",
+      "event": "fact.told", "data": {"fact": {"kind": "added", "id": 1, "extra": {"a": [[1]]}}},
+      "expect": {"variables": {"last": {"kind": "added", "id": 1, "extra": {"a": [1]}}, "held": null, "errors": 1}} },
+
+    { "note": "an item changed, its object three levels deep: the fact is kept, its object taken, and read back out of the fact kept",
+      "event": "fact.told", "data": {"fact": {"kind": "changed", "id": 1, "extra": {"a": [[1]], "b": 2}}},
+      "expect": {"variables": {"last": {"kind": "changed", "id": 1, "extra": {"a": [[1]], "b": 2}}, "held": {"a": [[1]], "b": 2}, "same": 0, "kept": 1, "errors": 1}} },
+
+    { "note": "the same change spelled otherwise, the tag last: its object is the one held",
+      "event": "fact.told", "data": {"fact": {"extra": {"b": 2.0, "a": [[1.0]]}, "id": 1, "kind": "changed"}},
+      "expect": {"variables": {"last": {"kind": "changed", "id": 1, "extra": {"a": [[1]], "b": 2}}, "same": 1, "kept": 2}} },
+
+    { "note": "another change",
+      "event": "fact.told", "data": {"fact": {"kind": "changed", "id": 1, "extra": {"a": [[2]], "b": 2}}},
+      "expect": {"variables": {"held": {"a": [[2]], "b": 2}, "same": 1, "kept": 3, "errors": 1}} },
+
+    { "note": "an item changed with an object of four levels: refused",
+      "event": "fact.told", "data": {"fact": {"kind": "changed", "id": 1, "extra": {"a": [[[1]]]}}},
+      "expect": {"variables": {"held": {"a": [[2]], "b": 2}, "kept": 3, "errors": 2}} },
+
+    { "note": "an item dropped: a fact of no object",
+      "event": "fact.told", "data": {"fact": {"kind": "dropped", "id": 1, "reason": "gone"}},
+      "expect": {"variables": {"last": {"kind": "dropped", "id": 1, "reason": "gone"}, "held": {"a": [[2]], "b": 2}, "same": 1, "kept": 3, "errors": 2}} },
+
+    { "note": "a text of an item added, its tag after its object, three levels deep: the tag says the case, and the case says the depth",
+      "event": "fact.said", "data": {"text": "{\"extra\":{\"a\":[[1]]},\"id\":2,\"kind\":\"added\"}"},
+      "expect": {"variables": {"last": {"kind": "dropped", "id": 1, "reason": "gone"}, "why": {"code": "tooDeep", "path": "/extra/a/0", "bound": 2, "offset": null}, "errors": 2}} },
+
+    { "note": "a text of an item changed, its tag written by an escape after the object",
+      "event": "fact.said", "data": {"text": "{\"extra\":{\"b\":2,\"a\":[[2.0]]},\"id\":2,\"kind\":\"\\u0063hanged\"}"},
+      "expect": {"variables": {"last": {"kind": "changed", "id": 2, "extra": {"a": [[2]], "b": 2}}, "why": null}} },
+
+    { "note": "a text of an item changed, four levels deep",
+      "event": "fact.said", "data": {"text": "{\"extra\":{\"a\":[[[1]]]},\"id\":2,\"kind\":\"changed\"}"},
+      "expect": {"variables": {"last": {"kind": "changed", "id": 2, "extra": {"a": [[2]], "b": 2}}, "why": {"code": "tooDeep", "path": "/extra/a/0/0", "bound": 3, "offset": null}}} },
+
+    { "note": "a text of a kind the union does not declare: no case of it holds an object there, so the object is past the one level a fact has without one",
+      "event": "fact.said", "data": {"text": "{\"kind\":\"moved\",\"id\":2,\"extra\":{\"a\":1}}"},
+      "expect": {"variables": {"why": {"code": "tooDeep", "path": "/extra", "bound": 1, "offset": null}}} },
+
+    { "note": "restored from its saved state, the fact and the object are the values that went in: a change that says the same is counted",
+      "restore": true,
+      "event": "fact.told", "data": {"fact": {"id": 2, "extra": {"b": 2, "a": [[2]]}, "kind": "changed"}},
+      "expect": {"state": "watching", "variables": {"last": {"kind": "changed", "id": 2, "extra": {"a": [[2]], "b": 2}}, "held": {"a": [[2]], "b": 2}, "same": 2, "kept": 4, "errors": 2}} }
+  ]
+}

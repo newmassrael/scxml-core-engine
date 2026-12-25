@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An item was dropped, and why: the record of the case `dropped` of `json_fact.scxml`,
+  the one that holds no JSON object.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_fact_dropped"
+       sce:event-name="fact.dropped">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="reason" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

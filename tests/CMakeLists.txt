@@ -686,7 +686,10 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # static_code_bits) holds both, and C++ refuses it by name as it refuses each.
 # A machine opened with values its opener gives, its maps held over the runs it
 # lends (docs/adr/0206, D3 and D4, static_open_frames), is opened on Rust alone,
-# and the generator refuses its open values for C++ by name (D7).
+# and the generator refuses its open values for C++ by name (D7). A JSON object of a
+# shape no schema declares (docs/adr/0163, "Amendment (2026-12-25)", A5) is held on
+# Rust alone, and C++ refuses it by name wherever a machine holds one
+# (static_json_object, static_json_object_union).
 sce_add_static_scenario_suite(
     TARGET static_datamodel_generated_cpp_test
     SCENARIOS ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/scenarios
@@ -698,6 +701,7 @@ sce_add_static_scenario_suite(
                     static_lift_version static_record_list_rows static_map_record_map
                     static_code_bits
                     static_open_frames
+                    static_json_object static_json_object_union
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which

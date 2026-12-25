@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An item was added, with a JSON object of no schema two levels deep at most: the record
+  of the case `added` of `json_fact.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_fact_added"
+       sce:event-name="fact.added">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="extra" sce:type="json_object[64, depth 2, members 4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

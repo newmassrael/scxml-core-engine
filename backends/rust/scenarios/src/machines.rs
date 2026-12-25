@@ -401,6 +401,8 @@ scenarios! {
     "static_invoke_params" => static_invoke_params_sm::{StaticInvokeParamsPolicy, StaticInvokeParamsPersist};
     "static_invoke_string" => static_invoke_string_sm::{StaticInvokeStringPolicy, StaticInvokeStringPersist};
     "static_invoke_tree" => static_invoke_tree_sm::{StaticInvokeTreePolicy, StaticInvokeTreePersist} @ Manual;
+    "static_json_object" => static_json_object_sm::{StaticJsonObjectPolicy, StaticJsonObjectPersist};
+    "static_json_object_union" => static_json_object_union_sm::{StaticJsonObjectUnionPolicy, StaticJsonObjectUnionPersist};
     "static_lease" => static_lease_sm::{StaticLeasePolicy, StaticLeasePersist} @ Manual + RecordingStaticLeaseActions => static_lease < static_lease_input;
     "static_lift" => static_lift_sm::{StaticLiftPolicy, StaticLiftPersist};
     "static_lift_list" => static_lift_list_sm::{StaticLiftListPolicy, StaticLiftListPersist};
