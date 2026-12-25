@@ -26,3 +26,7 @@ sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sc
 
 sce_gate_run_suite "the forge conformance goldens" \
     cargo test -p sce-build --features cli --test forge_conformance
+
+# The program cargo built beside that test names no path of this machine either
+# ("The generator names no machine" in lib.sh).
+sce_gate_generator_names_no_machine

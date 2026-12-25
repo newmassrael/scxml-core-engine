@@ -400,6 +400,14 @@ name = "configure_plans_are_kept_and_asked_together"
 path = "tests/configure_plans_are_kept_and_asked_together.rs"
 required-features = ["cli"]
 
+# The generator names no path of the machine that built it, asked of the
+# program cargo builds beside this test, so it declares the feature as the
+# target above does.
+[[test]]
+name = "the_generator_names_no_machine_that_built_it"
+path = "tests/the_generator_names_no_machine_that_built_it.rs"
+required-features = ["cli"]
+
 # The CMake module that keeps each plan and asks the rest in batches, driven
 # through a real `cmake` with a copy of sce-codegen, so it declares the feature
 # as the target above does.
