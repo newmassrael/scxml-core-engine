@@ -22218,7 +22218,6 @@ fn render_codec(
                     &plan,
                     imports,
                     &filters::to_pascal_case(m.name.clone()),
-                    &tag_native,
                 )
             });
             match pair {
@@ -31238,6 +31237,31 @@ fn rust_widened(value: &str, from_ty: &str, to_ty: &str) -> String {
         value.to_string()
     } else {
         format!("{to_ty}::from({value})")
+    }
+}
+
+/// The low `width` bits of the Rust expression `tag`, of the unsigned type
+/// `from`, as a number of the unsigned type `to`, which has at least that many
+/// bits: what a flag of `width` bits of a carrier of the type `to` holds of
+/// the tag of a body's arm (docs/adr/0100 §1.2), whose type is the body's own
+/// and may be wider than the carrier. The bits are kept in the tag's type,
+/// which holds each of them, and the number then takes the carrier's: as
+/// [`rust_widened`] gives it one that holds every value of the tag's, and by a
+/// cast, which drops no bit the mask kept, one that does not. A flag that holds
+/// every bit of the tag masks none: the mask would be one of every bit
+/// (`clippy::identity_op`), or a literal the tag's type has no value for.
+/// `tag` binds as tightly as a call.
+fn rust_tag_bits(tag: &str, width: u32, from: &SceType, to: &SceType) -> String {
+    let bits = |ty: &SceType| ty.int_bit_width().unwrap_or(64);
+    let masked = if width >= bits(from) {
+        tag.to_string()
+    } else {
+        format!("{tag} & 0x{:X}", flag_bits(0, width))
+    };
+    if bits(from) > bits(to) {
+        format!("({masked}) as {}", rust_type(to))
+    } else {
+        rust_widened(&masked, rust_type(from), rust_type(to))
     }
 }
 

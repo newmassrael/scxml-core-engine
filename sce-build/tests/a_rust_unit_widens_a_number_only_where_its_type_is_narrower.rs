@@ -11,19 +11,28 @@
 //! every such conversion through `rust_widened` of
 //! `sce-build/src/forge/generator.rs`, which asks the type; here each place is
 //! generated at carriers of 8, 16, 32 and 64 bits.
+//!
+//! The tag a body holds is of the body's own type, so the carrier that takes
+//! its bits may be the narrower of the two: `rust_tag_bits` keeps the flag's
+//! bits in the tag's type and casts what is left. The units of that shape are
+//! compiled and run here as well.
+
+mod common;
 
 use std::path::PathBuf;
+use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain::require_or_skip;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
 /// The unsigned carriers a document may declare, by their bits.
 const WIDTHS: [u32; 4] = [8, 16, 32, 64];
 
-/// The Rust the document `name` generates with its views, where `documents` are
-/// the files beside it, itself among them: each of its files, joined, its
-/// whitespace read as one space so a statement is found however it is laid out.
-fn rust_of(name: &str, documents: &[(&str, String)]) -> String {
+/// The Rust the document `name` generates, with its views where `views`, where
+/// `documents` are the files beside it, itself among them: each of its files,
+/// joined.
+fn generated(name: &str, documents: &[(&str, String)], views: bool) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir: PathBuf = std::env::temp_dir().join(format!(
@@ -46,19 +55,27 @@ fn rust_of(name: &str, documents: &[(&str, String)]) -> String {
         Language::Rust,
         &dir,
         &ForgeCompileOptions {
-            views: true,
+            views,
             ..ForgeCompileOptions::default()
         },
     );
     let _ = std::fs::remove_dir_all(&dir);
-    let code = generated
+    generated
         .unwrap_or_else(|e| panic!("{name} generates for Rust: {e}\n{source}"))
         .files
         .into_iter()
         .map(|(_, code)| code)
         .collect::<Vec<_>>()
-        .join("\n");
-    code.split_whitespace().collect::<Vec<_>>().join(" ")
+        .join("\n")
+}
+
+/// [`generated`] with its views, its whitespace read as one space so a
+/// statement is found however it is laid out.
+fn rust_of(name: &str, documents: &[(&str, String)]) -> String {
+    generated(name, documents, true)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `value` of the unsigned type of `from` bits as the unit holds it in the
@@ -254,13 +271,10 @@ fn a_kind_that_is_a_flag_of_every_bit_is_its_carrier() {
     }
 }
 
-/// The tag a catch-all body holds, a byte, fills a flag of its parent's carrier
-/// in the carrier's type.
-///
-/// Turns red where `derive_parent_tag` of `rust_source.rs` converts the tag
-/// without asking the carrier's type.
-#[test]
-fn a_parents_carrier_takes_the_tag_of_its_body_in_its_type() {
+/// The documents of a body whose variant has a catch-all, `w_child`, and of its
+/// arms: its tag is a field of its own of `tag` bits, or, where that is none, a
+/// byte its caller hands it.
+fn body_documents(tag: Option<u32>) -> Vec<(&'static str, String)> {
     let leaf = |name: &str| {
         codec(
             name,
@@ -268,89 +282,336 @@ fn a_parents_carrier_takes_the_tag_of_its_body_in_its_type() {
             r#"<sce:field id="payload" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
         )
     };
+    let (kind, tagged) = match tag {
+        Some(bits) => (
+            format!(
+                r#"<sce:field id="kind" sce:type="uint{bits}" sce:byte="0" sce:bit-size="{bits}"/>"#
+            ),
+            r#" tag="kind""#,
+        ),
+        None => (String::new(), ""),
+    };
     let child = codec(
         "w_child",
         r#"<sce:import src="w_near.scxml" kind="codec" as="w_near"/>
   <sce:import src="w_far.scxml" kind="codec" as="w_far"/>"#,
-        r#"<sce:variant>
+        &format!(
+            r#"{kind}
+    <sce:variant{tagged}>
       <sce:arm value="0x00" type="w_near"/>
       <sce:arm value="0x01" type="w_far" default="true"/>
       <sce:default type="w_near"/>
-    </sce:variant>"#,
+    </sce:variant>"#
+        ),
     );
-    for bits in WIDTHS {
-        let parent = codec(
-            "w_parent",
-            r#"<sce:import src="w_child.scxml" kind="codec" as="w_child">
+    vec![
+        ("w_near", leaf("w_near")),
+        ("w_far", leaf("w_far")),
+        ("w_child", child),
+    ]
+}
+
+/// The import of `w_child` that dispatches it on `head.pick`.
+const DISPATCHED: &str = r#"<sce:import src="w_child.scxml" kind="codec" as="w_child">
     <sce:variant-dispatch flag="head.pick"/>
-  </sce:import>"#,
-            &format!(
-                r#"<sce:flags id="head" sce:type="uint{bits}" sce:byte="0" sce:bit-size="{bits}">
-      <sce:flag name="low" bit="0" width="3"/>
-      <sce:flag name="pick" bit="5" width="2"/>
+  </sce:import>"#;
+
+/// A codec `name` of a carrier of `bits` bits, whose flag `pick` is `width`
+/// bits from `bit`, that embeds `w_child` after it.
+fn embedding(name: &str, bits: u32, bit: u32, width: u32) -> String {
+    codec(
+        name,
+        DISPATCHED,
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint{bits}" sce:byte="0" sce:bit-size="{bits}">
+      <sce:flag name="pick" bit="{bit}" width="{width}"/>
     </sce:flags>
     <sce:embed id="body" type="w_child" sce:byte="{}"/>"#,
-                bits / 8
-            ),
-        );
-        let code = rust_of(
-            "w_parent",
-            &[
-                ("w_near", leaf("w_near")),
-                ("w_far", leaf("w_far")),
-                ("w_child", child.clone()),
-                ("w_parent", parent),
-            ],
-        );
-        assert_prints(
-            &code,
-            &format!(
-                "WChildVariantForm::Default {{ tag, .. }} => {} & 0x3",
-                widened("tag.get()", 8, bits)
-            ),
-            &format!("a parent whose carrier has {bits} bits"),
-        );
+            bits / 8
+        ),
+    )
+}
+
+/// A codec `name` whose variant holds `w_child` at an arm and at the default
+/// arm, its tag the flag `sel` of a carrier of `bits` bits and `pick`, two
+/// bits outside that tag.
+fn at_an_arm(name: &str, bits: u32) -> String {
+    codec(
+        name,
+        &format!(
+            r#"<sce:import src="w_near.scxml" kind="codec" as="w_near"/>
+  {DISPATCHED}"#
+        ),
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint{bits}" sce:byte="0" sce:bit-size="{bits}">
+      <sce:flag name="sel" bit="0" width="2"/>
+      <sce:flag name="pick" bit="5" width="2"/>
+    </sce:flags>
+    <sce:variant tag="head.sel">
+      <sce:arm value="0x0" type="w_near" default="true"/>
+      <sce:arm value="0x1" type="w_child"/>
+      <sce:default type="w_child"/>
+    </sce:variant>"#
+        ),
+    )
+}
+
+/// A codec `name` whose variant's tag is a carrier of `bits` bits without its
+/// flag `last`, and whose default arm holds `w_child`, dispatched on `pick`,
+/// two bits inside that tag.
+fn inside_the_tag(name: &str, bits: u32) -> String {
+    codec(
+        name,
+        &format!(
+            r#"<sce:import src="w_near.scxml" kind="codec" as="w_near"/>
+  {DISPATCHED}"#
+        ),
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint{bits}" sce:byte="0" sce:bit-size="{bits}">
+      <sce:flag name="id" bit="0" width="5"/>
+      <sce:flag name="pick" bit="5" width="2"/>
+      <sce:flag name="last" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="head" tag-except="head.last">
+      <sce:arm value="0x21" type="w_near" default="true"/>
+      <sce:default type="w_child"/>
+    </sce:variant>"#
+        ),
+    )
+}
+
+/// The Rust of the codec `w_parent` of the text `parent`, whose body's tag is
+/// `tag` ([`body_documents`]).
+fn rust_of_a_parent(tag: Option<u32>, parent: String) -> String {
+    let mut documents = body_documents(tag);
+    documents.push(("w_parent", parent));
+    rust_of("w_parent", &documents)
+}
+
+/// Every type the tag of a body may have, with its bits: a byte its caller
+/// hands it, and a field of its own.
+fn tags() -> impl Iterator<Item = (Option<u32>, u32)> {
+    std::iter::once((None, 8)).chain(WIDTHS.map(|bits| (Some(bits), bits)))
+}
+
+/// `tag`, a number of `held` bits, as a carrier of `bits` bits takes two of
+/// them: masked in the tag's type, then of the carrier's.
+fn two_bits_of(tag: &str, held: u32, bits: u32) -> String {
+    use std::cmp::Ordering;
+    match held.cmp(&bits) {
+        Ordering::Less => format!("u{bits}::from({tag} & 0x3)"),
+        Ordering::Equal => format!("{tag} & 0x3"),
+        Ordering::Greater => format!("({tag} & 0x3) as u{bits}"),
     }
 }
 
-/// A flag of every bit of its carrier takes the tag as it stands: no mask of
-/// every bit (`clippy::identity_op`).
+/// The tag a catch-all body holds, of its own type, fills a flag of its
+/// parent's carrier in the carrier's type, narrower, equal or wider: the bits
+/// the flag takes are kept in the tag's type, and a carrier the tag is wider
+/// than takes them by a cast, since no conversion that loses nothing is there.
 ///
-/// Turns red where `derive_parent_tag` of `rust_source.rs` masks the tag by the
-/// bits of a flag that leaves out none of its carrier's.
+/// Turns red where `rust_tag_bits` of `generator.rs`, which `derive_parent_tag`
+/// of `rust_source.rs` prints the tag through, converts it without asking which
+/// type is the wider, or masks it in the carrier's.
 #[test]
-fn a_flag_that_is_its_carrier_takes_the_tag_of_its_body_unmasked() {
-    let leaf = codec(
-        "w_near",
-        "",
-        r#"<sce:field id="payload" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
+fn a_parents_carrier_takes_the_bits_of_its_bodys_tag_in_its_type() {
+    for (tag, held) in tags() {
+        for bits in WIDTHS {
+            let code = rust_of_a_parent(tag, embedding("w_parent", bits, 5, 2));
+            assert_prints(
+                &code,
+                &format!(
+                    "WChildVariantForm::Default {{ tag, .. }} => {} }}",
+                    two_bits_of("tag.get()", held, bits)
+                ),
+                &format!("a carrier of {bits} bits above a tag of {held}"),
+            );
+        }
+    }
+}
+
+/// A flag of every bit of its carrier takes a tag no wider than the carrier as
+/// it stands, with no mask of every bit (`clippy::identity_op`) and none the
+/// tag's type has no value for, and of a wider tag the carrier's bits.
+///
+/// Turns red where `rust_tag_bits` of `generator.rs` masks a tag by a flag
+/// that leaves out none of its bits, or masks none of a wider one.
+#[test]
+fn a_flag_that_is_its_carrier_takes_the_tag_of_its_body_whole() {
+    for (tag, held) in tags() {
+        for bits in WIDTHS {
+            let code = rust_of_a_parent(tag, embedding("w_parent", bits, 0, bits));
+            let taken = if held > bits {
+                let every = u64::MAX >> (64 - bits);
+                format!("(tag.get() & 0x{every:X}) as u{bits}")
+            } else {
+                widened("tag.get()", held, bits)
+            };
+            assert_prints(
+                &code,
+                &format!("WChildVariantForm::Default {{ tag, .. }} => {taken} }}"),
+                &format!("a flag that is its carrier of {bits} bits above a tag of {held}"),
+            );
+        }
+    }
+}
+
+/// The body of an arm fills a flag outside the variant's tag as an embedded one
+/// does.
+///
+/// Turns red where `arm_dispatch_term` of `rust_source.rs` converts the tag of
+/// the arm's body without asking which type is the wider.
+#[test]
+fn a_carrier_takes_the_bits_of_the_tag_of_an_arms_body_in_its_type() {
+    for (tag, held) in tags() {
+        for bits in WIDTHS {
+            let code = rust_of_a_parent(tag, at_an_arm("w_parent", bits));
+            assert_prints(
+                &code,
+                &format!(
+                    "WParentVariantForm::WChild(_b) => Some({})",
+                    two_bits_of("super::w_child::WChildWire::tag_of(_b)", held, bits)
+                ),
+                &format!("a carrier of {bits} bits beside an arm's tag of {held}"),
+            );
+        }
+    }
+}
+
+/// A default arm whose body is handed bits of the tag compares the tag of the
+/// arm its body holds, whole, with those bits, in the wider of the two types.
+///
+/// Turns red where `default_pair_item` of `rust_source.rs` converts the body's
+/// tag without asking which type is the wider, or masks it.
+#[test]
+fn a_default_arms_pair_compares_its_bodys_whole_tag_in_the_wider_type() {
+    for (tag, held) in tags() {
+        for bits in WIDTHS {
+            let code = rust_of_a_parent(tag, inside_the_tag("w_parent", bits));
+            let wide = held.max(bits);
+            assert_prints(
+                &code,
+                &format!(
+                    "if {} == {} {{",
+                    widened("super::w_child::WChildWire::tag_of(&body)", held, wide),
+                    if bits == wide {
+                        "(tag.get() >> 5) & 0x3".to_string()
+                    } else {
+                        format!("u{wide}::from((tag.get() >> 5) & 0x3)")
+                    }
+                ),
+                &format!("a tag of {bits} bits that holds a body whose tag has {held}"),
+            );
+        }
+    }
+}
+
+/// Codecs whose body's tag has sixteen bits and their own carrier eight compile
+/// as a consumer compiles them, and write of the body's tag what the flag
+/// holds: its low bits, whatever the bits above them are. The body says the
+/// flag, so a frame whose flag is another number is written with the body's; an
+/// arm of another body leaves the flag as the value has it. A default arm that
+/// is handed bits of the tag holds a body whose whole tag is those bits, and
+/// none whose tag has them for its low bits and is another number.
+///
+/// Turns red where a site prints the conversion of a `u16` to a `u8` that
+/// `rustc` has none of, where `rust_tag_bits` of `generator.rs` casts what it
+/// did not mask, or where `default_pair_item` of `rust_source.rs` masks the
+/// body's tag.
+#[test]
+fn a_rust_carrier_narrower_than_its_bodys_tag_holds_the_low_bits_of_it() {
+    let Some(rustc) = require_or_skip("rustc", "compile and run the Rust codecs of a wide tag")
+    else {
+        return;
+    };
+    let mut documents = body_documents(Some(16));
+    documents.push(("w_embed", embedding("w_embed", 8, 5, 2)));
+    documents.push(("w_arm", at_an_arm("w_arm", 8)));
+    documents.push(("w_pair", inside_the_tag("w_pair", 8)));
+    let mut program = String::new();
+    for (name, _) in &documents {
+        let code = generated(name, &documents, false);
+        program += &format!("#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}\n");
+    }
+    program += r#"
+use ::sce_forge_runtime::codec::{SceCursor, VecSink};
+
+/// What the encode of the value a decode reads from `frame` writes.
+macro_rules! rewritten {
+    ($codec:path, $frame:expr) => {{
+        let frame: &[u8] = &$frame;
+        let value = <$codec>::decode(&mut SceCursor::new(frame)).expect("the frame decodes");
+        let mut out = Vec::new();
+        assert!(value.encode(&mut VecSink::new(&mut out)).is_ok(), "{frame:02x?} encodes");
+        out
+    }};
+}
+
+/// The body whose tag is `kind`.
+fn body(kind: u16) -> w_child::WChild {
+    let [high, low] = kind.to_be_bytes();
+    w_child::WChild::decode(&mut SceCursor::new(&[high, low, 0x09])).expect("a body")
+}
+
+fn main() {
+    // The flag is the low two bits of the tag: of one no arm names, of the arm
+    // 0x01, and of tags whose bits above them are all set.
+    for frame in [
+        [0x40, 0x01, 0x02, 0x09],
+        [0x20, 0x00, 0x01, 0x09],
+        [0x60, 0xFF, 0xFF, 0x09],
+        [0x00, 0xFF, 0xFC, 0x09],
+    ] {
+        assert_eq!(rewritten!(w_embed::WEmbed, frame), frame);
+    }
+    // A flag that is not the one the body says is written as the body says it.
+    assert_eq!(
+        rewritten!(w_embed::WEmbed, [0x00, 0x01, 0x02, 0x09]),
+        [0x40, 0x01, 0x02, 0x09]
     );
-    let child = codec(
-        "w_child",
-        r#"<sce:import src="w_near.scxml" kind="codec" as="w_near"/>"#,
-        r#"<sce:variant>
-      <sce:arm value="0x00" type="w_near" default="true"/>
-      <sce:default type="w_near"/>
-    </sce:variant>"#,
+
+    // The arm 0x1 and the default arm hold the body, and the arm 0x0 another,
+    // beside which the flag is the value's own.
+    for frame in [[0x41, 0x01, 0x02, 0x09], [0x63, 0x01, 0x03, 0x09]] {
+        assert_eq!(rewritten!(w_arm::WArm, frame), frame);
+    }
+    assert_eq!(rewritten!(w_arm::WArm, [0x60, 0x09]), [0x60, 0x09]);
+
+    // The tag 0x42 names the arm 2 of its body, and the flag beside the tag is
+    // the value's own.
+    let frame = [0xC2, 0x00, 0x02, 0x09];
+    assert_eq!(rewritten!(w_pair::WPair, frame), frame);
+    let tag = w_pair::WPairUnknownTag::new(0x42).expect("no arm names 0x42");
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0002)).is_some());
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0003)).is_none());
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0102)).is_none());
+}
+"#;
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    std::fs::write(dir.path().join("main.rs"), &program).expect("write the program");
+    let run = |command: &mut Command, what: &str| {
+        let out = command
+            .current_dir(dir.path())
+            .output()
+            .unwrap_or_else(|e| panic!("run {what}: {e}"));
+        assert!(
+            out.status.success(),
+            "{what} failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(
+        Command::new(rustc)
+            .args(["--edition", "2021", "main.rs", "-o", "driver"])
+            .args(common::rust_runtime::rustc_flags(
+                &dir.path().join("runtime"),
+            )),
+        "rustc",
     );
-    let parent = codec(
-        "w_parent",
-        r#"<sce:import src="w_child.scxml" kind="codec" as="w_child">
-    <sce:variant-dispatch flag="head.pick"/>
-  </sce:import>"#,
-        r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
-      <sce:flag name="pick" bit="0" width="8"/>
-    </sce:flags>
-    <sce:embed id="body" type="w_child" sce:byte="1"/>"#,
-    );
-    let code = rust_of(
-        "w_parent",
-        &[("w_near", leaf), ("w_child", child), ("w_parent", parent)],
-    );
-    assert_prints(
-        &code,
-        "WChildVariantForm::Default { tag, .. } => tag.get() }",
-        "a parent whose flag is its carrier",
+    run(
+        &mut Command::new(dir.path().join("driver")),
+        "the Rust driver",
     );
 }
 

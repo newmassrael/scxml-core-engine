@@ -248,15 +248,20 @@ pub(super) fn held_default<'p, 'm>(plan: &'p EncodePlan<'m>) -> Option<&'p ArmDi
 }
 
 /// The item that defines the default arm's pair of the codec `struct_name`
-/// ([`held_default`]), whose tag is of the type `tag_ty`: private fields, read
-/// by `tag` and `body`, built by `new`, which refuses a body whose arm is not
-/// the one the bits of the tag name. The forms of the codec build it from what
-/// a read or another form of the value already holds, inside this module.
+/// ([`held_default`]): private fields, read by `tag` and `body`, built by
+/// `new`, which refuses a body whose arm is not the one the bits of the tag
+/// name. The forms of the codec build it from what a read or another form of
+/// the value already holds, inside this module.
+///
+/// The tag of the arm the body holds is compared whole, not masked to the
+/// flag's bits as a carrier takes it ([`rust_tag_bits`]): a catch-all that holds
+/// a tag past those bits is not the arm they name, and a mask would say it is.
+/// The two numbers are of the types of two codecs' tags, either of which may be
+/// the wider, and are compared in that one.
 pub(super) fn default_pair_item(
     plan: &EncodePlan<'_>,
     imports: &[ImportContext],
     struct_name: &str,
-    tag_ty: &str,
 ) -> Option<String> {
     let dispatch = held_default(plan)?;
     let import = imports.iter().find(|i| i.alias == dispatch.codec)?;
@@ -265,17 +270,17 @@ pub(super) fn default_pair_item(
     let body_source = format!("{}::{}Form", import.module, import.type_name);
     let body_wire = format!("{}::{}", import.module, wire_name(&import.type_name));
     let flag = dispatch.flag;
-    let mask = flag_bits(0, flag.width);
-    let named = if flag.bit == 0 {
-        format!("tag.get() & 0x{mask:X}")
+    let (own, held) = (codec_totality::tag_type(plan.model), body_tag(import));
+    let (own_ty, held_ty) = (rust_type(&own), rust_type(&held));
+    let compared_ty = if held.int_bit_width() > own.int_bit_width() {
+        held_ty
     } else {
-        format!("(tag.get() >> {}) & 0x{mask:X}", flag.bit)
+        own_ty
     };
-    let said = rust_widened(
-        &format!("{body_wire}::tag_of(&body)"),
-        rust_type(&body_tag(import)),
-        tag_ty,
-    );
+    let mask = format!("0x{:X}", flag_bits(0, flag.width));
+    let named = rust_bit_extract("tag.get()", flag.bit, flag.width, &mask, own_ty, own_ty);
+    let named = rust_widened(&named, own_ty, compared_ty);
+    let said = rust_widened(&format!("{body_wire}::tag_of(&body)"), held_ty, compared_ty);
     let derives = crate::rust_derive_policy::RustDeriveCategory::CodecVariantEnum.derives_attr();
     Some(format!(
         "/// The default arm of `{struct_name}`: a tag no arm names and the body it\n\
@@ -8642,16 +8647,14 @@ impl<'a> Plan<'a> {
                 .find(|i| i.alias == term.codec)
                 .expect("the plan names an embedded codec the codec imports");
             let embed = term.body;
-            // The tag a body holds, a mask of every bit of the carrier left out
-            // (clippy::identity_op).
-            let every = flag_bits(0, planned.carrier.sce_type.int_bit_width().unwrap_or(64));
+            // The bits of the tag a body holds that the flag takes.
             let held = |tag: &str| {
-                let tag = rust_widened(tag, rust_type(&body_tag(import)), &ty);
-                if term.mask == every {
-                    tag
-                } else {
-                    format!("{tag} & 0x{:X}", term.mask)
-                }
+                rust_tag_bits(
+                    tag,
+                    term.mask.count_ones(),
+                    &body_tag(import),
+                    &planned.carrier.sce_type,
+                )
             };
             let enum_path = format!("{}::{}VariantForm", import.module, import.type_name);
             // An arm the embedded codec compiles under a build feature has no
@@ -8711,7 +8714,7 @@ impl<'a> Plan<'a> {
         // tag (docs/adr/0100 §1.2) fills the flag from the arm its body holds
         // where the value holds that arm, and nothing where it holds another,
         // so with one the flag is a number only some values say.
-        let arm_term = self.arm_dispatch_term(field, flag, &ty);
+        let arm_term = self.arm_dispatch_term(field, flag);
         let optional = unsaid || arm_term.is_some();
         if optional && !unsaid {
             terms = terms
@@ -8810,7 +8813,7 @@ impl<'a> Plan<'a> {
     /// flag's width where the value holds such an arm and `None` where it holds
     /// another; `None` where no arm dispatches the flag. Read from the plan's
     /// `arm_dispatches` alone.
-    fn arm_dispatch_term(&self, field: &str, flag: &str, ty: &str) -> Option<String> {
+    fn arm_dispatch_term(&self, field: &str, flag: &str) -> Option<String> {
         let sites: Vec<&ArmDispatch<'_>> = self
             .encode
             .arm_dispatches
@@ -8818,10 +8821,7 @@ impl<'a> Plan<'a> {
             .filter(|d| d.carrier.id == field && d.flag.name == flag)
             .filter(|d| d.bits == DispatchBits::Derived)
             .collect();
-        if sites.is_empty() {
-            return None;
-        }
-        let width = sites[0].flag.width;
+        let (carrier, width) = sites.first().map(|d| (d.carrier, d.flag.width))?;
         let held = |arm: &Arm| {
             sites.iter().any(|d| match d.site {
                 UseSite::Arm { tag } => arm.value == Some(tag),
@@ -8829,23 +8829,12 @@ impl<'a> Plan<'a> {
                 UseSite::Embed { .. } => false,
             })
         };
-        // The tag of the body's arm, masked to the flag's bits where its type
-        // holds more and widened to the carrier's type.
+        // The bits of the tag of the body's arm that the flag takes.
         let bits = |arm: &Arm, body: &str| {
             let tag = format!("{}::tag_of({body})", arm.child.type_name);
-            let masked = if arm
-                .child
-                .tag
-                .int_bit_width()
-                .is_some_and(|held| width >= held)
-            {
-                tag
-            } else {
-                format!("{tag} & 0x{:X}", flag_bits(0, width))
-            };
             format!(
                 "Some({})",
-                rust_widened(&masked, rust_type(&arm.child.tag), ty)
+                rust_tag_bits(&tag, width, &arm.child.tag, &carrier.sce_type)
             )
         };
         // In the entry of an arm (docs/adr/0171) the arm is the entry's, and
