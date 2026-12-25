@@ -230,7 +230,7 @@ fn the_reads_lower_at_any_depth() {
             "for cells in ev.grid.clone()",
             "for n in cells.clone()",
             "sce_forge_runtime::algorithm::checked::at_ref(&ev.items, i as i128)?.tags",
-            "sce_forge_runtime::algorithm::checked::at(sce_forge_runtime::algorithm::checked::at_ref(&ev.grid, 1)?, 0)?",
+            "sce_forge_runtime::algorithm::checked::at(sce_forge_runtime::algorithm::checked::at_ref(&ev.grid, 1)?.as_slice(), 0)?",
             "sce_forge_runtime::algorithm::checked::at(&ev.maybe, 0)?",
         ],
     );

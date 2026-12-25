@@ -8364,28 +8364,27 @@ impl StaticTarget for RustTarget<'_> {
         list: &crate::forge::composed_lowering::Held,
         index: &str,
     ) -> Option<crate::forge::composed_lowering::Held> {
+        let slice = crate::forge::expr::rust_list_slice(
+            crate::forge::expr::rust_tree::RustExpr::atom(list.text.as_str()),
+            list.by_reference,
+        );
         Some(crate::forge::composed_lowering::Held::reference(format!(
-            "sce_forge_runtime::algorithm::at_ref({}, {index})?",
-            list.borrowed()
+            "sce_forge_runtime::algorithm::at_ref({slice}, {index})?"
         )))
     }
-    // The outer element is a reference already, so a list of lists is read
-    // through it as it is, and a list a field of it holds through a borrow of
-    // the field.
+    // The outer element is a reference already, so a list of lists is that
+    // reference, and a list a field of it holds is the place the field is.
     fn element_within(
         &self,
         outer: &crate::forge::composed_lowering::Held,
         fields: &str,
         index: &str,
     ) -> Option<crate::forge::composed_lowering::Held> {
-        let list = if fields.is_empty() {
-            outer.borrowed()
+        if fields.is_empty() {
+            self.element_at(outer, index)
         } else {
-            format!("&{}{fields}", outer.text)
-        };
-        Some(crate::forge::composed_lowering::Held::reference(format!(
-            "sce_forge_runtime::algorithm::at_ref({list}, {index})?"
-        )))
+            self.element_at(&outer.part(format!("{}{fields}", outer.text)), index)
+        }
     }
     // A field of the present record of an optional one, written through the
     // runtime's `proven_mut` of a borrow of the optional: the record stays where it

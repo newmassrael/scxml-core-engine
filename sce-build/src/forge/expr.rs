@@ -15934,10 +15934,10 @@ fn rust_present_by_reference(ty: InferredType) -> bool {
     )
 }
 
-/// The list `left` an index reads, as the reference `at` and `at_ref` take: a
-/// borrow of the list, or, for a list that is itself an element read by
-/// reference ([`RustElement::Operand`]) or the present value of an optional
-/// list ([`rust_present_by_reference`]), that reference.
+/// The list `left` an index reads, as the slice `at` and `at_ref` take
+/// ([`rust_list_slice`]). A list that is itself an element read by reference
+/// ([`RustElement::Operand`]), and the present value of an optional list
+/// ([`rust_present_by_reference`]), are the reference a call answers.
 fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
     let emitted = emit_rust(left, InferredType::Unknown)?;
     let element = matches!(
@@ -15952,11 +15952,25 @@ fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
         optional_form(left),
         Some(OptionalForm::Proven { subject }) if rust_present_by_reference(subject.ty)
     );
-    Ok(if element || present {
-        emitted
+    Ok(rust_list_slice(emitted, element || present))
+}
+
+/// `list` as the slice of its elements a runtime function takes: the borrow of
+/// the place that holds the list, or, of a reference to it a call answers
+/// (`answered`), the slice asked for by name.
+///
+/// The call is generic over the list it answers (`proven_ref`, `at_ref`), and
+/// is not handed to a slice parameter as it is: the slice expected of it is
+/// then read as that list by a compiler as old as the ones generated Rust is
+/// built with, which refuses the call (E0308 with Rust 1.88, whose list may
+/// not be the unsized `[_]`). What a method is called on is typed by the call's
+/// own argument alone, whatever the compiler.
+pub(crate) fn rust_list_slice(list: RustExpr, answered: bool) -> RustExpr {
+    if answered {
+        list.method("as_slice", Vec::new())
     } else {
-        emitted.prefixed(RustUnOp::Ref)
-    })
+        list.prefixed(RustUnOp::Ref)
+    }
 }
 
 /// A `string` value a Rust function returns, in the `String` its signature
@@ -26365,7 +26379,55 @@ mod tests {
         assert_eq!(
             rust("spare.value[0]", int(false, 8)),
             "sce_forge_runtime::algorithm::checked::at(\
-             sce_forge_runtime::optional::proven_ref(&spare), 0)?"
+             sce_forge_runtime::optional::proven_ref(&spare).as_slice(), 0)?"
+        );
+    }
+
+    /// A list of lists is read at two indices by two calls, the inner of which
+    /// answers a reference to the list the outer reads. The outer takes a slice,
+    /// and the list is asked for its own by name, in a body that hands the
+    /// failure of a read on and in one that has none: handed as it is, the slice
+    /// expected of the inner call is read as the list it answers by a compiler as
+    /// old as Rust 1.88, which refuses it (E0308). Turns red if `rust_list_slice`
+    /// prints the reference alone.
+    #[test]
+    fn rust_indexes_a_list_a_call_answers_through_its_own_slice() {
+        use crate::forge::value_path::Place;
+        use crate::forge::value_type::{Bound, ValueType};
+        let list = |elem: ValueType| ValueType::List {
+            elem: Box::new(elem),
+            max: Bound::of(4),
+        };
+        let mut ctx = TypeCtx::new();
+        // An index is typed by the value its list's name holds.
+        ctx.insert_value(
+            "grid",
+            Place::of(list(list(ValueType::Scalar(
+                crate::forge::model::SceType::Uint8,
+            )))),
+        );
+        let rust = |ctx: &TypeCtx<'_>| {
+            transpile_into(
+                "grid[1][0]",
+                ExprTarget::Rust,
+                ctx,
+                &empty_renames(),
+                int(false, 8),
+            )
+            .expect("an element of an element lowers for Rust")
+        };
+        ctx.integers_proven = true;
+        assert_eq!(
+            rust(&ctx),
+            "sce_forge_runtime::algorithm::proven::at(\
+             sce_forge_runtime::algorithm::proven::at_ref(&grid, 1).as_slice(), 0)"
+        );
+        ctx.integers_proven = false;
+        ctx.receives_failures = true;
+        assert_eq!(
+            rust(&ctx),
+            "sce_forge_runtime::algorithm::checked::at(\
+             sce_forge_runtime::algorithm::checked::at_ref(&grid, 1)?.as_slice(), 0)?"
         );
     }
 

@@ -195,7 +195,7 @@ fn c11_writes_the_element_only_when_no_failure_was_recorded() {
 //    in the inner one as written, so an index outside either list fails the copy.
 
 /// Pinned by `RustTarget::element_within`: the outer element is a reference, a
-/// list of lists read through it as it is and a field's list through a borrow.
+/// list of lists read through its slice and a field's list through a borrow.
 #[test]
 fn rust_reads_each_index_in_turn_through_the_outer_reference() {
     holds(
@@ -204,7 +204,87 @@ fn rust_reads_each_index_in_turn_through_the_outer_reference() {
             "self.v_picked = sce_forge_runtime::algorithm::at_ref(&sce_forge_runtime::algorithm::at_ref(\
              &ev.groups, ev.at)?.shapes, ev.inner)?.clone();",
             "self.v_picked = sce_forge_runtime::algorithm::at_ref(sce_forge_runtime::algorithm::at_ref(\
-             &ev.rows, ev.at)?, ev.inner)?.clone();",
+             &ev.rows, ev.at)?.as_slice(), ev.inner)?.clone();",
+        ],
+    );
+}
+
+/// A union taken whole from an element of a list that may be absent, where a test
+/// proves the list present: the runtime's proven read answers a reference to the
+/// list, which is read by its slice, asked for by name, as every index of an
+/// expression reads one (`rust_list_slice`, `sce-build/src/forge/expr.rs`).
+///
+/// Turns red where `RustTarget::element_at` hands the reference to the read as it
+/// is, whose type Rust 1.88 reads from the slice expected of it (E0308).
+#[test]
+fn rust_reads_an_element_of_a_present_list_through_its_slice() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel");
+    let dir = tempfile::tempdir().expect("tempdir");
+    for sibling in [
+        "enum_shape_kind.scxml",
+        "shape_radius.scxml",
+        "shape_rect.scxml",
+        "shape_label.scxml",
+        "shape_path.scxml",
+        "union_shape.scxml",
+    ] {
+        std::fs::copy(fixtures.join(sibling), dir.path().join(sibling)).expect("copy a sibling");
+    }
+    let schema = std::fs::read_to_string(fixtures.join("event_shapes_picked.scxml"))
+        .expect("read the schema of the shapes to pick from");
+    let list = "list&lt;union:Shape&gt;[3]";
+    assert!(
+        schema.contains(list),
+        "the schema holds the list:\n{schema}"
+    );
+    std::fs::write(
+        dir.path().join("event_shapes_picked.scxml"),
+        schema.replace(list, &format!("optional&lt;{list}&gt;")),
+    )
+    .expect("write the schema whose list may be absent");
+    let path = dir.path().join("present_shapes.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="present_shapes">
+  <sce:import kind="enum" src="enum_shape_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="shape_radius.scxml" as="Radius"/>
+  <sce:import kind="event-schema" src="shape_rect.scxml" as="Rect"/>
+  <sce:import kind="event-schema" src="shape_label.scxml" as="Label"/>
+  <sce:import kind="event-schema" src="shape_path.scxml" as="Path"/>
+  <sce:import kind="union" src="union_shape.scxml" as="Shape"/>
+  <sce:import kind="event-schema" src="event_shapes_picked.scxml" as="Picked"/>
+  <datamodel>
+    <data id="picked_maybe" sce:type="optional&lt;union:Shape&gt;" expr="null" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="shapes.picked" type="internal">
+      <if cond="_event.data.many !== null">
+        <assign location="picked_maybe" expr="_event.data.many.value[_event.data.at]"/>
+      </if>
+    </transition>
+  </state>
+</scxml>
+"#,
+    )
+    .expect("write the machine");
+    let code = compile_scxml_lang_typed(
+        path.to_str().expect("a utf-8 path"),
+        &find_template_dir_for(Language::Rust),
+        Language::Rust,
+    )
+    .unwrap_or_else(|e| panic!("Rust takes a union out of a present list: {e:?}"))
+    .files
+    .into_iter()
+    .map(|(_, code)| code)
+    .collect::<Vec<_>>()
+    .join("\n");
+    holds(
+        &code,
+        &[
+            "self.v_picked_maybe = Some(sce_forge_runtime::algorithm::at_ref(\
+             sce_forge_runtime::optional::proven_ref(&ev.many).as_slice(), ev.at)?.clone());",
         ],
     );
 }

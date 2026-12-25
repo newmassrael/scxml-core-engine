@@ -93,7 +93,9 @@ fn holds(language: &str, code: &str, reads: &[&str], never: &[&str]) {
 /// present value to `present_place` (`sce-build/src/forge/expr.rs`), and by
 /// `rust_optional_form`'s proven read of a list (`rust_present_by_reference`), which
 /// lends it: a payload is lent to the content that reads it, and a list is no `Copy`
-/// value, so a read that took it would not compile.
+/// value, so a read that took it would not compile. An index reads the lent list by
+/// its slice, asked for by name (`rust_list_slice`): handed the reference as it is,
+/// Rust 1.88 reads the slice the read takes as the list and refuses the call (E0308).
 #[test]
 fn rust_walks_measures_and_indexes_the_present_list_where_it_is_lent() {
     holds(
@@ -108,9 +110,9 @@ fn rust_walks_measures_and_indexes_the_present_list_where_it_is_lent() {
             "for word in sce_forge_runtime::optional::proven_ref(&extra.maybe_tags).clone() {",
             "sce_forge_runtime::optional::proven_ref(&ev.spare).len()",
             "sce_forge_runtime::optional::proven_ref(&row.maybe_tags).len()",
-            "(sce_forge_runtime::optional::proven_ref(&ev.spare), ",
-            "(sce_forge_runtime::optional::proven_ref(&ev.names), ",
-            "(sce_forge_runtime::optional::proven_ref(&ev.spare_rows), ",
+            "(sce_forge_runtime::optional::proven_ref(&ev.spare).as_slice(), ",
+            "(sce_forge_runtime::optional::proven_ref(&ev.names).as_slice(), ",
+            "(sce_forge_runtime::optional::proven_ref(&ev.spare_rows).as_slice(), ",
         ],
         &[
             "ev.spare.value",
@@ -119,6 +121,9 @@ fn rust_walks_measures_and_indexes_the_present_list_where_it_is_lent() {
             "in row.maybe_tags.value",
             "optional::proven(ev.spare)",
             "optional::proven(row.maybe_tags)",
+            "at(sce_forge_runtime::optional::proven_ref(&ev.spare), ",
+            "at_ref(sce_forge_runtime::optional::proven_ref(&ev.names), ",
+            "at_ref(sce_forge_runtime::optional::proven_ref(&ev.spare_rows), ",
         ],
     );
 }
