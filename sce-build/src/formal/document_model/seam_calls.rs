@@ -43,7 +43,7 @@ use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader}
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
     case_text, event_tag, expression_refusal, fitted, is_tla_identifier, record_type, tla_string,
-    Construct, Held, Role, Writer, NO_ORIGIN,
+    Construct, Held, Role, TlaForm, Writer, NO_ORIGIN,
 };
 
 /// The part that the seams a document calls keep their contracts: each

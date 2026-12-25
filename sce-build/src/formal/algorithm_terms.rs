@@ -55,7 +55,7 @@ use crate::forge::types::{InferredType, TypeCtx};
 use crate::forge::value_type::{MapOrder, TypeOf, TypeScope};
 use crate::model::SCXMLModel;
 
-use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, Width};
+use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, TlaForm, Width};
 use super::static_terms::{
     self, At, Computation, Local, Locals, Printed, Printer, Reading, Unheld, Untranslated,
 };

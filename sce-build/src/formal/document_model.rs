@@ -54,15 +54,15 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::{
-    EnumModel, ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit, SceType,
-};
+use crate::forge::held_kinds::event_payloads;
+pub(super) use crate::forge::held_kinds::is_tla_identifier;
+pub use crate::forge::held_kinds::{events_with_data, Held, HeldCase, Width};
+use crate::forge::model::{ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit};
 use crate::forge::narrowing::{self, Writes};
-use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{
     LoopVariables, StateContext, StaticEnum, StaticEnumSpelling, StaticScope,
 };
-use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
+use crate::forge::types::{InferredType, TypeCtx};
 use crate::host_processor_analyzer::HostDeclaration;
 use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 
@@ -204,69 +204,6 @@ pub(super) const TAKEN_MODULE_NAMES: [&str; 20] = [
     "NaturalsInduction",
     "SequenceTheorems",
     "TLAPS",
-];
-
-/// The words TLA+ keeps, which no name of a module or a field may be.
-pub(super) const TLA_WORDS: [&str; 59] = [
-    "ACTION",
-    "ACTIONS",
-    "ASSUME",
-    "ASSUMPTION",
-    "AXIOM",
-    "BOOLEAN",
-    "BY",
-    "CASE",
-    "CHOOSE",
-    "CONSTANT",
-    "CONSTANTS",
-    "COROLLARY",
-    "DEF",
-    "DEFINE",
-    "DEFS",
-    "DOMAIN",
-    "ELSE",
-    "ENABLED",
-    "EXCEPT",
-    "EXTENDS",
-    "FALSE",
-    "HAVE",
-    "HIDE",
-    "IF",
-    "IN",
-    "INSTANCE",
-    "LAMBDA",
-    "LEMMA",
-    "LET",
-    "LOCAL",
-    "MODULE",
-    "NEW",
-    "OBVIOUS",
-    "OMITTED",
-    "ONLY",
-    "OTHER",
-    "PICK",
-    "PROOF",
-    "PROPOSITION",
-    "PROVE",
-    "QED",
-    "RECURSIVE",
-    "STATE",
-    "STATES",
-    "STRING",
-    "SUBSET",
-    "SUFFICES",
-    "TAKE",
-    "TEMPORAL",
-    "THEN",
-    "THEOREM",
-    "TRUE",
-    "UNCHANGED",
-    "UNION",
-    "USE",
-    "VARIABLE",
-    "VARIABLES",
-    "WITH",
-    "WITNESS",
 ];
 
 /// The `<history>` children of each state, by the state's number in the tables:
@@ -1340,310 +1277,6 @@ impl Ty {
     }
 }
 
-/// The width of an integer type, as `docs/formal/Values.tla` names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Width {
-    pub signed: bool,
-    pub bits: u8,
-}
-
-impl Width {
-    /// The width of a scalar type, or none for a type that is no integer.
-    pub fn of_scalar(ty: &SceType) -> Option<Self> {
-        let (signed, bits) = match ty {
-            SceType::Uint8 => (false, 8),
-            SceType::Uint16 => (false, 16),
-            SceType::Uint32 => (false, 32),
-            SceType::Uint64 => (false, 64),
-            SceType::Int8 => (true, 8),
-            SceType::Int16 => (true, 16),
-            SceType::Int32 => (true, 32),
-            SceType::Int64 => (true, 64),
-            _ => return None,
-        };
-        Some(Self { signed, bits })
-    }
-
-    /// The width an expression's node is typed at, or none for a node of no
-    /// integer type.
-    pub fn of_inferred(ty: InferredType) -> Option<Self> {
-        match ty {
-            InferredType::Int { signed, bits } => Some(Self { signed, bits }),
-            _ => None,
-        }
-    }
-
-    /// The width as `Values.tla` names it: `"uint8"` to `"int64"`.
-    pub fn name(self) -> &'static str {
-        match (self.signed, self.bits) {
-            (true, 8) => "int8",
-            (true, 16) => "int16",
-            (true, 32) => "int32",
-            (true, _) => "int64",
-            (false, 8) => "uint8",
-            (false, 16) => "uint16",
-            (false, 32) => "uint32",
-            (false, _) => "uint64",
-        }
-    }
-
-    /// The type an expression reads a value of this width as.
-    pub fn inferred(self) -> InferredType {
-        InferredType::Int {
-            signed: self.signed,
-            bits: self.bits,
-        }
-    }
-
-    /// The least and the most integer of the width.
-    pub fn range(self) -> (i128, i128) {
-        let bits = u32::from(self.bits);
-        if self.signed {
-            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
-        } else {
-            (0, (1i128 << bits) - 1)
-        }
-    }
-}
-
-/// What a value of the model holds, by kind (docs/adr/0156, D17).
-#[derive(Debug, Clone)]
-pub enum Held {
-    /// An integer of the width, as the mathematical integer it is.
-    Integer(Width),
-    Boolean,
-    /// A value of the enum the import `alias` names, as its variant's name:
-    /// each variant by its name and the integer it is carried as, in the
-    /// declared order. `identity` is the enum's document, which every alias
-    /// a document imports it under names alike, as a record's is
-    /// ([`Held::Record`]): two kinds of enum are one kind where they are of
-    /// one document, whatever alias each is read by.
-    Enum {
-        alias: String,
-        identity: String,
-        variants: Vec<(String, i128)>,
-    },
-    /// A record of the event schema the import `alias` names, as a record of
-    /// TLA+ of its fields: each field by its name with its kind, in the
-    /// schema's order. `identity` is the schema's document, which every
-    /// alias a document imports it under names alike
-    /// ([`crate::forge::value_type::TypeEnv::record_key`]): two kinds of
-    /// record are one kind where they are of one document, whatever alias
-    /// each is read by, as every lane's judge holds a record to its schema
-    /// (`crate::forge::types::RecordId`). A record the model makes of its own
-    /// (a lift's) is named by what it is.
-    Record {
-        alias: String,
-        identity: String,
-        fields: Vec<(String, Held)>,
-    },
-    /// A value of the union the import `alias` names (docs/adr/0092), as the
-    /// variant of its case, read only through `VariantTag`, `VariantGetUnsafe`
-    /// and `VariantGetOrElse`: the key its tag is written under, the enum its
-    /// tag is a value of (by the alias the union's document names it by, and
-    /// by its document, `tag_identity`), and each case in the enum's declared
-    /// order. `identity` is the union's document, which every alias names
-    /// alike, as a record's is ([`Held::Record`]).
-    Union {
-        alias: String,
-        identity: String,
-        tag: String,
-        tag_enum: String,
-        tag_identity: String,
-        cases: Vec<HeldCase>,
-    },
-    /// An optional value (docs/adr/0055): `Absent`, or `Present` of a value of
-    /// the kind it holds.
-    Optional(Box<Held>),
-    /// A text of `string[bound]`, as its code points, at most `bound` UTF-8
-    /// bytes (Values.tla's `IsText`).
-    Text {
-        bound: u32,
-    },
-    /// A byte string of `bytes[bound]`, as the sequence of its bytes, each
-    /// from 0 to 255, at most `bound` of them (Values.tla's `IsBytes`).
-    Bytes {
-        bound: u32,
-    },
-    /// A list of `list<T>[bound]`, as the sequence of its elements, at most
-    /// `bound` of them (Values.tla's `IsList`).
-    List {
-        elem: Box<Held>,
-        bound: u32,
-    },
-    /// A map of `map<K, V>[bound]` (docs/adr/0108, D1 and D2), as the
-    /// sequence of its entries `<<k, v>>` in the order their keys were first
-    /// put, no two keys equal, at most `bound` of them (Map.tla's `IsMap`).
-    Map {
-        key: Box<Held>,
-        value: Box<Held>,
-        bound: u32,
-    },
-    /// A set of `set<K>[bound]`, as the sequence of its keys in the order
-    /// they were first put, no two equal, at most `bound` of them (Map.tla's
-    /// `IsSet`).
-    Set {
-        key: Box<Held>,
-        bound: u32,
-    },
-}
-
-/// The part of a [`Held`] its equality, its order and its hash read: an
-/// enum, a record and a union by the document that declares it and what it
-/// holds, never by the alias a document imports it under ([`Held::Record`]),
-/// as every lane's judge holds them
-/// ([`crate::forge::value_type::same_declaration`]); every other kind by all
-/// it holds.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum HeldKey<'a> {
-    Integer(Width),
-    Boolean,
-    Enum {
-        identity: &'a str,
-        variants: &'a [(String, i128)],
-    },
-    Record {
-        identity: &'a str,
-        fields: &'a [(String, Held)],
-    },
-    Union {
-        identity: &'a str,
-        tag: &'a str,
-        tag_identity: &'a str,
-        cases: &'a [HeldCase],
-    },
-    Optional(&'a Held),
-    Text {
-        bound: u32,
-    },
-    Bytes {
-        bound: u32,
-    },
-    List {
-        elem: &'a Held,
-        bound: u32,
-    },
-    Map {
-        key: &'a Held,
-        value: &'a Held,
-        bound: u32,
-    },
-    Set {
-        key: &'a Held,
-        bound: u32,
-    },
-}
-
-impl Held {
-    /// What two kinds are compared by ([`HeldKey`]).
-    fn key(&self) -> HeldKey<'_> {
-        match self {
-            Held::Integer(width) => HeldKey::Integer(*width),
-            Held::Boolean => HeldKey::Boolean,
-            Held::Enum {
-                identity, variants, ..
-            } => HeldKey::Enum { identity, variants },
-            Held::Record {
-                identity, fields, ..
-            } => HeldKey::Record { identity, fields },
-            Held::Union {
-                identity,
-                tag,
-                tag_identity,
-                cases,
-                ..
-            } => HeldKey::Union {
-                identity,
-                tag,
-                tag_identity,
-                cases,
-            },
-            Held::Optional(held) => HeldKey::Optional(held),
-            Held::Text { bound } => HeldKey::Text { bound: *bound },
-            Held::Bytes { bound } => HeldKey::Bytes { bound: *bound },
-            Held::List { elem, bound } => HeldKey::List {
-                elem,
-                bound: *bound,
-            },
-            Held::Map { key, value, bound } => HeldKey::Map {
-                key,
-                value,
-                bound: *bound,
-            },
-            Held::Set { key, bound } => HeldKey::Set { key, bound: *bound },
-        }
-    }
-}
-
-/// Two kinds are one where they hold the same values ([`HeldKey`]): an enum,
-/// a record and a union of one document are one kind whatever alias each is
-/// read by.
-impl PartialEq for Held {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for Held {}
-
-/// Kinds are ordered by what their equality reads ([`HeldKey`]), so two
-/// kinds that are one are never ordered apart.
-impl PartialOrd for Held {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Held {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.key().cmp(&other.key())
-    }
-}
-
-/// A kind hashes what its equality reads ([`HeldKey`]).
-impl std::hash::Hash for Held {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.key().hash(state);
-    }
-}
-
-/// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
-/// its name and the integer it is carried as, and the fields of the record it
-/// holds, none for a case that holds its tag alone.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HeldCase {
-    pub variant: String,
-    pub value: i128,
-    pub fields: Option<Vec<(String, Held)>>,
-}
-
-impl HeldCase {
-    /// The kind of the field `name` of the case's record, where it declares
-    /// it.
-    pub fn field(&self, name: &str) -> Option<&Held> {
-        self.fields
-            .iter()
-            .flatten()
-            .find(|(field, _)| field == name)
-            .map(|(_, held)| held)
-    }
-
-    /// The case's value as the variant of its tag carries it: the record of
-    /// its fields, or `UNIT`, each field `field` of the record it writes.
-    fn carried(&self, field: impl Fn(&Held) -> String) -> String {
-        match &self.fields {
-            Some(fields) => {
-                let written: Vec<String> = fields
-                    .iter()
-                    .map(|(name, held)| format!("{name} |-> {}", field(held)))
-                    .collect();
-                format!("[{}]", written.join(", "))
-            }
-            None => "UNIT".to_string(),
-        }
-    }
-}
-
 /// Whether two kinds of the one value an event carries are of one type
 /// (docs/adr/0214, D2): of one type as Snowcat writes it, and of one
 /// enumeration or one union where they are values of one, by the document
@@ -1669,29 +1302,32 @@ pub(super) fn record_type(fields: &[(String, Held)]) -> String {
     format!("{{{}}}", typed.join(", "))
 }
 
-impl Held {
-    /// A value of the enum `model` the import `alias` names, of the document
-    /// `identity` ([`Held::Enum`]): each variant by its name and the integer
-    /// it is carried as, in the declared order.
-    pub fn of_enum(alias: &str, identity: String, model: &EnumModel) -> Self {
-        Held::Enum {
-            alias: alias.to_string(),
-            identity,
-            variants: model
-                .variants
-                .iter()
-                .map(|variant| (variant.name.clone(), variant.value))
-                .collect(),
-        }
-    }
-
+/// How TLA+ writes a value of a kind the model holds ([`Held`]): asked by the
+/// judges alone, and no part of what a kind is.
+pub(super) trait TlaForm {
     /// The longest sequence a value of this kind holds, 0 where it holds
     /// none: the code points of a text, the bytes of a byte string, the
     /// elements of a list, the entries of a map and the keys of a set, at any
     /// depth. How long a sequence a value of the kind's type must be given to
     /// reach every value of the kind (the bound of the Houdini entry of a flat
     /// module, `gen`).
-    pub(super) fn longest_sequence(&self) -> u32 {
+    fn longest_sequence(&self) -> u32;
+
+    /// The type of a value of this kind, as Snowcat writes it.
+    fn snowcat(&self) -> String;
+
+    /// The predicate of a value of this kind, of the value `value` writes: the
+    /// kind's part of the document's type invariant.
+    fn predicate(&self, value: &str) -> String;
+
+    /// A value of this kind, which a datamodel holds before its `<data>` are
+    /// bound and an event's data where it is read under another event's name:
+    /// read by no step, since binding writes every field first.
+    fn start(&self) -> String;
+}
+
+impl TlaForm for Held {
+    fn longest_sequence(&self) -> u32 {
         match self {
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => 0,
             Held::Record { fields, .. } => fields
@@ -1716,38 +1352,7 @@ impl Held {
         }
     }
 
-    /// Whether a value of this kind is a list, a map or a set itself.
-    pub fn is_collection(&self) -> bool {
-        matches!(
-            self,
-            Held::List { .. } | Held::Map { .. } | Held::Set { .. }
-        )
-    }
-
-    /// The list, the map or the set a value of this kind is or holds, at any
-    /// depth, in the words a refusal names it by; none for a kind that holds
-    /// none.
-    pub fn collection(&self) -> Option<&'static str> {
-        match self {
-            Held::List { .. } => Some("a list"),
-            Held::Map { .. } => Some("a map"),
-            Held::Set { .. } => Some("a set"),
-            Held::Integer(_)
-            | Held::Boolean
-            | Held::Enum { .. }
-            | Held::Text { .. }
-            | Held::Bytes { .. } => None,
-            Held::Record { fields, .. } => fields.iter().find_map(|(_, held)| held.collection()),
-            Held::Union { cases, .. } => cases
-                .iter()
-                .flat_map(|case| case.fields.iter().flatten())
-                .find_map(|(_, held)| held.collection()),
-            Held::Optional(inner) => inner.collection(),
-        }
-    }
-
-    /// The type of a value of this kind, as Snowcat writes it.
-    pub fn snowcat(&self) -> String {
+    fn snowcat(&self) -> String {
         match self {
             Held::Integer(_) => "Int".to_string(),
             Held::Boolean => "Bool".to_string(),
@@ -1777,132 +1382,27 @@ impl Held {
         }
     }
 
-    /// The kind in words, as a refusal names it.
-    pub fn word(&self) -> String {
-        match self {
-            Held::Integer(width) => width.name().to_string(),
-            Held::Boolean => "bool".to_string(),
-            Held::Enum { alias, .. } => format!("value of the enum `{alias}`"),
-            Held::Record { alias, .. } => format!("record `{alias}`"),
-            Held::Union { alias, .. } => format!("value of the union `{alias}`"),
-            Held::Optional(inner) => format!("optional {}", inner.word()),
-            Held::Text { bound } => format!("string[{bound}]"),
-            Held::Bytes { bound } => format!("bytes[{bound}]"),
-            Held::List { elem, bound } => format!("list<{}>[{bound}]", elem.word()),
-            Held::Map { key, value, bound } => {
-                format!("map<{}, {}>[{bound}]", key.word(), value.word())
-            }
-            Held::Set { key, bound } => format!("set<{}>[{bound}]", key.word()),
-        }
+    fn predicate(&self, value: &str) -> String {
+        predicate_within(self, value, 0)
     }
 
-    /// The predicate of a value of this kind, of the value `value` writes: the
-    /// kind's part of the document's type invariant.
-    pub fn predicate(&self, value: &str) -> String {
-        self.predicate_within(value, 0)
-    }
-
-    /// [`Self::predicate`] inside `depth` lists, maps and sets, each of which
-    /// binds the name the predicate of what it holds reads it by: the names
-    /// one predicate binds, one inside another, are numbered by depth, so no
-    /// two of them are the same.
-    fn predicate_within(&self, value: &str, depth: usize) -> String {
-        match self {
-            Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
-            Held::Boolean => format!("{value} \\in BOOLEAN"),
-            Held::Enum { variants, .. } => {
-                let names: Vec<String> =
-                    variants.iter().map(|(name, _)| tla_string(name)).collect();
-                format!("{value} \\in {{{}}}", names.join(", "))
-            }
-            Held::Record { fields, .. } => {
-                let each: Vec<String> = fields
-                    .iter()
-                    .map(|(name, held)| held.predicate_within(&format!("{value}.{name}"), depth))
-                    .collect();
-                format!("({})", each.join(" /\\ "))
-            }
-            Held::Union { cases, .. } => {
-                let tags: Vec<String> = cases
-                    .iter()
-                    .map(|case| tla_string(&case_tag(&case.variant)))
-                    .collect();
-                let mut each = vec![format!("VariantTag({value}) \\in {{{}}}", tags.join(", "))];
-                for (case, tag) in cases.iter().zip(&tags) {
-                    if let Some(fields) = &case.fields {
-                        let carried = format!("VariantGetUnsafe({tag}, {value})");
-                        let held = Held::Record {
-                            alias: case.variant.clone(),
-                            identity: case.variant.clone(),
-                            fields: fields.clone(),
-                        };
-                        each.push(format!(
-                            "(VariantTag({value}) = {tag} => {})",
-                            held.predicate_within(&carried, depth)
-                        ));
-                    }
-                }
-                format!("({})", each.join(" /\\ "))
-            }
-            Held::Optional(inner) => format!(
-                "(IsPresent({value}) => {})",
-                inner.predicate_within(&format!("VariantGetUnsafe(\"Present\", {value})"), depth)
-            ),
-            Held::Text { bound } => format!("IsText({value}, {bound})"),
-            Held::Bytes { bound } => format!("IsBytes({value}, {bound})"),
-            Held::List { elem, bound } => {
-                let item = format!("held_item{depth}");
-                format!(
-                    "IsList({value}, {bound}, LAMBDA {item}: {})",
-                    elem.predicate_within(&item, depth + 1)
-                )
-            }
-            Held::Map {
-                key,
-                value: of,
-                bound,
-            } => {
-                let (k, v) = (format!("held_key{depth}"), format!("held_value{depth}"));
-                format!(
-                    "IsMap({value}, {bound}, LAMBDA {k}: {}, LAMBDA {v}: {})",
-                    key.predicate_within(&k, depth + 1),
-                    of.predicate_within(&v, depth + 1)
-                )
-            }
-            Held::Set { key, bound } => {
-                let k = format!("held_key{depth}");
-                format!(
-                    "IsSet({value}, {bound}, LAMBDA {k}: {})",
-                    key.predicate_within(&k, depth + 1)
-                )
-            }
-        }
-    }
-
-    /// A value of this kind, which a datamodel holds before its `<data>` are
-    /// bound and an event's data where it is read under another event's name:
-    /// read by no step, since binding writes every field first.
-    pub fn start(&self) -> String {
+    fn start(&self) -> String {
         match self {
             Held::Integer(_) => "0".to_string(),
             Held::Boolean => "FALSE".to_string(),
             Held::Enum { variants, .. } => variants
                 .first()
                 .map_or_else(|| tla_string(""), |(name, _)| tla_string(name)),
-            Held::Record { fields, .. } => {
-                let each: Vec<String> = fields
-                    .iter()
-                    .map(|(name, held)| format!("{name} |-> {}", held.start()))
-                    .collect();
-                format!("[{}]", each.join(", "))
-            }
+            Held::Record { fields, .. } => start_of(fields),
             Held::Union { cases, .. } => cases.first().map_or_else(
                 || "UNIT".to_string(),
                 |case| {
                     format!(
                         "Variant({}, {})",
                         tla_string(&case_tag(&case.variant)),
-                        case.carried(Held::start)
+                        case.fields
+                            .as_deref()
+                            .map_or_else(|| "UNIT".to_string(), start_of)
                     )
                 },
             ),
@@ -1914,84 +1414,96 @@ impl Held {
             | Held::Set { .. } => "<<>>".to_string(),
         }
     }
+}
 
-    /// The type a value stored in a place of this kind is judged against, or
-    /// none for an enum, a record and a union, which the expression language
-    /// types through their imports, for an optional value of one of them, and
-    /// for a list, a map and a set, which no expression computes.
-    pub fn inferred(&self) -> Option<InferredType> {
-        match self {
-            Held::Integer(width) => Some(width.inferred()),
-            Held::Boolean => Some(InferredType::Bool),
-            Held::Text { .. } => Some(InferredType::Str),
-            Held::Bytes { .. } => Some(InferredType::Bytes),
-            Held::Optional(inner) => match **inner {
-                Held::Integer(width) => Some(InferredType::Optional(OptionalElem::Number(
-                    NumericBaseType::Int {
-                        signed: width.signed,
-                        bits: width.bits,
-                    },
-                ))),
-                Held::Boolean => Some(InferredType::Optional(OptionalElem::Bool)),
-                Held::Text { .. } => Some(InferredType::Optional(OptionalElem::Str)),
-                _ => None,
-            },
-            Held::Enum { .. }
-            | Held::Record { .. }
-            | Held::Union { .. }
-            | Held::List { .. }
-            | Held::Map { .. }
-            | Held::Set { .. } => None,
+/// [`TlaForm::predicate`] of `held` inside `depth` lists, maps and sets, each
+/// of which binds the name the predicate of what it holds reads it by: the
+/// names one predicate binds, one inside another, are numbered by depth, so no
+/// two of them are the same.
+fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
+    match held {
+        Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
+        Held::Boolean => format!("{value} \\in BOOLEAN"),
+        Held::Enum { variants, .. } => {
+            let names: Vec<String> = variants.iter().map(|(name, _)| tla_string(name)).collect();
+            format!("{value} \\in {{{}}}", names.join(", "))
         }
-    }
-
-    /// The kind of the parameter a host declares for an argument whose value
-    /// is inferred at `ty` (docs/adr/0156, D17): the scalar every lane
-    /// declares it at and hands it as
-    /// ([`crate::forge::native_action::static_argument_type`]), an integer
-    /// literal's an `int64`. A text parameter states no bound, so it holds
-    /// a text of any length a lane can hand. None for a real and a byte
-    /// string, of which the model holds no value.
-    pub fn of_argument(ty: InferredType) -> Option<Self> {
-        match ty.to_sce_type()? {
-            SceType::Bool => Some(Held::Boolean),
-            SceType::String => Some(Held::Text { bound: u32::MAX }),
-            scalar => Width::of_scalar(&scalar).map(Held::Integer),
-        }
-    }
-
-    /// The tag of a union of this kind, as a value of its enum; none for any
-    /// other kind.
-    pub fn tag(&self) -> Option<Held> {
-        match self {
-            Held::Union {
-                tag_enum,
-                tag_identity,
-                cases,
-                ..
-            } => Some(Held::Enum {
-                alias: tag_enum.clone(),
-                identity: tag_identity.clone(),
-                variants: cases
-                    .iter()
-                    .map(|case| (case.variant.clone(), case.value))
-                    .collect(),
-            }),
-            _ => None,
-        }
-    }
-
-    /// The kind of the field `field` of the case `variant` of a union of this
-    /// kind, where that case declares it.
-    pub fn case_field(&self, variant: &str, field: &str) -> Option<&Held> {
-        match self {
-            Held::Union { cases, .. } => cases
+        Held::Record { fields, .. } => {
+            let each: Vec<String> = fields
                 .iter()
-                .find(|case| case.variant == variant)
-                .and_then(|case| case.field(field)),
-            _ => None,
+                .map(|(name, held)| predicate_within(held, &format!("{value}.{name}"), depth))
+                .collect();
+            format!("({})", each.join(" /\\ "))
+        }
+        Held::Union { cases, .. } => {
+            let tags: Vec<String> = cases
+                .iter()
+                .map(|case| tla_string(&case_tag(&case.variant)))
+                .collect();
+            let mut each = vec![format!("VariantTag({value}) \\in {{{}}}", tags.join(", "))];
+            for (case, tag) in cases.iter().zip(&tags) {
+                if let Some(fields) = &case.fields {
+                    let carried = format!("VariantGetUnsafe({tag}, {value})");
+                    let held = Held::Record {
+                        alias: case.variant.clone(),
+                        identity: case.variant.clone(),
+                        fields: fields.clone(),
+                    };
+                    each.push(format!(
+                        "(VariantTag({value}) = {tag} => {})",
+                        predicate_within(&held, &carried, depth)
+                    ));
+                }
+            }
+            format!("({})", each.join(" /\\ "))
+        }
+        Held::Optional(inner) => format!(
+            "(IsPresent({value}) => {})",
+            predicate_within(
+                inner,
+                &format!("VariantGetUnsafe(\"Present\", {value})"),
+                depth
+            )
+        ),
+        Held::Text { bound } => format!("IsText({value}, {bound})"),
+        Held::Bytes { bound } => format!("IsBytes({value}, {bound})"),
+        Held::List { elem, bound } => {
+            let item = format!("held_item{depth}");
+            format!(
+                "IsList({value}, {bound}, LAMBDA {item}: {})",
+                predicate_within(elem, &item, depth + 1)
+            )
+        }
+        Held::Map {
+            key,
+            value: of,
+            bound,
+        } => {
+            let (k, v) = (format!("held_key{depth}"), format!("held_value{depth}"));
+            format!(
+                "IsMap({value}, {bound}, LAMBDA {k}: {}, LAMBDA {v}: {})",
+                predicate_within(key, &k, depth + 1),
+                predicate_within(of, &v, depth + 1)
+            )
+        }
+        Held::Set { key, bound } => {
+            let k = format!("held_key{depth}");
+            format!(
+                "IsSet({value}, {bound}, LAMBDA {k}: {})",
+                predicate_within(key, &k, depth + 1)
+            )
         }
     }
+}
+
+/// The record of `fields` that no step reads, each field a value of its kind
+/// ([`TlaForm::start`]).
+fn start_of(fields: &[(String, Held)]) -> String {
+    let each: Vec<String> = fields
+        .iter()
+        .map(|(name, held)| format!("{name} |-> {}", held.start()))
+        .collect();
+    format!("[{}]", each.join(", "))
 }
 
 /// A comparison of two values of one type, or of two integers.
@@ -3147,54 +2659,7 @@ impl StaticData {
         let enums = StaticEnum::from_imports(&model.imported_enums, |alias, _| {
             StaticEnumSpelling::unlowered(alias)
         });
-        let payloads = model
-            .imported_event_schemas
-            .iter()
-            .filter(|(_, schema)| !schema.fields.is_empty())
-            .map(|(event, schema)| {
-                // The record the document imports the schema as holds each
-                // field's type as the schema's own document writes it, with
-                // the scope that document's aliases are read in. The schema
-                // as the document holds it names a field's enum by the
-                // document's own name for the enum
-                // ([`crate::forge::event_schema_check::name_schema_enums`]),
-                // a name that scope does not hold, so a field is read from
-                // the record, type and scope together. An event a link's
-                // table posts carries a standard record the document imports
-                // under an alias of its own, typed by the posted event's name
-                // (`crate::forge::link_dial`), so the record's lineage names
-                // the record's own event and the record is found by its
-                // document. A schema no record of the document is of is read
-                // in the document's own scope.
-                let record = model
-                    .imported_type_scope
-                    .records
-                    .values()
-                    .find(|record| record.lineage.event == *event)
-                    .or_else(|| {
-                        model
-                            .imported_records
-                            .iter()
-                            .find(|(_, imported)| imported.name == schema.name)
-                            .and_then(|(alias, _)| model.imported_type_scope.records.get(alias))
-                    });
-                let fields: Option<Vec<(String, Held)>> = match record {
-                    Some(record) => record
-                        .fields
-                        .iter()
-                        .map(|(id, ty)| held_field(id, ty, &record.scope))
-                        .collect(),
-                    None => schema
-                        .fields
-                        .iter()
-                        .map(|field| {
-                            held_field(&field.id, &field.sce_type, &model.imported_type_scope)
-                        })
-                        .collect(),
-                };
-                (event.clone(), fields)
-            })
-            .collect();
+        let payloads = event_payloads(model);
         Some(Self {
             scope,
             enums,
@@ -3219,87 +2684,6 @@ impl StaticData {
     }
 }
 
-/// What the field `id` of an event's data holds, its type `ty` read in
-/// `scope`, the scope of the document that writes the type: nothing of a kind
-/// the model holds no value of, and nothing under a name TLA+ has no
-/// identifier of.
-fn held_field(
-    id: &str,
-    ty: &crate::forge::value_type::ValueType,
-    scope: &crate::forge::value_type::TypeScope,
-) -> Option<(String, Held)> {
-    static_terms::held(ty, scope)
-        .ok()
-        .filter(|_| is_tla_identifier(id))
-        .map(|held| (id.to_string(), held))
-}
-
-/// The events of `model` whose data its model holds (docs/adr/0156, D17):
-/// each of a `sce-static` document whose schema declares fields of kinds the
-/// model holds, and each it sends by its name with a `<content>` and no
-/// schema of fields, the one value the send carries (docs/adr/0214, D2), by
-/// its name. A run trace says the data of these events and of no other, so
-/// every lane's generator asks this, and a lane says the data of exactly the
-/// events whose data the model gives a type; a send of one value the model
-/// refuses leaves no model to judge the run by.
-pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
-    let Some(statics) = StaticData::of(model) else {
-        return Vec::new();
-    };
-    // A `<content>` is read as the model's send reads it: in the scope of
-    // the transition's event, a record a place holds or else one value.
-    let mut one_values: BTreeSet<String> = BTreeSet::new();
-    for block in model.content_blocks() {
-        let trigger = match block.site {
-            crate::model::ContentSite::Transition(index) => model
-                .states
-                .get(block.state)
-                .and_then(|state| state.transitions.get(index))
-                .map(|transition| transition.event.as_str())
-                .filter(|event| !event.is_empty()),
-            _ => None,
-        };
-        let paths = statics.scope.event_data(trigger);
-        let ctx = statics.scope.ctx(&paths, &statics.enums);
-        for action in block.actions() {
-            action.walk(&mut |send| {
-                let content = send.contentexpr.trim();
-                let one_value = if content.is_empty() {
-                    !send.content.trim().is_empty()
-                } else {
-                    crate::forge::static_datamodel::content_record_of(
-                        &ctx,
-                        &statics.scope.type_scope,
-                        &[],
-                        &BTreeMap::new(),
-                        content,
-                    )
-                    .is_none()
-                };
-                if send.action_type == "send"
-                    && one_value
-                    && !send.event.is_empty()
-                    && send.eventexpr.trim().is_empty()
-                    && !statics.payloads.contains_key(&send.event)
-                {
-                    one_values.insert(send.event.clone());
-                }
-            });
-        }
-    }
-    // docs/adr/0111, D7: a run trace says no data of an event whose schema
-    // holds a byte string lent on, which has no form as text.
-    let lent = crate::forge::lent::lent_fields(model);
-    let mut events: BTreeSet<String> = statics
-        .payloads
-        .into_iter()
-        .filter_map(|(event, fields)| fields.map(|_| event))
-        .filter(|event| !lent.contains_key(event))
-        .collect();
-    events.extend(one_values);
-    events.into_iter().collect()
-}
-
 /// How a block reads the data of the event `name`, whose schema's fields are
 /// `fields`: the record the event carries where it is of that name, and a
 /// record of the same fields, read by no step, where it is not (Variants.tla's
@@ -3307,11 +2691,7 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
 /// typed and total. Where the model's events carry their origin, the record
 /// is the data beside it (docs/adr/0214, the amendment of 2026-12-09, S13).
 fn payload_record(name: &str, fields: &[(String, Held)], carriage: Carriage) -> String {
-    let otherwise: Vec<String> = fields
-        .iter()
-        .map(|(field, held)| format!("{field} |-> {}", held.start()))
-        .collect();
-    let otherwise = carriage.value(&format!("[{}]", otherwise.join(", ")), NO_ORIGIN);
+    let otherwise = carriage.value(&start_of(fields), NO_ORIGIN);
     carriage.data(&format!(
         "VariantGetOrElse({}, event, {otherwise})",
         tla_string(&event_tag(name))
@@ -11294,17 +10674,6 @@ fn unary_spelling(op: UnaryOp) -> &'static str {
         UnaryOp::BitNot => "~",
         UnaryOp::TypeOf => "typeof",
     }
-}
-
-/// Whether `name` is a TLA+ identifier no word of TLA+ takes: letters, digits
-/// and underscores, at least one letter, and not the prefix of a fairness.
-pub(super) fn is_tla_identifier(name: &str) -> bool {
-    !name.is_empty()
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && name.bytes().any(|b| b.is_ascii_alphabetic())
-        && !name.starts_with("WF_")
-        && !name.starts_with("SF_")
-        && !TLA_WORDS.contains(&name)
 }
 
 /// `text` as a TLA+ string literal.

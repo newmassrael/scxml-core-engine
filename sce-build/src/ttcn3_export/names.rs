@@ -21,14 +21,8 @@
 use std::collections::BTreeMap;
 
 use crate::forge::error::{ForgeError, Located, TestProfileRule, ValidationError};
+pub use crate::forge::generator::test_template_walk::unit_name;
 use crate::forge::model::ForgeKind;
-
-/// The name the units of the document of file stem `stem` are named by on
-/// every backend, and so the name its TTCN-3 definition takes: the stem in
-/// lower snake case (`event-schema` is `event_schema`).
-pub fn unit_name(stem: &str) -> String {
-    crate::filters::to_snake_case(stem.to_string())
-}
 
 /// Whether `name` is a TTCN-3 identifier: an ASCII letter, then ASCII
 /// letters, digits and underscores (ES 201 873-1 Annex A).

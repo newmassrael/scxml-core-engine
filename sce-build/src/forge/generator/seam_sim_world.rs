@@ -48,9 +48,9 @@ use super::seam_interface::{
 use super::seam_world::{literal_text, message, world_calls, world_state_fields, Units};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
-use crate::forge::seam::{Below, Enumeration, CALL_HANDLE};
-use crate::formal::seam_model::{
-    DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
+use crate::forge::seam::{
+    Below, Enumeration, CALL_HANDLE, DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES,
+    DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
 };
 use crate::generator::Language;
 

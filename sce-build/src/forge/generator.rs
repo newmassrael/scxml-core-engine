@@ -7668,7 +7668,7 @@ pub fn build_rust_event_payload(
     let mut admit_arms = String::new();
     // docs/adr/0156, D17: the arms that write the data a run trace says, one
     // per payload event whose data the document's model gives a type.
-    let traced = crate::formal::document_model::events_with_data(model);
+    let traced = crate::forge::held_kinds::events_with_data(model);
     let mut trace_arms = String::new();
     // docs/adr/0111, D7: the fields of each event whose schema declares a byte
     // string lent on, which its host makes and nothing lifts out of text; the
@@ -10793,7 +10793,7 @@ pub struct C11DataInput {
     /// The builds that write the event's text into the slot.
     pub written: C11DataWritten,
     /// A step of the run trace says the event's data (docs/adr/0156, D17;
-    /// [`crate::formal::document_model::events_with_data`]).
+    /// [`crate::forge::held_kinds::events_with_data`]).
     pub said: bool,
     /// `J` of the payload as a record of the schema's fields, in bytes.
     pub data_max_len: u64,
@@ -10996,7 +10996,7 @@ pub fn c11_data_slot(
     // The events a step of the run trace says the data of: those the document's
     // model gives a type, of the events the machine names
     // (`trace_port_event_data`, c/microstep.jinja2).
-    let said = crate::formal::document_model::events_with_data(model);
+    let said = crate::forge::held_kinds::events_with_data(model);
     let said = |event: &str| model.events.contains(event) && said.iter().any(|held| held == event);
     // docs/adr/0111, D7: an event whose schema holds a byte string lent on is
     // handed the machine as views that hold their slots, and no text of it is

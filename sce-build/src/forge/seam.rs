@@ -127,6 +127,25 @@ pub const CALL_HANDLE: &str = "call";
 /// from 0 (docs/adr/0170, the amendment of order step 2, item 4).
 pub const SLICE: &str = "slice";
 
+/// The values of a byte a check that explores a seam tries (docs/adr/0170,
+/// D4), whether it is the contract module TLC checks or the simulated world a
+/// unit is run against: two, since a contract only copies, slices and compares
+/// one.
+pub const DEFAULT_BYTE_VALUES: [u8; 2] = [0, 1];
+
+/// The longest byte string such a check tries.
+pub const DEFAULT_MAX_BYTES_LENGTH: u32 = 2;
+
+/// The longest list of a count such a check tries: a list at none, one and
+/// two of its elements, the lengths at which a contract that counts, indexes
+/// and compares one tells two lists apart (Jackson, "Software Abstractions",
+/// 2006, the small scope hypothesis).
+pub const DEFAULT_MAX_LIST_LENGTH: u32 = 2;
+
+/// The integers around zero such a check tries, beside every integer an
+/// initial value of the seam writes.
+pub const DEFAULT_INT_VALUES: [i128; 3] = [-1, 0, 1];
+
 /// The names every contract of a seam reserves, each with what it names, as a
 /// refusal of a declaration that takes one says it.
 pub const RESERVED: &[(&str, &str)] = &[

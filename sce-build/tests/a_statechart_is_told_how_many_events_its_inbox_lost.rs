@@ -562,7 +562,7 @@ fn the_c11_slot_of_event_data_holds_a_signal_as_its_machine_s_input() {
             "{line}"
         );
     }
-    let said = sce_build::formal::document_model::events_with_data(&signalled());
+    let said = sce_build::forge::held_kinds::events_with_data(&signalled());
     assert!(
         said.iter().any(|held| held == LOST),
         "the run trace says the data of {LOST}: {said:?}"

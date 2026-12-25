@@ -2181,7 +2181,7 @@ pub fn c11_coupling(
         // The events a step of the run trace says the data of: those the
         // document's model gives a type, of the events the machine names
         // (`trace_port_event_data`, c/microstep.jinja2).
-        let said = crate::formal::document_model::events_with_data(model);
+        let said = crate::forge::held_kinds::events_with_data(model);
         kinds
             .iter()
             .flat_map(|kind| {

@@ -1387,16 +1387,23 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
 
 /// The name the types module of the suite's TTCN-3 export gives the record
 /// `record` (rule E1, docs/SCE_TEST_PROFILE.md §9.5): the unit name of its
-/// document's file ([`crate::ttcn3_export::names::unit_name`]), which is what a
-/// message of it carries as its `type` in the test log (§12.5). A record read
-/// with no document falls back to the name the document gives itself.
+/// document's file ([`unit_name`]), which is what a message of it carries as
+/// its `type` in the test log (§12.5). A record read with no document falls
+/// back to the name the document gives itself.
 pub(super) fn log_type_name(record: &ScopedRecord) -> String {
     let stem = std::path::Path::new(&record.identity)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or(&record.name);
-    crate::ttcn3_export::names::unit_name(stem)
+    unit_name(stem)
+}
+
+/// The name the units of the document of file stem `stem` are named by on
+/// every backend, and so the name its TTCN-3 definition takes: the stem in
+/// lower snake case (`event-schema` is `event_schema`).
+pub fn unit_name(stem: &str) -> String {
+    crate::filters::to_snake_case(stem.to_string())
 }
 
 /// A case of a union in the canonical form: the variant it is for, by its

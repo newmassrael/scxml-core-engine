@@ -2224,7 +2224,7 @@ fn slot_bytes(line: &str) -> u64 {
 #[test]
 fn the_c11_trace_port_writes_the_text_of_a_row_from_its_record() {
     let m = sessions();
-    let said = sce_build::formal::document_model::events_with_data(&m);
+    let said = sce_build::forge::held_kinds::events_with_data(&m);
     for event in EVENTS {
         assert!(
             said.iter().any(|held| held == event),
@@ -2586,7 +2586,7 @@ fn a_c11_machine_that_is_only_driven_holds_no_bytes_of_a_row_it_is_lent() {
                 )
             },
         );
-        let said = sce_build::formal::document_model::events_with_data(&copy);
+        let said = sce_build::forge::held_kinds::events_with_data(&copy);
         assert!(
             said.iter().any(|held| held == "noted.note"),
             "the run trace says the data of a note whose byte string is bounded: {said:?}"
@@ -2697,7 +2697,7 @@ fn a_c11_machine_holds_the_text_of_a_row_it_copies_in_its_trace_port_alone() {
                 )
         },
     );
-    let said = sce_build::formal::document_model::events_with_data(&copy);
+    let said = sce_build::forge::held_kinds::events_with_data(&copy);
     assert!(
         said.iter().any(|held| held == "noted.note"),
         "the run trace says the data of a note whose text is bounded: {said:?}"

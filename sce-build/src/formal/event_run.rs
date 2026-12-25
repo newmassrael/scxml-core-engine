@@ -672,7 +672,7 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect();
-        assert_eq!(kept, crate::formal::document_model::TLA_WORDS);
+        assert_eq!(kept, crate::forge::held_kinds::TLA_WORDS);
         for word in &kept {
             assert!(!is_tla_identifier(word), "{word}");
         }

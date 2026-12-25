@@ -194,6 +194,7 @@ modules = [
     "forge::event_schema_check",
     "forge::extern_validator",
     "forge::grammar_walk",
+    "forge::held_kinds",
     "forge::host_invoker_interface",
     "forge::inline_size",
     "forge::int_ranges",

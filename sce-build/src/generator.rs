@@ -6515,7 +6515,7 @@ fn render_rust(
         externally_drivable_events => &externally_drivable_events,
         // docs/adr/0156, D17: the events whose data the machine's run trace
         // says, those whose data the document's model gives a type.
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         event_payload_defs => &payload.defs,
         event_payload_type => &payload.type_name,
         event_data_type => &payload.data_type,
@@ -6929,7 +6929,7 @@ fn render_cpp(
         // in place of its own, which tells each act to the step that makes it,
         // and the events whose data its run trace says.
         native_actions_trace_calls => &native.trace_calls_def,
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         cpp_ns_prefix => &cpp_ns_prefix,
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
@@ -7897,7 +7897,7 @@ fn render_c11(
         // calls of the host, through the table the machine calls in their
         // place, and the data of the events whose data the model gives a type.
         native_actions_trace_calls => &native.trace_calls_def,
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         csym_prefix => &csym_prefix,
         compiled => minijinja::Value::from_serialize(&compiled),
         data_slot => &data_slot,
@@ -8342,7 +8342,7 @@ fn render_kotlin(
         // in place of its own, which tells each act to the step that makes it,
         // and the events whose data its run trace says.
         native_actions_trace_calls => &native.trace_calls_def,
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         // docs/SCE_TEST_PROFILE.md §12.3: the doors a test component's machine
         // reaches its runtime through, which the component the runtime drives
         // registers and delivers the snapshot by.
@@ -9067,7 +9067,7 @@ fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, Gen
         // in place of its own, which tells each act to the step that makes it,
         // and the events whose data its run trace says.
         native_actions_trace_calls => &native.trace_calls_def,
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),
@@ -9502,7 +9502,7 @@ fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, Ge
         // in place of its own, which tells each act to the step that makes it,
         // and the events whose data its run trace says.
         native_actions_trace_calls => &native.trace_calls_def,
-        trace_data_events => crate::formal::document_model::events_with_data(model),
+        trace_data_events => crate::forge::held_kinds::events_with_data(model),
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),
@@ -9637,7 +9637,7 @@ fn render_go(
             // calls in place of its own, which tells each act to the step that
             // makes it, and the events whose data its run trace says.
             native_actions_trace_calls => &native.trace_calls_def,
-            trace_data_events => crate::formal::document_model::events_with_data(model),
+            trace_data_events => crate::forge::held_kinds::events_with_data(model),
             static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
             static_published => minijinja::Value::from_serialize(&static_published),
             static_type_defs => static_lowering.type_defs.join("\n\n"),

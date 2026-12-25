@@ -147,11 +147,11 @@ pub mod feature_selector;
 pub mod ffi;
 pub mod filters;
 pub mod forge;
-// The formal judges of ADR 0115 and the model of a document they judge.
-// Every build holds it, a wasm build too: the generators of every lane ask the
-// model which events' data a run trace says
-// (`formal::document_model::events_with_data`). Only the judges of a seam's
-// harnesses and of a downstream allowlist are native (`formal`'s own list).
+// The formal judges of ADR 0115 and the model of a document they judge. No
+// generator asks it anything: which events' data a run trace says, the one
+// thing a lane must know of that model, is `forge::held_kinds`'s. Every build
+// holds it, a wasm build too; only the judges of a seam's harnesses and of a
+// downstream allowlist are native (`formal`'s own list).
 pub mod formal;
 pub mod formatter;
 pub mod generator;

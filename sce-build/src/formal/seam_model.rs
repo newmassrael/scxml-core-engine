@@ -67,6 +67,9 @@ use crate::forge::seam::{
     ResultRecord, PULLED_CHANGES, PULLED_NEXT, PULLED_OUTCOME, PULL_CURSOR, PULL_OUTCOME_PULLED,
     SLICE, WORLD,
 };
+pub use crate::forge::seam::{
+    DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
+};
 use crate::forge::value_type::{TypeOf, ValueType};
 
 /// The constant of the values one byte is explored over.
@@ -94,24 +97,6 @@ const EXPLORED_INT_VALUES: &str = "ExploredIntValues";
 /// The definition of the module the configuration binds
 /// [`MAX_LIST_LENGTH`] to.
 const EXPLORED_MAX_LIST_LENGTH: &str = "ExploredMaxListLength";
-
-/// The value of [`EXPLORED_BYTE_VALUES`]: two values of a byte, the
-/// domain D4 explores a byte string over, since a contract only copies, slices
-/// and compares one.
-pub const DEFAULT_BYTE_VALUES: [u8; 2] = [0, 1];
-
-/// The value of [`EXPLORED_MAX_BYTES_LENGTH`].
-pub const DEFAULT_MAX_BYTES_LENGTH: u32 = 2;
-
-/// The value of [`EXPLORED_MAX_LIST_LENGTH`]: a list of a count is explored
-/// at none, one and two of its elements, the lengths at which a contract that
-/// counts, indexes and compares one tells two lists apart (Jackson, "Software
-/// Abstractions", 2006, the small scope hypothesis).
-pub const DEFAULT_MAX_LIST_LENGTH: u32 = 2;
-
-/// The integers around zero [`EXPLORED_INT_VALUES`] holds, beside
-/// every integer an initial value writes.
-pub const DEFAULT_INT_VALUES: [i128; 3] = [-1, 0, 1];
 
 /// The least integer TLC holds.
 const TLC_INT_MIN: i128 = -(1 << 31);
