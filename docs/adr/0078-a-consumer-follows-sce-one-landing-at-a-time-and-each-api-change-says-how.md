@@ -91,6 +91,11 @@ is the shape, one file that two commits both write, and no merge of it is right.
   A record written before this amendment that says "a section of the guide" of a landing still to come means an entry.
 - **An entry that landed may be corrected** (§4), in either place, and is not renamed or removed.
 
+A branch that left main before this carries sections of the guide. It is taken with
+`git cherry-pick $(python3 tools/git-hooks/move_migration_sections.py origin/main..<branch>)`, which writes its commits
+again with each section as the entry it becomes, and names what is left to write. The script is for those branches
+alone and goes with the last of them.
+
 ### 2. A gate holds the rule
 
 A commit that changes:

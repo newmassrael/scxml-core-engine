@@ -8,14 +8,14 @@
 # of an existing golden, a codec runtime or a mesh library, or change the
 # expected error of an oracle reject, unless the push also adds an entry to
 # `docs/migration/` or carries a written waiver (docs/adr/0078 §2). Both hold the
-# record itself to its shape (§1). Each case takes one piece of that away; the
-# sandbox suite refuses each.
+# record itself to its shape (§1), and one script takes a branch from before it had
+# that shape. Each case takes one piece of that away; the sandbox suite refuses each.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test a_consumer_visible_change_carries_its_migration_entry
-mutation_targets tools/git-hooks/consumer-guide-gate.sh tools/git-hooks/consumer_visible_change.py tools/git-hooks/migration_entry.py
+mutation_targets tools/git-hooks/consumer-guide-gate.sh tools/git-hooks/consumer_visible_change.py tools/git-hooks/migration_entry.py tools/git-hooks/move_migration_sections.py
 mutation_oracles sce-build/tests/a_consumer_visible_change_carries_its_migration_entry.rs
 
 mutation_case "a range with a visible change passes without its entry" <<'PY'
@@ -201,4 +201,28 @@ edit("tools/git-hooks/migration_entry.py",
             continue
 ''',
      r'''''')
+PY
+
+mutation_case "a moved branch loses its corrections" <<'PY'
+edit("tools/git-hooks/move_migration_sections.py",
+     r'''{CLOSED: corrected(record, now), **entries}''',
+     r'''{CLOSED: record, **entries}''')
+PY
+
+mutation_case "a section that landed since is moved again" <<'PY'
+edit("tools/git-hooks/move_migration_sections.py",
+     r'''            if title not in landed and title not in since''',
+     r'''            if title not in landed''')
+PY
+
+mutation_case "a branch with a merge is written again" <<'PY'
+edit("tools/git-hooks/move_migration_sections.py",
+     r'''    if base is None or git("rev-list", "--merges", f"{base}..{branch}"):''',
+     r'''    if base is None:''')
+PY
+
+mutation_case "the words of the closed record's landing are kept" <<'PY'
+edit("tools/git-hooks/move_migration_sections.py",
+     r'''    text = LANDING.sub("", section.strip(), count=1)''',
+     r'''    text = section.strip()''')
 PY

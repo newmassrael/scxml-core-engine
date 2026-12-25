@@ -318,6 +318,7 @@
         "tools/git-hooks/consumer-guide-gate.sh",
         "tools/git-hooks/consumer_visible_change.py",
         "tools/git-hooks/migration_entry.py",
+        "tools/git-hooks/move_migration_sections.py",
         "docs/migration/README.md",
         # The release pipeline's declaration of its packages and its
         # reader, which `a_release_declares_its_packages_by_their_trees`

@@ -20,8 +20,9 @@
 //! holds (`tools/git-hooks/migration_entry.py`): an entry is of its form and named
 //! by its title, one that landed stays, and
 //! `docs/SCE_CODEC_CONSUMER_MIGRATION.md`, the file every entry was once a section
-//! of, gains and loses none. `docs/migration/README.md` states the command that
-//! lists the entries between two commits, which is run here.
+//! of, gains and loses none. `tools/git-hooks/move_migration_sections.py` takes a
+//! branch from before that, and `docs/migration/README.md` states the command that
+//! lists the entries between two commits; both are run here.
 //!
 //! Each case builds the range in a sandbox repository and runs the gate there
 //! in a strict shell, as `pre-push` does. The first group holds what refuses,
@@ -120,6 +121,17 @@ impl Sandbox {
             Some(name) => self.git(&["checkout", "-q", "-b", name, rev]),
             None => self.git(&["checkout", "-q", "--detach", rev]),
         };
+    }
+
+    /// The script that writes a branch again with its sections as entries, run
+    /// over `origin/main..<branch>`.
+    fn moved(&self, branch: &str) -> Output {
+        Command::new("python3")
+            .arg(common::repository::root().join("tools/git-hooks/move_migration_sections.py"))
+            .arg(format!("origin/main..{branch}"))
+            .current_dir(&self.dir)
+            .output()
+            .expect("python3 runs the script")
     }
 
     /// The gate over `base..head`, sourced in a strict shell as `pre-push` does.
@@ -699,4 +711,128 @@ fn the_command_the_readme_states_lists_the_entries_in_landing_order() {
             "docs/migration/a-key-is-longer.md",
         ]
     );
+}
+
+// ── A branch from before the directory ─────────────────────────────────────
+
+/// The record as it was before it was closed, with `sections` after its last one.
+fn open_record(sections: &str) -> String {
+    let (open, _) = GUIDE_BEFORE
+        .split_once("\n# The next")
+        .expect("the part that ends it");
+    format!("{open}{sections}")
+}
+
+/// A section that landed after the branch of a sandbox left.
+const LANDED_SINCE: &str =
+    "## A key is longer\n\nLanding: the commit that adds this section.\n\n- Read it.\n";
+
+/// A repository whose branch `work` left main before the record was closed. Its
+/// commits are `commits`, each the record as it leaves it and a message. Main is
+/// where another section landed and the record was closed.
+fn before_the_directory(label: &str, commits: &[(&str, &str)]) -> Sandbox {
+    let sb = Sandbox::new(label);
+    let start = sb.commit(&[(GUIDE, &open_record(""))], "base");
+    let main = sb.commit(
+        &[(GUIDE, &with_section(LANDED_SINCE))],
+        "docs: Close the record",
+    );
+    sb.git(&["update-ref", "refs/remotes/origin/main", &main]);
+    sb.switch(&start, Some("work"));
+    for (record, message) in commits {
+        sb.commit(&[(GUIDE, record)], message);
+    }
+    sb
+}
+
+/// Picked onto main, each commit of the branch is there with its message, its
+/// section is an entry of the form as that commit left it, and the closed record
+/// takes the correction of a section that landed and nothing more.
+#[test]
+fn a_branch_from_before_the_directory_is_taken_with_its_sections_as_entries() {
+    let section = "\n## A probe's field is renamed\n\n\
+                   Landing: the commit that adds this section, Rust alone. A reader\n\
+                   of the length is concerned.\n- Write `length`.\n";
+    let first = open_record(section);
+    let second =
+        first.replace("What it said.", "What it should have said.") + "- Generate again.\n";
+    let message = "feat: Rename a probe field\n\n- The length is spelt\n\n\
+                   Change-Id: I0123456789abcdef0123456789abcdef01234567";
+    let sb = before_the_directory(
+        "moved",
+        &[(&first, message), (&second, "docs: Say it whole")],
+    );
+    let work = sb.git(&["rev-parse", "work"]);
+    let out = sb.moved("work");
+    passes(&out);
+    let entry = "docs/migration/a-probes-field-is-renamed.md";
+    assert_eq!(stderr(&out), format!("{entry}: moved, read it\n"));
+    assert_eq!(sb.git(&["rev-parse", "work"]), work, "the branch stays");
+    assert_eq!(sb.git(&["status", "--porcelain"]), "", "the checkout stays");
+
+    let main = sb.git(&["rev-parse", "origin/main"]);
+    sb.switch(&main, None);
+    sb.git(&["cherry-pick", String::from_utf8_lossy(&out.stdout).trim()]);
+    passes(&sb.gate(&main, "HEAD"));
+    assert_eq!(sb.git(&["log", "-1", "--format=%B", "HEAD^"]), message);
+    let at_first = "# A probe's field is renamed\n\n\
+                    ## Who it concerns\n\nRust alone. A reader\nof the length is concerned.\n\n\
+                    ## What to do\n\n- Write `length`.";
+    assert_eq!(sb.git(&["show", &format!("HEAD^:{entry}")]), at_first);
+    assert_eq!(
+        sb.git(&["show", &format!("HEAD:{entry}")]),
+        format!("{at_first}\n- Generate again.")
+    );
+    assert_eq!(
+        sb.git(&["show", &format!("HEAD:{GUIDE}")]),
+        with_section(LANDED_SINCE)
+            .replace("What it said.", "What it should have said.")
+            .trim()
+    );
+}
+
+/// What the script cannot decide it names: a part no text of the section says, a
+/// section another branch landed with a text of its own, and one the branch no
+/// longer has.
+#[test]
+fn a_moved_branch_names_what_is_left_to_a_person() {
+    let record = open_record(
+        "\n## A key is longer\n\nLanding: the commit that adds this section.\n\n- Read both.\n\n\
+         ## Zero is refused\n\nLandings: the commits that add this section. Write one.\n",
+    )
+    .replace("An older landing", "An old landing");
+    let sb = before_the_directory("left", &[(&record, "feat: Refuse zero")]);
+    let out = sb.moved("work");
+    passes(&out);
+    let said = stderr(&out);
+    for line in [
+        "\"An older landing\" is gone in work, and kept here",
+        "\"A key is longer\" landed with another text, and is left so",
+        "docs/migration/an-old-landing.md: moved, read it",
+        "docs/migration/zero-is-refused.md: moved, read it; nothing is written under `## What to do`",
+    ] {
+        assert!(said.contains(line), "{line:?} is said:\n{said}");
+    }
+    let range = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let changed = sb.git(&["diff", "--name-only", &range]);
+    assert_eq!(
+        changed,
+        "docs/migration/an-old-landing.md\ndocs/migration/zero-is-refused.md"
+    );
+}
+
+/// The commits are written again as one line, which a merge is not.
+#[test]
+fn a_branch_with_a_merge_is_not_written_again() {
+    let sb = before_the_directory(
+        "merge",
+        &[(&open_record("\n## Zero is refused\n"), "feat: One")],
+    );
+    sb.git(&["checkout", "-q", "-b", "side", "work^"]);
+    sb.commit(&[(RUNTIME, RUNTIME_REMOVED)], "feat: Another");
+    sb.git(&["checkout", "-q", "work"]);
+    sb.git(&["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
+    let out = sb.moved("work");
+    refuses(&out, &["work is no line of commits"]);
+    assert!(out.stdout.is_empty(), "no range is printed");
 }

@@ -160,6 +160,8 @@ def main() -> int:
             "\nERROR consumer-guide: the migration record is not kept as docs/adr/0078 says:",
             *(f"  {why}" for why in refused),
             f"{README} says what an entry holds and how its file is named.",
+            "The sections a branch added to the closed record are moved to entries by",
+            "tools/git-hooks/move_migration_sections.py.",
             sep="\n",
             file=sys.stderr,
         )
