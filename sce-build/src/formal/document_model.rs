@@ -21904,6 +21904,57 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         }
     }
 
+    /// docs/adr/0055, section 3, and docs/adr/0156, D17: a list of the event's
+    /// data that may be absent is tested by whether it is present, and a loop
+    /// over it and its length read the list it carries where that test holds,
+    /// from the event's record. Turns red if a `<foreach>`
+    /// over the present value is refused as no list the model holds, or folds
+    /// over the optional value itself.
+    #[test]
+    fn a_foreach_folds_over_the_present_list_of_an_event() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="event_batch.scxml" as="Batch"/>
+                <datamodel>
+                    <data id="count" sce:type="uint32" expr="0"/>
+                    <data id="sum" sce:type="uint32" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="batch.sent" type="internal">
+                        <if cond="_event.data.spare !== null">
+                            <assign location="count" expr="len(_event.data.spare.value)"/>
+                            <foreach array="_event.data.spare.value" item="v">
+                                <assign location="sum" expr="sum + v"/>
+                            </foreach>
+                        </if>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let wired = ["batch.sent".to_string()];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                wired: &wired,
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        let held = "VariantGetOrElse(\"Ev_batch_2esent\", event, [";
+        for expected in [
+            format!("IsPresent({held}"),
+            format!("Len(VariantGetUnsafe(\"Present\", {held}"),
+            format!(", VariantGetUnsafe(\"Present\", {held}"),
+            "]).spare), LAMBDA DocThen".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("]).spare, LAMBDA DocThen"), "{text}");
+    }
+
     /// docs/adr/0156, the amendment of 2026-12-09: an optional record whose
     /// schema holds a list is tested against `null` by whether it is
     /// present, the test every lane's judge admits of it, and nothing of the
