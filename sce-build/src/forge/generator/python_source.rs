@@ -26,11 +26,11 @@ use super::*;
 use crate::forge::codec_constraints::{flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
-use crate::forge::codec_totality::{largest_held, RefusalKind};
+use crate::forge::codec_totality::{largest_held, Refusal, RefusalKind};
 use crate::forge::encode_plan::{
     Absent, Against, ArmDispatch, Automaton, CheckSite, Clause, CodecPlan, Derive, Element,
     EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number,
-    NumberInto, Offset, Presence, Value, Write,
+    NumberInto, Offset, Presence, Value, ValueCheck, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2321,21 +2321,24 @@ fn encode_source(
         ));
     }
     // What the encode refuses, each refusal the runtime's exception class:
-    // nothing, or what the plan's totality names, before the first byte.
-    let refuses = if plan.totality.is_total() {
+    // nothing, or what the plan's totality names, before the first byte, but
+    // for a number the bits of its field do not hold, which the class of its
+    // element refuses where the value is made (`held_by_its_class`).
+    let mut raised: Vec<String> = plan
+        .totality
+        .refusals()
+        .iter()
+        .filter(|r| !held_by_its_class(plan, r))
+        .map(|r| match r.kind.error_variant() {
+            Some(variant) => format!(":class:`{variant}`"),
+            None => "what a codec it holds raises".to_string(),
+        })
+        .collect();
+    raised.sort();
+    raised.dedup();
+    let refuses = if raised.is_empty() {
         " It refuses no value;".to_string()
     } else {
-        let mut raised: Vec<String> = plan
-            .totality
-            .refusals()
-            .iter()
-            .map(|r| match r.kind.error_variant() {
-                Some(variant) => format!(":class:`{variant}`"),
-                None => "what a codec it holds raises".to_string(),
-            })
-            .collect();
-        raised.sort();
-        raised.dedup();
         format!(
             " It raises\n    {} for a value no frame carries, before\n    it writes a byte to ``w``;",
             raised.join(", ")
@@ -2900,9 +2903,16 @@ fn encode_source(
             unreachable!("{}", ENCODED_INTO_FIELD);
         }
     }
+    // The test `past` of the value of `field`, under the guard the field is
+    // written under.
+    let where_written = |field: &CodecField, guard: Guard, past: String| match guard {
+        Guard::Always => past,
+        Guard::Present => format!("{} is not None and {past}", read(field)),
+        Guard::Gate => format!("({}) and {past}", gate_test(field)),
+    };
     // Each 64-bit `quic-varint` whose value the source says, held to the
-    // sixty-two bits its encoding carries, under the guard it is written
-    // under, before the first byte (docs/adr/0198 D5).
+    // sixty-two bits its encoding carries before the first byte
+    // (docs/adr/0198 D5).
     for write in &plan.program {
         let Write::Streamed { field, guard, .. } = write else {
             continue;
@@ -2913,16 +2923,29 @@ fn encode_source(
         {
             continue;
         }
-        let value = read(field);
-        let past = format!("{value} > 0x{QUIC_VARINT_MAX:X}");
-        let test = match guard {
-            Guard::Always => past,
-            Guard::Present => format!("{value} is not None and {past}"),
-            Guard::Gate => format!("({}) and {past}", gate_test(field)),
-        };
+        let past = format!("{} > 0x{QUIC_VARINT_MAX:X}", read(field));
         out.push_str(&format!(
-            "    if {test}:\n        {}\n",
+            "    if {}:\n        {}\n",
+            where_written(field, *guard, past),
             raise(plan, RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
+    // Each number the source says of a field of fewer bits than its type, held
+    // to them before the first byte (docs/adr/0095, amendment of 2026-12-25):
+    // the low bits of a number past them are another's. An integer is of the
+    // class of its element, which holds those bits already.
+    for check in &plan.value_checks {
+        let field = check.field;
+        if class_holds(check) {
+            plan.totality.held_by_type(check.kind(), &field.id);
+            continue;
+        }
+        let value = l.codec_carrier_expr(&field.sce_type, &read(field));
+        let past = past_the_bits(crate::generator::Language::Python, check, &value);
+        out.push_str(&format!(
+            "    if {}:\n        {}\n",
+            where_written(field, check.guard, past),
+            raise(plan, check.kind(), &field.id)
         ));
     }
     // A codec it holds can refuse the value as it is written, so the frame is
@@ -3664,6 +3687,44 @@ struct MeasureText {
 /// names no refusal at the content.
 const LESS_IS_HELD: &str = "a length-ref's bound holds at least the bytes its length-arith takes \
      off (LengthBound::of), so the length is never negative";
+
+/// Whether the class `check`'s element is held in refuses what `check` does,
+/// so no encode meets it: an integer the bits of its field do not hold is no
+/// value of its `BoundedInt` ([`int_width`]), whose constructor raises
+/// `OverflowError` (docs/adr/0081 §2, amendment of 2026-11-17). An enum's class
+/// holds every number of its carrier, so the encode refuses one the bits do
+/// not hold. A range the document states would be the encode's to refuse too,
+/// and Python refuses a codec that states one by name
+/// (`prints_value_constraint`).
+pub(super) fn class_holds(check: &ValueCheck<'_>) -> bool {
+    check.range().is_some() && int_width(check.field).is_some()
+}
+
+/// Whether the encode of `plan` never raises `refusal`, since the class of its
+/// element holds the value to it ([`class_holds`]).
+fn held_by_its_class(plan: &EncodePlan<'_>, refusal: &Refusal) -> bool {
+    plan.value_checks.iter().any(|check| {
+        class_holds(check) && check.kind() == refusal.kind && check.field.id == refusal.element
+    })
+}
+
+/// Whether the encode of `plan` raises an exception of its own or of a codec it
+/// holds: it refuses a value that the classes of its elements do not
+/// ([`held_by_its_class`]).
+pub(super) fn raises(plan: &EncodePlan<'_>) -> bool {
+    plan.totality
+        .refusals()
+        .iter()
+        .any(|refusal| !held_by_its_class(plan, refusal))
+}
+
+/// Whether the encode of `plan` raises `kind` itself.
+pub(super) fn raises_kind(plan: &EncodePlan<'_>, kind: RefusalKind) -> bool {
+    plan.totality
+        .refusals()
+        .iter()
+        .any(|refusal| refusal.kind == kind && !held_by_its_class(plan, refusal))
+}
 
 /// The statement that raises the refusal of `kind` at `at`, the runtime's
 /// exception class of the refusal's name, which the totality analysis names

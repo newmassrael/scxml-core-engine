@@ -165,20 +165,8 @@ PY
 # `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
 mutation_case "a Go codec on the template's encode keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.''',
-     r'''        Language::Go => |_, _| None,
-        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.''')
+     r'''        Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
+        Language::Kotlin => kotlin_source::unlowered(&CodecPlan::of(m, imports), imports),''',
+     r'''        Language::Go => None,
+        Language::Kotlin => kotlin_source::unlowered(&CodecPlan::of(m, imports), imports),''')
 PY

@@ -8112,7 +8112,7 @@ fn an_enum_of_a_signed_carrier_in_part_of_its_bytes_is_refused_on_every_backend(
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_enum_nibble" version="1.0">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_enum_nibble" version="1.0">
   <sce:import src="{src}" kind="enum" as="mode"/>
   <datamodel>
     <sce:field id="low" sce:type="enum:mode" sce:byte="0" sce:bit-size="4"/>
@@ -8526,8 +8526,9 @@ fn a_signed_field_compiles_on_every_backend() {
 //
 // A field of `N` bits whose type, or enum carrier, has more holds the number of
 // its `N` bits in that type: zero-extended where the type is unsigned and
-// sign-extended from bit `N - 1` where it is signed, and the encode writes its
-// low `N` bits (SCE_FORGE.md, "Where a fixed field's bits lie"). Rust, Kotlin
+// sign-extended from bit `N - 1` where it is signed, and the encode writes those
+// `N` bits and refuses a number they do not hold (SCE_FORGE.md, "Where a fixed
+// field's bits lie"). Rust, Kotlin
 // and Go read a byte or a fold as the type of the bytes' width, which is not
 // the field's, and a signed fold of fewer bytes than its type was not
 // sign-extended.
@@ -8550,7 +8551,7 @@ const NARROW_LEVEL_ENUM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// below zero, at the top of its bits and at the bottom.
 const NARROW_WIDTHS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_narrow_widths" version="1.0">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_narrow_widths" version="1.0">
   <datamodel>
     <sce:field id="wide" sce:type="uint16" sce:byte="0" sce:bit-size="8"/>
     <sce:field id="small" sce:type="int16" sce:byte="1" sce:bit-size="8"/>
@@ -8584,7 +8585,7 @@ const NARROW_WIDTHS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// Bits of one byte held in integers wider than a byte.
 const NARROW_BITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_narrow_bits" version="1.0">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_narrow_bits" version="1.0">
   <datamodel>
     <sce:field id="nib" sce:type="uint16" sce:byte="0" sce:bit-size="4"/>
     <sce:field id="top" sce:type="uint32" sce:byte="0" sce:bit-offset="4" sce:bit-size="4"/>
@@ -8596,7 +8597,7 @@ const NARROW_BITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// gated three bytes of an `int32`.
 const NARROW_GATED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_narrow_gated" version="1.0">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_narrow_gated" version="1.0">
   <sce:import src="enum_narrow_level.scxml" kind="enum" as="grade"/>
   <datamodel>
     <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
@@ -8777,14 +8778,22 @@ fn a_field_narrower_than_its_type_is_extended_into_it_on_every_backend() {
 /// their wider integers, a signed byte, a word and a gated three bytes as their
 /// values, an enum's negative carrier from one byte as its variant, and the
 /// same frame written again. The frames of every width laid out by byte are the
-/// test vectors of `codec_narrow_widths`, which its sidecar runs.
+/// test vectors of `codec_narrow_widths`, which its sidecar runs. And what they
+/// refuse: a number past the bits of its field at each end it has, one under a
+/// gate where the value holds it, each before a byte is written.
 const NARROW_HARNESS: &str = r#"// Injected by a_field_narrower_than_its_type_round_trips_on_rust.
 #[cfg(test)]
 mod tests {
     use crate::codec_narrow_bits::CodecNarrowBits;
     use crate::codec_narrow_gated::CodecNarrowGated;
+    use crate::codec_narrow_widths::CodecNarrowWidths;
     use crate::enum_narrow_level::EnumNarrowLevel;
-    use ::sce_forge_runtime::codec::{Maybe, SceCursor};
+    use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor};
+
+    /// The frame of a value each of whose numbers its field holds.
+    fn written(frame: Result<Vec<u8>, CodecError>) -> Vec<u8> {
+        frame.expect("every number lies within the bits of its field")
+    }
 
     #[test]
     fn bits_of_one_byte_are_read_into_wider_integers() {
@@ -8793,7 +8802,7 @@ mod tests {
         let view = CodecNarrowBits::decode(&mut cursor).expect("decode a byte of two nibbles");
         assert_eq!(view.nib, 9u16);
         assert_eq!(view.top, 3u32);
-        assert_eq!(view.encode_to_vec().as_slice(), &frame);
+        assert_eq!(written(view.encode_to_vec()).as_slice(), &frame);
     }
 
     #[test]
@@ -8805,7 +8814,7 @@ mod tests {
         assert_eq!(view.wide, 0xBEEFu32);
         assert_eq!(view.level, EnumNarrowLevel::Low);
         assert_eq!(view.mid, Maybe::some(-70000i32));
-        assert_eq!(view.encode_to_vec().as_slice(), &frame);
+        assert_eq!(written(view.encode_to_vec()).as_slice(), &frame);
     }
 
     #[test]
@@ -8817,7 +8826,57 @@ mod tests {
         assert_eq!(view.wide, 1u32);
         assert_eq!(view.level, EnumNarrowLevel::High);
         assert!(view.mid.is_none());
-        assert_eq!(view.encode_to_vec().as_slice(), &frame);
+        assert_eq!(written(view.encode_to_vec()).as_slice(), &frame);
+    }
+
+    #[test]
+    fn a_number_past_the_bits_of_its_field_is_refused() {
+        let frame = [0u8; 14];
+        let zero = || {
+            CodecNarrowWidths::decode(&mut SceCursor::new(&frame)).expect("decode zeros")
+        };
+        let past: [fn(&mut CodecNarrowWidths); 8] = [
+            |v| v.wide = 256,
+            |v| v.small = 128,
+            |v| v.small = -129,
+            |v| v.mid = 1 << 23,
+            |v| v.mid = -(1 << 23) - 1,
+            |v| v.big = 1 << 32,
+            |v| v.span = 1 << 39,
+            |v| v.span = -(1 << 39) - 1,
+        ];
+        for (i, set) in past.into_iter().enumerate() {
+            let mut value = zero();
+            set(&mut value);
+            assert_eq!(value.encode_to_vec(), Err(CodecError::ValueOutOfRange), "value {i}");
+        }
+        let held: [fn(&mut CodecNarrowWidths); 4] = [
+            |v| v.wide = 255,
+            |v| v.small = -128,
+            |v| v.mid = (1 << 23) - 1,
+            |v| v.span = -(1 << 39),
+        ];
+        for (i, set) in held.into_iter().enumerate() {
+            let mut value = zero();
+            set(&mut value);
+            assert!(value.encode_to_vec().is_ok(), "value {i}");
+        }
+        let mut bits = CodecNarrowBits::decode(&mut SceCursor::new(&[0u8])).expect("decode zeros");
+        bits.top = 16;
+        assert_eq!(bits.encode_to_vec(), Err(CodecError::ValueOutOfRange));
+    }
+
+    #[test]
+    fn a_gated_number_past_its_bits_is_refused_where_the_value_holds_it() {
+        let frame = [0x01u8, 0, 0, 0, 0xFF, 0, 0, 0];
+        let mut value =
+            CodecNarrowGated::decode(&mut SceCursor::new(&frame)).expect("decode the gated field");
+        value.mid = Maybe::some(1 << 23);
+        assert_eq!(value.encode_to_vec(), Err(CodecError::ValueOutOfRange));
+        value.mid = Maybe::some(-(1 << 23));
+        assert!(value.encode_to_vec().is_ok());
+        value.wide = 0x1_0000;
+        assert_eq!(value.encode_to_vec(), Err(CodecError::ValueOutOfRange));
     }
 }
 "#;
@@ -8827,8 +8886,10 @@ mod tests {
 /// test vectors of `codec_narrow_widths`).
 ///
 /// Turns red where a Rust read of a narrow field is the integer of its bytes'
-/// width, a signed one is not sign-extended (`decode_multibyte_unified`), or a
-/// write of one byte hands a wider integer to `write_u8` (`rust_byte_written`).
+/// width, a signed one is not sign-extended (`decode_multibyte_unified`), a
+/// write of one byte hands a wider integer to `write_u8` (`rust_byte_written`),
+/// or the encode writes the low bits of a number its field does not hold
+/// (`Plan::value_checks`).
 #[test]
 fn a_field_narrower_than_its_type_round_trips_on_rust() {
     let (dir, documents) = narrow_fixtures();

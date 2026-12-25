@@ -24,17 +24,19 @@
 //!   every order its maps are written in (docs/adr/0101, section 5.1).
 
 use crate::forge::bit_layout::{self, Piece, Slot};
-use crate::forge::codec_constraints::{body_uses, flag_bits, DispatchBits, TagPartition, UseSite};
+use crate::forge::codec_constraints::{
+    body_uses, flag_bits, held_values, DispatchBits, TagPartition, UseSite, ValueRule,
+};
 use crate::forge::codec_end::{self, EndCheck, EndStep};
 use crate::forge::codec_roles::{
     self, BindSite, CodecRoles, Derivation, ElementId, GateGroup, InputValue, Role,
 };
-use crate::forge::codec_totality::{self, RefusalKind, Totality};
+use crate::forge::codec_totality::{self, Imports as _, RefusalKind, Totality};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     BitSize, CborEntry, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel,
     FlagBindSource, FlagDef, FlagInput, PresentIfAtom, PresentIfPredicate, PresentIfScope, SceType,
-    TlvTerminateStrategy,
+    TlvTerminateStrategy, ValueRange,
 };
 use crate::forge::value_type::{TypeEnv, ValueType};
 use std::collections::BTreeMap;
@@ -131,6 +133,10 @@ pub struct EncodePlan<'m> {
     /// the flag its entries end on this way, as an entry cannot know where it
     /// stands.
     pub overridable: Vec<(&'m CodecField, &'m FlagDef)>,
+    /// Each value the encode holds to what its field carries before it writes a
+    /// byte (docs/adr/0100 §6; docs/adr/0095, amendment of 2026-12-25), in the
+    /// order of the fields.
+    pub value_checks: Vec<ValueCheck<'m>>,
     /// The writes of the encode, in wire order.
     pub program: Vec<Write<'m>>,
     /// The tag of the codec's variant where it is a whole field of its own
@@ -243,6 +249,90 @@ pub enum Guard {
     /// Where its gate holds: it is gated and derived whole, as the gate flag
     /// the encode derived says.
     Gate,
+}
+
+/// When `program` writes the field `id`, or `None` where it does not: the whole
+/// encode, or the writes before a variant's body that a printer prints apart.
+/// A field of a positional layout is written in every frame.
+pub fn written_when(program: &[Write<'_>], id: &str) -> Option<Guard> {
+    program.iter().find_map(|write| match write {
+        Write::Whole(field) | Write::Tail { field, .. } => {
+            (field.id == id).then_some(Guard::Always)
+        }
+        Write::Byte { pieces, .. } => pieces
+            .iter()
+            .any(|(field, _)| field.id == id)
+            .then_some(Guard::Always),
+        Write::Streamed { field, guard, .. } => (field.id == id).then_some(*guard),
+        Write::Variant => None,
+    })
+}
+
+/// A value the encode holds to what its field carries before it writes a byte
+/// ([`crate::forge::codec_constraints::held_values`]): a number to a range, by
+/// what the document states and by the bits of the field, or a byte string to
+/// one with a byte that is not zero.
+pub struct ValueCheck<'m> {
+    /// The field, whose value the source says: it presents it, or states it
+    /// where what the field measures is absent.
+    pub field: &'m CodecField,
+    /// What the value is held to.
+    pub rule: ValueRule,
+    /// The integer a range is of: the field's type, or the carrier of its enum.
+    /// `None` for a byte string.
+    pub number: Option<SceType>,
+    /// Whether the bits of the field state an end of the range, and not the
+    /// document alone.
+    pub by_bits: bool,
+    /// When the field is written, the value held to the rule there alone.
+    pub guard: Guard,
+}
+
+impl ValueCheck<'_> {
+    /// The refusal of a value outside the rule.
+    pub fn kind(&self) -> RefusalKind {
+        match self.rule {
+            ValueRule::Range(_) => RefusalKind::ValueOutOfRange,
+            ValueRule::NonZero => RefusalKind::BytesAllZero,
+        }
+    }
+
+    /// The range a number is held to and the integer it is of, or `None` for
+    /// the rule of a byte string.
+    pub fn range(&self) -> Option<(&ValueRange, &SceType)> {
+        match (&self.rule, &self.number) {
+            (ValueRule::Range(range), Some(number)) => Some((range, number)),
+            (ValueRule::Range(_), None) | (ValueRule::NonZero, _) => None,
+        }
+    }
+}
+
+/// The values the encode of `model` holds to what their fields carry: each
+/// [`held_values`] names whose refusal the totality analysis does, as an
+/// encode refuses only what a value says.
+fn value_checks<'m>(
+    model: &'m CodecModel,
+    totality: &Totality,
+    program: &[Write<'m>],
+    imports: &[ImportContext],
+) -> Vec<ValueCheck<'m>> {
+    let scope = &mut codec_totality::Resolved(imports);
+    held_values(model, &mut |alias| {
+        scope.type_scope().enums.get(alias).cloned()
+    })
+    .into_iter()
+    .filter_map(|held| {
+        let field = model.fields.iter().find(|f| f.id == held.field)?;
+        let check = ValueCheck {
+            field,
+            rule: held.rule,
+            number: held.number,
+            by_bits: held.by_bits,
+            guard: written_when(program, &field.id)?,
+        };
+        totality.refuses(check.kind(), &field.id).then_some(check)
+    })
+    .collect()
 }
 
 /// How the encode walks a list or a chain as it writes it.
@@ -867,6 +957,7 @@ impl<'m> EncodePlan<'m> {
         let entry_ids = entry_ids(model, imports);
         let overridable = overridable(model, &roles);
         let program = program(model, &roles, imports);
+        let value_checks = value_checks(model, &totality, &program, imports);
         let tag = TagPartition::of(model);
         let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
         let end_checks = codec_end::end_checks(model, &mut codec_totality::Resolved(imports));
@@ -900,6 +991,7 @@ impl<'m> EncodePlan<'m> {
             gate_checks,
             entry_ids,
             overridable,
+            value_checks,
             program,
             tag,
             arm_dispatches,

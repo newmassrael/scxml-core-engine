@@ -1548,6 +1548,8 @@ const PRINTED: &[&str] = &[
     "codec_length_shared",
     "codec_length_stated",
     "codec_little_endian",
+    "codec_narrow_numbers",
+    "codec_narrow_numbers_gated",
     "codec_nested_body",
     "codec_nested_parent",
     "codec_optional_field_attributes",

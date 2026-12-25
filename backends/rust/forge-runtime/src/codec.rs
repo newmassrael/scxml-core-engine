@@ -217,7 +217,9 @@ pub enum CodecError {
     /// value outside the range the document states for it (`sce:range`), each
     /// end of which is a value the field may hold. A decode refuses the frame
     /// where it reads the field, and an encode refuses the value before it
-    /// writes a byte.
+    /// writes a byte. An encode refuses with it, too, a number the bits of its
+    /// field do not hold, the field having fewer of them than its type
+    /// (docs/adr/0095, amendment of 2026-12-25), which no decode reads.
     ValueOutOfRange,
     /// Decode- and encode-side (docs/adr/0100 §6): a byte string the document
     /// states holds a byte that is not zero (`sce:nonzero`) holds none, an

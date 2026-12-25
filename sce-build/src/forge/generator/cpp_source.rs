@@ -5031,9 +5031,21 @@ pub(super) fn render(
             unreachable!("{}", ENCODED_INTO_FIELD);
         }
     }
+    // The test `past` of the value of `field`, under the guard the field is
+    // written under.
+    let where_written = |field: &CodecField, guard: Guard, past: String| match guard {
+        Guard::Always => past,
+        Guard::Present => format!(
+            "{}.has_value() && {past}",
+            element(field)
+                .unwrap_or_else(|| unreachable!("`{}`: {}", field.id, PRESENT_IS_HELD))
+                .local()
+        ),
+        Guard::Gate => format!("({}) && {past}", gate_test(field)),
+    };
     // Each 64-bit `quic-varint` whose value the source says, held to the
-    // sixty-two bits its encoding carries, under the guard it is written
-    // under, before the first byte (docs/adr/0198 D5).
+    // sixty-two bits its encoding carries before the first byte
+    // (docs/adr/0198 D5).
     for write in &plan.program {
         let Write::Streamed { field, guard, .. } = write else {
             continue;
@@ -5048,19 +5060,22 @@ pub(super) fn render(
             "static_cast<std::uint64_t>({}) > 0x{QUIC_VARINT_MAX:X}ull",
             read(field)
         );
-        let test = match guard {
-            Guard::Always => past,
-            Guard::Present => format!(
-                "{}.has_value() && {past}",
-                element(field)
-                    .unwrap_or_else(|| unreachable!("`{}`: {}", field.id, PRESENT_IS_HELD))
-                    .local()
-            ),
-            Guard::Gate => format!("({}) && {past}", gate_test(field)),
-        };
         before.push_str(&format!(
-            "        if ({test}) {}\n",
+            "        if ({}) {}\n",
+            where_written(field, *guard, past),
             refuse(RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
+    // Each number the source says of a field of fewer bits than its type, held
+    // to them before the first byte (docs/adr/0095, amendment of 2026-12-25):
+    // the low bits of a number past them are another's.
+    for check in &plan.value_checks {
+        let field = check.field;
+        let past = past_the_bits(crate::generator::Language::Cpp, check, &read(field));
+        before.push_str(&format!(
+            "        if ({}) {}\n",
+            where_written(field, check.guard, past),
+            refuse(check.kind(), &field.id)
         ));
     }
     // The statements of a guarded write, inside the test that guards it.

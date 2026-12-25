@@ -112,6 +112,11 @@ public enum CodecError: Error, Equatable, Sendable {
     /// it in the value (docs/adr/0102, amendment of 2026-12-22): the decode of such a frame would
     /// read another value, or none, so the encode refuses before the first byte is written.
     case readToEndNotLast
+    /// A value an encode is handed presents a number that the bits of its field do not hold, the
+    /// field having fewer of them than its type (docs/adr/0095, amendment of 2026-12-25): the low
+    /// bits of it are another number, so the encode refuses before the first byte is written. A
+    /// decode reads exactly those bits, so none throws it.
+    case valueOutOfRange
 }
 
 /// The byte order of one field on the wire.

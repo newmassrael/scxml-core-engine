@@ -27,13 +27,17 @@ this file, and which of the two is wrong is decided against the page.
 
 What the model reads so far, and refuses by name past it:
 
-* an unsigned field of a fixed width (`sce:bit-size` a number of bits `N`) at
+* a field of a fixed width (`sce:bit-size` a number of bits `N`) at
   `sce:byte` `B` and `sce:bit-offset` `O` (0 where absent), as docs/adr/0095
   writes it: the `W = ceil((O + N) / 8)` bytes from `B` on, read as one
   unsigned integer in the field's byte order (its `sce:endian`, else the
   codec's `sce:default-endian`, else big; `native` reads as big), are its
   word, and its value is bits `O` to `O + N` of the word counted from the
-  least significant. A layout of fixed fields and then byte strings, none of
+  least significant, two's complement where the type is signed, which only a
+  field of whole bytes is. A value states
+  a number of the field's type, and one its `N` bits do not hold is refused
+  (`value-out-of-range`, docs/adr/0095, amendment of 2026-12-25), whether the
+  field is a number, a carrier of flags or of an open enum. A layout of fixed fields and then byte strings, none of
   them gated, is positional ([`Codec.positional`]): its fixed bytes run from 0
   to the end of the last fixed field, each the or of the bits each field holds
   in it, a byte no field holds written zero and not read. Any other layout
@@ -186,7 +190,7 @@ What the model reads so far, and refuses by name past it:
   derives takes none and no gate reads a fixed flag, so a document that says
   either is refused ([`Refused`]); a fixed field under a gate and a fixed flag
   an import is bound to are not read yet;
-* a value constraint (docs/adr/0100 §6): `sce:range="min..max"` on an unsigned
+* a value constraint (docs/adr/0100 §6): `sce:range="min..max"` on an integer
   field or carrier, a number of bits, a VLE or a QUIC integer, each end
   inclusive and either left out, states the values a frame holds in it, and
   `sce:nonzero="true"` on a byte string (`length-ref`, `tail`) states that it
@@ -254,6 +258,8 @@ SCE = "{http://sce.dev/ext}"
 SCXML = "{http://www.w3.org/2005/07/scxml}"
 
 WIDTH = {"uint8": 8, "uint16": 16, "uint32": 32, "uint64": 64}
+#: The signed types, which a field of a fixed width takes too.
+SIGNED_WIDTH = {"int8": 8, "int16": 16, "int32": 32, "int64": 64}
 SEQUENCE = ("bytes", "string")
 
 #: The attributes of each element of a datamodel the model reads; any other is
@@ -362,6 +368,8 @@ INCONSISTENT_SOURCE = "inconsistent-source"
 VLE_WIDTH_OVERFLOW = "vle-width-overflow"
 #: The refusals of a value constraint (docs/adr/0100 §6): the encode answers a
 #: value that breaks the rule with one, and the decode a frame that holds it.
+#: The encode answers the first, too, a number the bits of its field do not hold
+#: (docs/adr/0095, amendment of 2026-12-25), which no frame does.
 VALUE_OUT_OF_RANGE = "value-out-of-range"
 BYTES_ALL_ZERO = "bytes-all-zero"
 #: The refusal of a value a codec it holds reads to the end of the frame with
@@ -760,6 +768,11 @@ class Field:
     #: The values a frame holds in the number (`sce:range`, docs/adr/0100 §6);
     #: `None` where the document narrows none.
     range: Range | None = None
+    #: Of a number: the bits of the type a value holds it in, its own or its
+    #: enum's carrier's, never fewer than [`Field.bits`], and whether the type
+    #: is signed.
+    type_bits: int = 0
+    signed: bool = False
     #: Whether the byte string holds a byte other than zero (`sce:nonzero`,
     #: docs/adr/0100 §6).
     nonzero: bool = False
@@ -878,14 +891,27 @@ class Field:
 
     def word(self, value: int) -> bytes:
         """The `W` bytes of the word that holds `value` in this field's bits
-        and nothing in any other bit."""
-        return (value << (self.bit_offset or 0)).to_bytes(self.word_bytes(), self.order())
+        and nothing in any other bit, a negative one as its two's complement
+        in them."""
+        held = value & ((1 << self.bits) - 1)
+        return (held << (self.bit_offset or 0)).to_bytes(self.word_bytes(), self.order())
 
     def of_word(self, data: bytes) -> int:
         """The value of this field in the `W` bytes `data` of its word: bits
-        `O` to `O + N`, counted from the least significant."""
+        `O` to `O + N`, counted from the least significant, two's complement
+        where the type is signed."""
         word = int.from_bytes(data, self.order())
-        return (word >> (self.bit_offset or 0)) & ((1 << self.bits) - 1)
+        value = (word >> (self.bit_offset or 0)) & ((1 << self.bits) - 1)
+        if self.signed and value >> (self.bits - 1):
+            value -= 1 << self.bits
+        return value
+
+    def numbers(self, bits: int) -> range:
+        """The numbers `bits` bits hold, two's complement where the type of
+        this field is signed."""
+        if self.signed:
+            return range(-(1 << (bits - 1)), 1 << (bits - 1))
+        return range(0, 1 << bits)
 
     def held_bits(self) -> int:
         """The bits a value of this field takes on the wire: its own, or for a
@@ -1635,16 +1661,17 @@ def fixed_number(stem: str, what: str, text: str, bits: int) -> int:
 RANGE_END = re.compile(r"-?(0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)")
 
 
-def read_range(stem: str, what: str, text: str, bits: int) -> Range:
-    """The values `sce:range` states for `what`, a number of `bits` unsigned
-    bits (docs/adr/0100 §6): `min..max`, either end left out, each one a
-    number of [`RANGE_END`]'s form that the element holds; the least end not
-    past the most, and the two not every value the element holds, which
-    states nothing."""
+def read_range(stem: str, what: str, text: str, bits: int, signed: bool) -> Range:
+    """The values `sce:range` states for `what`, a number of `bits` bits, two's
+    complement where it is `signed` (docs/adr/0100 §6): `min..max`, either end
+    left out, each one a number of [`RANGE_END`]'s form that the element holds;
+    the least end not past the most, and the two not every value the element
+    holds, which states nothing."""
     least_text, dots, most_text = text.strip().partition("..")
     if not dots:
         raise Refused(f"{stem}: {what} states the range {text!r}, no `min..max`")
-    most_held = (1 << bits) - 1
+    least_held = -(1 << (bits - 1)) if signed else 0
+    most_held = least_held + (1 << bits) - 1
 
     def end(written: str) -> int | None:
         written = written.strip()
@@ -1654,7 +1681,7 @@ def read_range(stem: str, what: str, text: str, bits: int) -> Range:
             raise Refused(f"{stem}: {what} states the range {text!r}, whose end {written!r} is "
                           "no number")
         value = int(written, 0)
-        if not 0 <= value <= most_held:
+        if not least_held <= value <= most_held:
             raise Refused(f"{stem}: {what} states the range {text!r}, whose end {written} is "
                           f"outside the {bits} bits it holds")
         return value
@@ -1662,7 +1689,7 @@ def read_range(stem: str, what: str, text: str, bits: int) -> Range:
     least, most = end(least_text), end(most_text)
     if least is not None and most is not None and least > most:
         raise Refused(f"{stem}: {what} states the range {text!r}, its least end past its most")
-    if least in (None, 0) and most in (None, most_held):
+    if least in (None, least_held) and most in (None, most_held):
         raise Refused(f"{stem}: {what} states the range {text!r}, every value it holds")
     return Range(least, most)
 
@@ -2205,24 +2232,29 @@ def read_document(path: Path) -> Codec:
             if enum is None:
                 raise Unread(f"{stem}: `{id}` is of `{sce_type}`, no enum the codec imports")
             written_as = enum.carrier
+        signed = written_as in SIGNED_WIDTH
+        type_bits = (WIDTH | SIGNED_WIDTH).get(written_as, 0)
         if sce_type in SEQUENCE:
             if size_text not in ("length-ref", "tail"):
                 raise Unread(f"{stem}: `{id}` is {sce_type} of bit-size {size_text!r}")
             size, bits = size_text, 0
-        elif written_as in WIDTH:
-            if size_text == "vle":
-                size, bits = "vle", WIDTH[written_as]
-            elif size_text == "quic-varint":
-                size, bits = "quic", WIDTH[written_as]
+        elif type_bits:
+            if size_text == "vle" and not signed:
+                size, bits = "vle", type_bits
+            elif size_text == "quic-varint" and not signed:
+                size, bits = "quic", type_bits
             elif size_text is not None and size_text.isdigit():
                 size, bits = "fixed", int(size_text)
                 offset = attribute_int(node, "bit-offset") or 0
                 if bits == 0 or offset < 0:
                     raise Unread(f"{stem}: `{id}` has {bits} bits at bit {offset}")
-                if bits > WIDTH[written_as]:
+                if bits > type_bits:
                     raise Refused(f"{stem}: `{id}` has {bits} bits, more than {written_as} holds")
                 if offset + bits > 64:
                     raise Refused(f"{stem}: the word of `{id}` is {offset + bits} bits, past 64")
+                if signed and (offset or bits % 8):
+                    raise Refused(f"{stem}: `{id}` is part of its bytes, which holds an unsigned "
+                                  "number of its bits")
             else:
                 raise Unread(f"{stem}: bit-size {size_text!r} of `{id}` is not read yet")
         else:
@@ -2232,9 +2264,9 @@ def read_document(path: Path) -> Codec:
         if node.get(f"{SCE}fixed") is not None:
             # docs/adr/0100 §3: a whole field of an unsigned type or of an enum,
             # a number of bits or a VLE; a carrier's flags are fixed one by one.
-            if tag == f"{SCE}flags" or size not in ("fixed", "vle"):
-                raise Refused(f"{stem}: `{id}` states sce:fixed, and is no whole field of a "
-                              "number of bits or a VLE")
+            if tag == f"{SCE}flags" or size not in ("fixed", "vle") or signed:
+                raise Refused(f"{stem}: `{id}` states sce:fixed, and is no whole field of an "
+                              "unsigned number of bits or a VLE")
             fixed_to = fixed_number(stem, f"`{id}`", node.get(f"{SCE}fixed"), bits)
             if enum is not None and fixed_to not in enum.variants.values():
                 raise Refused(f"{stem}: `{id}` is fixed to {fixed_to}, which no variant of "
@@ -2248,7 +2280,7 @@ def read_document(path: Path) -> Codec:
             if fixed_to is not None or any(flag.fixed_to is not None for flag in flags):
                 raise Refused(f"{stem}: `{id}` states sce:range beside a fixed value")
             held = min(bits, QUIC_VARINT_BITS) if size == "quic" else bits
-            value_range = read_range(stem, f"`{id}`", node.get(f"{SCE}range"), held)
+            value_range = read_range(stem, f"`{id}`", node.get(f"{SCE}range"), held, signed)
         nonzero = read_nonzero(stem, f"`{id}`", node.get(f"{SCE}nonzero"))
         if nonzero and sce_type != "bytes":
             raise Refused(f"{stem}: `{id}` states sce:nonzero, and is no byte string")
@@ -2278,6 +2310,8 @@ def read_document(path: Path) -> Codec:
                 fixed_to=fixed_to,
                 range=value_range,
                 nonzero=nonzero,
+                type_bits=type_bits,
+                signed=signed,
             )
         )
     may_fail = root.get(f"{SCE}encode-may-fail", "false").strip() in ("true", "1")
@@ -3045,10 +3079,19 @@ def refuse_broken_rules(codec: Codec, source: dict) -> None:
     it (docs/adr/0100 §6): a number outside its `sce:range`
     ([`VALUE_OUT_OF_RANGE`]), a byte string empty or all zeros where it is
     `sce:nonzero` ([`BYTES_ALL_ZERO`]). An element the value leaves out is
-    held to neither. The elements are judged in the order the document
-    declares them, before the encode writes a byte."""
+    held to neither. A number the bits of its field do not hold is refused
+    beside them (docs/adr/0095, amendment of 2026-12-25): a value of the type
+    states it, and no frame does. The elements are judged in the order the
+    document declares them, before the encode writes a byte."""
     for f in codec.fields:
         value = source.get(f.id)
+        if f.size == "fixed" and value is not None:
+            number = f.enum.number(value) if f.enum is not None else value
+            if not isinstance(number, int) or number not in f.numbers(f.type_bits):
+                raise ValueError(f"{codec.name}: `{f.id}` = {value!r} is no value of its type")
+            if number not in f.numbers(f.bits):
+                raise EncodeRefused(VALUE_OUT_OF_RANGE, f"{codec.name}: `{f.id}` = {number} is "
+                                    f"past the {f.bits} bits of the field")
         if f.range is not None and isinstance(value, int) and not f.range.admits(value):
             raise EncodeRefused(VALUE_OUT_OF_RANGE, f"{codec.name}: `{f.id}` = {value:#x} is "
                                 f"outside {f.range}")
@@ -3376,9 +3419,9 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             value = f.enum.number(source[f.id])
         else:
             value = source[f.id]
-        if not isinstance(value, int) or value < 0 or value >= 1 << f.bits:
+        if not isinstance(value, int) or value not in f.numbers(f.bits):
             raise ValueError(f"{codec.name}: `{f.id}` = {value!r} has more than {f.bits} bits")
-        if value >= 1 << f.held_bits():
+        if f.size == "quic" and value >= 1 << f.held_bits():
             # A value of the field's type its encoding does not hold: a 64-bit
             # QUIC integer past 62 bits, which the encode refuses
             # (docs/adr/0198 D4, D5).
@@ -3915,6 +3958,11 @@ PUSH_ADMITTED = {"kind": 2, "extensions": [ext_zbuf(0x01, [0, 0], False)], "trai
 #: zero and a token whose last byte alone is.
 VALUE_LEAST = {"header": 0x01, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}
 
+#: A value of `codec_narrow_numbers` whose every number is zero, which every
+#: field holds.
+NARROW_ZERO = {"code": 0, "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0, "level": 0,
+               "serial": 0, "drift": 0}
+
 
 #: Each fixture this model writes, with its hand-chosen sources: every edge of
 #: each rule it touches.
@@ -3957,7 +4005,17 @@ FIXTURES = {
             ({"priority": 0, "channel": 7, "direction": 0}, "channel alone, bits two to four"),
             ({"priority": 0, "channel": 0, "direction": 3}, "direction alone, the low two bits"),
             ({"priority": 5, "channel": 2, "direction": 1}, "three fields in one byte"),
-        ]
+        ],
+        "three numbers in one byte. Each is a uint8 the value holds whole, so the encode refuses "
+        "one past its bits (docs/adr/0095, amendment of 2026-12-25).",
+        refused=[
+            ({"priority": 8, "channel": 0, "direction": 0}, VALUE_OUT_OF_RANGE,
+             "priority 8, one past its three bits, whose low three are zero"),
+            ({"priority": 0, "channel": 0xFF, "direction": 0}, VALUE_OUT_OF_RANGE,
+             "channel at the most its type holds, whose low three bits are seven"),
+            ({"priority": 0, "channel": 0, "direction": 4}, VALUE_OUT_OF_RANGE,
+             "direction 4, one past its two bits"),
+        ],
     ),
     "codec_optional_field_attributes": Fixture(
         [
@@ -3971,6 +4029,83 @@ FIXTURES = {
         ],
         "a one-byte flags carrier read little-endian, and a 12-bit big-endian field four bits "
         "into byte 1 that spans bytes 1 and 2 (docs/adr/0095 §1).",
+        refused=[
+            ({"status": 0, "reading": 0x1000}, VALUE_OUT_OF_RANGE,
+             "reading one past its twelve bits, whose low twelve are zero"),
+        ],
+    ),
+    "codec_narrow_numbers": Fixture(
+        [
+            (NARROW_ZERO, "every number zero, and a code no variant declares"),
+            ({"code": "responsePending", "last": 1, "reach": 0xFFF, "step": 15, "marks": 0x3F,
+              "lane": 3, "level": 127, "serial": 0xFFFFFF, "drift": (1 << 39) - 1},
+             "each number at the most its bits hold but the code, a variant's"),
+            ({"code": 127, "last": 0, "reach": 0x800, "step": 8, "marks": 0, "lane": 0,
+              "level": -128, "serial": 1, "drift": -(1 << 39)},
+             "each signed number at the least its bits hold, and the most code they do"),
+            ({"code": "generalReject", "last": 1, "reach": 0xABC, "step": 0, "marks": 0x15,
+              "lane": 2, "level": -1, "serial": 0x030201, "drift": -2},
+             "signed numbers of every bit set or all but one, the serial low byte first"),
+        ],
+        "numbers of fewer bits than their types in one run of bytes: a number of an open enum, "
+        "parts of one byte and of two, a carrier of flags, and whole bytes of a wider type, two "
+        "of them signed (docs/adr/0095, amendment of 2026-12-25). The encode refuses a number "
+        "the bits of its field do not hold before its first byte, at each end.",
+        refused=[
+            (NARROW_ZERO | {"code": 128}, VALUE_OUT_OF_RANGE,
+             "a code the enum's byte holds and its seven bits do not"),
+            (NARROW_ZERO | {"last": 2}, VALUE_OUT_OF_RANGE, "last 2, past its one bit"),
+            (NARROW_ZERO | {"reach": 0x1000}, VALUE_OUT_OF_RANGE,
+             "reach one past its twelve bits, whose low twelve are zero"),
+            (NARROW_ZERO | {"step": 0xFFFFFFFF}, VALUE_OUT_OF_RANGE,
+             "step at the most its type holds, whose low four bits are fifteen"),
+            (NARROW_ZERO | {"marks": 0x40}, VALUE_OUT_OF_RANGE,
+             "a carrier with a bit set above its six"),
+            (NARROW_ZERO | {"lane": 4}, VALUE_OUT_OF_RANGE, "lane 4, past its two bits"),
+            (NARROW_ZERO | {"level": 128}, VALUE_OUT_OF_RANGE,
+             "level one past the most of its byte, which reads back as the least"),
+            (NARROW_ZERO | {"level": -129}, VALUE_OUT_OF_RANGE,
+             "level one below the least of its byte, which reads back as the most"),
+            (NARROW_ZERO | {"serial": 1 << 24}, VALUE_OUT_OF_RANGE,
+             "serial one past its three bytes"),
+            (NARROW_ZERO | {"drift": 1 << 39}, VALUE_OUT_OF_RANGE,
+             "drift one past the most of its five bytes"),
+            (NARROW_ZERO | {"drift": -(1 << 63)}, VALUE_OUT_OF_RANGE,
+             "drift at the least its type holds, whose five low bytes are zero"),
+        ],
+    ),
+    "codec_narrow_numbers_gated": Fixture(
+        [
+            ({"head": 0x00, "offset": None, "span": None,
+              "head.has_note": {"arm": 1, "note_len": 255}},
+             "no gate set: a length stated for no note, at the most its byte says"),
+            ({"head": 0x07, "offset": -(1 << 23),
+              "span": (1 << 48) - 1,
+              "head.has_note": {"arm": 0, "note": list(range(16))}},
+             "every gate set: offset at its least, span at its most, and a note at its bound"),
+            ({"head": 0xF1, "offset": (1 << 23) - 1,
+              "span": None, "head.has_note": {"arm": 1, "note_len": 0}},
+             "offset at its most, and bits no flag names kept"),
+        ],
+        "numbers of fewer bytes than their types in a layout written in turn, each under a gate "
+        "or beside one: a signed number of three bytes, one of six low byte first, and a length "
+        "of one byte the value states where what it measures is absent (docs/adr/0095, amendment "
+        "of 2026-12-25). Each is held to its bytes where the value says it.",
+        refused=[
+            ({"head": 0, "offset": 1 << 23, "span": None,
+              "head.has_note": {"arm": 1, "note_len": 0}}, VALUE_OUT_OF_RANGE,
+             "offset one past the most of its three bytes"),
+            ({"head": 0, "offset": -(1 << 23) - 1,
+              "span": None, "head.has_note": {"arm": 1, "note_len": 0}},
+             VALUE_OUT_OF_RANGE, "offset one below the least of its three bytes"),
+            ({"head": 0, "offset": None,
+              "span": 1 << 48,
+              "head.has_note": {"arm": 1, "note_len": 0}}, VALUE_OUT_OF_RANGE,
+             "span one past its six bytes, whose low six are zero"),
+            ({"head": 0, "offset": None, "span": None,
+              "head.has_note": {"arm": 1, "note_len": 256}}, VALUE_OUT_OF_RANGE,
+             "a stated length past its byte, whose low byte says none"),
+        ],
     ),
     "codec_tail": Fixture(
         [

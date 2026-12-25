@@ -27,7 +27,7 @@
 
 use super::*;
 use crate::forge::codec_constraints::{
-    fixed_flag_bits, flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
+    fixed_flag_bits, flag_bits, DispatchBits, UseSite, ValueRule,
 };
 use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{
@@ -37,9 +37,9 @@ use crate::forge::codec_roles::{
 use crate::forge::codec_totality::{self, child_alias, RefusalKind};
 use crate::forge::encode_plan::ArmDispatch;
 use crate::forge::encode_plan::{
-    self, Absent, Against, ArmInput, Automaton, CheckSite, Clause, Derive, Element, EncodePlan,
-    EntryId, Guard, HandedFrom, Law, ListWrite, Measured, Narrow, Number, NumberInto, Offset,
-    ParentTag, PresenceFlag, Value, Write,
+    self, written_when, Absent, Against, ArmInput, Automaton, CheckSite, Clause, Derive, Element,
+    EncodePlan, EntryId, Guard, HandedFrom, Law, ListWrite, Measured, Narrow, Number, NumberInto,
+    Offset, ParentTag, PresenceFlag, Value, Write,
 };
 use crate::forge::shared_bodies::{self, SharedItem};
 use std::cell::{Cell, RefCell};
@@ -4397,59 +4397,48 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Each field `program` writes whose values the document narrows
-    /// (docs/adr/0100 §6), held to them before the first byte is written: a
-    /// value outside its range, or a byte string of no byte that is not zero,
-    /// is a value no frame of the codec holds, refused with the error the
+    /// Each value `program` writes that the encode holds to what its field
+    /// carries ([`EncodePlan::value_checks`]), before the first byte is written:
+    /// a number outside its range, or a byte string of no byte that is not
+    /// zero, is a value no frame of the codec holds, refused with the error the
     /// decode of such a frame gives, by the test that decode makes
-    /// ([`rust_value_broken`]). A field the value may not hold
-    /// ([`Self::read_optional`]) is held where it does. A field the document
-    /// narrows is presented, never derived (`codec/constraint-on-derived-element`).
+    /// ([`rust_rule_broken`]). A field the value may not hold
+    /// ([`Self::read_optional`]) is held where it does, and a number the value
+    /// states where what the field measures is absent, where it is written. A
+    /// flag set is held with the flags the encode derives folded in, which are
+    /// of the bits the field has, and an enum by the number it stands for.
     fn value_checks(&self, program: &[Write<'_>], derived: &Derived, lines: &mut Vec<String>) {
-        let writes = |id: &str| {
-            program.iter().any(|write| match write {
-                Write::Whole(field) | Write::Tail { field, .. } | Write::Streamed { field, .. } => {
-                    field.id == id
-                }
-                Write::Byte { pieces, .. } => pieces.iter().any(|(field, _)| field.id == id),
-                Write::Variant => false,
-            })
-        };
-        for constraint in value_constraints(self.m()) {
-            let kind = match constraint.rule {
-                ValueRule::Range(_) => RefusalKind::ValueOutOfRange,
-                ValueRule::NonZero => RefusalKind::BytesAllZero,
-            };
-            if !writes(constraint.field.as_str())
-                || !self.encode.totality.refuses(kind, &constraint.field)
-            {
+        for check in &self.encode.value_checks {
+            let field = check.field;
+            let Some(guard) = written_when(program, &field.id) else {
                 continue;
-            }
-            let field = self
-                .m()
-                .fields
-                .iter()
-                .find(|field| field.id == constraint.field)
-                .expect("a constraint is of a field of the codec");
+            };
             // A byte string is tested as the run of its bytes.
-            let value = |v: &str| match constraint.rule {
-                ValueRule::Range(_) => v.to_string(),
+            let value = |v: &str| match check.rule {
+                ValueRule::Range(_) => self.carrier(field, v),
                 ValueRule::NonZero => format!("{v}.inner()"),
             };
-            let broken = if self.read_optional(field) {
-                rust_value_broken(field, &value("_v"))
-                    .map(|test| format!("{}.is_some_and(|_v| {test})", self.read_src(field)))
-            } else {
-                rust_value_broken(field, &value(&self.read(field, derived)))
+            let test = |v: &str| {
+                rust_rule_broken(&check.rule, check.number.as_ref(), &value(v))
+                    .expect("a check holds a value to an end its type has values past")
             };
-            let Some(broken) = broken else {
-                continue;
+            // A field derived is read off its local, gated or not.
+            let read = self.read(field, derived);
+            let broken = match guard {
+                Guard::Gate => {
+                    let gate = field.present_if.as_ref().expect("a gated field has a gate");
+                    format!("({}) && {}", self.gate_test(gate, derived), test(&read))
+                }
+                Guard::Always | Guard::Present if self.read_optional(field) => {
+                    format!("{}.is_some_and(|_v| {})", self.read_src(field), test("_v"))
+                }
+                Guard::Always | Guard::Present => test(&read),
             };
             lines.push(format!(
                 "if {broken} {{
     return Err({});
 }}",
-                self.refuse(kind, &field.id)
+                self.refuse(check.kind(), &field.id)
             ));
         }
     }

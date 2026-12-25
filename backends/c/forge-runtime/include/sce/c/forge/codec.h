@@ -189,7 +189,10 @@ typedef enum {
      * states for it (`sce:range`, docs/adr/0100 §6), each end of which is a
      * value the field may hold: on decode the frame is not a frame of the
      * codec, and on encode the value is refused before the first byte is
-     * written. Mirrors the typed `CodecError::ValueOutOfRange` of Rust. */
+     * written. An encode refuses with it, too, a number the bits of its field
+     * do not hold, the field having fewer of them than its type
+     * (docs/adr/0095, amendment of 2026-12-25), which no decode reads.
+     * Mirrors the typed `CodecError::ValueOutOfRange` of Rust. */
     SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE = 30,
     /* A byte string the document states holds a byte that is not zero
      * (`sce:nonzero`, docs/adr/0100 §6) holds none, an empty one among them

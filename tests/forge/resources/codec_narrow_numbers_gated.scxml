@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: numbers of fewer bytes than their types in a layout
+     written in turn (docs/adr/0095, amendment of 2026-12-25), each where a gate
+     lets it be.
+
+     `offset` is three bytes of a signed number of four, `span` six of eight,
+     low byte first, and each is refused past its bytes where the value holds
+     it, and is not asked where it does not. `note_len` is one byte of a number
+     of two: the encode derives it where `note` is there, which holds no more
+     bytes than it says, and where `note` is absent the value states it, held to
+     its byte as any number is. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_narrow_numbers_gated">
+  <datamodel>
+    <sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_offset" bit="0"/>
+      <sce:flag name="has_span" bit="1"/>
+      <sce:flag name="has_note" bit="2"/>
+    </sce:flags>
+    <sce:field id="offset" sce:type="int32" sce:byte="1" sce:bit-size="24"
+               sce:present-if="head.has_offset"/>
+    <sce:field id="span" sce:type="uint64" sce:byte="2" sce:bit-size="48" sce:endian="little"
+               sce:present-if="head.has_span"/>
+    <sce:field id="note_len" sce:type="uint16" sce:byte="3" sce:bit-size="8"/>
+    <sce:field id="note" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="note_len" sce:max-size="16" sce:present-if="head.has_note"/>
+  </datamodel>
+</scxml>

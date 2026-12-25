@@ -173,6 +173,17 @@ fn fields_that_share_a_byte_are_written_from_the_elements_read_once() {
         &["    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_u8(w, (uint8_t)(((_e_priority & 0x07) << 5) \
            | ((_e_channel & 0x07) << 2) | ((_e_direction & 0x03) << 0))));\n"],
     );
+    // Each is held to its bits before that byte (docs/adr/0095, amendment of
+    // 2026-12-25).
+    holds(
+        "codec_subbyte",
+        &text,
+        &[
+            "    if (_e_priority > 7) {\n        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;\n    }\n",
+            "    if (_e_channel > 7) {\n        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;\n    }\n",
+            "    if (_e_direction > 3) {\n        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;\n    }\n",
+        ],
+    );
 }
 
 /// A variable-length integer of a streamed layout is written by the runtime's

@@ -701,6 +701,39 @@ fn a_field_across_two_bytes_is_written_a_byte_at_a_time() {
     });
 }
 
+/// Each number the value says of a field of fewer bits than its type is held to
+/// what those bits hold, under the guard the field is written under
+/// (docs/adr/0095, amendment of 2026-12-25): two the gates decide, and a length
+/// the value states where the bytes it counts are absent. The carrier of eight
+/// bits of eight and the bytes themselves are held to nothing.
+#[test]
+fn a_number_is_held_to_the_bits_of_its_field_where_it_is_written() {
+    use sce_build::forge::model::ValueRange;
+    let range = |min, max| ValueRange {
+        min: Some(min),
+        max: Some(max),
+    };
+    with_plan("codec_narrow_numbers_gated", |plan| {
+        let checks: Vec<(&str, ValueRange, Guard)> = plan
+            .value_checks
+            .iter()
+            .map(|check| {
+                let (held, _) = check.range().expect("a number is held to a range");
+                assert!(check.by_bits, "{}: the bits state it", check.field.id);
+                (check.field.id.as_str(), *held, check.guard)
+            })
+            .collect();
+        assert_eq!(
+            checks,
+            [
+                ("offset", range(-(1 << 23), (1 << 23) - 1), Guard::Present),
+                ("span", range(0, (1 << 48) - 1), Guard::Present),
+                ("note_len", range(0, 255), Guard::Always),
+            ]
+        );
+    });
+}
+
 /// A gated chain closed by its entries' flag is written where the value holds
 /// it, through its law, each entry but the last told another follows.
 #[test]

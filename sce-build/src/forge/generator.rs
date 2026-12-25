@@ -164,7 +164,8 @@ pub(crate) use cpp_source::source_case::{
 /// printed dataclass's constructor makes (docs/adr/0081 §5). See
 /// [`python_source::source_case::source_case`].
 pub(crate) use python_source::source_case::{
-    source_case as python_source_case, CodecPath as PythonCodecPath, SourceCase as PythonSourceCase,
+    refused_as_made as python_refused_as_made, source_case as python_source_case,
+    CodecPath as PythonCodecPath, SourceCase as PythonSourceCase,
 };
 
 /// A byte case of a CBOR map or of a content-line component, for each harness
@@ -21643,7 +21644,7 @@ fn render_codec(
     let encode_can_refuse = if cpp_printed.is_some() {
         cpp_printed_refuses
     } else if let Some((plan, _)) = &python_printed {
-        !plan.totality.is_total()
+        python_source::raises(plan)
     } else if let Some((plan, _)) = &kotlin_printed {
         // A printed Kotlin value's own `encode` also holds each input its value
         // says to what its caller hands it.
@@ -21666,8 +21667,6 @@ fn render_codec(
         use crate::forge::codec_totality::RefusalKind;
         match &python_printed {
             Some((plan, _)) => {
-                let raises =
-                    |kind: RefusalKind| plan.totality.refusals().iter().any(|r| r.kind == kind);
                 for (key, kind) in [
                     ("encode_refuses_mismatch", RefusalKind::PresentIfMismatch),
                     ("encode_refuses_length", RefusalKind::LengthOutOfRange),
@@ -21677,8 +21676,9 @@ fn render_codec(
                     ),
                     ("encode_refuses_varint", RefusalKind::VarintOutOfRange),
                     ("encode_refuses_read_to_end", RefusalKind::ReadToEndNotLast),
+                    ("encode_refuses_value", RefusalKind::ValueOutOfRange),
                 ] {
-                    ctx.insert(key.into(), raises(kind).into());
+                    ctx.insert(key.into(), python_source::raises_kind(plan, kind).into());
                 }
                 ctx.insert("encode_refuses_count".into(), false.into());
             }
@@ -21687,6 +21687,7 @@ fn render_codec(
                 ctx.insert("encode_refuses_inconsistent".into(), false.into());
                 ctx.insert("encode_refuses_varint".into(), false.into());
                 ctx.insert("encode_refuses_read_to_end".into(), false.into());
+                ctx.insert("encode_refuses_value".into(), false.into());
                 for (key, failure) in [
                     ("encode_refuses_length", CodecFailure::LengthOutOfRange),
                     ("encode_refuses_count", CodecFailure::TooManyElements),
@@ -31457,12 +31458,37 @@ fn value_check_stmt(
 /// then. One test for a decode, of the local its read bound, and for an
 /// encode, of what its source presents, so the two refuse one set of values.
 /// `None` where the document narrows nothing of `field`.
-pub(crate) fn rust_value_broken(field: &CodecField, value: &str) -> Option<String> {
+fn rust_value_broken(field: &CodecField, value: &str) -> Option<String> {
+    rust_rule_broken(&stated_rule(field)?, Some(&field.sce_type), value)
+}
+
+/// The rule the document states of the values of `field` (docs/adr/0100 §6),
+/// which a decode holds a frame to, or `None` where it states none.
+fn stated_rule(field: &CodecField) -> Option<crate::forge::codec_constraints::ValueRule> {
+    use crate::forge::codec_constraints::ValueRule;
     if field.nonzero {
-        return Some(format!("{RUNTIME_CODEC}::all_zero({value})"));
+        return Some(ValueRule::NonZero);
     }
-    let range = field.range?;
-    match range.checked_ends(&field.sce_type) {
+    field.range.map(ValueRule::Range)
+}
+
+/// The Rust test that `value` breaks `rule`: a number of the integer type
+/// `number` outside its range, each end the type holds already left out, or the
+/// run of a byte string's bytes with none that is not zero. A range the encode
+/// holds a value to may state an end by the bits of its field
+/// ([`crate::forge::codec_constraints::held_values`]). `None` where the rule
+/// leaves no value of the type out.
+pub(crate) fn rust_rule_broken(
+    rule: &crate::forge::codec_constraints::ValueRule,
+    number: Option<&SceType>,
+    value: &str,
+) -> Option<String> {
+    use crate::forge::codec_constraints::ValueRule;
+    let range = match rule {
+        ValueRule::NonZero => return Some(format!("{RUNTIME_CODEC}::all_zero({value})")),
+        ValueRule::Range(range) => range,
+    };
+    match range.checked_ends(number?) {
         (Some(least), Some(most)) => Some(format!("!({least}..={most}).contains(&{value})")),
         (Some(least), None) => Some(format!("{value} < {least}")),
         (None, Some(most)) => Some(format!("{value} > {most}")),
@@ -31480,28 +31506,96 @@ pub(crate) fn rust_value_broken(field: &CodecField, value: &str) -> Option<Strin
 /// what a `long` holds needs. One test for a decode, of the member its read
 /// stored, and for an encode, of what its source presents. `None` where the
 /// document narrows nothing of `field`.
-pub(crate) fn c11_value_broken(field: &CodecField, value: &str) -> Option<String> {
-    if field.nonzero {
-        return Some(c11_all_zero(
+fn c11_value_broken(field: &CodecField, value: &str) -> Option<String> {
+    c11_rule_broken(&stated_rule(field)?, Some(&field.sce_type), value)
+}
+
+/// The C11 test that `value` breaks `rule`, as [`rust_rule_broken`] makes it
+/// for Rust: a number of the integer type `number` outside its range, or the
+/// view of a byte string with no byte that is not zero.
+pub(crate) fn c11_rule_broken(
+    rule: &crate::forge::codec_constraints::ValueRule,
+    number: Option<&SceType>,
+    value: &str,
+) -> Option<String> {
+    use crate::forge::codec_constraints::ValueRule;
+    match rule {
+        ValueRule::NonZero => Some(c11_all_zero(
             &format!("{value}.data"),
             &format!("{value}.len"),
-        ));
+        )),
+        ValueRule::Range(range) => {
+            range_broken(crate::generator::Language::C11, range, number?, value)
+        }
     }
-    let range = field.range?;
-    let literal = |end: i128| match field.sce_type.int_bit_width() {
-        Some(64) if field.sce_type.is_unsigned() => format!("{end}ull"),
-        Some(64) => format!("{end}ll"),
-        _ => end.to_string(),
+}
+
+/// The test, in the language of `lang`, that `value`, a number of the integer
+/// type `ty`, lies outside `range`: against each end
+/// the range states that the type has values past
+/// ([`crate::forge::model::ValueRange::checked_ends`]), a comparison the type
+/// decides being one a compiler warns of. An end of a 64-bit type carries the
+/// suffix a literal past the language's `int` needs. `None` where the type
+/// decides both. Rust writes a range's own test ([`rust_rule_broken`]).
+pub(crate) fn range_broken(
+    lang: crate::generator::Language,
+    range: &crate::forge::model::ValueRange,
+    ty: &SceType,
+    value: &str,
+) -> Option<String> {
+    use crate::generator::Language;
+    let wide = ty.int_bit_width() == Some(64);
+    let literal = |end: i128| match lang {
+        Language::C11 | Language::Cpp if wide && ty.is_unsigned() => format!("{end}ull"),
+        Language::C11 | Language::Cpp if wide => format!("{end}ll"),
+        // An unsigned integer of Kotlin compares with an unsigned literal
+        // alone, and a `Long` with a `Long`.
+        Language::Kotlin if wide && ty.is_unsigned() => format!("{end}uL"),
+        Language::Kotlin if ty.is_unsigned() => format!("{end}u"),
+        Language::Kotlin if wide => format!("{end}L"),
+        Language::C11
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Go
+        | Language::Swift
+        | Language::Rust
+        | Language::Python => end.to_string(),
     };
-    match range.checked_ends(&field.sce_type) {
+    let either = if lang == Language::Python { "or" } else { "||" };
+    match range.checked_ends(ty) {
         (Some(least), Some(most)) => Some(format!(
-            "{value} < {} || {value} > {}",
+            "{value} < {} {either} {value} > {}",
             literal(least),
             literal(most)
         )),
         (Some(least), None) => Some(format!("{value} < {}", literal(least))),
         (None, Some(most)) => Some(format!("{value} > {}", literal(most))),
         (None, None) => None,
+    }
+}
+
+/// The test, in the language of `lang`, that `value`, the number the encode
+/// writes into the field of `check`, is past what the bits of the field hold
+/// (docs/adr/0095, amendment of 2026-12-25). What a backend that prints no rule
+/// the document states ([`prints_value_constraint`]) holds a value to: a codec
+/// that states one is refused there by name, so every check of its plan is a
+/// range of a field's bits. Two comparisons are one operand where the field is
+/// written under a guard, whose test stands before them.
+pub(crate) fn past_the_bits(
+    lang: crate::generator::Language,
+    check: &crate::forge::encode_plan::ValueCheck<'_>,
+    value: &str,
+) -> String {
+    let (range, number) = check
+        .range()
+        .expect("a codec that states a rule of a byte string is refused by name on this backend");
+    let past = range_broken(lang, range, number, value)
+        .expect("a check holds a value to an end its type has values past");
+    let joined = matches!(range.checked_ends(number), (Some(_), Some(_)));
+    if joined && check.guard != crate::forge::encode_plan::Guard::Always {
+        format!("({past})")
+    } else {
+        past
     }
 }
 
@@ -34454,8 +34548,8 @@ fn present_if_encode_varint(
 /// carrier's ([`LangCtx::codec_int_carrier`]). A field of `N` bits whose
 /// integer has `bits > N` holds the number of its `N` bits, sign-extended from
 /// bit `N - 1` where the integer is signed and zero-extended where it is not,
-/// and is written as the low `N` bits of its value (SCE_FORGE.md, "Where a
-/// fixed field's bits lie").
+/// and is written as those `N` bits, a number they do not hold refused before it
+/// (SCE_FORGE.md, "Where a fixed field's bits lie").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IntCarrier {
     /// The integer's width: 8, 16, 32 or 64.
@@ -37097,33 +37191,74 @@ fn read_to_end_unprinted(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
-    use crate::forge::encode_plan::CodecPlan;
-    use crate::generator::Language;
-    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
-        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
-        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole or refuse it whole.
-        Language::Rust | Language::Cpp | Language::Python => return None,
-    };
     let check = crate::forge::codec_end::end_checks(
         m,
         &mut crate::forge::codec_totality::Resolved(imports),
     )
     .into_iter()
     .next()?;
-    let form = unlowered(m, imports)?;
+    let form = template_encode_form(lang, m, imports)?;
     Some(format!(
         "codec '{}': a value of '{}' at '{}' may read to the end of the frame before another \
          read (docs/adr/0102, amendment of 2026-12-22), which {lang:?} refuses \
          (read-to-end-not-last) only in the encode it prints from a codec's plan, and the plan \
          holds {form}, which that encode does not lower",
         m.name, check.codec, check.field.id
+    ))
+}
+
+/// The first form of the plan of `m` the printer of `lang` does not lower,
+/// where the backend then keeps the template's encode for the codec
+/// (docs/adr/0081 §6): C11, Go, Kotlin and Swift. `None` where the plan is
+/// lowered whole, and on Rust, C++ and Python, which lower a codec's plan whole
+/// or refuse the codec whole. What a refusal by name of a construct only the
+/// printed encode writes asks ([`fixed_value_unprinted`],
+/// [`identity_dispatch_unprinted`], [`read_to_end_unprinted`],
+/// [`narrow_number_unprinted`]).
+fn template_encode_form(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    use crate::forge::encode_plan::CodecPlan;
+    use crate::generator::Language;
+    match lang {
+        Language::C11 => c11_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
+        Language::Kotlin => kotlin_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Swift => swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Rust | Language::Cpp | Language::Python => None,
+    }
+}
+
+/// [`codec_construct_refusal`] of the first number a value of `m` presents
+/// into a field of fewer bits than its type, which the encode refuses where the
+/// bits do not hold it (docs/adr/0095, amendment of 2026-12-25,
+/// `ValueOutOfRange`). Every printer prints the test in the encode it prints
+/// from a codec's plan (`past_the_bits`); C11, Go, Kotlin and Swift keep the
+/// template's encode, which writes the low bits of the number, for a codec
+/// whose plan holds a form its printer does not lower, and such a codec is
+/// refused by name rather than written so ([`template_encode_form`]). `None`
+/// on Rust, C++ and Python, for a codec that presents no such number, and
+/// where the printer lowers the plan whole.
+fn narrow_number_unprinted(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    let crate::forge::encode_plan::CodecPlan::Positional(plan) =
+        crate::forge::encode_plan::CodecPlan::of(m, imports)
+    else {
+        return None;
+    };
+    let check = plan.value_checks.iter().find(|check| check.by_bits)?;
+    let form = template_encode_form(lang, m, imports)?;
+    Some(format!(
+        "codec '{}': the field '{}' has fewer bits than its type, and a number they do not \
+         hold (docs/adr/0095, amendment of 2026-12-25) is refused by {lang:?} \
+         (value-out-of-range) only in the encode it prints from a codec's plan, and the plan \
+         holds {form}, which that encode does not lower",
+        m.name, check.field.id
     ))
 }
 
@@ -37328,22 +37463,8 @@ fn fixed_value_unprinted(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
-    use crate::forge::encode_plan::CodecPlan;
-    use crate::generator::Language;
-    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
-        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
-        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.
-        Language::Rust | Language::Cpp | Language::Python => return None,
-    };
     let construct = own_fixed_value_refusal(lang, m)?;
-    let form = unlowered(m, imports)?;
+    let form = template_encode_form(lang, m, imports)?;
     Some(format!(
         "{construct}: the {lang:?} printer prints it only from the codec's plan, which uses {form}"
     ))
@@ -37452,6 +37573,8 @@ fn own_feature_group_arm_refusal(
 /// Kotlin, Go and Swift, a value a codec it holds reads to the end of the
 /// frame with before another read (docs/adr/0102, amendment of 2026-12-22) in
 /// a codec whose plan its printer does not lower ([`read_to_end_unprinted`]);
+/// on the same four, a number of a field of fewer bits than its type in such a
+/// codec ([`narrow_number_unprinted`]);
 /// a variant's refusal (docs/adr/0100 §2, [`prints_variant_refusal`]); a list
 /// that ends before a byte its element names no arm for, or a variant on a
 /// peeked byte whose decode answers a tag no arm names with `TagUnmatched`
@@ -37548,6 +37671,7 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| value_constraint_unprinted(lang, m, imports))
         .or_else(|| crossed_arm_unprinted(lang, m, imports))
         .or_else(|| read_to_end_unprinted(lang, m, imports))
+        .or_else(|| narrow_number_unprinted(lang, m, imports))
         .or_else(|| own_build_limit_refusal(lang, m))
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
 }
@@ -37748,30 +37872,19 @@ fn tail_chain_refusal(lang: crate::generator::Language, m: &CodecModel) -> Optio
 /// itself (docs/adr/0100 §1.1, §1.2) on a backend that prints the construct
 /// only in the encode it prints from a codec's plan, and keeps the template's
 /// encode, which derives no tag and holds no pair, for a codec whose plan holds
-/// a form its printer does not lower (docs/adr/0081 §6): Kotlin, C11 and Go.
-/// Such a codec is refused by name, the construct and the first such form
-/// named, rather than written wrong. `None` on every other backend, for a
-/// codec that holds no such construct, and where the printer lowers the plan
-/// whole.
+/// a form its printer does not lower (docs/adr/0081 §6): Kotlin, C11 and Go,
+/// as Swift, which keeps the template's encode too, prints no identity dispatch
+/// and refuses each ([`prints_identity_dispatch`]). Such a codec is refused by
+/// name, the construct and the first such form named, rather than written
+/// wrong. `None` on every other backend, for a codec that holds no such
+/// construct, and where the printer lowers the plan whole.
 fn identity_dispatch_unprinted(
     lang: crate::generator::Language,
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
-    use crate::forge::encode_plan::CodecPlan;
-    use crate::generator::Language;
-    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
-        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
-        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
-        // identity dispatch, which `own_identity_dispatch_refusal` refuses.
-        Language::Rust | Language::Cpp | Language::Python | Language::Swift => return None,
-    };
     let construct = own_identity_dispatch_refusal(lang, m, imports)?;
-    let form = unlowered(m, imports)?;
+    let form = template_encode_form(lang, m, imports)?;
     Some(format!(
         "{construct}: the {lang:?} printer prints it only from the codec's plan, which uses {form}"
     ))

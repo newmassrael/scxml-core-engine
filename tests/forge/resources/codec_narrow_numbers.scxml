@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: numbers of fewer bits than their types, packed in one
+     run of bytes (docs/adr/0095, amendment of 2026-12-25).
+
+     A value holds each number in a type wider than its field, so it can hold one
+     the field's bits do not. The encode refuses such a value with
+     `ValueOutOfRange`, where the low bits of it are another number the decode
+     would read back.
+
+       byte 0      : `code`, seven bits of an open enum over a byte: a number no
+                     variant declares is a value of it, and one past 127 is not
+                     one of this field. `last` is the bit below it.
+       bytes 1..2  : `reach`, twelve bits of sixteen, and `step`, four of
+                     thirty-two.
+       byte 3      : `marks`, six bits of a carrier of flags, and `lane`, two of
+                     a byte.
+       byte 4      : `level`, a byte of a signed number of sixteen bits: it holds
+                     the two's complement of its bits, so it has a least end too.
+       bytes 5..7  : `serial`, three bytes of four, low byte first.
+       bytes 8..12 : `drift`, five bytes of a signed number of eight. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_narrow_numbers">
+  <sce:import src="enum_uds_nrc.scxml" kind="enum" as="nrc"/>
+  <datamodel>
+    <sce:field id="code" sce:type="enum:nrc" sce:byte="0" sce:bit-size="7" sce:bit-offset="1"/>
+    <sce:field id="last" sce:type="uint8" sce:byte="0" sce:bit-size="1" sce:bit-offset="0"/>
+    <sce:field id="reach" sce:type="uint16" sce:byte="1" sce:bit-size="12" sce:bit-offset="4"/>
+    <sce:field id="step" sce:type="uint32" sce:byte="2" sce:bit-size="4" sce:bit-offset="0"/>
+    <sce:flags id="marks" sce:type="uint8" sce:byte="3" sce:bit-size="6" sce:bit-offset="2">
+      <sce:flag name="urgent" bit="0"/>
+      <sce:flag name="grade" bit="1" width="3"/>
+    </sce:flags>
+    <sce:field id="lane" sce:type="uint8" sce:byte="3" sce:bit-size="2" sce:bit-offset="0"/>
+    <sce:field id="level" sce:type="int16" sce:byte="4" sce:bit-size="8"/>
+    <sce:field id="serial" sce:type="uint32" sce:byte="5" sce:bit-size="24" sce:endian="little"/>
+    <sce:field id="drift" sce:type="int64" sce:byte="8" sce:bit-size="40"/>
+  </datamodel>
+</scxml>

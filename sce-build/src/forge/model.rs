@@ -3874,7 +3874,7 @@ pub enum FlagBindSource {
 /// least or the most value the field holds. A decode refuses a value outside
 /// the range (`ValueOutOfRange`), and an encode refuses the same value before
 /// it writes a byte.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ValueRange {
     /// The least value the range admits; `None` where it leaves the end out.
@@ -3926,16 +3926,49 @@ impl ValueRange {
 
 /// The values a frame can hold in an integer field of the type `sce_type`
 /// and the size `bit_size` ([`CodecField::value_domain`]), read before the
-/// field is.
+/// field is: the numbers of the bits the size has, two's complement where the
+/// type is signed, that the type holds.
 pub fn value_domain_of(sce_type: &SceType, bit_size: &BitSize) -> Option<(i128, i128)> {
     let (least, most) = sce_type.int_value_range()?;
-    if !sce_type.is_unsigned() {
-        return Some((least, most));
-    }
     let Some(bits) = bit_size.number_bits() else {
         return Some((least, most));
     };
-    Some((least, most.min((1i128 << bits.min(64)) - 1)))
+    let numbers = 1i128 << bits.clamp(1, 64);
+    let (low, high) = if sce_type.is_signed() {
+        (-(numbers / 2), numbers / 2 - 1)
+    } else {
+        (0, numbers - 1)
+    };
+    Some((least.max(low), most.min(high)))
+}
+
+/// The values a frame holds in an integer field of the type `sce_type` and
+/// the size `bit_size`, as the range an encode holds the field's value to
+/// (docs/adr/0095, amendment of 2026-12-25): the ends of
+/// [`value_domain_of`], each left out where it is the type's own, since a value
+/// of the type lies within that one already. `None` where the bits hold every
+/// value of the type, and for a size whose encode writes no fixed number of
+/// bits: a `vle` holds its type, and a `quic-varint` refuses what its
+/// encoding has no room for itself ([`CodecField::varint_narrower_than_type`]).
+/// Matched with no catch-all, so a new size states which it is.
+pub(crate) fn range_of_bits(sce_type: &SceType, bit_size: &BitSize) -> Option<ValueRange> {
+    match bit_size {
+        BitSize::Fixed { .. } => {}
+        BitSize::Vle { .. }
+        | BitSize::QuicVarint { .. }
+        | BitSize::Tail
+        | BitSize::LengthRef { .. }
+        | BitSize::Repeat { .. }
+        | BitSize::TlvChain { .. }
+        | BitSize::Embed => return None,
+    }
+    let (least, most) = sce_type.int_value_range()?;
+    let (low, high) = value_domain_of(sce_type, bit_size)?;
+    let range = ValueRange {
+        min: (low > least).then_some(low),
+        max: (high < most).then_some(high),
+    };
+    (range != ValueRange::default()).then_some(range)
 }
 
 /// The range as `sce:range` writes it, in decimal, an end left out written
@@ -4157,10 +4190,10 @@ pub struct CodecField {
 
 impl CodecField {
     /// The values a frame can hold in this integer field, as mathematical
-    /// integers: its type's, narrowed for an unsigned field to what its size
-    /// holds (a number of bits, a ZInt's width, or a QUIC integer's 62 bits).
-    /// What a range of it is held within (docs/adr/0100 §6). `None` for a
-    /// field that is no integer.
+    /// integers: its type's, narrowed to what its size holds (a number of bits,
+    /// two's complement where the type is signed, a ZInt's width, or a QUIC
+    /// integer's 62 bits). What a range of it is held within (docs/adr/0100
+    /// §6). `None` for a field that is no integer.
     pub fn value_domain(&self) -> Option<(i128, i128)> {
         value_domain_of(&self.sce_type, &self.bit_size)
     }

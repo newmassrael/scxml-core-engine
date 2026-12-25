@@ -13628,6 +13628,61 @@ pub(crate) fn refuse_fixed_value_no_variant_declares(
     Ok(())
 }
 
+/// docs/adr/0095, amendment of 2026-12-25: each variant of the enum a field is
+/// of is a number the bits of the field hold. A field of fewer bits than the
+/// enum's carrier holds fewer numbers than the enum may declare, and no frame
+/// says a variant past them: written by its low bits it is another variant, or
+/// none. The document says both, so it is refused, on the row the field is
+/// declared on, and no encode meets such a value of a closed enum; an open one
+/// holds numbers no variant declares, which the encode refuses
+/// ([`crate::forge::codec_constraints::held_values`]). A field the document
+/// fixes to one variant holds no other. `enums` answers the enum an alias
+/// names, `None` for an alias that names none (which the import's own check
+/// refuses); judged once the codec's imports are resolved, as
+/// [`refuse_codec_bits_by_carrier`] is.
+pub(crate) fn refuse_variant_past_its_bits<'e>(
+    m: &CodecModel,
+    label: DocumentLabel<'_>,
+    enums: impl Fn(&str) -> Option<&'e crate::forge::value_type::ScopedEnum>,
+) -> Result<(), Located<ForgeError>> {
+    for field in &m.fields {
+        let SceType::Enum(named) = &field.sce_type else {
+            continue;
+        };
+        if field.fixed.is_some() {
+            continue;
+        }
+        let Some(declared) = enums(named.alias.as_str()) else {
+            continue;
+        };
+        let Some(held) = range_of_bits(&declared.underlying, &field.bit_size) else {
+            continue;
+        };
+        let Some(past) = declared.variants.iter().find(|v| !held.admits(v.value)) else {
+            continue;
+        };
+        let bits = field.bit_size.as_attr();
+        return Err(located_at_line(
+            label.diagnostic_label,
+            field.line,
+            ValidationError::AttributeRuleViolated {
+                element: format!("field '{}' in codec '{}'", field.id, label.identifier),
+                attr: "sce:bit-size".into(),
+                value: bits.clone(),
+                rule: format!(
+                    "a field of an enum has the bits every variant of it takes, and {bits} bits \
+                     hold {held} of a {}, which leaves out `{}` = {} of `{}`",
+                    declared.underlying.as_attr(),
+                    past.name,
+                    past.value,
+                    field.sce_type.as_attr()
+                ),
+            },
+        ));
+    }
+    Ok(())
+}
+
 /// A `bytes` field carries a LENGTH, never a bit count.
 ///
 /// `sce:type="bytes"` lowers to a byte container on every backend

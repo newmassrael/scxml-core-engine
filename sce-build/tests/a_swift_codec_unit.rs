@@ -53,9 +53,21 @@ fn swift_of_flags(flags: &str, extra: &str) -> Result<String, String> {
 
 /// A codec named `flagged` whose `<datamodel>` holds `fields`, written to Swift from a string.
 fn swift_of_datamodel(fields: &str) -> Result<String, String> {
+    swift_of_a_codec("", fields)
+}
+
+/// [`swift_of_datamodel`] of a codec whose encode refuses a value, a number past the bits of its
+/// field among them (docs/adr/0095, amendment of 2026-12-25), and says so.
+fn swift_of_a_fallible_datamodel(fields: &str) -> Result<String, String> {
+    swift_of_a_codec(r#"sce:encode-may-fail="true""#, fields)
+}
+
+/// The Swift text of a codec named `flagged` that states `attributes` on its root and holds
+/// `fields`.
+fn swift_of_a_codec(attributes: &str, fields: &str) -> Result<String, String> {
     let document = format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="flagged">
+       sce:kind="codec" sce:default-endian="big" name="flagged" {attributes}>
   <datamodel>
     {fields}
   </datamodel>
@@ -356,7 +368,7 @@ fn a_frame_is_written_in_one_write_so_a_bounded_sink_holds_all_of_it_or_none() {
 fn an_encode_reads_a_field_through_its_source_so_a_local_cannot_hide_it() {
     // The printed encode lays the frame out in a local named `frame` and writes to a parameter
     // named `sink`; a field of either name, read bare, would be read as the local or the parameter.
-    let code = swift_of_datamodel(
+    let code = swift_of_a_fallible_datamodel(
         r#"<sce:field id="frame" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
            <sce:field id="sink" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
            <sce:field id="low" sce:type="uint8" sce:byte="2" sce:bit-offset="0" sce:bit-size="4"/>"#,
@@ -373,6 +385,10 @@ fn an_encode_reads_a_field_through_its_source_so_a_local_cannot_hide_it() {
     assert!(
         code.contains("frame[2] |= (source.low & 0xF) << 0"),
         "{code}"
+    );
+    assert!(
+        code.contains("if source.low > 15 { throw CodecError.valueOutOfRange }"),
+        "a number past its four bits is refused before the frame is laid out: {code}"
     );
 }
 
@@ -953,7 +969,14 @@ fn what_a_variable_length_field_cannot_be_is_refused_by_name() {
             "which is not an unsigned integer",
         ),
     ] {
-        let refusal = swift_of_datamodel(field).expect_err(&format!("{field} is not lowered"));
+        // The first codec's number of four bits is one its encode refuses past them, and the
+        // second refuses nothing: each states what it does.
+        let refusal = if field.contains("sce:bit-offset") {
+            swift_of_a_fallible_datamodel(field)
+        } else {
+            swift_of_datamodel(field)
+        }
+        .expect_err(&format!("{field} is not lowered"));
         assert!(
             refusal.contains("has no Swift lowering yet") && refusal.contains(what),
             "{field}: {refusal}"
@@ -1019,6 +1042,16 @@ fn a_field_of_bits_inside_a_byte_is_cut_and_shifted_into_it() {
         code.contains("frame[0] |= (source.channel & 0x7) << 2"),
         "an encode cuts the value to its width and ors it into the byte: {code}"
     );
+    for refused in [
+        "if source.priority > 7 { throw CodecError.valueOutOfRange }",
+        "if source.channel > 7 { throw CodecError.valueOutOfRange }",
+        "if source.direction > 3 { throw CodecError.valueOutOfRange }",
+    ] {
+        assert!(
+            code.contains(refused),
+            "a value past the bits of its field is refused, not cut: no `{refused}` in {code}"
+        );
+    }
     assert!(
         code.contains("public static let frameLength = 1"),
         "three fields of one byte are one byte: {code}"
@@ -1042,6 +1075,10 @@ fn a_field_whose_bits_leave_its_byte_is_read_from_its_word_and_written_by_its_pi
         "the high nibble of byte 2 holds the low four: {code}"
     );
     assert!(
+        code.contains("if source.reading > 4095 { throw CodecError.valueOutOfRange }"),
+        "a value past the twelve bits is refused: {code}"
+    );
+    assert!(
         code.contains("storeInteger(status_folded, into: &frame, at: 0, .little)"),
         "a field that is the whole of its integer is stored whole: {code}"
     );
@@ -1053,7 +1090,7 @@ fn a_field_whose_bits_leave_its_byte_is_read_from_its_word_and_written_by_its_pi
 
 #[test]
 fn a_field_that_is_not_the_whole_of_its_integer_is_converted_to_its_type() {
-    let code = swift_of_datamodel(
+    let code = swift_of_a_fallible_datamodel(
         r#"<sce:field id="past" sce:type="uint8" sce:byte="0" sce:bit-offset="6" sce:bit-size="4"/>
     <sce:field id="wide" sce:type="uint16" sce:byte="2" sce:bit-offset="0" sce:bit-size="4"/>
     <sce:field id="three" sce:type="uint32" sce:byte="3" sce:bit-offset="4" sce:bit-size="20"/>
@@ -1112,13 +1149,13 @@ fn a_field_that_is_not_the_whole_of_its_integer_is_converted_to_its_type() {
 
 /// A signed field of whole bytes fewer than its type has is the two's complement of its bits,
 /// sign-extended into its type, in a frame laid out by byte and in one read field by field; it
-/// is written as the low bytes of its value.
+/// is written as the bytes of those bits, and a number they do not hold is refused at each end.
 ///
 /// Turns red where `swift_codec::unlowered` refuses a signed field narrower than its type again,
 /// or `Carrier::extended` reads its bits as an unsigned number.
 #[test]
 fn a_signed_field_narrower_than_its_type_is_sign_extended_into_it() {
-    let placed = swift_of_datamodel(
+    let placed = swift_of_a_fallible_datamodel(
         r#"<sce:field id="small" sce:type="int16" sce:byte="0" sce:bit-size="8"/>
     <sce:field id="mid" sce:type="int32" sce:byte="1" sce:bit-size="24"/>"#,
     )
@@ -1136,10 +1173,14 @@ fn a_signed_field_narrower_than_its_type_is_sign_extended_into_it() {
             "frame[0] |= UInt8(truncatingIfNeeded: source.small & 0xFF) << 0",
             "the low byte of the value is written",
         ),
+        (
+            "if source.small < -128 || source.small > 127 { throw CodecError.valueOutOfRange }",
+            "and a value the byte does not hold is refused, not cut to it",
+        ),
     ] {
         assert!(placed.contains(expected), "{why}: {expected} in {placed}");
     }
-    let streamed = swift_of_datamodel(
+    let streamed = swift_of_a_fallible_datamodel(
         r#"<sce:field id="small" sce:type="int16" sce:byte="0" sce:bit-size="8"/>
     <sce:field id="body" sce:type="bytes" sce:byte="1" sce:bit-size="tail" sce:max-size="8"/>"#,
     )
@@ -1168,7 +1209,8 @@ fn bits_a_swift_codec_cannot_lay_out_are_refused_by_name() {
     let field = r#"<sce:field id="n" sce:type="uint16" sce:byte="0" sce:bit-size="12"/>
                <sce:field id="body" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="8"/>"#;
     let what = "12 bits that are not whole bytes, in a frame whose layout depends on what it holds";
-    let refusal = swift_of_datamodel(field).expect_err(&format!("{field} is not lowered"));
+    let refusal =
+        swift_of_a_fallible_datamodel(field).expect_err(&format!("{field} is not lowered"));
     assert!(
         refusal.contains("has no Swift lowering yet") && refusal.contains(what),
         "{field}: {refusal}"
@@ -1177,7 +1219,7 @@ fn bits_a_swift_codec_cannot_lay_out_are_refused_by_name() {
 
 #[test]
 fn a_word_in_the_native_byte_order_is_read_and_written_as_a_big_endian_one() {
-    let code = swift_of_datamodel(
+    let code = swift_of_a_fallible_datamodel(
         r#"<sce:field id="past" sce:type="uint16" sce:byte="0" sce:bit-offset="4" sce:bit-size="8" sce:endian="native"/>"#,
     )
     .expect("a word in the native byte order is written, as on every backend");
@@ -2738,7 +2780,7 @@ fn an_arm_under_a_feature_is_a_case_of_the_build_that_has_it_and_its_tag_is_refu
 
 #[test]
 fn a_field_of_fewer_whole_bytes_than_its_type_is_read_and_written_as_those_bytes_in_turn() {
-    let code = swift_of_datamodel(
+    let code = swift_of_a_fallible_datamodel(
         r#"<sce:field id="n" sce:type="uint32" sce:byte="0" sce:bit-size="24"/>
     <sce:field id="body" sce:type="bytes" sce:byte="3" sce:bit-size="tail" sce:max-size="8"/>"#,
     )
@@ -2750,8 +2792,8 @@ fn a_field_of_fewer_whole_bytes_than_its_type_is_read_and_written_as_those_bytes
         ),
         (
             "frame[0] |= UInt8(truncatingIfNeeded: (source.n >> 16) & 0xFF) << 0",
-            "the printed encode writes the three bytes of the frame's fixed part and cuts what \
-             is above them",
+            "the printed encode writes the three bytes of the frame's fixed part, having refused \
+             a number past them",
         ),
         (
             "public static let frameLength = 3",

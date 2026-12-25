@@ -1327,6 +1327,12 @@ fn writes_refusal(plan: &EncodePlan<'_>, kind: RefusalKind, element: &str) -> bo
             .fields
             .iter()
             .any(|f| f.id == element && f.varint_narrower_than_type()),
+        // A number the value says of a field of fewer bits than its type, held to them
+        // (docs/adr/0095, amendment of 2026-12-25).
+        RefusalKind::ValueOutOfRange => plan
+            .value_checks
+            .iter()
+            .any(|check| check.field.id == element && check.range().is_some()),
         // A body or a list whose value may read to the end of the frame where another read
         // follows it (docs/adr/0102, amendment of 2026-12-22).
         RefusalKind::ReadToEndNotLast => plan
@@ -2925,8 +2931,20 @@ pub(super) fn context(
         lines.push("}".to_string());
         body.extend(lines);
     }
-    // A 64-bit QUIC integer the value says is held to the sixty-two bits its encoding carries,
-    // under the guard it is written under, before the first byte (docs/adr/0198 D5).
+    // The statement that refuses the value of a field where the test `past` makes of it holds,
+    // under the guard the field is written under.
+    let where_written =
+        |f: &CodecField, guard: Guard, past: &dyn Fn(&str) -> String, refused: &str| match guard {
+            Guard::Always => format!("if {} {{ {refused} }}", past(&read(f))),
+            Guard::Present => format!(
+                "if let {HELD} = {}, {} {{ {refused} }}",
+                presented_read(plan, &f.id),
+                past(HELD)
+            ),
+            Guard::Gate => format!("if {} && {} {{ {refused} }}", gate_test(f), past(&read(f))),
+        };
+    // A 64-bit QUIC integer the value says is held to the sixty-two bits its encoding carries
+    // before the first byte (docs/adr/0198 D5).
     for write in &plan.program {
         let Write::Streamed {
             field: f, guard, ..
@@ -2939,15 +2957,22 @@ pub(super) fn context(
         }
         let refused = refusal(plan, RefusalKind::VarintOutOfRange, &f.id);
         let past = |value: &str| format!("{value} > 0x{QUIC_VARINT_MAX:X}");
-        body.push(match guard {
-            Guard::Always => format!("if {} {{ {refused} }}", past(&read(f))),
-            Guard::Present => format!(
-                "if let {HELD} = {}, {} {{ {refused} }}",
-                presented_read(plan, &f.id),
-                past(HELD)
-            ),
-            Guard::Gate => format!("if {} && {} {{ {refused} }}", gate_test(f), past(&read(f))),
-        });
+        body.push(where_written(f, *guard, &past, &refused));
+    }
+    // Each number the value says of a field of fewer bits than its type, held to them before the
+    // first byte (docs/adr/0095, amendment of 2026-12-25): the low bits of a number past them are
+    // another's.
+    for check in &plan.value_checks {
+        let f = check.field;
+        let past = |value: &str| {
+            past_the_bits(
+                crate::generator::Language::Swift,
+                check,
+                &l.codec_carrier_expr(&f.sce_type, value),
+            )
+        };
+        let refused = refusal(plan, check.kind(), &f.id);
+        body.push(where_written(f, check.guard, &past, &refused));
     }
     // A frame laid out by byte is written into zeros as long as its fixed part, and the bytes or
     // text after it appended, the arm of a variant among them; one written in turn grows as each

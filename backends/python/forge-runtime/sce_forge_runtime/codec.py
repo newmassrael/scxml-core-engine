@@ -111,6 +111,18 @@ class ReadToEndNotLast(CodecError):
     runtime's ``CodecError::ReadToEndNotLast``."""
 
 
+class ValueOutOfRange(CodecError):
+    """Raised by an encode for a value of an open enum whose number the bits of
+    its field do not hold, the field having fewer of them than the enum's
+    carrier (docs/adr/0095, amendment of 2026-12-25): the low bits of it are
+    another number, so the encode refuses before writing the first byte and the
+    sink is untouched. The argument names the field. A decode reads exactly
+    those bits, so none raises it, and an integer field raises none either: its
+    value is a :class:`~sce_forge_runtime.bounded.BoundedInt`, which holds no
+    such number and raises :class:`OverflowError` where it is made. Mirrors the
+    Rust runtime's ``CodecError::ValueOutOfRange``."""
+
+
 class UndeclaredEnumValue(CodecError):
     """Raised when an enum-typed field carried a value its declared set
     does not hold. ``sce:strict-variants="true"`` (the default) closes

@@ -2486,9 +2486,17 @@ fn encode_source(
             refusal(plan, RefusalKind::PresentIfMismatch, &field.id)
         ));
     }
+    // The test `past` of the value of `field`, under the guard the field is
+    // written under.
+    let where_written = |field: &CodecField, guard: Guard, past: String| match guard {
+        Guard::Always => past,
+        Guard::Present if !read_optional(plan, &field.id) => past,
+        Guard::Present => format!("{} != null && {past}", read(field)),
+        Guard::Gate => format!("({}) && {past}", gate_test(field)),
+    };
     // Each 64-bit `quic-varint` whose value the source says, held to the
-    // sixty-two bits its encoding carries, under the guard it is written
-    // under, before the first byte (docs/adr/0198 D5).
+    // sixty-two bits its encoding carries before the first byte
+    // (docs/adr/0198 D5).
     for write in &plan.program {
         let Write::Streamed { field, guard, .. } = write else {
             continue;
@@ -2499,17 +2507,24 @@ fn encode_source(
         {
             continue;
         }
-        let value = read(field);
-        let past = format!("{value} > 0x{QUIC_VARINT_MAX:X}uL");
-        let test = match guard {
-            Guard::Always => past,
-            Guard::Present if !read_optional(plan, &field.id) => past,
-            Guard::Present => format!("{value} != null && {past}"),
-            Guard::Gate => format!("({}) && {past}", gate_test(field)),
-        };
+        let past = format!("{} > 0x{QUIC_VARINT_MAX:X}uL", read(field));
         body.push_str(&format!(
-            "if ({test}) {{\n    return {}\n}}\n",
+            "if ({}) {{\n    return {}\n}}\n",
+            where_written(field, *guard, past),
             refusal(plan, RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
+    // Each number the source says of a field of fewer bits than its type, held
+    // to them before the first byte (docs/adr/0095, amendment of 2026-12-25):
+    // the low bits of a number past them are another's.
+    for check in &plan.value_checks {
+        let field = check.field;
+        let value = l.codec_carrier_expr(&field.sce_type, &read(field));
+        let past = past_the_bits(crate::generator::Language::Kotlin, check, &value);
+        body.push_str(&format!(
+            "if ({}) {{\n    return {}\n}}\n",
+            where_written(field, check.guard, past),
+            refusal(plan, check.kind(), &field.id)
         ));
     }
     // Each input a held codec says, held to what this codec hands it from

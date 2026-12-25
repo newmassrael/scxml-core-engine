@@ -144,17 +144,16 @@ PY
 # A codec whose plan the printer does not lower generates on the template's
 # encode, which writes a fixed flag as the value holds it. Killed by
 # `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`. The C11
-# arm alone answers that every plan is lowered: `fixed_value_unprinted` is
-# called from one place, and a mutant that drops the call leaves it dead code,
-# which does not compile under `-D warnings`.
+# arm alone answers that every plan is lowered (`template_encode_form`, which
+# each refusal of a construct the template does not write asks):
+# `fixed_value_unprinted` is called from one place, and a mutant that drops the
+# call leaves it dead code, which does not compile under `-D warnings`.
 mutation_case "a C11 codec on the template's encode keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
-        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
-        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
+     r'''        Language::C11 => c11_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
 ''',
-     r'''    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
-        Language::C11 => |_, _| None,
-        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
+     r'''        Language::C11 => None,
+        Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
 ''')
 PY

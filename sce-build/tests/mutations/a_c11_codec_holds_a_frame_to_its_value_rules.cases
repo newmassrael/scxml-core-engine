@@ -55,8 +55,8 @@ PY
 # Killed by the frames of header 0 and 0x80 and of port 0 and 0xFFF1.
 mutation_case "a C11 range of both ends refuses no value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''            "{value} < {} || {value} > {}",''',
-     r'''            "{value} < {} && {value} > {}",''')
+     r'''    let either = if lang == Language::Python { "or" } else { "||" };''',
+     r'''    let either = if lang == Language::Python { "or" } else { "&&" };''')
 PY
 
 # Killed by the frame that holds the least end of each range, count 1 among
@@ -84,16 +84,16 @@ edit("sce-build/src/forge/generator.rs",
         "",''')
 PY
 
-# The checks are written where no one reads them, rather than never written:
-# `value_checks` is called from one place, and a mutant that drops the call
-# leaves it dead code, which does not compile under `-D warnings`. Killed by the
-# values the driver encodes, each of which breaks one rule.
+# The checks are written where no one reads them, rather than never written: the
+# printer still names each refusal the totality analysis does, which a mutant
+# that prints none leaves unwritten and the generator then refuses itself. Killed
+# by the values the driver encodes, each of which breaks one rule.
 mutation_case "the C11 encode writes a value that breaks a rule" <<'PY'
 edit("sce-build/src/forge/generator/c11_source.rs",
-     r'''    value_checks(plan, &read, &mut out);
-''',
-     r'''    value_checks(plan, &read, &mut String::new());
-''')
+     r'''        out.push_str(&refuse_if(
+            &where_written(field, check.guard, broken),''',
+     r'''        String::new().push_str(&refuse_if(
+            &where_written(field, check.guard, broken),''')
 PY
 
 # The runtime finds a byte other than zero where there is a byte at all.

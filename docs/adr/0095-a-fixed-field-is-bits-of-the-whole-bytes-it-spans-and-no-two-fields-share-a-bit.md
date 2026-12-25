@@ -170,3 +170,45 @@ loses "a signed field narrower than its type".
 A value outside what `N` bits hold is no value of the field (docs/adr/0077: a width is a bound). Python's value
 refuses it where it is made (`BoundedInt`); the other backends write its low `N` bits. Holding them to the bound is
 a refinement of the abstract syntax of each, which this amendment does not make.
+
+*Amended 2026-12-25: every backend refuses such a value* (the amendment below).
+
+## Amendment, 2026-12-25: a value the bits of its field do not hold is refused by the encode
+
+The amendment above left one case open and named what it does: on every backend but Python the encode writes the low
+`N` bits of a value past them. The frame then says another number and nothing reports it: a `uint32` of 24 bits
+holding 2^24 is written as zero, an `int16` of 8 bits holding 128 as -128. That breaks the first law of a codec, that
+a decode of what an encode writes is the value written, in the one way a receiver cannot see. ADR 0065 has the answer
+for a value with no frame: the encode refuses it, the codec states that it can, and the build checks the statement.
+
+- **The rule.** Every value an encode takes from its source is held to what its field's bits hold before the first
+  byte is written: `0` to `2^N - 1` unsigned, `-2^(N-1)` to `2^(N-1) - 1` signed. One outside is refused with
+  `ValueOutOfRange`, the kind a `sce:range` refuses with (ADR 0100 §6): the bits of a field are a range of it, and
+  `codec_constraints::held_values` states both as one. Where a field has both, the encode makes one test, and an end
+  its `sce:range` leaves open is the end of its bits. A decode needs no test, since `N` bits hold no other number.
+- **Which fields.** An integer or a `<sce:flags>` carrier of fewer bits than its type, and a field of an open enum of
+  fewer bits than its carrier. A gated one is tested where the value holds it. A field of a closed enum presents a
+  variant's number, which the build knows: a variant past the field's bits is refused where the field is declared, on
+  its `sce:bit-size`, for an open enum too. A fixed field (ADR 0100 §3) and a number the encode derives are read from
+  no value; the derived ones are held to their bits already (ADR 0065, R1, R2 and R9). A length or a count the value
+  states, where what it measures is absent, is held as any number is.
+- **The declaration.** The analysis of ADR 0065 §2 names the refusal at the field, so a codec with such a field
+  declares `sce:encode-may-fail="true"`, and every codec that holds it does. One analysis serves every backend, as
+  ADR 0065 §3 has it, Python's among them.
+- **Each backend.** The encode plan carries the test (`EncodePlan::value_checks`) and each printer writes it from
+  there. Python's integers are held by their class where the value is made (`BoundedInt`), so its encode tests an open
+  enum alone, whose class takes every number of its carrier. The runtimes of C++, Go, Kotlin, Python and Swift gain
+  the kind the Rust and C ones have. A codec the C11, Go, Kotlin or Swift printer does not lower keeps its template's
+  encode, which makes no test, and is refused by name.
+- **The Rust table.** A row of the table form (ADR 0173) writes a field and tests nothing, so a codec of such a field
+  is written as functions.
+
+What was considered and not taken:
+
+- *A refined type for each width* (R1 of ADR 0065 for numbers): the value could not hold a number past its bits, and
+  the encode would be total. It is the better end state and a larger one: seven backends' values, builders, sources
+  and parts change type at every such field, and each host that fills one. The refusal is what makes the frame right
+  today and what such a type would make at its constructor, so a step to it removes the declarations this amendment
+  asks for and changes nothing else it says.
+- *A rule a document states* (`sce:range` on each narrow field): the bits are the statement already.
+- *Testing without the declaration*: an encode that refuses and does not say so is what ADR 0065 ended.

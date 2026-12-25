@@ -6960,6 +6960,14 @@ pub fn compile_forge_from_parsed(
         forge::parser::refuse_codec_bits_by_carrier(m, label, |alias| {
             forge::cbor_codec::enum_carrier(&import_ctx, alias)
         })?;
+        // docs/adr/0095, amendment of 2026-12-25: so are the bits of such a
+        // field by the enum's variants, each a number they hold.
+        forge::parser::refuse_variant_past_its_bits(m, label, |alias| {
+            import_ctx
+                .iter()
+                .find(|i| i.kind == "enum" && i.alias == alias)
+                .and_then(|i| i.enum_type.as_ref())
+        })?;
         // docs/adr/0100 §3: a field of an enum is fixed to one of the enum's
         // variants, which the imports name only now, as they do its carrier.
         forge::parser::refuse_fixed_value_no_variant_declares(m, label, |alias| {

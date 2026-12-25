@@ -97,13 +97,14 @@ pub enum CodecFailure {
     FixedValueMismatch,
     /// An integer element holds a value outside the range the document states
     /// for it (`sce:range`, docs/adr/0100 §6): refused where the decode reads
-    /// the element. A runtime declares it where its backend prints a value
-    /// constraint ([`CodecFailure::declared_on`]).
+    /// the element, on a backend that prints a value constraint. Every runtime
+    /// declares it, as the encode of every backend refuses with it a number the
+    /// bits of its field do not hold (docs/adr/0095, amendment of 2026-12-25).
     ValueOutOfRange,
     /// A byte string the document states holds a byte other than zero
     /// (`sce:nonzero`, docs/adr/0100 §6) is empty or all zeros: refused where
-    /// the decode reads it. Declared where [`CodecFailure::ValueOutOfRange`]
-    /// is.
+    /// the decode reads it. A runtime declares it where its backend prints a
+    /// value constraint ([`CodecFailure::declared_on`]).
     BytesAllZero,
     /// A variant's tag no arm names that a `<sce:refuse>` of the variant in
     /// force covers (docs/adr/0100 §2.2): the frame is refused and not read as
@@ -284,8 +285,8 @@ impl CodecFailure {
     /// raises it or not. A kind docs/adr/0100 §8 adds is declared by a runtime
     /// with the lowering that raises it, so that no runtime holds an error
     /// nothing returns: a fixed value's where the backend prints one
-    /// ([`crate::forge::generator::prints_fixed_value`]), and a value
-    /// constraint's two where it prints those
+    /// ([`crate::forge::generator::prints_fixed_value`]), a byte string of no
+    /// byte that is not zero where it prints a value constraint
     /// ([`crate::forge::generator::prints_value_constraint`]), a refused tag's
     /// where it prints a variant's refusals
     /// ([`crate::forge::generator::prints_variant_refusal`]) and an unmatched
@@ -295,9 +296,7 @@ impl CodecFailure {
     pub fn declared_on(self, lang: Language) -> bool {
         match self {
             CodecFailure::FixedValueMismatch => crate::forge::generator::prints_fixed_value(lang),
-            CodecFailure::ValueOutOfRange | CodecFailure::BytesAllZero => {
-                crate::forge::generator::prints_value_constraint(lang)
-            }
+            CodecFailure::BytesAllZero => crate::forge::generator::prints_value_constraint(lang),
             CodecFailure::TagRefused => crate::forge::generator::prints_variant_refusal(lang),
             CodecFailure::TagUnmatched => crate::forge::generator::prints_until_unmatched(lang),
             _ => true,
@@ -809,11 +808,14 @@ mod tests {
     }
 
     /// The two kinds docs/adr/0100 §6 adds for a value constraint, spelled on
-    /// each runtime by the rule every kind is, and declared exactly where the
-    /// backend prints a value constraint.
+    /// each runtime by the rule every kind is: a byte string's declared exactly
+    /// where the backend prints a value constraint, and a number's on every
+    /// runtime, whose encode refuses a number past the bits of its field with
+    /// it (docs/adr/0095, amendment of 2026-12-25).
     ///
     /// Turns red where `declared_on` stops reading `prints_value_constraint`
-    /// for either kind, or a wire name is spelled otherwise.
+    /// for the byte string or starts to for the number, or a wire name is
+    /// spelled otherwise.
     #[test]
     fn a_value_constraints_kinds_are_spelled_as_adr_0100_names_them() {
         let range = CodecFailure::ValueOutOfRange;
@@ -831,13 +833,14 @@ mod tests {
         assert_eq!(zero.refusal_reason(), "bytesAllZero");
         for kind in [range, zero] {
             assert!(!kind.is_cbor() && !kind.is_content_line());
-            for &lang in Language::ALL {
-                assert_eq!(
-                    kind.declared_on(lang),
-                    crate::forge::generator::prints_value_constraint(lang),
-                    "{kind:?} {lang:?}"
-                );
-            }
+        }
+        for &lang in Language::ALL {
+            assert!(range.declared_on(lang), "{lang:?}");
+            assert_eq!(
+                zero.declared_on(lang),
+                crate::forge::generator::prints_value_constraint(lang),
+                "{lang:?}"
+            );
         }
     }
 }

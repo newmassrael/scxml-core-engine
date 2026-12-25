@@ -34,8 +34,10 @@ pub enum EncodeFailure {
     /// answers a variable-length integer past its width with.
     VleWidthOverflow,
     /// An integer the value presents lies outside the range the document
-    /// states for its element (`sce:range`, docs/adr/0100 §6): the failure a
-    /// decode answers the frame that holds it with.
+    /// states for its element (`sce:range`, docs/adr/0100 §6), the failure a
+    /// decode answers the frame that holds it with, or is one the bits of its
+    /// field do not hold, the field having fewer of them than its type
+    /// (docs/adr/0095, amendment of 2026-12-25), which no frame holds.
     ValueOutOfRange,
     /// A byte string the value presents is empty or all zeros where the
     /// document states it holds a byte other than zero (`sce:nonzero`,
@@ -124,8 +126,9 @@ impl EncodeFailure {
     /// state the case, and a fold that meets one says so by name. Rust, C++,
     /// Python, Swift, Kotlin, Go and C11 name every refusal their runtime
     /// declares: a refusal of a decode failure's name is named where the
-    /// runtime declares that failure ([`CodecFailure::declared_on`]), so a
-    /// value constraint's two only where the backend prints one.
+    /// runtime declares that failure ([`CodecFailure::declared_on`]), so the
+    /// one of a byte string of zeros only where the backend prints a value
+    /// constraint.
     pub fn symbol(self, lang: Language) -> Option<&'static str> {
         if self
             .decode_failure()
@@ -382,8 +385,8 @@ mod tests {
 
     /// A backend names a refusal where its runtime declares it: every refusal
     /// no decode answers, and one of a decode failure's name where the runtime
-    /// declares that failure, so a value constraint's two only where the
-    /// backend prints one (`CodecFailure::declared_on`).
+    /// declares that failure, so the one of a byte string of zeros only where
+    /// the backend prints a value constraint (`CodecFailure::declared_on`).
     ///
     /// Turns red where `symbol` names a refusal its runtime does not declare,
     /// or stops naming one it does.
@@ -397,9 +400,13 @@ mod tests {
                 assert_eq!(f.symbol(lang).is_some(), declared, "{lang:?} {f:?}");
             }
         }
-        for lang in [Language::Rust, Language::C11] {
-            assert_eq!(
+        for &lang in Language::ALL {
+            assert!(
                 EncodeFailure::ValueOutOfRange.symbol(lang).is_some(),
+                "{lang:?}: every encode refuses a number its field's bits do not hold"
+            );
+            assert_eq!(
+                EncodeFailure::BytesAllZero.symbol(lang).is_some(),
                 crate::forge::generator::prints_value_constraint(lang),
                 "{lang:?}"
             );

@@ -120,12 +120,10 @@ PY
 # which the template's own refusal of a `float32` then answers.
 mutation_case "a Swift codec whose plan is not lowered keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.
+     r'''        Language::Swift => swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Rust | Language::Cpp | Language::Python => None,
 ''',
-     r'''        Language::Swift => |_, _| None,
-        // Rust, C++ and Python lower a codec's plan whole.
+     r'''        Language::Swift => None,
+        Language::Rust | Language::Cpp | Language::Python => None,
 ''')
 PY

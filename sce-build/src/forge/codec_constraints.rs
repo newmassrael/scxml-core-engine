@@ -29,7 +29,8 @@
 //!   bits of a carrier its fixed flags hold together ([`fixed_flag_bits`]);
 //! - each field whose values the document narrows, an integer to a range or a
 //!   byte string to one that holds a byte that is not zero
-//!   ([`value_constraints`]);
+//!   ([`value_constraints`]), and each field whose value an encode holds to
+//!   them and to the bits the field has ([`held_values`]);
 //! - the bytes that can begin an element of a list that ends before a byte its
 //!   element names no arm for, and the bytes that can begin what follows it
 //!   ([`ListFirst`], [`peek_variant_starts`], [`fixed_first_bytes`]).
@@ -37,8 +38,10 @@
 use std::collections::BTreeSet;
 
 use crate::forge::model::{
-    CodecField, CodecModel, CodecVariant, Endian, FlagDef, ValueRange, VariantArm, VariantRefusal,
+    range_of_bits, BitSize, CodecField, CodecModel, CodecVariant, Endian, FlagDef, SceType,
+    ValueRange, VariantArm, VariantRefusal,
 };
+use crate::forge::value_type::ScopedEnum;
 
 /// The bits `width` wide that start at `bit`, as a mask over the carrier's
 /// integer value: the numbering the flag getters and setters use.
@@ -902,9 +905,9 @@ impl ValueConstraint {
 /// Every field of `model` whose values the document narrows, in wire order:
 /// a field's range, then whether it holds a byte that is not zero. The one
 /// reading of `sce:range` and `sce:nonzero` (docs/adr/0100 §6, §7): the
-/// roles refuse one on an element the encode derives, the totality counts each
-/// as a refusal of the encode, a backend that prints none refuses the first by
-/// name, and a decode and an encode hold a value to each.
+/// roles refuse one on an element the encode derives, a backend that prints
+/// none refuses the first by name, a decode holds a frame to each, and an
+/// encode holds a value to each beside the bits of its field ([`held_values`]).
 pub fn value_constraints(model: &CodecModel) -> Vec<ValueConstraint> {
     let mut constraints = Vec::new();
     for field in &model.fields {
@@ -922,6 +925,80 @@ pub fn value_constraints(model: &CodecModel) -> Vec<ValueConstraint> {
         }
     }
     constraints
+}
+
+/// A field whose value the encode holds to what a frame carries of it, before
+/// it writes a byte ([`held_values`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldValue {
+    /// The field.
+    pub field: String,
+    /// What it is held to.
+    pub rule: ValueRule,
+    /// The integer a range is of: the field's type, or the carrier of its
+    /// enum. `None` for a byte string.
+    pub number: Option<SceType>,
+    /// Whether the bits of the field state an end of the range, and not the
+    /// document alone.
+    pub by_bits: bool,
+}
+
+/// Every field of `model` whose value may be one no frame carries, by what the
+/// document states (`sce:range`, `sce:nonzero`, docs/adr/0100 §6) and by the
+/// bits the field has (docs/adr/0095, amendment of 2026-12-25), in wire order.
+/// A field of fewer bits than its type, a carrier of flags among them, holds
+/// the numbers of its bits: an end the document leaves out is the bits' then,
+/// and a field it states no range of has the bits' alone.
+///
+/// A field of an enum holds the numbers of its variants, which its bits hold
+/// (`parser::refuse_variant_past_its_bits`); an open set holds every number of
+/// its carrier besides, so it is held to the bits as an integer is. `enums`
+/// answers the enum an alias names, asked only for a field that needs it, and
+/// `None` for one that names none, which the import's own check refuses.
+///
+/// Which of these the value presents is the roles' question
+/// ([`crate::forge::codec_totality`]).
+pub fn held_values(
+    model: &CodecModel,
+    enums: &mut dyn FnMut(&str) -> Option<ScopedEnum>,
+) -> Vec<HeldValue> {
+    let mut held = Vec::new();
+    for field in &model.fields {
+        let number = match &field.sce_type {
+            SceType::Enum(named) if matches!(field.bit_size, BitSize::Fixed { .. }) => {
+                enums(&named.alias)
+                    .filter(|set| !set.strict)
+                    .map(|set| set.underlying)
+            }
+            ty => ty.int_bit_width().map(|_| ty.clone()),
+        };
+        let bits = number
+            .as_ref()
+            .and_then(|ty| range_of_bits(ty, &field.bit_size))
+            .unwrap_or_default();
+        let stated = field.range.unwrap_or_default();
+        let range = ValueRange {
+            min: stated.min.or(bits.min),
+            max: stated.max.or(bits.max),
+        };
+        if range != ValueRange::default() {
+            held.push(HeldValue {
+                field: field.id.clone(),
+                rule: ValueRule::Range(range),
+                number,
+                by_bits: range != stated,
+            });
+        }
+        if field.nonzero {
+            held.push(HeldValue {
+                field: field.id.clone(),
+                rule: ValueRule::NonZero,
+                number: None,
+                by_bits: false,
+            });
+        }
+    }
+    held
 }
 
 /// The bits of a carrier its fixed flags hold, and what every frame holds in

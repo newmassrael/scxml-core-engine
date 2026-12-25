@@ -179,16 +179,8 @@ PY
 # `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
 mutation_case "a Kotlin codec on the template's encode keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        Language::Kotlin => {
-            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.''',
-     r'''        Language::Kotlin => |_, _| None,
-        Language::Swift => {
-            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }
-        // Rust, C++ and Python lower a codec's plan whole.''')
+     r'''        Language::Kotlin => kotlin_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Swift => swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports),''',
+     r'''        Language::Kotlin => None,
+        Language::Swift => swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports),''')
 PY

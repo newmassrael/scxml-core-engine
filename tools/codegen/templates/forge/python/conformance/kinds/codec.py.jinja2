@@ -118,6 +118,16 @@
    exactly the refusal the case names, the runtime's exception class, before it
    writes a byte, so the sink is left empty. #}
 {% for r in f.refused %}
+{% if r.as_made %}
+{# A number the bits of its field do not hold is no value of its element's
+   class (`BoundedInt`), so the making of the value is what raises, and no
+   encode is handed one (docs/adr/0095, amendment of 2026-12-25). #}
+        with self.assertRaises(
+            {{ r.symbol }},
+            msg="{{ f.name }} refused {{ loop.index0 }}: no value holds {{ r.error }}: {{ r.note }}",
+        ):
+            {{ r.literal }}
+{% else %}
         import sce_forge_runtime.codec
         from sce_forge_runtime.codec import BytearraySink as _BytearraySink
         value = {{ r.literal }}
@@ -132,6 +142,7 @@
             0,
             "{{ f.name }} refused {{ loop.index0 }}: the encode wrote bytes before it refused",
         )
+{% endif %}
 {% endfor %}
 
 {# RFC synth-5-B decode-rejection vectors — see the Rust fragment for the

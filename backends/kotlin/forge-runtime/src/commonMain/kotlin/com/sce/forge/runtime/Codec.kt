@@ -142,6 +142,13 @@ sealed class CodecError {
     /// value, or none, so the encode refuses before it writes the first byte.
     /// Mirrors the Rust runtime's `CodecError::ReadToEndNotLast`.
     data object ReadToEndNotLast : CodecError()
+    /// Encode-side: a number the value presents that the bits of its field do
+    /// not hold, the field having fewer of them than its type (`sce:bit-size`
+    /// below the width of `sce:type`, docs/adr/0095, amendment of 2026-12-25):
+    /// the low bits of it are another number, so the encode refuses before it
+    /// writes the first byte. A decode reads exactly those bits, so none
+    /// answers it. Mirrors the Rust runtime's `CodecError::ValueOutOfRange`.
+    data object ValueOutOfRange : CodecError()
 }
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value

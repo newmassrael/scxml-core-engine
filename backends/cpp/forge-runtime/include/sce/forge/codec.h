@@ -187,6 +187,14 @@ enum class CodecError : std::uint8_t {
     /// written, so the sink is untouched. Mirrors the typed
     /// `CodecError::ReadToEndNotLast` of Rust.
     ReadToEndNotLast = 29,
+    /// Encode-side (docs/adr/0095, amendment of 2026-12-25): the value presents
+    /// a number that the bits of its field do not hold, the field having fewer
+    /// of them than its type (`sce:bit-size` below the width of `sce:type`).
+    /// The low bits of it are another number, so no frame carries it. Refused
+    /// before the first byte is written, so the sink is untouched. A decode
+    /// reads exactly those bits, so none answers it. Mirrors the typed
+    /// `CodecError::ValueOutOfRange` of Rust.
+    ValueOutOfRange = 30,
 };
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value

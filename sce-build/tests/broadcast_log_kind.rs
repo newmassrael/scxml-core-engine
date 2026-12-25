@@ -6843,6 +6843,10 @@ fn swift_stores_an_element_whose_codec_writes_a_bit_field() {
         "event_record",
         "",
         r#"<data id="priority" sce:type="uint8" sce:byte="0" sce:bit-offset="5" sce:bit-size="3"/>"#,
+    )
+    .replace(
+        r#"sce:kind="codec""#,
+        r#"sce:kind="codec" sce:encode-may-fail="true""#,
     );
     assert!(
         compile_documents(

@@ -4786,7 +4786,9 @@ fn fold_source_cases(
 /// as [`fold_source_cases`] makes a source, and its `error` the refusal the
 /// encode answers it with (docs/adr/0065 §2), spelled as the backend's runtime
 /// names it. The harness encodes the value and holds the encode to answering
-/// exactly that refusal and to leaving the sink empty. The stated refusal must
+/// exactly that refusal and to leaving the sink empty; a value no Python value
+/// is, since the class of its number holds none past the bits of its field
+/// (`as_made`), is held to the exception its constructor raises. The stated refusal must
 /// be one the codec's encode can answer, and one the backend's runtime names:
 /// a case a backend cannot state is refused by name, never left out, as is a
 /// C11 case its struct cannot hold at the capacities of the `deployment` its
@@ -4824,7 +4826,7 @@ fn fold_refused_cases(
             resource_dir,
             deployment,
         },
-        |totality, at, row, case| {
+        |plan, at, row, case| {
             let error = row
                 .get("error")
                 .and_then(|v| v.as_str())
@@ -4832,7 +4834,7 @@ fn fold_refused_cases(
             let failure = EncodeFailure::parse(error).map_err(|e| format!("{at}: {e}"))?;
             // The encode answers its own refusals, and a held codec's, which
             // may be of any kind.
-            let answers = totality.refusals().iter().any(|r| {
+            let answers = plan.totality().refusals().iter().any(|r| {
                 r.kind == failure.refusal_kind()
                     || r.kind == crate::forge::codec_totality::RefusalKind::Child
             });
@@ -4850,12 +4852,27 @@ fn fold_refused_cases(
                     printer.language()
                 )
             })?;
+            // A Python value holds an integer in a class of its field's bits,
+            // whose constructor refuses a number past them: the harness holds
+            // the making of the value to the refusal and hands none to the
+            // encode (docs/adr/0095, amendment of 2026-12-25).
+            let as_made = matches!(printer, CasePrinter::Python)
+                && failure == EncodeFailure::ValueOutOfRange
+                && match plan {
+                    crate::forge::encode_plan::CodecPlan::Positional(plan) => {
+                        crate::forge::generator::python_refused_as_made(plan, &row["source"])
+                    }
+                    crate::forge::encode_plan::CodecPlan::Cbor(_)
+                    | crate::forge::encode_plan::CodecPlan::ContentLine(_)
+                    | crate::forge::encode_plan::CodecPlan::Grammar(_) => false,
+                };
             Ok(serde_json::json!({
                 "bindings": case.bindings,
                 "literal": case.literal,
                 "encode_inputs": case.encode_inputs,
                 "error": failure.wire_name(),
-                "symbol": symbol,
+                "symbol": if as_made { "OverflowError" } else { symbol },
+                "as_made": as_made,
                 "note": case.note,
             }))
         },
@@ -5548,7 +5565,7 @@ fn fold_case_rows(
     where_: &str,
     documents: CaseDocuments<'_>,
     mut fold_row: impl FnMut(
-        &crate::forge::codec_totality::Totality,
+        &crate::forge::encode_plan::CodecPlan<'_>,
         &str,
         &serde_json::Value,
         PrintedCase,
@@ -5766,7 +5783,7 @@ fn fold_case_rows(
                             }
                         },
                     };
-                    fold_row(codec_plan.totality(), &at, row, case.noted(printer, note))
+                    fold_row(codec_plan, &at, row, case.noted(printer, note))
                 })
                 .collect()
         },
@@ -8799,6 +8816,102 @@ mod tests {
             "refused.has_value() && *refused == ::SCE::Forge::CodecError::InconsistentSource",
         ] {
             assert!(cpp.contains(line), "the C++ harness lacks `{line}`");
+        }
+    }
+
+    /// A number the bits of its field do not hold (docs/adr/0095, amendment of
+    /// 2026-12-25) reaches the Python harness as the value whose making raises,
+    /// where the class of its element refuses it: an integer, one a gate decides
+    /// and one in the arm of a group among them. An open enum's class takes every
+    /// number of its carrier, so the harness makes the value and holds the encode
+    /// to refusing it, as every other backend's does for every number.
+    ///
+    /// Turns red where `python_refused_as_made` reads no member of a group's
+    /// arm, or answers for a number the class takes.
+    #[test]
+    fn a_number_past_its_bits_reaches_python_as_a_value_its_class_refuses_to_make() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let folded = |name: &str, source: &serde_json::Value, language: Language| {
+            let mut fixture = manifest
+                .fixtures
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("the catalog holds {name}"))
+                .clone();
+            // As the render derives it: each backend prints these codecs.
+            if let FixtureSpec::Codec {
+                printed: by_plan, ..
+            } = &mut fixture.spec
+            {
+                *by_plan = true;
+            }
+            let reference = serde_json::json!({ "codecs": { name: { "refused": [{
+                "source": source,
+                "error": "value-out-of-range",
+                "note": "a number past the bits of its field",
+            }] } } });
+            let mut value = serde_json::to_value(&fixture).expect("a fixture serializes");
+            fold_refused_cases(
+                &mut value,
+                &reference,
+                &fixture,
+                language,
+                &resource_dir,
+                Path::new("numerical_reference.json"),
+                &RunDeployment::bounding_nothing(),
+            )
+            .unwrap_or_else(|e| panic!("{language:?} states {source}: {e}"));
+            let case = &value["refused"][0];
+            (
+                case["as_made"].as_bool().expect("a flag"),
+                case["symbol"].as_str().expect("a symbol").to_string(),
+            )
+        };
+        let numbers = |id: &str, number: i64| {
+            let mut source = serde_json::json!({
+                "code": 0, "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0, "level": 0,
+                "serial": 0, "drift": 0,
+            });
+            source[id] = serde_json::json!(number);
+            ("codec_narrow_numbers", source)
+        };
+        let gated = |offset: serde_json::Value, note_len: i64| {
+            (
+                "codec_narrow_numbers_gated",
+                serde_json::json!({
+                    "head": 0, "offset": offset, "span": null,
+                    "head.has_note": { "arm": 1, "note_len": note_len },
+                }),
+            )
+        };
+        for ((name, source), as_made) in [
+            (numbers("code", 128), false),
+            (numbers("last", 2), true),
+            (numbers("level", -129), true),
+            (gated(serde_json::json!(1 << 23), 0), true),
+            (gated(serde_json::Value::Null, 256), true),
+        ] {
+            let python = if as_made {
+                "OverflowError"
+            } else {
+                "sce_forge_runtime.codec.ValueOutOfRange"
+            };
+            assert_eq!(
+                folded(name, &source, Language::Python),
+                (as_made, python.to_string()),
+                "{source}"
+            );
+            assert_eq!(
+                folded(name, &source, Language::Rust),
+                (
+                    false,
+                    "::sce_forge_runtime::codec::CodecError::ValueOutOfRange".to_string()
+                ),
+                "{source}"
+            );
         }
     }
 

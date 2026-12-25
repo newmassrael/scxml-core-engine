@@ -9434,3 +9434,36 @@ Landing: the commit that adds this section. No codec of the repository changes a
   compiler warns of. An arm of a smaller value is generated as before.
 - **An identifier past the bits of a chain's `entry-id` is refused** where a predicate, an `<sce:entry-flag-bind>` or an
   `<sce:known>` looks for it, for an entry's field narrower than its type as for any other. It was never found.
+
+## A number the bits of its field do not hold is refused (ADR 0095, amendment of 2026-12-25)
+
+Landing: the commit that adds this section. Of the repository's codecs, `codec_subbyte` and
+`codec_optional_field_attributes` change.
+
+A codec is one of these where a field of its value has a `sce:bit-size` of fewer bits than its `sce:type`: an integer,
+a `<sce:flags>` carrier, or an open enum in fewer bits than its `sce:underlying-type`. A field of a closed enum, one
+the document fixes, and a length, a count or a tag the encode derives are none of them, and neither is a `vle`. A codec
+with no such field changes only through a codec it holds.
+
+- **Its encode refuses a value the field's bits do not hold**, with `ValueOutOfRange`, before it writes a byte. It wrote
+  the low bits, so 16 in four bits went out as 0 and -129 in a byte of an `int16` as 127. The bytes of every value the
+  bits hold are unchanged, and so is the decode. A host that relied on the cut masks the value itself.
+- **Such a codec, and each codec that holds one, declares `sce:encode-may-fail="true"`**, and is refused without it
+  (`codec/undeclared-encode-refusal`, at the field). Where the field's bits are those of a type, `sce:type="uint8"` for
+  eight bits, giving the field that type keeps the encode total instead; the type of its member changes with it.
+- A codec that did not declare it before gets the signatures of one that does: `encode_to_vec` returns
+  `Result<Vec<u8>, CodecError>` on Rust, where `encode` and `measure` answer `CodecError` too, and
+  `std::optional<std::vector<std::uint8_t>>` on C++; `EncodeToBytes` returns `([]byte, error)` on Go,
+  `encodeToByteArray` a `ByteArray?` on Kotlin, and Swift's encode throws `CodecError`. C11 and Python keep theirs.
+- **The runtimes of C++, Go, Kotlin, Python and Swift gain the error** Rust's and C's have
+  (`CodecError::ValueOutOfRange`, `codec.ErrValueOutOfRange`, `CodecError.ValueOutOfRange`, `ValueOutOfRange`,
+  `.valueOutOfRange`). A `when` or a `switch` over every `CodecError` names it, and a tree regenerated now is built
+  with the runtime it came with.
+- **Python refuses an integer where the value is made**, as before (`OverflowError`); its encode now refuses a number of
+  an open enum past the field's bits.
+- **An enum's variant past the bits of a field of the enum is refused** (`validation/attribute-rule-violated`, at the
+  field's `sce:bit-size`): no frame could hold it. Give the field the bits of the enum's largest variant.
+- **A `sce:range` on a signed field of fewer bits than its type is held to those bits**, as an unsigned one's was: an
+  end past them is refused (`validation/attribute-rule-violated`).
+- **C11, Go, Kotlin and Swift refuse by name such a codec whose encode they do not print from its plan**
+  (`generate/unsupported-feature`, naming the field and the form that keeps it from the plan).

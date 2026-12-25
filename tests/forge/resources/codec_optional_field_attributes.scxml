@@ -26,7 +26,7 @@
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" name="codec_optional_field_attributes">
+       sce:kind="codec" sce:encode-may-fail="true" name="codec_optional_field_attributes">
   <datamodel>
     <sce:flags id="status" sce:type="uint8" sce:byte="0" sce:bit-size="8"
                sce:bit-offset="0" sce:endian="little">

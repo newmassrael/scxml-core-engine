@@ -893,10 +893,11 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             Write::Variant => {}
         }
     }
-    // A field a rule narrows (docs/adr/0100 §6) is held to it by the decode
-    // where it reads the field into its member and by the encode off the
-    // element the source presents ([`value_checks`]): one a gate decides, or a
-    // group holds in the struct of its arm, is held to it by neither yet.
+    // A field a rule of the document narrows (docs/adr/0100 §6) is held to it
+    // by the decode where it reads the field into its member, which for one a
+    // gate decides, or a group holds in the struct of its arm, it does not
+    // yet. The encode holds any value to what its field carries
+    // (`EncodePlan::value_checks`).
     for constraint in value_constraints(m) {
         let Some(field) = m.fields.iter().find(|f| f.id == constraint.field) else {
             continue;
@@ -2805,9 +2806,16 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             unreachable!("a number of encoded lengths goes into a field");
         }
     }
+    // The test `broken` of the value of `field`, under the guard the field is
+    // written under.
+    let where_written = |field: &CodecField, guard: Guard, broken: String| match guard {
+        Guard::Always => broken,
+        Guard::Present => format!("{}.present && {broken}", element_local(l, &field.id)),
+        Guard::Gate => format!("({}) && {broken}", gate_holds(field)),
+    };
     // Each 64-bit `quic-varint` whose value the source says, held to the
-    // sixty-two bits its encoding carries, under the guard it is written
-    // under, before the first byte (docs/adr/0198 D5).
+    // sixty-two bits its encoding carries before the first byte
+    // (docs/adr/0198 D5).
     for step in &plan.program {
         let Write::Streamed { field, guard, .. } = step else {
             continue;
@@ -2819,17 +2827,38 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             continue;
         }
         let past = format!("{} > 0x{QUIC_VARINT_MAX:X}ull", read(field));
-        let test = match guard {
-            Guard::Always => past,
-            Guard::Present => format!("{}.present && {past}", element_local(l, &field.id)),
-            Guard::Gate => format!("({}) && {past}", gate_holds(field)),
-        };
         out.push_str(&refuse_if(
-            &test,
+            &where_written(field, *guard, past),
             &refusal(plan, RefusalKind::VarintOutOfRange, &field.id),
         ));
     }
-    value_checks(plan, &read, &mut out);
+    // Each value held to what its field carries before the first byte, as the
+    // Rust encode holds it (`EncodePlan::value_checks`): a number outside its
+    // range, or a byte string of no byte that is not zero, is a value no frame
+    // of the codec holds, refused with the status the decode of such a frame
+    // answers, by the test that decode makes ([`c11_rule_broken`]) of what
+    // `read` answers for the field: the number the source says, an enum's by
+    // its carrier, a carrier of flags with the ones the encode derives folded
+    // in, or the view of a byte string.
+    for check in &plan.value_checks {
+        let field = check.field;
+        let value = match check.rule {
+            ValueRule::Range(_) => l.codec_carrier_expr(&field.sce_type, &read(field)),
+            ValueRule::NonZero => read(field),
+        };
+        let broken = c11_rule_broken(&check.rule, check.number.as_ref(), &value)
+            .expect("a check holds a value to an end its type has values past");
+        // Two comparisons joined are one test beside the guard's.
+        let broken = if check.guard == Guard::Always {
+            broken
+        } else {
+            format!("({broken})")
+        };
+        out.push_str(&refuse_if(
+            &where_written(field, check.guard, broken),
+            &refusal(plan, check.kind(), &field.id),
+        ));
+    }
     let write =
         |byte: &str| format!("    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_u8(w, {byte}));\n");
     // A byte string or a text, whole, from the view the source presents: a
@@ -3779,45 +3808,6 @@ struct Fold {
     /// the content is there; the carrier keeps the bits the value presents
     /// where it is not.
     present: Option<String>,
-}
-
-/// Each field the program writes whose values the document narrows
-/// (docs/adr/0100 §6), held to them before the first byte is written, as the
-/// Rust encode holds it: an integer outside its range, or a byte string of no
-/// byte that is not zero, is a value no frame of the codec holds, refused with
-/// the status the decode of such a frame answers, by the test that decode makes
-/// ([`c11_value_broken`]) of what `read` answers for the field: the number
-/// the source presents, a carrier with the flags the encode derives folded in,
-/// or the view of a byte string. Every such field is always there and held by
-/// no group, or the codec is not printed ([`positional_forms`]); one the
-/// document narrows is presented, never derived
-/// (`codec/constraint-on-derived-element`).
-fn value_checks(plan: &EncodePlan<'_>, read: &dyn Fn(&CodecField) -> String, out: &mut String) {
-    let writes = |id: &str| {
-        plan.program.iter().any(|write| match write {
-            Write::Whole(field) | Write::Tail { field, .. } | Write::Streamed { field, .. } => {
-                field.id == id
-            }
-            Write::Byte { pieces, .. } => pieces.iter().any(|(field, _)| field.id == id),
-            Write::Variant => false,
-        })
-    };
-    for constraint in value_constraints(plan.model) {
-        let kind = match constraint.rule {
-            ValueRule::Range(_) => RefusalKind::ValueOutOfRange,
-            ValueRule::NonZero => RefusalKind::BytesAllZero,
-        };
-        if !writes(constraint.field.as_str()) || !plan.totality.refuses(kind, &constraint.field) {
-            continue;
-        }
-        let Some(field) = plan.model.fields.iter().find(|f| f.id == constraint.field) else {
-            continue;
-        };
-        let Some(broken) = c11_value_broken(field, &read(field)) else {
-            continue;
-        };
-        out.push_str(&refuse_if(&broken, &refusal(plan, kind, &field.id)));
-    }
 }
 
 /// The statements that refuse a value whose body or list `check` names reads

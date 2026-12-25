@@ -127,6 +127,15 @@ var ErrChainEntryRefused = errors.New("sce/codec: chain entry refused")
 // CodecError::ReadToEndNotLast of Rust.
 var ErrReadToEndNotLast = errors.New("sce/codec: read to the end not last")
 
+// ErrValueOutOfRange is returned by the encode of a codec printed from its plan
+// when the value holds a number that the bits of its field do not, the field
+// having fewer of them than its type (sce:bit-size below the width of
+// sce:type, docs/adr/0095, amendment of 2026-12-25): the low bits of it are
+// another number, so no frame carries it and the encode refuses before it
+// writes the first byte. A decode reads exactly those bits, so none returns
+// it. Mirrors the typed CodecError::ValueOutOfRange of Rust.
+var ErrValueOutOfRange = errors.New("sce/codec: value out of range")
+
 // SceCursor is a read-only cursor over a borrowed input slice. Decode
 // bodies use PeekSlice to bounds-check + read fixed-offset bytes
 // positionally, then Advance after the construction succeeds.
