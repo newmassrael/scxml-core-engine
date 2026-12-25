@@ -228,6 +228,39 @@ impl<'a> Write<'a> {
             queue: &[],
         }
     }
+
+    /// Whether the write keeps the session's state and nothing beside it: no append, no change of a
+    /// value, no entry left and no incarnation the store is to judge. A write that is one, of the
+    /// state the store holds already, would make nothing durable that was not (ADR 0238, step 8),
+    /// so its writer may leave it out. The notes it takes are the writer's to know: it names the
+    /// last one told, and not whether an earlier write took it.
+    pub fn keeps_the_state_alone(&self) -> bool {
+        // Every field is named, so that one added is judged here before it can be left out.
+        let Write {
+            change,
+            expected_version: _,
+            fence: _,
+            outbox,
+            journal,
+            observed,
+            notes_through: _,
+            now_ms: _,
+            sessions,
+            left,
+            under,
+            values,
+            queue,
+        } = self;
+        matches!(change, Change::Keep { .. })
+            && outbox.is_empty()
+            && journal.is_none_or(|journal| journal.facts.is_empty())
+            && observed.is_empty()
+            && sessions.is_empty()
+            && left.is_empty()
+            && under.is_empty()
+            && values.is_empty()
+            && queue.is_empty()
+    }
 }
 
 /// What a write answered: the session's new version (`0` once removed), where each of its appends
@@ -256,3 +289,134 @@ impl fmt::Display for NoOutbox {
 }
 
 impl Error for NoOutbox {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journal::{Fact, FactData};
+    use crate::values::{Edit, Published};
+
+    /// ADR 0238, step 8: a write its session may leave out says nothing beside the state. Red if a
+    /// field is not asked, so that what only that field says is never made durable, and the one it
+    /// is owed to is answered as though it were.
+    #[test]
+    fn a_write_that_says_anything_beside_the_state_is_told_from_one_that_does_not() {
+        let alone = Write::put(b"state", Some(7), 3, 1);
+        assert!(alone.keeps_the_state_alone());
+        let taking = Write {
+            notes_through: 4,
+            now_ms: 9,
+            journal: Some(Journal {
+                machine: "rooms",
+                facts: &[],
+            }),
+            ..alone
+        };
+        assert!(taking.keeps_the_state_alone());
+
+        let fact = Fact {
+            schema: "opened",
+            revision: 1,
+            data: FactData::Bytes(b"{}"),
+            valid_ms: None,
+            actor: None,
+            read: &[],
+        };
+        let facts = [fact];
+        let observed = [Observed {
+            name: "directory",
+            origin: "a",
+            version: b"1",
+            fact,
+        }];
+        let outbox = [Append {
+            client: "phone",
+            incarnation: "i",
+            sender: None,
+            envelope: b"e",
+        }];
+        let under = [Under {
+            member: "kit",
+            incarnation: 1,
+        }];
+        let values = [ValueWrite {
+            of: Published {
+                value: "members",
+                viewer: "",
+            },
+            edit: Edit::Start {
+                generation: &[1; 16],
+                rows: &[],
+            },
+        }];
+        let queue = [Enqueue {
+            receiver: "lobby",
+            key: "r1",
+            envelope: FactData::Bytes(b"e"),
+        }];
+        for (said, write) in [
+            ("a removal", Write::delete(3, 1)),
+            (
+                "an append",
+                Write {
+                    outbox: &outbox,
+                    ..alone
+                },
+            ),
+            (
+                "a fact",
+                Write {
+                    journal: Some(Journal {
+                        machine: "rooms",
+                        facts: &facts,
+                    }),
+                    ..alone
+                },
+            ),
+            (
+                "an observation",
+                Write {
+                    observed: &observed,
+                    ..alone
+                },
+            ),
+            (
+                "a session ended",
+                Write {
+                    sessions: &["s"],
+                    ..alone
+                },
+            ),
+            (
+                "an entry left",
+                Write {
+                    left: &[5],
+                    ..alone
+                },
+            ),
+            (
+                "an incarnation",
+                Write {
+                    under: &under,
+                    ..alone
+                },
+            ),
+            (
+                "a value",
+                Write {
+                    values: &values,
+                    ..alone
+                },
+            ),
+            (
+                "an envelope queued",
+                Write {
+                    queue: &queue,
+                    ..alone
+                },
+            ),
+        ] {
+            assert!(!write.keeps_the_state_alone(), "{said}");
+        }
+    }
+}
