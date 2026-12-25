@@ -15,7 +15,7 @@ use sce_rust_mesh::https::server::{
 };
 use sce_rust_mesh::https::LinkEvent;
 use sce_rust_mesh::outbound::Attempts;
-use sce_rust_mesh::pool::{Fate, Pool, Receipt, SessionFactory, StopReport};
+use sce_rust_mesh::pool::{Fate, Pool, Ran, Receipt, SessionFactory, StopReport};
 
 use crate::clock::ServerClock;
 use crate::observe::{self, described, Level};
@@ -102,7 +102,8 @@ impl Transport for Outgoing {
 /// A machine served, whatever its document is.
 pub(crate) trait Serving: Send + Sync {
     /// Take in what an exchange carried, `judged` the edge's judgement of the instance that made
-    /// it, run each session it names, and say whether its `200` may acknowledge it.
+    /// it, run each session it names, and say whether its `200` may acknowledge it. A store that is
+    /// away is waited for once, whatever the exchange carries (docs/adr/0248, D4).
     fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability;
 
     /// Do the clock's `work`, letting time pass for the sessions' endpoints when `tick`, and
@@ -151,26 +152,42 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Kept<F> {
     }
 
     /// Run `keys` on the calling thread, one after another: the exchange that named them is
-    /// answered once each holds what it took in.
-    fn run_here(&self, keys: &[String]) {
-        for key in keys {
-            self.pool.run(key);
+    /// answered once each holds what it took in. At the first run the store is away for, the rest
+    /// are left to the threads that run what the clock hands out: each would have the exchange wait
+    /// as long again.
+    fn run_here(&self, keys: Vec<String>) -> Ran {
+        let mut keys = keys.into_iter();
+        while let Some(key) = keys.next() {
+            if self.pool.run(&key) == Ran::StoreAway {
+                self.runs.hand(keys.collect());
+                return Ran::StoreAway;
+            }
         }
+        Ran::Done
     }
 }
 
 impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
     fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability {
+        let mut store = Ran::Done;
         // docs/adr/0113, D5: a confirmed offer ended the incarnation before it, whose records the
         // sessions that hold the member drop before they take in what it sent now.
         if let Some((member, judgement)) = judged.filter(|(_, judgement)| judgement.confirmed) {
-            self.run_here(&self.pool.stand(member, judgement.standing));
+            store = self.run_here(self.pool.stand(member, judgement.standing));
         }
         let mut receipts: Vec<Receipt> = Vec::new();
+        let mut left = false;
         for event in events {
             let keys = match event {
                 LinkEvent::Ready(peer) => self.pool.peer_ready(&peer),
                 LinkEvent::Lost(peer, _) => self.pool.peer_not_ready(&peer),
+                // docs/adr/0248, D4: nothing of an exchange is acknowledged unless all of it is, so
+                // its client carries it whole again, and one more envelope taken in now would have
+                // it wait for the store as long again to be told so.
+                LinkEvent::Received(..) if store == Ran::StoreAway => {
+                    left = true;
+                    continue;
+                }
                 LinkEvent::Received(peer, bytes) => {
                     let (key, receipt) = match judged {
                         None => self.pool.receive_with_receipt(&peer, bytes),
@@ -182,6 +199,9 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                             bytes,
                         ),
                     };
+                    if receipt.store_away() {
+                        store = Ran::StoreAway;
+                    }
                     receipts.push(receipt);
                     key.into_iter().collect()
                 }
@@ -200,12 +220,18 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 | LinkEvent::Unsubscribed(..)
                 | LinkEvent::ValuesHeld(..) => Vec::new(),
             };
-            self.run_here(&keys);
+            match store {
+                Ran::Done => store = self.run_here(keys),
+                Ran::StoreAway => self.runs.hand(keys),
+            }
         }
         self.report();
         // A run may have armed a send due before the clock would look.
         self.pace.sooner();
-        settled(&receipts)
+        match settled(&receipts) {
+            Durability::Now if left => Durability::NotDurable,
+            durability => durability,
+        }
     }
 
     fn work(&self, work: Work, tick: bool, read: bool) -> bool {
@@ -454,7 +480,11 @@ mod tests {
     use sce_rust_runtime::saved_state::{
         SavedAct, SavedHostSend, SavedInvokes, SavedSend, SavedState,
     };
-    use sce_rust_session_store::MemoryStore;
+    use sce_rust_session_store::{
+        AcquireError, Due, Failure, Lease, LeaseError, MemoryStore, SessionStore, Stored, Write,
+        WriteError, Written,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex, PoisonError};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -636,7 +666,7 @@ mod tests {
     }
 
     /// The pool of [`REMINDERS`] a server keeps in `store`, on the clock a server gives it.
-    fn kept(store: &MemoryStore, made: &Made) -> Kept<Reminders> {
+    fn kept(store: Arc<dyn SessionStore>, made: &Made) -> Kept<Reminders> {
         let pool = Pool::new(
             REMINDERS,
             PoolConfig {
@@ -645,7 +675,7 @@ mod tests {
                 renew_every_ms: 20_000,
             },
             Reminders(Arc::clone(made)),
-            Arc::new(store.clone()),
+            store,
             Outgoing {
                 ways: Vec::new(),
                 #[cfg(feature = "failpoints")]
@@ -695,11 +725,11 @@ mod tests {
         let (store, sends) = (MemoryStore::new(), Made::default());
 
         // Nothing keeps this pool's time: what waits is left to the next one.
-        let first = kept(&store, &sends);
+        let first = kept(Arc::new(store.clone()), &sends);
         let across = first.take(asked("across", &[40], 1), None);
         let stopped = first.stop(Instant::now() + Duration::from_secs(30));
 
-        let second = kept(&store, &sends);
+        let second = kept(Arc::new(store.clone()), &sends);
         let live = std::thread::scope(|scope| {
             for keeper in Keeper::EVERY {
                 let second = &second;
@@ -727,6 +757,130 @@ mod tests {
         }
         let of = |key: &str| sends.iter().filter(|(of, ..)| of == key).count();
         assert_eq!((of("across"), of("live")), (1, 6), "{sends:?}");
+    }
+
+    /// A store in memory that a test takes away: each call a session's run writes by then fails, as
+    /// one does that waited its whole bound, and is counted.
+    #[derive(Default)]
+    struct Leaving {
+        inner: MemoryStore,
+        away: AtomicBool,
+        waited: AtomicUsize,
+    }
+
+    impl Leaving {
+        fn answers(&self) -> Result<(), Failure> {
+            if !self.away.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            self.waited.fetch_add(1, Ordering::SeqCst);
+            Err(Failure::new("it did not answer within its bound"))
+        }
+    }
+
+    impl SessionStore for Leaving {
+        fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
+            SessionStore::get(&self.inner, key)
+        }
+
+        fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+            self.answers()?;
+            self.inner.write(key, write)
+        }
+
+        fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
+            self.inner.due_before(ms, limit)
+        }
+
+        fn indexed_after(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>, Failure> {
+            self.inner.indexed_after(after, limit)
+        }
+
+        fn acquire(
+            &self,
+            key: &str,
+            owner: &str,
+            ttl_ms: u64,
+            now_ms: u64,
+        ) -> Result<Lease, AcquireError> {
+            self.answers()?;
+            self.inner.acquire(key, owner, ttl_ms, now_ms)
+        }
+
+        fn renew(
+            &self,
+            key: &str,
+            fence: u64,
+            ttl_ms: u64,
+            now_ms: u64,
+        ) -> Result<Lease, LeaseError> {
+            self.answers()?;
+            self.inner.renew(key, fence, ttl_ms, now_ms)
+        }
+
+        fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
+            self.answers()?;
+            self.inner.release(key, fence)
+        }
+    }
+
+    /// An exchange waits for a store that is away once, however many sessions its envelopes are
+    /// for (docs/adr/0248, D4): what is behind the envelope that waited is not taken in, and the
+    /// client, told that nothing is kept, carries all of it again. Each session then has each
+    /// envelope once. The sessions an exchange has to run beside are left, past the first that
+    /// waited, to the threads that run what the clock hands out.
+    ///
+    /// Red while an exchange goes on past the first that waited: it waits three times for three
+    /// sessions the store does not hold yet, and for three in memory.
+    #[test]
+    fn an_exchange_waits_once_for_a_store_that_is_away() {
+        let (store, sends) = (Arc::new(Leaving::default()), Made::default());
+        let kept = kept(Arc::clone(&store) as Arc<dyn SessionStore>, &sends);
+        let ready = || LinkEvent::Ready(CLIENT.to_string());
+        // An envelope for each of three sessions, each of which makes a send of it at once.
+        let for_each = |n: u8| -> Vec<LinkEvent> {
+            (n..)
+                .zip(["a", "b", "c"])
+                .flat_map(|(n, key)| asked(key, &[0], n))
+                .filter(|event| matches!(event, LinkEvent::Received(..)))
+                .collect()
+        };
+        let take = |events: Vec<LinkEvent>| {
+            let before = store.waited.load(Ordering::SeqCst);
+            let durability = kept.take(events, None);
+            (store.waited.load(Ordering::SeqCst) - before, durability)
+        };
+        let made_by_each = || {
+            let sends = made(&sends);
+            ["a", "b", "c"].map(|key| sends.iter().filter(|(of, ..)| of == key).count())
+        };
+        let go = |away: bool| store.away.store(away, Ordering::SeqCst);
+        assert_eq!(take(vec![ready()]), (0, Durability::Now));
+
+        go(true);
+        assert_eq!(take(for_each(1)), (1, Durability::NotDurable), "no lease");
+        assert_eq!(made_by_each(), [0, 0, 0]);
+        go(false);
+        assert_eq!(take(for_each(1)), (0, Durability::Now));
+        assert_eq!(made_by_each(), [1, 1, 1]);
+
+        go(true);
+        assert_eq!(take(for_each(4)), (1, Durability::NotDurable), "not saved");
+        assert_eq!(made_by_each(), [2, 1, 1], "nothing behind it is taken in");
+        assert!(kept.runs.taken());
+        // Each session is told that the client is there, and the first has work to save.
+        let mut again = for_each(4);
+        again.insert(0, ready());
+        assert_eq!(take(again), (1, Durability::NotDurable));
+        assert_eq!(
+            [kept.runs.next(), kept.runs.next()],
+            [Some("b".to_string()), Some("c".to_string())]
+        );
+        assert!(kept.runs.taken());
+
+        go(false);
+        assert_eq!(take(for_each(4)), (0, Durability::Now));
+        assert_eq!(made_by_each(), [2, 2, 2], "each envelope was taken in once");
     }
 
     /// A machine one of whose keepers finds work it does not come back from until it is let go, as

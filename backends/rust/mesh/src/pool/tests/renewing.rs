@@ -36,6 +36,8 @@ struct Timed {
     commit_ms: AtomicU64,
     /// Whether a transaction fails, and renews nothing.
     failing: AtomicBool,
+    /// Whether the next transaction is refused as a whole, and renews nothing.
+    refusing: AtomicBool,
     /// Every transaction it was asked for.
     asked: Mutex<Vec<Asked>>,
     /// The moment each renewal was durable.
@@ -52,6 +54,7 @@ impl Timed {
             clock: clock.clone(),
             commit_ms: AtomicU64::new(0),
             failing: AtomicBool::new(false),
+            refusing: AtomicBool::new(false),
             asked: Mutex::new(Vec::new()),
             renewed_at: Mutex::new(Vec::new()),
             meanwhile: Mutex::new(None),
@@ -118,6 +121,9 @@ impl SessionStore for Timed {
         self.clock.advance(self.commit_ms.load(Ordering::SeqCst));
         if self.failing.load(Ordering::SeqCst) {
             return Err(Failure::new("the store did not answer within its bound"));
+        }
+        if self.refusing.swap(false, Ordering::SeqCst) {
+            return Err(Failure::refused("it does not make this transaction"));
         }
         let decided = self.inner.renew_many(held, ttl_ms, now_ms)?;
         let renewed = decided.iter().filter(|decided| decided.is_ok());
@@ -281,6 +287,38 @@ fn a_renewal_that_failed_moves_no_clock() {
 
     store.failing.store(false, Ordering::SeqCst);
     assert_eq!(pool.renew_leases(), ["r2"], "refused as run out");
+}
+
+/// A transaction of renewals the store refuses, and is not away for, is told once and holds up none of
+/// the others: the pass makes the next, and the leases of the one refused stay due (docs/adr/0248,
+/// D4). Red if a pass ends at a refusal as it does at a store that is away.
+#[test]
+fn a_transaction_of_renewals_that_is_refused_ends_no_pass() {
+    let clock = Clock::new();
+    let store = Timed::on(&clock);
+    let (pool, _wire) = renewing_pool(&store, &clock);
+    for n in 0..=u32::try_from(RENEWED_TOGETHER).expect("a count of sessions") {
+        deliver(&pool, join(&alloc::format!("r{n}"), n));
+    }
+    clock.advance(RENEW_EVERY_MS);
+    store.refusing.store(true, Ordering::SeqCst);
+    assert!(pool.renew_leases().is_empty(), "no lease was taken over");
+
+    let made: Vec<usize> = lock(&store.asked)
+        .iter()
+        .map(|one| one.keys.len())
+        .collect();
+    assert_eq!(made, [RENEWED_TOGETHER, 1]);
+    let errors = pool.take_errors();
+    assert!(
+        matches!(errors.as_slice(), [PoolError::Store { key: None, .. }]),
+        "told once: {errors:?}"
+    );
+    let due = due_at(&pool)
+        .into_iter()
+        .filter(|due| *due == Some(clock.at()))
+        .count();
+    assert_eq!(due, RENEWED_TOGETHER, "still due");
 }
 
 /// A session let go while the store is asked to renew its lease has given that lease up, so the

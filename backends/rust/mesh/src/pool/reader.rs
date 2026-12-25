@@ -38,8 +38,8 @@ use alloc::vec::Vec;
 use sce_rust_session_store::Failure;
 
 use super::{
-    checkpoint, hold, lock, Fate, Full, Input, LoadError, Pool, PoolError, Receipt, SessionFactory,
-    Table,
+    checkpoint, hold, lock, Fate, Full, Input, LoadError, Pool, PoolError, Receipt, Room,
+    SessionFactory, Table,
 };
 use crate::checkpoint::Checkpoint;
 use crate::endpoint::{Environment, Transport};
@@ -72,16 +72,17 @@ pub(super) trait Item {
 
     /// The input the session of `pool` is handed for the row at `position`, which settles
     /// `receipt` once the session took it in or dropped it as a repeat, and counts toward the
-    /// inbox's bound; `None` when it cannot be handed now, and is asked for again at the next
-    /// call. `placeless` is kept for the rows of one call: what a row could not be given is not
-    /// given to a later one (docs/adr/0116, "Amendment of 2026-12-25").
+    /// inbox's bound; or why it cannot be handed now, and is asked for again at the next call:
+    /// [`Unhanded::StoreAway`] or [`Unhanded::NotNow`]. `placeless` is kept for the rows of one
+    /// call: what a row could not be given is not given to a later one (docs/adr/0116, "Amendment
+    /// of 2026-12-25").
     fn input<F, T, E>(
         &self,
         pool: &Pool<F, T, E>,
         position: u64,
         receipt: Receipt,
         placeless: &mut bool,
-    ) -> Option<Input>
+    ) -> Result<Input, Unhanded>
     where
         F: SessionFactory<T, E>,
         T: Transport + 'static,
@@ -164,6 +165,9 @@ struct Pass {
     out: BTreeMap<String, u64>,
     /// The pool holds its most sessions, and none can be dropped to make room.
     full: bool,
+    /// The store was away for a row of this call, and the next would wait as long: neither
+    /// another row nor the mark is asked for (docs/adr/0248, D4).
+    away: bool,
     /// Whether a row of this call was refused a place its hand-out needs ([`Item::input`]).
     placeless: bool,
 }
@@ -175,15 +179,26 @@ impl Pass {
             held: BTreeSet::new(),
             out: BTreeMap::new(),
             full: false,
+            away: false,
             placeless: false,
         }
+    }
+
+    /// Whether the call hands no further row.
+    fn over(&self) -> bool {
+        self.full || self.away
     }
 }
 
 /// Why a row was not put in the inbox of its session.
-enum Unhanded {
+pub(super) enum Unhanded {
     /// A bound of what the pool holds in memory.
     Full(Full),
+    /// The store was away: when a session was to be saved to make room for the row's, or when it
+    /// was asked for what the row's input needs ([`Item::input`]).
+    StoreAway,
+    /// Its item has no input yet, for a reason of its own ([`Item::input`]).
+    NotNow,
     /// An earlier row of its key is out in a slot the key's session is no longer in: the row
     /// waits until that one is settled or lost.
     Moved,
@@ -200,7 +215,8 @@ where
     /// and lost, then up to `page` rows past the last one read while the reader holds fewer than
     /// `window` not taken in, each opened by `open` (`None` for a row no session is handed,
     /// which the reader passes), and keep the reader's mark in the store once it rose. Answers
-    /// the keys of the sessions it handed a row to, which the host runs.
+    /// the keys of the sessions it handed a row to, which the host runs. A call the store was away
+    /// for ends there, and the next goes on from the rows it read (docs/adr/0248, D4).
     pub(super) fn read_on<S, I>(
         &self,
         reader: &mut Reader<I>,
@@ -241,16 +257,16 @@ where
         let mut pass = Pass::new();
         let waiting: Vec<u64> = reader.open.keys().copied().collect();
         for position in waiting {
-            if pass.full {
+            if pass.over() {
                 break;
             }
             self.hand(reader, position, &mut pass);
         }
-        if !pass.full && reader.open.len() < window {
+        if !pass.over() && reader.open.len() < window {
             match stream.after(reader.read, page) {
                 Ok(rows) => {
                     for row in rows {
-                        if pass.full || reader.open.len() >= window {
+                        if pass.over() || reader.open.len() >= window {
                             break;
                         }
                         let position = S::position(&row);
@@ -261,11 +277,12 @@ where
                         }
                     }
                 }
-                Err(failure) => self.error(PoolError::Store { key: None, failure }),
+                Err(failure) => pass.away = self.away(None, failure).is_some(),
             }
         }
+        // A mark kept late repeats rows, which their sessions drop.
         let mark = reader.mark();
-        if mark > reader.kept {
+        if !pass.away && mark > reader.kept {
             match stream.keep_read(mark) {
                 Ok(kept) => reader.kept = kept,
                 Err(failure) => self.error(PoolError::Store { key: None, failure }),
@@ -295,24 +312,28 @@ where
         if self.held_elsewhere(&key) {
             // The other process hands it; it is taken in once that session's stored checkpoint
             // holds its position.
-            if self.stored_position(&key, &open.item) >= position {
-                reader.open.remove(&position);
-            } else {
-                pass.held.insert(key);
+            match self.stored_position(&key, &open.item) {
+                Some(taken) if taken >= position => {
+                    reader.open.remove(&position);
+                }
+                Some(_) => {
+                    pass.held.insert(key);
+                }
+                None => pass.away = true,
             }
             return;
         }
         let receipt = Receipt::new(Fate::Pending);
-        let Some(input) = open
+        let input = open
             .item
-            .input(self, position, receipt.clone(), &mut pass.placeless)
-        else {
-            pass.held.insert(key);
-            return;
-        };
-        let after = input.awaited();
-        match self.post_read(&key, input, pass.out.get(&key).copied()) {
-            Ok(slot) => {
+            .input(self, position, receipt.clone(), &mut pass.placeless);
+        let posted = input.and_then(|input| {
+            let after = input.awaited();
+            self.post_read(&key, input, pass.out.get(&key).copied())
+                .map(|slot| (slot, after))
+        });
+        match posted {
+            Ok((slot, after)) => {
                 // Noted once it waits in its inbox, before the host runs its session, as an
                 // envelope received is (docs/adr/0116, D5).
                 if let Some(after) = after {
@@ -324,10 +345,11 @@ where
                 pass.out.insert(key.clone(), slot);
                 pass.run.insert(key);
             }
-            Err(Unhanded::Moved | Unhanded::Full(Full::Inbox)) => {
+            Err(Unhanded::NotNow | Unhanded::Moved | Unhanded::Full(Full::Inbox)) => {
                 pass.held.insert(key);
             }
             Err(Unhanded::Full(Full::Live | Full::Stopping)) => pass.full = true,
+            Err(Unhanded::StoreAway) => pass.away = true,
         }
     }
 
@@ -359,8 +381,10 @@ where
                 Err((back, Full::Inbox)) => return self.post_past_waiting(&table, key, back),
                 Err((back, Full::Live)) if !room_made => {
                     drop(table);
-                    if !self.make_room() {
-                        return Err(Unhanded::Full(Full::Live));
+                    match self.make_room() {
+                        Room::Made => {}
+                        Room::Full => return Err(Unhanded::Full(Full::Live)),
+                        Room::StoreAway(_) => return Err(Unhanded::StoreAway),
                     }
                     room_made = true;
                     input = back;
@@ -404,23 +428,21 @@ where
     }
 
     /// The position of the stream of `item` through which the stored checkpoint of `key` took
-    /// its rows in; `0` when the store holds none, or one this core cannot read.
-    fn stored_position<I: Item>(&self, key: &str, item: &I) -> u64 {
+    /// its rows in; `0` when the store holds none, or one it or this core cannot read, and `None`
+    /// when the store was away.
+    fn stored_position<I: Item>(&self, key: &str, item: &I) -> Option<u64> {
         match checkpoint::load(&*self.store, key) {
-            Ok(loaded) => loaded.map_or(0, |loaded| item.taken_in(&loaded.checkpoint)),
-            Err(LoadError::Store(failure)) => {
-                self.error(PoolError::Store {
-                    key: Some(key.to_string()),
-                    failure,
-                });
-                0
-            }
+            Ok(loaded) => Some(loaded.map_or(0, |loaded| item.taken_in(&loaded.checkpoint))),
+            Err(LoadError::Store(failure)) => match self.away(Some(key), failure) {
+                Some(_) => None,
+                None => Some(0),
+            },
             Err(unreadable @ LoadError::Unreadable { .. }) => {
                 self.error(PoolError::NotBuilt {
                     key: key.to_string(),
                     reason: unreadable.to_string(),
                 });
-                0
+                Some(0)
             }
         }
     }

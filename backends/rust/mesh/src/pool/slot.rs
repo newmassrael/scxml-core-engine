@@ -441,7 +441,8 @@ impl KeyLease {
     }
 
     /// The session was dropped without giving the lease up: the key is another's, its lease ran
-    /// out, or the store just failed the write that ended the session and is asked for no other.
+    /// out, or the store just failed what the session was loaded or ended by and is asked for no
+    /// more.
     #[cfg_attr(verus_only, verus_spec(
         ensures
             final(self).state is Unheld,

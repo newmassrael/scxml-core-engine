@@ -60,7 +60,7 @@ use std::sync::Arc;
 use sce_rust_runtime::{EventMetadata, EventOrigin, EventType};
 use sce_rust_session_store::{Failure, JournalEntry as StoredEntry, JournalStore, StreamName};
 
-use super::reader::{Item, Open, Stream};
+use super::reader::{Item, Open, Stream, Unhanded};
 use super::{hold, Input, Pool, PoolError, Receipt, SessionFactory};
 use crate::checkpoint::Checkpoint;
 use crate::endpoint::{EngineCall, EngineEvent, Environment, Transport};
@@ -136,13 +136,13 @@ impl Item for Entry {
         position: u64,
         receipt: Receipt,
         _placeless: &mut bool,
-    ) -> Option<Input>
+    ) -> Result<Input, Unhanded>
     where
         F: SessionFactory<T, E>,
         T: Transport + 'static,
         E: Environment + Clone + 'static,
     {
-        Some(Input::Followed(Box::new(Followed {
+        Ok(Input::Followed(Box::new(Followed {
             journal: self.journal.clone(),
             position,
             event: self.event.clone(),

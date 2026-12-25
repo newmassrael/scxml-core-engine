@@ -376,9 +376,11 @@ nothing pending (section 9), so `idle_ms` bounds the memory of quiet sessions an
 saves and drops the session idle longest that holds nothing pending, and when none can be dropped the request is
 shed: over the `https` binding its exchange is answered `503` and the client carries it again, and on a binding that
 acknowledges nothing it is answered `RpcStatus::Unavailable`. `max_inbox` bounds the envelopes waiting for one
-session, and one past it is shed the same way; each shed the program is told of is `PoolError::Shed`. A session
-started for a key the store holds nothing for is written only if its first run does not end in a final state, so a
-document that answers a key it does not know and finishes costs the store nothing.
+session, and one past it is shed the same way; each shed the program is told of is `PoolError::Shed`. A session started
+for a key the store holds nothing for is written only if its first run does not end in a final state, so a document that
+answers a key it does not know and finishes costs the store nothing. A store that is away as a session is to be saved
+for the room is waited for once (section 3): the request is answered in the same two ways with what the store said, the
+program is told `PoolError::Store` and `PoolError::Dropped`, and no shed is counted.
 
 ### 2.3 What is kept across a crash: `persistence:` and `receipt:`
 
@@ -597,6 +599,13 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   leaves what else its inbox holds, and the save, to its next run, which `Pool::tick` brings if no input does (section
   1). A save that failed may be in the store all the same, its commit having failed as it was made durable; the next is
   then refused as made over a version that is gone, and the session is restored from what the store holds.
+- **A store that is away, and one that refuses** (ADR 0248, D4). A call the store did not answer within its bound (the
+  database locked, its disk gone or full) fails for whatever is asked next as well, and one the store refused (a value
+  it cannot hold) fails for its session alone: `Failure::kind` says which. What asks for one session after another, or
+  one client's outbox after another, ends at the first and goes on past the second, and what ended goes on after the
+  session it tried last when it is called again. So a pass over all of a pool's sessions waits for a locked store once,
+  an exchange waits for it once whatever it carries, and a session that can never be saved holds up no other. A store
+  written for a program says `Failure::refused` for what concerns the one session.
 - **Reads wait for no write** (ADR 0248, D1). A store holds two connections to its file, one that writes and one that
   only reads. A read is answered from the last commit while a write waits or is made.
 - **Many writes, one sync** (ADR 0109, D15). The pool writes the checkpoints of its sessions, and the acknowledgements
@@ -607,7 +616,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many leases, one transaction** (ADR 0248, D3). `Pool::renew_leases` renews the leases that are due a thousand at a
   time (`SessionStore::renew_many`), the ones that run out first before the others: one `IMMEDIATE` transaction and one
   sync for each thousand. A lease refused as lost leaves the others of its transaction renewed. A transaction that
-  fails renews none of them, is told once (`PoolError::Store` with no key) and ends the pass; the next call asks again.
+  fails renews none of them and is told once (`PoolError::Store` with no key). It ends the pass when the store was away,
+  and the next call asks again.
 - **Its layout.** The database's `user_version` names the layout, `22` today. A file of layout `1` to `21` is brought to
   `22` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an

@@ -476,6 +476,45 @@ fn an_envelope_is_judged_once_the_store_answers_the_horizon() {
     assert!(deciders.take_errors().is_empty());
 }
 
+/// docs/adr/0248, D4: a journal that is away is asked for its horizon once a reading, whatever the
+/// number of envelopes that carry a position, and each is judged once it answers. A client's envelope
+/// that carries one is not kept, and its receipt says that the store was away, so a host hands on
+/// nothing more of the exchange that carried it. Red if the reading goes on past the first envelope,
+/// which asks three times, and if the receipt says nothing.
+#[test]
+fn a_journal_that_is_away_is_asked_for_its_horizon_once_a_reading() {
+    let process = Process::new();
+    let store = &process.store;
+    say(store, &process.clock, 1, &[("r1", "a")]);
+    let lobby = process.rooms(LOBBY);
+    let journal = Arc::new(Outage {
+        inner: store.clone(),
+        down: AtomicBool::new(true),
+    });
+    let deciders = process
+        .pool(asked_deciders(TO_LOBBY), Deciders)
+        .follow_from(journal.clone());
+    for (n, room) in (1..).zip(["r1", "r2", "r3"]) {
+        process.ask(&lobby, ("l1", n), ("deciders", room), "1");
+    }
+    assert!(take_in(&deciders).is_empty(), "nothing handed");
+    let errors = deciders.take_errors();
+    assert!(
+        matches!(errors.as_slice(), [PoolError::Store { key: None, .. }]),
+        "asked once: {errors:?}"
+    );
+    let asked = |n| deciders.receive_with_receipt("client", ask(r#"{"room":"r4","after":1}"#, n));
+    let (key, receipt) = asked(4);
+    assert_eq!((key, receipt.fate()), (None, Fate::Lost));
+    assert!(receipt.store_away());
+
+    journal.down.store(false, Ordering::SeqCst);
+    assert_eq!(take_in(&deciders), ["r1", "r2", "r3"]);
+    let (key, receipt) = asked(5);
+    assert_eq!(key.as_deref(), Some("r4"));
+    assert!(!receipt.store_away());
+}
+
 /// A store whose journal does not answer while it is `down`.
 struct Outage {
     inner: MemoryStore,

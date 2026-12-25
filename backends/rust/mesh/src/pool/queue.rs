@@ -49,8 +49,8 @@ use std::sync::Arc;
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_session_store::{Failure, Queue, QueueEntry, QueueStore};
 
-use super::reader::{Item, Open, Reader, Stream};
-use super::{hold, sync, Input, Pool, PoolError, Receipt, Refusal, SessionFactory};
+use super::reader::{Item, Open, Reader, Stream, Unhanded};
+use super::{hold, sync, Input, Pool, Receipt, Refusal, SessionFactory};
 use crate::checkpoint::{Append, Checkpoint, EndpointSection};
 use crate::endpoint::{Environment, Transport};
 use crate::generated::envelope::Envelope;
@@ -166,14 +166,14 @@ impl Item for Entry {
         position: u64,
         receipt: Receipt,
         placeless: &mut bool,
-    ) -> Option<Input>
+    ) -> Result<Input, Unhanded>
     where
         F: SessionFactory<T, E>,
         T: Transport + 'static,
         E: Environment + Clone + 'static,
     {
         let judged = pool.judge_stored(&self.from, &self.envelope, placeless)?;
-        Some(Input::Queued(Box::new(Queued {
+        Ok(Input::Queued(Box::new(Queued {
             from: self.from.clone(),
             sender: self.sender.clone(),
             position,
@@ -275,18 +275,24 @@ where
 
     /// Judge `bytes`, an envelope a session of the machine `from` sent, by the position of the
     /// journals it carries (docs/adr/0116, D5 and its "Amendment of 2026-12-25"), as it is handed
-    /// to its session. `None` keeps it in its queue, to be judged at the next reading: the store
+    /// to its session. Unhanded, it stays in its queue, to be judged at the next reading: the store
     /// did not answer the journal's horizon, which the host is told, or it is to be refused and
-    /// its notice finds no place in the queue back. `placeless` is whether an earlier row of this
-    /// reading found none: the places go to the notices in the order of the rows, so a later one
-    /// is not given the place an earlier one waits for.
+    /// its notice finds no place in the queue back. A store that was away ends this reading
+    /// (docs/adr/0248, D4). `placeless` is whether an earlier row of this reading found no place:
+    /// the places go to the notices in the order of the rows, so a later one is not given the
+    /// place an earlier one waits for.
     ///
     /// Not judged is an envelope that carries nothing to judge or that the router refuses by its
     /// own rules: a notice of a refusal, which no notice answers, one that cannot be read, and one
     /// that names another machine as its sender.
-    fn judge_stored(&self, from: &str, bytes: &[u8], placeless: &mut bool) -> Option<Judged> {
+    fn judge_stored(
+        &self,
+        from: &str,
+        bytes: &[u8],
+        placeless: &mut bool,
+    ) -> Result<Judged, Unhanded> {
         if self.sessions.position_from.is_none() {
-            return Some(Judged::default());
+            return Ok(Judged::default());
         }
         let Some(envelope) = Envelope::decode(&mut SceCursor::new(bytes))
             .ok()
@@ -294,35 +300,35 @@ where
                 envelope.pattern != PatternKind::SendRefused && names_link(envelope, from)
             })
         else {
-            return Some(Judged::default());
+            return Ok(Judged::default());
         };
         let refusal = match self
             .position_of(&envelope)
-            .map_err(|reason| Refusal {
-                status: RpcStatus::InvalidArgument,
-                reason,
-            })
+            .map_err(|reason| Refusal::new(RpcStatus::InvalidArgument, reason))
             .and_then(|position| self.waits_for(position))
         {
             Ok(after) => {
-                return Some(Judged {
+                return Ok(Judged {
                     after,
                     refused: None,
                 })
             }
-            Err(refusal) if refusal.status == RpcStatus::Unavailable => return None,
+            Err(refusal) if refusal.store_away => return Err(Unhanded::StoreAway),
+            Err(refusal) if refusal.status == RpcStatus::Unavailable => {
+                return Err(Unhanded::NotNow);
+            }
             Err(refusal) => refusal,
         };
         let place = if *placeless {
             None
         } else {
-            self.notice_place(from)
+            self.notice_place(from)?
         };
         let Some(place) = place else {
             *placeless = true;
-            return None;
+            return Err(Unhanded::NotNow);
         };
-        Some(Judged {
+        Ok(Judged {
             after: None,
             refused: Some(Refused {
                 why: StoredRefusal {
@@ -336,29 +342,34 @@ where
 
     /// A place for the notice of a refusal in the queue from this machine to `receiver`, a peer
     /// bound over the store ([`Queues::reserve_notice`]); `None` when it has none, or when the
-    /// store did not answer its depth, which the host is told.
-    fn notice_place(&self, receiver: &str) -> Option<Place> {
-        let side = self.queue_side.as_ref()?;
+    /// store refused its depth, which the host is told, as it is of a store that was away.
+    fn notice_place(&self, receiver: &str) -> Result<Option<Place>, Unhanded> {
+        let Some(side) = self.queue_side.as_ref() else {
+            return Ok(None);
+        };
         let window = self.machine.peers.iter().find_map(|peer| match peer.link {
             PeerLink::Store { window, .. } if peer.name == receiver => Some(window as usize),
             _ => None,
-        })?;
+        });
+        let Some(window) = window else {
+            return Ok(None);
+        };
         let queue = Queue {
             sender: self.machine.name,
             receiver,
         };
         match side.queues.reserve_notice(&*side.store, queue, window) {
-            Ok(true) => Some(Place {
+            Ok(true) => Ok(Some(Place {
                 queues: Arc::clone(&side.queues),
                 sender: self.machine.name,
                 receiver: receiver.to_string(),
                 held: true,
-            }),
-            Ok(false) => None,
-            Err(failure) => {
-                self.error(PoolError::Store { key: None, failure });
-                None
-            }
+            })),
+            Ok(false) => Ok(None),
+            Err(failure) => match self.away(None, failure) {
+                Some(_) => Err(Unhanded::StoreAway),
+                None => Ok(None),
+            },
         }
     }
 

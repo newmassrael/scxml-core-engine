@@ -4,6 +4,7 @@
 //! A pool that follows a journal (docs/adr/0114, D4): each entry reaches the session its key
 //! names, in order, once, whatever is handed again; a reader that cannot hand an entry holds it.
 
+use super::away::{Fickle, BOUND_MS};
 use super::journal::{fact_of, tellers, told, SAID, SAID_RECORD};
 use super::*;
 use crate::peers::{FollowedEntry, Follows, KeyFrom};
@@ -252,6 +253,65 @@ fn a_follower_takes_each_entry_of_its_key_in_order() {
     );
     assert_eq!(store.read_through("views").expect("the mark"), 3);
     assert!(pool.take_errors().is_empty());
+}
+
+/// docs/adr/0248, D4: a reader whose entry needs room waits once for a store that is away, whatever
+/// the number of sessions that could be saved to make it, and asks for nothing more in that call: the
+/// mark its entries taken in have reached is kept by a later one. Once the store is back it goes on,
+/// and every entry is taken in once. Red while the reader tries every quiet session, two waits, and
+/// if the call that ended writes the mark, which would wait again.
+#[test]
+fn a_reader_that_needs_room_waits_for_a_store_once() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r2", "b"), ("r3", "c")]);
+    let kept = Fickle::over(store.of_machine("views"), &clock);
+    let machine = views_machine(64);
+    let pool = Pool::new(
+        Machine {
+            sessions: machine.sessions.map(|sessions| Sessions {
+                max_live: 2,
+                ..sessions
+            }),
+            ..machine
+        },
+        PoolConfig {
+            owner: "p1".to_string(),
+            lease_ttl_ms: LEASE_TTL_MS,
+            renew_every_ms: 3_000,
+        },
+        Viewers::default(),
+        Arc::clone(&kept) as Arc<dyn SessionStore>,
+        Wire::default(),
+        clock.clone(),
+    )
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
+    .follow_from(Arc::new(store.clone()));
+    let handed = pool.follow();
+    assert_eq!(
+        handed,
+        ["r1", "r2"],
+        "the pool holds two, both with an entry"
+    );
+    for key in handed {
+        pool.run(&key);
+    }
+    kept.asked();
+
+    kept.go(true);
+    let began = clock.at();
+    assert!(pool.follow().is_empty());
+    assert_eq!(
+        (clock.at() - began, kept.asked()),
+        (BOUND_MS, vec!["r1".into()])
+    );
+    assert_eq!(store.read_through("views").expect("the mark"), 0);
+
+    kept.go(false);
+    follow_all(&pool);
+    for (room, fact) in [("r1", "a"), ("r2", "b"), ("r3", "c")] {
+        assert_eq!(view_of(&store, room).0, [fact]);
+    }
+    assert_eq!(store.read_through("views").expect("the mark"), 3);
 }
 
 /// D4: a pool that starts again, its mark not yet kept, hands every entry again, and each session

@@ -641,10 +641,22 @@ impl Outboxes {
     /// instance's next exchange opens one in another incarnation. A client whose binding keeps no
     /// outbox has none to end.
     pub fn end(&self, client: &str, limit: usize) -> Result<Expiry, Failure> {
+        self.end_before(client, u64::MAX, limit)
+    }
+
+    /// [`Self::end`] of what `client`'s outbox was appended before `before_ms`, for a membership
+    /// that ended then and whose outbox was not ended with it (docs/adr/0248, D4): what was
+    /// appended since is a later membership's, and stays, with the outbox it is in.
+    pub(crate) fn end_before(
+        &self,
+        client: &str,
+        before_ms: u64,
+        limit: usize,
+    ) -> Result<Expiry, Failure> {
         if !self.keeps(client) {
             return Ok(Expiry::default());
         }
-        self.expire_before(client, u64::MAX, limit)
+        self.expire_before(client, before_ms, limit)
     }
 
     /// Let go of at most `limit` entries of `client`'s outbox appended before `before_ms`, in

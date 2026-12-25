@@ -1,17 +1,19 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1, D2 and D3 are built, each with the tests that were red without it. It is accepted
-  once those have been seen red for the reasons given below and the number of D3 is measured.
+- Status: Proposed (2026-12-25). D1 to D4 are built, each with the tests that are red without it. It is accepted once
+  those have been seen red for the reasons given below and the number of D3 is measured.
 - Date: 2026-12-25
-- Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3); ADR 0109 D16 (what
-  the readiness check reads is held to a time, and the liveness check asks no part, D1); `docs/SCE_SERVER_DEPLOY.md`
-  ("Waiting for a lock" in section 3, "Choosing the lease" in section 6, what the clock loop's tick is for, and section
-  10.4)
+- Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, and the two kinds of a
+  failure, D4); ADR 0109 D1 (what a client is answered when the store is away as room is made for it, D4) and D16 (what
+  the readiness check reads is held to a time, and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be
+  ended by a later call than the membership it is of, D4); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section
+  3, "Choosing the lease" in section 6, `max_live` in section 2.2, what the clock loop's tick is for, and section 10.4);
+  `SCE_MESH.md` section 14.4 (what an envelope the store was away for is told, D4)
 - Related: ADR 0109 D15 (the group commit, whose shape D3 takes); ADR 0112 (the kit a store is held to); ADR 0115 (the
   models and the proofs of the lease)
-- Scope: `sce-rust-session-store`, its sealed wrapper in `sce-rust-crypto`, and the keyed pool and the `https` server of
-  `sce-rust-mesh`. `MemoryStore` waits for nothing and gains only the method of D3. No other backend keeps a session
-  store.
+- Scope: `sce-rust-session-store`, its sealed wrapper in `sce-rust-crypto`, the keyed pool and the `https` server of
+  `sce-rust-mesh`, and what `sce-rust-server` takes in of an exchange (D4). `MemoryStore` waits for nothing and gains
+  only the method of D3. No other backend keeps a session store.
 
 ## Context
 
@@ -149,10 +151,10 @@ points to it.
 2. **What keeps a run from doing without a write is counted from the last save that was kept**, and not from the last
    run: the facts said, the changes of other systems taken in, the envelopes that wait for a client or a queue, and the
    incarnations a run was made under. A run that ended unsaved leaves its own to the next.
-3. **A checkpoint answers what became of it** in one of five ways (`Checkpointed`): it was saved; none was made, and the
-   store was asked for nothing; the store failed; it was refused for an ended incarnation; or the key is no longer this
-   process's. That a session had nothing to write is one more, which item 18 adds, and each place that asks for a
-   checkpoint says what it does with it.
+3. **A checkpoint answers what became of it** in one of six ways (`Checkpointed`): it was saved; none was made, and the
+   store was asked for nothing; the store was away; the store refused what the session holds (D4); it was refused for an
+   ended incarnation; or the key is no longer this process's. That a session had nothing to write is one more, which
+   item 18 adds, and each place that asks for a checkpoint says what it does with it.
 4. **A lease counts from before the store was asked.** A renewal's moment is read before the call that makes it, and so
    before its wait for a turn. An answer moves the clocks of the lease it was asked for and of no other (D3).
 5. **A renewal that failed moves no clock.** One due 5 s into a lease of 15 s may wait the store's whole 5 s and fail at
@@ -183,8 +185,67 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
   once. The store sets a lease's end from the moment it is given, so the earlier of two that comes to it last brings the
   end back to before what the holder was told. With the locks let go, a second call waits for the first and then finds
   nothing due.
-- **A failure is told once** for the transaction, not once for each session, and ends the pass: the transaction after it
-  would wait for the store as long again. What was not renewed is still due, and the next pass asks for it.
+- **A failure is told once** for the transaction, not once for each session, and ends the pass when the store was away
+  (D4): the transaction after it would wait for the store as long again. What was not renewed is still due, and the next
+  pass asks for it.
+
+### D4. What asks for one session after another ends at a store that is away, and goes on past what the store refuses
+
+`Pool::evict_idle` and the making of room for a new session (`Pool::make_room`) save one session after another, and
+`Pool::expire` asks for one client after another. With a store that stayed locked a pass over `N` of them took `N`
+waits, and the making of room took them in the exchange of the client that brought the new key. To end a pass at its
+first failure, whatever it is, was no answer: one session whose own save always fails would keep every session behind it
+in memory.
+
+**A failure is of one of two kinds, and says which** (`Failure::kind`). The store was *away*: it did not answer within
+its bound, being locked, or without its disk or its connection. That is true of whatever is asked next, so it ends the
+pass, after one wait. Or the store *refused* what it was asked: a value it cannot hold, a row it cannot read. That is
+true of the one session, and the pass goes on to the next. What is refused for its version, its fence or its incarnation
+had an answer of its own before and has it still.
+
+- SQLite's codes are named in one place, `kind_of` in `sqlite.rs`: too big, a constraint, a mismatch of types, a
+  parameter out of range, and what the binding cannot convert are refusals. Every other code, one that is not known
+  today among them, says that the store was away. The two mistakes do not cost the same. A refusal taken for an absence
+  ends a pass that the next goes on with; an absence taken for a refusal costs a wait for each session again.
+- `Failure::new` says away, so a store written elsewhere that tells no kinds has its passes end after one wait.
+- Within a transaction of many an item the store refuses is answered alone and the rest are kept, in D3's `renew_many`
+  as in `write_many`; a renewal that finds the store away fails its transaction. The sealed wrapper answers alone the
+  item it cannot seal, which failed the whole batch before, and the group commit tells each write of a batch that failed
+  of which kind the failure was.
+
+**The next pass goes on after the last one tried**, and comes round to it, so that a store that comes and goes is not
+asked for the same sessions each time. Two passes keep an order of their own. The leases that run out first go first
+(D3), since to begin elsewhere would let one run out. The reader of a journal or a queue hands its rows in the order of
+their positions, so it begins at the first one not taken in.
+
+**A client waits for the store once.** An envelope that needs room while the store is away, and one whose own session
+the store does not load, are answered alike. Over the `https` binding the exchange is `503` and the client carries it
+again; on a binding that acknowledges nothing a request is answered `Unavailable` with the store's reason. Neither is
+told that there is no room, and neither counts as a shed: the pool may have had some.
+
+- A session that was saved and whose lease the store then did not take back has made room. The envelope is answered as
+  above all the same, since its session's load would be a second wait. The one that comes next finds the room.
+- A request whose session was not loaded had a reply `Unavailable` over `https` as well, and was settled by it. The
+  exchange that carried it could still be refused for another of its envelopes, and the client then sent again a request
+  it had been told had failed. It now has no reply there, as a shed one has none.
+- An exchange carries many envelopes, and the generated server takes them in one after another. It takes in none after
+  the first the store was away for: nothing of an exchange is acknowledged unless all of it is, so its client carries it
+  whole again, and what was taken in is known for a repeat. The sessions such an exchange has yet to run are left to the
+  threads that run what the clock hands out. `Pool::run` answers whether the store was away (`Ran`), and so does the
+  receipt of an envelope that named no session (`Receipt::store_away`), for a server written by hand to do the same.
+
+**The same question elsewhere.** What else asked the store for one after another was read for it:
+
+| Where | What it does with a store that is away |
+|---|---|
+| `Pool::due`, which has the store name each session it holds under a digest | Ends the naming. The rest are still due at the next call. |
+| `Pool::renew_leases` | Ends, as D3 had it end for any failure. It now goes on to the next transaction after one that was refused. |
+| `Pool::end_members`, which ends the outbox of each member that left | Leaves the outboxes still to end to a later call, the one it waited for last. Each is left with the moment, so that what was appended since, which a later membership of the instance is owed, stays. Until then an instance that joined again may be handed what the membership before it was owed, as it was until `retain_ms` before. In a process that stops before that call, `retain_ms` lets go of what they hold. |
+| The readers (`Pool::follow`, `Pool::read_queues`): room for a row's session, the stored checkpoint of a session another process serves, the horizon a row's position is judged by, the depth of the queue back | Ends the reading of that stream, and does not ask to keep the mark, which repeats rows that their sessions drop. |
+| A run (`Pool::run`) | Waits once, as D2 says, wherever it waited: a session that could not be read is dropped with its lease left to run out, and not asked to give it up; a lease the store did not take back, of a session that ended or was fenced, ends the run, and what waits for the key is loaded by the next; and a changelog the store could not say it holds is a save that failed, where it was a checkpoint not made, after which the run went on. |
+
+Left as they are: `Pool::stop` (Open questions), and `Pool::read_queues` between its queues. It asks once for each
+machine the pool is bound to over the store, a number the deployment's document gives.
 
 ## What the fence still guarantees when a transaction of renewals fails as a whole
 
@@ -212,7 +273,9 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
 | The kit, `conformance` | Added: many renewals decided lease by lease, the refused among others renewed. A failure that moves none is the SQLite store's own test, since no kit can make a store's medium fail. |
 
 D1 moves no model, and neither does the bound of D2: each is about when a call of the store begins, and the models take
-a call as one step at any time.
+a call as one step at any time. Nor does D4: a pass that ends early takes fewer of the steps the models have, and one
+that goes on after the last session it tried takes them in another order, which the models leave open. An outbox whose
+end was put off is one that expires later.
 
 ## The tests that show it
 
@@ -255,10 +318,40 @@ Beside them, in the crates themselves:
   first, and each counted from its own moment
   (`the_leases_that_run_out_first_are_renewed_first_each_from_its_own_transaction`); a store that fails is told once,
   asked again at the next pass and moves no clock, so what a holder does past its lease is answered to nobody
-  (`a_renewal_that_failed_moves_no_clock`, the fifth point above); and a lease given up while its renewal is asked for is
-  no key lost (`a_lease_given_up_while_its_renewal_is_asked_for_is_not_lost`).
+  (`a_renewal_that_failed_moves_no_clock`, the fifth point above); and a lease given up while its renewal is asked for
+  is no key lost (`a_lease_given_up_while_its_renewal_is_asked_for_is_not_lost`).
 - D3, the stores: `many_leases_are_renewed_lease_by_lease` of the kit, and in `sqlite/tests.rs` a transaction that fails
   at its second lease and has renewed neither (`a_transaction_of_renewals_that_fails_moves_none`).
+- D4, the passes, `backends/rust/mesh/src/pool/tests/away.rs`, over a store that takes 100 ms of the pool's clock for
+  each call it fails, so that a wait is counted and none is made: a pass over four idle sessions waits once, not four
+  times, and the next begins after the session it tried
+  (`a_pass_over_idle_sessions_waits_once_and_the_next_goes_on_after_it`); two sessions whose saves are refused keep the
+  third from nothing, and cost no wait (`a_session_the_store_refuses_holds_up_no_other`); the same two for the clients
+  of an expiry, and the one wait for what `Pool::due` has named
+  (`an_expiry_waits_once_and_the_next_goes_on_after_the_client_it_asked_for`, `the_naming_of_what_came_due_waits_once`).
+- D4, a client that needs room, in the same file: it waits once where three sessions could be saved, is told what the
+  store said and not that the pool is full, and the next client's envelope asks for the next session
+  (`a_client_that_needs_room_waits_for_a_store_once_and_is_told_it_is_away`); it does not wait a second time for the
+  load of its own session (`a_client_does_not_wait_again_once_the_lease_of_who_made_room_was_waited_for`); and a session
+  the store refuses does not keep another from making room
+  (`a_session_the_store_refuses_does_not_keep_another_from_making_room`).
+- D4, an exchange, `backends/rust/server/src/pools.rs`: one with an envelope for each of three sessions waits once,
+  whether the sessions are to be loaded or saved, takes in nothing behind the one it waited for, and has each envelope
+  taken in once when it is made again (`an_exchange_waits_once_for_a_store_that_is_away`). What it reads of the pool is
+  held in `away.rs` (`a_run_says_whether_the_store_was_away_and_waited_for_it_once`,
+  `a_run_ends_at_a_lease_the_store_did_not_take_back`).
+- D4, the same question elsewhere: `a_reader_that_needs_room_waits_for_a_store_once` (`following.rs`),
+  `a_journal_that_is_away_is_asked_for_its_horizon_once_a_reading` (`asking.rs`),
+  `a_transaction_of_renewals_that_is_refused_ends_no_pass` (`renewing.rs`), and in `pool.rs`
+  `a_run_that_was_fenced_ends_at_a_store_that_is_away`, `a_run_ends_at_a_changelog_the_store_was_away_for` and
+  `an_outbox_the_store_was_away_for_ends_later_and_takes_nothing_newer`.
+- D4, the kinds: a lock another process holds, a turn that did not come and a connection that may not write are a store
+  that is away, and a statement SQLite refuses and a row that cannot be read are refusals
+  (`a_failure_says_whether_the_store_was_away_or_refused_the_call`); a refused renewal that leaves the others of its
+  transaction renewed (`a_renewal_that_is_refused_leaves_the_others_renewed`); the item of a batch that cannot be
+  sealed, refused alone (`a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch`, `sce-rust-crypto`); and the
+  kind of a batch that failed, told to each of its writes (`a_batch_that_failed_tells_each_write_of_which_kind`,
+  `commit.rs`).
 
 ## What is measured before this is accepted
 
@@ -298,15 +391,13 @@ accepted as it stands.
    0109 D16 has it find out.
 5. **A thread or a runtime of its own for the liveness route.** It would go on answering while the runtime that serves
    the clients stands still, which is the state a liveness check is there to find.
+6. **A pool that remembers that its store is away** and answers the next clients without asking, a circuit breaker. It
+   would save each exchange the one wait D4 leaves it. It needs a time after which the store is asked again, which a
+   client then waits for in place of the store, and until it passes it refuses clients a store that is back would serve.
+   The wait is bounded and the threads that make it are the blocking pool's (D1).
 
 ## Open questions
 
-- **What goes through many sessions waits for a locked store once for each.** `Pool::evict_idle` and the making of room
-  for a new session (`Pool::make_room`) save one session after another, and `Pool::expire` asks for one client after
-  another, so with a store that stays locked a pass over `N` of them takes `N` waits; the making of room does so in the
-  exchange of the client that brought the new key. A pass that ended at its first failure would be no answer as it
-  stands: one session whose own save always fails would keep every session behind it in memory. Found by reading while
-  D2 was built, with no test, and left as it was.
 - **`Pool::stop` reads its deadline before its saves and not between them.** It saves every session one after another
   and releases each lease in a transaction of its own, so `N` sessions take `2 * N * c`: 3,000 of them take 20 s at 3.4
   ms, the whole deadline of the example in section 4.1 of the document, and a locked store costs one whole wait for each

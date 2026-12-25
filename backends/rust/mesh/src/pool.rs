@@ -137,6 +137,12 @@
 //! another process holds the key, is answered with `RpcStatus::Unavailable`,
 //! which tells the client to try again.
 //!
+//! A store that does not answer is waited for once by whoever asks: a run
+//! ends at the first call of it that waited and says so ([`Ran`]), a pass
+//! over many sessions ends there, and the next goes on after the session that
+//! was tried last. What the store refuses concerns the one session it was
+//! asked for, and the next is asked for at once (docs/adr/0248, D2 and D4).
+//!
 //! The pool decides nothing a document can see that a machine not pooled
 //! would not see: what reaches a session goes through its own [`Endpoint`],
 //! with the duplicate window, the reply matching and the `_event` fields every
@@ -226,9 +232,10 @@ use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal};
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
-    HeldLease, Journal, JournalStore, LeaseError, MembershipStore, Observed, Published,
-    PublishingStore, QueueStore, Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
+    AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure,
+    FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError, MembershipStore, Observed,
+    Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write, WriteError,
+    LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -469,7 +476,10 @@ pub enum PoolError {
         reason: String,
     },
     /// An envelope for `key` that is not a request, dropped because this
-    /// process does not serve the key now.
+    /// process does not serve the key now: its session could not be loaded, or
+    /// the pool had no room for it and the store was away when it was to save
+    /// another to make some (docs/adr/0248, D4). A request the host reads the
+    /// receipt of is told here too, as it is not answered then.
     Dropped {
         key: String,
         event: String,
@@ -624,8 +634,8 @@ pub enum Fate {
     /// Lost: the session that took it in was dropped before a checkpoint
     /// holding it was durable (its lease was lost, or its end was not
     /// written), or it was dropped unanswered while this process did not serve
-    /// its key. The host does not acknowledge it, and its sender carries it
-    /// again.
+    /// its key or the store was away for its session. The host does not
+    /// acknowledge it, and its sender carries it again.
     Lost,
     /// Fenced: it was taken in by its edge under an incarnation of its instance's membership that
     /// the store no longer holds, the member standing under `current` (docs/adr/0113, D4 and D5),
@@ -638,25 +648,99 @@ pub enum Fate {
 /// ([`Pool::receive_with_receipt`]): what became of it, settled by the run of
 /// the session it names. Its clones read the same fate.
 #[derive(Debug, Clone)]
-pub struct Receipt(Arc<Mutex<Fate>>);
+pub struct Receipt {
+    held: Arc<Mutex<Settling>>,
+}
+
+/// What a [`Receipt`] holds of its envelope, behind its pointer: an envelope that waits in an inbox
+/// is no larger for it.
+#[derive(Debug)]
+struct Settling {
+    fate: Fate,
+    /// What [`Receipt::store_away`] answers.
+    store_away: bool,
+    /// Whether the host reads the receipt: what the pool could not take in is then lost, and its
+    /// sender carries it again, where it is answered otherwise.
+    acknowledged: bool,
+}
 
 impl Receipt {
     fn new(fate: Fate) -> Self {
-        Self(Arc::new(Mutex::new(fate)))
+        Self::of(fate, false)
+    }
+
+    /// The receipt of an envelope just handed in, which the host reads where it is
+    /// `acknowledged`.
+    fn pending(acknowledged: bool) -> Self {
+        Self::of(Fate::Pending, acknowledged)
+    }
+
+    fn of(fate: Fate, acknowledged: bool) -> Self {
+        Self {
+            held: Arc::new(Mutex::new(Settling {
+                fate,
+                store_away: false,
+                acknowledged,
+            })),
+        }
+    }
+
+    /// Whether the host reads the receipt.
+    fn acknowledged(&self) -> bool {
+        lock(&self.held).acknowledged
+    }
+
+    /// The store was away when it was asked for the envelope
+    /// ([`Self::store_away`]).
+    fn found_store_away(&self) {
+        lock(&self.held).store_away = true;
+    }
+
+    /// Whether the envelope was not taken in because the store was away when
+    /// the pool asked it: for room in memory, or whether the position the
+    /// envelope carries can come. A host that hands on more of one exchange
+    /// would wait for the store as long again for each, as it would after a
+    /// run that ended [`Ran::StoreAway`] (docs/adr/0248, D4). One that was
+    /// taken in names a session, and its run says it.
+    pub fn store_away(&self) -> bool {
+        lock(&self.held).store_away
     }
 
     /// What became of the envelope so far. Once it is no longer
     /// [`Fate::Pending`] it does not change.
     pub fn fate(&self) -> Fate {
-        *lock(&self.0)
+        lock(&self.held).fate
     }
 
     /// Settle a pending envelope as `fate`; a settled or lost one stays as it
     /// is.
     fn settle(&self, fate: Fate) {
-        let mut held = lock(&self.0);
-        if *held == Fate::Pending {
-            *held = fate;
+        let mut held = lock(&self.held);
+        if held.fate == Fate::Pending {
+            held.fate = fate;
+        }
+    }
+}
+
+/// What a run of a session found the store to be ([`Pool::run`]), for a host that
+/// runs one session after another for somebody who waits (docs/adr/0248, D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ran {
+    /// The run ended as its session does, or because the store refused this
+    /// session something: what the next one asks is its own matter.
+    Done,
+    /// The store was away for a call of it, and the run ended there. The next
+    /// session's would wait as long, so a host hands what is left to threads
+    /// nobody waits for.
+    StoreAway,
+}
+
+impl Ran {
+    /// What a run that ended at a failure of this kind found.
+    fn failed(kind: FailureKind) -> Self {
+        match kind {
+            FailureKind::Away => Ran::StoreAway,
+            FailureKind::Refused => Ran::Done,
         }
     }
 }
@@ -1005,14 +1089,22 @@ struct Live<M, T, E> {
 struct Refusal {
     status: RpcStatus,
     reason: String,
+    /// The store was away when it was asked, so whoever asks it for the next session waits as long
+    /// again (docs/adr/0248, D4).
+    store_away: bool,
 }
 
 impl Refusal {
-    fn unavailable(reason: String) -> Self {
+    fn new(status: RpcStatus, reason: String) -> Self {
         Self {
-            status: RpcStatus::Unavailable,
+            status,
             reason,
+            store_away: false,
         }
+    }
+
+    fn unavailable(reason: String) -> Self {
+        Self::new(RpcStatus::Unavailable, reason)
     }
 }
 
@@ -1020,9 +1112,9 @@ impl Refusal {
 enum Served {
     /// Its inbox is empty and its machine waits.
     Waiting,
-    /// The store failed to keep it (docs/adr/0248, D2): it stays in memory unsaved and its inbox
-    /// keeps what it holds, for its next run.
-    Unsaved,
+    /// The store failed to keep it, in this way (docs/adr/0248, D2): it stays in memory unsaved
+    /// and its inbox keeps what it holds, for its next run.
+    Unsaved(FailureKind),
     /// Its machine reached a top-level final state.
     Finished,
     /// Its lease is no longer this process's, for this reason.
@@ -1049,16 +1141,28 @@ enum Checkpointed {
     /// No checkpoint of it could be made: its machine's state was not saved, or its endpoint not
     /// sealed. The store was asked for nothing, so its run goes on, unsaved.
     NotMade,
-    /// The store failed to keep it, or to say whether it did. It is unsaved, and what it made held,
-    /// until a later write keeps it: one over the version this one was made over, which the store
-    /// refuses if it kept this one after all.
-    Failed,
+    /// The store was away, for this reason, and the next session's save would wait as long
+    /// (docs/adr/0248, D4). It is unsaved, and what it made held, until a later write keeps it: one
+    /// over the version this one was made over, which the store refuses if it kept this one after
+    /// all.
+    Away(String),
+    /// The store refused what this session holds, and no other's. It is unsaved, as one the store
+    /// was away for is.
+    Refused,
     /// The store refused it for an incarnation it no longer holds (docs/adr/0113, D5): nothing of
     /// the run since the last durable checkpoint is kept, and the session is to be let go of and
     /// restored from what the store keeps.
     Fenced,
     /// This process no longer holds its key, for this reason.
     Lost(String),
+}
+
+/// Why what a checkpoint writes of the values its session publishes is not decided.
+enum Unplanned {
+    /// The machine's saved state holds no value of one, for this reason.
+    NoValue(String),
+    /// The store did not say whether it holds the changelog of one.
+    Unread(Failure),
 }
 
 /// A request an envelope carries, as much of it as a reply needs.
@@ -1092,6 +1196,79 @@ impl Full {
             ),
         }
     }
+}
+
+/// What became of an envelope handed to the inbox of its session ([`Pool::post_bounded`]).
+enum Posted {
+    /// It waits there.
+    Waits,
+    /// No session took it in.
+    TurnedAway(Input, Unposted),
+}
+
+/// Why no session took an envelope in.
+enum Unposted {
+    /// A bound of what the pool holds in memory.
+    Full(Full),
+    /// The pool holds its most sessions, and the store was away, for this reason, when one was to be
+    /// saved to make room (docs/adr/0248, D4).
+    StoreAway(String),
+}
+
+/// What became of the room a pool was asked to make for one more session ([`Pool::make_room`]).
+enum Room {
+    /// There is room.
+    Made,
+    /// None of its sessions is quiet, or none of those that are could be saved.
+    Full,
+    /// The store was away, for this reason, when one was to be saved.
+    StoreAway(String),
+}
+
+/// What became of a session the pool tried to save and drop ([`Pool::evict`]).
+struct Evicted {
+    /// Whether it left the table.
+    left: bool,
+    /// Why the store was away, when it was, whether or not the session left: the next one's save
+    /// would wait as long.
+    store_away: Option<String>,
+}
+
+impl Evicted {
+    /// A session that stays, `store_away` when the store was.
+    fn stays(store_away: Option<String>) -> Self {
+        Self {
+            left: false,
+            store_away,
+        }
+    }
+}
+
+/// Where each pass that asks the store for one thing after another ended, when it ended at a store
+/// that was away (docs/adr/0248, D4): the next one goes on after it, so that a store that comes and
+/// goes is not asked for the same first ones each time.
+#[derive(Default)]
+struct LeftOff {
+    /// The key of the session [`Pool::evict_idle`] tried last; `None` when its last pass tried
+    /// every one.
+    idle: Option<String>,
+    /// The session [`Pool::make_room`] tried last, by when it last had an event and its key;
+    /// `None` when it made room, or tried every one.
+    room: Option<(u64, String)>,
+    /// The client whose outbox [`Pool::expire`] asked for last; `None` when it asked for every one.
+    client: Option<String>,
+    /// The instances whose outboxes [`Pool::end_members`] has still to end, each with the moment
+    /// what it holds was appended before: what its outbox holds from then on is a later
+    /// membership's.
+    outboxes: Vec<(String, u64)>,
+}
+
+/// `asked`, which is in order, begun after the ones `tried` answers true for, the first of them:
+/// they come last.
+fn resumed<T>(mut asked: Vec<T>, tried: impl Fn(&T) -> bool) -> Vec<T> {
+    let first = asked.partition_point(tried);
+    asked.rotate_left(first);
+    asked
 }
 
 /// Why an envelope names no session.
@@ -1166,6 +1343,8 @@ where
     slots_made: AtomicU64,
     /// Held by the one pass over the leases there is ([`Pool::renew_leases`]).
     renewing: sync::Mutex<()>,
+    /// Where each pass that ended at a store that was away goes on.
+    left_off: Mutex<LeftOff>,
     /// The store the journals the machine follows are read from
     /// ([`Pool::follow_from`], docs/adr/0114, D4), and what its reader holds.
     journal: Option<Arc<dyn JournalStore>>,
@@ -1453,6 +1632,7 @@ where
             stopped: sync::AtomicBool::new(false),
             slots_made: AtomicU64::new(0),
             renewing: sync::Mutex::new(()),
+            left_off: Mutex::new(LeftOff::default()),
             journal: None,
             reader: sync::Mutex::new(reader::Reader::new()),
             read_mark: sync::AtomicU64::new(0),
@@ -1549,7 +1729,9 @@ where
     /// An envelope shed at a bound of what the pool holds is answered by
     /// nothing and is [`Fate::Lost`]: the binding refuses it to its sender,
     /// who carries it again (the `https` binding's `503`), so no reply tells
-    /// a client of a request it will send again and the pool then serves.
+    /// a client of a request it will send again and the pool then serves. So is
+    /// one the store was away for, as room was made for its session or as the
+    /// run loaded it (docs/adr/0248, D4).
     pub fn receive_with_receipt(&self, peer: &str, bytes: Vec<u8>) -> (Option<String>, Receipt) {
         self.receive_as(peer, bytes, true, None, None)
     }
@@ -1614,10 +1796,7 @@ where
                 // envelope carries, which it waits for the reader to pass.
                 let after = self
                     .position_of(&envelope)
-                    .map_err(|reason| Refusal {
-                        status: RpcStatus::InvalidArgument,
-                        reason,
-                    })
+                    .map_err(|reason| Refusal::new(RpcStatus::InvalidArgument, reason))
                     .and_then(|position| self.waits_for(position))
                     .map_err(|refusal| {
                         (
@@ -1634,6 +1813,10 @@ where
                 // Refused as unavailable (the store did not answer the horizon), it is carried
                 // again: lost to a host that reads the receipt, as a shed envelope is.
                 let carried_again = refusal.status == RpcStatus::Unavailable;
+                let receipt = Receipt::pending(acknowledged);
+                if refusal.store_away {
+                    receipt.found_store_away();
+                }
                 let fate = match request.filter(|_| !(carried_again && acknowledged)) {
                     Some(request) => self.refuse(peer, &request, refusal.status, &refusal.reason),
                     None => {
@@ -1649,10 +1832,11 @@ where
                         }
                     }
                 };
-                (None, Receipt::new(fate))
+                receipt.settle(fate);
+                (None, receipt)
             }
             Ok((key, Ok(after))) => {
-                let receipt = Receipt::new(Fate::Pending);
+                let receipt = Receipt::pending(acknowledged);
                 let input = Input::Envelope {
                     peer: peer.to_string(),
                     bytes,
@@ -1662,7 +1846,7 @@ where
                     after,
                 };
                 match self.post_bounded(&key, input) {
-                    Ok(()) => {
+                    Posted::Waits => {
                         // Noted once it waits in its inbox, before the host runs its session: a
                         // mark that rose since it was read is read again by the run, and one that
                         // rises later answers the key (`Pool::follow`).
@@ -1671,8 +1855,11 @@ where
                         }
                         (Some(key), receipt)
                     }
-                    Err((input, full)) => {
-                        self.shed(&key, input, full, acknowledged);
+                    Posted::TurnedAway(input, why) => {
+                        if matches!(why, Unposted::StoreAway(_)) {
+                            receipt.found_store_away();
+                        }
+                        self.turn_away(&key, input, why);
                         (None, receipt)
                     }
                 }
@@ -1756,7 +1943,9 @@ where
     /// unbinds it, dropping what it kept of it (its completion records, its place among the
     /// deployment's `max_instances`). Its outbox ends with it, what it still owes let go as
     /// `retain_ms` lets an entry go and told to the session that sent it (SCE_MESH.md section
-    /// 16.7 row 15). The keys answered are the sessions to run. The host calls this on its clock
+    /// 16.7 row 15); when the store is away in between, the outboxes still to end are ended by a
+    /// later call (docs/adr/0248, D4), and in a process that stops before one, `retain_ms` lets go
+    /// of what they hold. The keys answered are the sessions to run. The host calls this on its clock
     /// loop's schedule, as it calls [`Self::expire`]. A stopping pool ends no member: the store
     /// keeps each, and its outbox, for a process that serves the sessions binding it. A session
     /// told nothing of an end, being out of memory or saved by a stop that came between the
@@ -1774,12 +1963,20 @@ where
         let ended = match members.end_expired(self.wall_now(), WAKE_BATCH) {
             Ok(ended) => ended,
             Err(failure) => {
-                self.error(PoolError::Store { key: None, failure });
-                return Vec::new();
+                if self.away(None, failure).is_some() {
+                    return Vec::new();
+                }
+                // What a call before this one left is ended all the same.
+                Vec::new()
             }
         };
         let mut keys = BTreeSet::new();
-        let mut senders = BTreeSet::new();
+        // The outboxes a call before this one left, before those that end now.
+        let mut outboxes: Vec<(String, Option<u64>)> =
+            core::mem::take(&mut lock(&self.left_off).outboxes)
+                .into_iter()
+                .map(|(instance, before)| (instance, Some(before)))
+                .collect();
         for ended in ended {
             let (instance, holders) = {
                 let mut known = lock(&self.known);
@@ -1787,7 +1984,7 @@ where
                     // No session here holds it: its outbox, named by the entry a store that keeps
                     // names as they are given keeps it under, ends all the same.
                     drop(known);
-                    self.end_outbox(&ended.member, &mut senders);
+                    outboxes.push((ended.member, None));
                     continue;
                 };
                 let holders = known.holders.remove(&instance).unwrap_or_default();
@@ -1802,9 +1999,9 @@ where
             // A stop that came after the store's end tells no holder, and saves each still
             // binding the instance; its next load unbinds it (`Self::unbind_ended`).
             keys.extend(self.tell_sessions(holders, || Input::EndMember(instance.clone())));
-            self.end_outbox(&instance, &mut senders);
+            outboxes.push((instance, None));
         }
-        keys.extend(self.tell_notes(senders));
+        keys.extend(self.tell_notes(self.end_outboxes(outboxes)));
         keys.into_iter().collect()
     }
 
@@ -1963,16 +2160,18 @@ where
     /// the first removal of a session whose machine finished, that the store
     /// did not make, and leaves what the inbox still holds, and the save, to
     /// the key's next run (docs/adr/0248, D2). It takes one input first, so
-    /// that an inbox drains while a store stays locked.
-    pub fn run(&self, key: &str) {
+    /// that an inbox drains while a store stays locked. Answers whether the
+    /// store was away, which a host that runs one key after another for
+    /// somebody who waits reads (D4).
+    pub fn run(&self, key: &str) -> Ran {
         let Some(slot) = hold(&self.table).get(key).cloned() else {
-            return;
+            return Ran::Done;
         };
         let mut live = hold(&slot.live);
         loop {
             if live.is_none() {
                 if self.retire_if_idle(&slot) {
-                    return;
+                    return Ran::Done;
                 }
                 match self.load(&slot) {
                     Ok(loaded) => {
@@ -1981,30 +2180,41 @@ where
                     }
                     Err(refusal) => {
                         self.abandon(&slot, &refusal);
-                        return;
+                        return if refusal.store_away {
+                            Ran::StoreAway
+                        } else {
+                            Ran::Done
+                        };
                     }
                 }
             }
             let Some(session) = live.as_mut() else {
-                return;
+                return Ran::Done;
             };
             match self.serve(&slot, session) {
-                Served::Waiting | Served::Unsaved => return,
+                Served::Waiting => return Ran::Done,
+                Served::Unsaved(kind) => return Ran::failed(kind),
                 Served::Finished => {
                     if let Some(mut finished) = live.take() {
                         self.metrics().adjust(Gauge::LiveSessions, -1);
-                        if !self.finish(&slot, &mut finished) {
+                        if let Err(kind) = self.finish(&slot, &mut finished) {
                             self.retire_if_idle(&slot);
-                            return;
+                            return Ran::failed(kind);
                         }
                     }
                 }
                 Served::Lost(reason) => {
                     self.lose(&slot, &mut live, reason);
-                    return;
+                    return Ran::Done;
                 }
-                // Loaded again for what its inbox holds.
-                Served::Fenced => self.fence(&slot, &mut live),
+                // Loaded again for what its inbox holds, unless the store was away: a load would
+                // wait for it as long again, and the next run loads it.
+                Served::Fenced => {
+                    if self.fence(&slot, &mut live).is_some() {
+                        self.retire_if_idle(&slot);
+                        return Ran::StoreAway;
+                    }
+                }
             }
         }
     }
@@ -2012,18 +2222,19 @@ where
     /// Let go of `slot`'s session with its lease, a write of it having been
     /// refused for an incarnation the store no longer holds (docs/adr/0113,
     /// D5): nothing of the run since the last durable checkpoint is kept, and
-    /// the key's next run goes on from what the store keeps.
+    /// the key's next run goes on from what the store keeps. Answers what
+    /// [`Self::release`] does.
     fn fence(
         &self,
         slot: &SharedSlot<F::Machine, T, E>,
         live: &mut Option<Live<F::Machine, T, E>>,
-    ) {
+    ) -> Option<String> {
         if let Some(mut fenced) = live.take() {
             self.metrics().adjust(Gauge::LiveSessions, -1);
             self.let_go(&mut fenced);
         }
         self.forget_session(&slot.key);
-        self.release(slot);
+        self.release(slot)
     }
 
     /// The sessions whose earliest wait is due now: those in memory, and
@@ -2085,7 +2296,12 @@ where
                 Ok(Some(key)) => named.push((key, listed.key)),
                 // Removed since it was listed: nothing comes due.
                 Ok(None) => {}
-                Err(failure) => self.error(PoolError::Store { key: None, failure }),
+                Err(failure) => {
+                    // The rest are still due at the next call (docs/adr/0248, D4).
+                    if self.away(None, failure).is_some() {
+                        break;
+                    }
+                }
             }
         }
         let mut table = hold(&self.table);
@@ -2115,11 +2331,12 @@ where
     /// lost: the host runs each, which drops its session and answers what waits
     /// for it.
     ///
-    /// The pass ends at the first transaction the store failed, told once and
-    /// for no session: the next would wait for the store as long again. What
-    /// was not renewed is still due, and the next call asks for it: a renewal
-    /// made before the lease runs out keeps it, and one that comes too late is
-    /// refused as lost.
+    /// The pass ends at the first transaction the store was away for, told once
+    /// and for no session: the next would wait for the store as long again
+    /// (docs/adr/0248, D4). What was not renewed is still due, and the next call
+    /// asks for it, the leases that run out first again before the others: a
+    /// renewal made before the lease runs out keeps it, and one that comes too
+    /// late is refused as lost.
     pub fn renew_leases(&self) -> Vec<String> {
         // One pass at a time: two could renew one lease at two moments, and leave
         // its clock at another one than the store took in last.
@@ -2155,8 +2372,10 @@ where
             let decided = match self.store.renew_many(&held, self.config.lease_ttl_ms, now) {
                 Ok(decided) => decided,
                 Err(failure) => {
-                    self.error(PoolError::Store { key: None, failure });
-                    break;
+                    if self.away(None, failure).is_some() {
+                        break;
+                    }
+                    continue;
                 }
             };
             for ((_, fence, slot), decided) in together.iter().zip(decided) {
@@ -2190,10 +2409,20 @@ where
     /// clean, since its endpoint takes nothing in after it, so its restore
     /// raises no `restored` row (SCE_MESH.md section 16.7, row 17). A session
     /// being run is not idle. The keys answered are those dropped.
+    ///
+    /// The sessions are tried in the order of their keys. One the store refuses
+    /// stays, and the next is tried; the pass ends at the first save the store
+    /// was away for, since the next would wait as long again, and the next pass
+    /// goes on after that session (docs/adr/0248, D4).
     pub fn evict_idle(&self) -> Vec<String> {
         let now = self.wall_now();
+        let last = lock(&self.left_off).idle.clone();
+        let tried = |slot: &SharedSlot<F::Machine, T, E>| {
+            last.as_ref().is_some_and(|last| slot.key <= *last)
+        };
         let mut evicted = Vec::new();
-        for slot in self.slots() {
+        let mut left_off = None;
+        for slot in resumed(self.slots(), tried) {
             let Some(mut live) = try_hold(&slot.live) else {
                 continue;
             };
@@ -2201,40 +2430,54 @@ where
                 now >= session.last_active_ms.saturating_add(self.sessions.idle_ms)
                     && self.is_quiet(&slot, session)
             });
-            if idle && self.evict(&slot, &mut live, now, Eviction::Idle) {
+            if !idle {
+                continue;
+            }
+            let became = self.evict(&slot, &mut live, now, Eviction::Idle);
+            if became.left {
                 evicted.push(slot.key.clone());
             }
+            if became.store_away.is_some() {
+                left_off = Some(slot.key.clone());
+                break;
+            }
         }
+        lock(&self.left_off).idle = left_off;
         evicted
     }
 
     /// Save `slot`'s session, which holds nothing pending, as a clean
     /// checkpoint, drop it from memory and release its lease, reporting it
-    /// evicted for `why` (docs/adr/0109, D16). Whether it left the table: one
-    /// whose save failed stays, and so does one an input reached while it was
-    /// saved. One whose save was refused for an ended incarnation is let go of
-    /// without it ([`Self::fence`]).
+    /// evicted for `why` (docs/adr/0109, D16). One whose save failed stays in
+    /// the table, and so does one an input reached while it was saved. One whose
+    /// save was refused for an ended incarnation is let go of without it
+    /// ([`Self::fence`]). Whether the store was away is answered of whichever
+    /// call of it came last, and none is made after one it was away for.
     fn evict(
         &self,
         slot: &SharedSlot<F::Machine, T, E>,
         live: &mut sync::MutexGuard<'_, Option<Live<F::Machine, T, E>>>,
         now: u64,
         why: Eviction,
-    ) -> bool {
+    ) -> Evicted {
         let Some(session) = live.as_mut() else {
-            return false;
+            return Evicted::stays(None);
         };
         match self.checkpoint(slot, session, now, Take::Clean) {
             Checkpointed::Saved => {}
             // Not saved: dropped, it would be lost.
-            Checkpointed::NotMade | Checkpointed::Failed => return false,
+            Checkpointed::NotMade | Checkpointed::Refused => return Evicted::stays(None),
+            Checkpointed::Away(reason) => return Evicted::stays(Some(reason)),
             Checkpointed::Fenced => {
-                self.fence(slot, live);
-                return self.retire_if_idle(slot);
+                let store_away = self.fence(slot, live);
+                return Evicted {
+                    left: self.retire_if_idle(slot),
+                    store_away,
+                };
             }
             Checkpointed::Lost(reason) => {
                 self.lose(slot, live, reason);
-                return false;
+                return Evicted::stays(None);
             }
         }
         let removed = {
@@ -2251,20 +2494,25 @@ where
             // not clean replaces it now, so that a restore after a crash
             // still tells the peers an envelope may have been lost.
             session.dirty = true;
-            match self.checkpoint(slot, session, now, Take::IfChanged) {
+            return Evicted::stays(match self.checkpoint(slot, session, now, Take::IfChanged) {
                 // Unsaved, it is saved by the run the input brings.
-                Checkpointed::Saved | Checkpointed::NotMade | Checkpointed::Failed => {}
+                Checkpointed::Saved | Checkpointed::NotMade | Checkpointed::Refused => None,
+                Checkpointed::Away(reason) => Some(reason),
                 Checkpointed::Fenced => self.fence(slot, live),
-                Checkpointed::Lost(reason) => self.lose(slot, live, reason),
-            }
-            return false;
+                Checkpointed::Lost(reason) => {
+                    self.lose(slot, live, reason);
+                    None
+                }
+            });
         }
         **live = None;
         self.metrics().adjust(Gauge::LiveSessions, -1);
         self.metrics().count(Counter::Evictions { reason: why }, 1);
         self.forget_session(&slot.key);
-        self.release(slot);
-        true
+        Evicted {
+            left: true,
+            store_away: self.release(slot),
+        }
     }
 
     /// The earliest wall-clock moment, in milliseconds since the Unix epoch,
@@ -2405,31 +2653,27 @@ where
             return Ok(None);
         };
         let Some(journal) = &self.journal else {
-            return Err(Refusal {
-                status: RpcStatus::InternalError,
-                reason:
-                    "the pool reads no journal (`Pool::follow_from`), so it passes no position \
-                         of one"
-                        .to_string(),
-            });
+            return Err(Refusal::new(
+                RpcStatus::InternalError,
+                "the pool reads no journal (`Pool::follow_from`), so it passes no position of one"
+                    .to_string(),
+            ));
         };
         // The horizon, which every read answers: past the last position there is, no entry.
         match journal.after(u64::MAX, 0) {
             Ok(page) if position <= page.horizon => Ok(Some(position)),
-            Ok(page) => Err(Refusal {
-                status: RpcStatus::InvalidArgument,
-                reason: alloc::format!(
+            Ok(page) => Err(Refusal::new(
+                RpcStatus::InvalidArgument,
+                alloc::format!(
                     "it carries the position {position} of the journals the machine follows, \
                      above the journal's horizon, {}, which no answer told",
                     page.horizon
                 ),
+            )),
+            Err(failure) => Err(Refusal {
+                store_away: self.away(None, failure).is_some(),
+                ..Refusal::unavailable("the journal's horizon could not be read".to_string())
             }),
-            Err(failure) => {
-                self.error(PoolError::Store { key: None, failure });
-                Err(Refusal::unavailable(
-                    "the journal's horizon could not be read".to_string(),
-                ))
-            }
         }
     }
 
@@ -2455,11 +2699,30 @@ where
     /// (docs/adr/0109, D1): past `max_inbox` envelopes in its inbox it is
     /// refused, and a key the table does not hold while it holds `max_live`
     /// is refused unless a session can be saved and dropped to make room. A
-    /// refused input comes back with the bound it met.
-    fn post_bounded(&self, key: &str, input: Input) -> Result<(), (Input, Full)> {
+    /// refused input comes back with the bound it met, or, when the store was
+    /// away as another session was to be saved, with that: whoever sent it
+    /// waited one of the store's bounds, and a run of its own session would
+    /// wait another (docs/adr/0248, D4).
+    fn post_bounded(&self, key: &str, input: Input) -> Posted {
+        let (input, full) = match self.try_post(key, input) {
+            Ok(()) => return Posted::Waits,
+            Err(refused) => refused,
+        };
+        let input = match full {
+            Full::Live => match self.make_room() {
+                Room::Made => input,
+                Room::Full => return Posted::TurnedAway(input, Unposted::Full(full)),
+                Room::StoreAway(reason) => {
+                    return Posted::TurnedAway(input, Unposted::StoreAway(reason));
+                }
+            },
+            Full::Inbox | Full::Stopping => {
+                return Posted::TurnedAway(input, Unposted::Full(full));
+            }
+        };
         match self.try_post(key, input) {
-            Err((input, Full::Live)) if self.make_room() => self.try_post(key, input),
-            other => other,
+            Ok(()) => Posted::Waits,
+            Err((input, full)) => Posted::TurnedAway(input, Unposted::Full(full)),
         }
     }
 
@@ -2514,9 +2777,12 @@ where
     }
 
     /// Save and drop the session that has gone longest without an event and
-    /// holds nothing pending, to make room for another (docs/adr/0109, D1).
-    /// Whether one was dropped; a session being run is not a candidate.
-    fn make_room(&self) -> bool {
+    /// holds nothing pending, to make room for another (docs/adr/0109, D1); a
+    /// session being run is not a candidate. One the store refuses stays, and
+    /// the next is tried. The first save the store was away for ends it, since
+    /// the next would wait as long again, and the next call goes on after that
+    /// session (docs/adr/0248, D4): so a caller waits for the store once.
+    fn make_room(&self) -> Room {
         let now = self.wall_now();
         // Each quiet session's slot, with when it last had an event.
         let mut quiet = Vec::new();
@@ -2531,19 +2797,41 @@ where
                 quiet.push((session.last_active_ms, sync::Arc::clone(&slot)));
             }
         }
-        quiet.sort_by_key(|(last_active_ms, _)| *last_active_ms);
-        for (_, slot) in quiet {
+        quiet.sort_by(|(since, slot), (other_since, other)| {
+            (since, &slot.key).cmp(&(other_since, &other.key))
+        });
+        let last = lock(&self.left_off).room.clone();
+        let tried = |(since, slot): &(u64, SharedSlot<F::Machine, T, E>)| {
+            last.as_ref()
+                .is_some_and(|(last_since, last)| (since, &slot.key) <= (last_since, last))
+        };
+        let mut room = Room::Full;
+        let mut left_off = None;
+        for (since, slot) in resumed(quiet, tried) {
             let Some(mut live) = try_hold(&slot.live) else {
                 continue;
             };
             let still_quiet = live
                 .as_ref()
                 .is_some_and(|session| self.is_quiet(&slot, session));
-            if still_quiet && self.evict(&slot, &mut live, now, Eviction::MaxLive) {
-                return true;
+            if !still_quiet {
+                continue;
+            }
+            let became = self.evict(&slot, &mut live, now, Eviction::MaxLive);
+            // A session that left as the store went away made room, and what is to come in would
+            // wait for the store again: it is answered now, and the one after it finds the room.
+            if let Some(reason) = became.store_away {
+                left_off = Some((since, slot.key.clone()));
+                room = Room::StoreAway(reason);
+                break;
+            }
+            if became.left {
+                room = Room::Made;
+                break;
             }
         }
-        false
+        lock(&self.left_off).room = left_off;
+        room
     }
 
     /// Whether `session` holds nothing a later call acts on: its inbox is
@@ -2557,12 +2845,15 @@ where
     }
 
     /// Tell what became of `input`, an envelope for `key` that no session
-    /// took in at the bound `full` (docs/adr/0109, D1). For a host that reads
-    /// the receipt (`acknowledged`) it is lost, and its binding refuses it to
-    /// its sender, who carries it again; otherwise a request is answered
-    /// `Unavailable`, and anything else is dropped and told to the host. Either
-    /// way it is reported as shed at its bound (docs/adr/0109, D16).
-    fn shed(&self, key: &str, input: Input, full: Full, acknowledged: bool) {
+    /// took in, for `why`. For a host that reads the receipt it is lost, and
+    /// its binding refuses it to its sender, who carries it again; otherwise a
+    /// request is answered `Unavailable`, and anything else is dropped and
+    /// told to the host. One shed at a bound of the pool
+    /// (docs/adr/0109, D1) is counted as shed there (D16) either way. One the
+    /// store was away for is answered with the store's reason, as a load the
+    /// store failed is, and counts as no shed: the pool may have had room
+    /// (docs/adr/0248, D4).
+    fn turn_away(&self, key: &str, input: Input, why: Unposted) {
         let Input::Envelope {
             peer,
             bytes,
@@ -2572,25 +2863,29 @@ where
         else {
             return;
         };
-        self.metrics().count(
-            Counter::PoolSheds {
-                reason: full.shed(),
-            },
-            1,
-        );
-        let reason = full.reason(&self.sessions);
-        let reason = reason.as_str();
+        let reason = match &why {
+            Unposted::Full(full) => {
+                self.metrics().count(
+                    Counter::PoolSheds {
+                        reason: full.shed(),
+                    },
+                    1,
+                );
+                full.reason(&self.sessions)
+            }
+            Unposted::StoreAway(reason) => reason.clone(),
+        };
         let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
             receipt.settle(Fate::Lost);
             return;
         };
-        let fate = match request_of(&envelope).filter(|_| !acknowledged) {
-            Some(request) => self.refuse(&peer, &request, RpcStatus::Unavailable, reason),
+        let fate = match request_of(&envelope).filter(|_| !receipt.acknowledged()) {
+            Some(request) => self.refuse(&peer, &request, RpcStatus::Unavailable, &reason),
             None => {
-                self.error(PoolError::Shed {
-                    key: key.to_string(),
-                    event: envelope.event_type.to_string(),
-                    reason: reason.to_string(),
+                let (key, event) = (key.to_string(), envelope.event_type.to_string());
+                self.error(match why {
+                    Unposted::Full(_) => PoolError::Shed { key, event, reason },
+                    Unposted::StoreAway(_) => PoolError::Dropped { key, event, reason },
                 });
                 Fate::Lost
             }
@@ -2620,19 +2915,50 @@ where
     /// keys answered are those sessions, to run; one out of memory was made due at once by the
     /// store, and is loaded by [`Self::due`]. The host calls this on its clock loop's schedule
     /// (`Self::next_wake_ms` counts the expiries of the outboxes read in this process).
+    ///
+    /// The clients are asked for in the order of their names. The pass ends at the first the store
+    /// was away for, since the next would wait as long again, and the next pass goes on after that
+    /// client; one whose outbox the store refuses does not end it (docs/adr/0248, D4).
     pub fn expire(&self) -> Vec<String> {
         let Some(outboxes) = self.outboxes.as_ref() else {
             return Vec::new();
         };
         let now = self.wall_now();
+        let mut clients = outboxes.clients();
+        clients.sort_unstable();
+        let last = lock(&self.left_off).client.clone();
+        let tried = |client: &String| last.as_ref().is_some_and(|last| client <= last);
         let mut senders = BTreeSet::new();
-        for client in outboxes.clients() {
+        let mut left_off = None;
+        for client in resumed(clients, tried) {
             match outboxes.expire(&client, now, WAKE_BATCH) {
                 Ok(expiry) => self.expired(expiry, &mut senders),
-                Err(failure) => self.error(PoolError::Store { key: None, failure }),
+                Err(failure) => {
+                    if self.away(None, failure).is_some() {
+                        left_off = Some(client);
+                        break;
+                    }
+                }
             }
         }
+        lock(&self.left_off).client = left_off;
         self.tell_notes(senders)
+    }
+
+    /// Tell the host that the store failed, for the session `key` when it concerned one, and answer
+    /// why it was away, when it was. What asks the store for one session or one client after another
+    /// ends there, since the next call would wait as long; one the store refused concerns nothing
+    /// but what was asked, and the next is asked for (docs/adr/0248, D4).
+    fn away(&self, key: Option<&str>, failure: Failure) -> Option<String> {
+        let away = match failure.kind() {
+            FailureKind::Away => Some(failure.to_string()),
+            FailureKind::Refused => None,
+        };
+        self.error(PoolError::Store {
+            key: key.map(ToString::to_string),
+            failure,
+        });
+        away
     }
 
     /// Tell the host each entry `expiry` let go of an outbox ([`PoolError::OutboxExpired`]), and
@@ -2658,28 +2984,48 @@ where
         self.tell_sessions(senders, || Input::Notes)
     }
 
-    /// End the outbox of the instance `client`, whose membership ended (docs/adr/0113, D4;
-    /// [`Outboxes::end`]): what it still owes is let go, each entry told the host and noted for
-    /// the session that sent it, among `senders`, and the outbox is closed.
-    fn end_outbox(&self, client: &str, senders: &mut BTreeSet<String>) {
+    /// End the outbox of each instance of `ended`, whose membership ended (docs/adr/0113, D4;
+    /// [`Outboxes::end`]), and answer the sessions told: what an outbox still owes is let go, each
+    /// entry told the host and noted for the session that sent it, and the outbox is closed. One a
+    /// call before this left is given with the moment it was left at, and what was appended since,
+    /// which a later membership of the instance is owed, stays.
+    ///
+    /// At the first the store is away for they are left to the next call, that one last
+    /// (docs/adr/0248, D4).
+    fn end_outboxes(&self, ended: Vec<(String, Option<u64>)>) -> BTreeSet<String> {
+        let mut senders = BTreeSet::new();
         let Some(outboxes) = self.outboxes.as_ref() else {
-            return;
+            return senders;
         };
-        loop {
-            match outboxes.end(client, WAKE_BATCH) {
-                Ok(expiry) => {
-                    let done = expiry.closed || expiry.expired.is_empty();
-                    self.expired(expiry, senders);
-                    if done {
-                        return;
+        let mut ended = ended.into_iter();
+        while let Some((client, before)) = ended.next() {
+            let away = loop {
+                let expiry = match before {
+                    Some(before) => outboxes.end_before(&client, before, WAKE_BATCH),
+                    None => outboxes.end(&client, WAKE_BATCH),
+                };
+                match expiry {
+                    Ok(expiry) => {
+                        let done = expiry.closed || expiry.expired.is_empty();
+                        self.expired(expiry, &mut senders);
+                        if done {
+                            break false;
+                        }
                     }
+                    Err(failure) => break self.away(None, failure).is_some(),
                 }
-                Err(failure) => {
-                    self.error(PoolError::Store { key: None, failure });
-                    return;
-                }
+            };
+            if away {
+                // What was appended in this millisecond was before the store went away.
+                let now = self.wall_now().saturating_add(1);
+                let left = ended
+                    .chain([(client, before)])
+                    .map(|(client, before)| (client, before.unwrap_or(now)));
+                lock(&self.left_off).outboxes.extend(left);
+                break;
             }
         }
+        senders
     }
 
     /// Stop the pool in order (docs/adr/0109, D10): admit nothing from now on (what arrives is
@@ -2774,7 +3120,10 @@ where
                     self.abandon(&slot, &Refusal::unavailable("the pool stopped".to_string()));
                     report.saved.push(slot.key.clone());
                 }
-                Checkpointed::NotMade | Checkpointed::Failed | Checkpointed::Fenced => {
+                Checkpointed::NotMade
+                | Checkpointed::Away(_)
+                | Checkpointed::Refused
+                | Checkpointed::Fenced => {
                     self.lose(&slot, live, "the pool stopped".to_string());
                     report.not_saved.push((
                         slot.key.clone(),
@@ -2833,9 +3182,14 @@ where
         lock(&self.deferred).remove(&slot.indexed);
         hold(&slot.lease).granted(lease.fence, now);
         let built = self.build(key, now);
-        match built {
+        match &built {
             Ok(_) => self.metrics().count(Counter::Loads, 1),
-            Err(_) => self.release(slot),
+            // Giving the lease up would wait for the store as long again: it is left to run out,
+            // which keeps the key from no run of this process (docs/adr/0248, D2).
+            Err(refusal) if refusal.store_away => hold(&slot.lease).forget(),
+            Err(_) => {
+                self.release(slot);
+            }
         }
         built
     }
@@ -2848,10 +3202,7 @@ where
                 key: key.to_string(),
                 reason: reason.clone(),
             });
-            Refusal {
-                status: RpcStatus::InternalError,
-                reason,
-            }
+            Refusal::new(RpcStatus::InternalError, reason)
         };
         let loaded = checkpoint::load(&*self.store, key).map_err(|error| match error {
             LoadError::Store(failure) => self.store_failed(key, failure),
@@ -2990,11 +3341,10 @@ where
     /// The refusal of a load of the session `key` the store failed, told to the host.
     fn store_failed(&self, key: &str, failure: Failure) -> Refusal {
         let reason = failure.to_string();
-        self.error(PoolError::Store {
-            key: Some(key.to_string()),
-            failure,
-        });
-        Refusal::unavailable(reason)
+        Refusal {
+            store_away: self.away(Some(key), failure).is_some(),
+            ..Refusal::unavailable(reason)
+        }
     }
 
     /// Unbind each instance the restored router of the session `key` binds whose member the store
@@ -3061,19 +3411,14 @@ where
         last
     }
 
-    /// The incarnation a client's outbox numbers in when this pool's write is the one that opens
-    /// it (SCE_MESH.md section 22.3): a fresh UUID of the environment, as 32 lowercase
-    /// hexadecimal digits.
     /// What a checkpoint of the session `key` whose machine saved `state` writes of each value
-    /// the sessions publish (docs/adr/0152, D2; [`values::writing`]); the reason the checkpoint
-    /// is not written when the state holds no value of one, or the store did not say whether it
-    /// holds a changelog.
+    /// the sessions publish (docs/adr/0152, D2; [`values::writing`]), or why none can be written.
     fn plan_values(
         &self,
         key: &str,
         session: &Live<F::Machine, T, E>,
         state: &SavedState,
-    ) -> Result<Vec<Planned>, String> {
+    ) -> Result<Vec<Planned>, Unplanned> {
         let Some(published) = &self.values else {
             return Ok(Vec::new());
         };
@@ -3081,7 +3426,7 @@ where
             .subscribable
             .iter()
             .map(|value| {
-                let row = values::row_of(state, value)?;
+                let row = values::row_of(state, value).map_err(Unplanned::NoValue)?;
                 let held = || {
                     published
                         .store()
@@ -3095,13 +3440,7 @@ where
                         .map(|head| head.is_some())
                 };
                 let writing = values::writing(session.published.get(value.value), held, &row)
-                    .map_err(|failure| {
-                        alloc::format!(
-                            "the store did not say whether it holds the changelog of '{}': \
-                             {failure}",
-                            value.value
-                        )
-                    })?;
+                    .map_err(Unplanned::Unread)?;
                 // docs/adr/0152, D2: a changelog started again has a generation never given
                 // before, so a version of the one it replaces means nothing in it.
                 let generation = if writing == Writing::Start {
@@ -3140,6 +3479,9 @@ where
         }
     }
 
+    /// The incarnation a client's outbox numbers in when this pool's write is the one that opens
+    /// it (SCE_MESH.md section 22.3): a fresh UUID of the environment, as 32 lowercase
+    /// hexadecimal digits.
     fn incarnation(&self) -> String {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let drawn = lock(&self.environment).envelope_id();
@@ -3206,9 +3548,11 @@ where
     /// A session's own endpoint, on the pool's transport, checkpointing, told
     /// which peers are ready.
     fn endpoint_for(&self, key: &str) -> Result<SessionEndpoint<T, E>, Refusal> {
-        let mut router = self.machine.router().map_err(|error| Refusal {
-            status: RpcStatus::InternalError,
-            reason: alloc::format!("the session's router cannot be built: {error:?}"),
+        let mut router = self.machine.router().map_err(|error| {
+            Refusal::new(
+                RpcStatus::InternalError,
+                alloc::format!("the session's router cannot be built: {error:?}"),
+            )
         })?;
         // A session is kept only as its checkpoint, so nothing it sends may
         // leave before a durable checkpoint holds it.
@@ -3222,15 +3566,15 @@ where
                 .collect();
             for client in clients {
                 if let Some(window) = outboxes.window(&client) {
-                    router
-                        .bound_window(&client, window)
-                        .map_err(|error| Refusal {
-                            status: RpcStatus::InternalError,
-                            reason: alloc::format!(
+                    router.bound_window(&client, window).map_err(|error| {
+                        Refusal::new(
+                            RpcStatus::InternalError,
+                            alloc::format!(
                                 "the session's router cannot keep {client}'s outbox window: \
-                                 {error:?}"
+                                     {error:?}"
                             ),
-                        })?;
+                        )
+                    })?;
                 }
             }
             // docs/adr/0113, D4: each instance of an open machine whose binding is durable has an
@@ -3246,12 +3590,14 @@ where
                         machine,
                         Arc::new(move |instance: &str| outboxes.window(instance)),
                     )
-                    .map_err(|error| Refusal {
-                        status: RpcStatus::InternalError,
-                        reason: alloc::format!(
-                            "the session's router cannot keep the outbox windows of {machine}'s \
-                             instances: {error:?}"
-                        ),
+                    .map_err(|error| {
+                        Refusal::new(
+                            RpcStatus::InternalError,
+                            alloc::format!(
+                                "the session's router cannot keep the outbox windows of \
+                                 {machine}'s instances: {error:?}"
+                            ),
+                        )
                     })?;
             }
         }
@@ -3269,16 +3615,16 @@ where
                     peer.name,
                     usize::try_from(*window).unwrap_or(usize::MAX),
                 );
-                router
-                    .bound_window(peer.name, window)
-                    .map_err(|error| Refusal {
-                        status: RpcStatus::InternalError,
-                        reason: alloc::format!(
+                router.bound_window(peer.name, window).map_err(|error| {
+                    Refusal::new(
+                        RpcStatus::InternalError,
+                        alloc::format!(
                             "the session's router cannot keep the window of the queue to {}: \
-                             {error:?}",
+                                 {error:?}",
                             peer.name
                         ),
-                    })?;
+                    )
+                })?;
             }
         }
         let transport = SessionTransport {
@@ -3532,7 +3878,8 @@ where
             if !session.provisional {
                 match self.checkpoint(slot, session, now, Take::IfChanged) {
                     Checkpointed::Saved | Checkpointed::NotMade => {}
-                    Checkpointed::Failed => return Served::Unsaved,
+                    Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
+                    Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
                     Checkpointed::Fenced => return Served::Fenced,
                     Checkpointed::Lost(reason) => return Served::Lost(reason),
                 }
@@ -3552,7 +3899,8 @@ where
             }
             match self.checkpoint(slot, session, now, Take::IfChanged) {
                 Checkpointed::Saved | Checkpointed::NotMade => {}
-                Checkpointed::Failed => return Served::Unsaved,
+                Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
+                Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
                 Checkpointed::Fenced => return Served::Fenced,
                 Checkpointed::Lost(reason) => return Served::Lost(reason),
             }
@@ -3650,7 +3998,8 @@ where
         // publishes, read from the state it keeps.
         let planned = match self.plan_values(key, session, &state) {
             Ok(planned) => planned,
-            Err(reason) => return not_made(reason),
+            Err(Unplanned::NoValue(reason)) => return not_made(reason),
+            Err(Unplanned::Unread(failure)) => return self.unsaved(key, failure),
         };
         let sequence = session.sequence.saturating_add(1);
         let sealed = {
@@ -3785,13 +4134,15 @@ where
                 });
                 Checkpointed::Lost(reason)
             }
-            Err(WriteError::Failed(failure)) => {
-                self.error(PoolError::Store {
-                    key: Some(key.to_string()),
-                    failure,
-                });
-                Checkpointed::Failed
-            }
+            Err(WriteError::Failed(failure)) => self.unsaved(key, failure),
+        }
+    }
+
+    /// What became of a checkpoint of the session `key` the store failed, told to the host.
+    fn unsaved(&self, key: &str, failure: Failure) -> Checkpointed {
+        match self.away(Some(key), failure) {
+            Some(reason) => Checkpointed::Away(reason),
+            None => Checkpointed::Refused,
         }
     }
 
@@ -3802,14 +4153,18 @@ where
     /// fails before restores the session from that checkpoint, and its
     /// machine makes them again. The envelopes taken in since that checkpoint
     /// are settled once the removal answered, and lost when it did not.
-    /// Answers whether the store took what it was asked: one that failed the
-    /// removal is asked for nothing more, its run being over (docs/adr/0248,
-    /// D2), and the lease is left to run out, which keeps the key from no run
-    /// of this process.
-    fn finish(&self, slot: &Slot<F::Machine, T, E>, finished: &mut Live<F::Machine, T, E>) -> bool {
+    /// Answers how the store failed what it was asked, when it did, and the
+    /// run is then over: one that failed the removal is asked for nothing more
+    /// (docs/adr/0248, D2), and the lease is left to run out, which keeps the
+    /// key from no run of this process.
+    fn finish(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        finished: &mut Live<F::Machine, T, E>,
+    ) -> Result<(), FailureKind> {
         let key = slot.key.as_str();
         let mut ended = false;
-        let mut failed = false;
+        let mut failed = None;
         if let Some(fence) = fence_of(slot) {
             let sequence = finished.sequence.saturating_add(1);
             let mut endpoint = lock(&finished.endpoint);
@@ -3944,7 +4299,7 @@ where
                     })
                 }
                 Err(WriteError::Failed(failure)) => {
-                    failed = true;
+                    failed = Some(failure.kind());
                     self.unreserve(&outbound);
                     self.unreserve_outgoing(&outgoing);
                     self.error(PoolError::Store {
@@ -3967,12 +4322,14 @@ where
         let fate = if ended { Fate::Settled } else { Fate::Lost };
         settle_all(&mut finished.unsaved, fate);
         self.forget_session(key);
-        if failed {
-            hold(&slot.lease).forget();
-        } else {
-            self.release(slot);
+        match failed {
+            Some(kind) => {
+                hold(&slot.lease).forget();
+                Err(kind)
+            }
+            None if self.release(slot).is_some() => Err(FailureKind::Away),
+            None => Ok(()),
         }
-        !failed
     }
 
     /// Drop `slot`'s session, whose key this process no longer serves for
@@ -4025,24 +4382,24 @@ where
         }
     }
 
-    /// Give up `slot`'s lease, if this process holds it.
-    fn release(&self, slot: &Slot<F::Machine, T, E>) {
-        let Some(fence) = hold(&slot.lease).give_up() else {
-            return;
-        };
+    /// Give up `slot`'s lease, if this process holds it. Answers why the store
+    /// was away, when it was: the lease then runs out by itself.
+    fn release(&self, slot: &Slot<F::Machine, T, E>) -> Option<String> {
+        let fence = hold(&slot.lease).give_up()?;
         match self.store.release(&slot.key, fence) {
             // One that was taken over is not this process's to give up.
-            Ok(()) | Err(LeaseError::Lost(_)) => {}
-            Err(LeaseError::Failed(failure)) => self.error(PoolError::Store {
-                key: Some(slot.key.clone()),
-                failure,
-            }),
+            Ok(()) | Err(LeaseError::Lost(_)) => None,
+            Err(LeaseError::Failed(failure)) => self.away(Some(&slot.key), failure),
         }
     }
 
     /// Stop serving `slot`'s key: take it out of the table and answer each
     /// request its inbox held with `refusal`, which settles it; anything else
-    /// it held is dropped, told to the host and lost.
+    /// it held is dropped, told to the host and lost. So is a request whose
+    /// receipt the host reads when the store was away: what carried it is
+    /// refused with whatever else it carried, so its sender sends it again,
+    /// and a reply would have told it that the request failed
+    /// (docs/adr/0248, D4).
     fn abandon(&self, slot: &SharedSlot<F::Machine, T, E>, refusal: &Refusal) {
         let (held, counted) = {
             let mut table = hold(&self.table);
@@ -4084,7 +4441,8 @@ where
                 receipt.settle(Fate::Lost);
                 continue;
             };
-            let fate = match request_of(&envelope) {
+            let carried_again = refusal.store_away && receipt.acknowledged();
+            let fate = match request_of(&envelope).filter(|_| !carried_again) {
                 Some(request) => self.refuse(&peer, &request, refusal.status, &refusal.reason),
                 None => {
                     self.error(PoolError::Dropped {
@@ -4480,6 +4838,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     mod asking;
+    mod away;
     mod carrying;
     mod following;
     mod journal;
@@ -4574,6 +4933,8 @@ mod tests {
         pattern: PatternKind,
         status: Option<RpcStatus>,
         wire_id: Option<[u8; 16]>,
+        /// Why a request was answered with a failure status.
+        reason: Option<String>,
         data: String,
     }
 
@@ -4592,6 +4953,7 @@ mod tests {
                         pattern: envelope.pattern,
                         status: envelope.rpc_status,
                         wire_id: envelope.invoke_id.map(Into::into),
+                        reason: envelope.rpc_error_message.map(|reason| reason.to_string()),
                         data: String::from_utf8_lossy(envelope.data.as_slice()).into_owned(),
                     }
                 })
@@ -7352,7 +7714,7 @@ mod tests {
     }
 
     /// docs/adr/0109, D16: an envelope shed at `max_live` and one shed at `max_inbox` are each
-    /// reported under their own bound, and nothing else is reported shed. Red if `Pool::shed`
+    /// reported under their own bound, and nothing else is reported shed. Red if `Pool::turn_away`
     /// reports another bound than the one `Pool::try_post` met.
     #[test]
     fn a_pool_reports_each_envelope_it_sheds_by_the_bound_it_met() {
@@ -8032,18 +8394,24 @@ mod tests {
     mod half_down {
         use super::*;
         use sce_rust_session_store::{
-            Admission, Appended, Delegation, Ended, Joining, Membership, Note, Offered, Outbox,
-            PersonKey, Renewal, Revocation, Terms,
+            Address, Admission, Appended, Changelog, Cursor, Delegation, Ended, Joining,
+            Membership, Named, Note, Offered, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
+            Subscribing, Subscription, SubscriptionStore, Terms,
         };
 
         /// A store that answers every call as `inner` does but the reading of a membership while
-        /// `unread` is set, and the save of a session while `unsaved` is, each of which then
-        /// fails as a medium that is down fails it.
+        /// `unread` is set, the save of a session while `unsaved` is, the giving back of a lease
+        /// while `unreleased` is, the expiry of an outbox while `unexpired` is and the reading of
+        /// a changelog while `unlisted` is, each of which then fails as a medium that is down
+        /// fails it.
         #[derive(Default)]
         struct HalfDown {
             inner: MemoryStore,
             unread: AtomicBool,
             unsaved: AtomicBool,
+            unreleased: AtomicBool,
+            unexpired: AtomicBool,
+            unlisted: AtomicBool,
         }
 
         /// A pool of [`OPEN_ROOMS`] over `store`, which keeps the members of `phone` too.
@@ -8129,6 +8497,9 @@ mod tests {
             }
 
             fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
+                if self.unreleased.load(Ordering::SeqCst) {
+                    return Err(LeaseError::Failed(Failure::new("the medium is down")));
+                }
                 self.inner.release(key, fence)
             }
 
@@ -8169,6 +8540,9 @@ mod tests {
                 before_ms: u64,
                 limit: usize,
             ) -> Result<Expiry, Failure> {
+                if self.unexpired.load(Ordering::SeqCst) {
+                    return Err(Failure::new("the medium is down"));
+                }
                 self.inner.expire(client, before_ms, limit)
             }
 
@@ -8259,6 +8633,130 @@ mod tests {
             fn member_entry(&self, member: &str) -> String {
                 self.inner.member_entry(member)
             }
+        }
+
+        impl SubscriptionStore for HalfDown {
+            fn subscribe(
+                &self,
+                member: &str,
+                incarnation: u64,
+                number: u64,
+                named: Named<'_>,
+                max_subscriptions: u64,
+                now_ms: u64,
+            ) -> Result<Subscribing, Failure> {
+                self.inner.subscribe(
+                    member,
+                    incarnation,
+                    number,
+                    named,
+                    max_subscriptions,
+                    now_ms,
+                )
+            }
+
+            fn unsubscribe(
+                &self,
+                member: &str,
+                incarnation: u64,
+                number: u64,
+                now_ms: u64,
+            ) -> Result<bool, Failure> {
+                self.inner.unsubscribe(member, incarnation, number, now_ms)
+            }
+
+            fn subscriptions(
+                &self,
+                member: &str,
+                incarnation: u64,
+                now_ms: u64,
+            ) -> Result<Vec<Subscription>, Failure> {
+                self.inner.subscriptions(member, incarnation, now_ms)
+            }
+        }
+
+        impl ValueStore for HalfDown {
+            fn changelog(
+                &self,
+                key: &str,
+                of: Published<'_>,
+            ) -> Result<Option<Changelog>, Failure> {
+                if self.unlisted.load(Ordering::SeqCst) {
+                    return Err(Failure::new("the medium is down"));
+                }
+                self.inner.changelog(key, of)
+            }
+
+            fn owed_together(
+                &self,
+                key: &str,
+                asked: &[(Published<'_>, Cursor<'_>)],
+                limit: usize,
+            ) -> Result<Vec<Option<Owing>>, Failure> {
+                self.inner.owed_together(key, asked, limit)
+            }
+
+            fn held(&self, address: &Address) -> Result<u64, Failure> {
+                self.inner.held(address)
+            }
+        }
+
+        /// docs/adr/0248, D2 and D4: the first checkpoint this process makes of a session asks the
+        /// store whether it holds the changelogs of the values the session publishes. A store that
+        /// is away then failed the checkpoint: the run ends there with its next input left, says
+        /// so, and tells the host once; the next run keeps both inputs. Red if the pool takes it
+        /// for a checkpoint it could not make itself, and goes on to the next input to ask the
+        /// store again.
+        #[test]
+        fn a_run_ends_at_a_changelog_the_store_was_away_for() {
+            let store = Arc::new(HalfDown::default());
+            let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+            let pool = Pool::publishing(
+                PUBLISHING,
+                PoolConfig {
+                    owner: "p1".to_string(),
+                    lease_ttl_ms: LEASE_TTL_MS,
+                    renew_every_ms: 3_000,
+                },
+                Rooms {
+                    probe: Arc::clone(&probe),
+                },
+                Arc::clone(&store) as Arc<dyn PublishingStore>,
+                Wire::default(),
+                clock.clone(),
+            )
+            .unwrap_or_else(|error| panic!("a publishing pool: {error:?}"));
+            pool.peer_ready("client");
+            let kept = || {
+                let of = Published {
+                    value: "members",
+                    viewer: "",
+                };
+                match store.inner.owed("r1", of, Cursor::Nothing, 8) {
+                    Ok(Some(Owed::Page { rows, .. })) => rows[0].bytes.clone(),
+                    other => panic!("expected the value's one page, got {other:?}"),
+                }
+            };
+            deliver(&pool, join("r1", 1));
+            clock.advance(ROOMS_SESSIONS.idle_ms);
+            assert_eq!(pool.evict_idle(), ["r1"]);
+            assert_eq!(kept(), [1]);
+
+            store.unlisted.store(true, Ordering::SeqCst);
+            for n in [2, 3] {
+                assert!(pool.receive("client", join("r1", n)).is_some());
+            }
+            assert_eq!(pool.run("r1"), Ran::StoreAway);
+            let errors = pool.take_errors();
+            assert!(
+                matches!(errors.as_slice(), [PoolError::Store { key: Some(key), .. }] if key == "r1"),
+                "told once: {errors:?}"
+            );
+
+            store.unlisted.store(false, Ordering::SeqCst);
+            assert_eq!(pool.run("r1"), Ran::Done);
+            assert_eq!(kept(), [3], "the member of each input");
+            assert!(pool.take_errors().is_empty());
         }
 
         /// docs/adr/0113, D4 and D6, amended 2026-12-09: a load whose store cannot answer for the
@@ -8355,6 +8853,114 @@ mod tests {
             inner
                 .acquire("r1", "another", 1, clock.at())
                 .expect("its lease was given up");
+        }
+
+        /// docs/adr/0248, D4: a run whose save was refused for an ended incarnation lets its session
+        /// go, and ends there when the store is away as the lease is given back: loading the session
+        /// again for what waits would ask the store once more. The next run loads it. Red if the run
+        /// goes on to that load.
+        #[test]
+        fn a_run_that_was_fenced_ends_at_a_store_that_is_away() {
+            let store = Arc::new(HalfDown::default());
+            let inner = &store.inner;
+            let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+            let pool = open_pool_over(&store, &clock, &probe);
+            deliver(&pool, join("r1", 1));
+            let first = joined(inner, "phone/a1", "n1", &clock);
+            pool.peer_ready("phone/a1");
+            let standing = Standing {
+                incarnation: first,
+                mark: 1,
+            };
+            let (_, late) =
+                pool.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));
+            let (_, waits) = pool.receive_with_receipt("client", join("r1", 2));
+            joined(inner, "phone/a1", "n2", &clock);
+
+            store.unreleased.store(true, Ordering::SeqCst);
+            pool.run("r1");
+            assert_eq!((late.fate(), waits.fate()), (Fate::Lost, Fate::Pending));
+            assert!(!pool.is_live("r1"), "loaded again while the store was away");
+            let errors = pool.take_errors();
+            assert!(
+                matches!(
+                    errors.as_slice(),
+                    [PoolError::Fenced { key, .. }, PoolError::Store { key: Some(of), .. }]
+                        if key == "r1" && of == "r1"
+                ),
+                "{errors:?}"
+            );
+
+            store.unreleased.store(false, Ordering::SeqCst);
+            pool.run("r1");
+            assert_eq!(waits.fate(), Fate::Settled);
+            assert_eq!(stored_members(inner, "r1"), 2);
+        }
+
+        /// docs/adr/0248, D4, and docs/adr/0113, D4: the outboxes of two members that ended
+        /// together are ended one after another, and a store that goes away in between is asked for
+        /// one of them. Both are ended by a later call. An instance that became a member again
+        /// meanwhile keeps what it is owed since, and is handed nothing the membership that ended
+        /// was. Red while the call waits once for each outbox, if an outbox the store was away for
+        /// is never ended, and if its end takes what a later membership is owed.
+        #[test]
+        fn an_outbox_the_store_was_away_for_ends_later_and_takes_nothing_newer() {
+            let store = Arc::new(HalfDown::default());
+            let inner = &store.inner;
+            let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+            let pool = open_pool_over(&store, &clock, &probe);
+            let post = |instance: &str, room: &str, nonce: &str, number: u32| {
+                let peer = alloc::format!("phone/{instance}");
+                let incarnation = joined(inner, &peer, nonce, &clock);
+                pool.peer_ready(&peer);
+                let standing = Standing {
+                    incarnation,
+                    mark: 1,
+                };
+                let bytes = from_instance(instance, room, number);
+                let (_, taken) = pool.receive_member(&peer, incarnation, standing, bytes);
+                pool.run(room);
+                assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+            };
+            let numbers = |instance: &str| -> Vec<u64> {
+                outboxed_of(inner, instance)
+                    .into_iter()
+                    .map(|(number, _)| number)
+                    .collect()
+            };
+            post("a1", "r1", "n1", 1);
+            clock.advance(PHONE.members.lease_ms + 1);
+            post("b2", "r2", "n2", 1);
+            clock.advance(PHONE.members.lease_ms + 1);
+            pool.take_errors();
+
+            store.unexpired.store(true, Ordering::SeqCst);
+            assert_eq!(pool.end_members(), ["r1", "r2"], "both ended");
+            let errors = pool.take_errors();
+            assert!(
+                matches!(errors.as_slice(), [PoolError::Store { key: None, .. }]),
+                "the store was asked for one outbox: {errors:?}"
+            );
+            pool.run("r1");
+            pool.run("r2");
+            clock.advance(10);
+            post("a1", "r1", "n3", 2);
+            assert_eq!(
+                (numbers("phone/a1"), numbers("phone/b2")),
+                (vec![1, 2], vec![1])
+            );
+
+            store.unexpired.store(false, Ordering::SeqCst);
+            pool.end_members();
+            assert_eq!(
+                numbers("phone/a1"),
+                [2],
+                "what the member that stands is owed"
+            );
+            assert!(
+                inner.outbox("phone/b2").expect("the outbox read").is_none(),
+                "the outbox of the instance that is no member is closed"
+            );
         }
     }
 
