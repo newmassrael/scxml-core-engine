@@ -15,8 +15,9 @@
 //! and reads and sets each flag of a value.
 //!
 //! The codecs are `codec_flags_wide` and `codec_flags_wide_tag` of the tree's
-//! fixtures, whose carriers are of sixty-four bits, and [`IN_A_BYTE`], whose
-//! carrier is of sixteen and holds eight in a frame.
+//! fixtures, whose carriers are of sixty-four bits, [`IN_A_BYTE`], whose carrier
+//! is of sixteen and holds eight in a frame, and [`PAST_A_LONG`], whose tag is a
+//! number of sixty-four bits and no flag of one.
 
 mod common;
 
@@ -69,9 +70,30 @@ const IN_A_BYTE: &str = r#"<?xml version="1.0"?>
   </datamodel>
 </scxml>"#;
 
+/// A variant whose tag is the whole of sixty-four bits, with two arms a signed
+/// number of as many does not hold: a language that matches a tag as one, or
+/// gives an unmarked constant that type, has no plain literal of either.
+const PAST_A_LONG: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="tag_past_a_long">
+  <sce:import src="codec_variant_session_open.scxml"
+              kind="codec" as="codec_variant_session_open"/>
+  <sce:import src="codec_variant_session_close.scxml"
+              kind="codec" as="codec_variant_session_close"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint64" sce:byte="0" sce:bit-size="64"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x8000000000000000" type="codec_variant_session_open" default="true"/>
+      <sce:arm value="0xFFFFFFFFFFFFFFFF" type="codec_variant_session_close"/>
+      <sce:default type="codec_variant_session_close"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+
 /// A codec and a frame of it, in hexadecimal: the encode of the value a decode
 /// reads from the frame writes the frame.
-const FRAMES: [(&str, &str); 10] = [
+const FRAMES: [(&str, &str); 13] = [
     // No bit of either carrier.
     ("codec_flags_wide", "0000000000000000000000000000000007"),
     // Every bit of the first, and of the second every one no gate, length or
@@ -98,6 +120,11 @@ const FRAMES: [(&str, &str); 10] = [
     ("flag_in_a_byte", "00010102"),
     ("flag_in_a_byte", "18020905"),
     ("flag_in_a_byte", "e043070008"),
+    // The first tag past the largest signed number, the last tag of all, and
+    // that signed number, which no arm names.
+    ("tag_past_a_long", "80000000000000000102"),
+    ("tag_past_a_long", "ffffffffffffffff05"),
+    ("tag_past_a_long", "7fffffffffffffff09"),
 ];
 
 /// Every document of the set, by name, each after those it imports.
@@ -113,6 +140,7 @@ fn documents() -> Vec<(&'static str, String)> {
         })
         .collect();
     set.push(("flag_in_a_byte", IN_A_BYTE.to_string()));
+    set.push(("tag_past_a_long", PAST_A_LONG.to_string()));
     set
 }
 
@@ -322,6 +350,7 @@ const C_DRIVER: &str = r#"/* Decode each frame and hold the encode of what it de
 #include "codec_flags_wide.h"
 #include "codec_flags_wide_tag.h"
 #include "flag_in_a_byte.h"
+#include "tag_past_a_long.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -349,6 +378,7 @@ static int fail(const char *what, int line) {
 ROUND_TRIP(codec_flags_wide)
 ROUND_TRIP(codec_flags_wide_tag)
 ROUND_TRIP(flag_in_a_byte)
+ROUND_TRIP(tag_past_a_long)
 
 int main(void) {
     int failed = 0;
@@ -380,7 +410,9 @@ int main(void) {
 
 /// The C codecs write back each frame, and read and set each flag.
 ///
-/// Turns red where the mask of a flag of sixty-four bits is none.
+/// Turns red where the mask of a flag of sixty-four bits is none, or where
+/// `arm_tag_literal` writes a tag past the largest signed number without a
+/// suffix, which the compiler warns of.
 #[test]
 fn the_c_flags_are_read_and_set_where_their_carrier_holds_them() {
     let Some(gcc) = require_or_skip("gcc", "compile and run the C codecs of wide flags") else {
@@ -423,6 +455,7 @@ const CPP_DRIVER: &str = r#"// Decode each frame and hold the encode of what it 
 #include "codec_flags_wide.h"
 #include "codec_flags_wide_tag.h"
 #include "flag_in_a_byte.h"
+#include "tag_past_a_long.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -546,6 +579,7 @@ from sce_forge_runtime.codec import SceCursor
 from flags.codec_flags_wide import CodecFlagsWide
 from flags.codec_flags_wide_tag import CodecFlagsWideTag
 from flags.flag_in_a_byte import FlagInAByte
+from flags.tag_past_a_long import TagPastALong
 
 failed = False
 
@@ -628,6 +662,7 @@ import (
 	"example.com/sce-wide-flags/codec_flags_wide"
 	"example.com/sce-wide-flags/codec_flags_wide_tag"
 	"example.com/sce-wide-flags/flag_in_a_byte"
+	"example.com/sce-wide-flags/tag_past_a_long"
 )
 
 var failed bool
@@ -731,6 +766,7 @@ import com.sce.forge.runtime.SceSink
 import com.sce.generated.codec_flags_wide.CodecFlagsWide
 import com.sce.generated.codec_flags_wide_tag.CodecFlagsWideTag
 import com.sce.generated.flag_in_a_byte.FlagInAByte
+import com.sce.generated.tag_past_a_long.TagPastALong
 import kotlin.system.exitProcess
 
 var failed = false
@@ -809,8 +845,9 @@ fn kotlin_runtime_jar() -> Option<PathBuf> {
 /// The Kotlin codecs write back each frame, and read and set each flag, those
 /// past the bits an `Int` holds and the one at the sign of a `Long` among them.
 ///
-/// Turns red where a decode shifts a carrier of sixty-four bits as an `Int`, or
-/// where an accessor shifts or complements a mask that is one.
+/// Turns red where a decode shifts a carrier of sixty-four bits as an `Int`,
+/// where an accessor shifts or complements a mask that is one, or where
+/// `arm_tag_literal` writes a tag past the largest `Long` as a literal of it.
 #[test]
 fn the_kotlin_flags_are_read_and_set_where_their_carrier_holds_them() {
     let purpose = "compile and run the Kotlin codecs of wide flags";

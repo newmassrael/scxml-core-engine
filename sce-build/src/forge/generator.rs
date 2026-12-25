@@ -21890,7 +21890,7 @@ fn render_codec(
                 let held = held_alias(arm);
                 let body_type = resolve_variant_arm_body_type(&m.name, &held, imports, lang)?;
                 let variant_name = variant_arm_name(Some(&arm.body_alias));
-                let value_literal = format!("{}{}", arm.value, arm_value_suffix);
+                let value_literal = arm_tag_literal(arm.value, arm_value_suffix, lang);
                 // The codec the arm holds, whose own name spells the symbols
                 // it declares, whatever alias the import gives it; the alias
                 // names only what the parent declares for the arm (its kind
@@ -31260,6 +31260,24 @@ fn kotlin_long_literal(n: u64, digits: usize) -> String {
         format!("0x{n:0digits$X}L")
     } else {
         format!("0x{n:0digits$X}uL.toLong()")
+    }
+}
+
+/// The tag `value` of a variant's arm as the decode of `lang` matches on it,
+/// `suffix` the one of a literal of its tag's type. A value past the largest
+/// signed number of 64 bits has no literal of the type the others match by in
+/// two languages: a Kotlin `when` compares `Long`s ([`kotlin_long_literal`]),
+/// and C gives a decimal constant without a suffix a signed type.
+fn arm_tag_literal(value: u64, suffix: &str, lang: crate::generator::Language) -> String {
+    use crate::generator::Language;
+    let plain = format!("{value}{suffix}");
+    if i64::try_from(value).is_ok() {
+        return plain;
+    }
+    match lang {
+        Language::Kotlin => kotlin_long_literal(value, 16),
+        Language::C11 => format!("{value}ull"),
+        Language::Rust | Language::Cpp | Language::Go | Language::Python | Language::Swift => plain,
     }
 }
 

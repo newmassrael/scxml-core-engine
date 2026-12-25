@@ -9429,5 +9429,8 @@ Landing: the commit that adds this section. No codec of the repository changes a
     (`codec/variant-default-unreachable`).
   - The default arm holds a tag of those bits. A backend that checks the tag a default arm is made with
     (`{Codec}UnknownTag` on Rust; Go, Kotlin, Python and Swift) refuses one past them, as for a tag that is a flag.
+- **An arm of a `uint64` tag whose `value` is past 2^63 - 1 is generated for Kotlin and C as for the others.** Kotlin
+  wrote it as a `Long`, which has no such literal, and did not compile; C wrote a constant without a suffix, which a
+  compiler warns of. An arm of a smaller value is generated as before.
 - **An identifier past the bits of a chain's `entry-id` is refused** where a predicate, an `<sce:entry-flag-bind>` or an
   `<sce:known>` looks for it, for an entry's field narrower than its type as for any other. It was never found.
