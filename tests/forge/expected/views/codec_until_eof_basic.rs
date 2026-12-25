@@ -536,8 +536,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecUntilEofBasicWalk {
 
 impl<'f, H: CodecUntilEofBasicHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecUntilEofBasicWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecUntilEofBasicView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecUntilEofBasicView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -637,7 +637,7 @@ impl<'a> CodecUntilEofBasicView<'a> {
                 CodecRepeatElemView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
             }
-            msgs = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements));
+            msgs = cursor.require(Bounded::new(ListView::new(_rest, _count, [])), CodecError::TooManyElements).unwrap_or_default();
         }
         Self {
             msgs,

@@ -592,8 +592,8 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecChainPrevEntryWalk {
 
 impl<'f, H: CodecChainPrevEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecChainPrevEntryWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
-        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 2], _h: &mut H) {
+        CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h);
     }
 }
 

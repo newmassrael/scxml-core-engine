@@ -23,6 +23,9 @@
 - Amended 2026-12-22 (section "Amendment of 2026-12-22" below): a view that keeps an entry of a chain in a field of
   its own is read by its read into place, and the walk keeps each entry in its field where the place stands, through
   a borrow of it, with no array of slots copied into the fields after the walk.
+- Amended 2026-12-26 (section "Amendment of 2026-12-26" below): the scan of a chain reads each entry into one place
+  of its own and lends it from there; the header's "the entry of a walk" is now the entry a walk of a list yields, and
+  no longer the one a scan reads. ADR 0171's `ListWalkWith` reads into a place where it answered a value.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -402,3 +405,72 @@ so the consumer's Query is three such views beside its own fields, and its Put t
   `forge_chain_admission_query`, `forge_chain_admission_sets`, `forge_chain_placed`): each generated view keeps
   the entries it kept before, by a read into place and by a value read.
 - The consumer generates its set again and measures the Query's and the Put's reads into place.
+
+## Amendment of 2026-12-26: a scan reads each entry into one place and lends it from there
+
+### Context
+
+The loop that scans a chain for a view (`walk_chain`, `walk_chain_with` and its straight read, docs/adr/0225, D7) looks
+at one entry at a time: it judges the entry's identity, shows the entry to the hook, carries values from it to the next,
+hands it to the keep's judge, and moves it to where the view holds it, where the view holds it at all. It read the entry
+as a value, `let entry = W::read_with(..)`, which this ADR left as it was. The entry of a chain is a view with a variant
+nearly always, so its value read is a read into a default and that place answered (amendment of 2026-12-13): the entry
+stood in the place the read filled, was copied out of it into the loop's variable, and, since the keep took the entry to
+judge it, was copied again into the place the keep looked at it in. Safe Rust promises neither copy away, and the
+compiler that must hand the first place to a function out of line, and may not know that the function forgets it, keeps
+them.
+
+A downstream consumer's x86_64 listing shows both. The walk of a Query's extensions, whose entry is a view of 88 bytes,
+moves each entry out of the place it was read into and back into the same stack slot, 27 instructions and 157 bytes of
+code; the walk every other chain of its set shares moves each out once, 6 instructions and 39 bytes. Nothing between the
+two moves writes the entry.
+
+### Decision
+
+- **The loop owns one place for the entry in hand, and the walk reads into it.** `ListWalkWith::read_into_with(reader,
+  out, args, hook)` takes the place of `ListWalkWith::read_with(reader, args, hook) -> Entry`: there is one way to read
+  an entry for a scan, and it answers no entry. A generated walk calls the entry view's own read into its place
+  (`read_into_with`, D1), and the walk held in place at a hot site stores the value its form held in place builds
+  (docs/adr/0140), in the body that holds the loop, where the compiler sees both.
+- **All that looks at the entry is lent it from there**: the carrier's place, the admission, the hook, `advance` and the
+  keep's judge. The keep is asked in two steps: `counted`, which is lent the entry, judges it and notes its kind, and
+  `held`, the last thing done with it, which takes it and moves it once, to its slot or to where the view holds the
+  chain's first entry. A place made anew for each entry, as the loop's variable is, is what lets it be moved out with no
+  copy of it left behind.
+- **An entry a scan reads has a default**, which a place holds before it is read into: `ListWalkWith` says so of the
+  walk's entry (`ListWalk<K, Entry<'f>: Default>`), so no signature that names a walk repeats it. Every view has one
+  (D1). For an entry read where it stands it is the default its value read wrote before, as often. For one read by its
+  value read, and in a loop held in place, it is new, and the value stored whole over it is what the compiler drops it
+  for: nothing looks at the place between the two.
+- The walk of a list a consumer makes after the frame is read (`ListWalk::read`, `ListIter`) yields its entries as
+  values, as before: its caller owns the entry, and there is no place to name.
+
+Refused:
+
+- **A provided `read_into_with` beside `read_with`**: two ways to read one entry, and a walk written by hand would
+  answer by the copying one with nothing to say so.
+- **The place held across entries**, its default written once for the walk: an entry the view keeps would be copied into
+  its slot by `Clone`, which a variant's view derives as one copy for each arm, or be taken with a second default
+  written in its place.
+
+### Consequences
+
+- What each scan accepts, counts, keeps, shows and refuses is unchanged, and so is the order of its steps.
+- Every generated walk's text changes in its hooked read, so every view golden with a walk and every committed tree of
+  generated Rust views is generated again. A walk written by hand implements `read_into_with`
+  (docs/SCE_CODEC_CONSUMER_MIGRATION.md).
+- Expected of that consumer's images, from its listing, with each walk's loop held once (docs/adr/0225, thirteenth
+  amendment): about 200 bytes fewer in each, 157 of the Query's walk and 39 of the shared one, and 27 and 6 instructions
+  fewer for each entry. Estimated; the consumer measures it.
+
+### How the result is held
+
+- `sce-forge-runtime`'s `chain::tests::a_scan_lends_each_entry_from_the_one_place_it_was_read_into`: the hook and the
+  keep's judge are lent each entry at the address its walk read it into, by a rule as a type, by a rule as data judged
+  by a set, and by the document's own rules.
+- `sce-build`'s `a_walk_reads_its_entries_with_the_total_read` and
+  `a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site`: a generated walk with a hook reads
+  into the place it is handed and answers no entry, by the entry view's read into its place or, held in place, by the
+  value its form builds.
+- That the compiler keeps no copy is no test's to say: the size budget of the codec frame probe
+  (`scripts/codec_frame_probe.sh`) moves with one.

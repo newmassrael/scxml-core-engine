@@ -835,14 +835,19 @@ fn a_list_a_read_makes_is_held_in_no_result() {
 
 /// A walk reads each entry with the view's total read, inlined, and tests no
 /// refusal of its own: the list's walk names no `Result`. A walk of the list
-/// reads with `()`, and the walk with a hook reads with the hook it is handed
-/// (docs/adr/0136, docs/adr/0171), which the scan of a chain hands it.
+/// reads with `()` and answers the entry; the walk with a hook reads with the
+/// hook it is handed (docs/adr/0136, docs/adr/0171), which the scan of a chain
+/// hands it, into the one place the scan names, and answers nothing
+/// (docs/adr/0227, amendment of 2026-12-26).
+///
+/// Turns red where `walk_item` prints a walk with a hook that answers an entry
+/// as a value.
 #[test]
 fn a_walk_reads_its_entries_with_the_total_read() {
     let code = rust_of("codec_tlv_chain_basic");
     for read in [
         "fn read<'b>(_r: &mut SceReader<'b>, ",
-        "fn read_with(_r: &mut SceReader<'f>, ",
+        "fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, ",
     ] {
         assert!(
             code.contains(read),
@@ -852,10 +857,11 @@ fn a_walk_reads_its_entries_with_the_total_read() {
     for answer in [
         "-> Result<Self::Entry<'b>, CodecError>",
         "-> Result<Self::Entry<'f>, CodecError>",
+        "-> Self::Entry<'f>",
     ] {
         assert!(
             !code.contains(answer),
-            "the walk answers a refusal per entry:\n{code}"
+            "the walk answers a refusal per entry, or the walk with a hook an entry:\n{code}"
         );
     }
 }

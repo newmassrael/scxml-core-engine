@@ -570,8 +570,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecWalksOneJWalk {
 
 impl<'f, H: CodecWalksOneJHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecWalksOneJWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksOneJView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecWalksOneJView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -661,8 +661,8 @@ impl<'a> CodecWalksOneJView<'a> {
     /// this view's sites; it answers the fields it read, which this view holds.
     #[inline(always)]
     pub fn read_with<H: CodecWalksOneJHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
-        let super::shared_bodies::ShapedView62A90D1063F82D32 { kind, extensions, trailer, } =
-            super::shared_bodies::ShapedView62A90D1063F82D32::read_with(cursor, CODEC_WALKS_ONE_J_EXTENSIONS_SITE_RULE, _hook);
+        let super::shared_bodies::ShapedViewB8419E610A6F7F5B { kind, extensions, trailer, } =
+            super::shared_bodies::ShapedViewB8419E610A6F7F5B::read_with(cursor, CODEC_WALKS_ONE_J_EXTENSIONS_SITE_RULE, _hook);
         Self { kind, extensions, trailer, }
     }
 

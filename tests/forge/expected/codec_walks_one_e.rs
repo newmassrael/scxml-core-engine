@@ -714,8 +714,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecWalksOneEWalk {
 
 impl<'f, H: CodecWalksOneEHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecWalksOneEWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksOneEView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecWalksOneEView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -836,7 +836,7 @@ impl<'a> CodecWalksOneEView<'a> {
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, CODEC_WALKS_ONE_E_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             _notes_extensions = ::sce_forge_runtime::codec::ChainNotes::scanned(_count, _noted_kinds);
-            extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
+            extensions = cursor.require(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements)).unwrap_or_default();
         }
         let _has_extensions_34 = _notes_extensions.has(0);
         let extra = if _has_extensions_34 {
@@ -854,7 +854,7 @@ impl<'a> CodecWalksOneEView<'a> {
         }
         Self {
             kind,
-            extensions_has_0x22: cursor.settle(if _has_extensions_34 { ::sce_forge_runtime::codec::Chain::from_scan(extensions.into_inner(), &_notes_extensions).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecWalksOneEExtensionsHas0x22::Has0x22 { extensions: _m0, extra: extra.unwrap_or_default() }) } else { ::sce_forge_runtime::codec::Chain::from_scan(extensions.into_inner(), &_notes_extensions).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecWalksOneEExtensionsHas0x22::NotHas0x22 { extensions: _m0 }) }),
+            extensions_has_0x22: Option::unwrap_or_default(if _has_extensions_34 { cursor.require(::sce_forge_runtime::codec::Chain::from_scan(extensions.into_inner(), &_notes_extensions), CodecError::PresentIfMismatch).map(|_m0| CodecWalksOneEExtensionsHas0x22::Has0x22 { extensions: _m0, extra: extra.unwrap_or_default() }) } else { cursor.require(::sce_forge_runtime::codec::Chain::from_scan(extensions.into_inner(), &_notes_extensions), CodecError::PresentIfMismatch).map(|_m0| CodecWalksOneEExtensionsHas0x22::NotHas0x22 { extensions: _m0 }) }),
             trailer,
         }
 

@@ -626,8 +626,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecChainPrevCarrierWalk {
 
 impl<'f, H: CodecChainPrevCarrierHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecChainPrevCarrierWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecChainPrevCarrierView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecChainPrevCarrierView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -673,8 +673,8 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecChainPrevCarrierEntriesWal
 
 impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecChainPrevCarrierEntriesWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
-        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 2], _h: &mut H) {
+        CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h);
     }
 }
 
@@ -760,7 +760,7 @@ impl<'a> CodecChainPrevCarrierView<'a> {
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _, _> = ::sce_forge_runtime::codec::Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
-            entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
+            entries = cursor.require(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements)).and_then(|_l| cursor.require(_law.lawful(_l), CodecError::PresentIfMismatch)).unwrap_or_default();
         }
         Self {
             head,

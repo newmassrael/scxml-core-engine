@@ -589,8 +589,8 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecZenohDeclQueryableWalk {
 
 impl<'f, H: CodecZenohDeclQueryableHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecZenohDeclQueryableWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohDeclQueryableView::read_with(_r, _a[0], _a[1], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 2], _h: &mut H) {
+        CodecZenohDeclQueryableView::read_into_with(_r, _out, _a[0], _a[1], _h);
     }
 }
 

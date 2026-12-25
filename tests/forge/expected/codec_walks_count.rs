@@ -404,8 +404,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecWalksCountWalk {
 
 impl<'f, H: CodecWalksCountHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecWalksCountWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksCountView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecWalksCountView::read_into_with(_r, _out, _h);
     }
 }
 

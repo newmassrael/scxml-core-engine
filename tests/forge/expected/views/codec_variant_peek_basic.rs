@@ -604,8 +604,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecVariantPeekBasicWalk {
 
 impl<'f, H: CodecVariantPeekBasicHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecVariantPeekBasicWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecVariantPeekBasicView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecVariantPeekBasicView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -940,8 +940,10 @@ impl<'f> CodecVariantPeekBasicRecords<'f> {
 
 /// What a read of a frame of `CodecVariantPeekBasic` hands the arm its tag names to
 /// (docs/adr/0202): one method per arm, handed the arm's view, read whole, and
-/// the hook each chain entry of it was shown to. What the method answers is
-/// what [`CodecVariantPeekBasicView::dispatch_with`] answers.
+/// the hook each chain entry of it was shown to, which
+/// [`CodecVariantPeekBasicView::dispatch_by`] shows as a `JudgedBy` of the admission
+/// it reads by. What the method answers is what
+/// [`CodecVariantPeekBasicView::dispatch_with`] answers.
 #[allow(dead_code)]
 pub trait CodecVariantPeekBasicVisitor<'f, H = ()> {
     /// What each method answers.
@@ -987,5 +989,16 @@ impl CodecVariantPeekBasicView {
             // set does not hold, refused as the decode refuses it.
             _ => Err(CodecError::UndeclaredEnumValue),
         }
+    }
+
+    /// [`Self::dispatch_with`] by `admission`, a type the caller names
+    /// (docs/adr/0202, amendment of 2026-12-25): the chains of the arm are
+    /// judged by the set the admission states, whatever set `cursor` carries,
+    /// and it carries its own again after the read. The arm is read with `hook`
+    /// shown as a `JudgedBy` of the admission, as `SceCursor::read_frame_by`
+    /// shows it, and the arm's method is handed the hook so shown, so what the
+    /// method reads further with it is walked by the same admission.
+    pub fn dispatch_by<'f, 'h, S: ::sce_forge_runtime::codec::Admission, H: ?Sized + CodecVariantPeekBasicHook<'f>, V: CodecVariantPeekBasicVisitor<'f, ::sce_forge_runtime::codec::JudgedBy<'h, S, H>>>(admission: S, cursor: &mut SceCursor<'f>, hook: &'h mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
+        cursor.judged_by(admission, hook, |cursor, hook| Self::dispatch_with(cursor, hook, visitor))
     }
 }

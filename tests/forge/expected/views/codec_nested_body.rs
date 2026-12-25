@@ -537,8 +537,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecNestedBodyWalk {
 
 impl<'f, H: CodecNestedBodyHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecNestedBodyWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecNestedBodyView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecNestedBodyView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -647,7 +647,7 @@ impl<'a> CodecNestedBodyView<'a> {
                 CodecZenohLocatorView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
             }
-            locs = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements));
+            locs = cursor.require(Bounded::new(ListView::new(_rest, _count, [])), CodecError::TooManyElements).unwrap_or_default();
         }
         Self {
             n,

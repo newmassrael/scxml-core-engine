@@ -573,8 +573,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecWalksOneCWalk {
 
 impl<'f, H: CodecWalksOneCHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecWalksOneCWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksOneCView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecWalksOneCView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -721,7 +721,7 @@ impl<'a> CodecWalksOneCView<'a> {
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).keeping(&mut _slots_extensions).keeping_bodies(::sce_forge_runtime::codec::KeptBodies::new(&mut _bodies_extensions)).heading(&mut _first);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, CODEC_WALKS_ONE_C_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
-            extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
+            extensions = cursor.require(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements)).unwrap_or_default();
         }
         let trailer = {
             let raw = cursor.take_array::<1>();

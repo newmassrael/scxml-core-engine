@@ -209,7 +209,7 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     // The walk with a hook hands the entry the hook it is given, the scan's
     // while the scan reads it; it names no hook of the view's own.
     let hooked: Vec<(usize, &str)> = code
-        .match_indices("fn read_with(_r: &mut SceReader<'f>")
+        .match_indices("fn read_into_with(_r: &mut SceReader<'f>")
         .collect();
     assert!(
         !hooked.is_empty(),

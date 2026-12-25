@@ -2000,25 +2000,36 @@ impl<E: Clone, const K: usize, J: Judge<E>, F: HoldsFirst<E>, B> Kept<'_, E, K, 
         self.judge.judges() || F::HOLDS || by_rank
     }
 
-    /// Keep and note `entry`, the `count`th entry the scan counted, which ends
-    /// `end` bytes from where the scan began, in the slot `slot` and as the
-    /// kind `kind` the site's rule places the rank of its identity in
-    /// ([`ChainSiteRule::placed`]), each past every slot and kind where it
-    /// places it in none: judge it, note it as the first of its kind where a
-    /// gate asks for it and none was before it, and put it in its slot, in
-    /// place of the entry of that identity kept before it, and, the first
-    /// entry counted, where the view holds its chain's first entry, a copy
-    /// where it puts it in a slot too.
+    /// Note `entry`, the `count`th entry the scan counted, lent from where the
+    /// walk read it, as the kind `kind` the site's rule places the rank of its
+    /// identity in ([`ChainSiteRule::placed`]), past every kind where it places
+    /// it in none: judge it, and note it as the first of its kind where a gate
+    /// asks for it and none was before it.
     ///
     /// Held in place in the walk, and each part only where the keep's type
-    /// asks for it: a judge that is `()` and a first entry held by
-    /// [`NoFirst`] compile to nothing, so the walk of a view that keeps by
-    /// rank alone notes a kind and moves the entry into its slot. No part asks
-    /// whether `count` is 1 ([`HoldsFirst`]).
+    /// asks for it: a judge that is `()` compiles to nothing, so the walk of a
+    /// view that keeps by rank alone notes a kind.
     #[inline(always)]
-    fn counted(&mut self, entry: E, count: u32, end: usize, (slot, kind): (usize, usize)) {
-        self.judge.judge(&entry);
+    fn counted(&mut self, entry: &E, count: u32, kind: usize) {
+        self.judge.judge(entry);
         note_kind(self.first, count, kind);
+    }
+
+    /// Hold `entry`, the entry the scan counted last ([`Self::counted`]), which
+    /// ends `end` bytes from where the scan began, in the slot `slot` the
+    /// site's rule places the rank of its identity in, past every slot where it
+    /// places it in none: put it in its slot, in place of the entry of that
+    /// identity kept before it, and, the first entry counted, where the view
+    /// holds its chain's first entry, a copy where it puts it in a slot too.
+    ///
+    /// The one thing done with an entry that takes it, and so the last: all
+    /// that looks at an entry is lent it before, from the one place the walk
+    /// read it into, and the entry is moved once, to where the view holds it
+    /// (docs/adr/0227, amendment of 2026-12-26). A first entry held by
+    /// [`NoFirst`] compiles to nothing. No part asks whether the entry is the
+    /// first counted ([`HoldsFirst`]).
+    #[inline(always)]
+    fn held(&mut self, entry: E, end: usize, slot: usize) {
         let slot = self.slots.get_mut(slot);
         if self.head.awaits() {
             match slot {
@@ -3084,7 +3095,10 @@ where
             break;
         }
         let at = reader.mark();
-        let entry = W::read_with(reader, &keep.args, hook);
+        // Read into its one place and lent from there, as [`walk_chain_by`]
+        // reads an entry.
+        let mut entry = <W::Entry<'f>>::default();
+        W::read_into_with(reader, &mut entry, &keep.args, hook);
         if reader.failed() {
             break;
         }
@@ -3098,7 +3112,8 @@ where
             more = C::follows(&entry);
         }
         let end = reader.position() - start;
-        keep.counted(entry, count, end, (usize::MAX, usize::MAX));
+        keep.counted(&entry, count, usize::MAX);
+        keep.held(entry, end, usize::MAX);
         if !with_frame && !more {
             break;
         }
@@ -3828,7 +3843,13 @@ where
     let mut another = chain.next(reader);
     while another {
         let at = reader.mark();
-        let entry = W::read_with(reader, &keep.args, hook);
+        // The entry is read into the one place the loop has for it and lent
+        // from there to all that looks at it, the judgement, the hook, the
+        // carried values and the keep's judge: none of them takes it, so no
+        // step copies it. What the view holds of it is moved there last
+        // (`Kept::held`, docs/adr/0227, amendment of 2026-12-26).
+        let mut entry = <W::Entry<'f>>::default();
+        W::read_into_with(reader, &mut entry, &keep.args, hook);
         if reader.failed() {
             break;
         }
@@ -3865,7 +3886,9 @@ where
         W::advance(&entry, &mut keep.args);
         if keeps {
             let end = reader.position() - start;
-            keep.counted(entry, count, end, rule.placed(admitted.rank));
+            let (slot, kind) = rule.placed(admitted.rank);
+            keep.counted(&entry, count, kind);
+            keep.held(entry, end, slot);
         }
         another = chain.after(reader, carrier);
     }
@@ -4186,8 +4209,8 @@ mod tests {
     }
 
     impl<'f, H> ListWalkWith<'f, H, 1> for Walk {
-        fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Entry {
-            read_entry(r, a)
+        fn read_into_with(r: &mut SceReader<'f>, out: &mut Entry, a: &[u8; 1], _hook: &mut H) {
+            *out = read_entry(r, a);
         }
     }
 
@@ -4385,8 +4408,8 @@ mod tests {
             }
         }
         impl<'f, H> ListWalkWith<'f, H, 1> for Strict {
-            fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Entry {
-                Self::read(r, a)
+            fn read_into_with(r: &mut SceReader<'f>, out: &mut Entry, a: &[u8; 1], _hook: &mut H) {
+                *out = Self::read(r, a);
             }
         }
         let mut r = SceReader::new(&[2, 4, 2]);
@@ -4405,7 +4428,7 @@ mod tests {
 
     /// An entry laid out as [`Entry`] is, read as its head and the bytes after
     /// it, which it borrows from the frame it was read from.
-    #[derive(Debug, Clone, Copy, PartialEq)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq)]
     struct Lent<'b> {
         head: u8,
         rest: &'b [u8],
@@ -4427,8 +4450,8 @@ mod tests {
     }
 
     impl<'f, H> ListWalkWith<'f, H, 1> for LentWalk {
-        fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Lent<'f> {
-            Self::read(r, a)
+        fn read_into_with(r: &mut SceReader<'f>, out: &mut Lent<'f>, a: &[u8; 1], _hook: &mut H) {
+            *out = Self::read(r, a);
         }
     }
 
@@ -6140,6 +6163,106 @@ mod tests {
         assert!(!Judge::<Entry>::judges(&((), ())));
         const { assert!(!<NoFirst as HoldsFirst<Entry>>::HOLDS) };
         const { assert!(<HeldFirst<'_, Entry> as HoldsFirst<Entry>>::HOLDS) };
+    }
+
+    /// docs/adr/0227, amendment of 2026-12-26: a scan reads each entry into one
+    /// place and lends it from there to its hook and to its keep's judge, by a
+    /// rule as a type and by a rule as data, judged by a set and by the
+    /// document's own rules, so no step of a walk copies an entry to look at it.
+    ///
+    /// Turns red where a walker reads an entry as a value and binds it anew, or
+    /// where `Kept::counted` takes the entry it judges.
+    #[test]
+    fn a_scan_lends_each_entry_from_the_one_place_it_was_read_into() {
+        use core::cell::Cell;
+        /// The hook and the judge of a scan by [`PlaceWalk`]: where the last
+        /// entry was read into, and how many times one was lent from there.
+        #[derive(Clone, Copy)]
+        struct Lends<'c> {
+            read_at: &'c Cell<usize>,
+            lent: &'c Cell<u32>,
+        }
+        impl Lends<'_> {
+            fn lent(&self, entry: &Entry) {
+                assert_eq!(
+                    core::ptr::from_ref(entry).addr(),
+                    self.read_at.get(),
+                    "an entry is lent from another place than it was read into"
+                );
+                self.lent.set(self.lent.get() + 1);
+            }
+        }
+        impl<'f> ChainHook<'f, Entry> for Lends<'_> {
+            fn entry(
+                &mut self,
+                _site: ChainSite,
+                entry: &Entry,
+                _bytes: &'f [u8],
+            ) -> Result<(), EntryRefused> {
+                self.lent(entry);
+                Ok(())
+            }
+        }
+        impl Judge<Entry> for Lends<'_> {
+            fn judge(&mut self, entry: &Entry) {
+                self.lent(entry);
+            }
+        }
+        /// [`Walk`], noting where it reads each entry.
+        struct PlaceWalk;
+        impl ListWalk<1> for PlaceWalk {
+            type Entry<'b> = Entry;
+
+            fn read<'b>(r: &mut SceReader<'b>, a: &[u8; 1]) -> Entry {
+                read_entry(r, a)
+            }
+
+            fn advance(e: &Entry, a: &mut [u8; 1]) {
+                carry_second_bit(e, a);
+            }
+        }
+        impl<'f, 'c> ListWalkWith<'f, Lends<'c>, 1> for PlaceWalk {
+            fn read_into_with(
+                r: &mut SceReader<'f>,
+                out: &mut Entry,
+                a: &[u8; 1],
+                hook: &mut Lends<'c>,
+            ) {
+                hook.read_at.set(core::ptr::from_mut(out).addr());
+                *out = read_entry(r, a);
+            }
+        }
+        // Identities 2, 5 and 1 of [`ADMIT`], each shown, to the end of the
+        // frame.
+        const FRAME: &[u8] = &[0x08, 0x14, 0x04];
+        let (read_at, lent) = (Cell::new(0), Cell::new(0));
+        let lends = Lends {
+            read_at: &read_at,
+            lent: &lent,
+        };
+        // Each of the three entries is lent to the hook and to the judge.
+        let mut hook = lends;
+        let count = walk_chain::<PlaceWalk, FrameAny, _, 1>(
+            &mut SceReader::new(FRAME),
+            &mut hook,
+            &mut scan().judging(lends),
+        );
+        assert_eq!((count, lent.take()), (3, 6), "by a rule as a type");
+        let rule = rule_of(&FRAME_ANY, plain(&ADMIT));
+        let count = walk_chain_with::<PlaceWalk, _, _, 1>(
+            &mut SceReader::new(FRAME),
+            &mut hook,
+            rule,
+            &mut scan().judging(lends),
+        );
+        assert_eq!((count, lent.take()), (3, 6), "judged by a set");
+        let count = walk_chain_by_document::<PlaceWalk, _, _, 1>(
+            &mut SceReader::new(FRAME),
+            &mut hook,
+            rule,
+            &mut scan().judging(lends),
+        );
+        assert_eq!((count, lent.take()), (3, 6), "judged by the document");
     }
 
     /// The head's bits 5 and 6 hold the value 3 on an entry of the reserved

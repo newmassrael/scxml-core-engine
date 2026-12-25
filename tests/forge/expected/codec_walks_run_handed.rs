@@ -675,8 +675,8 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecWalksRunHandedWalk {
 
 impl<'f, H: CodecWalksRunHandedHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecWalksRunHandedWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksRunHandedView::read_with(_r, _a[0], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 1], _h: &mut H) {
+        CodecWalksRunHandedView::read_into_with(_r, _out, _a[0], _h);
     }
 }
 
@@ -813,7 +813,7 @@ impl<'a> CodecWalksRunHandedView<'a> {
                 CodecWalksSliceView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
             }
-            slices = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
+            slices = cursor.require(Bounded::new(ListView::new(_rest, _count, [])), CodecError::TooManyElements);
         } else {
             slices = None;
         }

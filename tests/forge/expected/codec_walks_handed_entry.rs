@@ -1098,8 +1098,8 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecWalksHandedEntryWalk {
 
 impl<'f, H: CodecWalksHandedEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecWalksHandedEntryWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksHandedEntryView::read_with(_r, _a[0], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 1], _h: &mut H) {
+        CodecWalksHandedEntryView::read_into_with(_r, _out, _a[0], _h);
     }
 }
 

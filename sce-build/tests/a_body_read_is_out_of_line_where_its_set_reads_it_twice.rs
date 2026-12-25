@@ -1239,7 +1239,8 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     );
     let read = walk_impl(&entry, "CodecZenohExtEntryWalk");
     assert!(
-        read.contains("CodecZenohExtEntryView::read_with(_r, _h)") && !read.contains("_inline"),
+        read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)")
+            && !read.contains("_inline"),
         "the walk of the hot codec_zenoh_ext_entry does not read it by its entry point:\n{read}"
     );
     assert!(
@@ -1248,7 +1249,7 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     );
     let read = walk_impl(&entry, "CodecZenohExtEntryHeldWalk");
     assert!(
-        read.contains("CodecZenohExtEntryView::read_with_inline(_r, _h)")
+        read.contains("*_out = CodecZenohExtEntryView::read_with_inline(_r, _h);")
             && read.contains("<CodecZenohExtEntryWalk as ")
             && read.contains("::advance(_e, _s)"),
         "the walk held in place of codec_zenoh_ext_entry does not read it held in place by \
@@ -1330,7 +1331,7 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     let entry = rust_with("codec_zenoh_ext_entry", &none);
     let read = walk_impl(&entry, "CodecZenohExtEntryWalk");
     assert!(
-        read.contains("CodecZenohExtEntryView::read_with(_r, _h)") && !entry.contains("HeldWalk"),
+        read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)") && !entry.contains("HeldWalk"),
         "codec_zenoh_ext_entry with no codec named reads otherwise than by its entry point:\n{entry}"
     );
 }
@@ -1359,7 +1360,7 @@ fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held
 
     let read = walk_impl_of(&code, inputs, own);
     assert!(
-        read.contains("CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)")
+        read.contains("CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h)")
             && !read.contains("_inline"),
         "the walk of codec_chain_prev_carrier's chain does not read by the entry point:\n{read}"
     );
@@ -1369,7 +1370,7 @@ fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held
     );
     let read = walk_impl_of(&code, inputs, held);
     assert!(
-        read.contains("CodecChainPrevEntryView::read_with_inline(_r, _a[0], _a[1], _h)")
+        read.contains("*_out = CodecChainPrevEntryView::read_with_inline(_r, _a[0], _a[1], _h);")
             && read.contains(&format!("<{own} as "))
             && read.contains("::advance(_e, _s)"),
         "the walk held in place of codec_chain_prev_carrier does not read held in place by \

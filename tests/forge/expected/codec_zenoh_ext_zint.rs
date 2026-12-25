@@ -404,8 +404,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohExtZintWalk {
 
 impl<'f, H: CodecZenohExtZintHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohExtZintWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohExtZintView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecZenohExtZintView::read_into_with(_r, _out, _h);
     }
 }
 

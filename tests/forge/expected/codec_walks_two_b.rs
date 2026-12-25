@@ -612,8 +612,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecWalksTwoBWalk {
 
 impl<'f, H: CodecWalksTwoBHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecWalksTwoBWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksTwoBView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecWalksTwoBView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -656,8 +656,8 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecWalksTwoBExtensionsWalk {
 
 impl<'f, H: super::codec_walks_handed_entry::CodecWalksHandedEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecWalksTwoBExtensionsWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
-        CodecWalksHandedEntryView::read_with(_r, _a[0], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 1], _h: &mut H) {
+        CodecWalksHandedEntryView::read_into_with(_r, _out, _a[0], _h);
     }
 }
 
@@ -744,7 +744,7 @@ impl<'a> CodecWalksTwoBView<'a> {
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_handed_entry::CodecWalksHandedEntryView<'_>, 1, _, _, _> = ::sce_forge_runtime::codec::Kept::new([0]).heading(&mut _first).judging(&mut _law);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecWalksTwoBExtensionsWalk, _, 1>(_hook, cursor, CODEC_WALKS_TWO_B_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
-            extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
+            extensions = cursor.require(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements)).and_then(|_l| cursor.require(_law.lawful(_l), CodecError::PresentIfMismatch)).unwrap_or_default();
         }
         let trailer = {
             let raw = cursor.take_array::<1>();

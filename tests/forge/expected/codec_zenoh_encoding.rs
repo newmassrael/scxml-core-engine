@@ -598,8 +598,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohEncodingWalk {
 
 impl<'f, H: CodecZenohEncodingHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohEncodingWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohEncodingView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecZenohEncodingView::read_into_with(_r, _out, _h);
     }
 }
 

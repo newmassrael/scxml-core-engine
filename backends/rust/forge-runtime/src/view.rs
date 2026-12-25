@@ -65,12 +65,27 @@ pub trait ListWalk<const K: usize> {
 /// of the view it reads (`crate::chain::walk_chain`, docs/adr/0136;
 /// `crate::records::ChainHook::walk`, docs/adr/0225, D7).
 ///
+/// The entry is read into the place the scan names and is answered nowhere
+/// else: a scan looks at one entry at a time, so it owns one place, reads each
+/// entry there and lends it from there, where an entry answered as a value was
+/// copied out of the place its read had filled and again where it was handed on
+/// (docs/adr/0227, amendment of 2026-12-26). The place holds a default before
+/// it is read into, as the place of every view does, so an entry read with a
+/// hook has one, which a walk of this trait says for whoever reads by it.
+///
 /// Generated for every hook that is a hook of each entry type the entry's read
 /// reaches, so a hook of other entry types is refused where the walk is named.
-pub trait ListWalkWith<'f, H, const K: usize>: ListWalk<K> {
-    /// Read one entry from `reader` as [`ListWalk::read`] does, each chain
-    /// entry it holds shown to `hook`.
-    fn read_with(reader: &mut SceReader<'f>, args: &[u8; K], hook: &mut H) -> Self::Entry<'f>;
+pub trait ListWalkWith<'f, H, const K: usize>: ListWalk<K, Entry<'f>: Default> {
+    /// Read one entry from `reader` into `out` as [`ListWalk::read`] reads
+    /// one, each chain entry it holds shown to `hook`. Where the read is
+    /// refused, `out` holds what the reads made of the entry and is not to be
+    /// read.
+    fn read_into_with(
+        reader: &mut SceReader<'f>,
+        out: &mut Self::Entry<'f>,
+        args: &[u8; K],
+        hook: &mut H,
+    );
 }
 
 /// A bounded list as the bytes its entries occupy.

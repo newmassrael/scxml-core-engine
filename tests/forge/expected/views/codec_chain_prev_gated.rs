@@ -669,8 +669,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecChainPrevGatedWalk {
 
 impl<'f, H: CodecChainPrevGatedHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecChainPrevGatedWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecChainPrevGatedView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecChainPrevGatedView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -716,8 +716,8 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecChainPrevGatedEntriesWalk 
 
 impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecChainPrevGatedEntriesWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
-        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 2], _h: &mut H) {
+        CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h);
     }
 }
 
@@ -801,7 +801,7 @@ impl<'a> CodecChainPrevGatedView<'a> {
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecChainPrevGatedEntriesLaw, _>::new(((head & 0x1) != 0, (),));
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2, _, _, _> = ::sce_forge_runtime::codec::Kept::new([0, head & 0x1]).judging(&mut _law);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecChainPrevGatedEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_GATED_ENTRIES_SITE_RULE, &mut _keep);
-            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)).map(Some));
+            entries = cursor.require(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])), CodecError::TooManyElements).and_then(|_l| cursor.require(_law.lawful(_l), CodecError::PresentIfMismatch));
         } else {
             entries = None;
         }

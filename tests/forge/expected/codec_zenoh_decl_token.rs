@@ -531,8 +531,8 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecZenohDeclTokenWalk {
 
 impl<'f, H: CodecZenohDeclTokenHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecZenohDeclTokenWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohDeclTokenView::read_with(_r, _a[0], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 1], _h: &mut H) {
+        CodecZenohDeclTokenView::read_into_with(_r, _out, _a[0], _h);
     }
 }
 

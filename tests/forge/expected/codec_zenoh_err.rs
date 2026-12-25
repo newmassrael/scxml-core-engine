@@ -759,8 +759,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohErrWalk {
 
 impl<'f, H: CodecZenohErrHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohErrWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohErrView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecZenohErrView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -919,7 +919,7 @@ impl<'a> CodecZenohErrView<'a> {
             let _rest = cursor.rest();
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, CODEC_ZENOH_ERR_EXTENSIONS_SITE_RULE, &mut _keep);
-            extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
+            extensions = cursor.require(Bounded::new(ListView::new(_rest, _count, [])), CodecError::TooManyElements);
         } else {
             extensions = None;
         }

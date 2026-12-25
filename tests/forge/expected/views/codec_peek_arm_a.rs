@@ -469,8 +469,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecPeekArmAWalk {
 
 impl<'f, H: CodecPeekArmAHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecPeekArmAWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecPeekArmAView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecPeekArmAView::read_into_with(_r, _out, _h);
     }
 }
 

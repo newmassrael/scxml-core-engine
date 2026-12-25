@@ -595,8 +595,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecRepeatFlagCarrierWalk {
 
 impl<'f, H: CodecRepeatFlagCarrierHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecRepeatFlagCarrierWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
-        CodecRepeatFlagCarrierView::read_with(_r, _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 0], _h: &mut H) {
+        CodecRepeatFlagCarrierView::read_into_with(_r, _out, _h);
     }
 }
 
@@ -716,7 +716,7 @@ impl<'a> CodecRepeatFlagCarrierView<'a> {
                 }
                 _count += u32::from(!cursor.failed());
             }
-            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
+            entries = cursor.require(Bounded::new(ListView::new(_rest, _count, [head & 0x1])), CodecError::TooManyElements).and_then(|_l| cursor.require(_law.lawful(_l), CodecError::PresentIfMismatch)).unwrap_or_default();
         }
         Self {
             head,

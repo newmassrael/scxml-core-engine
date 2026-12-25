@@ -918,8 +918,10 @@ struct EntryWalk<'a> {
 /// each entry with `()`, so it shows no entry again; the scan of a chain reads its entries
 /// through the walk with the view's hook (`walk_chain`, docs/adr/0136), by
 /// `sce_forge_runtime::view::ListWalkWith`, implemented for every hook that is
-/// the entry's hook trait (docs/adr/0171), which it hands the entry's read (docs/adr/0130). The
-/// walk calls the entry's entry point, whatever the body that holds the list (docs/adr/0140).
+/// the entry's hook trait (docs/adr/0171), which it hands the entry's read (docs/adr/0130), and
+/// into the one place the scan has for an entry: by the entry view's read into its place
+/// (docs/adr/0227, amendment of 2026-12-26). The walk calls the entry's entry points, whatever
+/// the body that holds the list (docs/adr/0140).
 fn walk_item(of: &EntryWalk<'_>) -> String {
     let EntryWalk {
         walk,
@@ -948,8 +950,8 @@ fn walk_item(of: &EntryWalk<'_>) -> String {
          \n\
          impl<'f, H: {hook}<'f>> {RUNTIME_CODEC}::ListWalkWith<'f, H, {inputs}> for {walk} {{\n    \
              #[inline(always)]\n    \
-             fn read_with(_r: &mut SceReader<'f>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'f> {{\n        \
-                 {entry}::read_with(_r{call_args}, _h)\n    \
+             fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
+                 {entry}::read_into_with(_r, _out{call_args}, _h);\n    \
              }}\n\
          }}\n"
     )
@@ -978,6 +980,8 @@ struct HeldWalk<'a> {
 /// place, `read_with_inline`, and carried from one entry to the next by that walk's own
 /// `advance`, so the two walks of one list carry by one text. The walk a chain's scan held in
 /// place reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s is; no list names it.
+/// A form held in place builds a value, so the scan's place is written with that value whole, in
+/// the body that holds the loop, where the compiler sees the value and the place alike.
 fn held_walk_item(of: &HeldWalk<'_>) -> String {
     let HeldWalk {
         held,
@@ -1010,8 +1014,8 @@ fn held_walk_item(of: &HeldWalk<'_>) -> String {
          \n\
          impl<'f, H: {hook}<'f>> {RUNTIME_CODEC}::ListWalkWith<'f, H, {inputs}> for {held} {{\n    \
              #[inline(always)]\n    \
-             fn read_with(_r: &mut SceReader<'f>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'f> {{\n        \
-                 {entry}::read_with{held_form}(_r{call_args}, _h)\n    \
+             fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
+                 *_out = {entry}::read_with{held_form}(_r{call_args}, _h);\n    \
              }}\n\
          }}\n"
     )

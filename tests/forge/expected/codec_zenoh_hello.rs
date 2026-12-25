@@ -664,8 +664,8 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecZenohHelloWalk {
 
 impl<'f, H: CodecZenohHelloHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecZenohHelloWalk {
     #[inline(always)]
-    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
-        CodecZenohHelloView::read_with(_r, _a[0], _h)
+    fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; 1], _h: &mut H) {
+        CodecZenohHelloView::read_into_with(_r, _out, _a[0], _h);
     }
 }
 
@@ -800,7 +800,7 @@ impl<'a> CodecZenohHelloView<'a> {
                 CodecZenohLocatorView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
             }
-            locators = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
+            locators = cursor.require(Bounded::new(ListView::new(_rest, _count, [])), CodecError::TooManyElements);
         } else {
             locators = None;
         }
