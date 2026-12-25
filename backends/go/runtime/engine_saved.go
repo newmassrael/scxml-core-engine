@@ -303,7 +303,10 @@ func NothingInTransit(queue *ParentEventQueue, invokeID string) error {
 // top-level `<final>`, where there is nothing left to resume), for one whose
 // last macrostep stopped at the microstep ceiling (its configuration is not a
 // settled one, and a restore would resume it as if it were), for one with no
-// session id, and when children are not the children the machine is running.
+// session id, when children are not the children the machine is running, and when
+// its text would nest deeper than a reader reads one (JSONMaxDepth): a state no
+// restore could read is refused here, where the machine still runs, and not where
+// its process is gone.
 func SaveSession[S comparable, E comparable](
 	engine *Engine[S, E],
 	shape *SavedShape,
@@ -419,6 +422,9 @@ func SaveSession[S comparable, E comparable](
 			event.HostInvokeToken = &saved
 		}
 		state.External = append(state.External, event)
+	}
+	if err := state.wouldBeRead(); err != nil {
+		return nil, err
 	}
 	return state, nil
 }

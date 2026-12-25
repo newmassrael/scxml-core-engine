@@ -765,6 +765,40 @@ func TestATextThatIsNotOneJSONValueIsRefused(t *testing.T) {
 	}
 }
 
+// A text is read to 64 containers, one inside another, and refused as the next one
+// opens (docs/adr/0087, "Amendment (2026-12-25)"). Red if jsonReader.within lets
+// one more open, or if ParseJSONAround leaves above out.
+func TestATextIsReadToTheBoundAndRefusedOneContainerPastIt(t *testing.T) {
+	nested := func(depth int) string { return strings.Repeat("[", depth) + strings.Repeat("]", depth) }
+	value, err := ParseJSON(nested(JSONMaxDepth))
+	if err != nil {
+		t.Fatalf("a text at the bound: %v", err)
+	}
+	if depth := jsonDepth(value); depth != 64 || WriteJSON(value) != nested(64) {
+		t.Errorf("read %d deep as %s", depth, WriteJSON(value))
+	}
+	if value, err := ParseJSON(`{"a":[1,{"b":[]}],"c":{}}`); err != nil || jsonDepth(value) != 4 {
+		t.Errorf("%d deep, %v", jsonDepth(value), err)
+	}
+	if _, err := ParseJSONAround(nested(JSONMaxDepth+3), 3); err != nil {
+		t.Errorf("a text around another: %v", err)
+	}
+	for _, refused := range []struct {
+		text  string
+		above int
+		want  string
+	}{
+		{nested(65), 0, "nested deeper than the 64 levels a JSON text is read to"},
+		{strings.Repeat("[", 200_000), 0, "nested deeper than the 64 levels a JSON text is read to"},
+		{strings.Repeat(`{"a":`, 65), 0, "nested deeper than the 64 levels a JSON text is read to"},
+		{nested(68), 3, "nested deeper than the 67 levels a JSON text is read to"},
+	} {
+		if _, err := ParseJSONAround(refused.text, refused.above); err == nil || err.Error() != refused.want {
+			t.Errorf("%d bytes around %d: refused as %v, want %q", len(refused.text), refused.above, err, refused.want)
+		}
+	}
+}
+
 func TestALoneSurrogateReadsAsTheReplacementCharacter(t *testing.T) {
 	value, err := ParseJSON(`"\ud800x\udc00"`)
 	if err != nil {

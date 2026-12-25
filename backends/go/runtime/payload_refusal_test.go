@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -320,6 +321,53 @@ func TestALiftRefusesAContainerPastItsDepthBeforeItReadsTheText(t *testing.T) {
 		if refusal.Code() != RefusalTooDeep || refusal.Pointer() != c.pointer || !hasBound || bound != c.depth {
 			t.Errorf("%s: refused %s at %q bound %d/%v", c.text, refusal.Code().Name(), refusal.Pointer(), bound, hasBound)
 		}
+	}
+}
+
+// A text of nothing but opening brackets is refused as data, through a delivery,
+// its defaults and a lift handed a depth past the reader's, by a goroutine whose
+// stack may not grow past a mebibyte. Red by the end of the process ("goroutine
+// stack exceeds") if decodeValue holds no bound, and by its answer if LiftPayload
+// leaves the scan out.
+func TestADeliveryOfBracketsIsRefusedAsDataAndSpendsNoStack(t *testing.T) {
+	previous := debug.SetMaxStack(1 << 20)
+	defer debug.SetMaxStack(previous)
+	const opened = 200_000
+	for _, shape := range []struct{ open, close, token string }{
+		{"[", "]", "/0"},
+		{`{"a":`, "}", "/a"},
+	} {
+		for _, text := range []string{
+			strings.Repeat(shape.open, opened),
+			strings.Repeat(shape.open, opened) + "0" + strings.Repeat(shape.close, opened),
+		} {
+			if !JSONNestsTooDeep(text) {
+				t.Errorf("%s...: no script engine is told it nests too deep", shape.open)
+			}
+			delivered, delivery := LiftPayload(text)
+			defaulted, defaults := LiftPayloadWithDefaults(text, `{"w":7}`)
+			lifted, lift := LiftText(text, 1_000_000, 256, "")
+			if delivered != nil || defaulted != nil || lifted != nil {
+				t.Errorf("%s...: a text past the bound is read", shape.open)
+			}
+			for _, err := range []error{delivery, defaults, lift} {
+				var refusal *PayloadRefusal
+				if !errors.As(err, &refusal) {
+					t.Fatalf("%s...: refused as %v, want a *PayloadRefusal", shape.open, err)
+				}
+				bound, hasBound := refusal.Bound()
+				if refusal.Code() != RefusalTooDeep ||
+					refusal.Pointer() != strings.Repeat(shape.token, JSONMaxDepth) ||
+					!hasBound || bound != JSONMaxDepth {
+					t.Errorf("%s...: refused %s at %q bound %d/%v", shape.open,
+						refusal.Code().Name(), refusal.Pointer(), bound, hasBound)
+				}
+			}
+		}
+	}
+	deepest := strings.Repeat("[", JSONMaxDepth) + strings.Repeat("]", JSONMaxDepth)
+	if JSONNestsTooDeep(deepest) {
+		t.Error("a text at the bound nests too deep")
 	}
 }
 

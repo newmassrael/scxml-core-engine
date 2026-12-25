@@ -165,6 +165,12 @@ func traceInstant(value any, what string) (Instant, error) {
 	return count, nil
 }
 
+// messageWithin is the containers the value of an input stands in below the root
+// of a trace: the trace, its inputs and the input. A trace is read as much deeper
+// than a delivery is, so it holds any value a delivery carries (docs/adr/0087,
+// "Amendment (2026-12-25)").
+const messageWithin = 3
+
 // ParseTrace is the trace text holds: the JSON Canonicalization Scheme of one
 // trace, which a file may follow with one line feed, as a text file ends.
 //
@@ -174,7 +180,7 @@ func traceInstant(value any, what string) (Instant, error) {
 // each input fits the suite is the configuration's to read (NewTraceAdapter).
 func ParseTrace(text string) (Trace, error) {
 	body := strings.TrimSuffix(text, "\n")
-	value, err := sce.ParseJSON(body)
+	value, err := sce.ParseJSONAround(body, messageWithin)
 	if err != nil {
 		return Trace{}, &TraceRefusal{Reason: "the trace is " + err.Error()}
 	}

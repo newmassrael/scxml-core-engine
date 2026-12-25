@@ -124,6 +124,32 @@ func TestATraceThatIsNotOfItsShapeIsRefusedByName(t *testing.T) {
 	}
 }
 
+// The value of an input stands three containers inside a trace, which is read as
+// much deeper than a delivery: one as deep as a delivery carries is read and
+// written back, and one container more is refused. Red if ParseTrace reads a
+// trace to the depth of a delivery.
+func TestATraceHoldsAValueAsDeepAsADeliveryCarries(t *testing.T) {
+	from := `{"code":"0","job":"7"}`
+	if !strings.Contains(oneInput, from) {
+		t.Fatalf("%s is in the trace", from)
+	}
+	holding := func(depth int) string {
+		return strings.Replace(oneInput, from, strings.Repeat("[", depth)+strings.Repeat("]", depth), 1)
+	}
+	deepest := holding(sce.JSONMaxDepth)
+	trace, err := ParseTrace(deepest)
+	if err != nil {
+		t.Fatalf("a value as deep as a delivery carries: %v", err)
+	}
+	if got := trace.CanonicalText(); got != deepest {
+		t.Errorf("written back as %s", got)
+	}
+	_, err = ParseTrace(holding(sce.JSONMaxDepth + 1))
+	if err == nil || !strings.Contains(err.Error(), "nested deeper than") {
+		t.Errorf("one container deeper: %v", err)
+	}
+}
+
 // A number past the range of a double has no canonical text, so a trace whose
 // value holds one is refused as not written in it, not a panic of the reader.
 // The twin of the Rust and Kotlin cases of the same name.

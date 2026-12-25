@@ -215,7 +215,26 @@ type PayloadFields map[string]any
 //
 // The JSON read is §scxml-B-2-8-1's second rung, the same one the script
 // engine takes for the same string.
+//
+// A delivery that opens a container past the depth a JSON text is read to is
+// refused whole for that before anything else is said of its text (tooDeep,
+// JSONMaxDepth). A text the reader takes opens none, since it reads to the same
+// depth, so only one it refuses is scanned for it.
 func LiftPayload(data string) (PayloadFields, error) {
+	fields, err := readPayloadObject(data)
+	if err != nil {
+		if refusal := deliveryTooDeep(data); refusal != nil {
+			return nil, refusal
+		}
+		return nil, err
+	}
+	return fields, nil
+}
+
+// readPayloadObject is the fields the one JSON object data holds, or why it is
+// not one: what LiftPayload answers of a text that nests within the reader's
+// bound.
+func readPayloadObject(data string) (PayloadFields, error) {
 	// Only the whitespace RFC 8259 has: any other is a text that is not JSON.
 	trimmed := strings.Trim(data, jsonWhitespace)
 	if trimmed == "" {
@@ -337,7 +356,7 @@ func decodeJSON(text string) (any, error) {
 	// A whole number that does not fit a float64 must survive the decode, so
 	// numbers are kept in their written spelling and converted per field.
 	dec.UseNumber()
-	decoded, err := decodeValue(dec)
+	decoded, err := decodeValue(dec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -347,8 +366,11 @@ func decodeJSON(text string) (any, error) {
 	return decoded, nil
 }
 
-// decodeValue reads the value whose first token dec reads next.
-func decodeValue(dec *json.Decoder) (any, error) {
+// decodeValue reads the value whose first token dec reads next, which stands in
+// open containers: one that would stand in more than JSONMaxDepth is refused as
+// it opens. The depth is held here because encoding/json holds none where a text
+// is read token by token.
+func decodeValue(dec *json.Decoder, open int) (any, error) {
 	token, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -357,6 +379,9 @@ func decodeValue(dec *json.Decoder) (any, error) {
 	if !ok {
 		// A text, a json.Number, a truth value or nil.
 		return token, nil
+	}
+	if open >= JSONMaxDepth {
+		return nil, jsonTooDeep(JSONMaxDepth)
 	}
 	switch delim {
 	case '{':
@@ -373,7 +398,7 @@ func decodeValue(dec *json.Decoder) (any, error) {
 			if _, seen := members[name]; seen {
 				return nil, fmt.Errorf("the field %q appears twice", name)
 			}
-			value, err := decodeValue(dec)
+			value, err := decodeValue(dec, open+1)
 			if err != nil {
 				return nil, err
 			}
@@ -386,7 +411,7 @@ func decodeValue(dec *json.Decoder) (any, error) {
 	case '[':
 		items := []any{}
 		for dec.More() {
-			item, err := decodeValue(dec)
+			item, err := decodeValue(dec, open+1)
 			if err != nil {
 				return nil, err
 			}
@@ -490,6 +515,47 @@ func LiftText(text string, depth, pathBound uint32, defaults string) (PayloadFie
 // `path`. The bound is depth. The scan keeps one entry per open container, at
 // most depth of them.
 func LiftTooDeep(text string, depth, pathBound uint32) *PayloadRefusal {
+	pointer, tooDeep := scanTooDeep(text, depth, pathBound)
+	if !tooDeep {
+		return nil
+	}
+	return refuseAt(RefusalTooDeep, pointer, fmt.Sprintf(
+		"the text opens a container deeper than the %d levels a value of its schema holds",
+		depth)).withBound(int(depth))
+}
+
+// deliveryPathBound is the most UTF-8 bytes of the pointer a delivery refused for
+// its nesting names the container by: the room the standard refusal's `path` has
+// (stdlib/lift/refusal.scxml), since the names on the way are the sender's.
+const deliveryPathBound = 256
+
+// deliveryTooDeep is the refusal of a delivery that opens a container past the
+// depth any JSON text is read to (JSONMaxDepth), or nil when it opens none:
+// tooDeep with that bound, named as a lift names one (LiftTooDeep) and decided
+// over the brackets alone as a lift's is, so a text that breaks the grammar as
+// well is refused for its nesting on every runtime (docs/adr/0087, "Amendment
+// (2026-12-25)").
+func deliveryTooDeep(data string) *PayloadRefusal {
+	pointer, tooDeep := scanTooDeep(data, JSONMaxDepth, deliveryPathBound)
+	if !tooDeep {
+		return nil
+	}
+	return refuseAt(RefusalTooDeep, pointer, fmt.Sprintf(
+		"the event's data opens a container deeper than the %d levels a JSON text is read to",
+		JSONMaxDepth)).withBound(JSONMaxDepth)
+}
+
+// JSONNestsTooDeep reports whether text opens a container past JSONMaxDepth,
+// decided over its brackets alone (LiftTooDeep): what a script engine asks of an
+// event's data before it hands it to a reader that descends by recursion.
+func JSONNestsTooDeep(text string) bool {
+	_, tooDeep := scanTooDeep(text, JSONMaxDepth, 0)
+	return tooDeep
+}
+
+// scanTooDeep is the pointer to the first container text opens past depth, held
+// to pathBound bytes, and whether it opens one: the walk LiftTooDeep describes.
+func scanTooDeep(text string, depth, pathBound uint32) (string, bool) {
 	var open []liftScanLevel
 	for at := 0; at < len(text); at++ {
 		top := len(open) - 1
@@ -504,7 +570,7 @@ func LiftTooDeep(text string, depth, pathBound uint32) *PayloadRefusal {
 				at++
 			}
 			if at >= len(text) {
-				return nil
+				return "", false
 			}
 			if top >= 0 {
 				open[top].lastText = text[start : at+1]
@@ -520,9 +586,7 @@ func LiftTooDeep(text string, depth, pathBound uint32) *PayloadRefusal {
 			}
 		case '{', '[':
 			if uint32(len(open)) >= depth {
-				return refuseAt(RefusalTooDeep, liftScanPointer(open, pathBound), fmt.Sprintf(
-					"the text opens a container deeper than the %d levels a value of its schema holds",
-					depth)).withBound(int(depth))
+				return liftScanPointer(open, pathBound), true
 			}
 			open = append(open, liftScanLevel{array: text[at] == '['})
 		case '}', ']':
@@ -531,10 +595,10 @@ func LiftTooDeep(text string, depth, pathBound uint32) *PayloadRefusal {
 			}
 		}
 	}
-	return nil
+	return "", false
 }
 
-// liftScanLevel is one container LiftTooDeep stands in: whether it is an array,
+// liftScanLevel is one container scanTooDeep stands in: whether it is an array,
 // the elements it has passed, the last text closed in it, and the member a `:`
 // after that text named ("" for none).
 type liftScanLevel struct {
@@ -543,7 +607,7 @@ type liftScanLevel struct {
 	lastText, member string
 }
 
-// liftScanPointer is the pointer to the place open stands at, as LiftTooDeep
+// liftScanPointer is the pointer to the place open stands at, as scanTooDeep
 // writes it.
 func liftScanPointer(open []liftScanLevel, pathBound uint32) string {
 	pointer := ""

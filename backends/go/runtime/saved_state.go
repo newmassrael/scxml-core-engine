@@ -405,6 +405,49 @@ func countOf(starts []SavedInvokeStart, id string) int64 {
 	return 0
 }
 
+// savedChildLevels is the containers a child's session stands in below its
+// parent's session: the parent's `invokes`, the child, and the session's own
+// object counted there.
+const savedChildLevels = 3
+
+// savedOwnLevels is the most containers a session nests besides its variables and
+// its children: the values of one parameter of a waiting `<send>`, an array in
+// `params`, in the send, in `pending`, in the session.
+const savedOwnLevels = 5
+
+// levelsAtMost is the most containers the text of the state nests, one inside
+// another: a variable stands in the session's object and `variables`, and a
+// child's session in the `invokes` of its parent's, whose own other members nest
+// at most savedOwnLevels.
+func (s *SavedState) levelsAtMost() int {
+	levels := savedOwnLevels
+	if s.Variables != nil {
+		for _, value := range s.Variables.members {
+			levels = max(levels, 2+jsonDepth(value))
+		}
+	}
+	for _, child := range s.Invokes.Children {
+		levels = max(levels, savedChildLevels+child.Session.levelsAtMost())
+	}
+	return levels
+}
+
+// wouldBeRead is nil where a restore reads the text of the state, or why not: one
+// that nests past JSONMaxDepth is refused by every reader of every backend. The
+// text itself is read back only where it could.
+//
+// Cross-language sibling: `sce_rust_runtime::saved_state::save`.
+func (s *SavedState) wouldBeRead() error {
+	if s.levelsAtMost() <= JSONMaxDepth {
+		return nil
+	}
+	if _, err := ParseJSON(s.ToJSON()); err != nil {
+		return refuse("the saved state would be %s, so no restore would read it: each session running inside "+
+			"another nests its state %d levels deeper", err.Error(), savedChildLevels)
+	}
+	return nil
+}
+
 // ToJSON is the state as `sce-saved-state` JSON, in the format it is of: the
 // root of the text, with its `format`.
 func (s *SavedState) ToJSON() string {

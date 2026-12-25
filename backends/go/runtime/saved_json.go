@@ -20,8 +20,22 @@ import (
 // value never passes through a float64. A value is a *JSONObject, a []any, a
 // string, a bool, a JSONNumber or nil.
 //
+// A text is read to a stated depth (JSONMaxDepth), judged as each container
+// opens, so no caller has to scan a text before it hands it over (docs/adr/0087,
+// "Amendment (2026-12-25)").
+//
 // Cross-language siblings: `com.sce.runtime.Json` (Kotlin) and
 // `sce_rust_runtime::json` (Rust).
+
+// JSONMaxDepth is the most containers a JSON text nests that any runtime reads:
+// an object or an array that would stand in this many others is refused as it
+// opens. RFC 8259 (section 9) lets a reader set the limit.
+//
+// One number on every runtime, since a state one saves another reads and a
+// delivery one refuses every other refuses: `sce_rust_runtime::json::MAX_DEPTH`,
+// which says why it is this one. The shared cases at the bound and one past it
+// (tests/json_text/payload_refusal.json) hold this runtime to it.
+const JSONMaxDepth = 64
 
 // JSONNumber is a number kept in the spelling it was written in, so no width is
 // lost.
@@ -80,9 +94,24 @@ func jsonMalformed(what string) *JSONError {
 	return &JSONError{message: "not JSON (" + what + ")"}
 }
 
-// ParseJSON reads text as exactly one JSON value, surrounding whitespace aside.
+// jsonTooDeep is why a text that opens a container inside bound others is not
+// read.
+func jsonTooDeep(bound int) *JSONError {
+	return &JSONError{message: fmt.Sprintf("nested deeper than the %d levels a JSON text is read to", bound)}
+}
+
+// ParseJSON reads text as exactly one JSON value, surrounding whitespace aside,
+// of at most JSONMaxDepth containers one inside another.
 func ParseJSON(text string) (any, error) {
-	reader := jsonReader{text: text}
+	return ParseJSONAround(text, 0)
+}
+
+// ParseJSONAround is ParseJSON for a text that holds, above containers below its
+// root, a value another text held at its own root: a trace holds the data of a
+// delivery three below. It is read to JSONMaxDepth and above more, so a value
+// read where it stood is read where it was put.
+func ParseJSONAround(text string, above int) (any, error) {
+	reader := jsonReader{text: text, bound: JSONMaxDepth + above}
 	value, err := reader.readValue()
 	if err != nil {
 		return nil, err
@@ -97,6 +126,8 @@ func ParseJSON(text string) (any, error) {
 type jsonReader struct {
 	text string
 	at   int
+	// open is the containers the reader stands in, and bound the most it does.
+	open, bound int
 }
 
 func (r *jsonReader) atEnd() bool { return r.at >= len(r.text) }
@@ -119,9 +150,9 @@ func (r *jsonReader) readValue() (any, error) {
 	}
 	switch c := r.text[r.at]; {
 	case c == '{':
-		return r.readObject()
+		return r.within(r.readObject)
 	case c == '[':
-		return r.readArray()
+		return r.within(r.readArray)
 	case c == '"':
 		return r.readString()
 	case c == 't':
@@ -135,6 +166,18 @@ func (r *jsonReader) readValue() (any, error) {
 	default:
 		return nil, jsonMalformed(fmt.Sprintf("unexpected '%c'", c))
 	}
+}
+
+// within is the container the reader stands before, read by read: refused where
+// it would stand in more than bound others, before anything of it is read.
+func (r *jsonReader) within(read func() (any, error)) (any, error) {
+	if r.open >= r.bound {
+		return nil, jsonTooDeep(r.bound)
+	}
+	r.open++
+	value, err := read()
+	r.open--
+	return value, err
 }
 
 func (r *jsonReader) readObject() (any, error) {
@@ -352,6 +395,26 @@ func (r *jsonReader) readKeyword(word string, value any) (any, error) {
 	}
 	r.at += len(word)
 	return value, nil
+}
+
+// jsonDepth is how many containers value nests: 0 for a value that is none, 1
+// for an object or an array that holds none, and one more for each inside
+// another.
+func jsonDepth(value any) int {
+	deepest := 0
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			deepest = max(deepest, jsonDepth(item))
+		}
+	case *JSONObject:
+		for _, member := range v.members {
+			deepest = max(deepest, jsonDepth(member))
+		}
+	default:
+		return 0
+	}
+	return 1 + deepest
 }
 
 // WriteJSON is value as compact JSON text. A number is written in the spelling
