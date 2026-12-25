@@ -3,7 +3,7 @@
 
 //! The reference session store: SQLite in WAL mode.
 
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -52,8 +52,12 @@ use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
 };
 
+mod turns;
+
 #[cfg(test)]
 mod tests;
+
+use turns::{Asks, Turn, Turns};
 
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
@@ -587,18 +591,22 @@ const LAYOUT_22: &str = "
 /// version it checks, so that what it read is still what is there when it writes. A deferred
 /// transaction would read first and, when another connection committed in between, fail at its
 /// first write in a way the busy timeout cannot wait out.
+///
+/// The writes of a process take turns at the connection that writes (docs/adr/0248, D2). A call
+/// waits for its turn and for the database's lock as one, no longer than the bound the store was
+/// opened with, and says that it failed then. A renewal of leases takes the next turn, ahead of the
+/// writes that wait.
 pub struct SqliteStore {
     /// The connection every read goes through and no write: SQLite refuses it one.
     reading: Arc<Mutex<Connection>>,
-    /// The connection every write goes through, and what a write reads to decide by.
-    connection: Arc<Mutex<Connection>>,
+    writer: Arc<Writer>,
     /// The machine whose sessions this handle keeps.
     machine: String,
 }
 
 impl SqliteStore {
-    /// How long a call waits for another connection's write to end before it fails, unless the
-    /// store was opened with another bound.
+    /// How long a write waits before it fails, for the writes of its own process before it and for
+    /// another connection's to end, unless the store was opened with another bound.
     pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Open the store in the file at `path`, making it if it does not exist, with
@@ -607,9 +615,9 @@ impl SqliteStore {
         Self::open_with_busy_timeout(path, Self::BUSY_TIMEOUT)
     }
 
-    /// Open the store in the file at `path`, making it if it does not exist; a call that finds the
-    /// database locked by another connection's write waits `busy_timeout` for it to end before it
-    /// fails.
+    /// Open the store in the file at `path`, making it if it does not exist; a write waits
+    /// `busy_timeout` at most before it fails, for the writes of its own process before it and for
+    /// another connection's that holds the database locked.
     ///
     /// Refused when the file cannot be put in WAL mode (a database in memory, or a file system
     /// without the shared memory WAL needs), when it holds a layout this build does not know, and
@@ -651,7 +659,11 @@ impl SqliteStore {
         reading.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
             reading: Arc::new(Mutex::new(reading)),
-            connection: Arc::new(Mutex::new(connection)),
+            writer: Arc::new(Writer {
+                turns: Turns::default(),
+                connection: Mutex::new(connection),
+                bound: busy_timeout,
+            }),
             machine: String::new(),
         })
     }
@@ -662,17 +674,19 @@ impl SqliteStore {
     pub fn of_machine(&self, machine: &str) -> Self {
         Self {
             reading: Arc::clone(&self.reading),
-            connection: Arc::clone(&self.connection),
+            writer: Arc::clone(&self.writer),
             machine: machine.to_string(),
         }
     }
 
-    /// The connection that writes, whatever a thread that panicked while it held it left: nothing,
-    /// since a transaction that is dropped unfinished, as unwinding drops it, is rolled back.
-    fn connection(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// The connection that writes, for one write, at its turn.
+    fn writing(&self) -> Result<Writing<'_>, Failure> {
+        self.writer.take(Asks::Write)
+    }
+
+    /// The connection that writes, for a renewal of leases, at the next turn.
+    fn renewing(&self) -> Result<Writing<'_>, Failure> {
+        self.writer.take(Asks::Renewal)
     }
 
     /// A read, in a transaction of its own on the connection that only reads. It waits for the
@@ -683,6 +697,61 @@ impl SqliteStore {
         end_read(&connection)?;
         connection.execute_batch("BEGIN DEFERRED")?;
         Ok(ReadTransaction(connection))
+    }
+}
+
+/// The connection every write of a process goes through, with what a write reads to decide by, and
+/// the turns the writes take at it.
+struct Writer {
+    turns: Turns,
+    connection: Mutex<Connection>,
+    /// How long a call waits, for its turn and for the database's lock together.
+    bound: Duration,
+}
+
+impl Writer {
+    /// Wait for the turn of a call that asks for `asks`, and leave SQLite what remains of the bound
+    /// to wait for the lock another connection may hold.
+    fn take(&self, asks: Asks) -> Result<Writing<'_>, Failure> {
+        let Some(turn) = self.turns.take(asks, self.bound) else {
+            return Err(Failure::new(format!(
+                "the writes this process asked for before it took all of {:?}, the longest a \
+                 write waits",
+                self.bound
+            )));
+        };
+        // Whatever a thread that panicked while it held the connection left: nothing, since a
+        // transaction that is dropped unfinished, as unwinding drops it, is rolled back.
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        connection.busy_timeout(turn.left())?;
+        Ok(Writing {
+            connection,
+            _turn: turn,
+        })
+    }
+}
+
+/// The connection that writes, for as long as a call has its turn at it.
+struct Writing<'a> {
+    // Let go of before the turn is, so that the next call finds it free.
+    connection: MutexGuard<'a, Connection>,
+    _turn: Turn<'a>,
+}
+
+impl Deref for Writing<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+
+impl DerefMut for Writing<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 }
 
@@ -824,7 +893,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let written = write_in(&transaction, &self.machine, key, write)?;
         transaction.commit()?;
@@ -835,7 +904,7 @@ impl SessionStore for SqliteStore {
     /// back to its savepoint, and the others are kept. The commit syncs the log once
     /// (`synchronous=FULL`), so the batch is durable as a whole when this returns.
     fn write_many(&self, batch: &[Batched<'_>]) -> Result<Vec<Decided>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let mut transaction = begin(&mut connection)?;
         let mut decided = Vec::with_capacity(batch.len());
         for item in batch {
@@ -917,7 +986,7 @@ impl SessionStore for SqliteStore {
         ttl_ms: u64,
         now_ms: u64,
     ) -> Result<Lease, AcquireError> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         rules::admit_acquire(
             holding(&transaction, &self.machine, key)?.as_ref(),
@@ -945,7 +1014,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError> {
-        let mut connection = self.connection();
+        let mut connection = self.renewing()?;
         let transaction = begin(&mut connection)?;
         rules::admit_renew(
             holding(&transaction, &self.machine, key)?.as_ref(),
@@ -963,7 +1032,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         rules::admit_release(holding(&transaction, &self.machine, key)?.as_ref(), fence)?;
         transaction
@@ -974,7 +1043,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let appended = append_in(&transaction, &self.machine, appends, now_ms)?;
         transaction.commit()?;
@@ -987,7 +1056,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn open_outbox(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<Outbox, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         transaction
             .prepare_cached(
@@ -1007,7 +1076,7 @@ impl SessionStore for SqliteStore {
         through: u64,
         now_ms: u64,
     ) -> Result<u64, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let removed = acknowledge_in(&transaction, client, incarnation, through, now_ms)?;
         transaction.commit()?;
@@ -1015,7 +1084,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let old = {
@@ -1133,7 +1202,7 @@ impl SessionStore for SqliteStore {
         held: &[u8],
         envelope: &[u8],
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -1152,7 +1221,7 @@ impl SessionStore for SqliteStore {
         held: &[u8],
         envelope: &[u8],
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -1725,7 +1794,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn insert(&self, row: &KeyRow, generation: Option<&str>) -> Result<KeyRow, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(generation) = generation {
             let made: Option<String> = transaction
@@ -1765,7 +1834,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn retire(&self, id: &str) -> Result<Option<bool>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let Some(held) = key_of(&transaction, id)? else {
             return Ok(None);
@@ -1778,7 +1847,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn rewrap(&self, id: &str, wrapped: &[u8]) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached("UPDATE keys SET wrapped = ?2 WHERE id = ?1")?
@@ -1793,7 +1862,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn keep_naming_key(&self, wrapped: &[u8]) -> Result<Vec<u8>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(held) = naming_key_of(&transaction)? {
             return Ok(held);
@@ -1806,7 +1875,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn rewrap_naming_key(&self, wrapped: &[u8]) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached("UPDATE key_naming SET wrapped = ?1 WHERE id = 0")?
@@ -1883,7 +1952,7 @@ impl PinStore for SqliteStore {
     }
 
     fn pin(&self, name: &str, pin: &[u8]) -> Result<Vec<u8>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(held) = pin_of(&transaction, name)? {
             return Ok(held);
@@ -1909,7 +1978,7 @@ impl PinStore for SqliteStore {
     }
 
     fn repin(&self, name: &str, held: &[u8], pin: &[u8]) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -1921,7 +1990,7 @@ impl PinStore for SqliteStore {
     }
 
     fn unpin(&self, name: &str) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let removed = transaction
             .prepare_cached("DELETE FROM credential_pins WHERE name = ?1")?
@@ -1938,7 +2007,7 @@ impl TokenStore for SqliteStore {
     }
 
     fn issue(&self, row: &TokenRow) -> Result<TokenRow, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(held) = token_of(&transaction, &row.digest)? {
             return Ok(held);
@@ -1979,7 +2048,7 @@ impl TokenStore for SqliteStore {
     }
 
     fn reseal(&self, digest: &Digest, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -1993,7 +2062,7 @@ impl TokenStore for SqliteStore {
 
 impl CredentialStore for SqliteStore {
     fn revoke(&self, name: &str) -> Result<Revoked, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let tokens = transaction
             .prepare_cached(
@@ -2123,7 +2192,7 @@ impl ExchangeStore for SqliteStore {
         identity: &OperationIdentity<'_>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(held) = kept_request_of(&transaction, identity)? {
             return Ok(Keeping::Held(held));
@@ -2199,7 +2268,7 @@ impl ExchangeStore for SqliteStore {
         held: &[u8],
         request: &[u8],
     ) -> Result<bool, Failure> {
-        let connection = self.connection();
+        let connection = self.writing()?;
         let changed = match identity {
             OperationIdentity::Invocation(identity) => connection
                 .prepare_cached(
@@ -2429,7 +2498,7 @@ fn request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptRequest> {
 /// not take a generation it had.
 impl OutboundCredentialStore for SqliteStore {
     fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let generation = next_number(&transaction)?;
         transaction
@@ -2454,7 +2523,7 @@ impl OutboundCredentialStore for SqliteStore {
         read: u64,
         write: &OutboundWrite,
     ) -> Result<OutboundWritten, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         match outbound_credential_of(&transaction, name)? {
             None => return Ok(OutboundWritten::Gone),
@@ -2480,7 +2549,7 @@ impl OutboundCredentialStore for SqliteStore {
 
     fn remove_outbound(&self, name: &str) -> Result<bool, Failure> {
         let removed = self
-            .connection()
+            .writing()?
             .prepare_cached("DELETE FROM outbound_credentials WHERE name = ?1")?
             .execute((name,))?;
         Ok(removed == 1)
@@ -2514,7 +2583,7 @@ impl OutboundCredentialStore for SqliteStore {
 
     fn reseal_outbound(&self, name: &str, held: &[u8], secrets: &[u8]) -> Result<bool, Failure> {
         let changed = self
-            .connection()
+            .writing()?
             .prepare_cached(
                 "UPDATE outbound_credentials SET secrets = ?3 WHERE name = ?1 AND secrets = ?2",
             )?
@@ -2559,7 +2628,7 @@ impl MembershipStore for SqliteStore {
         ttl_ms: u64,
         now_ms: u64,
     ) -> Result<Offered, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(offer) = offer_of(&transaction, member)?
             .filter(|offer| judge::offers_again(Some(offer), nonce, joining, now_ms))
@@ -2598,7 +2667,7 @@ impl MembershipStore for SqliteStore {
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let held = member_of(&transaction, member)?;
         let offered = offer_of(&transaction, member)?;
@@ -2646,7 +2715,7 @@ impl MembershipStore for SqliteStore {
     }
 
     fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let ended = {
@@ -2679,7 +2748,7 @@ impl MembershipStore for SqliteStore {
     }
 
     fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         // The names a revocation may end: every member of the person, found by the index of
         // persons, or the one member it names. Each is then judged by the rule every store reads.
@@ -2725,7 +2794,7 @@ impl MembershipStore for SqliteStore {
         until_ms: u64,
         now_ms: u64,
     ) -> Result<Renewal, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let (renewal, renewed) = judge::renew(
             member_of(&transaction, member)?.as_ref(),
@@ -2773,7 +2842,7 @@ impl MembershipStore for SqliteStore {
         held: &[u8],
         sealed: &[u8],
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let replaced = transaction
             .prepare_cached(
@@ -2793,7 +2862,7 @@ impl KvStore for SqliteStore {
     }
 
     fn put(&self, key: &str, value: &[u8], quota: Option<u64>) -> Result<Put, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let replaced = value_of(&transaction, key)?.is_some();
         if values_over_quota(&transaction, replaced, quota)? {
@@ -2812,7 +2881,7 @@ impl KvStore for SqliteStore {
         quota: Option<u64>,
         identity: Option<&Identity<'_>>,
     ) -> Result<PutIf, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(identity) = identity {
             if let Some(first) = first_result_of(&transaction, identity)? {
@@ -2838,7 +2907,7 @@ impl KvStore for SqliteStore {
     }
 
     fn delete(&self, key: &str) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let removed = transaction
             .prepare_cached("DELETE FROM kv_values WHERE key = ?1")?
@@ -2911,7 +2980,7 @@ impl KvStore for SqliteStore {
     }
 
     fn keep_first(&self, identity: &Identity<'_>, result: &PutIf) -> Result<PutIf, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(first) = first_result_of(&transaction, identity)? {
             return Ok(first);
@@ -2922,7 +2991,7 @@ impl KvStore for SqliteStore {
     }
 
     fn reseal(&self, key: &str, held: &[u8], value: &[u8]) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached("UPDATE kv_values SET value = ?3 WHERE key = ?1 AND value = ?2")?
@@ -2998,7 +3067,7 @@ impl AuditStore for SqliteStore {
         checkpoint: Option<&[u8]>,
         identity: Option<&Identity<'_>>,
     ) -> Result<AuditAppend, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if let Some(identity) = identity {
             if let Some(sequence) = audit_first_of(&transaction, identity)? {
@@ -3053,7 +3122,7 @@ impl AuditStore for SqliteStore {
     }
 
     fn audit_checkpoint(&self, checkpoint: &AuditCheckpoint) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let kept = transaction
             .prepare_cached(
@@ -3131,7 +3200,7 @@ impl AuditStore for SqliteStore {
     }
 
     fn audit_drop_through(&self, stream: &str, through: u64) -> Result<u64, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let anchored: i64 = transaction
             .prepare_cached(
@@ -3192,7 +3261,7 @@ impl AuditStore for SqliteStore {
         held: &[u8],
         entry: &[u8],
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -3211,7 +3280,7 @@ impl AuditStore for SqliteStore {
         held: &[u8],
         signature: &[u8],
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -3576,7 +3645,7 @@ impl JournalStore for SqliteStore {
         };
         // Before the transaction, so a refused observation takes no lock.
         observed.admitted()?;
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let observation = observed_in(&transaction, &observed, now_ms)?;
         if let Observation::Kept { .. } = observation {
@@ -3590,7 +3659,7 @@ impl JournalStore for SqliteStore {
         let Ok(position) = i64::try_from(position) else {
             return Ok(false);
         };
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -3611,7 +3680,7 @@ impl JournalStore for SqliteStore {
     }
 
     fn keep_read(&self, reader: &str, position: u64) -> Result<u64, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let horizon = journal_horizon_of(&transaction)?;
         if position > horizon {
@@ -3688,7 +3757,7 @@ impl QueueStore for SqliteStore {
     }
 
     fn keep_queue_read(&self, queue: Queue<'_>, position: u64) -> Result<u64, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let head = queue_head_of(&transaction, queue)?;
         let horizon = rules::horizon(head.map_or(0, |(issued, _)| issued));
@@ -3756,7 +3825,7 @@ impl QueueStore for SqliteStore {
         let Ok(position) = i64::try_from(position) else {
             return Ok(false);
         };
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let changed = transaction
             .prepare_cached(
@@ -4181,7 +4250,7 @@ impl SubscriptionStore for SqliteStore {
         max_subscriptions: u64,
         now_ms: u64,
     ) -> Result<Subscribing, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let standing = stands_under(&transaction, member, incarnation, now_ms)?;
         let highest = highest_subscription(&transaction, incarnation)?;
@@ -4227,7 +4296,7 @@ impl SubscriptionStore for SqliteStore {
         number: u64,
         now_ms: u64,
     ) -> Result<bool, Failure> {
-        let mut connection = self.connection();
+        let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         if !stands_under(&transaction, member, incarnation, now_ms)? {
             return Ok(false);

@@ -110,9 +110,10 @@ impl Door {
     }
 
     /// An input the bound does not count is put in the inbox: one the pool makes itself (a link's
-    /// readiness, a tick, a wake, a note), at most one per session for each call of the host's, or
-    /// an entry of a followed journal handed past the bound to a session whose envelopes wait for
-    /// the reader, which the reader's window bounds instead (docs/adr/0116, D5).
+    /// readiness, a wake, a note), at most one per session for each call of the host's; a tick, of
+    /// which an inbox holds one at most; or an entry of a followed journal handed past the bound to
+    /// a session whose envelopes wait for the reader, which the reader's window bounds instead
+    /// (docs/adr/0116, D5).
     #[cfg_attr(verus_only, verus_spec(
         requires
             old(self).held < usize::MAX,
@@ -404,8 +405,8 @@ impl KeyLease {
         self.state = Tenure::Lost;
     }
 
-    /// The session was dropped without giving the lease up: the key is another's, or its lease
-    /// ran out.
+    /// The session was dropped without giving the lease up: the key is another's, its lease ran
+    /// out, or the store just failed the write that ended the session and is asked for no other.
     #[cfg_attr(verus_only, verus_spec(
         ensures
             final(self).state is Unheld,

@@ -233,8 +233,8 @@ fn a_fact_is_appended_by_the_write_that_keeps_the_state_that_said_it() {
 fn a_fact_whose_write_failed_is_appended_once_by_the_next() {
     let clock = Clock::new();
     let store = Arc::new(Flaky {
-        inner: MemoryStore::new(),
         failing: AtomicBool::new(true),
+        ..Flaky::default()
     });
     let pool = tellers(Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
     let key = pool

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! A write that waits for another process's write to end holds up no read of its own process
-//! (docs/adr/0248, D1).
+//! A write that waits for another process's write to end holds up nothing else of its own process
+//! (docs/adr/0248, D1 and D2).
 //!
 //! The database's write lock is held by another process, inside a write of its own, until the test
 //! lets it go. A checkpoint of this process waits for it. Meanwhile the session's saved state is
-//! read, and the pool is asked for its health, as a readiness probe asks it. In WAL mode a reader
-//! waits for no writer, so neither has anything to wait for.
+//! read, the pool is asked for its health, as a readiness probe asks it, and a lease comes due for
+//! renewal. In WAL mode a reader waits for no writer, so the read and the probe have nothing to
+//! wait for; the renewal is a write and may fail, but in the time one call waits and no more.
 
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::path::Path;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolError};
 use sce_rust_session_store::{
     AtPosition, Fact, FactData, Failure, Journal, SessionStore, SqliteStore, Write, LATEST_MOMENT,
 };
@@ -34,6 +35,12 @@ const WAIT: Duration = Duration::from_secs(3);
 /// is given where its deployment says nothing (the default `timeoutSeconds` of a Kubernetes probe).
 /// One that takes longer is counted as failed, and a server that is well is sent nothing.
 const READ_WITHIN: Duration = Duration::from_secs(1);
+
+/// The most a renewal may take to say that it failed: the wait the store states for a call, and a
+/// second for the machine. A lease of 15 s renewed every 5 s has 10 s left when its renewal comes
+/// due, and a call of a deployment's store waits 5 s: one that fails in its own wait leaves the time
+/// of another, and one that first waits as long for a write of its own process leaves none.
+const RENEWED_WITHIN: Duration = Duration::from_secs(4);
 
 /// How long the write that waits is given to begin. Were it to take longer, the calls after it
 /// would find the store free of it, and the test would pass for that; it never fails for it.
@@ -106,7 +113,10 @@ impl Holder {
     /// Start it on the store in `file`, and wait until it holds the lock.
     fn start(file: &Path) -> Self {
         let mut child = Command::new(std::env::current_exe().expect("this test's program"))
-            .args(["--exact", "a_write_that_waits_holds_up_no_read"])
+            .args([
+                "--exact",
+                "a_write_that_waits_holds_up_no_read_and_no_renewal",
+            ])
             .env(HELD, file)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -144,12 +154,13 @@ fn timed<T>(call: impl FnOnce() -> T) -> (T, Duration) {
     (answered, asked.elapsed())
 }
 
-/// The read answers what the last durable write kept, and the probe that the store is reachable, both
-/// within [`READ_WITHIN`]; and once the other process is done, the write is made and the client is
-/// answered. Red while the reads and the writes of one process take turns at one connection, which a
-/// waiting write holds.
+/// The read answers what the last durable write kept, the probe that the store is reachable, both
+/// within [`READ_WITHIN`]; the renewal is refused by nobody and says it failed within
+/// [`RENEWED_WITHIN`], and the lease is kept; and once the other process is done, both writes are
+/// made and the client is answered. Red while the calls of one process take turns at one connection
+/// that a waiting write holds.
 #[test]
-fn a_write_that_waits_holds_up_no_read() {
+fn a_write_that_waits_holds_up_no_read_and_no_renewal() {
     if let Ok(file) = std::env::var(HELD) {
         hold(&file);
     }
@@ -163,7 +174,8 @@ fn a_write_that_waits_holds_up_no_read() {
         PoolConfig {
             owner: "server".to_string(),
             lease_ttl_ms: 60_000,
-            renew_every_ms: 20_000,
+            // Due whenever it is asked for.
+            renew_every_ms: 1,
         },
         Ledgers::default(),
         Arc::clone(&store) as Arc<dyn SessionStore>,
@@ -189,30 +201,43 @@ fn a_write_that_waits_holds_up_no_read() {
 
     let other = Holder::start(&scratch.store());
     let key = asked();
-    let ((read, read_in), (health, probed_in)) = thread::scope(|scope| {
+    let ((read, read_in), (health, probed_in), (lost, renewed_in)) = thread::scope(|scope| {
         scope.spawn(|| pool.run(&key));
         thread::sleep(BEGUN);
         let read = scope.spawn(|| timed(|| store.get(&key)));
         let probe = scope.spawn(|| timed(|| pool.health()));
+        let renewal = scope.spawn(|| timed(|| pool.renew_leases()));
         (
             read.join().expect("the read"),
             probe.join().expect("the probe"),
+            renewal.join().expect("the renewal"),
         )
     });
 
     assert_eq!(read.expect("a read waits for no writer"), Some(kept));
     assert!(health.store_reachable, "{health:?}");
-    let late: Vec<String> = [("a read", read_in), ("the readiness probe", probed_in)]
-        .into_iter()
-        .filter(|(_, took)| *took > READ_WITHIN)
-        .map(|(what, took)| format!("{what} took {took:?}, over {READ_WITHIN:?}"))
-        .collect();
+    assert!(lost.is_empty(), "no other process holds {lost:?}");
+    let errors = pool.take_errors();
+    assert!(
+        errors
+            .iter()
+            .all(|error| matches!(error, PoolError::Store { key: Some(of), .. } if *of == key)),
+        "{errors:?}"
+    );
+    let late: Vec<String> = [
+        ("a read", read_in, READ_WITHIN),
+        ("the readiness probe", probed_in, READ_WITHIN),
+        ("a renewal", renewed_in, RENEWED_WITHIN),
+    ]
+    .into_iter()
+    .filter(|(_, took, within)| took > within)
+    .map(|(what, took, within)| format!("{what} took {took:?}, over {within:?}"))
+    .collect();
     assert!(late.is_empty(), "{}", late.join("; "));
 
     other.let_go();
-    // The checkpoint that waited failed, and is made by the next run.
-    pool.take_errors();
     pool.run(&key);
+    assert!(pool.renew_leases().is_empty());
     let errors = pool.take_errors();
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(recording.take().len(), 1, "the second request is answered");

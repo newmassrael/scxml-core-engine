@@ -610,7 +610,9 @@ pub enum Lost {
 }
 
 /// A store that could not do what it was asked: its medium failed, or it was given what it cannot
-/// keep. Nothing was written.
+/// keep. What it was asked is done whole or not at all, and one that failed as its commit was being
+/// made durable may have been done: a write made again over the version the first was made over is
+/// then refused, as another process's would be.
 #[derive(Debug)]
 pub struct Failure(Box<dyn Error + Send + Sync>);
 

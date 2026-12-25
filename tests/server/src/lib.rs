@@ -25,8 +25,9 @@
 //!   on one value under `sce-host-kv-put-if`, never pass the limit the document states.
 //! * `two_servers_never_both_write_a_session`: two server processes on one store, one paused past
 //!   its lease, never both write a session.
-//! * `a_write_that_waits_holds_up_no_read` (docs/adr/0248, D1): while a write of a pool waits for
-//!   another process's to end, a read and the readiness check answer at once.
+//! * `a_write_that_waits_holds_up_no_read_and_no_renewal` (docs/adr/0248, D1 and D2): while a write
+//!   of a pool waits for another process's to end, a read and the readiness check answer at once, and
+//!   a renewal of leases waits no longer than any one call does.
 //! * `a_durable_outbox_survives_a_killed_server` (docs/adr/0109, D10): a client whose binding is
 //!   durable reads its outbox by polls, goes away for a while and loses responses, while the
 //!   server is killed at points of the commit that appends to the outbox, of an acknowledgement

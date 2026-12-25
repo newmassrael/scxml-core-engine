@@ -38,7 +38,7 @@ fn a_read_waits_for_no_write() {
         let writer =
             scope.spawn(|| SessionStore::put(&store, "k", b"after", None, version, lease.fence));
         // The write holds the connection it is made on from before it waits for the lock.
-        while store.connection.try_lock().is_ok() {
+        while store.writer.connection.try_lock().is_ok() {
             std::thread::yield_now();
         }
         let read = SessionStore::get(&store, "k")
@@ -58,6 +58,40 @@ fn a_read_waits_for_no_write() {
             "a read begun after a write answered sees it"
         );
     });
+}
+
+/// Three writes at once while another process holds the write lock: each says that it failed within
+/// the one bound it was given. Red if what it waited for the writes before it is not counted: the
+/// last would wait three bounds.
+#[test]
+fn a_write_waits_once_however_many_wait_before_it() {
+    const BOUND: Duration = Duration::from_secs(1);
+    let scratch = Scratch::new("one-bound");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), BOUND).expect("the store");
+    let mut other = Connection::open(scratch.database()).expect("another process's connection");
+    let _holding = begin(&mut other).expect("the write lock");
+
+    let waited = std::thread::scope(|scope| {
+        let write = |key: &'static str| {
+            let store = &store;
+            scope.spawn(move || {
+                let asked = std::time::Instant::now();
+                let refused = store
+                    .acquire(key, "a", 1_000, 0)
+                    .expect_err("a locked store");
+                assert!(matches!(refused, AcquireError::Failed(_)), "{refused:?}");
+                asked.elapsed()
+            })
+        };
+        // All three are asked for before the first is waited for.
+        ["a", "b", "c"]
+            .map(write)
+            .map(|write| write.join().expect("no panic"))
+    });
+    assert!(
+        waited.iter().all(|waited| *waited < BOUND * 2),
+        "{waited:?} for a bound of {BOUND:?}"
+    );
 }
 
 /// A read is of one commit however many statements it makes: one made in between, by another
