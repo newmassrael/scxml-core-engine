@@ -3,13 +3,14 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-test-run-frame.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE test run frame (wire schema v1)",
-  "description": "One frame of the protocol sce-test-run.v1 (docs/adr/0247): one line a test suite's executable writes on its standard output while a test manager, the process that started it, reads. The place of the operations TCI's test management interface has the executable call (ETSI ES 201 873-6). The other direction, one line the manager writes on the executable's standard input, is schemas/sce-test-run-request.v1.schema.json. A frame is one JSON object on one line of UTF-8 ended by a line feed, written in the JSON Canonicalization Scheme (RFC 8785); it holds no number, a count, an instant and every integer of a value being the text of their decimal digits, as in the test log. The first frame is `hello`, written before anything is read, and the last is `end`; between them a `describe` has one `suite`, a `check` nothing, and a `run` one `started` and then the records and the crossings of the run in the order the run made them, or nothing where the test case never started. That order, and that the counts of the `end` are the counts of the frames, are what a reader checks and this schema, which is of one line, cannot state. A reader concludes what the `end` frame says only where the stream is whole and the process then ended by itself with exit status 0; every other case is a failure of the test system, and none is a verdict. The set of kinds is closed for a version: a line of another kind is no frame of it. A member a reader does not know is ignored. The form of `hello` is the same in every version. A `record` holds one record of schemas/sce-test-log.v1.schema.json and a `crossing` one message of schemas/sce-test-trace.v1.schema.json, each unchanged. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "description": "One frame of the protocol sce-test-run.v1 (docs/adr/0247): one line a test suite's executable writes on its standard output while a test manager, the process that started it, reads. The place of the operations TCI's test management interface has the executable call (ETSI ES 201 873-6). The other direction, one line the manager writes on the executable's standard input, is schemas/sce-test-run-request.v1.schema.json. A frame is one JSON object on one line of UTF-8 ended by a line feed, written in the JSON Canonicalization Scheme (RFC 8785); it holds no number, a count, an instant and every integer of a value being the text of their decimal digits, as in the test log. The first frame is `hello`, written before anything is read, and the last is `end`; between them a `describe` has one `suite`, a `check` nothing, and a `run` one `started` and then the records, the crossings and the unsent messages of the run in the order the run made them, or nothing where the test case never started. The `crossing` of a message the test case sent, or the `unsent` in its place, stands directly after the record `message-sent` of that message. That order, and that the counts of the `end` are the counts of the frames, are what a reader checks and this schema, which is of one line, cannot state. A reader concludes what the `end` frame says only where the stream is whole and the process then ended by itself with exit status 0; every other case is a failure of the test system, and none is a verdict. The set of kinds is closed for a version: a line of another kind is no frame of it. A reader ignores a member it does not know, so this schema is the reader's and leaves every object of a frame open; what an executable of this version writes is this file with every object closed, which the test that holds the protocol's exchanges derives from it. The members `hello` has here keep their names and their meaning in every version. A `record` holds one record of schemas/sce-test-log.v1.schema.json, and a `crossing` and an `unsent` one message of schemas/sce-test-trace.v1.schema.json, each unchanged and each closed by its own schema: a member added there is a new version of this protocol. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
     { "$ref": "#/definitions/suite" },
     { "$ref": "#/definitions/started" },
     { "$ref": "#/definitions/record" },
     { "$ref": "#/definitions/crossing" },
+    { "$ref": "#/definitions/unsent" },
     { "$ref": "#/definitions/end" }
   ],
   "definitions": {
@@ -43,7 +44,6 @@
       "description": "The first frame of every exchange, written before the executable reads anything: who it is and which protocols it speaks. A manager that speaks none of them writes no request.",
       "type": "object",
       "required": ["kind", "protocols", "suite", "backend", "generator"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "hello" },
         "protocols": {
@@ -54,10 +54,9 @@
           "items": { "type": "string", "pattern": "^sce-test-run\\.v[1-9][0-9]*$" }
         },
         "suite": {
-          "description": "The test suite: its name; the version its author gave it, absent where the document gives none; and the source-hash of the documents its unit was generated from (docs/adr/0094), which tells two contents apart whatever their versions say.",
+          "description": "The test suite: its name; the version its author gave it, absent and never an empty text where the document gives none; and the source-hash of the documents its unit was generated from (docs/adr/0094), which tells two contents apart whatever their versions say.",
           "type": "object",
           "required": ["name", "source_hash"],
-          "additionalProperties": false,
           "properties": {
             "name": { "$ref": "#/definitions/name" },
             "version": { "type": "string", "minLength": 1 },
@@ -80,7 +79,6 @@
       "description": "The answer of a `describe`: what a world selects, and every value a run may be given.",
       "type": "object",
       "required": ["kind", "features", "module_parameters", "test_cases"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "suite" },
         "features": {
@@ -89,7 +87,6 @@
           "items": {
             "type": "object",
             "required": ["name", "requires"],
-            "additionalProperties": false,
             "properties": {
               "name": { "$ref": "#/definitions/name" },
               "requires": { "$ref": "#/definitions/names" }
@@ -113,7 +110,6 @@
       "description": "One module parameter. A parameter with no `default` has to be given a value wherever a test case that reads it is run.",
       "type": "object",
       "required": ["name", "type", "secret"],
-      "additionalProperties": false,
       "properties": {
         "name": { "$ref": "#/definitions/name" },
         "type": { "$ref": "#/definitions/type" },
@@ -139,7 +135,6 @@
         {
           "type": "object",
           "required": ["base"],
-          "additionalProperties": false,
           "properties": {
             "base": { "enum": ["uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "bool"] }
           }
@@ -147,7 +142,6 @@
         {
           "type": "object",
           "required": ["base", "bound"],
-          "additionalProperties": false,
           "properties": {
             "base": { "enum": ["string", "bytes"] },
             "bound": {
@@ -159,7 +153,6 @@
         {
           "type": "object",
           "required": ["base", "name", "variants"],
-          "additionalProperties": false,
           "properties": {
             "base": { "const": "enum" },
             "name": { "$ref": "#/definitions/name" },
@@ -182,9 +175,13 @@
       "description": "One test case: whether the world of the request selects it, the time limit the suite gives it, and the module parameters it reads.",
       "type": "object",
       "required": ["name", "selected", "module_parameters", "test_bed_values"],
-      "additionalProperties": false,
       "properties": {
         "name": { "$ref": "#/definitions/name" },
+        "description": {
+          "description": "What the test case is to show, in one sentence for a person: its test purpose, as ISO/IEC 9646 calls it. Absent where its document says nothing.",
+          "type": "string",
+          "minLength": 1
+        },
         "selected": { "type": "boolean" },
         "guard_us": {
           "description": "The guard of the test case in microseconds of its run's clock, absent where the suite gives none.",
@@ -201,38 +198,61 @@
       }
     },
     "started": {
-      "description": "The values are judged, the system adapter is ready and the test case starts. A `run` whose stream has no `started` started nothing.",
-      "type": "object",
-      "required": ["kind", "test_case", "clock"],
-      "additionalProperties": false,
-      "properties": {
-        "kind": { "const": "started" },
-        "test_case": { "$ref": "#/definitions/name" },
-        "clock": {
-          "description": "What moves NOW: `real`, the clock of the machine the run is on, so the run waits for no reader; or `virtual`, the run itself, so an instant says nothing of how long the run took.",
-          "enum": ["real", "virtual"]
+      "description": "The values are judged, the system adapter is ready and the clock of the run has started. A `run` whose stream has no `started` started nothing. `clock` says what moves NOW.",
+      "oneOf": [
+        {
+          "description": "The clock of the machine the run is on, so the run waits for no reader.",
+          "type": "object",
+          "required": ["kind", "test_case", "clock", "utc_us"],
+          "properties": {
+            "kind": { "const": "started" },
+            "test_case": { "$ref": "#/definitions/name" },
+            "clock": { "const": "real" },
+            "utc_us": {
+              "description": "The UTC at which NOW was 0, read by the owner of the run's clock directly after that clock: microseconds since 1970-01-01T00:00:00Z as POSIX time counts them, without leap seconds. Added to an `at` of the run it is that instant by the wall clock of the machine the run is on, as long as nobody set that clock during the run.",
+              "$ref": "#/definitions/count"
+            }
+          }
+        },
+        {
+          "description": "The run itself, so an instant says nothing of how long the run took, nor of when it was: there is no `utc_us`.",
+          "type": "object",
+          "required": ["kind", "test_case", "clock"],
+          "properties": {
+            "kind": { "const": "started" },
+            "test_case": { "$ref": "#/definitions/name" },
+            "clock": { "const": "virtual" }
+          },
+          "not": { "required": ["utc_us"] }
         }
-      }
+      ]
     },
     "record": {
       "description": "One record of the test log, as the run writes it.",
       "type": "object",
       "required": ["kind", "record"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "record" },
         "record": { "$ref": "sce-test-log.v1.schema.json#/definitions/record" }
       }
     },
     "crossing": {
-      "description": "One message that crossed the system adapter, as the recorder of the run holds it: an input as the run takes it, an output as the run hands it to the adapter.",
+      "description": "One message that crossed the system adapter, as the recorder of the run holds it: an input as the run takes it, an output once the adapter has taken it.",
       "type": "object",
       "required": ["kind", "direction", "crossing"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "crossing" },
         "direction": { "enum": ["input", "output"] },
         "crossing": { "$ref": "sce-test-trace.v1.schema.json#/definitions/message" }
+      }
+    },
+    "unsent": {
+      "description": "One message the test case sent to a system port that the system adapter did not take: the one its send answered with a failure, or one after it, which the run handed to no adapter. It stands where the `crossing` of the message would, holds it as it would have crossed, and is in no trace. Its run ends `failed`.",
+      "type": "object",
+      "required": ["kind", "unsent"],
+      "properties": {
+        "kind": { "const": "unsent" },
+        "unsent": { "$ref": "sce-test-trace.v1.schema.json#/definitions/message" }
       }
     },
     "end": {
@@ -250,7 +270,6 @@
       "description": "A `describe` was answered: the `suite` frame stands before this one.",
       "type": "object",
       "required": ["kind", "outcome"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "end" },
         "outcome": { "const": "described" }
@@ -260,7 +279,6 @@
       "description": "A `check` found nothing to refuse: a `run` of any of its test cases with the same world and values is not refused.",
       "type": "object",
       "required": ["kind", "outcome"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "end" },
         "outcome": { "const": "accepted" }
@@ -270,7 +288,6 @@
       "description": "The request is refused and nothing was started. Every refusal is here at once: features first, then test cases, then module parameters, each in the suite's order with what the suite does not declare after them by name; or, where the request itself has not the form of its kind, what is wrong with its form, the members of its kind first and then what is no member of it, by name.",
       "type": "object",
       "required": ["kind", "outcome", "refusals"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "end" },
         "outcome": { "const": "refused" },
@@ -287,7 +304,6 @@
         {
           "type": "object",
           "required": ["subject", "name", "reason", "detail"],
-          "additionalProperties": false,
           "properties": {
             "subject": { "const": "request" },
             "name": { "description": "The member of the request.", "$ref": "#/definitions/name" },
@@ -298,7 +314,6 @@
         {
           "type": "object",
           "required": ["subject", "name", "reason", "detail"],
-          "additionalProperties": false,
           "properties": {
             "subject": { "const": "feature" },
             "name": { "$ref": "#/definitions/name" },
@@ -309,7 +324,6 @@
         {
           "type": "object",
           "required": ["subject", "name", "reason", "detail"],
-          "additionalProperties": false,
           "properties": {
             "subject": { "const": "test-case" },
             "name": { "$ref": "#/definitions/name" },
@@ -320,7 +334,6 @@
         {
           "type": "object",
           "required": ["subject", "name", "reason", "detail"],
-          "additionalProperties": false,
           "properties": {
             "subject": { "const": "module-parameter" },
             "name": { "$ref": "#/definitions/name" },
@@ -338,19 +351,18 @@
         {
           "type": "object",
           "required": ["kind", "outcome", "verdict", "records", "crossings"],
-          "additionalProperties": false,
           "properties": {
             "kind": { "const": "end" },
             "outcome": { "const": "verdict" },
             "verdict": { "enum": ["none", "pass", "inconc", "fail"] },
             "records": { "$ref": "#/definitions/count" },
             "crossings": { "$ref": "#/definitions/count" }
-          }
+          },
+          "not": { "required": ["error"] }
         },
         {
           "type": "object",
           "required": ["kind", "outcome", "verdict", "error", "records", "crossings"],
-          "additionalProperties": false,
           "properties": {
             "kind": { "const": "end" },
             "outcome": { "const": "verdict" },
@@ -358,7 +370,6 @@
             "error": {
               "type": "object",
               "required": ["cause", "detail"],
-              "additionalProperties": false,
               "properties": {
                 "cause": {
                   "description": "A dynamic error of the test case, a codec failure among them; the guard; or a test case that can never end.",
@@ -374,25 +385,24 @@
       ]
     },
     "failed": {
-      "description": "The test system failed, so the test case has no verdict. `at` is NOW where the run stood, absent where the test case never started; `lost` counts the records and the crossings the run made after the frames it wrote.",
+      "description": "The test system failed, so the test case has no verdict. `at` is NOW where the run stood, absent where the test case never started; `unsent` counts the `unsent` frames of the stream, so the messages its records say were sent and its crossings do not; `lost` counts the records, the crossings and the unsent messages the run made after the frames it wrote. Where the failure came after the test case ended, as the adapter closed, the last record is still `test-case-ended` with the verdict the test case reached, which is shown and never counted. No `verdict` stands here.",
       "type": "object",
-      "required": ["kind", "outcome", "failure", "records", "crossings", "lost"],
-      "additionalProperties": false,
+      "required": ["kind", "outcome", "failure", "records", "crossings", "unsent", "lost"],
       "properties": {
         "kind": { "const": "end" },
         "outcome": { "const": "failed" },
         "failure": {
           "type": "object",
           "required": ["class", "detail"],
-          "additionalProperties": false,
           "properties": {
             "class": {
-              "description": "Where the failure arose. The first five are the system adapter's to state: it did not reach the upper tester; it lost the upper tester before the test case ended; a link to the system under test cannot be opened; what records the octets failed; any other failure of the adapter. The other five are the runtime's: the executable has no adapter for the test case; the trace to replay is not one of the test case; the manager did not take the frames and their bound was reached; the manager wrote a line that is no stop while the test case ran; the program met a fault of its own.",
+              "description": "Where the failure arose. The first six are the system adapter's to state: it did not reach the upper tester; it lost the upper tester before the test case ended; a link to the system under test cannot be opened; what records the octets failed; it lost some of what it was to observe, so that what the run did not see may have happened; any other failure of the adapter. The other five are the runtime's: the executable has no adapter for the test case; the trace to replay is not one of the test case; the manager did not take the frames and their bound was reached; the manager wrote a line that is no stop while the test case ran; the program met a fault of its own.",
               "enum": [
                 "upper-tester-unreachable",
                 "upper-tester-lost",
                 "test-link-unavailable",
                 "recorder-failed",
+                "observation-incomplete",
                 "adapter-failed",
                 "adapter-missing",
                 "trace-unfit",
@@ -411,14 +421,15 @@
         "at": { "$ref": "#/definitions/count" },
         "records": { "$ref": "#/definitions/count" },
         "crossings": { "$ref": "#/definitions/count" },
+        "unsent": { "$ref": "#/definitions/count" },
         "lost": { "$ref": "#/definitions/count" }
-      }
+      },
+      "not": { "required": ["verdict"] }
     },
     "stopped": {
-      "description": "The run was stopped from outside before its test case ended, so the test case has no verdict. `by` says how the stop was asked: a `stop` line, or the end of the executable's standard input, which is also what a manager that died leaves.",
+      "description": "The run was stopped from outside before its test case ended, so the test case has no verdict. `by` says how the stop was asked: a `stop` line, or the end of the executable's standard input, which is also what a manager that died leaves. No `verdict` stands here.",
       "type": "object",
       "required": ["kind", "outcome", "by", "records", "crossings", "lost"],
-      "additionalProperties": false,
       "properties": {
         "kind": { "const": "end" },
         "outcome": { "const": "stopped" },
@@ -427,7 +438,8 @@
         "records": { "$ref": "#/definitions/count" },
         "crossings": { "$ref": "#/definitions/count" },
         "lost": { "$ref": "#/definitions/count" }
-      }
+      },
+      "not": { "required": ["verdict"] }
     }
   }
 }

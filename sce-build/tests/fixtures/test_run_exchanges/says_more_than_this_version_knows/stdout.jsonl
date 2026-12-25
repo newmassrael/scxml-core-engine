@@ -1,0 +1,15 @@
+{"backend":"rust","capabilities":["pause"],"generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a","title":"The suite of the runtime"}}
+{"clock":"virtual","kind":"started","seed":"7","test_case":"answers_the_job"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"},"thread":"1"}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"param_asker"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_request","value":{"job":"7"}}}
+{"crossing":{"at":"0","port":"sut","type":"job_request","value":{"job":"7"}},"direction":"output","kind":"crossing","link":"1"}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"1000000","kind":"timer-started","timer":"deadline"}}
+{"crossing":{"at":"500","port":"sut","type":"job_reply","value":{"code":"0","job":"7"}},"direction":"input","kind":"crossing"}
+{"kind":"record","record":{"at":"500","component":"mtc","kind":"message-detected","port":"sut","type":"job_reply","value":{"code":"0","job":"7"}}}
+{"kind":"record","record":{"at":"500","component":"mtc","kind":"message-received","port":"sut","type":"job_reply","value":{"code":"0","job":"7"}}}
+{"kind":"record","record":{"at":"500","component":"mtc","kind":"timer-stopped","timer":"deadline"}}
+{"kind":"record","record":{"at":"500","component":"mtc","kind":"verdict-set","verdict":"pass"}}
+{"kind":"record","record":{"at":"500","component":"mtc","kind":"component-done","verdict":"pass"}}
+{"kind":"record","record":{"at":"500","kind":"test-case-ended","verdict":"pass"}}
+{"crossings":"2","kind":"end","outcome":"verdict","records":"10","took_us":"812","verdict":"pass"}

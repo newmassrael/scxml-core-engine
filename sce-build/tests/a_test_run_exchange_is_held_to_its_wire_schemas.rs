@@ -15,7 +15,8 @@
 //! - `stdout.jsonl`: what the executable writes, byte for byte, held to
 //!   `schemas/sce-test-run-frame.v1.schema.json` a line at a time. A backend
 //!   writes the same bytes but for `hello`'s `backend`, `generator` and
-//!   `suite.source_hash` and for each `detail`, which is prose;
+//!   `suite.source_hash`, for the `utc_us` of `started` and for each `detail`,
+//!   which is prose;
 //! - `exchange.json`: `says`, what the exchange shows; `suite`; `writer`, a
 //!   `suite`'s program or a `stand-in` that writes these bytes and ends as
 //!   `exit` says, for what no suite's program does; `adapter`, what the system
@@ -64,6 +65,34 @@ fn validator(schema: &Value) -> jsonschema::JSONSchema {
         options.with_document(id.to_string(), referred.clone());
     }
     options.compile(schema).expect("the schema compiles")
+}
+
+/// `schema` with every object it describes closed. The schema of a frame is its
+/// reader's and is open, since a reader ignores a member it does not know
+/// (docs/adr/0247, D2); closed, it is what an executable of this version
+/// writes, so the one file says both. What stands under a `not` describes no
+/// object and is left as it is.
+fn closed(schema: &Value) -> Value {
+    match schema {
+        Value::Object(members) => {
+            let mut object: serde_json::Map<String, Value> = members
+                .iter()
+                .map(|(name, member)| {
+                    let member = match name.as_str() {
+                        "not" => member.clone(),
+                        _ => closed(member),
+                    };
+                    (name.clone(), member)
+                })
+                .collect();
+            if members.get("type") == Some(&json!("object")) {
+                object.entry("additionalProperties").or_insert(json!(false));
+            }
+            Value::Object(object)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(closed).collect()),
+        other => other.clone(),
+    }
 }
 
 fn violations(validator: &jsonschema::JSONSchema, instance: &Value) -> Vec<String> {
@@ -269,11 +298,24 @@ fn names_of_a_frame(frame: &Value) -> Vec<String> {
 /// Every frame an exchange holds is one the schema states, in its one spelling
 /// (RFC 8785), and the exchanges reach every name of a closed list the schema
 /// has (`names_of_the_schema`), so the contract cannot narrow unseen.
+///
+/// The schema closes no object, so a reader that holds a stream to it takes a
+/// member it does not know. A suite's program writes no such member: its frames
+/// are held to the schema closed. The one exchange that has some is written by
+/// a stand-in, for a reader to read. A suite with a version says it in `hello`,
+/// and one without says none.
 #[test]
 fn every_frame_of_the_exchanges_validates_against_the_wire_schema() {
     let schema = parsed(FRAME);
+    assert!(
+        !FRAME.contains("additionalProperties"),
+        "the schema of a frame is its reader's and closes no object"
+    );
+    let written = validator(&closed(&schema));
     let validator = validator(&schema);
     let mut reached = BTreeSet::new();
+    let mut says_more = BTreeSet::new();
+    let mut says_a_version = BTreeSet::new();
     for exchange in exchanges() {
         for (line, frame) in exchange.stdout.iter().zip(exchange.frames(&validator)) {
             let Some(frame) = frame else { continue };
@@ -285,6 +327,18 @@ fn every_frame_of_the_exchanges_validates_against_the_wire_schema() {
                 "{}: a frame is written in its canonical text",
                 exchange.name
             );
+            let more = violations(&written, &frame);
+            if !more.is_empty() {
+                assert_eq!(
+                    exchange.index["writer"], "stand-in",
+                    "{}: {more:?}",
+                    exchange.name
+                );
+                says_more.insert(exchange.name.clone());
+            }
+            if frame["kind"] == "hello" {
+                says_a_version.insert(frame["suite"].get("version").is_some());
+            }
             reached.extend(names_of_a_frame(&frame));
         }
     }
@@ -293,13 +347,21 @@ fn every_frame_of_the_exchanges_validates_against_the_wire_schema() {
         names_of_the_schema(&schema),
         "the exchanges reach every name the schema has"
     );
+    assert_eq!(
+        says_more,
+        BTreeSet::from(["says_more_than_this_version_knows".to_string()])
+    );
+    assert_eq!(says_a_version, BTreeSet::from([false, true]));
 }
 
 /// Every request an exchange holds is one the schema states, but for the lines
-/// the exchange says it refuses, and the exchanges reach every request.
+/// the exchange says it refuses, and the exchanges reach every request. The
+/// schema closes every object: a request with a member its reader does not know
+/// is refused, and not obeyed in part.
 #[test]
 fn every_request_of_the_exchanges_validates_against_the_wire_schema() {
     let schema = parsed(REQUEST);
+    assert_eq!(schema, closed(&schema), "a request has no open object");
     let validator = validator(&schema);
     let mut reached = BTreeSet::new();
     for exchange in exchanges() {
@@ -339,7 +401,8 @@ fn count(frames: &[&Value], kind: &str) -> Value {
 }
 
 /// Whether `between`, the frames between `hello` and `end`, and the counts of
-/// `end` are ones an answer to `request` has.
+/// `end` are ones an answer to `request` has. A count `end` does not state is
+/// of a kind its stream has none of, so a run with an `unsent` ends `failed`.
 fn is_an_answer(request: &str, between: &[&Value], end: &Value) -> bool {
     let kinds: Vec<&str> = between
         .iter()
@@ -348,7 +411,7 @@ fn is_an_answer(request: &str, between: &[&Value], end: &Value) -> bool {
     let ran = match kinds.split_first() {
         Some((&"started", rest)) => rest
             .iter()
-            .all(|kind| matches!(*kind, "record" | "crossing")),
+            .all(|kind| matches!(*kind, "record" | "crossing" | "unsent")),
         _ => false,
     };
     let never_started = kinds.is_empty();
@@ -363,9 +426,17 @@ fn is_an_answer(request: &str, between: &[&Value], end: &Value) -> bool {
         }
         _ => false,
     };
-    let counted = end.get("records").is_none()
-        || (end["records"] == count(between, "record")
-            && end["crossings"] == count(between, "crossing"));
+    let counted = [
+        ("records", "record"),
+        ("crossings", "crossing"),
+        ("unsent", "unsent"),
+    ]
+    .iter()
+    .all(|(member, kind)| {
+        let counted = count(between, kind);
+        end.get(*member)
+            .map_or(counted == json!("0"), |said| *said == counted)
+    });
     has_its_shape && counted
 }
 
@@ -413,17 +484,26 @@ fn concluded(exchange: &Exchange, frames: &[Option<Value>]) -> Value {
 
 /// What each exchange says a manager concludes is what the rule of a reader
 /// gives of its stream and of how its process ended, and what an `end` frame
-/// does not say, a manager never concludes as a verdict. The exchanges reach
-/// every conclusion only a reader can come to.
+/// does not say, a manager never concludes as a verdict: the record of a test
+/// case that ended is none, where the test system failed after it. The
+/// exchanges reach every conclusion only a reader can come to.
 #[test]
 fn no_exchange_concludes_more_than_its_stream_says() {
     let validator = validator(&parsed(FRAME));
     let mut by_the_reader_alone = BTreeSet::new();
+    let mut after_the_end = BTreeSet::new();
     for exchange in exchanges() {
         let frames = exchange.frames(&validator);
         let concludes = concluded(&exchange, &frames);
         assert_eq!(exchange.index["concludes"], concludes, "{}", exchange.name);
+        let ended = frames
+            .iter()
+            .flatten()
+            .any(|frame| frame["record"]["kind"] == "test-case-ended");
         if let Some(failure) = concludes["failure"].as_str() {
+            if ended {
+                after_the_end.insert(failure.to_string());
+            }
             if ONLY_A_READER_SAYS.contains(&failure) {
                 by_the_reader_alone.insert(failure.to_string());
             }
@@ -431,6 +511,64 @@ fn no_exchange_concludes_more_than_its_stream_says() {
     }
     let every: BTreeSet<String> = ONLY_A_READER_SAYS.iter().map(ToString::to_string).collect();
     assert_eq!(by_the_reader_alone, every);
+    assert!(
+        after_the_end.contains("recorder-failed"),
+        "no exchange fails as its adapter closes: {after_the_end:?}"
+    );
+}
+
+/// What a test case sent to a system port is said to have crossed or not to
+/// have been taken, directly after the record of its sending, and nothing
+/// crosses after a message that was not taken (docs/adr/0247, D8): so a trace
+/// put together from a run whose send failed holds what crossed and no more.
+/// It is what a suite's program writes; a stand-in may leave a line out. One
+/// exchange has both, the failure in the middle of its run.
+#[test]
+fn a_sent_message_is_followed_by_what_became_of_it() {
+    let validator = validator(&parsed(FRAME));
+    let mut in_the_middle = BTreeSet::new();
+    for exchange in exchanges() {
+        if exchange.index["writer"] != "suite" {
+            continue;
+        }
+        let frames = exchange.frames(&validator);
+        let (mut crossed, mut untaken) = (false, false);
+        for pair in frames.windows(2) {
+            let [Some(before), Some(frame)] = pair else {
+                continue;
+            };
+            let is_unsent = frame["kind"] == "unsent";
+            crossed |= frame["kind"] == "crossing";
+            if !is_unsent && frame["direction"] != "output" {
+                continue;
+            }
+            let member = if is_unsent { "unsent" } else { "crossing" };
+            let (record, message) = (&before["record"], &frame[member]);
+            assert_eq!(
+                record["kind"], "message-sent",
+                "{}: {message}",
+                exchange.name
+            );
+            assert_eq!(record["at"], message["at"], "{}", exchange.name);
+            assert_eq!(record["type"], message["type"], "{}", exchange.name);
+            if let Some(value) = message.get("value") {
+                assert_eq!(&record["value"], value, "{}", exchange.name);
+            }
+            assert!(
+                is_unsent || !untaken,
+                "{}: {message} crossed after a message that was not taken",
+                exchange.name
+            );
+            untaken |= is_unsent;
+            if untaken && crossed {
+                in_the_middle.insert(exchange.name.clone());
+            }
+        }
+    }
+    assert_eq!(
+        in_the_middle,
+        BTreeSet::from(["cannot_send_in_the_middle_of_a_run".to_string()])
+    );
 }
 
 /// The records of a run that ended with a verdict are its test log and the
@@ -537,6 +675,8 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
     let hello = frame("describes_what_a_person_fills_in", 0);
     let suite = frame("describes_what_a_person_fills_in", 1);
     let started = frame("passes", 1);
+    let live = frame("fails_in_its_adapter", 1);
+    let unsent = frame("fails_in_its_adapter", 5);
     let record = frame("passes", 2);
     let crossing = frame("passes", 5);
     let passed = frame("passes", 14);
@@ -575,6 +715,18 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
             &hello,
             "/suite/source_hash",
             None,
+        ),
+        (
+            "a version that is an empty text",
+            &hello,
+            "/suite/version",
+            Some(json!("")),
+        ),
+        (
+            "a test case with an empty purpose",
+            &suite,
+            "/test_cases/0/description",
+            Some(json!("")),
         ),
         (
             "a secret with a default",
@@ -619,6 +771,19 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
             Some(json!("fast")),
         ),
         ("a start that names no clock", &started, "/clock", None),
+        ("a real clock of no known zero", &live, "/utc_us", None),
+        (
+            "a zero as a date",
+            &live,
+            "/utc_us",
+            Some(json!("2026-12-25T00:00:00Z")),
+        ),
+        (
+            "a wall time of a virtual clock",
+            &started,
+            "/utc_us",
+            Some(json!("1798156800000000")),
+        ),
         (
             "a record the test log does not have",
             &record,
@@ -638,6 +803,7 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
             "/crossing/octets",
             Some(json!("00")),
         ),
+        ("a message not sent that is none", &unsent, "/unsent", None),
         ("an end with no outcome", &passed, "/outcome", None),
         (
             "a verdict in the document's spelling",
@@ -692,6 +858,12 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
             Some(json!("")),
         ),
         ("a failure that hides what it lost", &failed, "/lost", None),
+        (
+            "a failure that hides what it did not send",
+            &failed,
+            "/unsent",
+            None,
+        ),
         (
             "a failure with a verdict",
             &failed,

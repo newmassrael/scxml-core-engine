@@ -1,0 +1,1 @@
+{"parameters":{"access_key":"000102030405060708090A0B0C0D0E0F","device_address":"bench-3"},"protocol":"sce-test-run.v1","request":"run","test_case":"retries_once","world":["retry"]}

@@ -1,0 +1,11 @@
+{
+  "says": "Frames with members this version of the protocol does not have, as a program of a later form of it may write: a reader ignores each and concludes what it would without them.",
+  "suite": "runtime_suite",
+  "writer": "stand-in",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "verdict", "verdict": "pass" }
+}

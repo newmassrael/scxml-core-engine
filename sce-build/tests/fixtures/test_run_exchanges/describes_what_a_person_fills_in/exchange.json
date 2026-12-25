@@ -1,5 +1,5 @@
 {
-  "says": "A suite with a version of its own describes the values a person is asked for: a test-bed address with no default, a secret, a value of an enum and a limit, each with the words its document gives it, and a test case the world does not select.",
+  "says": "A suite with a version of its own describes the values a person is asked for: a test-bed address with no default, a secret, a value of an enum and a limit, each with the words its document gives it; a test case with its purpose, and one with none, which the world does not select.",
   "suite": "bench_suite",
   "writer": "suite",
   "adapter": "none",

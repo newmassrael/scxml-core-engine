@@ -1,5 +1,5 @@
 {"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}
-{"clock":"real","kind":"started","test_case":"answers_the_job"}
+{"clock":"real","kind":"started","test_case":"answers_the_job","utc_us":"1798156800000000"}
 {"kind":"record","record":{"at":"0","kind":"test-case-started"}}
 {"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"param_asker"}}
 {"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_request","value":{"job":"7"}}}
@@ -12,4 +12,4 @@
 {"kind":"record","record":{"at":"500","component":"mtc","kind":"verdict-set","verdict":"pass"}}
 {"kind":"record","record":{"at":"500","component":"mtc","kind":"component-done","verdict":"pass"}}
 {"kind":"record","record":{"at":"500","kind":"test-case-ended","verdict":"pass"}}
-{"at":"500","crossings":"2","failure":{"class":"recorder-failed","detail":"the capture ended before it was written out"},"kind":"end","lost":"0","outcome":"failed","records":"10"}
+{"at":"500","crossings":"2","failure":{"class":"recorder-failed","detail":"the capture ended before it was written out"},"kind":"end","lost":"0","outcome":"failed","records":"10","unsent":"0"}

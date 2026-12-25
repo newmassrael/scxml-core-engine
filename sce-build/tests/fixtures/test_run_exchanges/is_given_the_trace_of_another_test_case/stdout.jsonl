@@ -1,2 +1,2 @@
 {"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"runtime_suite","source_hash":"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}
-{"crossings":"0","failure":{"class":"trace-unfit","detail":"the trace is of the test case serves_a_ptc"},"kind":"end","lost":"0","outcome":"failed","records":"0"}
+{"crossings":"0","failure":{"class":"trace-unfit","detail":"the trace is of the test case serves_a_ptc"},"kind":"end","lost":"0","outcome":"failed","records":"0","unsent":"0"}

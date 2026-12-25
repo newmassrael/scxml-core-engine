@@ -1,0 +1,11 @@
+{
+  "says": "A send fails in the middle of a run, after a message that crossed. The macrostep that sent it runs to its end, so the records hold two messages no adapter took: the one that failed and the one sent after it, which was handed to none. Each is said to be unsent where its crossing would stand, and the trace holds the first message alone.",
+  "suite": "bench_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Takes the first message and hands the run no input until the limit has passed. Returns the failure `adapter-failed` of the system port `sut` from the second send, and is handed nothing more.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "adapter-failed" }
+}

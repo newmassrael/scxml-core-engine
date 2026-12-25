@@ -1,0 +1,11 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"nested_suite","source_hash":"6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f"}}
+{"clock":"real","kind":"started","test_case":"nested_case","utc_us":"1798156800000000"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"nested_tester"}}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"2000000","kind":"timer-started","timer":"limit"}}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"250000","kind":"timer-started","timer":"tick"}}
+{"crossing":{"at":"100000","port":"sut","type":"order_placed","value":{"customer":{"full_name":"Ada","vip":false},"lines":[],"order_id":"1","payment":{"cash":{}}}},"direction":"input","kind":"crossing"}
+{"kind":"record","record":{"at":"100000","component":"mtc","kind":"message-detected","port":"sut","type":"order_placed","value":{"customer":{"full_name":"Ada","vip":false},"lines":[],"order_id":"1","payment":{"cash":{}}}}}
+{"kind":"record","record":{"at":"100000","component":"mtc","kind":"message-received","port":"sut","type":"order_placed","value":{"customer":{"full_name":"Ada","vip":false},"lines":[],"order_id":"1","payment":{"cash":{}}}}}
+{"kind":"record","record":{"at":"100000","component":"mtc","kind":"log","text":"ignored"}}
+{"at":"100000","crossings":"1","failure":{"class":"observation-incomplete","detail":"the buffer of the capture was full and 12 messages were dropped","system_port":"sut"},"kind":"end","lost":"0","outcome":"failed","records":"7","unsent":"0"}

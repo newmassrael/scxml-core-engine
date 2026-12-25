@@ -1,5 +1,5 @@
 {
-  "says": "What records the octets fails as the adapter closes, after the test case ended with `pass`: a failure outranks a verdict, so there is none.",
+  "says": "What records the octets fails as the adapter closes, after the test case ended with `pass`: a failure outranks a verdict, so there is none. The last record still says how the test case ended, which a manager may show and does not count.",
   "suite": "runtime_suite",
   "writer": "suite",
   "adapter": "On the real clock. Takes the request, answers it at 500 as the trace of `answers_the_job` does, and returns the failure `recorder-failed` when it is closed.",

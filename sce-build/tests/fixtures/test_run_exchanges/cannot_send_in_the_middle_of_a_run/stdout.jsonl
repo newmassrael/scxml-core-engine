@@ -1,0 +1,14 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"bench_suite","source_hash":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","version":"1.2.0"}}
+{"clock":"real","kind":"started","test_case":"retries_once","utc_us":"1798156800000000"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"retry_tester"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"mode_request","value":{"attempt":"1"}}}
+{"crossing":{"at":"0","port":"sut","type":"mode_request","value":{"attempt":"1"}},"direction":"output","kind":"crossing"}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"500000","kind":"timer-started","timer":"answer"}}
+{"kind":"record","record":{"at":"500000","component":"mtc","kind":"timer-timed-out","timer":"answer"}}
+{"kind":"record","record":{"at":"500000","component":"mtc","kind":"message-sent","port":"sut","type":"wake_request","value":{"reason":"no answer"}}}
+{"kind":"unsent","unsent":{"at":"500000","port":"sut","type":"wake_request","value":{"reason":"no answer"}}}
+{"kind":"record","record":{"at":"500000","component":"mtc","kind":"message-sent","port":"sut","type":"mode_request","value":{"attempt":"2"}}}
+{"kind":"unsent","unsent":{"at":"500000","port":"sut","type":"mode_request","value":{"attempt":"2"}}}
+{"kind":"record","record":{"at":"500000","component":"mtc","duration_us":"500000","kind":"timer-started","timer":"answer"}}
+{"at":"500000","crossings":"1","failure":{"class":"adapter-failed","detail":"the network interface of the link went down","system_port":"sut"},"kind":"end","lost":"0","outcome":"failed","records":"8","unsent":"2"}

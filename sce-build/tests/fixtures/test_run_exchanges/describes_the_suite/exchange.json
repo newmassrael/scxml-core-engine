@@ -1,5 +1,5 @@
 {
-  "says": "A suite says its features, its module parameters and its test cases, and the manager has closed its end of the input before the answer: nothing runs, so nothing is stopped.",
+  "says": "A suite whose document gives it no version says none, and not an empty text. It says its features, its module parameters and its test cases, and the manager has closed its end of the input before the answer: nothing runs, so nothing is stopped.",
   "suite": "job_suite",
   "writer": "suite",
   "adapter": "none",

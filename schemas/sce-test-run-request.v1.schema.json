@@ -77,7 +77,7 @@
           "$ref": "sce-test-trace.v1.schema.json"
         },
         "buffer_bytes": {
-          "description": "The most bytes of record and crossing frames that may wait for the manager to read them, as the text of its digits. 16777216 where it is left out.",
+          "description": "The most bytes of `record`, `crossing` and `unsent` frames that may wait for the manager to read them, as the text of its digits. 16777216 where it is left out.",
           "type": "string",
           "pattern": "^[1-9][0-9]*$"
         }

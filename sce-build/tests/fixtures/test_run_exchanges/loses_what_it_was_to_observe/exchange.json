@@ -1,0 +1,11 @@
+{
+  "says": "A test case that only observes loses part of what it was to see. From there on it cannot tell a message that never came from one the test bed dropped, so the run ends and there is no verdict.",
+  "suite": "nested_suite",
+  "writer": "suite",
+  "adapter": "On the real clock. Hands the run the first input of the trace of `nested_case` at 100000, and answers its next question with the failure `observation-incomplete` of the system port `sut`.",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "failed", "failure": "observation-incomplete" }
+}

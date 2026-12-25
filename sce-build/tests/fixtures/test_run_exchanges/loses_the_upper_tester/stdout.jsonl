@@ -1,5 +1,5 @@
 {"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"job_suite","source_hash":"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"}}
-{"clock":"real","kind":"started","test_case":"completes_in_time"}
+{"clock":"real","kind":"started","test_case":"completes_in_time","utc_us":"1798156800000000"}
 {"kind":"record","record":{"at":"0","kind":"test-case-started"}}
 {"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"job_tester"}}
 {"kind":"record","record":{"at":"0","component":"mtc","kind":"message-sent","port":"sut","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}}}
@@ -15,4 +15,4 @@
 {"kind":"record","record":{"at":"1000","component":"helper","kind":"message-received","port":"ctl","type":"job_status","value":{"codes":["7"],"count":"1","elapsed_ms":"0","note":"started on time"}}}
 {"kind":"record","record":{"at":"1000","component":"helper","kind":"verdict-set","verdict":"pass"}}
 {"kind":"record","record":{"at":"1000","component":"helper","kind":"component-done","verdict":"pass"}}
-{"at":"1000","crossings":"2","failure":{"class":"upper-tester-lost","detail":"the upper tester closed its connection"},"kind":"end","lost":"0","outcome":"failed","records":"13"}
+{"at":"1000","crossings":"2","failure":{"class":"upper-tester-lost","detail":"the upper tester closed its connection"},"kind":"end","lost":"0","outcome":"failed","records":"13","unsent":"0"}
