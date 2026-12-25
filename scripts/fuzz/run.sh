@@ -9,8 +9,10 @@
 #
 #   scripts/fuzz/run.sh [--seconds N] [target ...]
 #
-# With no target, every target runs for N seconds each (default 60). Each starts from what the target
-# reads when it is true (exported by the `export_seed_corpus` example). What the fuzzer keeps is in
+# With no target, every target runs for N seconds each (default 60); the targets are the binaries the
+# fuzzer's manifest names, and `--help` lists them. A word that is none of them is refused before anything
+# is built. Each starts from what the target reads when it is true (exported by the `export_seed_corpus`
+# example). What the fuzzer keeps is in
 # ${SCE_FUZZ_HOME:-~/.cache/sce-fuzz}/<target>, so a later run continues from it; an input that made a
 # target panic is left in the crate's fuzz/artifacts/<target>/ and the script exits 1.
 #
@@ -20,8 +22,8 @@
 # and a bare `+nightly` is whichever nightly rustup last fetched, so a finding
 # could not be built again on the compiler that made it.
 #
-# Exits 2 when the fuzzer cannot be run as a build of this tree: cargo-fuzz is
-# missing, or the fuzzer does not resolve to the workspace's versions.
+# Exits 2 when it runs nothing: a word it does not know, cargo-fuzz missing, or a
+# fuzzer that does not resolve to the workspace's versions.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,14 +34,47 @@ home="${SCE_FUZZ_HOME:-$HOME/.cache/sce-fuzz}"
 seconds=60
 targets=()
 
+# The targets, one per line, as the seeds and the tests call them: the binaries of
+# the fuzzer's manifest, whose names have a `_` where a target's has a `-`.
+known="$(awk -F'"' '
+    /^\[/ { binary = ($0 == "[[bin]]") }
+    binary && /^name = / { gsub(/_/, "-", $2); print $2 }
+' "$crate/fuzz/Cargo.toml")"
+if [[ -z "$known" ]]; then
+    echo "run.sh: $crate/fuzz/Cargo.toml names no binary, so there is no target to run" >&2
+    exit 2
+fi
+
+usage() {
+    echo "usage: scripts/fuzz/run.sh [--seconds N] [target ...]"
+    echo "Runs the fuzzer on each target for N seconds (60), and on every target when none is given:"
+    sed 's/^/  /' <<<"$known"
+}
+
+refuse() {
+    {
+        echo "run.sh: $1"
+        usage
+    } >&2
+    exit 2
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -h | --help)
+            usage
+            exit 0
+            ;;
         --seconds)
+            # 0 would be a run without an end (libFuzzer's `-max_total_time`).
+            [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || refuse "--seconds takes a whole number from 1, not '${2:-}'"
             seconds="$2"
             shift 2
             ;;
         *)
-            targets+=("$1")
+            name="${1//_/-}"
+            grep -qxF -- "$name" <<<"$known" || refuse "'$1' is no target of the fuzzer"
+            targets+=("$name")
             shift
             ;;
     esac
@@ -51,10 +86,9 @@ if ! command -v cargo-fuzz >/dev/null 2>&1; then
 fi
 
 if [[ ${#targets[@]} -eq 0 ]]; then
-    for file in "$crate"/fuzz/fuzz_targets/*.rs; do
-        name="$(basename "$file" .rs)"
-        targets+=("${name//_/-}")
-    done
+    while IFS= read -r name; do
+        targets+=("$name")
+    done <<<"$known"
 fi
 
 # The fuzzer is built with the versions the product is. Its crate is a workspace of

@@ -13,8 +13,10 @@
 //!
 //! The script is run here in a checkout of its own, with stand-ins for cargo
 //! and cargo-fuzz: what is asked is which lock file the fuzzer is built from,
-//! and what the script does when cargo cannot answer or answers with other
-//! versions.
+//! what the script does when cargo cannot answer or answers with other
+//! versions, and what it makes of the words it is given. It took any word for a
+//! target and built before it looked, so a mistyped option was a build of
+//! minutes.
 
 mod common;
 
@@ -49,6 +51,22 @@ fn workspace_lock() -> String {
     )
 }
 
+/// The manifest of the checkout's fuzzer: two targets, and names that are none.
+const MANIFEST: &str = r#"[package]
+name = "no-target-fuzz"
+
+[[bin]]
+name = "one_target"
+path = "fuzz_targets/one_target.rs"
+
+[[bin]]
+name = "another"
+path = "fuzz_targets/another.rs"
+
+[[example]]
+name = "no_target"
+"#;
+
 /// What one run of the script left.
 struct FuzzRun {
     code: Option<i32>,
@@ -60,12 +78,14 @@ struct FuzzRun {
     built_with: Option<String>,
     /// Each run of cargo: `CARGO_NET_OFFLINE`, then its words.
     cargo: Vec<String>,
+    /// Whether the directory of what the fuzzer keeps was made.
+    kept: bool,
 }
 
-/// Run the script on a checkout with one target, whose fuzzer holds the lock
-/// file of an earlier day. The stand-in for cargo answers the resolution with
+/// Run the script with `words` on a checkout whose fuzzer holds the lock file
+/// of an earlier day. The stand-in for cargo answers the resolution with
 /// `status` and leaves `resolved` as the fuzzer's lock file.
-fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
+fn run_the_fuzzer(words: &[&str], resolved: &str, status: i32) -> FuzzRun {
     let scratch = tempfile::tempdir().expect("scratch dir");
     let scratch = scratch.path();
     let checkout = scratch.join("checkout");
@@ -74,7 +94,7 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
     for dir in [
         &checkout.join("scripts/fuzz"),
         &checkout.join("scripts/lib"),
-        &fuzz.join("fuzz_targets"),
+        &fuzz,
         &shims,
     ] {
         std::fs::create_dir_all(dir).expect("create the checkout");
@@ -90,8 +110,7 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
     let answer = scratch.join("resolved");
     for (path, text) in [
         (&checkout.join("Cargo.lock"), workspace_lock().as_str()),
-        (&fuzz.join("Cargo.toml"), ""),
-        (&fuzz.join("fuzz_targets/one_target.rs"), ""),
+        (&fuzz.join("Cargo.toml"), MANIFEST),
         (&lock, "version = 4\n# of an earlier day\n"),
         (&answer, resolved),
     ] {
@@ -110,7 +129,8 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
              for last; do :; done\n\
              case \"$*\" in\n\
              *' tree '*) cp '{lock}' '{given}'; cp '{answer}' '{lock}'; exit {status};;\n\
-             'run '*) mkdir -p \"$last/one-target\" && echo seed > \"$last/one-target/a\";;\n\
+             'run '*) for name in one-target another; do\n\
+             mkdir -p \"$last/$name\" && echo seed > \"$last/$name/a\"; done;;\n\
              *' fuzz run '*) cp '{lock}' '{built_with}';;\n\
              *) echo \"the stand-in for cargo does not know: $*\" >&2; exit 64;;\n\
              esac\n",
@@ -123,10 +143,11 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
     )
     .expect("install the stand-in for cargo");
 
+    let kept = scratch.join("kept");
     let out = std::process::Command::new("bash")
         .arg(checkout.join("scripts/fuzz/run.sh"))
-        .args(["--seconds", "1"])
-        .env("SCE_FUZZ_HOME", scratch.join("kept"))
+        .args(words)
+        .env("SCE_FUZZ_HOME", &kept)
         .env_remove("CARGO_NET_OFFLINE")
         .env(
             "PATH",
@@ -149,7 +170,17 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
             .lines()
             .map(str::to_string)
             .collect(),
+        kept: kept.exists(),
     }
+}
+
+/// The targets the fuzzer was run on, in order.
+fn targets_run(run: &FuzzRun) -> Vec<&str> {
+    run.cargo
+        .iter()
+        .filter_map(|words| words.split_once(" fuzz run "))
+        .filter_map(|(_, words)| words.split(' ').next())
+        .collect()
 }
 
 /// The fuzzer is built from the workspace's lock file and what cargo added to
@@ -159,7 +190,7 @@ fn run_the_fuzzer(resolved: &str, status: i32) -> FuzzRun {
 #[test]
 fn the_fuzzer_is_built_from_the_workspaces_lock_file() {
     let resolved = workspace_lock() + &locked("libfuzzer-sys", "0.4.13", true);
-    let run = run_the_fuzzer(&resolved, 0);
+    let run = run_the_fuzzer(&["--seconds", "7", "one-target"], &resolved, 0);
     assert_eq!(run.code, Some(0), "the fuzzer did not run:\n{}", run.stderr);
     assert_eq!(
         run.given,
@@ -185,6 +216,10 @@ fn the_fuzzer_is_built_from_the_workspaces_lock_file() {
     assert!(
         fuzz.starts_with("offline=true ") && fuzz.contains(" fuzz run one_target "),
         "the build of the fuzzer may ask the registry: {fuzz}"
+    );
+    assert!(
+        fuzz.contains(" -max_total_time=7 "),
+        "the fuzzer was not given its time: {fuzz}"
     );
     assert!(
         run.stdout.contains("  libfuzzer-sys 0.4.13\n") && !run.stdout.contains("  serde "),
@@ -215,7 +250,7 @@ fn a_fuzzer_that_does_not_resolve_to_the_workspaces_versions_is_not_run() {
             "  serde 1.0.228\n",
         ),
     ] {
-        let run = run_the_fuzzer(&resolved, status);
+        let run = run_the_fuzzer(&[], &resolved, status);
         assert_eq!(
             run.code,
             Some(2),
@@ -234,5 +269,69 @@ fn a_fuzzer_that_does_not_resolve_to_the_workspaces_versions_is_not_run() {
             run.cargo
         );
         assert_eq!(run.built_with, None, "{case}: the fuzzer was run");
+    }
+}
+
+/// The targets are the binaries of the fuzzer's manifest: every one is run when
+/// none is named, and one is named as the seeds call it or as its file is.
+#[test]
+fn the_targets_are_the_binaries_of_the_fuzzers_manifest() {
+    let cases: [(&[&str], &[&str]); 4] = [
+        (&[], &["one_target", "another"]),
+        (&["another"], &["another"]),
+        (&["one-target"], &["one_target"]),
+        (&["one_target", "another"], &["one_target", "another"]),
+    ];
+    for (words, expected) in cases {
+        let run = run_the_fuzzer(words, &workspace_lock(), 0);
+        assert_eq!(run.code, Some(0), "{words:?} did not run:\n{}", run.stderr);
+        assert_eq!(targets_run(&run), expected, "what {words:?} runs");
+    }
+}
+
+/// A word the script does not know ends it before cargo is asked anything and
+/// before anything is made, with the word and the targets there are. The word
+/// after a good one is read as well, and so is the number `--seconds` takes: 0
+/// is a run without an end to libFuzzer.
+#[test]
+fn a_word_that_is_no_target_is_refused_before_anything_is_built() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["--help-none"], "'--help-none' is no target"),
+        (&["one-targe"], "'one-targe' is no target"),
+        (&["no-target"], "'no-target' is no target"),
+        (&["another", ""], "'' is no target"),
+        (&["--seconds"], "--seconds takes a whole number from 1"),
+        (&["--seconds", "0"], "not '0'"),
+        (&["--seconds", "another"], "not 'another'"),
+    ];
+    for (words, said) in cases {
+        let run = run_the_fuzzer(words, &workspace_lock(), 0);
+        assert_eq!(run.code, Some(2), "{words:?} was taken:\n{}", run.stdout);
+        assert!(
+            run.stderr.contains(said) && run.stderr.ends_with("  one-target\n  another\n"),
+            "the refusal of {words:?} does not say what is wrong and what there is:\n{}",
+            run.stderr
+        );
+        assert!(
+            run.cargo.is_empty() && !run.kept,
+            "{words:?} was refused after something was built or made: {:#?}",
+            run.cargo
+        );
+    }
+}
+
+/// `--help` names the targets and runs nothing.
+#[test]
+fn the_help_names_the_targets_and_runs_nothing() {
+    for word in ["--help", "-h"] {
+        let run = run_the_fuzzer(&[word], &workspace_lock(), 0);
+        assert_eq!(run.code, Some(0), "{word}:\n{}", run.stderr);
+        assert!(
+            run.stdout.starts_with("usage: scripts/fuzz/run.sh ")
+                && run.stdout.ends_with("  one-target\n  another\n"),
+            "{word} answers other than with the usage and the targets:\n{}",
+            run.stdout
+        );
+        assert!(run.cargo.is_empty() && !run.kept, "{word} ran something");
     }
 }

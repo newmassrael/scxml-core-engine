@@ -85,4 +85,24 @@ fn every_target_has_a_test_and_a_file_for_the_coverage_guided_fuzzer() {
         NAMES.len(),
         "a file for the fuzzer that is no target"
     );
+
+    // The binaries of the fuzzer's manifest are what `scripts/fuzz/run.sh` runs
+    // when it is given no target, so one missing there is never fuzzed.
+    let manifest = std::fs::read_to_string(dir.with_file_name("Cargo.toml")).unwrap();
+    let mut binaries: Vec<String> = manifest
+        .split("[[bin]]")
+        .skip(1)
+        .map(|table| {
+            table
+                .lines()
+                .find_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
+                .expect("a binary of the fuzzer has a name")
+                .replace('_', "-")
+        })
+        .collect();
+    binaries.sort_unstable();
+    assert_eq!(
+        binaries, named,
+        "a target with no binary in the fuzzer's manifest, or a binary for none"
+    );
 }
