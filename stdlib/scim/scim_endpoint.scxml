@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_endpoint.scxml: what the path of a request names (RFC 7644
+  section 3.2). `unserved` is an endpoint of the protocol this library does not
+  serve, answered 501, and `unknown` is none of the protocol's.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_endpoint" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="unknown" value="0"/>
+      <sce:variant name="users" value="1"/>
+      <sce:variant name="groups" value="2"/>
+      <sce:variant name="schemas" value="3"/>
+      <sce:variant name="resource_types" value="4"/>
+      <sce:variant name="provider_config" value="5"/>
+      <sce:variant name="unserved" value="6"/>
+    </data>
+  </datamodel>
+</scxml>

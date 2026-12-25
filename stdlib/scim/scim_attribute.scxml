@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_attribute.scxml: one attribute of RFC 7643's schemas, a row of
+  scim_attributes.scxml.
+
+  `name` is the attribute of the resource and `part` its sub-attribute, both as
+  the schema spells them, `part` empty for the attribute itself. `schema` is where
+  it is defined; a `common` one is every resource's (section 3.1) and stands in no
+  schema. `many` says that the resource's attribute holds several values, for its
+  sub-attributes too. `form` is its type, `exact` its `caseExact` and `access` its
+  `mutability`. A `sole` attribute is unique among the resources of its kind.
+
+  The last three are the reader's own and no part of the schema: `key` is the
+  attribute's full name in lower case, which a path is compared with, `place` its
+  position in the table, and `top` that of the attribute it is part of, or its own.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_attribute"
+       sce:event-name="scim.attribute">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="enum" src="scim_type.scxml" as="scim_type"/>
+  <sce:import kind="enum" src="scim_access.scxml" as="scim_access"/>
+  <datamodel>
+    <data id="name" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="part" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="schema" sce:type="enum:scim_schema" sce:direction="in"/>
+    <data id="common" sce:type="bool" sce:direction="in"/>
+    <data id="form" sce:type="enum:scim_type" sce:direction="in"/>
+    <data id="many" sce:type="bool" sce:direction="in"/>
+    <data id="exact" sce:type="bool" sce:direction="in"/>
+    <data id="access" sce:type="enum:scim_access" sce:direction="in"/>
+    <data id="required" sce:type="bool" sce:direction="in"/>
+    <data id="sole" sce:type="bool" sce:direction="in"/>
+    <data id="key" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="place" sce:type="uint32" sce:direction="in"/>
+    <data id="top" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

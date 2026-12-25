@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_path.scxml: what an operation of a PATCH is carried out on
+  (RFC 7644 section 3.5.2): an attribute, as scim_name.scxml, or some of its
+  values. Read by scim_path_text.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_path"
+       sce:event-name="scim.path">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="event-schema" src="scim_element.scxml" as="ScimElement"/>
+  <datamodel>
+    <data id="schema" sce:type="optional&lt;enum:scim_schema&gt;" sce:direction="in"/>
+    <data id="name" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="part" sce:type="optional&lt;string[scim_name=64]&gt;" sce:direction="in"/>
+    <data id="element" sce:type="optional&lt;record:ScimElement&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

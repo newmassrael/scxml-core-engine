@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_distinct.scxml: the values of a resource with each element of
+  an attribute once and the elements that stay numbered from 0.
+
+  `values` are in the order of their attribute, their element and their place, as
+  a map keyed by the three is walked, so an element is a run of them, and two
+  elements are equal exactly when their runs are, value by value. Of equal ones
+  the first stays: an attribute holds no value twice (RFC 7643 section 2.4), and
+  adding what is there already changes nothing (RFC 7644 section 3.5.2.1).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_distinct" version="1.0">
+  <sce:import kind="event-schema" src="scim_placed.scxml" as="ScimPlaced"/>
+  <sce:signature>
+    <sce:param name="values" type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
+    <sce:return type="list&lt;record:ScimPlaced&gt;[scim_values=256]" may-fail="true"/>
+    <!-- Each run is compared with those before it: about the square of the
+         values, times a comparison of two texts. The sizes are a resource's
+         own, and what they come to is the deployment's to judge. -->
+    <sce:exempt obligation="cost" reason="each element of one resource is compared with those before it, and a text is compared by its bytes: the work is the resource's own size squared, which scim_values states"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
+    <sce:var name="n" type="uint32" init="len(values)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <!-- The number the next element that stays is given. -->
+    <sce:var name="number" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n" max-iter="scim_values=256">
+      <sce:if cond="i &gt; 0 &amp;&amp; values[i].top !== values[i - 1].top">
+        <sce:assign target="number" expr="0"/>
+      </sce:if>
+      <!-- The run from `i` to `j` is one element. -->
+      <sce:var name="j" type="uint32" init="i + 1"/>
+      <sce:while cond="j &lt; n &amp;&amp; values[j].top === values[i].top &amp;&amp; values[j].element === values[i].element" max-iter="scim_values=256">
+        <sce:assign target="j" expr="j + 1"/>
+      </sce:while>
+      <!-- Whether a run before it that is of the same attribute is equal. -->
+      <sce:var name="again" type="bool" init="false"/>
+      <sce:var name="k" type="uint32" init="0"/>
+      <sce:while cond="k &lt; i &amp;&amp; !again" max-iter="scim_values=256">
+        <sce:var name="stop" type="uint32" init="k + 1"/>
+        <sce:while cond="stop &lt; i &amp;&amp; values[stop].top === values[k].top &amp;&amp; values[stop].element === values[k].element" max-iter="scim_values=256">
+          <sce:assign target="stop" expr="stop + 1"/>
+        </sce:while>
+        <sce:if cond="values[k].top === values[i].top &amp;&amp; stop - k === j - i">
+          <sce:var name="same" type="bool" init="true"/>
+          <sce:var name="m" type="uint32" init="0"/>
+          <sce:while cond="same &amp;&amp; m &lt; j - i" max-iter="scim_values=256">
+            <sce:assign target="same" expr="values[k + m].place === values[i + m].place &amp;&amp; values[k + m].kind === values[i + m].kind &amp;&amp; values[k + m].text === values[i + m].text"/>
+            <sce:assign target="m" expr="m + 1"/>
+          </sce:while>
+          <sce:assign target="again" expr="same"/>
+        </sce:if>
+        <sce:assign target="k" expr="stop"/>
+      </sce:while>
+      <sce:if cond="!again">
+        <sce:var name="at" type="uint32" init="0"/>
+        <sce:foreach item="value" in="values">
+          <sce:if cond="at &gt;= i &amp;&amp; at &lt; j">
+            <sce:var name="kept" type="record:ScimPlaced">
+              <sce:set name="top" expr="value.top"/>
+              <sce:set name="element" expr="number"/>
+              <sce:set name="place" expr="value.place"/>
+              <sce:set name="kind" expr="value.kind"/>
+              <sce:set name="text" expr="value.text"/>
+            </sce:var>
+            <sce:append target="out" expr="kept"/>
+          </sce:if>
+          <sce:assign target="at" expr="at + 1"/>
+        </sce:foreach>
+        <sce:assign target="number" expr="number + 1"/>
+      </sce:if>
+      <sce:assign target="i" expr="j"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

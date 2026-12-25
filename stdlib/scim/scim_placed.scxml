@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_placed.scxml: one value of a resource while a request is
+  carried out: a row (scim_row.scxml) whose attribute is named by its place in the
+  table, with the place of the attribute it is part of.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_placed"
+       sce:event-name="scim.placed">
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <datamodel>
+    <data id="top" sce:type="uint32" sce:direction="in"/>
+    <data id="element" sce:type="uint32" sce:direction="in"/>
+    <data id="place" sce:type="uint32" sce:direction="in"/>
+    <data id="kind" sce:type="enum:json_kind" sce:direction="in"/>
+    <data id="text" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+  </datamodel>
+</scxml>

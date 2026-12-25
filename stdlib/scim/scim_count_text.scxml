@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_count_text.scxml: the text of a whole number in a query
+  (`startIndex` and `count`, RFC 7644 section 3.4.2.4), below zero too: the
+  protocol gives such a number a meaning.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="scim_count_text"
+       sce:encoding="grammar"
+       sce:type="record:ScimCount"
+       sce:encode-may-fail="true">
+  <sce:import kind="event-schema" src="scim_count.scxml" as="ScimCount"/>
+  <sce:token name="number" regexp="-?[0-9]+" value="decimal"/>
+  <sce:rule name="count" type="record:ScimCount">
+    <sce:field name="number" token="number"/>
+  </sce:rule>
+</scxml>

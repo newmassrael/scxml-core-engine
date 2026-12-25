@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_resource_types.scxml: the kinds of resource the endpoint
+  serves, the answer of /ResourceTypes (RFC 7643 section 6) without the `meta` of
+  each, whose location is the deployment's: the User with its enterprise
+  extension, the first (`of` 0), and the Group, the second.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_resource_types" version="1.0">
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <sce:import kind="event-schema" src="scim_said.scxml" as="ScimSaid"/>
+  <sce:signature>
+    <sce:return type="list&lt;record:ScimSaid&gt;[scim_config_values=32]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;record:ScimSaid&gt;[scim_config_values=32]"/>
+    <sce:var name="s" type="record:ScimSaid">
+      <sce:set name="of" expr="0"/>
+      <sce:set name="a" expr="''"/>
+      <sce:set name="i" expr="-1"/>
+      <sce:set name="b" expr="''"/>
+      <sce:set name="j" expr="-1"/>
+      <sce:set name="c" expr="''"/>
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </sce:var>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schemas'"/>
+    <sce:assign target="s.kind" expr="json_kind.list"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.i" expr="0"/>
+    <sce:assign target="s.kind" expr="json_kind.text"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:core:2.0:ResourceType'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'id'"/>
+    <sce:assign target="s.i" expr="-1"/>
+    <sce:assign target="s.text" expr="'User'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'name'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'endpoint'"/>
+    <sce:assign target="s.text" expr="'/Users'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'description'"/>
+    <sce:assign target="s.text" expr="'User Account'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schema'"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:core:2.0:User'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schemaExtensions'"/>
+    <sce:assign target="s.kind" expr="json_kind.list"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.i" expr="0"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'schema'"/>
+    <sce:assign target="s.kind" expr="json_kind.text"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'required'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'false'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.of" expr="1"/>
+    <sce:assign target="s.a" expr="''"/>
+    <sce:assign target="s.i" expr="-1"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schemas'"/>
+    <sce:assign target="s.kind" expr="json_kind.list"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.i" expr="0"/>
+    <sce:assign target="s.kind" expr="json_kind.text"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:core:2.0:ResourceType'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'id'"/>
+    <sce:assign target="s.i" expr="-1"/>
+    <sce:assign target="s.text" expr="'Group'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'name'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'endpoint'"/>
+    <sce:assign target="s.text" expr="'/Groups'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'description'"/>
+    <sce:assign target="s.text" expr="'Group'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schema'"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:core:2.0:Group'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

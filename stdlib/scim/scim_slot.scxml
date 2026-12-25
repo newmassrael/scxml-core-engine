@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_slot.scxml: where a value of a resource stands while a request
+  is carried out, the key of the values a request works on: the place in the
+  table of the attribute the resource has (scim_attribute.scxml, `top`), which of
+  its values, and the place of the attribute itself or of its part.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_slot"
+       sce:event-name="scim.slot">
+  <datamodel>
+    <data id="top" sce:type="uint32" sce:direction="in"/>
+    <data id="element" sce:type="uint32" sce:direction="in"/>
+    <data id="place" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

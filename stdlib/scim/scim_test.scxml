@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_test.scxml: a comparison of a filter made ready to be asked of
+  each resource: the attribute by its full name in lower case and the text it must
+  equal, in lower case where the attribute is compared without regard to case.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_test"
+       sce:event-name="scim.test">
+  <datamodel>
+    <data id="key" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="exact" sce:type="bool" sce:direction="in"/>
+    <data id="text" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+  </datamodel>
+</scxml>

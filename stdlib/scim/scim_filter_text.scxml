@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_filter_text.scxml: the text of a filter this library serves
+  (RFC 7644 section 3.4.2.2): one comparison by `eq`, or several joined by `and`.
+
+    userName eq "bjensen"
+    id eq "2819c223" and members eq "902c246b"
+
+  The operators are read in either case. A text that holds any other operator, a
+  parenthesis or `not` is no such filter, and the caller refuses it: what is not
+  served is said.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="scim_filter_text"
+       sce:encoding="grammar"
+       sce:type="record:ScimFilter"
+       sce:encode-may-fail="true">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="event-schema" src="scim_comparison.scxml" as="ScimComparison"/>
+  <sce:import kind="event-schema" src="scim_filter.scxml" as="ScimFilter"/>
+  <sce:token name="name" regexp="[A-Za-z$][A-Za-z0-9$_-]*" value="text"/>
+  <sce:token name="operand" regexp="&quot;([^&quot;\\]|\\[&quot;\\/bfnrt]|\\u[0-9A-Fa-f]{4})*&quot;|[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]" value="text"/>
+  <sce:rule name="filter" type="record:ScimFilter">
+    <sce:list field="comparisons">
+      <sce:separator case="ascii-insensitive"> and </sce:separator>
+      <sce:element rule="comparison"/>
+    </sce:list>
+  </sce:rule>
+  <sce:rule name="comparison" type="record:ScimComparison">
+    <sce:option field="schema">
+      <sce:value rule="schema"/>
+    </sce:option>
+    <sce:field name="name" token="name"/>
+    <sce:option field="part">
+      <sce:prefix>.</sce:prefix>
+      <sce:value token="name"/>
+    </sce:option>
+    <sce:literal case="ascii-insensitive"> eq </sce:literal>
+    <sce:field name="operand" token="operand"/>
+  </sce:rule>
+  <sce:rule name="schema" type="enum:scim_schema">
+    <sce:cases>
+      <sce:case name="user">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:User:</sce:literal>
+      </sce:case>
+      <sce:case name="group">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:Group:</sce:literal>
+      </sce:case>
+      <sce:case name="enterprise">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:</sce:literal>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>

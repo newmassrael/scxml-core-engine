@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_name.scxml: an attribute as a client names it (RFC 7644
+  section 3.10, `attrPath`): the schema's URN, where it is written, the attribute
+  and its sub-attribute.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_name"
+       sce:event-name="scim.name">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <datamodel>
+    <data id="schema" sce:type="optional&lt;enum:scim_schema&gt;" sce:direction="in"/>
+    <data id="name" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="part" sce:type="optional&lt;string[scim_name=64]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

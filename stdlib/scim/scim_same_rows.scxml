@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_same_rows.scxml: whether two resources have the same values.
+  Both are in the order of the table with each element once
+  (scim_distinct.scxml), so they are equal exactly when they are row by row.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_same_rows" version="1.0">
+  <sce:import kind="event-schema" src="scim_row.scxml" as="ScimRow"/>
+  <sce:signature>
+    <sce:param name="a" type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
+    <sce:param name="b" type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
+    <sce:return type="bool" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="len(a) !== len(b)">
+      <sce:return expr="false"/>
+    </sce:if>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(a)" max-iter="scim_values=256">
+      <sce:if cond="a[i].attribute !== b[i].attribute || a[i].element !== b[i].element || a[i].kind !== b[i].kind || a[i].text !== b[i].text">
+        <sce:return expr="false"/>
+      </sce:if>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_provider_config.scxml: what the endpoint serves of the
+  protocol, the answer of /ServiceProviderConfig (RFC 7643 section 5, RFC 7644
+  section 4) without what the deployment decides: the `meta`, whose location is
+  its address, and `filter.maxResults`, a bound its build gives. `filter` stands
+  last, so the caller appends the one member and then the other.
+
+  A patch, a filter and entity tags are served; several requests in one, a change
+  of a password and a sorted list are not.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_provider_config" version="1.0">
+  <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
+  <sce:import kind="event-schema" src="scim_said.scxml" as="ScimSaid"/>
+  <sce:signature>
+    <sce:return type="list&lt;record:ScimSaid&gt;[scim_config_values=32]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;record:ScimSaid&gt;[scim_config_values=32]"/>
+    <sce:var name="s" type="record:ScimSaid">
+      <sce:set name="of" expr="-1"/>
+      <sce:set name="a" expr="''"/>
+      <sce:set name="i" expr="-1"/>
+      <sce:set name="b" expr="''"/>
+      <sce:set name="j" expr="-1"/>
+      <sce:set name="c" expr="''"/>
+      <sce:set name="kind" expr="json_kind.object"/>
+      <sce:set name="text" expr="''"/>
+    </sce:var>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'schemas'"/>
+    <sce:assign target="s.kind" expr="json_kind.list"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.i" expr="0"/>
+    <sce:assign target="s.kind" expr="json_kind.text"/>
+    <sce:assign target="s.text" expr="'urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'patch'"/>
+    <sce:assign target="s.i" expr="-1"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'true'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'bulk'"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'false'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'maxOperations'"/>
+    <sce:assign target="s.kind" expr="json_kind.number"/>
+    <sce:assign target="s.text" expr="'0'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'maxPayloadSize'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'changePassword'"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'false'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'sort'"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'false'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'etag'"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'true'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'authenticationSchemes'"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.list"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.i" expr="0"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'type'"/>
+    <sce:assign target="s.kind" expr="json_kind.text"/>
+    <sce:assign target="s.text" expr="'oauthbearertoken'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'name'"/>
+    <sce:assign target="s.text" expr="'Bearer token'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'description'"/>
+    <sce:assign target="s.text" expr="'A bearer token of the server that the configuration of its deployment places (RFC 6750).'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.a" expr="'filter'"/>
+    <sce:assign target="s.i" expr="-1"/>
+    <sce:assign target="s.b" expr="''"/>
+    <sce:assign target="s.kind" expr="json_kind.object"/>
+    <sce:assign target="s.text" expr="''"/>
+    <sce:append target="out" expr="s"/>
+    <sce:assign target="s.b" expr="'supported'"/>
+    <sce:assign target="s.kind" expr="json_kind.boolean"/>
+    <sce:assign target="s.text" expr="'true'"/>
+    <sce:append target="out" expr="s"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

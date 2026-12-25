@@ -588,6 +588,107 @@ program reads it once at its start, from the JSON file its one argument names:
   that was not made, or a thread that ended by itself; 74 a store that does not read or write; 78 a configuration it does
   not take. What it says goes to its standard error, and names no session by its key.
 
+### 2.8 An endpoint for provisioning: SCIM 2.0
+
+ADR 0238, order step 8; RFC 7643 and RFC 7644. An organisation keeps its accounts and groups in a directory of its own
+and has it write them into the services its people use, by a provisioning client that speaks SCIM 2.0 (Microsoft Entra
+ID's is one). The machine that takes them in is a document of the standard library, `sce:std/scim/provider.scxml`, so
+an endpoint is a declaration and no code:
+
+```yaml
+topology:
+  cloud:
+    machines:
+      provider:
+        source: sce:std/scim/provider.scxml
+        sessions: { key_from: none, idle_ms: 600000 }
+        config:
+          address: "https://identity.example/scim/v2"   # what the client reaches it by; no slash at its end
+          issuer: "https://login.example/tenant"        # who the persons are persons of
+          subject: external_id
+          group_key: external_id
+        bindings:
+          "#requester": { transport: http_api, listen: "0.0.0.0:8443", path: /scim/v2, authenticator: bearer }
+    servers:
+      identity:
+        machines: [provider]
+        lease: { ttl_ms: 30000, renew_every_ms: 10000 }
+        store: sealed
+        stop_within_ms: 20000
+streams:
+  directory:
+    schemas:
+      - sce:std/directory/person_changed.scxml
+      - sce:std/directory/person_removed.scxml
+      - sce:std/directory/group_changed.scxml
+      - sce:std/directory/group_removed.scxml
+      - sce:std/directory/member_added.scxml
+      - sce:std/directory/member_removed.scxml
+    inbound: provider
+```
+
+A deployment of this shape that is built and killed is `tests/server/deployments/provisioning`. The crate its program is
+compiled in asks `sce-forge-runtime` for the feature `grammar-text`, as one with any machine that lifts a text by a codec
+does: the endpoint reads the paths, the filters and the names of a request by their grammars.
+
+**What the client is given**: `address`, and the token of the listener (section 2.7), of which two stand at once while
+the client is changed over. Both forms of a patch are read, so a client needs no flag that chooses one.
+
+**What the deployment chooses.** Each choice is a value of `config:`, checked when the machine is generated:
+
+| Value | One of | What it says |
+|---|---|---|
+| `subject` | `external_id`, `user_name`, `employee_number` | the attribute of an account that names its person at `issuer`: the pair is what the person's tokens carry (section 5). What the client writes there is its own mapping of attributes, so set it to the identifier the issuer's tokens have as `sub` |
+| `group_key` | `external_id`, `display_name` | the attribute a group is known by |
+
+- The attribute chosen is unique, as `userName` is: two accounts of one subject would be one person, so the second is
+  refused `409`. An account without the attribute is an account of no subject, and the fact says none.
+- **`subject`, `group_key` and `issuer` are chosen once.** What a stream has said is not said again when a choice
+  changes, and the endpoint compares a change with what the present choice reads. A deployment that chooses otherwise
+  later starts an endpoint of an empty store and a new stream, and has the client write everything anew.
+
+**What the program of the consumer reads** is the stream, and nothing of SCIM. Each entry is one fact, in the write
+that keeps the endpoint's own state, so a client that has an answer has what it says:
+
+| Fact | When | Its origin |
+|---|---|---|
+| `directory.person_changed` | an account is new, or its subject or whether it is active changed | the account's id |
+| `directory.person_removed` | an account is gone | the account's id |
+| `directory.group_changed` | a group is new, or its key or its name changed | the group's id |
+| `directory.group_removed` | a group is gone | the group's id |
+| `directory.member_added`, `directory.member_removed` | an account became a member of a group, or is one no longer | `<group>/<account>` |
+
+A request says the difference it made and not the operations it was written as, so one that comes again says nothing.
+Its facts are in an order that a reader follows one by one: no beginning of the stream names a membership of an account
+or a group it has not said, and the last entry of an origin is how that thing is now. An attribute no fact holds, a
+title or an address, is kept and answered to the client, and said nowhere.
+
+**The bounds** are of the build and not of `deploy.yaml`: a machine's variables have the size they were generated with.
+They are named, each with the size the library gives it, and a build moves them in its limits file
+(`sce-codegen --limits FILE`, docs/SCE_ACCEPTED_SUBSET.md section 2.15), `{"v": 1, "limits": {"scim_accounts": 4096}}`:
+
+| Bound | Library | What it counts |
+|---|---|---|
+| `scim_accounts` | 1024 | accounts |
+| `scim_groups` | 256 | groups |
+| `scim_group_members` | 1024 | members of one group |
+| `scim_memberships` | 8192 | members of all groups together |
+| `scim_values` | 256 | values of one account or group: each part of each element is one |
+| `scim_page` | 100 | resources on one page of a list |
+| `http_answer_nodes` | 16384 | JSON values of one answer: a group shown with its members has three for each of them |
+
+A request that would pass one is answered `507`, its detail naming the bound, and changes nothing. The client asks again
+later, as it does after any failure, so what did not fit is not lost, and is not there either: `507` among the statuses
+of `sce_server_requests` (section 10) is a bound to raise.
+
+**Its size today.** The session is one, and each request that changes something writes the whole of it (section 3). That
+is right for a directory of some hundreds of accounts; keeping a session's tables by their rows, which serves a large
+one, is not built (ADR 0238, step 8, item 15). A request that changes nothing writes nothing.
+
+**What it does not serve** it says it does not: `/Bulk`, `/Me`, `/.search` and a method a resource does not take are
+`501`, a filter of more than comparisons by `eq` joined by `and` is `400` `invalidFilter`, and `/ServiceProviderConfig`,
+`/ResourceTypes` and `/Schemas` describe what there is.
+
 ## 3. The session store
 
 The reference store is `SqliteStore` (`backends/rust/session-store/src/sqlite.rs`): one SQLite database file, opened

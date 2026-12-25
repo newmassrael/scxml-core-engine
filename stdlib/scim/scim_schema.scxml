@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_schema.scxml: a schema of RFC 7643 an attribute belongs to:
+  the User of its section 4.1, the Group of 4.2 and the enterprise extension of
+  4.3, each named on the wire by its URN.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="scim_schema" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="user" value="0"/>
+      <sce:variant name="group" value="1"/>
+      <sce:variant name="enterprise" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

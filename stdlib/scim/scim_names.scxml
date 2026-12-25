@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_names.scxml: the attributes a client asks for or asks to leave
+  out (RFC 7644 section 3.9), read by scim_names_text.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_names"
+       sce:event-name="scim.names">
+  <sce:import kind="event-schema" src="scim_name.scxml" as="ScimName"/>
+  <datamodel>
+    <data id="names" sce:type="list&lt;record:ScimName&gt;[scim_asked=64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

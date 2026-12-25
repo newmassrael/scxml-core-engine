@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_attributes.scxml: the attributes of RFC 7643 this library
+  keeps, one row for each and for each sub-attribute, a sub-attribute after the
+  attribute it is part of. A create, a replace, both forms of a patch, a filter,
+  the attributes a client asks for and the answer of /Schemas are each one walk
+  over this table, so an attribute is a row here and a branch nowhere.
+
+  The characteristics are those the schemas of section 8.7.1 state, and those of
+  the prose where the two differ: a reference and a binary value are compared
+  with regard to case (sections 2.3.6 and 2.3.7), a group's displayName is
+  required (section 4.2), a member has a display (section 2.4) and an address may
+  be the primary one (section 8.2). A member's value is an account's id, which is
+  compared as an id is.
+
+  Each row is written as what differs from the one before it: a field keeps its
+  value until the next assignment of it. The last three fields are the reader's
+  to fill (scim_attribute.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="scim_attributes" version="1.0">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="enum" src="scim_type.scxml" as="scim_type"/>
+  <sce:import kind="enum" src="scim_access.scxml" as="scim_access"/>
+  <sce:import kind="event-schema" src="scim_attribute.scxml" as="ScimAttribute"/>
+  <sce:signature>
+    <sce:return type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]"/>
+    <!-- What every resource has (section 3.1). -->
+    <sce:var name="a" type="record:ScimAttribute">
+      <sce:set name="name" expr="'schemas'"/>
+      <sce:set name="part" expr="''"/>
+      <sce:set name="schema" expr="scim_schema.user"/>
+      <sce:set name="common" expr="true"/>
+      <sce:set name="form" expr="scim_type.reference"/>
+      <sce:set name="many" expr="true"/>
+      <sce:set name="exact" expr="true"/>
+      <sce:set name="access" expr="scim_access.read_only"/>
+      <sce:set name="required" expr="false"/>
+      <sce:set name="sole" expr="false"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="place" expr="0"/>
+      <sce:set name="top" expr="0"/>
+    </sce:var>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'id'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.many" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'externalId'"/>
+    <sce:assign target="a.access" expr="scim_access.read_write"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'meta'"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:assign target="a.access" expr="scim_access.read_only"/>
+    <sce:append target="out" expr="a"/>
+    <!-- The User (section 4.1). Its password is never kept and its groups are not
+         served, so neither is an attribute here. -->
+    <sce:assign target="a.name" expr="'userName'"/>
+    <sce:assign target="a.common" expr="false"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.access" expr="scim_access.read_write"/>
+    <sce:assign target="a.required" expr="true"/>
+    <sce:assign target="a.sole" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'name'"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:assign target="a.required" expr="false"/>
+    <sce:assign target="a.sole" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'formatted'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'familyName'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'givenName'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'middleName'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'honorificPrefix'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'honorificSuffix'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'displayName'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'nickName'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'profileUrl'"/>
+    <sce:assign target="a.form" expr="scim_type.reference"/>
+    <sce:assign target="a.exact" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'title'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'userType'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'preferredLanguage'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'locale'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'timezone'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'active'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'emails'"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:assign target="a.many" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'phoneNumbers'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'ims'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'photos'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.reference"/>
+    <sce:assign target="a.exact" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'addresses'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'formatted'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'streetAddress'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'locality'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'region'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'postalCode'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'country'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'entitlements'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'roles'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'x509Certificates'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.binary"/>
+    <sce:assign target="a.exact" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'primary'"/>
+    <sce:assign target="a.form" expr="scim_type.boolean"/>
+    <sce:append target="out" expr="a"/>
+    <!-- The enterprise extension of the User (section 4.3). -->
+    <sce:assign target="a.name" expr="'employeeNumber'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.schema" expr="scim_schema.enterprise"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.many" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'costCenter'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'organization'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'division'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'department'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'manager'"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'$ref'"/>
+    <sce:assign target="a.form" expr="scim_type.reference"/>
+    <sce:assign target="a.exact" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'displayName'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:assign target="a.access" expr="scim_access.read_only"/>
+    <sce:append target="out" expr="a"/>
+    <!-- The Group (section 4.2). -->
+    <sce:assign target="a.name" expr="'displayName'"/>
+    <sce:assign target="a.part" expr="''"/>
+    <sce:assign target="a.schema" expr="scim_schema.group"/>
+    <sce:assign target="a.access" expr="scim_access.read_write"/>
+    <sce:assign target="a.required" expr="true"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.name" expr="'members'"/>
+    <sce:assign target="a.form" expr="scim_type.complex"/>
+    <sce:assign target="a.many" expr="true"/>
+    <sce:assign target="a.required" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'value'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="true"/>
+    <sce:assign target="a.access" expr="scim_access.immutable"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'$ref'"/>
+    <sce:assign target="a.form" expr="scim_type.reference"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'display'"/>
+    <sce:assign target="a.form" expr="scim_type.text"/>
+    <sce:assign target="a.exact" expr="false"/>
+    <sce:append target="out" expr="a"/>
+    <sce:assign target="a.part" expr="'type'"/>
+    <sce:append target="out" expr="a"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

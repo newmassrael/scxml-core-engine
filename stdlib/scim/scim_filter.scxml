@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_filter.scxml: a filter this library serves: comparisons that
+  must all hold (RFC 7644 section 3.4.2.2). Read by scim_filter_text.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_filter"
+       sce:event-name="scim.filter">
+  <sce:import kind="event-schema" src="scim_comparison.scxml" as="ScimComparison"/>
+  <datamodel>
+    <data id="comparisons" sce:type="list&lt;record:ScimComparison&gt;[scim_comparisons=8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

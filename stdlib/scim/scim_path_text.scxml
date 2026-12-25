@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_path_text.scxml: the text of a path of a PATCH (RFC 7644
+  section 3.5.2, `PATH`), and of a name in the value of an operation that has no
+  path, which is written the same way:
+
+    active
+    name.givenName
+    emails[type eq "work"].value
+    urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager
+
+  A schema's URN and the operator are read in either case. What stands in the
+  brackets is one comparison by `eq`; any other filter is not served, so it is no
+  path. A schema this library does not know is none either.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="scim_path_text"
+       sce:encoding="grammar"
+       sce:type="record:ScimPath"
+       sce:encode-may-fail="true">
+  <sce:import kind="enum" src="scim_schema.scxml" as="scim_schema"/>
+  <sce:import kind="event-schema" src="scim_element.scxml" as="ScimElement"/>
+  <sce:import kind="event-schema" src="scim_path.scxml" as="ScimPath"/>
+  <sce:token name="name" regexp="[A-Za-z$][A-Za-z0-9$_-]*" value="text"/>
+  <sce:token name="operand" regexp="&quot;([^&quot;\\]|\\[&quot;\\/bfnrt]|\\u[0-9A-Fa-f]{4})*&quot;|[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]" value="text"/>
+  <sce:rule name="path" type="record:ScimPath">
+    <sce:option field="schema">
+      <sce:value rule="schema"/>
+    </sce:option>
+    <sce:field name="name" token="name"/>
+    <sce:option field="part">
+      <sce:prefix>.</sce:prefix>
+      <sce:value token="name"/>
+    </sce:option>
+    <sce:option field="element">
+      <sce:prefix>[</sce:prefix>
+      <sce:value rule="element"/>
+    </sce:option>
+  </sce:rule>
+  <sce:rule name="element" type="record:ScimElement">
+    <sce:field name="name" token="name"/>
+    <sce:literal case="ascii-insensitive"> eq </sce:literal>
+    <sce:field name="operand" token="operand"/>
+    <sce:literal>]</sce:literal>
+    <sce:option field="under">
+      <sce:prefix>.</sce:prefix>
+      <sce:value token="name"/>
+    </sce:option>
+  </sce:rule>
+  <sce:rule name="schema" type="enum:scim_schema">
+    <sce:cases>
+      <sce:case name="user">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:User:</sce:literal>
+      </sce:case>
+      <sce:case name="group">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:core:2.0:Group:</sce:literal>
+      </sce:case>
+      <sce:case name="enterprise">
+        <sce:literal case="ascii-insensitive">urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:</sce:literal>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>

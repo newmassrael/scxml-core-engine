@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_operation.scxml: one operation of a PATCH (RFC 7644 section
+  3.5.2), found in the body of its request: `known` once its `op` was read as one
+  of the three, whether it has a `path` and which, and whether its `value` is
+  something other than null. `first` is the place of the operation among the
+  values of the body, and its own value stands from the place `from` up to the
+  place `to`, 0 where the operation states none.
+
+  A create and a replace are carried out as one `add` without a path whose value
+  is the body.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_operation"
+       sce:event-name="scim.operation">
+  <sce:import kind="enum" src="scim_op.scxml" as="scim_op"/>
+  <datamodel>
+    <data id="known" sce:type="bool" sce:direction="in"/>
+    <data id="op" sce:type="enum:scim_op" sce:direction="in"/>
+    <data id="pathed" sce:type="bool" sce:direction="in"/>
+    <data id="path" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="valued" sce:type="bool" sce:direction="in"/>
+    <data id="first" sce:type="uint32" sce:direction="in"/>
+    <data id="from" sce:type="uint32" sce:direction="in"/>
+    <data id="to" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

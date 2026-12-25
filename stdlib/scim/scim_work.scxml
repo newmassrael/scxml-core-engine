@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_work.scxml: what provider.scxml works one request out in, in
+  one record so that all of it is as it was before the request once the request is
+  answered: a run that changed no resource leaves the state it found, and is
+  answered without a write (docs/adr/0238, step 8, item 18).
+
+  `status` is the status of a refusal, 0 while there is none, and `code` that of
+  the answer. `fault` is the `scimType` of a refusal, empty where its status says
+  all, and `detail` its sentence, which holds nothing a client sent. `ready` says
+  that a stage came to its end: one that failed half way is left by the error it
+  raised and by nothing else.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_work"
+       sce:event-name="scim.work">
+  <sce:import kind="enum" src="scim_endpoint.scxml" as="scim_endpoint"/>
+  <sce:import kind="enum" src="scim_task.scxml" as="scim_task"/>
+  <datamodel>
+    <!-- What was asked, and what is answered. -->
+    <data id="request" sce:type="string[36]" sce:direction="in"/>
+    <data id="endpoint" sce:type="enum:scim_endpoint" sce:direction="in"/>
+    <data id="task" sce:type="enum:scim_task" sce:direction="in"/>
+    <data id="people" sce:type="bool" sce:direction="in"/>
+    <data id="named" sce:type="bool" sce:direction="in"/>
+    <data id="first" sce:type="string[http_segment=256]" sce:direction="in"/>
+    <data id="second" sce:type="string[http_segment=256]" sce:direction="in"/>
+    <data id="id" sce:type="string[36]" sce:direction="in"/>
+    <data id="ready" sce:type="bool" sce:direction="in"/>
+    <data id="code" sce:type="uint16" sce:direction="in"/>
+    <data id="status" sce:type="uint16" sce:direction="in"/>
+    <data id="fault" sce:type="string[16]" sce:direction="in"/>
+    <data id="detail" sce:type="string[256]" sce:direction="in"/>
+    <data id="given" sce:type="string[http_parameter=2048]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="only" sce:type="bool" sce:direction="in"/>
+    <data id="without" sce:type="bool" sce:direction="in"/>
+    <data id="met" sce:type="bool" sce:direction="in"/>
+    <data id="unmoved" sce:type="bool" sce:direction="in"/>
+    <data id="tag" sce:type="string[32]" sce:direction="in"/>
+    <data id="full" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="longer" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="chosen_key" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="top" sce:type="uint32" sce:direction="in"/>
+    <!-- The resource before the request and after it. -->
+    <data id="old_name" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="old_display" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="old_chosen" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="old_index" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="old_active" sce:type="string[8]" sce:direction="in"/>
+    <data id="new_name" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="new_display" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="new_chosen" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="new_index" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="active" sce:type="string[8]" sce:direction="in"/>
+    <data id="same" sce:type="bool" sce:direction="in"/>
+    <data id="changes" sce:type="bool" sce:direction="in"/>
+    <data id="casting" sce:type="bool" sce:direction="in"/>
+    <data id="version" sce:type="string[24]" sce:direction="in"/>
+    <data id="group_version" sce:type="string[24]" sce:direction="in"/>
+    <data id="origin" sce:type="string[128]" sce:direction="in"/>
+    <!-- The walk over the body. -->
+    <data id="base" sce:type="uint32" sce:direction="in"/>
+    <data id="deep" sce:type="uint32" sce:direction="in"/>
+    <data id="depth" sce:type="uint32" sce:direction="in"/>
+    <data id="level" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="uint32" sce:direction="in"/>
+    <data id="turn" sce:type="uint32" sce:direction="in"/>
+    <data id="within" sce:type="bool" sce:direction="in"/>
+    <data id="open" sce:type="bool" sce:direction="in"/>
+    <data id="begun" sce:type="bool" sce:direction="in"/>
+    <data id="valued" sce:type="bool" sce:direction="in"/>
+    <data id="naming" sce:type="bool" sce:direction="in"/>
+    <data id="live" sce:type="bool" sce:direction="in"/>
+    <data id="leads" sce:type="bool" sce:direction="in"/>
+    <data id="lead" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="name" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="part" sce:type="string[scim_name=64]" sce:direction="in"/>
+    <data id="of_members" sce:type="bool" sce:direction="in"/>
+    <data id="taking" sce:type="bool" sce:direction="in"/>
+    <data id="listed" sce:type="bool" sce:direction="in"/>
+    <data id="writes" sce:type="bool" sce:direction="in"/>
+    <data id="gone" sce:type="bool" sce:direction="in"/>
+    <data id="operand" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="sought" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="member" sce:type="string[36]" sce:direction="in"/>
+    <data id="text" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="taken" sce:type="uint32" sce:direction="in"/>
+    <data id="given_out" sce:type="uint32" sce:direction="in"/>
+    <!-- The resources a query finds. -->
+    <data id="listing" sce:type="bool" sce:direction="in"/>
+    <data id="filtered" sce:type="bool" sce:direction="in"/>
+    <data id="filter" sce:type="string[http_parameter=2048]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="start" sce:type="int32" sce:direction="in"/>
+    <data id="count" sce:type="int32" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="restricted" sce:type="bool" sce:direction="in"/>
+    <data id="wanted" sce:type="string[36]" sce:direction="in"/>
+    <data id="none" sce:type="bool" sce:direction="in"/>
+    <data id="seeks" sce:type="bool" sce:direction="in"/>
+    <data id="hit" sce:type="bool" sce:direction="in"/>
+    <data id="fits" sce:type="bool" sce:direction="in"/>
+    <!-- The answer. -->
+    <data id="with_members" sce:type="bool" sce:direction="in"/>
+    <data id="place" sce:type="string[http_location=1024]" sce:direction="in"/>
+    <data id="extended" sce:type="bool" sce:direction="in"/>
+    <data id="extension" sce:type="bool" sce:direction="in"/>
+    <data id="opened" sce:type="bool" sce:direction="in"/>
+    <data id="another" sce:type="bool" sce:direction="in"/>
+    <data id="owner_key" sce:type="string[scim_key=256]" sce:direction="in"/>
+    <data id="last_top" sce:type="uint32" sce:direction="in"/>
+    <data id="last_element" sce:type="uint32" sce:direction="in"/>
+    <data id="nth" sce:type="int32" sce:direction="in"/>
+    <data id="part_nth" sce:type="int32" sce:direction="in"/>
+    <data id="schema_nth" sce:type="int32" sce:direction="in"/>
+    <data id="last_schema" sce:type="int32" sce:direction="in"/>
+    <data id="this_schema" sce:type="int32" sce:direction="in"/>
+    <data id="which" sce:type="int32" sce:direction="in"/>
+    <data id="under" sce:type="string[scim_name=64]" sce:direction="in"/>
+  </datamodel>
+</scxml>
