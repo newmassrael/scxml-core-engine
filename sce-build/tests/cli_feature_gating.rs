@@ -49,7 +49,7 @@
 // `workflow_trigger_coverage`'s `UNFILTERABLE_GATES` and runs by name in
 // `scripts/gates/tree-hygiene.sh`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -244,10 +244,11 @@ fn command_files() -> Vec<(String, String)> {
 /// the only way cost this repository a regression on the very commit that
 /// declared the features: `clippy-check.yml` runs `--workspace
 /// --all-targets` with no feature flag, so the declaration took 25
-/// integration targets out of lint coverage silently. `check` and `build`
-/// are here for the same reason rather than because a lane uses them
-/// today — the arm that only ever matches one spelling is the one that
-/// stops matching.
+/// integration targets out of lint coverage silently. `check` is how a
+/// landing compiles every target (`scripts/gates/workspace-compiles.sh`)
+/// and `build` how the lane of the newest dependencies does
+/// (`latest-dependencies.sh`) — the arm that only ever matches one
+/// spelling is the one that stops matching.
 const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check", "cargo build"];
 
 /// The target-compiling cargo invocations a file carries, one string per
@@ -267,20 +268,28 @@ const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check
 ///
 /// A variable the file assigns on a line of its own (`features=cli,...`) is
 /// read with its value in every command after it, as the shell runs them:
-/// `scripts/gates/clippy.sh` names its features once and passes
+/// `scripts/gates/latest-dependencies.sh` names its features once and passes
 /// `--features "$features"` to the command and its failure label, and a
 /// reader that took `$features` for a feature list saw neither enable `cli`.
-fn cargo_test_commands(text: &str) -> Vec<String> {
+/// So is one a file it sources assigns ([`sourced`]), looked for in `files`,
+/// every command file by its path: `clippy.sh` and `workspace-compiles.sh`
+/// both take their features from `scripts/lib/workspace_features.sh`.
+fn cargo_test_commands(text: &str, files: &BTreeMap<String, String>) -> Vec<String> {
     let mut joined: Vec<String> = Vec::new();
     let mut pending = String::new();
-    let mut assigned: std::collections::BTreeMap<String, String> =
-        std::collections::BTreeMap::new();
+    let mut assigned: BTreeMap<String, String> = BTreeMap::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('#') {
             continue;
         }
         if pending.is_empty() {
+            if let Some(library) = sourced(trimmed).and_then(|path| files.get(path)) {
+                // At the start of a line alone: what a function of the library
+                // assigns is given when the function runs, not when it is read.
+                assigned.extend(library.lines().filter_map(assignment));
+                continue;
+            }
             if let Some((name, value)) = assignment(trimmed) {
                 assigned.insert(name, value);
                 continue;
@@ -330,9 +339,18 @@ fn assignment(line: &str) -> Option<(String, String)> {
     Some((name.to_string(), value.to_string()))
 }
 
+/// The file a line sources, from the repository root, when the line is one
+/// `source "$SCE_REPO_ROOT/<path>"`, which is how a gate script names a library
+/// of `scripts/lib`. A file named any other way is not read here, and a
+/// variable only it assigns stays unexpanded, which reads as no feature.
+fn sourced(line: &str) -> Option<&str> {
+    line.strip_prefix("source \"$SCE_REPO_ROOT/")?
+        .strip_suffix('"')
+}
+
 /// `line` with each `$name` and `${name}` of a variable in `assigned`
 /// replaced by its value; any other `$` is left as it is.
-fn expand(line: &str, assigned: &std::collections::BTreeMap<String, String>) -> String {
+fn expand(line: &str, assigned: &BTreeMap<String, String>) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(at) = rest.find('$') {
@@ -566,8 +584,10 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
     let mut examined = 0usize;
     let mut sweeping = 0usize;
     let mut linting = 0usize;
-    for (file, text) in command_files() {
-        for cmd in cargo_test_commands(&text) {
+    let mut checking = 0usize;
+    let files: BTreeMap<String, String> = command_files().into_iter().collect();
+    for (file, text) in &files {
+        for cmd in cargo_test_commands(text, &files) {
             let named: BTreeSet<String> = named_targets(&cmd)
                 .intersection(&declared)
                 .cloned()
@@ -582,6 +602,9 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
                 sweeping += 1;
                 if cmd.contains("cargo clippy") {
                     linting += 1;
+                }
+                if cmd.contains("cargo check") {
+                    checking += 1;
                 }
             }
             if features_of(&cmd).contains(FEATURE) {
@@ -631,14 +654,22 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
     // may quietly come and go either, since a tree whose sources are never
     // linted is a change to report.
     //
-    // `check` and `build` get no floor: no lane compiles this package's
-    // integration tests through them today, so a floor there would be red
-    // from the moment it was written.
+    // The landing's compile earns one for the same reason: `cargo check` is the
+    // one command that says, before main moves, that these targets compile
+    // (`scripts/gates/workspace-compiles.sh`), and without the feature it
+    // would pass over every one of them. `build` gets no floor: the lane that
+    // sweeps through it builds against the newest dependencies, and may come
+    // and go.
     assert!(
         linting > 0,
         "no `cargo clippy` command sweeps this package's targets, so the \
          subcommand that lost 25 targets to a feature declaration is no \
          longer being read at all"
+    );
+    assert!(
+        checking > 0,
+        "no `cargo check` command sweeps this package's targets, so nothing a \
+         landing runs was read as compiling them"
     );
     assert!(
         offenders.is_empty(),
@@ -653,4 +684,48 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
         offenders.len(),
         offenders.join("\n")
     );
+}
+
+/// A feature list a script takes from a library it sources is read through
+/// it, by the command and its failure label alike, and one that names the
+/// library any other way, or a library no command tree holds, is left as the
+/// variable it is, which enables nothing. Turns red if `cargo_test_commands`
+/// stops reading what `sourced` names, or reads what a function of the library
+/// assigns.
+#[test]
+fn a_feature_list_a_script_sources_is_read_through_it() {
+    let files = BTreeMap::from([(
+        "scripts/lib/features.sh".to_string(),
+        "# the features\nALL=cli,ffi\nset_them() {\n    LATER=cli\n}\n".to_string(),
+    )]);
+    let read = |source: &str, name: &str| {
+        cargo_test_commands(
+            &format!(
+                "{source}\ncargo check --workspace --all-targets --features \"${name}\" \\\n    \
+                 || sce_gate_fail \"cargo check --workspace --all-targets --features ${name}\"\n"
+            ),
+            &files,
+        )
+    };
+    let commands = read("source \"$SCE_REPO_ROOT/scripts/lib/features.sh\"", "ALL");
+    assert_eq!(commands.len(), 2, "the command and its label: {commands:?}");
+    for command in &commands {
+        assert_eq!(
+            features_of(command),
+            BTreeSet::from(["cli".to_string(), "ffi".to_string()]),
+            "{command}"
+        );
+    }
+    for (source, name) in [
+        ("source \"$SCE_REPO_ROOT/scripts/lib/features.sh\"", "LATER"),
+        ("source \"$(dirname \"$0\")/../lib/features.sh\"", "ALL"),
+        ("source \"$SCE_REPO_ROOT/scripts/lib/no_such.sh\"", "ALL"),
+    ] {
+        for command in read(source, name) {
+            assert!(
+                !features_of(&command).contains(FEATURE),
+                "{source} and `${name}`: {command}"
+            );
+        }
+    }
 }

@@ -10,9 +10,10 @@
 # program it names says it reads (`reads_declared_by`, "What a gate's
 # program says it reads"), and what cargo reads for the commands of the script
 # it names beside what changes their answers (`cargo_run_by`, "What a gate's
-# cargo commands read"). It also derives what those commands read that does
-# change their answers, which the registry's self-test holds the trigger of a
-# narrowed gate to.
+# cargo commands read"). What those commands read that does change their
+# answers is derived beside it: the trigger of a gate whose verdict is that
+# answer (`cargo_answered_by`), and what the registry's self-test holds the
+# trigger of a narrowed gate to.
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -25,6 +26,7 @@
 
 from __future__ import annotations
 
+import bisect
 import importlib.util
 import posixpath
 import re
@@ -192,7 +194,9 @@ def _read_enrolled(repo_root: Path, configs: str):
 #     one behind `#[cfg(verus_only)]`, which only Verus sets (the workspace
 #     lints declare it), so a specification a proof includes by path is read
 #     by the proofs gate and by no build;
-#   * what `sce-build`'s build script reads: the generator witness (its
+#   * what the build script of each crate the build compiles reads ("What a
+#     build script reads" below);
+#   * what `sce-build`'s build script digests: the generator witness (its
 #     WITNESS_FILES, WITNESS_TREES and RUN_TIME_TREE, in
 #     sce-build/src/generator_witness.rs, which the script digests and embeds)
 #     and the schemas it embeds beside the template tree (RUN_TIME_SCHEMAS of
@@ -240,11 +244,25 @@ GENERATOR_WITNESS = "sce-build/src/generator_witness.rs"
 _CARGO_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?(?:dependencies|build-dependencies)"
     r"(?:\.[A-Za-z0-9_-]+)?\]\s*$")
+# ...and the tables of what a crate's build script alone links.
+_CARGO_BUILD_DEP_TABLE = re.compile(
+    r"^\[(?:target\.[^\]]+\.)?build-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
 _CARGO_PATH_VALUE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 # A compiled-in file (`include_str!`, `include_bytes!`, `include!`) and a
 # module whose file a `#[path]` names, each by a literal path relative to the
 # source file that names it.
 _RUST_INCLUDE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
+# ...and a compiled-in file whose path `concat!` builds, by the parts of it: a
+# literal, the crate's own directory, or anything else, whose value the part
+# does not say (`rust_included`).
+_RUST_INCLUDE_BUILT = re.compile(
+    r'include(?:_str|_bytes)?!\(\s*concat!\('
+    r'((?:[^()"]|"(?:[^"\\\n]|\\.)*"|\([^()]*\))*)\)')
+_RUST_CONCAT_PART = re.compile(
+    r'\s*(?:"(?P<literal>(?:[^"\\\n]|\\.)*)"'
+    r'|(?P<crate>env!\(\s*"CARGO_MANIFEST_DIR"\s*\))|(?P<other>[^\s,][^,]*))\s*(?:,|$)')
+# A string literal of a Rust source that could be a path or the end of one.
+_RUST_PATH_LITERAL = re.compile(r'"([\w@+./-]{1,240})"')
 _RUST_PATH_ATTR = re.compile(r'^\s*#\[path\s*=\s*"([^"]+)"\s*\]')
 _RUST_MOD_DECL = re.compile(
     r'^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
@@ -261,7 +279,8 @@ _CARGO_BUILD_OFF = re.compile(r'^\s*build\s*=\s*false\b')
 def cargo_path_deps(repo_root: Path, crate: str, tables=_CARGO_DEP_TABLE) -> list[str]:
     """The directories of the path dependencies `crate/Cargo.toml` builds, or
     of those the tables `tables` matches (`_CARGO_DEV_DEP_TABLE` for what a
-    test of it builds besides).
+    test of it builds besides, `_CARGO_BUILD_DEP_TABLE` for what its build
+    script links).
 
     Read by its lines, as the registry reads every TOML file (see
     `fleet_platforms`): a table header opens a dependency table or closes
@@ -414,6 +433,57 @@ def cargo_build_targets(repo_root: Path, crate: str):
     return script, declared
 
 
+def rust_package_of(repo_root: Path, source: str) -> str:
+    """The directory of the package that compiles `source`: the nearest one at
+    or above it that holds a `Cargo.toml`, which is `CARGO_MANIFEST_DIR` to
+    it."""
+    here = posixpath.dirname(source)
+    while here and not (repo_root / here / "Cargo.toml").is_file():
+        here = posixpath.dirname(here)
+    return here
+
+
+def rust_included(repo_root: Path, source: str, text: str) -> list[str]:
+    """The files the include macros of `text`, the Rust source at `source`,
+    compile in, as paths from the repository root: a literal path, from the
+    directory of `source`, and a path `concat!` builds, from there or from the
+    package's own directory (`env!("CARGO_MANIFEST_DIR")`).
+
+    A path a macro builds with an argument of its own (`concat!("scenarios/",
+    $name, ".json")`) is said by no include: its values are where the macro is
+    called, which for a macro no `#[macro_export]` names is the same source. So
+    it stands for each string literal of `source` that completes it to a file,
+    and, when none does, for every file under the directory its literal part
+    names (`<dir>/**`). A path that starts with anything but a literal or the
+    package's directory names no tracked file: `OUT_DIR`, where the build
+    itself writes."""
+    here = posixpath.dirname(source)
+    paths = [posixpath.join(here, rel) for rel in _RUST_INCLUDE.findall(text)]
+    for built in _RUST_INCLUDE_BUILT.findall(text):
+        parts = [(m.group("literal"), m.group("crate"))
+                 for m in _RUST_CONCAT_PART.finditer(built.strip())]
+        base = here
+        if parts and parts[0][1] is not None:
+            base, parts = rust_package_of(repo_root, source), parts[1:]
+        head = ""
+        while parts and parts[0][0] is not None:
+            head, parts = head + parts[0][0], parts[1:]
+        if not head:
+            continue
+        head = posixpath.join(base, head.lstrip("/"))
+        if not parts:
+            paths.append(head)
+            continue
+        named: list[str] = []
+        if all(literal is not None for literal, _ in parts[1:]):
+            tail = "".join(literal for literal, _ in parts[1:])
+            named = [path for value in dict.fromkeys(_RUST_PATH_LITERAL.findall(text))
+                     if (repo_root / (path := posixpath.normpath(
+                         head + value + tail))).is_file()]
+        paths.extend(named or [f"{posixpath.dirname(head)}/**"])
+    return list(dict.fromkeys(posixpath.normpath(path) for path in paths))
+
+
 def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
     """What a build that is not a test compiles from `roots`, by path: the
     first two answers of `rust_module_walk`."""
@@ -432,13 +502,14 @@ def rust_module_walk(repo_root: Path, roots,
     declares it. A module whose attributes say `#[cfg(test)]` is not walked:
     a build that is not a test compiles none of it; nor one under
     `#[cfg(verus_only)]`, which only Verus sets. Every file walked is read
-    for the literal paths of `include_str!`, `include_bytes!` and `include!`,
-    which resolve against that file's directory. A declaration that is
+    for the paths of `include_str!`, `include_bytes!` and `include!`
+    (`rust_included`). A declaration that is
     indented sits in an inline module, whose files this does not place, so
     the walk takes every source below the directory instead.
 
     Returns the files named by path (`#[path]` and include targets, which
-    may lie outside `src/`), the directories a `#[path]` module owns, and
+    may lie outside `src/`; a directory as `<dir>/**` where a macro names a
+    file of it), the directories a `#[path]` module owns, and
     every source the walk read, sorted. With `test` the roots are a test's,
     which compiles its `#[cfg(test)]` modules, so only `verus_only` leaves
     one out.
@@ -471,8 +542,8 @@ def rust_module_walk(repo_root: Path, roots,
             continue
         here = posixpath.dirname(source)
         # Over the whole text: rustfmt breaks a long call over three lines.
-        for rel in _RUST_INCLUDE.findall(text):
-            if (path := resolved(here, rel)) is not None:
+        for included in rust_included(repo_root, source, text):
+            if (path := resolved("", included)) is not None:
                 named.append(path)
                 if path.endswith(".rs"):
                     pending.append((path, owns))
@@ -511,6 +582,399 @@ def rust_module_walk(repo_root: Path, roots,
                 elif (repo_root / nested).is_file():
                     pending.append((nested, [f"{folder}/{name}"]))
     return named, trees, sorted(seen)
+
+
+# ── What a build script reads ─────────────────────────────────────
+#
+# A crate's build script writes Rust the crate compiles, so what it reads
+# changes what a build of the crate answers as the crate's sources do. Cargo is
+# told it by the script as it runs (`rerun-if-changed`), which is after the choice
+# of what a change reaches, so here it is read off the script's own text and off
+# what the text names (`build_script_reads`):
+#   * a string of the script, or of a module of it, that is a tracked file, or
+#     a directory that holds one (`<dir>/**`), from the crate's directory, where
+#     cargo runs the script, or from the root. A string in a module no build
+#     script compiles (`#[cfg(test)]`) names nothing;
+#   * a string that is the name of a tree (docs/adr/0097), whose manifest is
+#     `tools/codegen/trees/<name>.toml`: every manifest, since the generator
+#     reads them all to find one, and what each generation of the tree's own
+#     names (`tree_reads`): the documents and directories its arguments, its
+#     members (`each`) and its set give, a placeholder of a member read as
+#     `*`, and what the generator's command reads without being told
+#     (`GENERATOR_COMMAND_READS`);
+#   * what a document among those names in its turn (`documents_named_by`): a
+#     file it imports, a child, a deployment's machine, and what that names;
+#   * what the library the script calls opens beside those
+#     (`library_files_beside`). The script says what it hands over, and the
+#     file read can be named by the library alone, by a path it joins to what
+#     it was handed: `render_harness` of sce-build is given the directory
+#     `tests/forge/resources` and reads `conformance/numerical_reference.json`
+#     from the directory above it, and no string of the script holds that
+#     name. So each relative path the script's build dependencies join by name
+#     (`library_joined_paths`) is looked for from the directory of everything
+#     above that is read, from the crate's own, and from every directory above
+#     one of these, and a tracked file found there is read.
+# What a run of the generator reads beside its documents (the templates, the
+# schemas, the standard documents) is what `sce-build` embeds, which the build of
+# each of these crates links: `generator_witness_globs` names it.
+#
+# A script that has a tree written and names none that has a manifest, and a
+# generation none of whose words is a tracked path, are not read: the answer is
+# the whole tree (`**`), the direction that runs a gate rather than losing it,
+# and `every-build-script-of-the-workspace-is-read` in the registry's
+# self-test refuses one by name. What the text cannot say at all, bx says: a
+# unit runs in a copy of its inputs and a read outside them is "could not
+# measure" (bx RFC 0020, 5.2), never a pass. That is a file whose path is
+# computed from no string, and a directory a library names by a join and lists
+# outside what it was handed: `tests` and `tools` are among the names
+# sce-build joins, for its command line's own use, and taken as directories
+# here they would make the key the tree.
+#
+# Measured 2026-12-25 against the action cache's own record of what each run of
+# the generator read: 1538 runs for Rust, of 2026-11-12 to 2026-12-22, read 1288
+# tracked files 102464 times, and what is derived here for the workspace gives
+# every one. They are of the trees `rust-w3c`, `rust-integration` and
+# `rust-static-datamodel`; the cache held no run of the others. A run of the
+# gate `workspace-compiles` the same day, its reads followed, looked at 8204
+# files and directories, and all but one were given: the oracle above, which
+# the library names and which no rule here asked the library for.
+TREE_MANIFESTS = "tools/codegen/trees"
+# What a script calls to have trees written into its output directory
+# (`sce_build::action::build_script`).
+_WRITES_TREES = "materialize_trees("
+# What a command of the generator reads that no argument of it names:
+# `generate-w3c` finds the conformance registry and the documents under the
+# checkout it is given (`W3C_REGISTRY_RELATIVE_PATH` in
+# sce-build/src/w3c_registry.rs, and `resources` beside it, which
+# `cmd_generate_w3c` joins to the root; `w3c_reads` there says it reads every
+# file of the directory).
+GENERATOR_COMMAND_READS = {
+    "generate-w3c": ("tests/w3c/conformance/fixtures.json", "resources/**"),
+}
+# The keys of a generation whose strings say what it reads; `place` and `keep`
+# say where what it writes goes.
+_GENERATION_INPUT_KEYS = ("each", "arguments", "environment", "set")
+_TOML_STRING_OR_COMMENT = re.compile(r'"([^"\n]*)"|\'([^\'\n]*)\'|#[^\n]*')
+_TOML_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.*)$")
+_MEMBERS_ARE_PATHS = re.compile(r"\b(?:paths|catalog)\s*=")
+# What a document can name another file by, and the documents read for it: a
+# path anywhere in one, and in a JSON file a whole string, which is how a
+# catalog names a document. A standard document is `sce:std/<path>`, a file of
+# stdlib/. Prose is named by a document's remarks and read by no generation.
+_DOCUMENT_REFERENCE = re.compile(
+    r"(?:sce:std/)?[\w@+.-]+(?:/[\w@+.-]+)*\.[A-Za-z][A-Za-z0-9]*")
+_JSON_REFERENCE = re.compile(r'"((?:sce:std/)?[\w@+./-]{1,240}\.[A-Za-z][A-Za-z0-9]*)"')
+_DOCUMENT_SUFFIXES = (".scxml", ".xml", ".yaml", ".yml", ".json")
+_STANDARD_DOCUMENT = "sce:std/"
+
+
+def tracked_directories(tracked) -> set[str]:
+    """Every directory that holds a path of `tracked`, at any depth."""
+    found: set[str] = set()
+    for path in tracked:
+        above = posixpath.dirname(path)
+        while above and above not in found:
+            found.add(above)
+            above = posixpath.dirname(above)
+    return found
+
+
+def tree_generations(text: str) -> list[dict[str, str]]:
+    """The generations a tree's manifest `text` declares, each the text of its
+    values by key, in the order written. Read by its lines, as the registry
+    reads every TOML file: a `[[generation]]` header opens one and any other
+    header closes it, and a line that starts with a key opens that key's
+    value."""
+    generations: list[dict[str, str]] = []
+    key = None
+    for line in text.splitlines():
+        if _CARGO_TABLE.match(line.strip()):
+            key = None
+            if line.strip() == "[[generation]]":
+                generations.append({})
+                key = ""
+            continue
+        if key is None:
+            continue
+        if assigned := _TOML_ASSIGNMENT.match(line):
+            key, line = assigned.groups()
+        if key:
+            generations[-1][key] = generations[-1].get(key, "") + line + "\n"
+    return generations
+
+
+def toml_strings(value: str) -> list[str]:
+    """The strings the TOML value `value` holds, in its order; one in a
+    comment is none of it."""
+    return [double or single for double, single
+            in _TOML_STRING_OR_COMMENT.findall(value) if double or single]
+
+
+def tree_reads(repo_root: Path, tree: str, tracked, directories):
+    """What the generations of the tree `tree` are given to read, as input
+    patterns, and the directories listed to find their members (`<dir>/`).
+    A word is a path when it is one as written, a file or a directory, or when
+    it holds a member's placeholder or a `*` below a directory; the output
+    directory is none. `["**"]` for a manifest that declares no generation,
+    or one with a generation none of whose words is a path (see "What a build
+    script reads")."""
+    try:
+        text = (repo_root / TREE_MANIFESTS / f"{tree}.toml").read_text(encoding="utf-8")
+    except OSError:
+        return ["**"], []
+    globs: list[str] = []
+    listed: list[str] = []
+    generations = tree_generations(text)
+    for generation in generations:
+        words = {key: toml_strings(generation.get(key, ""))
+                 for key in _GENERATION_INPUT_KEYS}
+        given = [path for command in words["arguments"][:1]
+                 for path in GENERATOR_COMMAND_READS.get(command, ())]
+        # A member that is itself a path makes a placeholder stand for more
+        # than one component: one of `paths` or of a `catalog`, or of a `list`
+        # written with one. One of `directories` or `files` is a name.
+        deep = _MEMBERS_ARE_PATHS.search(generation.get("each", "")) is not None \
+            or any("/" in word and "*" not in word for word in words["each"])
+        for key in _GENERATION_INPUT_KEYS:
+            for word in words[key]:
+                if "{out}" in word:
+                    continue
+                if word.startswith(_STANDARD_DOCUMENT):
+                    word = f"stdlib/{word[len(_STANDARD_DOCUMENT):]}"
+                parts = word.split("/")
+                wild = next((i for i, part in enumerate(parts)
+                             if "*" in part or "{" in part), None)
+                head = "/".join(parts[:wild])
+                if wild is None:
+                    if word in tracked:
+                        given.append(word)
+                    elif word in directories:
+                        given.append(f"{word}/**")
+                elif head in directories:
+                    given.append(f"{head}/**" if deep and "{" in word
+                                 else re.sub(r"\{[^{}]*\}", "*", word))
+                    if key != "arguments":
+                        listed.append(f"{head}/")
+        if not given:
+            return ["**"], []
+        globs.extend(given)
+    return (list(dict.fromkeys(globs)) if generations else ["**"],
+            list(dict.fromkeys(listed)))
+
+
+def paths_given(ordered: list[str], pattern: str) -> list[str]:
+    """The paths of `ordered`, sorted, that the pattern `pattern` matches: looked
+    for among those that start with what the pattern holds before its first
+    `*`, so that a tree is asked no path outside it."""
+    head = pattern.split("*", 1)[0]
+    at = bisect.bisect_left(ordered, head)
+    match = glob_to_regex(pattern).match
+    found = []
+    while at < len(ordered) and ordered[at].startswith(head):
+        if match(ordered[at]):
+            found.append(ordered[at])
+        at += 1
+    return found
+
+
+_REFERENCES: dict[tuple[str, str], list[str]] = {}
+
+
+def document_references(repo_root: Path, document: str, tracked) -> list[str]:
+    """The tracked files the document at `document` names: each path its text
+    holds outside a comment, from its own directory, or from the root's stdlib/
+    for a standard document, and, for a fixture catalog
+    (tests/forge/conformance/fixtures.json), from the `resources` directory
+    beside its own, where its documents are. Read once a document and root."""
+    key = (str(repo_root.resolve()), document)
+    if key not in _REFERENCES:
+        try:
+            text = (repo_root / document).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        if document.endswith((".scxml", ".xml")):
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+        elif document.endswith((".yaml", ".yml")):
+            text = shell_code(text)
+        reference = _JSON_REFERENCE if document.endswith(".json") else _DOCUMENT_REFERENCE
+        here = posixpath.dirname(document)
+        bases = [here, posixpath.join(posixpath.dirname(here), "resources")]
+        found: list[str] = []
+        for word in dict.fromkeys(reference.findall(text)):
+            if word.startswith(_STANDARD_DOCUMENT):
+                named = [f"stdlib/{word[len(_STANDARD_DOCUMENT):]}"]
+            else:
+                named = [posixpath.normpath(posixpath.join(base, word))
+                         for base in bases]
+            found.extend(p for p in named if p in tracked and not p.endswith(".md"))
+        _REFERENCES[key] = list(dict.fromkeys(found))
+    return list(_REFERENCES[key])
+
+
+def documents_named_by(repo_root: Path, globs, ordered: list[str], tracked) -> list[str]:
+    """The files the documents `globs` give name, and those name in their turn
+    (`document_references`), that `globs` does not give, sorted. `ordered` is
+    `tracked`, every tracked path, sorted."""
+    given = {path for glob in globs for path in paths_given(ordered, glob)}
+    pending = [p for p in given if p.endswith(_DOCUMENT_SUFFIXES)]
+    seen = set(pending)
+    named: set[str] = set()
+    while pending:
+        for path in document_references(repo_root, pending.pop(), tracked):
+            if path not in given:
+                named.add(path)
+            if path.endswith(_DOCUMENT_SUFFIXES) and path not in seen:
+                seen.add(path)
+                pending.append(path)
+    return sorted(named)
+
+
+# A path a Rust source builds by name: what starts one or is joined to one, and
+# what is joined to that in turn, each a literal or a constant
+# (`dir.join("conformance").join("deploy.yaml")`, `root.join(REGISTRY)`), over
+# as many lines as rustfmt gives it.
+_RUST_PATH_NAME = r'\(\s*&?(?:"[^"\\\n]*"|(?:\w+::)*[A-Z][A-Z0-9_]*)\s*,?\s*\)'
+_RUST_JOINED_PATH = re.compile(
+    r"(?:Path::new|PathBuf::from|\.join|\.with_file_name)" + _RUST_PATH_NAME
+    + r"(?:\s*\.join" + _RUST_PATH_NAME + r")*")
+_RUST_JOINED_NAME = re.compile(
+    r'\(\s*&?(?:"([^"\\\n]*)"|(?:\w+::)*([A-Z][A-Z0-9_]*))\s*,?\s*\)')
+_RUST_TEXT_CONSTANT = re.compile(
+    r"(?:const|static)\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"
+    r'"([^"\\\n]*)"')
+
+
+def _built_code(text: str) -> str:
+    """What of `text`, a Rust source, a build that is not a test compiles:
+    without its test modules (`without_test_modules`) and its comment lines."""
+    return "\n".join(line for line in without_test_modules(text).splitlines()
+                     if not line.lstrip().startswith("//"))
+
+
+_JOINED_CACHE: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+
+
+def library_joined_paths(repo_root: Path, crates, names) -> list[str]:
+    """The relative paths the libraries of `crates` build by name
+    (`_RUST_JOINED_PATH`) that end in one of `names`, the names of the tracked
+    files, sorted: of every source of their module trees as a build that is not
+    a test compiles them. A constant stands for each value one of its name has
+    in these crates, and a path that holds one with none is left out. Read once
+    a set of crates and root: every build script of the workspace links the
+    same generator."""
+    key = (str(repo_root.resolve()), tuple(sorted(crates)))
+    if key in _JOINED_CACHE:
+        return list(_JOINED_CACHE[key])
+    texts: list[str] = []
+    constants: dict[str, list[str]] = {}
+    for crate in key[1]:
+        roots = list(cargo_build_targets(repo_root, crate)[1])
+        if (repo_root / crate / "src/lib.rs").is_file():
+            roots.append(f"{crate}/src/lib.rs")
+        for source in rust_module_walk(repo_root, roots)[2]:
+            try:
+                text = (repo_root / source).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            texts.append(text)
+            for name, value in _RUST_TEXT_CONSTANT.findall(text):
+                constants.setdefault(name, []).append(value)
+
+    def spelled(text: str) -> set[str]:
+        found: set[str] = set()
+        for path in dict.fromkeys(_RUST_JOINED_PATH.findall(text)):
+            heads = [""]
+            for literal, constant in _RUST_JOINED_NAME.findall(path):
+                values = constants.get(constant, []) if constant else [literal]
+                heads = [posixpath.join(head, value)
+                         for head in heads for value in dict.fromkeys(values)]
+            found.update(p for p in heads if posixpath.basename(p) in names
+                         and not p.startswith("/"))
+        return found
+
+    # The test modules of a source are cut out only where the whole of it names
+    # a file at all: lexing every source of the generator takes seconds.
+    _JOINED_CACHE[key] = sorted({
+        path for text in texts if spelled(text)
+        for path in spelled(_built_code(text))})
+    return list(_JOINED_CACHE[key])
+
+
+def library_files_beside(repo_root: Path, crate: str, handed, tracked) -> list[str]:
+    """The tracked files the libraries the build script of `crate` links open
+    beside the paths `handed`, sorted: each path they build by name
+    (`library_joined_paths`), from the crate's directory, from the directory of
+    each of `handed`, and from every directory above one of these. The
+    libraries are the build dependencies of `crate` in this repository and what
+    these link. See "What a build script reads"."""
+    joined = library_joined_paths(repo_root, cargo_build_closure(
+        repo_root, cargo_path_deps(repo_root, crate, _CARGO_BUILD_DEP_TABLE)),
+        {posixpath.basename(path) for path in tracked})
+    beside = tracked_directories([f"{crate}/build.rs", *handed]) | {""}
+    return sorted({path for base in beside for name in joined
+                   if (path := posixpath.normpath(posixpath.join(base, name)))
+                   in tracked})
+
+
+_SCRIPT_READS_CACHE: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+
+
+def build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+    """`(reads, listings)`: what the build script of `crate` reads that changes
+    what it writes, as input patterns, and the directories it lists to find
+    some of it, which are no answer of their own. Both empty for a crate with
+    no build script. See "What a build script reads". Read once a crate and
+    root."""
+    key = (str(repo_root.resolve()), crate)
+    if key not in _SCRIPT_READS_CACHE:
+        _SCRIPT_READS_CACHE[key] = _build_script_reads(repo_root, crate)
+    reads, listed = _SCRIPT_READS_CACHE[key]
+    return list(reads), list(listed)
+
+
+def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+    script, _ = cargo_build_targets(repo_root, crate)
+    if script is None:
+        return [], []
+    ordered = sorted(tracked_paths(repo_root))
+    tracked = set(ordered)
+    directories = tracked_directories(ordered)
+    globs: list[str] = []
+    listed: list[str] = []
+    trees: list[str] = []
+    writes_trees = False
+    for source in rust_module_walk(repo_root, [script])[2]:
+        try:
+            code = _built_code((repo_root / source).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        writes_trees |= _WRITES_TREES in code
+        for word in dict.fromkeys(_RUST_PATH_LITERAL.findall(code)):
+            if f"{TREE_MANIFESTS}/{word}.toml" in tracked:
+                trees.append(word)
+            for base in (crate, ""):
+                path = posixpath.normpath(posixpath.join(base, word))
+                if path in tracked:
+                    globs.append(path)
+                elif path in directories:
+                    globs.append(f"{path}/**")
+    if writes_trees:
+        if not trees:
+            return ["**"], []
+        globs.append(f"{TREE_MANIFESTS}/**")
+    for tree in dict.fromkeys(trees):
+        reads, members = tree_reads(repo_root, tree, tracked, directories)
+        globs.extend(reads)
+        listed.extend(members)
+    globs = list(dict.fromkeys(globs))
+    named = documents_named_by(repo_root, globs, ordered, tracked)
+    given = {path for glob in globs for path in paths_given(ordered, glob)}
+    beside = [path for path in library_files_beside(
+        repo_root, crate, given.union(named), tracked)
+        if path not in given and path not in named]
+    globs.extend(beside)
+    return (globs + documents_named_by(repo_root, globs, ordered, tracked),
+            list(dict.fromkeys(listed)))
 
 
 _CARGO_MEMBERS = re.compile(r"^\s*members\s*=\s*\[(.*?)\]", re.S | re.M)
@@ -578,7 +1042,7 @@ def cargo_build_globs(repo_root: Path, crates, in_workspace=True) -> list[str]:
         trees.append(f"{crate}/src/**")
         script, declared = cargo_build_targets(repo_root, crate)
         declared = declared + ([script] if script else [])
-        named.extend(declared)
+        named.extend(declared + build_script_reads(repo_root, crate)[0])
         roots.extend(declared)
         roots.extend(p for p in ([f"{crate}/src/lib.rs", f"{crate}/src/main.rs"]
                                  + tracked_paths(repo_root, f"{crate}/src/bin"))
@@ -815,6 +1279,7 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
             reads.extend("/".join(parts[:depth]) + "/"
                          for depth in range(1, len(parts)))
             reads.append(f"{crate}/**")
+            reads.extend(build_script_reads(repo_root, crate)[1])
     return list(dict.fromkeys(reads))
 
 
@@ -1153,14 +1618,17 @@ def _declared_reads(repo_root: Path, program: str):
 #     above it, which is clippy's own lookup from `CARGO_MANIFEST_DIR` up
 #     (`clippy_config`). A crate with no file of its own is linted by the
 #     root's;
-#   * `cargo test`, and `cargo clippy --all-targets`, compile every target of
-#     the crate with its tests, so each file a source of the crate compiles in
-#     by path (`include_str!`, `include_bytes!`, `include!`) is read, whatever
-#     `#[cfg(test)]` it sits behind (`crate_named_files`);
+#   * `cargo test`, and any command with `--all-targets`, compile every target
+#     of the crate with its tests: the sources of its `tests/`, `examples/`
+#     and `benches/` and the files outside the crate its module trees reach,
+#     its library's `#[cfg(test)]` modules among them (`crate_target_sources`);
+#     each file a source of the crate compiles in by path (`include_str!`,
+#     `include_bytes!`, `include!`, the path a literal or a `concat!`), whatever
+#     `#[cfg(test)]` it sits behind (`rust_included`, `crate_named_files`); and
+#     the crate's path dev-dependencies, which it builds as well;
 #   * `cargo test` runs the tests, and a test that opens a file by the crate's
 #     directory (`concat!(env!("CARGO_MANIFEST_DIR"), "...")`, or
-#     `Path::new(env!("CARGO_MANIFEST_DIR")).join("...")`) reads that file; it
-#     builds the crate's path dev-dependencies as well;
+#     `Path::new(env!("CARGO_MANIFEST_DIR")).join("...")`) reads that file;
 #   * `cargo test --test <target>` compiles the library and the binaries as a
 #     build that is not a test, and the named integration tests, and runs those
 #     alone: what it reads is what the library's and the binaries' module
@@ -1173,13 +1641,18 @@ def _declared_reads(repo_root: Path, program: str):
 #     action `regen-forge-goldens` declares for the same test (the formal
 #     models of docs/formal, the W3C documents of resources/, which other
 #     tests and the library's unit tests open), and the reading by target 256;
+#   * a command with `--workspace` is that command on every member the root
+#     manifest lists (`cargo_workspace_manifests`), so a member the workspace
+#     gains is read on the commit that adds it, and no list of the crates is
+#     written here;
 #   * a command that builds a crate outside this workspace (a probe that is a
-#     workspace of its own) resolves by that workspace's `Cargo.lock`
-#     (`_workspace_lock`).
+#     workspace of its own) resolves by that workspace's root manifest and its
+#     `Cargo.lock` (`_workspace_root`).
 # Each of these files changes what the command answers, so each belongs to the
 # gate's trigger, which is its key when the gate is keyed on its triggers. The
 # commands are read off the script's text (`cargo_commands_in`); a command
-# whose crate is a variable, or that names no crate, cannot be read.
+# whose crate is a variable, or that names neither a crate nor `--workspace`,
+# cannot be read.
 #
 # Beside them cargo reads, for a command as for a shared build, what changes no
 # answer: every member of the workspace, to load it, and what it lists
@@ -1194,10 +1667,14 @@ def _declared_reads(repo_root: Path, program: str):
 # copy did not hold, and every landing ran the unit again in the whole tree and
 # kept neither pass.
 #
-# What is derived here selects nothing, and keys a gate only by
-# `cargo_run_by`: the registry's self-test holds the trigger and the key of
-# every gate planned with inputs to it
-# (`a-narrowed-gate's-key-holds-what-its-cargo-commands-read`). Measured
+# A gate whose verdict is what its cargo commands answer, and nothing else,
+# names its script in `cargo_answered_by`, and what changes that answer is its
+# trigger as it is derived here (`cargo_answer_globs`): `workspace-compiles`,
+# whose crates are every member of the workspace, for which a list written
+# beside the manifests would be a second one. Of any other gate what is derived
+# here selects nothing, and keys it only by `cargo_run_by`: the registry's
+# self-test holds the trigger and the key of every gate planned with inputs to
+# it (`a-narrowed-gate's-key-holds-what-its-cargo-commands-read`). Measured
 # 2026-12-17 on the landing queue: `nostd-mcu`, keyed on its triggers, read
 # `clippy.toml` (its clippy of `sce-json-text` and of `sce-forge-runtime`) and
 # `tests/send_target/session_target_cases.json` (a test of the runtime that
@@ -1219,6 +1696,8 @@ _CARGO_COMMAND = re.compile(
     r"(?P<args>[^\n|;&()<>]*)", re.M)
 _CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
 _CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
+# Every member of the workspace (`--all` is its older spelling).
+_CARGO_WORKSPACE_ARG = re.compile(r"(?:^|\s)--(?:workspace|all)(?=\s|$)")
 # An integration test target a command names (`--test forge_conformance`).
 _CARGO_TEST_ARG = re.compile(r"(?:^|\s)--test(?:\s+|=)([A-Za-z0-9_-]+)(?=\s|$)")
 _CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
@@ -1257,21 +1736,26 @@ def cargo_package_name(repo_root: Path, crate: str):
 
 def cargo_commands_in(repo_root: Path, text: str):
     """The cargo commands a shell script's `text` runs, one
-    `(kind, crate, in_workspace, all_targets, tests)` each: `kind` is
-    `build`, `check`, `clippy` or `test`; `crate` the directory of the
-    package the command names, from the repository root, or `None` when the
-    text does not say it; `in_workspace` whether cargo loads this workspace
+    `(kind, crates, in_workspace, all_targets, tests)` each: `kind` is
+    `build`, `check`, `clippy` or `test`; `crates` the directories of the
+    packages the command names, from the repository root, or `None` when the
+    text does not say them; `in_workspace` whether cargo loads this workspace
     for it; `all_targets` whether it asks for `--all-targets`; and `tests`
     the integration test targets it names with `--test`, empty when it names
     none, which is every target.
 
-    The package is the one `-p` names among the packages cargo loads for this
-    workspace (`cargo_loaded_packages`), or the one `--manifest-path` names,
-    and `-p` beside it a package of that manifest's own workspace, under its
-    directory. A word that holds a variable or a quote names no package here,
-    nor does a command with neither argument, which builds whatever cargo finds
-    from its working directory. What follows `--` is the tool's and not
-    cargo's. Whole-line comments are not commands (`shell_code`)."""
+    A command with `--workspace` is a command on every member of the
+    workspace (`cargo_workspace_manifests`), this one or the one of the
+    manifest `--manifest-path` names, whatever `-p` is beside it; a member it
+    `--exclude`s is counted among them, the direction that reads more. Any
+    other names one package: the one `-p` names among the packages cargo loads
+    for this workspace (`cargo_loaded_packages`), or the one
+    `--manifest-path` names, and `-p` beside it a package of that manifest's
+    own workspace, under its directory. A word that holds a variable or a
+    quote names no package here, nor does a command with none of these
+    arguments, which builds whatever cargo finds from its working directory.
+    What follows `--` is the tool's and not cargo's. Whole-line comments are
+    not commands (`shell_code`)."""
     members = [m[:-len("/Cargo.toml")] for m in cargo_workspace_manifests(repo_root)
                if m != "Cargo.toml"]
     commands = []
@@ -1282,17 +1766,26 @@ def cargo_commands_in(repo_root: Path, text: str):
         all_targets = re.search(r"(?:^|\s)--all-targets(?=\s|$)", args) is not None
         tests = tuple(_CARGO_TEST_ARG.findall(args))
         words = packages + manifests
-        crate = None
-        if len(packages) <= 1 and len(manifests) <= 1 and words and not any(
+        crates = None
+        whole = _CARGO_WORKSPACE_ARG.search(args) is not None
+        if whole and not manifests:
+            crates = tuple(members)
+        elif len(packages) <= 1 and len(manifests) <= 1 and words and not any(
                 "$" in w or '"' in w or "'" in w for w in words):
-            crate = _commanded_crate(repo_root, packages[:1], manifests[:1])
-        commands.append((found.group("kind"), crate,
-                         not manifests or crate in members, all_targets, tests))
+            crate = _commanded_crate(repo_root, [] if whole else packages[:1],
+                                     manifests[:1])
+            crates = None if crate is None else (crate,)
+            if whole and crate is not None:
+                crates = _workspace_members(repo_root, crate) or None
+        commands.append((found.group("kind"), crates,
+                         not manifests or (crates is not None and crates[0] in members),
+                         all_targets, tests))
     return commands
 
 
 def _commanded_crate(repo_root: Path, packages, manifests):
-    """`cargo_commands_in`'s crate of one command, or `None`."""
+    """The one package `cargo_commands_in` reads a command that names no
+    `--workspace` as naming, or `None`."""
     if manifests:
         manifest = posixpath.normpath(manifests[0])
         if posixpath.basename(manifest) != "Cargo.toml" \
@@ -1309,10 +1802,21 @@ def _commanded_crate(repo_root: Path, packages, manifests):
     return named[0] if len(named) == 1 else None
 
 
-def _workspace_lock(repo_root: Path, crate: str):
-    """The `Cargo.lock` a build of `crate` outside this workspace resolves
-    by: the one beside the nearest manifest at or above the crate that holds a
-    `[workspace]` table, below the root, when it is a file; `None` else."""
+def _workspace_members(repo_root: Path, home: str) -> tuple[str, ...]:
+    """The packages of the workspace whose root manifest is `home/Cargo.toml`,
+    from the repository root: each member (`cargo_workspace_manifests`), and
+    the root itself when it is a package."""
+    return tuple(
+        posixpath.normpath(f"{home}/{posixpath.dirname(manifest)}")
+        for manifest in cargo_workspace_manifests(repo_root / home)
+        if manifest != "Cargo.toml" or cargo_package_name(repo_root, home))
+
+
+def _workspace_root(repo_root: Path, crate: str) -> list[str]:
+    """What a build of `crate` outside this workspace resolves by: the nearest
+    manifest at or above the crate that holds a `[workspace]` table, below
+    the root, and the `Cargo.lock` beside it when it is a file; empty when no
+    manifest does."""
     parts = [p for p in crate.split("/") if p]
     for depth in range(len(parts), 0, -1):
         here = "/".join(parts[:depth])
@@ -1322,8 +1826,9 @@ def _workspace_lock(repo_root: Path, crate: str):
             continue
         if re.search(r"^\[workspace\]\s*$", text, re.M):
             lock = f"{here}/Cargo.lock"
-            return lock if (repo_root / lock).is_file() else None
-    return None
+            return [f"{here}/Cargo.toml"] + (
+                [lock] if (repo_root / lock).is_file() else [])
+    return []
 
 
 def clippy_config(repo_root: Path, crate: str):
@@ -1341,13 +1846,13 @@ def clippy_config(repo_root: Path, crate: str):
     return None
 
 
-def crate_named_files(repo_root: Path, crate: str,
-                      tests=()) -> tuple[list[str], list[str]]:
+def crate_named_files(repo_root: Path, crate: str, tests=(),
+                      ordered=None) -> tuple[list[str], list[str]]:
     """`(compiled, opened)`: the tracked files the Rust sources of `crate` name
     by path, every target and test of it, the sources of a crate nested in its
     directory left out. `compiled` are the targets of `include_str!`,
-    `include_bytes!` and `include!`, each from the directory of the file that
-    names it; `opened` the files a test opens by the crate's directory
+    `include_bytes!` and `include!` (`rust_included`); `opened` the files a
+    test opens by the crate's directory
     (`_MANIFEST_DIR_CONCAT`, `_MANIFEST_DIR_JOIN`). A path that names a
     directory stands for the tracked files under it, and one outside the
     repository or not tracked for nothing.
@@ -1357,14 +1862,11 @@ def crate_named_files(repo_root: Path, crate: str,
     build that is not a test compiles them, for what they compile in alone,
     and each named target as its own module tree, for what it compiles in and
     opens. A name with no `tests/<name>.rs` or `tests/<name>/main.rs` reads
-    every target, as no name does."""
-    tracked = tracked_paths(repo_root, crate)
-    nested = [posixpath.dirname(p) for p in tracked
-              if posixpath.basename(p) == "Cargo.toml"
-              and posixpath.dirname(p) != crate]
-    sources = [p for p in tracked if p.endswith(".rs") and not any(
-        p.startswith(f"{n}/") for n in nested)]
-    known = set(tracked_paths(repo_root))
+    every target, as no name does. `ordered` is every tracked path, sorted,
+    for a caller that holds them."""
+    ordered = sorted(tracked_paths(repo_root)) if ordered is None else ordered
+    known = set(ordered)
+    sources = crate_sources(repo_root, crate)
     read = [(source, True) for source in sources]
     if tests:
         chosen = crate_test_sources(repo_root, crate, tests, known)
@@ -1377,7 +1879,7 @@ def crate_named_files(repo_root: Path, crate: str,
             return []
         if path in known:
             return [path]
-        return sorted(p for p in known if p.startswith(f"{path}/"))
+        return paths_given(ordered, f"{path}/**")
 
     compiled: list[str] = []
     opened: list[str] = []
@@ -1388,12 +1890,45 @@ def crate_named_files(repo_root: Path, crate: str,
             continue
         if not in_test:
             text = without_test_modules(text)
-        here = posixpath.dirname(source)
-        for rel in _RUST_INCLUDE.findall(text):
-            compiled.extend(files_at(posixpath.join(here, rel)))
+        for path in rust_included(repo_root, source, text):
+            compiled.extend(files_at(path.removesuffix("/**")))
         for rel in _MANIFEST_DIR_CONCAT.findall(text) + _MANIFEST_DIR_JOIN.findall(text):
             opened.extend(files_at(posixpath.join(crate, rel.lstrip("/"))))
     return (sorted(dict.fromkeys(compiled)), sorted(dict.fromkeys(opened)))
+
+
+def crate_sources(repo_root: Path, crate: str) -> list[str]:
+    """The tracked Rust sources under `crate`, those of a crate nested in its
+    directory left out."""
+    tracked = tracked_paths(repo_root, crate)
+    nested = [posixpath.dirname(p) for p in tracked
+              if posixpath.basename(p) == "Cargo.toml"
+              and posixpath.dirname(p) != crate]
+    return [p for p in tracked if p.endswith(".rs") and not any(
+        p.startswith(f"{n}/") for n in nested)]
+
+
+def crate_target_sources(repo_root: Path, crate: str, tests, known) -> list[str]:
+    """The sources a command that compiles the test targets of `crate` reads
+    beside those of a build of it (`cargo_build_globs`), as input patterns:
+    the Rust sources in each directory of the crate but `src/`, where its
+    tests, examples and benches are, as `<directory>/**/*.rs` so that a target
+    new in one is read too; and each file outside the crate that the module
+    trees of all its sources reach as a test compiles them
+    (`rust_module_walk`), its library's `#[cfg(test)]` modules among them. With
+    `tests`, the module trees of the named targets alone
+    (`crate_test_sources`)."""
+    if tests:
+        chosen = crate_test_sources(repo_root, crate, tests, known)
+        if chosen is not None:
+            return [path for path, in_test in chosen if in_test]
+    sources = crate_sources(repo_root, crate)
+    globs = [f"{crate}/{p[len(crate) + 1:].split('/', 1)[0]}/**/*.rs"
+             if "/" in p[len(crate) + 1:] else p
+             for p in sources if not p.startswith(f"{crate}/src/")]
+    named, _, walked = rust_module_walk(repo_root, sources, test=True)
+    return list(dict.fromkeys(globs + [
+        p for p in named + walked if not p.startswith(f"{crate}/")]))
 
 
 def crate_test_sources(repo_root: Path, crate: str, tests, known):
@@ -1533,12 +2068,16 @@ def _rust_block_end(text: str, open_at: int):
 _RUST_RAW_STRING = re.compile(r'b?r(#*)"')
 
 
-def _commanded_builds(repo_root: Path, kind: str, crate: str) -> list[str]:
-    """The crates a cargo command of `kind` on `crate` is asked to build: the
-    crate, and for `cargo test` the path dev-dependencies its tests compile
+def _commanded_builds(repo_root: Path, kind: str, crates,
+                      all_targets: bool) -> list[str]:
+    """The crates a cargo command of `kind` on `crates` is asked to build:
+    `crates`, and for one that compiles their tests (`cargo test`, and any
+    with `--all-targets`) the path dev-dependencies the tests compile
     against."""
-    return [crate] + (cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
-                      if kind == "test" else [])
+    tested = kind == "test" or all_targets
+    return list(dict.fromkeys([*crates, *(
+        dep for crate in crates if tested
+        for dep in cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE))]))
 
 
 def cargo_command_loads_in(repo_root: Path, text: str):
@@ -1548,11 +2087,12 @@ def cargo_command_loads_in(repo_root: Path, text: str):
     as `cargo_command_reads_in` says it. A script that runs no cargo command
     reads nothing here. See "What a gate's cargo commands read"."""
     reads: list[str] = []
-    for kind, crate, in_workspace, _, _ in cargo_commands_in(repo_root, text):
-        if crate is None:
+    for kind, crates, in_workspace, all_targets, _ in cargo_commands_in(repo_root, text):
+        if crates is None:
             return None
         reads.extend(cargo_reads_beside(
-            repo_root, _commanded_builds(repo_root, kind, crate), in_workspace))
+            repo_root, _commanded_builds(repo_root, kind, crates, all_targets),
+            in_workspace))
     return list(dict.fromkeys(reads))
 
 
@@ -1578,20 +2118,49 @@ def cargo_command_reads_in(repo_root: Path, text: str):
     command cannot be read from the text (`cargo_commands_in`). A script that
     runs no cargo command reads nothing here."""
     reads: list[str] = []
-    for kind, crate, in_workspace, all_targets, tests in cargo_commands_in(repo_root, text):
-        if crate is None:
+    ordered: list[str] = []
+    for kind, crates, in_workspace, all_targets, tests in cargo_commands_in(repo_root, text):
+        if crates is None:
             return None
+        ordered = ordered or sorted(tracked_paths(repo_root))
+        known = set(ordered)
         reads.extend(cargo_build_globs(
-            repo_root, _commanded_builds(repo_root, kind, crate), in_workspace))
-        if not in_workspace and (lock := _workspace_lock(repo_root, crate)):
-            reads.append(lock)
-        if kind == "clippy" and (config := clippy_config(repo_root, crate)):
-            reads.append(config)
-        if kind == "test" or (kind == "clippy" and all_targets):
-            compiled, opened = crate_named_files(
-                repo_root, crate, tests if kind == "test" else ())
-            reads.extend(compiled + (opened if kind == "test" else []))
+            repo_root, _commanded_builds(repo_root, kind, crates, all_targets),
+            in_workspace))
+        for crate in crates:
+            if not in_workspace:
+                reads.extend(_workspace_root(repo_root, crate))
+            if kind == "clippy" and (config := clippy_config(repo_root, crate)):
+                reads.append(config)
+            if kind == "test" or all_targets:
+                named = tests if kind == "test" else ()
+                compiled, opened = crate_named_files(repo_root, crate, named, ordered)
+                reads.extend(crate_target_sources(repo_root, crate, named, known)
+                             + compiled + (opened if kind == "test" else []))
     return list(dict.fromkeys(reads))
+
+
+_ANSWERED_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+def cargo_answer_globs(repo_root: Path, script: str) -> list[str]:
+    """The trigger of a gate whose verdict is what the cargo commands of the
+    script at `script` answer (`cargo_answered_by`): what those commands read
+    that changes their answers (`cargo_command_reads_in`), and each tracked
+    file the script or a library it sources names (`named_files_in`), since
+    what it sources can hold the words of a command. The whole tree when the
+    script or the crate of a command cannot be read, or when it runs no cargo
+    command: the direction that runs the gate rather than losing it. Read once
+    a script and root, as the other derivations are: `select` asks it of every
+    call."""
+    key = (str(repo_root.resolve()), script)
+    if key not in _ANSWERED_CACHE:
+        tracked = set(tracked_paths(repo_root))
+        text = script_with_sources(repo_root, script, tracked)
+        reads = None if text is None else cargo_command_reads_in(repo_root, text)
+        _ANSWERED_CACHE[key] = ["**"] if not reads else list(dict.fromkeys(
+            reads + named_files_in(text, tracked)))
+    return list(_ANSWERED_CACHE[key])
 
 
 def image_context(containerfile: str) -> str:
@@ -1696,8 +2265,9 @@ def oracle_listings(repo_root: Path, action: str) -> list[str]:
 def triggers_of(repo_root: Path, spec: dict) -> list[str]:
     """One gate's trigger globs, derived from its entry `spec`: its
     workflows' `paths:`, its own lists, the build context of the image it
-    runs in, what it builds, what the ledgers it names enrol and what the
-    action that writes the oracles it judges by reads and writes.
+    runs in, what it builds, what the ledgers it names enrol, what the
+    action that writes the oracles it judges by reads and writes, and what
+    changes the answers of the cargo commands its verdict is.
 
     `narrows` is the one case where a gate does not inherit its workflow's
     trigger. A workflow with no `paths:` filter is telling CI "run this on
@@ -1746,6 +2316,10 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # What the action that writes the oracles the gate judges by reads
         # and writes ("The oracles an action writes, judged by a gate").
         globs.extend(oracle_globs(repo_root, spec["oracles_written_by"]))
+    if spec.get("cargo_answered_by"):
+        # What the script's cargo commands read that changes what they
+        # answer, where that answer is the gate's verdict.
+        globs.extend(cargo_answer_globs(repo_root, spec["cargo_answered_by"]))
     return list(dict.fromkeys(globs))
 
 

@@ -29,6 +29,8 @@ on:
       - 'clippy.toml'
       - '.clippy.toml'
       - 'scripts/gates/rust-version.sh'
+      # The features the sweep turns on, which decide the targets it lints.
+      - 'scripts/lib/workspace_features.sh'
       - '.github/workflows/clippy-check.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
@@ -41,6 +43,8 @@ on:
       - 'clippy.toml'
       - '.clippy.toml'
       - 'scripts/gates/rust-version.sh'
+      # The features the sweep turns on, which decide the targets it lints.
+      - 'scripts/lib/workspace_features.sh'
       - '.github/workflows/clippy-check.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'

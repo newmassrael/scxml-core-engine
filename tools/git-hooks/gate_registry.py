@@ -99,9 +99,11 @@ from trigger_globs import (  # noqa: E402
     GENERATOR_WITNESS,
     MAIN_TREE_CONFIGURE,
     READS_DERIVED_FROM,
+    build_script_reads,
     built_inputs,
     built_reads,
     bx_action_tables,
+    cargo_answer_globs,
     cargo_build_closure,
     cargo_build_targets,
     cargo_command_loads_in,
@@ -119,6 +121,7 @@ from trigger_globs import (  # noqa: E402
     generator_witness_globs,
     loaded_program,
     named_files_in,
+    paths_given,
     pathspec_pattern,
     pattern_gives,
     reads_left_out,
@@ -147,7 +150,9 @@ from trigger_globs import (  # noqa: E402
 # what a run of it reads ("What a gate's program says it reads"), and
 # `cargo_run_by` the script whose cargo commands load the workspace ("What a
 # gate's cargo commands read"); each joins the gate's key and never its
-# trigger. `oracles_written_by` names the
+# trigger. `cargo_answered_by` names the script whose cargo commands' answer is
+# the gate's verdict, and what changes that answer, derived from the script
+# (the same section), joins its trigger. `oracles_written_by` names the
 # bx action that writes the oracles the gate's test judges by, and what that
 # action reads and writes, as bx.toml declares it, joins the gate's trigger
 # ("The oracles an action writes, judged by a gate" in trigger_globs.py, and
@@ -284,11 +289,17 @@ PUSH_BUDGET_S = 120
 # with the owner's reason; `a-gate-judged-over-the-ceiling-says-why` in the
 # self-test holds the first three.
 #
-# One gate today. `forge-goldens` judges the goldens of tests/forge/expected,
+# Two gates today. `forge-goldens` judges the goldens of tests/forge/expected,
 # the oracles of `forge_conformance`, which the landing queue neither writes
 # (bx.toml `[land]`) nor, until this gate, read: a golden the generator no
 # longer writes could land, and only hosted CI's run of the workspace suite
 # after landing would find it (docs/adr/0196, the amendment of 2026-12-23).
+# `workspace-compiles` judges that every target of the workspace compiles, on
+# the candidate the queue lands: commits that apply to one another cleanly need
+# not compile together, and a main that does not compile stops every branch and
+# every lane built on it. Until it, each session compiled its own branch before
+# it submitted, a tree nobody lands (the same record, the amendment of
+# 2026-12-25).
 
 
 def held_to_ceiling(table=None) -> set[str]:
@@ -592,6 +603,9 @@ COST_MEASURED: dict[str, str] = {
     # timed from outside, and 1184s for a fail-fast run that stopped at 180 of
     # 504 binaries. Load cannot account for nine times.
     "workspace-tests": "2026-09-20",
+    # 641s, one run of the gate's unit through bx on eight cores, in a target
+    # directory of its own and with its reads followed (see its entry).
+    "workspace-compiles": "2026-12-25",
 }
 
 # Exactly how many slugs are absent from COST_MEASURED. Not an upper bound
@@ -859,9 +873,12 @@ WHOLE_TREE_REASONS: dict[str, str] = {
     # the inputs alone, which no trace shows.
     "walks-the-tree": "it reads the tree as a whole, or what a walk of it names",
     # What it reads is decided by what it runs, not by its script: a test
-    # suite's fixtures and documents, the build scripts of every workspace
-    # member, a build tool's project of many modules. No derivation here names
-    # it, so the key waits for a trace of the run.
+    # suite's fixtures and documents, a build tool's project of many modules.
+    # No derivation here names it, so the key waits for a trace of the run. What
+    # the build scripts of the workspace's members read was one of these until
+    # 2026-12-25 and is derived since ("What a build script reads" in
+    # trigger_globs.py): `workspace-compiles` is keyed on it, and `clippy`,
+    # which compiles the same targets, waits for the trace alone.
     "reads-at-run-time": "what it runs decides what it reads, and nothing derives it",
 }
 
@@ -985,6 +1002,9 @@ PEAK_MEASURED: dict[str, str] = {
                        "runs (bx peaks.tsv, 2026-11-10), and killed at its own "
                        "16 GiB limit on a build machine (2026-11-13); declared 5, it was "
                        "killed at 5.2 and 7.8 GB in a landing (2026-11-20)",
+    "workspace-compiles": "14.3 GiB needed at the peak of one run of its unit "
+                          "on eight cores (bx, 2026-12-25), 15.5 GiB charged "
+                          "with what the kernel can take back",
 }
 
 # `parallelism` and `inputs` take their marks from `gate_table.py`, where
@@ -1058,7 +1078,10 @@ NOTHING_TO_VERIFY = "no-gate-applies"
 # what it leaves to hosted CI. Every unit is planned as a landing's
 # (`--landing`), with the same argv a landing's judgment gives it, so the key
 # of a unit both run is one key, and the queue keeps the pass the session's
-# run made (bx RFC 0083). Hosted CI audits after landing as before.
+# run made (bx RFC 0083). Hosted CI audits after landing as before. The compile
+# of the workspace is no reason to run the set: since 2026-12-25 the landing
+# judges it on the candidate it lands (`workspace-compiles`), so a session owes
+# none before it submits, of the set or beside it.
 # `a-pre-land-plan-is-the-landing's-and-what-it-owes` in the self-test holds
 # it.
 
@@ -4829,7 +4852,8 @@ def script_read_failures(repo_root: Path, table=None, triggers=None,
                     f"word after `--`; a program when it loads and its "
                     f"`reads()` names literal paths; the cargo commands of a "
                     f"script when each names its crate by a literal `-p` or "
-                    f"`--manifest-path` and one of them loads the workspace. "
+                    f"`--manifest-path`, or names `--workspace`, and one of "
+                    f"them loads the workspace. "
                     f"Repair it, or declare `inputs: None`")
             continue
         inputs = unit_inputs({slug} | transitive_deps(slug, table), table,
@@ -4919,7 +4943,8 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
                 f"{slug} is planned with inputs and {script} runs a cargo "
                 f"command whose crate cannot be read from its text, so nothing "
                 f"says the inputs hold what it reads; name the crate with a "
-                f"literal `-p` or `--manifest-path`, or declare `inputs: None`")
+                f"literal `-p` or `--manifest-path`, or every member with "
+                f"`--workspace`, or declare `inputs: None`")
             continue
         beside = reads_left_out(
             inputs, cargo_command_loads_in(repo_root, text) or [], listed)
@@ -6973,9 +6998,9 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
             return trigger_globs.triggers_of(repo_root, gates[slug])
 
     def named_tests(text):
-        return {(crate, tests) for kind, crate, _, _, tests
+        return {(crates, tests) for kind, crates, _, _, tests
                 in cargo_commands_in(repo_root, text)
-                if kind == "test" and crate and tests}
+                if kind == "test" and crates and tests}
 
     failures = []
     for slug, spec in sorted(gates.items()):
@@ -8798,21 +8823,58 @@ def self_test(repo_root: Path) -> int:
     # `clippy` is `ci_only` too since docs/adr/0196, and stays classified the
     # same way.
     check("rust", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build"],
+          want_has=["codegen-build", "workspace-compiles"],
           want_lacks=["workspace-tests", "clippy"])
     # The same edit on an update to main: every `check` asks the hook's
     # `--landing` too, so this case says what the landing leaves to hosted
     # CI. The workspace suite is reached and `ci_only`: the landing does not
     # run it, and `--ci-owed` names it as audited after landing.
     check("rust-landing", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build"], want_lacks=["workspace-tests", "clippy"],
+          want_has=["codegen-build", "workspace-compiles"],
+          want_lacks=["workspace-tests", "clippy"],
           want_owed=["workspace-tests", "clippy"])
+    # the-landing-judges-that-the-workspace-compiles. A Rust source of a member
+    # that is not the generator's crate, one of its tests or its manifest, or a
+    # document a crate compiles in, selects the compile of the workspace on an
+    # update to main, and the lint of the same targets stays hosted CI's to
+    # audit. A document no crate compiles in selects neither: read over the
+    # tree, whose documents under docs/ the compile reads by name alone.
+    for path in ("backends/rust/mesh/src/lib.rs",
+                 "backends/rust/mesh/tests/a_test_new_there.rs",
+                 "backends/rust/mesh/Cargo.toml"):
+        check(f"compiles-landing-{path}", [path], want_full=False,
+              want_has=["workspace-compiles"],
+              want_lacks=["clippy", "workspace-tests"],
+              want_owed=["clippy", "workspace-tests"])
+    check("compiles-landing-a-document-compiled-in",
+          ["docs/SCE_SERVER_DEPLOY.md"], want_full=False,
+          want_has=["workspace-compiles"], want_lacks=["clippy"],
+          want_unreached=["clippy"])
+    for path in ("docs/SCE_SIM_HOST.md", "README.md",
+                 "docs/adr/0196-a-landing-judges-the-checks-that-finish-in-"
+                 "two-minutes-and-hosted-ci-audits-every-gate-that-builds.md"):
+        check(f"compiles-landing-prose-{path}", [path], want_full=False,
+              want_unreached=["workspace-compiles", "clippy"])
+    # And in the plan a landing runs, each unit by its name.
+    cases += 1
+    _, compiles_text, compiles_err = cli(
+        "--plan", "--rust", "1.0.0", "--landing", "--changed",
+        "backends/rust/mesh/src/lib.rs")
+    compiles_planned = {unit_gate(json.loads(ln)["name"])
+                        for ln in compiles_text.splitlines() if ln.strip()}
+    if "workspace-compiles" not in compiles_planned or "clippy" in compiles_planned:
+        failures.append(
+            f"compiles-landing: a change to a Rust source of the Mesh crate is "
+            f"planned for a landing as {sorted(compiles_planned)}, not with the "
+            f"compile of the workspace and without its lint "
+            f"({compiles_err.strip()})")
     # An integration test of the generator crate is compiled by the workspace
-    # suite and clippy, and by no build of the generator or the C++ tree. The
-    # gates it must not reach are `ci_only` and in no selection, so the case
-    # asks what the change reaches.
+    # suite, the compile of the workspace and clippy, and by no build of the
+    # generator or the C++ tree. The gates it must not reach are `ci_only` and
+    # in no selection, so the case asks what the change reaches.
     check("crate-test-landing", ["sce-build/tests/gate_registry_contract.rs"],
-          want_full=False, want_lacks=["workspace-tests", "clippy"],
+          want_full=False, want_has=["workspace-compiles"],
+          want_lacks=["workspace-tests", "clippy"],
           want_unreached=["cpp-suite-wasm", "w3c-cpp", "cpp-suite", "w3c-c11",
                           "w3c-wasm", "install-consumer",
                           "cpp-interface-standard", "forge-rust",
@@ -8851,7 +8913,8 @@ def self_test(repo_root: Path) -> int:
     # Rule 1 on an update to main: every gate a push can run, which is the
     # set `PUSH_BUDGET_S` bounds, and no `ci_only` gate.
     check("unclassified-landing", ["some_new_top_level_dir/thing.txt"],
-          want_full=True, want_has=["codegen-build", "formal-isolation"],
+          want_full=True, want_has=["codegen-build", "formal-isolation",
+                                    "workspace-compiles"],
           want_lacks=["cpp-suite-wasm", "windows-msvc", "mutation-rounds",
                       "clippy"])
     # A document under `docs/` that no path-scoped gate reads does not buy
@@ -12640,9 +12703,10 @@ def self_test(repo_root: Path) -> int:
                 f"builds: `{name}` holds {held}, which only Verus reads "
                 f"(a module under #[cfg(verus_only)]); the module walk "
                 f"compiles what no build compiles")
-    # The one build script whose reads are derived is `sce-build`'s (the
-    # generator witness). Another crate the shared builds compile growing one
-    # would read files nothing here names.
+    # Every build script a shared build runs is read: `sce-build`'s by the
+    # generator witness, and any by what its own text names ("What a build
+    # script reads" in trigger_globs.py). One that cannot be read would make
+    # each of these builds' triggers the whole tree.
     for name, (_, crates, _) in BUILT_INPUTS.items():
         for crate in crates:
             closure, pending = [], [crate]
@@ -12653,11 +12717,12 @@ def self_test(repo_root: Path) -> int:
                     pending.extend(cargo_path_deps(repo_root, c))
             for c in closure:
                 script, _ = cargo_build_targets(repo_root, c)
-                if script and c != "sce-build":
+                if script and "**" in build_script_reads(repo_root, c)[0]:
                     failures.append(
                         f"builds: {c} has a build script ({script}) and "
-                        f"`{name}` compiles it, but only sce-build's reads are "
-                        f"derived (the generator witness); name what it reads")
+                        f"`{name}` compiles it, and what the script reads "
+                        f"cannot be derived from its text, so the build is read "
+                        f"as reading the whole tree")
 
     # what-a-build-reads-without-selecting-it. Read off the manifests, as the
     # trigger half is, and held to what `bx --checks prepush --learn forge-c11`
@@ -13517,17 +13582,24 @@ def self_test(repo_root: Path) -> int:
                    "cargo build -p \"$CRATE\"\n"
                    "echo \"  cargo build -p sce-build\" >&2\n"
                    "(cd \"$ROOT\" && RUSTFLAGS=-Dwarnings cargo check --workspace)\n"
+                   "cargo check --workspace --all-targets --manifest-path "
+                   "backends/rust/probes/feature-unification/Cargo.toml\n"
                    "sce_gate_run_suite \"the goldens\" \\\n"
                    "    cargo test -p sce-build --features cli --test forge_conformance\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
     want_commands = [
-        ("clippy", "backends/rust/json-text", True, False, ()),
-        ("build", "backends/rust/probes/nostd-build", False, False, ()),
-        ("build", "backends/rust/probes/feature-unification/mcu", False, False, ()),
-        ("test", "backends/rust/runtime", True, True, ()),
+        ("clippy", ("backends/rust/json-text",), True, False, ()),
+        ("build", ("backends/rust/probes/nostd-build",), False, False, ()),
+        ("build", ("backends/rust/probes/feature-unification/mcu",), False, False, ()),
+        ("test", ("backends/rust/runtime",), True, True, ()),
         ("build", None, True, False, ()),
-        ("check", None, True, False, ()),
-        ("test", "sce-build", True, False, ("forge_conformance",))]
+        ("check", tuple(posixpath.dirname(m) for m
+                        in cargo_workspace_manifests(repo_root)
+                        if m != "Cargo.toml"), True, False, ()),
+        ("check", ("backends/rust/probes/feature-unification/ap",
+                   "backends/rust/probes/feature-unification/mcu"),
+         False, True, ()),
+        ("test", ("sce-build",), True, False, ("forge_conformance",))]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
                         f"answered {read_commands}, not {want_commands}")
@@ -13619,15 +13691,203 @@ def self_test(repo_root: Path) -> int:
                         f"names no readme, does not hold its README.md")
     with_script = cargo_reads_beside(repo_root, ["backends/rust/mesh"], False)
     if with_script != ["./", "backends/", "backends/rust/",
-                       "backends/rust/mesh/**", "sce-build/**"]:
+                       "backends/rust/mesh/**", "stdlib/mesh/", "stdlib/rate/",
+                       "sce-build/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
-                        f"as reading {with_script[:6]} beside what it compiles, "
-                        f"not both crates whole and each directory above them")
+                        f"as reading {with_script[:8]} beside what it compiles, "
+                        f"not both crates whole, each directory above them and "
+                        f"the two the script lists for its documents")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
         if cargo_run_reads(repo_root, unkeyed) is not None:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
                             f"was read as one a key can be derived from")
+
+    # what-the-workspace-compiles-from-is-derived. A command with
+    # `--workspace --all-targets` compiles every target of every member, and
+    # what it reads is derived ("What a gate's cargo commands read" and "What a
+    # build script reads" in trigger_globs.py), never listed. On a workspace
+    # made here, where every file the derivation has a rule for stands beside
+    # one it leaves out, so the answer is held as a whole: the workspace and
+    # its members' sources, a `#[cfg(test)]` module by `#[path]` and what it
+    # compiles in, a document compiled in, a path `concat!` builds from a
+    # macro's argument, a file the build script names, the files the library the
+    # script links joins to what it is handed (by a chain of names from the
+    # directory above, by a constant, and beside it), and of the tree it has
+    # written the manifest, the document a member's placeholder stands for and
+    # the document that one names; and not prose, a file only a comment names,
+    # a file no call of the macro completes, a file only a test module of that
+    # library joins, one of the same name where nothing read is below it, or a
+    # crate that is no member. Then one change at a time that makes a part
+    # unreadable, each of which has to give the whole tree rather than a key
+    # with a hole in it.
+    cases += 1
+    compile_fixture = {
+        "Cargo.toml": '[workspace]\nmembers = ["one", "two"]\n',
+        "Cargo.lock": "",
+        "one/Cargo.toml": '[package]\nname = "one"\n\n'
+                          '[dev-dependencies]\ntwo = { path = "../two" }\n\n'
+                          '[build-dependencies]\nmaker = { path = "../maker" }\n',
+        "one/build.rs": 'fn main() {\n'
+                        '    let limits = "../settings/limits.toml";\n'
+                        '    maker::render(limits);\n'
+                        '    materialize_trees(limits, "machines");\n}\n',
+        "maker/Cargo.toml": '[package]\nname = "maker"\n',
+        "maker/src/lib.rs":
+            'pub mod names;\n'
+            'pub fn render(limits: &Path) {\n'
+            '    let settings = limits.parent().expect("a directory");\n'
+            '    let answers = settings\n        .parent()\n'
+            '        .map(|p| p.join("cases").join("answers.json"));\n'
+            '    read(answers, settings.join(names::UNITS),\n'
+            '        limits.with_file_name("notice.txt"));\n}\n'
+            '#[cfg(test)]\nmod tests {\n    fn reads() {\n'
+            '        read(root().join("cases/unread.json"));\n    }\n}\n',
+        "maker/src/names.rs": 'pub const UNITS: &str = "tables/units.csv";\n',
+        "cases/answers.json": "{}\n",
+        "settings/tables/units.csv": "",
+        "settings/notice.txt": "",
+        "one/src/lib.rs": '#[cfg(test)]\n#[path = "../../shared/cases.rs"]\n'
+                          'mod cases;\n'
+                          'pub const SPEC: &str =\n'
+                          '    include_str!("../../docs/EMBEDDED.md");\n',
+        "one/tests/whole.rs":
+            'macro_rules! scene {\n    ($name:literal) => {\n'
+            '        include_str!(concat!(env!("CARGO_MANIFEST_DIR"),\n'
+            '            "/../scenes/", $name, ".txt"))\n    };\n}\n'
+            'const DAWN: &str = scene!("dawn");\n',
+        "two/Cargo.toml": '[package]\nname = "two"\n',
+        "two/src/lib.rs": "",
+        "shared/cases.rs": 'const TABLE: &str = include_str!("table.json");\n',
+        "shared/table.json": "{}\n",
+        "docs/EMBEDDED.md": "",
+        "scenes/dawn.txt": "",
+        "settings/limits.toml": "",
+        "tools/codegen/trees/machines.toml":
+            '[tree]\nname = "machines"\n\n[[generation]]\n'
+            'each = { files = "models/*.scxml", as = "document" }\n'
+            'arguments = ["generate", "models/{document}.scxml", "{out}"]\n',
+        "models/a.scxml": '<scxml><invoke src="../parts/child.scxml"/>'
+                          '<!-- ../parts/unnamed.scxml --></scxml>\n',
+        "parts/child.scxml": "<scxml/>\n",
+        "scripts/lib/features.sh": "FEATURES=cli\n",
+    }
+    compile_script = "scripts/gates/probe.sh"
+    beside_fixture = {
+        "docs/PROSE.md": "", "parts/unnamed.scxml": "<scxml/>\n",
+        "cases/unread.json": "{}\n", "elsewhere/cases/answers.json": "{}\n",
+        "scenes/dusk.txt": "", "three/Cargo.toml": '[package]\nname = "three"\n',
+        "three/src/lib.rs": "",
+        compile_script:
+            'source "$SCE_REPO_ROOT/scripts/lib/features.sh"\n'
+            'sce_gate_tested -- cargo check --workspace --all-targets '
+            '--features "$FEATURES" \\\n    || sce_gate_fail "it"\n',
+    }
+
+    def compiled_from(files):
+        """The answer over a repository that tracks `files`, and the tracked
+        files it gives."""
+        with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+            fixture_root = Path(scratch)
+            for path, text in files.items():
+                (fixture_root / path).parent.mkdir(parents=True, exist_ok=True)
+                (fixture_root / path).write_text(text, encoding="utf-8")
+            fixture_git(fixture_root, "init", "-q")
+            fixture_git(fixture_root, "add", "-A")
+            globs = cargo_answer_globs(fixture_root, compile_script)
+        return globs, {path for pattern in globs
+                       for path in paths_given(sorted(files), pattern)}
+
+    whole_fixture = {**compile_fixture, **beside_fixture}
+    compile_globs, compile_given = compiled_from(whole_fixture)
+    if compile_given != set(compile_fixture):
+        failures.append(
+            f"compiles-from: a compile of a workspace was derived without "
+            f"{sorted(set(compile_fixture) - compile_given)} and with "
+            f"{sorted(compile_given - set(compile_fixture))}, by {compile_globs}")
+    for label, changed in (
+            ("a build script that writes a tree no manifest names",
+             {"one/build.rs": 'fn main() {\n    materialize_trees(tree());\n}\n'}),
+            ("a generation none of whose words is a path",
+             {"tools/codegen/trees/machines.toml":
+              '[[generation]]\narguments = ["generate", "{out}"]\n'}),
+            ("a command whose crate is a variable",
+             {compile_script: 'cargo check -p "$CRATE" --all-targets\n'}),
+            ("a script that runs no cargo command",
+             {compile_script: "true\n"})):
+        globs, _ = compiled_from({**whole_fixture, **changed})
+        if "**" not in globs:
+            failures.append(f"compiles-from: {label} was derived as {globs}, not "
+                            f"as the whole tree")
+
+    # every-build-script-of-the-workspace-is-read, and
+    # workspace-compiles-is-keyed-on-what-it-compiles. The same over this tree:
+    # no member's build script is one the derivation cannot read, which would
+    # select the gate for every change and key it on the whole tree; every Rust
+    # source of every member, and its manifest, is the gate's trigger and its
+    # key; so is one witness of each kind the fixture above holds; and a file
+    # no compile reads does not select it.
+    cases += 1
+    members = [posixpath.dirname(m) for m in cargo_workspace_manifests(repo_root)
+               if m != "Cargo.toml"]
+    scripted = [m for m in members if cargo_build_targets(repo_root, m)[0]]
+    if len(members) < 30 or len(scripted) < 8:
+        failures.append(
+            f"workspace-compiles: {len(members)} member(s) and {len(scripted)} "
+            f"build script(s) were read, and there were 43 and 11 when this "
+            f"case was written; the readers it rests on read less")
+    for member in scripted:
+        if "**" in build_script_reads(repo_root, member)[0]:
+            failures.append(
+                f"workspace-compiles: what the build script of {member} reads "
+                f"cannot be derived from its text and what that names, so a "
+                f"compile of the workspace is read as reading the whole tree; "
+                f"name the trees and files it reads by literal paths")
+    everything = sorted(tracked_paths(repo_root))
+    compile_gate = "workspace-compiles"
+    compile_selects = {p for pattern in triggers_of_inputs[compile_gate]
+                       for p in paths_given(everything, pattern)}
+    compile_inputs = unit_inputs({compile_gate} | transitive_deps(compile_gate),
+                                 None, triggers_of_inputs, reads_of_inputs)
+    if compile_inputs is None:
+        failures.append(f"workspace-compiles: the unit of {compile_gate} is "
+                        f"keyed on the whole tree, and its entry keys it on its "
+                        f"triggers")
+    compile_keyed = {p for pattern in compile_inputs or ["**"]
+                     if not pattern.endswith("/")
+                     for p in paths_given(everything, pattern)}
+    member_files = [p for member in members
+                    for p in [f"{member}/Cargo.toml"]
+                    + trigger_globs.crate_sources(repo_root, member)]
+    for path in member_files + [
+            "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+            "scripts/lib/rust_warnings.sh", "scripts/lib/workspace_features.sh",
+            "scripts/gates/workspace-compiles.sh",
+            "SCE_ERROR_CONTRACT.md", "tests/forge/expected/views/codec_tlv_entry.rs",
+            "tools/codegen/trees/mesh-rust.toml",
+            "tests/mesh/wss_loopback/server.scxml",
+            "tests/w3c/conformance/fixtures.json",
+            "tests/forge/conformance/fixtures.json",
+            "tests/forge/conformance/numerical_reference.json"]:
+        for held, how in ((compile_selects, "selected by"),
+                          (compile_keyed, "keyed on")):
+            if path not in held:
+                failures.append(
+                    f"workspace-compiles: {compile_gate} is not {how} {path}, "
+                    f"which a compile of every target of the workspace reads")
+    for path in ("docs/adr/0196-a-landing-judges-the-checks-that-finish-in-two-"
+                 "minutes-and-hosted-ci-audits-every-gate-that-builds.md",
+                 "README.md", "backends/rust/formal-spec/compare.rs",
+                 "backends/go/runtime/go.mod", "CMakeLists.txt",
+                 "tests/w3c/aot_tests/Test144.h"):
+        if path not in everything:
+            failures.append(f"workspace-compiles: {path} is no tracked file, so "
+                            f"the check that {compile_gate} does not read it "
+                            f"reads nothing")
+        elif path in compile_selects:
+            failures.append(
+                f"workspace-compiles: {path} selects {compile_gate}, and no "
+                f"compile of the workspace reads it")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`

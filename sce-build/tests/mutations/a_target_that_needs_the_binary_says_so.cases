@@ -135,15 +135,25 @@ PY
 # because with the real flag present both halves answer the same. One case
 # doing both jobs, as with the comment strip above.
 #
-# The script now names its features once (`features=...`) and hands
-# `$features` to the command and the label alike, so the case spells the
-# command's list out without `cli` and leaves the label reading the variable:
-# the label still carries the flag three words later, as it did when the
-# split was found missing, and only the split keeps it out of the command.
+# The script now takes its features from scripts/lib/workspace_features.sh and
+# hands `$SCE_WORKSPACE_FEATURES` to the command and the label alike, so the
+# case spells the command's list out without `cli` and leaves the label reading
+# the variable: the label still carries the flag three words later, as it did
+# when the split was found missing, and only the split keeps it out of the
+# command.
 mutation_case "the lint lane drops the flag the declaration made it need" <<'PY'
 edit("scripts/gates/clippy.sh",
-     '--features "$features" -- -D warnings',
+     '--features "$SCE_WORKSPACE_FEATURES" -- -D warnings',
      "--features sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi -- -D warnings")
+PY
+
+# The list is in a file the two scripts source, so a reader that stops following
+# it takes the variable for a feature list: neither the lint nor the compile a
+# landing judges is read as enabling `cli`, and both are offenders.
+mutation_case "the reader stops following the file a script sources" <<'PY'
+edit("sce-build/tests/cli_feature_gating.rs",
+     'line.strip_prefix("source \\"$SCE_REPO_ROOT/")?',
+     'line.strip_prefix("source \\"$NO_SUCH_ROOT/")?')
 PY
 
 # ...and the two ways the reader stops seeing that lane at all. Neither is
