@@ -87,6 +87,13 @@ class SendParamPayloadTest {
                 "`escaped` carried its text but not the members `q\"k` and `b\\k` of " +
                     "`_event.data.obj`: a member name inside a value is a JSON text too, " +
                     "and is escaped as a value is."
+            SendParamPayloadState.FailDeepParamSent ->
+                "`nested` arrived with no `error.execution` before it: a value leaves " +
+                    "its script engine no deeper than 64 levels, so a `<param>` of 65 is " +
+                    "one that could not be read."
+            SendParamPayloadState.FailHeldParamLost ->
+                "`nested` did not carry `_event.data.held`, 63 levels deep: the payload " +
+                    "that names it nests 64, which every runtime reads."
             SendParamPayloadState.Pass -> ""
             else ->
                 "settled in ${sm.currentState.value}, which is not a verdict state — the machine never " +

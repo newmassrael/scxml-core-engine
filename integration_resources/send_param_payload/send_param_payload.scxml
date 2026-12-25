@@ -246,9 +246,41 @@
         </onentry>
         <transition event="escaped"
                     cond="_event.data.text === 'x\ny' &amp;&amp; _event.data.obj['q&quot;k'] === 1 &amp;&amp; _event.data.obj['b\\k'] === 2"
-                    target="pass"/>
+                    target="depthPhase"/>
         <transition event="escaped" cond="_event.data.text === 'x\ny'" target="failEscapedMemberName"/>
         <transition event="escaped" target="failEscapedText"/>
+    </state>
+
+    <!-- A JSON text is read to 64 containers by every runtime, and a value
+         leaves its script engine no deeper (docs/adr/0246, D2), so a `<param>`
+         nested past that is one that could not be read: `error.execution`, its
+         pair left out, the rest of the message sent, as `nothing.deep` above.
+         One lane bounds the copy out of its engine and another the text it
+         writes inside it, which is why the case is here and not in one engine's
+         table.
+
+         `held` nests 63, so the payload that names it nests 64, the most its
+         receiver reads: the bound is a bound and not a smaller one. `past`
+         puts it in two arrays, 65. Both are made from one `<data>`, whose text
+         a machine reads with `JSON.parse`. -->
+    <state id="depthPhase">
+        <datamodel>
+            <data id="held" expr="JSON.parse('[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]')"/>
+            <data id="sawDepthError" expr="0"/>
+        </datamodel>
+        <onentry>
+            <send target="#_internal" event="nested">
+                <param name="held" expr="held"/>
+                <param name="past" expr="[[held]]"/>
+            </send>
+        </onentry>
+        <transition event="error.execution">
+            <assign location="sawDepthError" expr="1"/>
+        </transition>
+        <transition event="nested" cond="sawDepthError !== 1" target="failDeepParamSent"/>
+        <!-- Asked positively, for the reason `paramErrorPhase` gives. -->
+        <transition event="nested" cond="_event.data.held.length === 1" target="pass"/>
+        <transition event="nested" target="failHeldParamLost"/>
     </state>
 
     <final id="pass"/>
@@ -262,4 +294,6 @@
     <final id="failSiblingParamLost"/>
     <final id="failEscapedText"/>
     <final id="failEscapedMemberName"/>
+    <final id="failDeepParamSent"/>
+    <final id="failHeldParamLost"/>
 </scxml>

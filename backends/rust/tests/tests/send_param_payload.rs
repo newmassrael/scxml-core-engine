@@ -101,6 +101,15 @@ fn send_params_reach_event_data_from_child_and_internal_queue() {
              `_event.data.obj` — a member name inside a value is a JSON text too, and \
              is escaped as a value is"
         ),
+        Some(SendParamPayloadState::FailDeepParamSent) => panic!(
+            "`nested` arrived with no `error.execution` before it — a value leaves its \
+             script engine no deeper than 64 levels, so a `<param>` of 65 is one that \
+             could not be read"
+        ),
+        Some(SendParamPayloadState::FailHeldParamLost) => panic!(
+            "`nested` did not carry `_event.data.held`, 63 levels deep — the payload that \
+             names it nests 64, which every runtime reads"
+        ),
         other => panic!("send_param_payload ended in {other:?}, which is not a verdict state"),
     }
 }

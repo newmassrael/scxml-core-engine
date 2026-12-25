@@ -100,12 +100,12 @@ documents-floor 700
 documents-judged-floor 450
 engine-documents 291
 native-prefix-documents 2
-datamodel-variable-init 568
-transition-guard 290
-assign-action 497
+datamodel-variable-init 570
+transition-guard 292
+assign-action 498
 child-invoke-needs-script-engine 67
 log-expr 36
-send-param-expr 50
+send-param-expr 52
 send-dynamic-attr 106
 send-content-expr 1
 foreach-action 20
@@ -129,6 +129,16 @@ means editing this table in the same commit that causes it. A row whose
 population reaches zero is removed in the commit that empties it, because
 a ceiling nothing can breach is indistinguishable from one whose key was
 never spelled correctly.
+
+⚠ **2026-12-25, deliberately:** `send_param_payload.scxml`'s `depthPhase` asks every
+channel at once whether a `<param>` nested past the depth a value leaves its script
+engine at is `error.execution` (docs/adr/0246, D2), which only a document with an
+engine can ask: two data items, the assign that records the error, the two `<param>`s
+that read the datamodel and the two guards that judge them raise
+`datamodel-variable-init` by two (568 to 570), `assign-action` by one (497 to 498),
+`send-param-expr` by two (50 to 52) and `transition-guard` by two (290 to 292),
+counted from the document by hand; the next run of the census reads the measured
+numbers.
 
 ⚠ **2026-12-13, deliberately, eight to eleven days late:** six documents landed
 between 2026-12-02 and 2026-12-05 without this table, each written in the

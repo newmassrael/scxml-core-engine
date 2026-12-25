@@ -131,6 +131,12 @@ TEST_F(SendParamPayloadTest, SendParamsReachEventDataFromChildAndInternalQueue) 
     EXPECT_NE(reached, "failEscapedMemberName")
         << "`escaped` carried its text but not the members `q\"k` and `b\\k` of `_event.data.obj`: "
         << "a member name inside a value is a JSON text too, and is escaped as a value is.";
+    EXPECT_NE(reached, "failDeepParamSent")
+        << "`nested` arrived with no `error.execution` before it: a value leaves its script engine no "
+        << "deeper than 64 levels, so a `<param>` of 65 is one that could not be read.";
+    EXPECT_NE(reached, "failHeldParamLost")
+        << "`nested` did not carry `_event.data.held`, 63 levels deep: the payload that names it nests "
+        << "64, which every runtime reads.";
     EXPECT_EQ(reached, "pass");
 }
 

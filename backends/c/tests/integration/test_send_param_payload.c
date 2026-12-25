@@ -52,6 +52,8 @@ int main(void) {
     const int fail_sibling = send_param_payload_ended_in(&sm, SEND_PARAM_PAYLOAD_STATE_FAILSIBLINGPARAMLOST);
     const int fail_text = send_param_payload_ended_in(&sm, SEND_PARAM_PAYLOAD_STATE_FAILESCAPEDTEXT);
     const int fail_member = send_param_payload_ended_in(&sm, SEND_PARAM_PAYLOAD_STATE_FAILESCAPEDMEMBERNAME);
+    const int fail_deep = send_param_payload_ended_in(&sm, SEND_PARAM_PAYLOAD_STATE_FAILDEEPPARAMSENT);
+    const int fail_held = send_param_payload_ended_in(&sm, SEND_PARAM_PAYLOAD_STATE_FAILHELDPARAMLOST);
 
     if (!pass) {
         if (fail_child) {
@@ -102,6 +104,15 @@ int main(void) {
             fprintf(stderr, "send_param_payload: FAIL — `escaped` carried its text but not the "
                             "members `q\"k` and `b\\k` of `_event.data.obj`. A member name inside "
                             "a value is a JSON text too, and is escaped as a value is.\n");
+        } else if (fail_deep) {
+            fprintf(stderr, "send_param_payload: FAIL — `nested` arrived with no "
+                            "`error.execution` before it. A value leaves its script engine no "
+                            "deeper than 64 levels, so a `<param>` of 65 is one that could not "
+                            "be read.\n");
+        } else if (fail_held) {
+            fprintf(stderr, "send_param_payload: FAIL — `nested` did not carry "
+                            "`_event.data.held`, 63 levels deep. The payload that names it "
+                            "nests 64, which every runtime reads.\n");
         } else {
             fprintf(stderr,
                     "send_param_payload: FAIL — settled in no verdict state, so no send was "
