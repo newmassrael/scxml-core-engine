@@ -1409,6 +1409,13 @@ fn write_in(
             put_member(connection, under.member, &judge::kept(&held, write.now_ms))?;
         }
     }
+    for &person in write.revoked {
+        for name in members_for(connection, person)? {
+            if let Some(held) = member_of(connection, &name)? {
+                put_member(connection, &name, &judge::revoked(&held))?;
+            }
+        }
+    }
     Ok(Written {
         version,
         appended,
@@ -1668,6 +1675,17 @@ fn put_member(connection: &Connection, member: &str, held: &Member) -> rusqlite:
             held.ends_ms(),
         ])?;
     Ok(())
+}
+
+/// The names of the members that act for `person`, in the order of their UTF-8 bytes, found by the
+/// index of persons.
+fn members_for(connection: &Connection, person: PersonKey<'_>) -> rusqlite::Result<Vec<String>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT member FROM members WHERE person_issuer = ?1 AND person_subject = ?2 \
+         ORDER BY member",
+    )?;
+    let rows = statement.query_map((person.issuer, person.subject), |row| row.get(0))?;
+    rows.collect()
 }
 
 /// What [`SessionStore::acknowledge`] does, in the transaction (or the savepoint of one)
@@ -2826,15 +2844,7 @@ impl MembershipStore for SqliteStore {
         // The names a revocation may end: every member of the person, found by the index of
         // persons, or the one member it names. Each is then judged by the rule every store reads.
         let named: Vec<String> = match revocation {
-            Revocation::Person(person) => {
-                let mut statement = transaction.prepare_cached(
-                    "SELECT member FROM members WHERE person_issuer = ?1 AND person_subject = ?2 \
-                     ORDER BY member",
-                )?;
-                let rows =
-                    statement.query_map((person.issuer, person.subject), |row| row.get(0))?;
-                rows.collect::<rusqlite::Result<Vec<String>>>()?
-            }
+            Revocation::Person(person) => members_for(&transaction, person)?,
             Revocation::Instance(member) | Revocation::Incarnation { member, .. } => {
                 vec![member.to_string()]
             }

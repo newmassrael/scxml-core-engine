@@ -8,19 +8,21 @@
 //! says, the facts it appends to the journal as module `journal` says, and the envelopes it queues
 //! over store bindings (ADR 0182) as module `queue` says, in the same write. The
 //! members a write names the incarnations of (ADR 0113, D5) are named by their entries, as module
-//! `membership` keeps them. A write that gives the values of a session's changelogs (ADR 0152, D2)
-//! is refused, as a store that keeps none refuses it (`NoValues`): no record of this store seals a
-//! changelog's row, and the wrapped store is never handed one in the clear.
+//! `membership` keeps them, and so are the persons whose delegations it ends (ADR 0238, step 8). A
+//! write that gives the values of a session's changelogs (ADR 0152, D2) is refused, as a store that
+//! keeps none refuses it (`NoValues`): no record of this store seals a changelog's row, and the
+//! wrapped store is never handed one in the clear.
 
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
     Fact, Failure, FailureKind, HeldLease, Journal, Lease, LeaseError, NoValues, Note, Observed,
-    Outbox, SessionStore, Stored, Under, Write, WriteError, Written,
+    Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
 use super::journal::{SealedJournal, SealedObserved};
+use super::membership::person_named;
 use super::outbox::SealedAppend;
 use super::queue::SealedEnqueue;
 use super::{decoded, encoded, expect_items, Reseal, Resealed, SealError, Sealed, STORE_SESSIONS};
@@ -53,8 +55,8 @@ fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
 /// the changes of other systems it observes (ADR 0243, D2), each to be sealed at its position
 /// (module `journal`), the envelopes it queues, to be sealed at
 /// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
-/// their identities (module `kv`), and the incarnations the write was made under, each with its
-/// member's entry (module `membership`).
+/// their identities (module `kv`), the incarnations the write was made under, each with its
+/// member's entry, and the entries of the persons whose delegations it ends (module `membership`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
@@ -64,6 +66,7 @@ struct SealedWrite<'s, S> {
     queue: Vec<SealedEnqueue<'s, S>>,
     ended: Vec<String>,
     under: Vec<(String, u64)>,
+    revoked: Vec<String>,
 }
 
 impl<S: SessionStore> SealedWrite<'_, S> {
@@ -109,8 +112,16 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             .collect()
     }
 
+    /// The persons whose delegations the write ends, each named by its entry.
+    fn revoked(&self) -> Vec<PersonKey<'_>> {
+        self.revoked
+            .iter()
+            .map(|entry| person_named(entry))
+            .collect()
+    }
+
     /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `observed`, `queue`, `ended` and `under` in place of what it names in the clear.
+    /// `observed`, `queue`, `ended`, `under` and `revoked` in place of what it names in the clear.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
@@ -130,6 +141,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             queue: held.queue,
             sessions: held.ended,
             under: held.under,
+            revoked: held.revoked,
             ..*write
         }
     }
@@ -145,6 +157,7 @@ struct Held<'a> {
     queue: &'a [Enqueue<'a>],
     ended: &'a [&'a str],
     under: &'a [Under<'a>],
+    revoked: &'a [PersonKey<'a>],
 }
 
 /// An item of a batch as the wrapped store keeps it, with what it names in the clear.
@@ -226,6 +239,11 @@ impl<S: SessionStore> Sealed<S> {
                 .under
                 .iter()
                 .map(|under| (self.digest_of(under.member), under.incarnation))
+                .collect(),
+            revoked: write
+                .revoked
+                .iter()
+                .map(|&person| self.person_entry(person))
                 .collect(),
             entry,
             record,
@@ -372,6 +390,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let queue = sealed.enqueued();
         let ended = sealed.ended();
         let under = sealed.unders();
+        let revoked = sealed.revoked();
         let held = Held {
             appends: &appends,
             facts: &facts,
@@ -379,6 +398,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             queue: &queue,
             ended: &ended,
             under: &under,
+            revoked: &revoked,
         };
         let written = self
             .inner
@@ -450,6 +470,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let revoked: Vec<Vec<PersonKey<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.revoked(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = sealed
             .iter()
             .enumerate()
@@ -465,6 +492,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                             queue: &queues[at],
                             ended: &ended[at],
                             under: &under[at],
+                            revoked: &revoked[at],
                         },
                     ),
                 },

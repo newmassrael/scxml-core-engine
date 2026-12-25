@@ -205,7 +205,8 @@ pub fn parse_host_invoke_deadline_ms(written: &str) -> Option<u64> {
 }
 
 /// The prefix SCE keeps for the Event I/O Processors and invoke types it
-/// defines itself: [`MESH_PROCESSOR_TYPE`] and `sce:mesh-rpc`.
+/// defines itself: [`MESH_PROCESSOR_TYPE`], `sce:mesh-rpc` and
+/// [`REVOCATION_PROCESSOR_TYPE`] among them.
 ///
 /// §scxml-6.2.5 leaves the processor set open to the platform, and SCE shares
 /// that namespace with its host. A host registering a handler under `sce:`
@@ -217,6 +218,35 @@ pub const RESERVED_TYPE_PREFIX: &str = "sce:";
 /// The `<send type>` a Mesh send is lowered to on every backend whose Mesh
 /// router the host registers — see `EngineState::register_mesh_router`.
 pub const MESH_PROCESSOR_TYPE: &str = "sce:mesh";
+
+/// The `<send type>` by which a machine says that a person stands no more
+/// (docs/adr/0238, step 8) — see `EngineState::register_revocation_processor`.
+pub const REVOCATION_PROCESSOR_TYPE: &str = "sce:revocation";
+
+/// The person a `<send type="sce:revocation">` says stands no more: an issuer and
+/// a subject, which together are one person (docs/adr/0116, D1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedPerson {
+    /// Who the subject is known to.
+    pub issuer: String,
+    /// Who the person is there.
+    pub subject: String,
+}
+
+impl RevokedPerson {
+    /// The person `request` names, or `None` where it does not name one issuer and
+    /// one subject, which the build writes no send that does not.
+    pub(crate) fn named_by(request: &HostSendRequest) -> Option<Self> {
+        let given = |field: &str| match request.params.get(field).map(Vec::as_slice) {
+            Some([text]) => Some(text.clone()),
+            _ => None,
+        };
+        Some(Self {
+            issuer: given("issuer")?,
+            subject: given("subject")?,
+        })
+    }
+}
 
 /// The `<invoke type>` a call of a seam is: run where it starts for an
 /// operation that does not wait (docs/adr/0170, the amendment of order step
@@ -1467,6 +1497,36 @@ pub(crate) fn is_host_invoke_completion(
 #[cfg(test)]
 mod tests {
     use super::HostProcessorRegistry;
+
+    /// docs/adr/0238, step 8: a revocation names one issuer and one subject, and a
+    /// request that lacks one, or gives one twice, names no person. Red if a half is
+    /// taken as a person whose other name is empty.
+    #[test]
+    fn a_person_is_named_by_one_issuer_and_one_subject() {
+        let request = |params: &[(&str, &[&str])]| super::HostSendRequest {
+            params: params
+                .iter()
+                .map(|(name, given)| {
+                    let given = given.iter().map(ToString::to_string).collect();
+                    (name.to_string(), given)
+                })
+                .collect(),
+            ..super::HostSendRequest::default()
+        };
+        let named = |params: &[(&str, &[&str])]| super::RevokedPerson::named_by(&request(params));
+        let issuer = ("issuer", &["https://id.example"][..]);
+        let alice = ("subject", &["alice"][..]);
+        assert_eq!(
+            named(&[issuer, alice]),
+            Some(super::RevokedPerson {
+                issuer: "https://id.example".to_string(),
+                subject: "alice".to_string(),
+            })
+        );
+        assert_eq!(named(&[issuer]), None);
+        assert_eq!(named(&[alice]), None);
+        assert_eq!(named(&[issuer, ("subject", &["alice", "bob"][..])]), None);
+    }
 
     /// The start counts a restore hands the registry come back sorted by the
     /// id's bytes, each id once with the count given last: the order and the

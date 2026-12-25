@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{
     Engine, EventMetadata, HostInvokeEvent, HostInvokeRequest, HostInvokeResponse, HostSendRequest,
-    MeshCall, Principal, PrincipalSlot, StatePolicy,
+    MeshCall, Principal, PrincipalSlot, RevokedPerson, StatePolicy,
 };
 
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
@@ -331,6 +331,11 @@ pub struct Endpoint<T, E> {
     /// The observed stream the machine's observations are entries of
     /// ([`Self::observe_into`]).
     observes: Option<&'static str>,
+    /// Whether the write that keeps the machine's state ends the persons the
+    /// machine says stand no more ([`Self::serve_revocations`]).
+    revokes: bool,
+    /// Those the machine said, and nobody took yet ([`Self::take_revoked`]).
+    revoked: Vec<RevokedPerson>,
 }
 
 /// The verdict of a causal peer's layer on a change the machine sent to it
@@ -386,6 +391,8 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             verdicts: Vec::new(),
             values: std::collections::BTreeMap::new(),
             observes: None,
+            revokes: false,
+            revoked: Vec::new(),
         }
     }
 
@@ -397,6 +404,29 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// machine's initial configuration may say one as every later run may.
     pub fn observe_into(&mut self, stream: &'static str) {
         self.observes = Some(stream);
+    }
+
+    /// Serve the machine the processor by which its document says that a person
+    /// stands no more (docs/adr/0238, step 8): called before [`register`], which
+    /// registers it, by a host whose write of the machine's state ends every
+    /// incarnation that acts for whom [`Self::take_revoked`] names. The machine of
+    /// an endpoint that was told nothing has no such processor, and the send is its
+    /// `error.execution`.
+    pub fn serve_revocations(&mut self) {
+        self.revokes = true;
+    }
+
+    /// Keep `person`, whom the machine says stands no more, after those it said
+    /// before: what the processor [`register`] registers does with each.
+    pub fn revoke(&mut self, person: RevokedPerson) {
+        self.revoked.push(person);
+    }
+
+    /// The persons the machine said stand no more since the last take, in the
+    /// order said, leaving none: what the host's write of the checkpoint that
+    /// holds the machine's state now ends with it.
+    pub fn take_revoked(&mut self) -> Vec<RevokedPerson> {
+        core::mem::take(&mut self.revoked)
     }
 
     /// Start the causal layer of the causal peer `peer` (see
@@ -1460,7 +1490,9 @@ pub type SharedEndpoint<T, E> = Arc<Mutex<Endpoint<T, E>>>;
 /// starts is answered with nothing too: what either produces for the
 /// document is queued on the endpoint, and the host applies it with
 /// [`apply_to`] after the step that sent it. The engine is told the observed
-/// stream the endpoint was named ([`Endpoint::observe_into`]) with them.
+/// stream the endpoint was named ([`Endpoint::observe_into`]) with them, and
+/// where the endpoint serves it ([`Endpoint::serve_revocations`]), the processor
+/// of a `<send type="sce:revocation">` is registered too.
 pub fn register<P, T, E>(engine: &mut Engine<P>, endpoint: &SharedEndpoint<T, E>)
 where
     P: StatePolicy,
@@ -1469,8 +1501,18 @@ where
 {
     const HELD: &str =
         "a Mesh endpoint is never left mid-update: nothing in it panics while locked";
-    if let Some(stream) = endpoint.lock().expect(HELD).observes {
+    let (observes, revokes) = {
+        let endpoint = endpoint.lock().expect(HELD);
+        (endpoint.observes, endpoint.revokes)
+    };
+    if let Some(stream) = observes {
         engine.observe_into(stream);
+    }
+    if revokes {
+        let kept = Arc::clone(endpoint);
+        engine.register_revocation_processor(move |person| {
+            kept.lock().expect(HELD).revoke(person);
+        });
     }
     let sender = Arc::clone(endpoint);
     engine.register_mesh_router(move |request| {

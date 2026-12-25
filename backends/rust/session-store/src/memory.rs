@@ -434,6 +434,13 @@ impl Records {
                 *member = judge::kept(member, write.now_ms);
             }
         }
+        for &person in write.revoked {
+            for (name, member) in &mut self.members {
+                if judge::revokes(&Revocation::Person(person), name, member) {
+                    *member = judge::revoked(member);
+                }
+            }
+        }
         Ok(Written {
             version,
             appended,

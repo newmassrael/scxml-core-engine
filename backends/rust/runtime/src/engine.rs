@@ -6149,6 +6149,41 @@ impl<P: StatePolicy> EngineState<P> {
             .register(crate::host_processor::MESH_PROCESSOR_TYPE, Box::new(router));
     }
 
+    /// Register `revoke` as the Event I/O Processor a `<send
+    /// type="sce:revocation">` reaches (docs/adr/0238, step 8): it is handed the
+    /// person each says stands no more, in the macrostep that says it, and keeps
+    /// them until the write of the checkpoint that holds that macrostep, which
+    /// ends every incarnation that acts for them.
+    ///
+    /// The one way to serve
+    /// [`crate::host_processor::REVOCATION_PROCESSOR_TYPE`], for the reason
+    /// [`EngineState::register_mesh_router`] is the one way to serve its type. A
+    /// host whose write does not end them registers none: the send is
+    /// `error.execution` then, as one to any processor nobody registered is, and
+    /// the document is not left believing that a person was turned out. A request
+    /// that names no person, which the build writes none of, is answered
+    /// `error.communication`.
+    #[cfg(feature = "std")]
+    pub fn register_revocation_processor<F>(&mut self, mut revoke: F)
+    where
+        F: FnMut(crate::host_processor::RevokedPerson) + Send + 'static,
+    {
+        let processor = move |request: crate::host_processor::HostSendRequest| {
+            let Some(person) = crate::host_processor::RevokedPerson::named_by(&request) else {
+                return vec![crate::host_processor::HostSendResponse {
+                    event_name: "error.communication".to_string(),
+                    ..crate::host_processor::HostSendResponse::default()
+                }];
+            };
+            revoke(person);
+            Vec::new()
+        };
+        self.host_processors.register(
+            crate::host_processor::REVOCATION_PROCESSOR_TYPE,
+            Box::new(processor),
+        );
+    }
+
     /// Register `router` as the invoker Mesh request/replies reach — the
     /// build lowers `<invoke type="sce:mesh-rpc">` (SCE_MESH.md §mesh-9.5)
     /// to a host-run invoke of

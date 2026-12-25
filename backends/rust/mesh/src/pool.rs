@@ -239,12 +239,12 @@ use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
-use sce_rust_runtime::{Follower, ObservedChange, Principal};
+use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure,
     FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError, MembershipStore, Observed,
-    Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write, WriteError, Written,
-    LATEST_MOMENT,
+    PersonKey, Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write,
+    WriteError, Written, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -1156,6 +1156,10 @@ struct Live<M, T, E> {
     /// next write of the session, which keeps the state that took them in or said them and the
     /// cursors past them, appends them.
     observed: Vec<ObservedChange>,
+    /// The persons its runs said stand no more, whom no durable write ended yet (docs/adr/0238,
+    /// step 8): the next write of the session, which keeps the state that said so, ends every
+    /// incarnation that acts for one of them.
+    revoked: Vec<RevokedPerson>,
     /// The entries it left of the journals its calls carry out (docs/adr/0243, D6), by their
     /// positions, that no durable write left yet: the next write of the session, which keeps the
     /// position past them, lets go of what those calls kept.
@@ -3645,6 +3649,7 @@ where
             notes_through,
             facts: Vec::new(),
             observed: Vec::new(),
+            revoked: Vec::new(),
             left: Vec::new(),
             followed: loaded
                 .as_ref()
@@ -4024,6 +4029,9 @@ where
         if let Some(stream) = self.sessions.observes {
             endpoint.observe_into(stream);
         }
+        // And the processor of the persons it says stand no more, whom the write of the session
+        // ends (`Self::checkpoint`, `Self::finish`).
+        endpoint.serve_revocations();
         // An instance of an open machine is told only to a session whose router binds it
         // (docs/adr/0113, D6), once it does (`Self::learn`).
         for peer in lock(&self.ready).iter() {
@@ -4337,6 +4345,9 @@ where
             // write.
             session.observed.extend(session.machine.take_observed());
             let mut endpoint = lock(&session.endpoint);
+            // docs/adr/0238, step 8: whom the run said stands no more is ended with the state it
+            // left, by the session's next write.
+            session.revoked.extend(endpoint.take_revoked());
             self.report(key, &mut endpoint);
             self.learn(key, &mut endpoint);
             calls = endpoint.take_calls();
@@ -4485,6 +4496,7 @@ where
             // (docs/adr/0238, step 8), are appended by the same write, each under its version.
             let versions = versions_of(&session.observed);
             let observed = observations_of(&session.observed, &versions);
+            let revoked = persons_of(&session.revoked);
             let under = unders(&session.under);
             let rows = values::rows_of(&planned);
             let changelogs = values::writes_of(&planned, &rows);
@@ -4505,6 +4517,7 @@ where
                 under: &under,
                 values: &changelogs,
                 queue: &enqueues,
+                revoked: &revoked,
             };
             // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
             // so already is left out, while this process may answer for the key without asking the
@@ -4559,6 +4572,7 @@ where
                 self.published(key, session, sealed.planned, written.version);
                 session.facts.clear();
                 session.observed.clear();
+                session.revoked.clear();
                 session.left.clear();
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
@@ -4684,10 +4698,11 @@ where
             // kept a first result, it said a fact (docs/adr/0114, D1), or it
             // sent over a store binding (docs/adr/0182, D2), or its pulls took in a change of
             // another system or it said one (docs/adr/0243, D2; docs/adr/0238, step 8), which the
-            // removal appends.
+            // removal appends, or it said that a person stands no more, whom the removal ends.
             let facts = facts_of(&finished.facts);
             let versions = versions_of(&finished.observed);
             let observed = observations_of(&finished.observed, &versions);
+            let revoked = persons_of(&finished.revoked);
             // docs/adr/0243, D6: the removal leaves the entries it carries out, the last it took of
             // each journal among them.
             let mut left = finished.left.clone();
@@ -4702,6 +4717,7 @@ where
                 && facts.is_empty()
                 && outgoing.is_empty()
                 && observed.is_empty()
+                && revoked.is_empty()
                 && left.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
@@ -4734,6 +4750,7 @@ where
                                 left: &left,
                                 under: &under,
                                 queue: &enqueues,
+                                revoked: &revoked,
                                 ..Write::delete(finished.version, fence)
                             },
                         )
@@ -5158,6 +5175,17 @@ fn facts_of(said: &[Said]) -> Vec<Fact<'_>> {
         .collect()
 }
 
+/// The persons `revoked` holds, as a write names whom it ends (docs/adr/0238, step 8).
+fn persons_of(revoked: &[RevokedPerson]) -> Vec<PersonKey<'_>> {
+    revoked
+        .iter()
+        .map(|person| PersonKey {
+            issuer: &person.issuer,
+            subject: &person.subject,
+        })
+        .collect()
+}
+
 /// The incarnations `under` holds, each with its member's name, as a write names them
 /// (docs/adr/0113, D5).
 fn unders(under: &BTreeSet<(String, u64)>) -> Vec<Under<'_>> {
@@ -5378,6 +5406,7 @@ mod tests {
     mod queuing;
     mod reading;
     mod renewing;
+    mod revoking;
     mod stopping;
     mod taking;
     mod unsaved;

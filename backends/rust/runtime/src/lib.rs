@@ -732,9 +732,9 @@ pub use host_processor::{
     request_field, request_field_wire, request_text_field, AnswerSchema, ChildMeshRouter,
     ChildMeshRouters, HostInvokeCancel, HostInvokeEndRefusal, HostInvokeEnding, HostInvokeEvent,
     HostInvokeRequest, HostInvokeResponse, HostSendRequest, HostSendResponse, MeshCall,
-    RequestFieldType, SeamBreach, TreeInvokers, HOST_INVOKE_DEADLINE_PARAM, MESH_ORIGIN_SCHEME,
-    MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX, SEAM_CONTRACT_EVENT,
-    SEAM_INVOKE_TYPE, SEAM_TIMEOUT_EVENT,
+    RequestFieldType, RevokedPerson, SeamBreach, TreeInvokers, HOST_INVOKE_DEADLINE_PARAM,
+    MESH_ORIGIN_SCHEME, MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX,
+    REVOCATION_PROCESSOR_TYPE, SEAM_CONTRACT_EVENT, SEAM_INVOKE_TYPE, SEAM_TIMEOUT_EVENT,
 };
 #[cfg(feature = "http-send")]
 pub use http::{HttpSendFailure, HttpSendOutcome, HttpSendRequest, HttpSendResponse};

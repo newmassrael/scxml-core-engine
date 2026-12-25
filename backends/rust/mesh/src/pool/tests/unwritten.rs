@@ -12,13 +12,18 @@ use crate::peers::{EdgeRates, HttpRequestBounds};
 use sce_rust_session_store::JournalStore;
 
 /// A machine that shows a number and is asked over HTTP: `show` of what it is asked sets the
-/// number, `say` says a fact, `tell` tells the client, and each request is answered with the
+/// number, `say` says a fact, `tell` tells the client, `revoke` says that the person of
+/// [`ISSUER`] it names stands no more, `end` ends the board, and each request is answered with the
 /// number shown. `look`, which the client sends it, does nothing.
-struct Board {
+pub(super) struct Board {
     shown: u32,
+    ended: bool,
     fresh: Vec<JournalEntry>,
     endpoint: SessionEndpoint<Wire, Clock>,
 }
+
+/// Who the persons a board revokes are known to.
+pub(super) const ISSUER: &str = "https://id.example";
 
 impl Board {
     fn send(&self, peer: &str, event: &str, data: &str, invoke_id: &str) {
@@ -62,6 +67,13 @@ impl SessionMachine for Board {
             if asked.member("tell").is_some() {
                 self.send("client", "told", "{}", "");
             }
+            if let Some(Value::Text(subject)) = asked.member("revoke") {
+                lock(&self.endpoint).revoke(RevokedPerson {
+                    issuer: ISSUER.to_string(),
+                    subject: subject.clone(),
+                });
+            }
+            self.ended |= asked.member("end").is_some();
             self.send(
                 "requester",
                 "service.response.http",
@@ -96,7 +108,7 @@ impl SessionMachine for Board {
     }
 
     fn finished(&self) -> bool {
-        false
+        self.ended
     }
 
     fn take_journal(&mut self) -> Vec<JournalEntry> {
@@ -113,7 +125,7 @@ fn shown_of(state: &SavedState) -> Result<u32, String> {
 }
 
 /// The factory of boards, each showing 0 at first.
-struct Boards;
+pub(super) struct Boards;
 
 impl SessionFactory<Wire, Clock> for Boards {
     type Machine = Board;
@@ -126,6 +138,7 @@ impl SessionFactory<Wire, Clock> for Boards {
     ) -> Result<Board, String> {
         Ok(Board {
             shown: 0,
+            ended: false,
             fresh: Vec::new(),
             endpoint: Arc::clone(endpoint),
         })
@@ -140,6 +153,7 @@ impl SessionFactory<Wire, Clock> for Boards {
     ) -> Result<Board, String> {
         Ok(Board {
             shown: shown_of(state)?,
+            ended: false,
             fresh: Vec::new(),
             endpoint: Arc::clone(endpoint),
         })
@@ -196,7 +210,7 @@ const BOARDS: Machine = Machine {
 
 /// A pool of [`BOARDS`] as the process `owner` serves it over `store`, its links up, and the
 /// transport it sends through.
-fn boards(
+pub(super) fn boards(
     owner: &str,
     store: Arc<dyn SessionStore>,
     clock: &Clock,
@@ -250,18 +264,23 @@ fn answers(wire: &Wire) -> Vec<String> {
 }
 
 /// [`put`], and [`answers`].
-fn ask(pool: &Pool<Boards, Wire, Clock>, wire: &Wire, asked: &str, n: u32) -> Vec<String> {
+pub(super) fn ask(
+    pool: &Pool<Boards, Wire, Clock>,
+    wire: &Wire,
+    asked: &str,
+    n: u32,
+) -> Vec<String> {
     put(pool, asked, n);
     answers(wire)
 }
 
 /// The answer of a board that shows `n`.
-fn shows(n: u32) -> Vec<String> {
+pub(super) fn shows(n: u32) -> Vec<String> {
     vec![alloc::format!(r#"{{"shown":{n}}}"#)]
 }
 
 /// How many writes `store` took of the board of `r1`, and the number its last one shows.
-fn kept(store: &MemoryStore) -> (u64, u32) {
+pub(super) fn kept(store: &MemoryStore) -> (u64, u32) {
     let loaded = checkpoint::load(store, "r1").expect("read").expect("saved");
     let shown = shown_of(&loaded.checkpoint.state).expect("a board");
     (loaded.version, shown)
