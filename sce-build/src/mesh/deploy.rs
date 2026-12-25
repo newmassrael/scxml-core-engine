@@ -3531,6 +3531,16 @@ impl MachineConfig {
         self.source.as_deref()
     }
 
+    /// The path of the document [`Self::source_path`] names, of a deployment
+    /// whose deploy.yaml is in `deploy_dir`: beside it, or a statechart of the
+    /// standard library (`source: sce:std/...`), which is the library's wherever
+    /// it is named from (docs/adr/0238, step 8). Every reader of a machine's
+    /// document finds it here, so two of them never open two.
+    pub fn document(&self, deploy_dir: &Path) -> Option<PathBuf> {
+        self.source_path()
+            .map(|source| crate::forge::stdlib::resolve(deploy_dir, source))
+    }
+
     /// Whether the machine runs as an open set of instances
     /// (`instances: open`, docs/adr/0113, D1), each a sender of its own.
     pub fn is_open(&self) -> bool {

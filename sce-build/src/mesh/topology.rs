@@ -4625,7 +4625,9 @@ pub fn parse_machine_source(
     // event coverage of a send to a child is not judged here, because the
     // child's document is reached through its parent's, which this loader
     // does not read.
-    let Some(source) = machine_cfg.source_path() else {
+    let (Some(source), Some(source_path)) =
+        (machine_cfg.source_path(), machine_cfg.document(deploy_dir))
+    else {
         return Ok(None);
     };
     // Portability: absolute source paths break deploy descriptors across
@@ -4641,12 +4643,12 @@ pub fn parse_machine_source(
     // machine of the deployment can be a document the run itself writes (the
     // in-line child a deploy places on a partition of its own), which a run
     // that holds its output in memory reads from there, as a run that writes
-    // reads the disk.
-    let source_path = deploy_dir.join(source);
+    // reads the disk. A statechart of the standard library is the one this
+    // generator embeds.
     if let Some(held) = reading.held(&source_path) {
         return Ok(Some(held.clone()));
     }
-    let content = crate::confine::read_to_string(&source_path).map_err(|e| {
+    let content = crate::forge::stdlib::read_to_string(&source_path).map_err(|e| {
         TopologyError::ReceiverSourceRead {
             machine: machine.to_string(),
             path: source_path.display().to_string(),
@@ -4891,20 +4893,22 @@ fn stream_entry_events(
 }
 
 /// The event the schema document `schema` of the observed stream `stream`
-/// declares, read relative to `deploy_dir` (docs/adr/0114, D6).
+/// declares, read relative to `deploy_dir`, or from the standard library where
+/// it is one of it (docs/adr/0114, D6; docs/adr/0238, step 8).
 fn stream_schema_event(
     stream: &str,
     schema: &str,
     deploy_dir: &Path,
 ) -> Result<String, TopologyError> {
-    let path = deploy_dir.join(schema);
+    let path = crate::forge::stdlib::resolve(deploy_dir, schema);
     let label = path.display().to_string();
-    let content =
-        crate::confine::read_to_string(&path).map_err(|e| TopologyError::ReceiverSourceRead {
+    let content = crate::forge::stdlib::read_to_string(&path).map_err(|e| {
+        TopologyError::ReceiverSourceRead {
             machine: stream.to_string(),
             path: label.clone(),
             source: e,
-        })?;
+        }
+    })?;
     let refused = |reason: String| TopologyError::ReceiverSourceParse {
         machine: stream.to_string(),
         path: label.clone(),
@@ -9869,6 +9873,35 @@ topology:
             followed_journal_entries("nobody", &deploy, &fixtures, &reading)
                 .expect("nothing is followed")
                 .is_empty()
+        );
+    }
+
+    /// docs/adr/0238, step 8: a stream may name an event schema of the standard
+    /// library, which no file beside deploy.yaml has to hold. Red where the
+    /// schema is looked for in the deployment's folder.
+    #[test]
+    fn a_stream_may_hold_the_records_of_a_schema_of_the_library() {
+        let deploy = parse_deploy_str(
+            r#"
+version: "1.0"
+streams:
+  lists:
+    schemas: [sce:std/shared/record_member.scxml]
+topology:
+  store:
+    machines:
+      view:
+        source: view.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        follows: [lists]
+"#,
+        )
+        .expect("a stream of a schema of the library");
+        let entries = observed_entry_events("view", &deploy, Path::new("/no/such/folder"))
+            .expect("the schema is read from the library");
+        assert_eq!(
+            entries.into_iter().collect::<Vec<_>>(),
+            ["record_list.member"]
         );
     }
 }

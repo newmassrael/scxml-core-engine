@@ -2269,7 +2269,8 @@ an observed stream, whose entries the pool delivers in order to the session
 session the pool keeps, whose key is the empty key and which every input the pool
 takes is for (D4, amended 2026-11-28). The deployment takes `streams:` (D6),
 observed streams by name, each with `schemas:`, the paths of the event schema
-documents its entries are records of, and, for a stream a machine pulls into
+documents its entries are records of (relative to deploy.yaml, or `sce:std/...` for
+one of the standard library, as a machine's `source:` may name a statechart of it), and, for a stream a machine pulls into
 (docs/adr/0243, D2), `pull:`, the keyed pool whose sessions pull into it. Refused, as
 `mesh/deploy-invalid-journal`: `journal: true` or `follows:` on a machine
 that declares no `sessions:`; `follows:` on a pool whose `key_from` is

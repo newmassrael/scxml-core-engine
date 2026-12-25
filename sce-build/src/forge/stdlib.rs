@@ -84,6 +84,22 @@ pub fn lookup(path: &Path) -> Option<&'static str> {
         .map(|(_, content)| *content)
 }
 
+/// The text of the document at `path` ([`resolve`]): a standard document from
+/// the library this generator embeds, any other through the one place every
+/// document is opened ([`crate::confine`]). A name the library does not hold is
+/// answered as a file that is not there, naming the library as where it looked.
+pub fn read_to_string(path: &Path) -> std::io::Result<String> {
+    if !names_standard(path) {
+        return crate::confine::read_to_string(path);
+    }
+    lookup(path).map(str::to_string).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no such document in the SCE standard library built into this sce-codegen",
+        )
+    })
+}
+
 /// One spelling for the document an import resolved to (`resolve`), so two
 /// documents that import it by different `src` — `hlc_timestamp.scxml`
 /// from beside it, `sce:std/merge/hlc_timestamp.scxml` from anywhere —
@@ -192,6 +208,21 @@ mod tests {
         assert!(
             lookup(&sibling).is_some(),
             "lexical folding finds the same document"
+        );
+    }
+
+    /// Red where a name the library does not hold is looked for on disk, or
+    /// answered as an empty document.
+    #[test]
+    fn a_standard_document_is_read_from_the_library_and_a_missing_one_is_not_there() {
+        let held = Path::new("sce:std/time/days_from_civil.scxml");
+        assert_eq!(read_to_string(held).unwrap(), lookup(held).unwrap());
+        let missing = read_to_string(Path::new("sce:std/time/no_such_document.scxml"))
+            .expect_err("the library holds no such document");
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        assert!(
+            missing.to_string().contains("standard library"),
+            "{missing}"
         );
     }
 
