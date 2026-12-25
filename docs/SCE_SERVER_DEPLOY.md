@@ -659,6 +659,14 @@ that keeps the endpoint's own state, so a client that has an answer has what it 
 | `directory.group_removed` | a group is gone | the group's id |
 | `directory.member_added`, `directory.member_removed` | an account became a member of a group, or is one no longer | `<group>/<account>` |
 
+**Whoever acts for a person is out with the request that ends the person** (ADR 0116, D6; ADR 0238, order step 8, item
+14). The write that keeps an account removed, made inactive or given another subject ends every incarnation of the open
+machines of this store that acts for `issuer` and the subject the account no longer vouches for: its next exchange is
+answered `412`, and nothing it asked for is kept that was not kept before. The program of the consumer calls nothing for
+it. It holds where the machines that take the persons in keep their members in the store this endpoint writes, which the
+machines of one server do (`servers:`), and where `issuer` is the issuer their proofs name. An account made active again
+gives no incarnation back; the person signs in anew.
+
 A request says the difference it made and not the operations it was written as, so one that comes again says nothing.
 Its facts are in an order that a reader follows one by one: no beginning of the stream names a membership of an account
 or a group it has not said, and the last entry of an origin is how that thing is now. An attribute no fact holds, a
