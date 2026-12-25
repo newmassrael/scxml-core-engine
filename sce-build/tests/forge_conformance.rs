@@ -7149,16 +7149,25 @@ fn an_entry_identifier_is_of_the_bits_a_frame_holds_of_its_field() {
         let path = resource_dir().join(format!("{name}.scxml"));
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
     };
-    let entry = read("codec_chain_has_tagged_entry").replace(
+    // An identifier of fewer bits than its type is one the encode can refuse.
+    let may_fail = |document: String| {
+        document.replace(
+            r#"sce:kind="codec""#,
+            r#"sce:kind="codec" sce:encode-may-fail="true""#,
+        )
+    };
+    let entry = may_fail(read("codec_chain_has_tagged_entry").replace(
         r#"id="entry_type" sce:type="uint8""#,
         r#"id="entry_type" sce:type="uint16""#,
-    );
+    ));
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(dir.path().join("codec_chain_has_tagged_entry.scxml"), entry)
         .expect("write the entry codec");
     let generated = |looked_for: &str| {
-        let parent = read("codec_chain_has_tagged")
-            .replace("entries.has(7)", &format!("entries.has({looked_for})"));
+        let parent = may_fail(
+            read("codec_chain_has_tagged")
+                .replace("entries.has(7)", &format!("entries.has({looked_for})")),
+        );
         sce_build::compile_forge_with_imports(
             &parent,
             sce_build::DocumentLabel::symmetric("codec_chain_has_tagged"),

@@ -3944,13 +3944,14 @@ pub fn value_domain_of(sce_type: &SceType, bit_size: &BitSize) -> Option<(i128, 
 
 /// The values a frame holds in an integer field of the type `sce_type` and
 /// the size `bit_size`, as the range an encode holds the field's value to
-/// (docs/adr/0095, amendment of 2026-12-25): the ends of
-/// [`value_domain_of`], each left out where it is the type's own, since a value
-/// of the type lies within that one already. `None` where the bits hold every
-/// value of the type, and for a size whose encode writes no fixed number of
-/// bits: a `vle` holds its type, and a `quic-varint` refuses what its
-/// encoding has no room for itself ([`CodecField::varint_narrower_than_type`]).
-/// Matched with no catch-all, so a new size states which it is.
+/// (docs/adr/0095, amendment of 2026-12-25): both ends of
+/// [`value_domain_of`], the 0 of an unsigned field among them, which the type
+/// holds a value to already and no check compares with
+/// ([`ValueRange::checked_ends`]). `None` where the bits hold every value of the
+/// type, and for a size whose encode writes no fixed number of bits: a `vle`
+/// holds its type, and a `quic-varint` refuses what its encoding has no room
+/// for itself ([`CodecField::varint_narrower_than_type`]). Matched with no
+/// catch-all, so a new size states which it is.
 pub(crate) fn range_of_bits(sce_type: &SceType, bit_size: &BitSize) -> Option<ValueRange> {
     match bit_size {
         BitSize::Fixed { .. } => {}
@@ -3962,13 +3963,11 @@ pub(crate) fn range_of_bits(sce_type: &SceType, bit_size: &BitSize) -> Option<Va
         | BitSize::TlvChain { .. }
         | BitSize::Embed => return None,
     }
-    let (least, most) = sce_type.int_value_range()?;
     let (low, high) = value_domain_of(sce_type, bit_size)?;
-    let range = ValueRange {
-        min: (low > least).then_some(low),
-        max: (high < most).then_some(high),
-    };
-    (range != ValueRange::default()).then_some(range)
+    (sce_type.int_value_range()? != (low, high)).then_some(ValueRange {
+        min: Some(low),
+        max: Some(high),
+    })
 }
 
 /// The range as `sce:range` writes it, in decimal, an end left out written

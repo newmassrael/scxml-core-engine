@@ -832,7 +832,7 @@ fn a_codec_that_does_not_declare_the_refusal_is_refused_at_the_field() {
 #[test]
 fn a_field_that_presents_no_number_past_its_bits_owes_no_declaration() {
     let fields = r#"<sce:field id="whole" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
-    <sce:field id="phase" sce:type="enum:phase" sce:byte="2" sce:bit-size="4"/>
+    <sce:field id="step" sce:type="enum:phase" sce:byte="2" sce:bit-size="4"/>
     <sce:field id="kind" sce:type="uint16" sce:byte="3" sce:bit-size="8" sce:fixed="7"/>"#;
     for language in [Language::Rust, Language::C11] {
         let code = code(language, "", fields);
@@ -854,7 +854,7 @@ fn a_variant_past_the_bits_of_its_field_is_refused_at_the_field() {
         ("field 'code' in codec 'narrow'", "sce:bit-size")
     );
     assert!(
-        rule.contains("5 bits hold 0..31 of a uint8, which leaves out"),
+        rule.contains("5 bits hold 0..31 of a uint8, which leaves out `"),
         "{rule}"
     );
 }

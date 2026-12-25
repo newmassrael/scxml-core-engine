@@ -938,8 +938,8 @@ pub struct HeldValue {
     /// The integer a range is of: the field's type, or the carrier of its
     /// enum. `None` for a byte string.
     pub number: Option<SceType>,
-    /// Whether the bits of the field state an end of the range, and not the
-    /// document alone.
+    /// Whether the bits of the field, and not the document, state an end of the
+    /// range that a value of the type may be past.
     pub by_bits: bool,
 }
 
@@ -981,12 +981,16 @@ pub fn held_values(
             min: stated.min.or(bits.min),
             max: stated.max.or(bits.max),
         };
+        let (least, most) = number
+            .as_ref()
+            .map_or((None, None), |ty| bits.checked_ends(ty));
         if range != ValueRange::default() {
             held.push(HeldValue {
                 field: field.id.clone(),
                 rule: ValueRule::Range(range),
                 number,
-                by_bits: range != stated,
+                by_bits: (stated.min.is_none() && least.is_some())
+                    || (stated.max.is_none() && most.is_some()),
             });
         }
         if field.nonzero {

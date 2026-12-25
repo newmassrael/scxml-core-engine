@@ -829,19 +829,6 @@ fun main() {
 }
 "#;
 
-/// The Kotlin forge runtime jar, which Gradle builds into the runtime's
-/// `build/libs`, if it has been built.
-fn kotlin_runtime_jar() -> Option<PathBuf> {
-    std::fs::read_dir(repository("backends/kotlin/forge-runtime").join("build/libs"))
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .find(|path| {
-            path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("sce-forge-runtime-kotlin-jvm") && n.ends_with(".jar")
-            })
-        })
-}
-
 /// The Kotlin codecs write back each frame, and read and set each flag, those
 /// past the bits an `Int` holds and the one at the sign of a `Long` among them.
 ///
@@ -857,19 +844,13 @@ fn the_kotlin_flags_are_read_and_set_where_their_carrier_holds_them() {
     let Some(java) = require_or_skip("java", purpose) else {
         return;
     };
-    let Some(jar) = kotlin_runtime_jar() else {
-        sce_build::toolchain::skipped(
-            "the Kotlin forge runtime jar is not built \
-             (run `./gradlew :sce-forge-runtime-kotlin:jvmJar` from the workspace root)",
-        );
-        return;
-    };
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let mut sources = vec!["Driver.kt".to_string()];
+    let mut sources = vec![PathBuf::from("Driver.kt")];
     for (_, file, code) in generated(Language::Kotlin, "kt") {
         write(dir.path(), &file, &code);
-        sources.push(file);
+        sources.push(PathBuf::from(file));
     }
+    sources.extend(common::kotlin::forge_runtime_sources());
     let frames = for_each_frame(|codec, bytes| {
         let ty = type_name(codec);
         format!(
@@ -884,15 +865,11 @@ fn the_kotlin_flags_are_read_and_set_where_their_carrier_holds_them() {
     );
     let mut build = common::kotlin::kotlinc(kotlinc);
     build
-        .args(["-Werror", "-include-runtime", "-d", "driver.jar", "-cp"])
-        .arg(&jar)
+        .args(["-Werror", "-include-runtime", "-d", "driver.jar"])
         .args(sources);
     run(build, dir.path(), "kotlinc");
     let mut driver = Command::new(java);
-    driver
-        .arg("-cp")
-        .arg(format!("driver.jar:{}", jar.display()))
-        .arg("DriverKt");
+    driver.args(["-cp", "driver.jar", "DriverKt"]);
     run(driver, dir.path(), "the Kotlin driver");
 }
 
