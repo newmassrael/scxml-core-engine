@@ -273,13 +273,10 @@ mutation_rounds_shards_for() {
     printf '%s\n' "$(( (cases + per_job - 1) / per_job ))"
 }
 
-# Whether the changed path `$2` moves the `<tree>:<path>` target `$1` (see the
-# selection below for why these paths); false for a target that is a path.
-mutation_rounds_moves_tree_target() {
-    local target="$1" changed="$2" tree
-    [[ "$target" =~ ^([a-z0-9][a-z0-9-]*):. ]] || return 1
-    tree="${BASH_REMATCH[1]}"
-    [[ -f "tools/codegen/trees/$tree.toml" ]] || return 1
+# Whether the changed path `$2` is of what the tree `$1` is made of (see the
+# selection below for why these paths).
+mutation_rounds_moves_tree() {
+    local tree="$1" changed="$2"
     case "$changed" in
         "tools/codegen/trees/$tree.toml" | Cargo.lock | stdlib/* | tools/codegen/templates/*) return 0 ;;
         sce-build/tests/*) ;;
@@ -289,6 +286,29 @@ mutation_rounds_moves_tree_target() {
         *.scxml | */deploy.yaml | deploy.yaml) return 0 ;;
     esac
     return 1
+}
+
+# Whether the change set (`CHANGED`) moves the `<tree>:<path>` target `$1`; false
+# for a target that is a path. The answer is one of the tree and the change set,
+# so a tree is asked about once, however many casefiles mutate a file of it, and
+# a path outside every tree is not asked about at all.
+declare -A TREE_MOVED=()
+mutation_rounds_moves_tree_target() {
+    local target="$1" tree changed
+    [[ "$target" =~ ^([a-z0-9][a-z0-9-]*):. ]] || return 1
+    tree="${BASH_REMATCH[1]}"
+    if [[ -z "${TREE_MOVED[$tree]:-}" ]]; then
+        TREE_MOVED[$tree]=no
+        if [[ -f "tools/codegen/trees/$tree.toml" ]]; then
+            for changed in ${CHANGED[@]+"${CHANGED[@]}"}; do
+                if mutation_rounds_moves_tree "$tree" "$changed"; then
+                    TREE_MOVED[$tree]=yes
+                    break
+                fi
+            done
+        fi
+    fi
+    [[ "${TREE_MOVED[$tree]}" == yes ]]
 }
 
 # ── Choose the casefiles to run ───────────────────────────────────
@@ -357,16 +377,23 @@ else
         # statechart or deploy file, since which documents a generation reads
         # is known only by running it. Wider than the file, never narrower: an
         # unknown is not an empty set.
+        #
+        # A target is LOOKED UP in the change set, not compared with each path of
+        # it: every target against every path was 15 to 42 seconds of the hosted
+        # selection on a push that reached 265 to 394 of the 626 casefiles (runs
+        # 51551296033 to 51775087451), where reading every declaration took 4 to 6.
+        declare -A IS_CHANGED=()
+        for changed in ${CHANGED[@]+"${CHANGED[@]}"}; do
+            [[ -z "$changed" ]] || IS_CHANGED["$changed"]=1
+        done
         for casefile in "${CASEFILES[@]}"; do
             while IFS= read -r target; do
                 [[ -n "$target" ]] || continue
-                for changed in ${CHANGED[@]+"${CHANGED[@]}"}; do
-                    if [[ "$changed" == "$target" ]] \
-                        || mutation_rounds_moves_tree_target "$target" "$changed"; then
-                        SELECTED+=("$casefile")
-                        break 2
-                    fi
-                done
+                if [[ -n "${IS_CHANGED["$target"]:-}" ]] \
+                    || mutation_rounds_moves_tree_target "$target"; then
+                    SELECTED+=("$casefile")
+                    break
+                fi
             done <<<"${TARGETS_OF[$casefile]:-}"
         done
     fi

@@ -481,7 +481,9 @@ fn a_change_to_what_a_tree_is_made_of_selects_the_rounds_that_mutate_its_output(
         .cloned()
         .collect();
 
-    let (ok, chosen, log) = selection_for(&[manifest]);
+    // Beside a path that moves no tree and sorts ahead of the manifest: a tree is
+    // asked about once, and the answer has to be about the whole change set.
+    let (ok, chosen, log) = selection_for(&["docs/nothing/at/all.md", manifest]);
     assert!(ok, "the gate failed while choosing:\n{log}");
     let chosen: BTreeSet<String> = chosen.keys().cloned().collect();
     let expected: BTreeSet<String> = tree_rounds.union(&named_by_path).cloned().collect();

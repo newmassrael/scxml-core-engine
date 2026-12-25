@@ -61,8 +61,31 @@ mutation_runtime_targets scripts/mutate
 
 mutation_case "a changed path matches a declared target by prefix" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
-     'if [[ "$changed" == "$target" ]] \\',
-     'if [[ "$target" == "$changed"* ]] \\')
+     'if [[ -n "${IS_CHANGED["$target"]:-}" ]] \\',
+     'if (for changed in "${CHANGED[@]}"; do [[ "$target" == "$changed"* ]] && exit 0; done; exit 1) \\')
+PY
+
+# ── A tree is judged by a part of the change set ───────────────────
+#
+# Whether a change moves a tree is asked once and kept, so the one asking has
+# to see the whole change set. A change set is sorted, and what a tree is made
+# of (`sce-build/`, `stdlib/`, `tools/`) sorts behind most of what a push
+# touches: an asking that stops at the first path answers "no" for the tree and
+# keeps it, and every round that mutates the tree's output is left out of the
+# push that moved it.
+
+mutation_case "a tree is asked about the first changed path alone" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """                if mutation_rounds_moves_tree "$tree" "$changed"; then
+                    TREE_MOVED[$tree]=yes
+                    break
+                fi
+""",
+     """                if mutation_rounds_moves_tree "$tree" "$changed"; then
+                    TREE_MOVED[$tree]=yes
+                fi
+                break
+""")
 PY
 
 # ── A moved file is listed by its new path alone ───────────────────
