@@ -10254,16 +10254,18 @@ def self_test(repo_root: Path) -> int:
           want_lacks=["cpp-suite-wasm", "windows-msvc", "mutation-rounds",
                       "clippy"])
     # A document under `docs/` that no path-scoped gate reads does not buy
-    # rule 1's answer, and the two that a suite reads reach that suite. The
+    # rule 1's answer, and those that a suite reads reach that suite. The
     # tree-wide sweep (`tree-hygiene`) and the suite are `ci_only`: hosted
     # CI audits them after landing, and `--ci-owed` says so.
-    for doc in ("docs/SCE_CODEC_CONSUMER_MIGRATION.md",
+    for doc in ("docs/migration/a-new-entry.md",
+                "docs/SCE_CODEC_CONSUMER_MIGRATION.md",
                 "docs/SCE_TEST_PROFILE.md"):
         check("document-landing", [doc], want_full=False,
               want_has=["http-endpoint-ssot"], want_lacks=["tree-hygiene"],
               want_unreached=["workspace-tests"], want_owed=["tree-hygiene"])
     for doc in ("docs/SCE_LUA_TRANSLATION_SEAM.md",
-                "docs/SCE_TTCN3_LANE.md"):
+                "docs/SCE_TTCN3_LANE.md",
+                "docs/migration/README.md"):
         check("read-document-landing", [doc], want_full=False,
               want_lacks=["tree-hygiene", "workspace-tests"],
               want_owed=["tree-hygiene", "workspace-tests"])

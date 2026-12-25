@@ -1,24 +1,12 @@
 # Codec API changes a downstream consumer makes
 
-A consumer that pins SCE at a commit and regenerates its codecs reads this file when it moves the pin. Each section
-is one landing, oldest first, and names:
+**This record is closed.** An entry is now a file of its own in [docs/migration/](migration/README.md), whose README
+says how a consumer moves its pin, how it lists the entries between two commits, and how a landing adds one. What
+stands here is every entry from before that directory, in place, since other records link to its titles (ADR 0078 §1).
 
-- the commit that changed the generated or runtime API;
-- what stops compiling or behaves differently in the consumer's code;
-- how to write it now.
-
-The design behind each change is in the ADR it names; this file only says what the consumer does. ADR 0078 makes
-it a rule: a landing that changes what a consumer compiles against, or what a decode accepts, adds its section here
-in the same commit. A consumer moving
-across several landings moves its pin one section at a time, regenerating and building at each. Each step's errors
-then come from one change and point at one replacement, where a single move across all of them mixes every change
-into one set of errors.
-
-Before regenerating at a new pin, check every codec document the consumer owns, and write the generated tree only
-once every document passes, so that a refused generation never leaves a tree that is half one pin and half the
-other. From Rust, `sce_build::check_forge_files(&paths, language, &include_dirs, &options)` answers every document's
-verdict in one call, in order, writing nothing (ADR 0078 §3). From a shell,
-`sce-codegen --error-format=json check <document> -l <language>` answers one document the same way.
+Each section is one landing, oldest first, and names the commit that changed the generated or runtime API, what stops
+compiling or behaves differently in the consumer's code, and how to write it now. "The commit that adds this section"
+is the last one that `git log -S'<title>' -- docs/SCE_CODEC_CONSUMER_MIGRATION.md` prints.
 
 ## A codec states whether its encode can refuse: `sce:encode-may-fail` (ADR 0065 step 1)
 
@@ -9694,3 +9682,7 @@ refused unless something of that name was in scope there.
 Declare the object: `<sce:context id="hw"/>`, with `cpp:type` and `cpp:include` for C++ code that is to name the type
 rather than take it as a template parameter. The generated machine takes the object at its construction, as it takes
 every context object, and the code reaches it through the machine.
+# The next entries are files of `docs/migration/`
+
+This record ends here. What landed after the section above is in [docs/migration/](migration/README.md), one file for
+each entry, and so is what a landing adds.

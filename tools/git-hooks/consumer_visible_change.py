@@ -4,9 +4,9 @@
 """Name the paths of a commit range that a downstream consumer would meet.
 
 ADR 0078 §2: a landing that changes what a consumer compiles against, or what a
-decode refuses, says how to follow it in `docs/SCE_CODEC_CONSUMER_MIGRATION.md`.
-This script answers the first half for a range of commits: it prints each path
-whose change a consumer meets, one per line, and nothing when there is none.
+decode refuses, says how to follow it in an entry of `docs/migration/`. This
+script answers the first half for a range of commits: it prints each path whose
+change a consumer meets, one per line, and nothing when there is none.
 
 What a consumer meets is something it may already use that is gone or changed:
 a public declaration REMOVED or rewritten (a `-` line of the diff that declares a
@@ -35,7 +35,6 @@ import re
 import subprocess
 import sys
 
-GUIDE = "docs/SCE_CODEC_CONSUMER_MIGRATION.md"
 ORACLE = "tests/forge/conformance/numerical_reference.json"
 
 # One predicate per language: does this source line declare a public item? Each

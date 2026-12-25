@@ -42,6 +42,11 @@ Change-Id: I<40 hex digits>
   `docs/formal` (`bx --action regen-trees`): one commit of those whose checks stay, and one of
   those whose checks change, with its `- Spec: <why>`. The pre-push hook refuses a tip without
   them, as `bx --land` submits it (docs/adr/0097, "Amendment (2026-12-25)")
+- A commit that changes what a consumer compiles against, or what a decode accepts, adds its
+  entry of the migration record: one new file of `docs/migration/`, named by its title
+  (docs/migration/README.md says the form). One that only looks as if it did says so in a
+  bullet: `- No consumer-visible change: <why>`. The commit-msg and pre-push hooks hold both
+  (docs/adr/0078)
 - Reference W3C SCXML sections when applicable (e.g., "W3C SCXML 3.12.1")
 
 ### 2a. Trailers: the change's identity

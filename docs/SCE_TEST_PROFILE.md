@@ -210,7 +210,8 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
   test component has nothing to take, and its microstep is §scxml-D's exit, content and entry with no step before
   them. Where a runtime is compiled once for every machine of a program, the step is a switch of that build: the Rust
   runtime declares it only with its `test-component` feature, which a crate that compiles a test component names, so a
-  program of statecharts carries neither its call nor its frame (docs/SCE_CODEC_CONSUMER_MIGRATION.md, last section).
+  program of statecharts carries neither its call nor its frame (docs/SCE_CODEC_CONSUMER_MIGRATION.md, "A test
+  component's take step is a feature of the Rust runtime, and a statechart pays nothing for it").
   C11 writes the step into the machine of a test component only, and the C++ engine takes a transition only through a
   policy that declares `takeTransition`, which only a test component's does (`SCE::Core::HasTakeTransitionTrait`, read
   when the engine is compiled), so a statechart's take is an empty inline call with no dispatch. The Go, Kotlin, Python

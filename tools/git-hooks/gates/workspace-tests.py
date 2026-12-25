@@ -312,6 +312,13 @@
         # `the_hook_refuses_the_formal_modules_the_judge_refuses` holds to the
         # judge's answer.
         "tools/git-hooks/formal_modules.py",
+        # What the commit and push hooks ask of the consumer migration record,
+        # and the command its README states, which
+        # `a_consumer_visible_change_carries_its_migration_entry` runs.
+        "tools/git-hooks/consumer-guide-gate.sh",
+        "tools/git-hooks/consumer_visible_change.py",
+        "tools/git-hooks/migration_entry.py",
+        "docs/migration/README.md",
         # The release pipeline's declaration of its packages and its
         # reader, which `a_release_declares_its_packages_by_their_trees`
         # holds to the tree manifests.

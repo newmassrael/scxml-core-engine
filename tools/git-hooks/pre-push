@@ -127,7 +127,7 @@ if (( ident_push_failed )); then
 fi
 
 # A landing that changes what a downstream consumer compiles against says how to
-# follow it (docs/adr/0078 §2). Judged over the push, since the guide section
+# follow it (docs/adr/0078 §2). Judged over the push, since the migration entry
 # belongs to a landing's `feat` commit and its goldens to the `chore` after it.
 # shellcheck source=tools/git-hooks/consumer-guide-gate.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/consumer-guide-gate.sh"

@@ -6,7 +6,8 @@
 - Related:
   - ADR 0065 (each refinement step changes the generated API and the declarations a document may make);
   - ADR 0077 (a decode fix a consumer asked for, which it could not take without the steps before it);
-  - `docs/SCE_CODEC_CONSUMER_MIGRATION.md` (the guide this ADR makes a rule);
+  - `docs/migration/` (the entries this ADR makes a rule) and `docs/SCE_CODEC_CONSUMER_MIGRATION.md` (the guide that
+    held them until 2026-12-26);
   - the rule that no consumer is named in this repository (consumers are called by their role).
 - Scope: the migration guide and the gate that holds it, the check-before-write contract of `sce-codegen check`, and
   what this repository expects of a consumer. The consumer's own automation is in the consumer's repository.
@@ -68,6 +69,28 @@ The notes make each failure fixable from one place.
 Each section names the landing's commits, what stops compiling or behaves differently, and how to write it now. The
 section is written in the same commit as the change. The consumer is named by its role, never by its name.
 
+*Amended 2026-12-26: an entry is a file of its own.* The guide was one file that every landing appended to. Two
+branches that each append meet at its end, and a line merge calls that a conflict though neither changed what the other
+wrote, so `.gitattributes` gave the file `merge=union`. Union keeps the lines of both sides and knows no section: at
+`d4a3e66405`, 38 of the guide's 418 sections stood with no blank line before them and two titles stood twice, the old
+one above the one that replaced it. What was noticed was repaired by hand each time branches were stacked. The defect
+is the shape, one file that two commits both write, and no merge of it is right.
+
+- **Each entry is a file of `docs/migration/`, named by its title** as an ADR is (`docs/migration/README.md`). Two
+  commits write one file only where they give one title, and git stops the second. A number would clash as soon as two
+  branches take the next one. The Change-Id is written once the tree of the commit is fixed, so an author does not
+  have it to name a file by, and it says nothing to a reader.
+- **Landing order is git's.** The commit that added a file is where the entry landed, so the entries between two pins
+  are one `git log --reverse --diff-filter=A` over the directory, which the README states and a test runs as stated.
+  No command of ours is needed, and no entry says which commit it is of.
+- **An entry has a form**: its title says what lands, `## Who it concerns` who meets it and who does not, and
+  `## What to do` what stops compiling or behaves differently and how to write it now.
+- **The sections that stand stay where they are, and the guide is closed.** Moved, each would be a file added on the
+  day of the move: a consumer with a pin before that day would be shown all of them as entries still to follow. Some
+  forty records name the guide, and they and what consumers hold of it would lose the file and the titles they link to.
+  A record written before this amendment that says "a section of the guide" of a landing still to come means an entry.
+- **An entry that landed may be corrected** (§4), in either place, and is not renamed or removed.
+
 ### 2. A gate holds the rule
 
 A commit that changes:
@@ -96,6 +119,11 @@ already has. What counts as consumer-visible (`tools/git-hooks/consumer_visible_
 bullet, or where a commit of its branch since `origin/main` already did either. Met only at the push, a missing
 section cost a landing a second whole-workspace check after the amend that added it. The push gate still judges the
 range, so a commit made with `SKIP_COMMIT_MSG=1` is caught there.
+
+*Amended 2026-12-26.* What covers a visible change is an entry its landing adds, and no longer any change of the
+guide. `tools/git-hooks/migration_entry.py` answers which entries a landing adds, at the commit and at the push, and
+refuses, whatever else the landing changes: an entry that is not of the form or not named by its title, an entry that
+landed and is gone, and a title added to the closed guide, naming the file it belongs in, or taken from it.
 
 The predicates read one line at a time and are a tripwire, not a parser; the waiver bullet covers what they
 mistake.
