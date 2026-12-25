@@ -47,9 +47,27 @@ pub trait ContentStore {
 /// `target/`.
 pub const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 
+/// Whether a file's bytes are on the disk before its name is, so that a crash
+/// of the machine cannot leave the name over other bytes.
+#[derive(Clone, Copy)]
+enum Flush {
+    /// They are: for a file whose reader has nothing to judge its bytes by.
+    BeforeItsName,
+    /// In whatever order the machine writes them: for a file whose reader
+    /// judges its bytes, and takes a file that is not whole for an absent one.
+    Unordered,
+}
+
 /// The local action cache: `<root>/cas/<hash>` for blobs and
 /// `<root>/ac/<hash>` for encoded results, each fanned out under the hash's
 /// first two characters.
+///
+/// A blob is written without waiting for the disk: its name is the digest of
+/// its bytes, and [`ContentStore::read_blob`] judges them by it. A result is
+/// named by its action, so its bytes answer to nothing (none at all decode as
+/// the result of an action that wrote no file), and it waits for the disk.
+/// One action stores two results, and a blob for each file it wrote, each
+/// directory of its input root, its command and its read set.
 ///
 /// The root carries a `CACHEDIR.TAG`, written with the first entry: every
 /// file under it can be produced again, and a reader that walks the user's
@@ -101,9 +119,9 @@ impl LocalStore {
     }
 
     /// Write an entry of a table, tagging the root as a cache first.
-    fn write_entry(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_entry(&self, path: &Path, bytes: &[u8], flush: Flush) -> io::Result<()> {
         self.tag_as_cache()?;
-        Self::write_atomically(path, bytes)
+        Self::write_atomically(path, bytes, flush)
     }
 
     /// Put the `CACHEDIR.TAG` at the root unless it is there.
@@ -120,13 +138,16 @@ impl LocalStore {
                  # Regenerable: every entry is produced again by the action it records.\n"
             )
             .as_bytes(),
+            Flush::BeforeItsName,
         )
     }
 
     /// Write `bytes` to `path` so that a reader sees either no file or the
     /// whole one: into a file beside it that no other writer names (this
-    /// process's id and a counter of its writes), then renamed over it.
-    fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    /// process's id and a counter of its writes), then renamed over it. After
+    /// a crash of the machine that holds for a file written with
+    /// [`Flush::BeforeItsName`] alone.
+    fn write_atomically(path: &Path, bytes: &[u8], flush: Flush) -> io::Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let dir = path.parent().expect("a store path has a parent");
         fs::create_dir_all(dir)?;
@@ -141,7 +162,10 @@ impl LocalStore {
         let written = (|| {
             let mut file = fs::File::create(&staged)?;
             file.write_all(bytes)?;
-            file.sync_all()?;
+            match flush {
+                Flush::BeforeItsName => file.sync_all()?,
+                Flush::Unordered => {}
+            }
             fs::rename(&staged, path)
         })();
         if written.is_err() {
@@ -195,8 +219,11 @@ impl ContentStore for LocalStore {
     fn write_blob(&self, bytes: &[u8]) -> io::Result<Digest> {
         let digest = Digest::of(bytes);
         let path = self.path("cas", &digest)?;
-        if !path.exists() {
-            self.write_entry(&path, bytes)?;
+        // A file under the blob's name that holds other bytes (see
+        // `read_blob`) is written over: left there, it would be named by the
+        // result of the action that stores the blob now.
+        if Self::read(&path)?.as_deref() != Some(bytes) {
+            self.write_entry(&path, bytes, Flush::Unordered)?;
         }
         Ok(digest)
     }
@@ -235,7 +262,11 @@ impl ContentStore for LocalStore {
                 ),
             ));
         }
-        self.write_entry(&self.path("ac", action)?, &result.encode_to_vec())
+        self.write_entry(
+            &self.path("ac", action)?,
+            &result.encode_to_vec(),
+            Flush::BeforeItsName,
+        )
     }
 }
 
@@ -267,6 +298,55 @@ mod tests {
         fs::write(&path, b"generatee").unwrap();
         assert_eq!(store.read_blob(&digest).unwrap(), None);
         assert!(!path.exists(), "the wrong bytes were left in the store");
+    }
+
+    /// What a crash of the machine leaves of a blob no write waited for: no
+    /// byte, some of them, or as many as there were and others.
+    const TORN: [&[u8]; 3] = [b"", b"gene", b"\0\0\0\0\0\0\0\0\0"];
+
+    /// A torn blob is a miss once and no longer: it is written again, and the
+    /// next read finds it.
+    #[test]
+    fn a_torn_blob_is_a_miss_and_is_found_once_written_again() {
+        for torn in TORN {
+            let dir = tempfile::tempdir().unwrap();
+            let store = LocalStore::at(dir.path());
+            let digest = store.write_blob(b"generated").unwrap();
+            fs::write(store.path("cas", &digest).unwrap(), torn).unwrap();
+            assert_eq!(store.read_blob(&digest).unwrap(), None, "{torn:?}");
+            assert_eq!(store.write_blob(b"generated").unwrap(), digest);
+            assert_eq!(
+                store.read_blob(&digest).unwrap().as_deref(),
+                Some(&b"generated"[..]),
+                "{torn:?}"
+            );
+        }
+    }
+
+    /// The same where no read met the torn blob first: the action that stores
+    /// the blob anew writes over it, and its result names a blob the store
+    /// holds.
+    #[test]
+    fn a_write_replaces_a_torn_blob_no_read_has_met() {
+        for torn in TORN {
+            let dir = tempfile::tempdir().unwrap();
+            let store = LocalStore::at(dir.path());
+            let digest = store.write_blob(b"generated").unwrap();
+            fs::write(store.path("cas", &digest).unwrap(), torn).unwrap();
+            assert_eq!(store.write_blob(b"generated").unwrap(), digest);
+            assert!(
+                store
+                    .find_missing(std::slice::from_ref(&digest))
+                    .unwrap()
+                    .is_empty(),
+                "{torn:?}"
+            );
+            assert_eq!(
+                store.read_blob(&digest).unwrap().as_deref(),
+                Some(&b"generated"[..]),
+                "{torn:?}"
+            );
+        }
     }
 
     /// The order the trait requires: outputs first, then the entry. An entry

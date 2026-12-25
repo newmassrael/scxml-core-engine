@@ -19,11 +19,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 
-use super::generation::{GenerationError, Generator, Provenance};
+use super::generation::{GenerationError, Generator, Produced, Provenance};
 use super::input_root::{input_root, InputFile};
 use super::reapi::{platform, Action, ActionResult, Command, Digest, OutputFile, Property};
 use super::store::ContentStore;
-use super::tree::{matches_components, matching, wildcard, ExpandedTree, FormatTool, Kind};
+use super::tree::{
+    matches_components, matching, wildcard, ExpandedTree, FormatTool, Kind, PlacedGeneration,
+};
 
 /// What a materialization did.
 #[derive(Clone, Debug, Default)]
@@ -141,7 +143,7 @@ pub enum MaterializeError {
         first: String,
         second: String,
     },
-    #[error("tree `{tree}`: the store lost {digest} between finding and reading it")]
+    #[error("tree `{tree}`: the store lost {digest} between storing and reading it")]
     Lost { tree: String, digest: Digest },
     #[error(
         "tree `{tree}`: {path} changed between two generations that read it, so the tree is \
@@ -176,24 +178,24 @@ pub fn materialize(
     let mut placed: BTreeMap<String, (Digest, String)> = BTreeMap::new();
     for placed_generation in &tree.generations {
         let shown = placed_generation.generation.arguments.join(" ");
-        let produced = match generator.produce(store, &placed_generation.generation) {
-            Ok(produced) => produced,
+        let (produced, mut contents) = match obtain(generator, store, &tree.name, placed_generation)
+        {
+            Ok(obtained) => obtained,
             // The backend declines the member by name: it lowers some of what
             // the set holds and says which, so the member is not the tree's.
-            Err(GenerationError::Refused {
-                status: UNSUPPORTED_FEATURE,
+            Err(MaterializeError::Generation {
+                source:
+                    GenerationError::Refused {
+                        status: UNSUPPORTED_FEATURE,
+                        ..
+                    },
                 ..
             }) if placed_generation.skip_unsupported => {
                 report.runs += 1;
                 report.declined.push(shown);
                 continue;
             }
-            Err(source) => {
-                return Err(MaterializeError::Generation {
-                    tree: name(),
-                    source,
-                })
-            }
+            Err(error) => return Err(error),
         };
         match produced.provenance {
             Provenance::Hit => report.hits += 1,
@@ -221,9 +223,9 @@ pub fn materialize(
             })?,
         });
         for (relative, file) in &produced.files {
-            if !kept(&placed_generation.keep, relative) {
+            let Some(bytes) = contents.remove(relative) else {
                 continue;
-            }
+            };
             // A generation that writes at the paths its files have under the
             // root (`generate-w3c` into an output root) is placed at the root.
             let path = match placed_generation.place.as_str() {
@@ -241,12 +243,6 @@ pub fn materialize(
                 }
                 continue;
             }
-            let bytes = store
-                .read_blob(&file.digest)?
-                .ok_or_else(|| MaterializeError::Lost {
-                    tree: name(),
-                    digest: file.digest.clone(),
-                })?;
             write_file(&into.join(&path), &bytes, file.is_executable)?;
             placed.insert(path.clone(), (file.digest.clone(), shown.clone()));
             report.files.insert(path);
@@ -327,6 +323,71 @@ pub fn materialize(
         }
     }
     Ok(report)
+}
+
+/// The bytes of the files a tree keeps of one action, by their path in its
+/// output.
+type Contents = BTreeMap<String, Vec<u8>>;
+
+/// The action of `placed`, from its recorded result or from a run, and the
+/// bytes of the files the tree keeps of it.
+///
+/// A store says it holds a blob by the blob's length and judges its bytes when
+/// they are read. A recorded result whose blob turns out not to be the one it
+/// names (a crash of the machine tore it) is a result whose outputs are
+/// missing, which is a miss, so the action is produced again. A run's own
+/// blobs were stored a moment ago: one of those that is not there is a defect
+/// of the store.
+fn obtain(
+    generator: &Generator,
+    store: &dyn ContentStore,
+    tree: &str,
+    placed: &PlacedGeneration,
+) -> Result<(Produced, Contents), MaterializeError> {
+    let produce = || {
+        let produced = generator
+            .produce(store, &placed.generation)
+            .map_err(|source| MaterializeError::Generation {
+                tree: tree.to_string(),
+                source,
+            })?;
+        let contents = contents_of(store, &produced, &placed.keep)?;
+        Ok::<_, MaterializeError>((produced, contents))
+    };
+    let mut obtained = produce()?;
+    if matches!(
+        (&obtained.0.provenance, &obtained.1),
+        (Provenance::Hit, Err(_))
+    ) {
+        obtained = produce()?;
+    }
+    match obtained {
+        (produced, Ok(contents)) => Ok((produced, contents)),
+        (_, Err(digest)) => Err(MaterializeError::Lost {
+            tree: tree.to_string(),
+            digest,
+        }),
+    }
+}
+
+/// The bytes of the files of `produced` that `keep` keeps, or the first
+/// digest among them `store` does not hold.
+fn contents_of(
+    store: &dyn ContentStore,
+    produced: &Produced,
+    keep: &[String],
+) -> io::Result<Result<Contents, Digest>> {
+    let mut contents = Contents::new();
+    for (relative, file) in &produced.files {
+        if !kept(keep, relative) {
+            continue;
+        }
+        let Some(bytes) = store.read_blob(&file.digest)? else {
+            return Ok(Err(file.digest.clone()));
+        };
+        contents.insert(relative.clone(), bytes);
+    }
+    Ok(Ok(contents))
 }
 
 /// The names of the files of `placed` (paths relative to the directory a tree
@@ -915,6 +976,137 @@ mod tests {
         let names: Vec<&str> = placed_in(&placed, "gen").collect();
         assert_eq!(names, ["a_sm.rs", "b.rs"]);
         assert_eq!(placed_in(&placed, "missing").count(), 0);
+    }
+
+    /// A stand-in generator, called as a run calls the generator
+    /// (`--reads <file> probe <out>`): it reads nothing and writes the nine
+    /// bytes `generated` into `<out>/a.txt`.
+    #[cfg(unix)]
+    const WRITES_ONE_FILE: &str = "#!/bin/sh\n\
+        : > \"$2\" || exit 1\n\
+        printf generated > \"$4/a.txt\"\n";
+
+    /// [`WRITES_ONE_FILE`] as the generator of an empty checkout, and a tree
+    /// of its one generation, placed in `gen`. The directory holds the
+    /// program and the checkout.
+    #[cfg(unix)]
+    fn a_tree_of_one_file(dir: &Path) -> (Generator, ExpandedTree) {
+        use crate::action::generation::{Generation, OUTPUT_PLACEHOLDER};
+        use crate::action::identity::{GeneratorIdentity, RunTime};
+
+        let binary = dir.join("sce-codegen");
+        crate::test_executable::install_executable(&binary, WRITES_ONE_FILE)
+            .expect("install the stand-in generator");
+        let checkout = dir.join("checkout");
+        fs::create_dir(&checkout).expect("a checkout");
+        let identity = GeneratorIdentity {
+            source_digest: "s".into(),
+            run_time: RunTime::InInputRoot,
+            rustc: "r".into(),
+            os_family: "linux".into(),
+        };
+        let generator = Generator::new(&checkout, &binary, "s", identity).expect("the generator");
+        let tree = ExpandedTree {
+            name: "one-file".into(),
+            roots: vec!["gen".into()],
+            except: Vec::new(),
+            committed: false,
+            generations: vec![PlacedGeneration {
+                generation: Generation {
+                    arguments: vec!["probe".into(), OUTPUT_PLACEHOLDER.into()],
+                    environment: BTreeMap::new(),
+                },
+                place: "gen".into(),
+                keep: Vec::new(),
+                skip_unsupported: false,
+            }],
+            indexes: Vec::new(),
+            formats: Vec::new(),
+            listed: BTreeSet::new(),
+        };
+        (generator, tree)
+    }
+
+    /// A recorded result whose blob a crash of the machine tore is a miss: the
+    /// action runs again, the tree gets the bytes the action writes, and the
+    /// materialization after it hits. That holds of a blob torn to its own
+    /// length too, which the store takes for the blob until it is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_result_whose_blob_is_torn_is_produced_again() {
+        for torn in [&b""[..], &b"gene"[..], &[0u8; 9][..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let (generator, tree) = a_tree_of_one_file(dir.path());
+            let store = crate::action::store::LocalStore::at(dir.path().join("cache"));
+            let materialized = |into: &str| {
+                let into = dir.path().join(into);
+                let report = materialize(&generator, &store, &tree, &into)
+                    .unwrap_or_else(|e| panic!("torn to {torn:?}: {e}"));
+                assert_eq!(fs::read(into.join("gen/a.txt")).unwrap(), b"generated");
+                (report.hits, report.runs)
+            };
+            assert_eq!(materialized("first"), (0, 1));
+            let hash = Digest::of(b"generated").hash;
+            let blob = store.root().join("cas").join(&hash[..2]).join(&hash);
+            assert_eq!(fs::read(&blob).unwrap(), b"generated");
+            fs::write(&blob, torn).unwrap();
+            assert_eq!(materialized("second"), (0, 1), "torn to {torn:?}");
+            assert_eq!(materialized("third"), (1, 0), "torn to {torn:?}");
+        }
+    }
+
+    /// A store that says it holds a blob and never gives it.
+    #[cfg(unix)]
+    struct Forgetful {
+        store: crate::action::store::LocalStore,
+        forgotten: Digest,
+    }
+
+    #[cfg(unix)]
+    impl ContentStore for Forgetful {
+        fn find_missing(&self, digests: &[Digest]) -> io::Result<Vec<Digest>> {
+            self.store.find_missing(digests)
+        }
+        fn read_blob(&self, digest: &Digest) -> io::Result<Option<Vec<u8>>> {
+            if *digest == self.forgotten {
+                return Ok(None);
+            }
+            self.store.read_blob(digest)
+        }
+        fn write_blob(&self, bytes: &[u8]) -> io::Result<Digest> {
+            self.store.write_blob(bytes)
+        }
+        fn action_result(&self, action: &Digest) -> io::Result<Option<ActionResult>> {
+            self.store.action_result(action)
+        }
+        fn record_action_result(&self, action: &Digest, result: &ActionResult) -> io::Result<()> {
+            self.store.record_action_result(action, result)
+        }
+    }
+
+    /// A blob that a store never gives ends the materialization by its digest,
+    /// whether the action ran for it or its result was recorded: producing it
+    /// once more is the whole of what a materialization tries.
+    #[cfg(unix)]
+    #[test]
+    fn a_blob_the_store_never_gives_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let (generator, tree) = a_tree_of_one_file(dir.path());
+        let store = Forgetful {
+            store: crate::action::store::LocalStore::at(dir.path().join("cache")),
+            forgotten: Digest::of(b"generated"),
+        };
+        for into in ["ran", "recorded"] {
+            match materialize(&generator, &store, &tree, &dir.path().join(into)) {
+                Err(MaterializeError::Lost { tree, digest }) => {
+                    assert_eq!(
+                        (tree.as_str(), digest),
+                        ("one-file", store.forgotten.clone())
+                    );
+                }
+                other => panic!("{into}: the lost blob was not named: {other:?}"),
+            }
+        }
     }
 
     #[test]

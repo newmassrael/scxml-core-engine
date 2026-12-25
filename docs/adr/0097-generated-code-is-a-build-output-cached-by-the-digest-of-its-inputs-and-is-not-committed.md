@@ -1557,6 +1557,30 @@ declares 1 GiB there, `formal-isolation` asks for its image's build).
 
 *Rollback*: revert. The locator still looks in `bin/` first, finds nothing, and every run builds its own.
 
+## Amendment (2026-12-26): a blob is stored without waiting for the disk
+
+The build script of `sce-rust-scenarios` runs 450 generations into an empty cache. Measured 2026-12-26 on a shared
+machine, with the generator's dependencies compiled at level 1, writing its three trees took 347 s, and 130 s of them
+went to recording what the runs wrote, with 4 s of processor time: the store forced each file to the disk before it gave
+the file its name, one after another. An action stores a blob for each file it wrote and each directory of its input
+root, beside its command and its read set.
+
+- **A blob is not forced to the disk.** Its name is the digest of its bytes, and a read compares the two, so a crash of
+  the machine that leaves the name over other bytes leaves nothing a build can be made from.
+- **A torn blob costs one run and no more.** The read that meets it removes it, a write of the same blob replaces it
+  whether or not a read met it first, and an action whose recorded result names it is produced again. The store
+  answers whether it holds a blob by the blob's length alone, so a blob torn to its own length is met where it is read:
+  `materialize` ended the build there, and now produces the action.
+- **A result is still forced to the disk before its name.** It is named by its action, so nothing judges its bytes, and
+  an empty file decodes as the result of an action that wrote nothing.
+- **What holds it.** `a_torn_blob_is_a_miss_and_is_found_once_written_again` and
+  `a_write_replaces_a_torn_blob_no_read_has_met` in `sce-build/src/action/store.rs`,
+  `a_result_whose_blob_is_torn_is_produced_again` in `sce-build/src/action/materialize.rs`.
+
+Not measured when this was written: what recording takes without the wait.
+
+*Rollback*: revert.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
