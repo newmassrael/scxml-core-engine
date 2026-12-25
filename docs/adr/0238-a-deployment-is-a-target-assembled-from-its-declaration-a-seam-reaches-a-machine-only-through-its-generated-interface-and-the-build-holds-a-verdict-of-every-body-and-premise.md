@@ -13,7 +13,8 @@
   (step 2).
 - Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2"); step 3 on
   2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet; step 7 on
-  2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which wait for ADR 0237 step (b).
+  2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which wait for ADR 0237 step (b). Step 8 is decided
+  ("Decided while building step 8", 2026-12-26), which amends D4, and not built.
 
 ## Context
 
@@ -200,6 +201,10 @@ No. What is built, and what is not:
   body branches on the input; a protocol SCE does not ship is a document the deployment writes in the same form.
 - The id an observation is appended under is the resource's id and version, so a request the client repeats appends
   once (ADR 0114, D6).
+- *Amended 2026-12-26 ("Decided while building step 8")*: an observation is identified by the thing it is about and the
+  version of the resource whose change said it, since one version says several facts (item 5); a request's body is read as
+  its nodes and not as a record of a schema (item 3); and what the endpoint is bound over is a transport of its own beside
+  `https` (item 2).
 
 ### D5. One set of rules for this repository and its consumers
 
@@ -270,7 +275,8 @@ Each step lands with the test that is red without it.
    `sce-build/src/mesh/server_program.rs` and of `backends/rust/server`.
 8. **The inbound binding** (D4). *Accepted when*: create, replace, patch, delete and the `ETag` precondition of RFC
    7644 pass against a generated server, each a scenario; a repeated request appends one observation; the fixture
-   deployment holds no code but configuration.
+   deployment holds no code but configuration. In four landings, each with what it is accepted by ("Decided while building
+   step 8", item 16).
 9. **A deployment's properties under havoc seams** (D6), after ADR 0169 order step 11. *Accepted when*: a fixture
    deployment whose property holds only when a seam answers one value is reported `formal/seam-decision` naming the
    seam, the call and the value; with the decision moved into a document it holds; and it runs as a test of the
@@ -456,6 +462,219 @@ Each step lands with the test that is red without it.
     a machine has one with room, and on the disk otherwise (`tests/server/src/scratch.rs`). The store is opened as a
     deployment opens it, WAL mode and `synchronous=FULL` read back, and the measurement of what a commit costs stays on
     the disk. No bound was raised.
+
+## Decided while building step 8 (2026-12-26)
+
+Written before the code. What a later step finds otherwise is amended here with its reason. The rules of the protocol
+are RFC 7643's and RFC 7644's; the forms item 9 must read are those the provisioning service of Microsoft Entra ID
+documents that it sends.
+
+1. **The endpoint is a machine of the deployment, and its protocol is that machine's document.** An inbound endpoint is
+   a keyed pool like any other: its document is the protocol, its state is what the endpoint has taken in, and its
+   binding is where the requests come from. So nothing of a server is a second time beside the pools: the checkpoint,
+   the fence, the lease, the stop and the kill points are the ones the suite holds already. A protocol of the library is
+   named as a document is imported, `source: sce:std/...`, which `source:` did not take before; one SCE does not ship is
+   a document of the deployment under the same key.
+
+   ```yaml
+   topology:
+     cloud:
+       machines:
+         provisioning:
+           source: sce:std/scim/provider.scxml
+           sessions: { key_from: none, idle_ms: 600000 }
+           config: { issuer: "https://login.example/tenant", subject: external_id, group_key: external_id }
+           limits: { scim_accounts: 16384, scim_groups: 4096, scim_group_members: 16384, scim_memberships: 262144 }
+           bindings:
+             "#requester":
+               { transport: http_api, listen: "0.0.0.0:8443", path: /scim/v2, authenticator: bearer }
+   streams:
+     directory:
+       schemas: [sce:std/directory/person_changed.scxml, ...]
+       inbound: provisioning
+   ```
+
+   `streams.<name>.inbound` stands where `pull` does (ADR 0243, D2) and says the same thing of the other direction: the
+   one machine whose sessions write the stream. A stream has one of the two or neither.
+2. **The door is a transport of its own, `http_api`: HTTP as another system's client speaks it.** The `https` binding
+   carries envelopes between two ends that are both SCE's, named by the path, numbered and kept in mailboxes. A client
+   that is not SCE's has none of these, so the two share the listener, the TLS, the connection's bounds, the rates of
+   the address and the metrics, and not the exchange. The peer, `#requester`, is no machine of the deployment, and a
+   binding of this transport that names one is refused. What the door does is syntax and nothing else:
+   - It refuses by itself what no document can judge, with an empty body: a target outside the path (`404`), a request
+     without a valid token (`401` with `WWW-Authenticate`), a body past `max_body_bytes` (`413`) or too slow (`408`), a
+     rate passed (`429`), and a server that is stopping or whose store does not answer (`503`), the last two with
+     `Retry-After`.
+   - Every other request is one request of the machine, `service.request.http`, whose record is
+     `sce:std/http/request.scxml`: the method as sent, the segments of the path below `path` and the parameters of the
+     query, both percent-decoded, the entity tags of `If-Match` and `If-None-Match`, the media type, the moment the
+     server took it, and the body (item 3). The machine answers `service.response.http` with
+     `sce:std/http/answer.scxml`: the status, the entity tag, the location, the media type and the body.
+   - The client is answered once the write that holds the run is durable, never before (SCE_MESH.md section 10.11), so a
+     client that has an answer has what it says. A write the store refused, a session past its inbox and a machine that
+     answered nothing within `answer_ms` are `503`.
+   - It draws the request's id, 128 bits of the operating system's random source in hexadecimal, which correlates the
+     answer as any request's does (`_event.invokeid`).
+3. **A JSON body crosses the door as the list of its nodes, and not as a record of a schema.** D4 said the resources are
+   records of a schema document read by the generated reader. Reading RFC 7643 and RFC 7644 against what a schema can
+   say shows three things it cannot: a member's name may be no identifier (`$ref`, an extension's URN, `name.givenName`
+   as one name), the value of a `PATCH` operation is any JSON value, and an attribute is named at run time, by a path in
+   a `PATCH` and in a filter. RFC 7643 itself describes a resource as attributes named by paths under a schema that is
+   data. So a body is `list<record:JsonNode>`, `sce:std/json/node.scxml`: each value of the text, an object or a list
+   before what it holds, with its path from the root (member names as they stand, places of a list as decimal digits),
+   its kind and, for a scalar, its text. The two directions are one bijection with the text up to white space, escapes
+   and the spelling of a number, which is held as written; a name given twice in one object is refused. The door reads
+   and writes it with the runtime's JSON reader and writer, so no document holds a scanner of JSON. A body that is no
+   JSON, is deeper than 16 or has more nodes than `http_body_nodes` is told to the machine as such, in the request's
+   `body_read`, and the protocol says how it refuses it.
+
+   This is not a tree handed to logic, which ADR 0163 D11 rules out: it is a bounded list of typed rows, walked by
+   `<foreach>`. **Step 8 needs no part of `json_object`** (ADR 0163, the amendment of 2026-12-25, not on `main`): that
+   type holds an object and reads a member whose name the document writes, and here the value may be of any kind and the
+   name is the client's. Nothing of this step waits for it.
+4. **One table of attributes, and a resource is its rows.** `sce:std/scim` states the attributes of RFC 7643 section 4.1
+   (`User`), 4.2 (`Group`) and 4.3 (the enterprise extension) once, as an algorithm that answers an attribute by its
+   path: its name as spelled, its type, whether it holds several values, whether its text is compared with regard to
+   case, and whether a client may write it. An account is held as the rows (path, element, kind, text) the client gave,
+   beside its `active`. Create, replace, both forms of a patch, a filter, the attributes asked for and the discovery
+   endpoint `/Schemas` are then each one walk over that table, and an attribute is a row of it and never a branch. The
+   path of an attribute is read by a grammar codec, without regard to case (RFC 7643 section 2.1).
+   - A member of a group is no row of the group but an entry of a table of its own under it, since a group may hold
+     thousands and a request usually names one.
+   - An attribute no schema of the table has is left out of a create or a replace, and the answer, which is the whole
+     resource, shows it (RFC 7644 sections 3.3 and 3.5.1). A patch that names one is refused `invalidPath`, in either
+     form. `password` is never kept and never answered; `groups` of an account is not served, and `/Schemas` says
+     neither. A `readOnly` attribute in a create or a replace is ignored, and in a patch refused `mutability`.
+5. **What a request's identity, a resource's id and its version are.**
+   - A resource's id is the id of the request that created it: opaque, never given twice, and drawn before the machine
+     runs, so no run waits for a host to draw one.
+   - A resource's version counts its changes from 1. A request that changes nothing makes no version: the difference is
+     computed between the resource before the request and after it, not told by the operations it went through. An
+     entity tag is `W/"<version>"`, weak since an answer without some attributes carries the same one, and
+     `meta.version` is its text. `If-Match` is compared by the opaque part, as every example of RFC 7644 section 3.14
+     has it; RFC 9110's strong comparison would match no weak tag at all.
+   - **An observation is identified by what it is about and by the version that said it, which amends D4.** One version
+     of a resource says several facts: a patch that adds three members says three. D4's "the resource's id and version"
+     would keep the first and drop the others as repeats. The origin is the thing whose state the fact tells: the
+     account's id, the group's id, or `<group>/<account>` for a membership. The version is that of the resource whose
+     change said it. One version changes a thing at most once, since the facts are the difference of two states, so the
+     pair names one fact; and the last entry of an origin is that thing's state.
+6. **State and facts are one write, and the facts are the difference.** The machine says a fact with `<send
+   type="sce:journal" event="..." sce:origin="..." sce:version="...">`: with an origin it is an observation of the
+   stream the machine is the `inbound` of, without one a fact of its own journal, as before. It goes the way a pulled
+   page goes, through `Write::observed` in the write of the checkpoint. A request that is refused half way leaves the
+   state it found and says nothing (RFC 7644 section 3.5.2, a patch is atomic).
+   - `sce:std/directory/` holds the facts, named for a directory and not for SCIM, so that another protocol says the
+     same: `person_changed` (account, issuer, subject, active), `person_removed`, `group_changed` (group, key, name),
+     `group_removed`, `member_added` and `member_removed` (group, account), each with the moment `at` its valid time,
+     which is the server's, since no request of SCIM states one.
+   - `issuer` is a constant of the deployment. `subject` and `group_key` name the attribute each is read from, of an
+     enumeration of the attributes that hold one text, so a name that is none is refused when the machine is generated.
+     **Where the attribute is absent the field is absent**: `subject` and `key` are optional in the schemas, and no fact
+     holds an empty text for one. An attribute chosen so is unique in the deployment, as `userName` and a group's
+     `displayName` are, since two accounts of one subject would be one person.
+   - A department or a manager is a field added at a schema's later revision (ADR 0044); nothing else moves.
+   - A change of an attribute no fact holds is a new version and no fact. The removal of an account is said with the end
+     of each of its memberships, each at the new version of its group, and that of a group with the end of each of its
+     members, so a follower that keeps memberships alone is right with no rule of its own.
+7. **What the server reads its state from, and what a restart does.** The one session of the pool holds every account
+   and group, so a query, an `If-Match` and the uniqueness of a name are read from the state the previous request left,
+   in one run. A restart restores the last durable checkpoint, which is also where the stream ends: a request that was
+   answered is in both, and one that was not is in both or in neither. A session for each resource was considered and
+   rejected: a unique `userName`, a total bound and the memberships of a removed account would each be an agreement
+   between sessions, which is what one write avoids.
+8. **Two requests at once, and one that comes again.**
+   - The session takes one request at a time. Of two with the same `If-Match`, the second is `412`. Of two that create
+     one `userName`, the second is `409` `uniqueness`. Two patches without a precondition both apply, the second on what
+     the first left.
+   - A replace, a patch or a removal of members that comes again changes nothing the second time, so it says nothing,
+     makes no version and is answered as the first was. If it carried `If-Match`, its tag names the version before its
+     own change: **a request whose precondition fails and which would change nothing is answered as applied**, which RFC
+     9110 section 13.1.1 permits for exactly this case; every other failed precondition is `412`, for `PUT`, `PATCH` and
+     `DELETE` alike. `409` is a duplicate and nothing else.
+   - A second `DELETE` is `404` (RFC 7644 section 3.6).
+   - A create that comes again is `409` `uniqueness`: section 3.3 has it that a duplicate `userName` MUST be. The stream
+     holds one observation, and the client finds the resource by the query it makes before each create. The answer is
+     another one than the lost one, and cannot be the same: to give `201` again the server would have to tell a repeat
+     from a second create of an equal resource, and nothing in the request says which it is.
+9. **A patch is read in both forms its clients send.** An operation names its attribute by `path`, or has none and gives
+   an object whose names are paths, dotted or prefixed by a schema's URN. Operations, attribute names and `op` are read
+   without regard to case.
+   - A boolean attribute takes `true` and `false`, and the texts `"True"` and `"False"` in any case, since a client that
+     disables an account sends a text. Any other value of the wrong kind is `invalidValue`.
+   - **A `remove` on `members` with a value removes the members it names, and no other.** RFC 7644 section 3.5.2.2 gives
+     `remove` no value, and by its letter `{"op": "Remove", "path": "members", "value": [{"value": "x"}]}` empties the
+     group. That is how the client removes one member, so the letter would end every membership of a group for one that
+     left. A value given to a `remove` of any attribute that holds several names the elements that go; without one, all
+     of them go. A scenario holds both.
+   - `add` of what is there already, and `remove` of what is not, succeed and change nothing. A `replace` whose filter
+     matches no element is `noTarget`; an `add` whose filter matches none makes the element the filter describes, which
+     is how a first address of a type is given.
+   - A member is an account of this server: a value that names none is `invalidValue`. A group in a group is refused so
+     too.
+10. **What is not served is said.** `ServiceProviderConfig` says `supported: true` of `patch`, `filter` and `etag`, and
+    `false` of `bulk`, `sort` and `changePassword`; `/Bulk`, `/Me` and `/.search` are `501`. A filter is one or more
+    comparisons `<attribute> eq <value>` joined by `and`, a complex attribute compared by its `value`; any other is
+    `400` `invalidFilter`, one with an escape in its text among them. `attributes` and `excludedAttributes` are served,
+    not both at once. A list is paged by `startIndex` and `count`, and one that finds nothing is `200` with
+    `totalResults` 0. A parameter the protocol does not have is ignored.
+11. **Every refusal of the protocol is its own answer**, an `Error` of RFC 7644 section 3.12 with the `scimType` of its
+    table: `400` (`invalidSyntax`, `invalidFilter`, `invalidPath`, `invalidValue`, `noTarget`, `mutability`), `404`,
+    `409`, `412`, `413` for a body past `http_body_nodes`, `415`, `501` and `507`.
+12. **The bounds are the deployment's, and one that is passed is told.** `scim_accounts`, `scim_groups`,
+    `scim_group_members` and `scim_memberships` are named bounds (`limits:`). A request that would pass one changes
+    nothing and is answered `507` (RFC 4918 section 11.5), its detail naming the bound; the server writes a line saying
+    so to its standard error, without the request's content, and counts the answer by its status. Nothing is dropped.
+13. **The token is a secret of the configuration, and there may be two.** `listeners.<listen>.tokens` is a list of
+    `{"file"}` or `{"variable"}`, at least one; a request is taken with any of them, compared by digest in constant
+    time, so an old and a new one stand together while the client is changed over. `deploy.yaml` holds none. The bearer
+    tokens of the credential store are not used: they prove the name in a mailbox's path, and this path has none.
+14. **An account that is disabled or removed ends its person's delegations in the same write** (ADR 0116, D6). The
+    machine says so with `<send type="sce:revocation" event="...">` of the library's `sce:std/auth/person_revoked.scxml`
+    (issuer, subject), and the write ends every incarnation that person stands behind, as `MembershipStore::end_revoked`
+    does in a write of its own. It is a statement and not a reading of the facts, so which fact ends a delegation is in
+    the document. A subject that is replaced ends the delegations of the pair it was. An account without a subject has
+    none to end. An account made active again gives none back: whoever is behind it joins anew.
+15. **What a request costs, and what must change for a large directory.** Today a write holds a session's whole state.
+    By arithmetic, not measured: 16384 accounts of some 1.5 KB and 262144 memberships of some 70 bytes are about 40 MB,
+    written for each request, a `GET` among them. That is right for a few hundred accounts and wrong for the sizes
+    above. The remedy is general and not SCIM's: **a table of a session is kept by its rows**. The checkpoint holds the
+    state without the tables the deployment names, and the write carries the entries put and removed since the last one,
+    in the same transaction, under the same fence and version; a restore reads the rows back in their order. Then a
+    patch of one member writes the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever
+    the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership,
+    and writes the small checkpoint. A query for a `userName` is a lookup; one for another attribute reads every account
+    in memory. The rows are a facet of the store, with its layout, its sealed form, its kit and its model, so they have
+    a record of their own.
+16. **Four landings, each whole by itself.**
+    - **8a, the door.** `http_api`, the request, the answer and the nodes, `inbound:`, an observation said by a
+      document, and `source: sce:std/...`. *Accepted when*: a protocol written by the fixture deployment as a document
+      is served by its generated server; an observation and the state that says it are kept by one write, under the
+      suite's kill points; a client is answered only after it; and each refusal below has its case.
+    - **8b, SCIM.** The documents of `sce:std/scim` and `sce:std/directory`, and a deployment that is `deploy.yaml` and
+      a configuration alone. *Accepted when*: the scenarios of step 8 pass, with both forms of a patch, the `remove`
+      with a value, the repeats and races of item 8, the bounds of item 12 and a restart. It serves small directories.
+    - **8c, the revocation** of item 14.
+    - **8d, tables by their rows**, which is what serves the sizes of item 15, with the writes of one patch counted at
+      two sizes of the directory and equal.
+17. **What the build refuses**, by name:
+    - with a stream (`mesh/deploy-invalid-journal`): `inbound:` beside `pull:`, naming no machine, a machine that is no
+      keyed pool or has no `http_api` binding, or one machine for two streams;
+    - with a document (`mesh/codegen-journal-mismatch`): an observation said by a machine no stream names, or a stream
+      whose machine says none; a schema the stream does not list; `sce:origin` without `sce:version` or the reverse, or
+      either of a type or a bound the store refuses;
+    - with a binding: a peer that is a machine of the deployment, a `path` that is no plain absolute path, an
+      `authenticator` other than `bearer`, a key of the `https` binding that has no meaning here, one address for two
+      machines or for both transports, a machine that is no keyed pool, one whose document takes no
+      `service.request.http` of the library's record, and any language but Rust.
+
+Left open by reading, for whoever runs it against the client:
+
+- The answer to a repeated create (item 8). The other reading, `201` with the resource where the body equals what an
+  account still at version 1 was made from, contradicts a MUST and is not built.
+- `507` (item 12): RFC 7644 names no status for it, and how the client treats this one, against `500`, is not
+  documented.
+- The door's own refusals carry no `Error` body (item 2); no rule found asks for one of a `401`.
 
 ## Consequences
 
