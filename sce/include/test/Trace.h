@@ -165,7 +165,9 @@ struct Trace {
         }
         SCE::Saved::JsonValue value;
         try {
-            value = SCE::Saved::parseJson(body);
+            // A message's value stands in three containers below the trace's root: the trace, its
+            // `inputs` and the message.
+            value = SCE::Saved::parseJsonAround(body, 3);
         } catch (const SCE::Saved::JsonError &refused) {
             throw TraceRefusal(std::string("the trace is ") + refused.what());
         }

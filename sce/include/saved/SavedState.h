@@ -615,6 +615,26 @@ struct SavedState {
     /// text, which alone writes the tree's incarnation, right after its id; a child holds its
     /// root's, which the text holds once (docs/adr/0150, D6).
     [[nodiscard]] JsonObject sessionMembers(bool root) const;
+
+    /// The containers a child's session stands in below its parent's session: the parent's
+    /// `invokes`, the child, and the session's own object counted there.
+    static constexpr std::size_t kChildLevels = 3;
+
+    /// The most containers a session nests besides its variables and its children: the values of
+    /// one parameter of a waiting `<send>`, an array in `params`, in the send, in `pending`, in
+    /// the session.
+    static constexpr std::size_t kOwnLevels = 5;
+
+    /// The most containers the text of the state nests, one inside another: a variable stands in
+    /// the session's object and `variables`, and a child's session in the `invokes` of its
+    /// parent's, whose own other members nest at most kOwnLevels.
+    [[nodiscard]] std::size_t levelsAtMost() const;
+
+    /// Refuses, with StateRefusal, a state whose text would nest past JsonText::MAX_DEPTH, which
+    /// no reader of any backend restores: it is refused as it is saved, while the machine still
+    /// runs. The text itself is read back only where it could nest so deep. The Rust runtime's
+    /// `saved_state::save` asks the same.
+    void requireReadBack() const;
 };
 
 namespace detail {
@@ -849,6 +869,30 @@ inline std::string SavedState::toJson() const {
         root.set(members.keys()[at], members.valueAt(at));
     }
     return writeJson(JsonValue(std::move(root)));
+}
+
+inline std::size_t SavedState::levelsAtMost() const {
+    std::size_t levels = kOwnLevels;
+    for (std::size_t at = 0; at < variables.size(); ++at) {
+        levels = std::max(levels, 2 + depthOf(variables.valueAt(at)));
+    }
+    for (const SavedChild &child : invokes.children) {
+        levels = std::max(levels, kChildLevels + child.session->levelsAtMost());
+    }
+    return levels;
+}
+
+inline void SavedState::requireReadBack() const {
+    if (levelsAtMost() <= JsonText::MAX_DEPTH) {
+        return;
+    }
+    try {
+        static_cast<void>(parseJson(toJson()));
+    } catch (const JsonError &err) {
+        throw StateRefusal(std::string("the saved state would be ") + err.what() +
+                           ", so no restore would read it: each session running inside another nests its state " +
+                           std::to_string(kChildLevels) + " levels deeper");
+    }
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────

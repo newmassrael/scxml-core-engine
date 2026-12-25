@@ -21,6 +21,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <map>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -714,6 +715,30 @@ TEST(SavedState, ATextThatIsNotOneJsonValueIsRefused) {
     }
 }
 
+// A text is read to 64 containers, one inside another, and refused as the next one opens: a reader that descended
+// further would spend the stack on a text of nothing but brackets (docs/adr/0087, "Amendment (2026-12-25)"). Red,
+// by the process ending, if the reader holds no bound.
+TEST(SavedState, ATextIsReadToTheBoundAndRefusedOneContainerPastIt) {
+    const auto nested = [](std::size_t depth) { return std::string(depth, '[') + std::string(depth, ']'); };
+    const auto refusal = [](const std::string &text, std::size_t above) {
+        try {
+            static_cast<void>(parseJsonAround(text, above));
+        } catch (const JsonError &err) {
+            return std::string(err.what());
+        }
+        return std::string();
+    };
+    const std::string tooDeep = "nested deeper than the 64 levels a JSON text is read to";
+    EXPECT_EQ(writeJson(parseJson(nested(64))), nested(64));
+    EXPECT_EQ(depthOf(parseJson(nested(64))), 64U);
+    EXPECT_EQ(depthOf(parseJson(R"({"a":[1,{"b":[]}],"c":{}})")), 4U);
+    EXPECT_EQ(refusal(nested(65), 0), tooDeep);
+    EXPECT_EQ(refusal(std::string(200'000, '['), 0), tooDeep);
+    // One read around another is read as much deeper.
+    EXPECT_EQ(refusal(nested(67), 3), "");
+    EXPECT_EQ(refusal(nested(68), 3), "nested deeper than the 67 levels a JSON text is read to");
+}
+
 TEST(SavedState, ALoneSurrogateReadsAsTheReplacementCharacter) {
     EXPECT_EQ(parseJson(R"("\ud800x\udc00")").asString(), "\xEF\xBF\xBD"
                                                           "x"
@@ -1198,4 +1223,37 @@ TEST(SavedState, TheFeaturesOfASavedStateAreASortedSet) {
     }
     EXPECT_EQ(refusalOf(text(R"("a")")), "'features' is not an array");
     EXPECT_EQ(refusalOf(text("[1]")), "'features' is not a text");
+}
+
+// docs/adr/0087, "Amendment (2026-12-25)": a variable stands two containers inside the state and each running child
+// nests its session three deeper, and a text is read to 64, so a state that nests past it is refused as it is saved,
+// where the machine still runs. Red if `requireReadBack` asks nothing, or refuses a state a restore does read.
+TEST(SavedState, AStateNoRestoreWouldReadIsNotSaved) {
+    const auto holding = [](std::size_t depth) {
+        SavedState saved = takenWith(std::nullopt);
+        saved.variables.set("held", parseJsonAround(std::string(depth, '[') + std::string(depth, ']'), depth));
+        return saved;
+    };
+    const auto tree = [](std::size_t running) {
+        SavedState saved = takenWith(std::nullopt);
+        for (std::size_t at = 0; at < running; ++at) {
+            SavedState parent = takenWith(std::nullopt);
+            parent.invokes.children.push_back(
+                SavedChild{"kid", 1, "kid", "kid", std::make_shared<SavedState>(std::move(saved))});
+            parent.invokeStarts.push_back(SavedInvokeStart{"kid", 1});
+            saved = std::move(parent);
+        }
+        return saved;
+    };
+    for (const SavedState &read : {holding(62), tree(20)}) {
+        EXPECT_EQ(refusalBy([&] { read.requireReadBack(); }), "");
+        EXPECT_EQ(SavedState::fromJson(read.toJson()).toJson(), read.toJson());
+    }
+    for (const SavedState &unread : {holding(63), tree(21)}) {
+        EXPECT_NE(refusalBy([&] { unread.requireReadBack(); }).find("no restore would read it"), std::string::npos);
+        EXPECT_EQ(refusalBy([&] { static_cast<void>(SavedState::fromJson(unread.toJson())); }),
+                  "the saved state is nested deeper than the 64 levels a JSON text is read to");
+    }
+    EXPECT_EQ(refusalBy([] { static_cast<void>(SavedState::fromJson(std::string(200'000, '['))); }),
+              "the saved state is nested deeper than the 64 levels a JSON text is read to");
 }

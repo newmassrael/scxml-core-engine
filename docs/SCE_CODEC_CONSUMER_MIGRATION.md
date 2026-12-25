@@ -9328,3 +9328,29 @@ Landing: the commit that adds this section, Rust alone. No name and no signature
 - **A host that reads the outbox itself** calls `Outboxes::open` before each exchange, as `HttpsServer` does, since it
   now also reads an entry the process was not told of. `Outboxes::response` and `Outboxes::entries` answer up to the
   first number that is missing, so either may be empty while `Outboxes::holds` answers true.
+## A JSON text is read to 64 levels, and a delivery past it is refused: `tooDeep` (ADR 0087, amendment of 2026-12-25)
+
+Landing: the commits that hold this section's change, one for each runtime.
+
+- **A delivery that nests past 64 is refused whole.** An event's data whose text opens an object or an array inside 64
+  others is refused with `error.execution`, code `tooDeep` (3), the bound 64 and the pointer to the container, on every
+  runtime, a container under a key the schema does not declare included. Before, such a text was read, or ended the
+  process, by the runtime and its stack. A sender that nests so deep sends the inner value as a text of its own.
+- **Every reader of JSON in a runtime holds the same bound**: a saved state, a checkpoint, a journal page, a session
+  key and a journal position. Rust `json::parse` answers `JsonError::TooDeep { bound }`, Kotlin `Json.parse` throws
+  `Json.Error.TooDeep` and Swift `parseJSON` `JSONError.tooDeep(bound:)`: a `match`, `when` or `switch` over those
+  errors without a default arm gains a case. The bound is named `json::MAX_DEPTH` (Rust), `Json.MAX_DEPTH` (Kotlin),
+  `jsonMaxDepth` (Swift), `JSONMaxDepth` (Go), `JSON_MAX_DEPTH` (Python and the Interpreter's library),
+  `JsonText::MAX_DEPTH` (C++) and `SCE_JSON_MAX_DEPTH` (C11, as it was). A checkpoint is read one level deeper and a
+  trace three, the levels they put around what they hold.
+- **A save refuses a state no restore would read.** A variable stands two levels inside a saved state, and each running
+  child session nests its state three levels deeper: a machine whose saved text would nest past 64 refuses the save
+  with the runtime's state refusal, and runs on. A host that saves on a schedule reports it as it reports any other
+  refused save.
+- **A type that nests past the bound is refused when it is generated**, with `validation/attribute-rule-violated`
+  naming the field or the variable: an event schema whose field nests more than 63 (it stands in the payload's own
+  object), a statechart variable of more than 62, and a record whose description a runtime could not read. Such a
+  document generated before; no delivery or no saved state of it could be read now, so it is refused where it is
+  written.
+- Untyped event data (a machine with a script engine) past the bound is no JSON to any runtime, so `_event.data` is the
+  text, its white space normalized, as for any other text that is no JSON.

@@ -295,6 +295,41 @@ TEST(EventPayloadRefusal, ALiftRefusesAContainerPastItsDepthBeforeItReadsTheText
     }
 }
 
+// A text of nothing but opening brackets is refused as data, through a delivery, its defaults and a lift handed a
+// depth past the reader's. Red by its answer if `decode` asks nothing of the brackets: an unclosed text is then
+// `NotJson`, and one that closes every bracket is read.
+TEST(EventPayloadRefusal, ADeliveryOfBracketsIsRefusedAsDataAndSpendsNoStack) {
+    const struct {
+        const char *opened;
+        const char *closed;
+        const char *token;
+    } shapes[] = {{"[", "]", "/0"}, {R"({"a":)", "}", "/a"}};
+
+    for (const auto &shape : shapes) {
+        std::string opened;
+        std::string closed;
+        for (size_t i = 0; i < 200'000; ++i) {
+            opened += shape.opened;
+            closed += shape.closed;
+        }
+        std::string pointer;
+        for (uint32_t i = 0; i < SCE::JsonText::MAX_DEPTH; ++i) {
+            pointer += shape.token;
+        }
+        for (const std::string &text : {opened, opened + "0" + closed}) {
+            EXPECT_TRUE(SCE::JsonText::nestsTooDeep(text));
+            EventPayloadFields fields;
+            for (const Refusal &refusal :
+                 {EventPayloadFields::decode(text, fields), EventPayloadFields::decode(text, R"({"w":7})", fields),
+                  EventPayloadFields::lift(text, 1'000'000, 256, nullptr, fields)}) {
+                EXPECT_EQ(refusal.code(), RefusalCode::TooDeep) << refusal.reason();
+                EXPECT_EQ(refusal.pointer(), pointer);
+                EXPECT_EQ(refusal.bound(), std::optional<uint32_t>(SCE::JsonText::MAX_DEPTH));
+            }
+        }
+    }
+}
+
 // A lift reads its record as a delivery's is read, or answers its refusal as data.
 TEST(EventPayloadRefusal, ALiftReadsARecordOrAnswersItsRefusal) {
     struct Pair {

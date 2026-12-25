@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
 #include "common/DataModelInitHelper.h"
+#include "common/JsonText.h"
 #include "common/LogToLogger.h"
 #include "quickjs.h"
 #include "scripting/DOMBinding.h"
@@ -469,15 +470,19 @@ static ParsedEventData parseEventData(JSContext *ctx, const std::string &dataStr
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
 
-    // Try to parse as JSON
-    ::JSValue jsonValue = JS_ParseJSON(ctx, dataStr.c_str(), dataStr.length(), "<event-data>");
-    if (!JS_IsException(jsonValue)) {
-        return {jsonValue, SCE::PayloadReading::Structured};
+    // Try to parse as JSON. A text nested past what any runtime reads as JSON is not handed to
+    // the library, whose reader descends by recursion and holds no bound of its own: it is the
+    // text it is (docs/adr/0087, "Amendment (2026-12-25)").
+    if (!SCE::JsonText::nestsTooDeep(dataStr)) {
+        ::JSValue jsonValue = JS_ParseJSON(ctx, dataStr.c_str(), dataStr.length(), "<event-data>");
+        if (!JS_IsException(jsonValue)) {
+            return {jsonValue, SCE::PayloadReading::Structured};
+        }
+        JS_FreeValue(ctx, jsonValue);  // Free the exception
     }
 
     // §scxml-B-2 test 562: If not XML or JSON, create space-normalized string
     // "processor creates space normalized string when receiving anything other than KVPs or XML"
-    JS_FreeValue(ctx, jsonValue);  // Free the exception
 
     // Space normalization: collapse multiple whitespace (spaces, tabs, newlines) into single spaces
     std::string normalized;

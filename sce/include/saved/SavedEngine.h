@@ -247,8 +247,10 @@ struct EngineAccess {
     /// Refused for a machine that is not running (never started, or ended at a top-level
     /// `<final>`, where there is nothing left to resume), for one whose last macrostep stopped at
     /// the microstep ceiling (its configuration is not a settled one, and a restore would resume it
-    /// as if it were), for one with no session id, and when `children` are not the children the
-    /// machine is running.
+    /// as if it were), for one with no session id, when `children` are not the children the
+    /// machine is running, and for a state whose text would nest deeper than a restore reads one
+    /// (`SavedState::requireReadBack`), as a tree of children running one inside another comes to
+    /// nest.
     template <typename Engine>
     static SavedState saveSession(Engine &engine, const SavedShape &shape, JsonObject variables,
                                   std::vector<SavedHistory> history, std::vector<SavedChild> children,
@@ -344,6 +346,7 @@ struct EngineAccess {
             }
             state.external.push_back(std::move(event));
         }
+        state.requireReadBack();
         return state;
     }
 

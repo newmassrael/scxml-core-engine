@@ -140,6 +140,17 @@ TEST(TheTrace, ThatIsNotOfItsShapeIsRefusedByName) {
               std::string::npos);
 }
 
+/// A message's value stands three containers inside the trace and nests there
+/// as deep as one a delivery carries; one container more is refused. Red if
+/// Trace::parse reads a trace no deeper than a delivery.
+TEST(TheTrace, HoldsAValueAsDeepAsADeliveryCarries) {
+    const auto holding = [](std::size_t depth) {
+        return changed("{\"code\":\"0\",\"job\":\"7\"}", std::string(depth, '[') + std::string(depth, ']'));
+    };
+    EXPECT_EQ(Trace::parse(holding(64)).canonicalText(), holding(64));
+    EXPECT_NE(reason([&] { (void)Trace::parse(holding(65)); }).find("nested deeper than"), std::string::npos);
+}
+
 /// A number past the range of a double has no canonical text, so a trace whose
 /// value holds one is refused as not written in it. The twin of the Rust and
 /// Kotlin cases of the same subject.

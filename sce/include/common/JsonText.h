@@ -14,6 +14,9 @@
 // Source of Truth)"): as ECMAScript's Number::toString spells it. tests/
 // json_text/real_text.json holds those cases.
 //
+// And how deep a JSON text any runtime reads may nest (MAX_DEPTH), with the scan of
+// a text's brackets (nestsTooDeep) that says so before a reader descends.
+//
 // Header-only and dependency-free because its callers include header-only
 // helpers that generated code compiles without nlohmann.
 
@@ -22,12 +25,58 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 
 namespace SCE::JsonText {
+
+/// The most containers a JSON text nests that any runtime reads: an object or an array
+/// that would stand in this many others is refused as it opens. RFC 8259 (section 9) lets
+/// a reader set the limit.
+///
+/// One number on every runtime, since a state one saves another reads and a delivery one
+/// refuses every other refuses: `sce_rust_runtime::json::MAX_DEPTH`, which says why it is
+/// this one. The shared cases at the bound and one past it
+/// (tests/json_text/payload_refusal.json) hold this runtime to it.
+inline constexpr std::uint32_t MAX_DEPTH = 64;
+
+/// Whether @p text opens a container past MAX_DEPTH, decided over its brackets alone: a text
+/// is skipped from its opening quote to the next quote no backslash escapes, each `{` and
+/// `[` outside one opens a level and each `}` and `]` closes one. The walk takes no call
+/// and holds one number, so it is what a reader that descends by recursion is asked before
+/// the text is handed to it (docs/adr/0087, "Amendment (2026-12-25)").
+[[nodiscard]] inline bool nestsTooDeep(std::string_view text) {
+    std::uint32_t open = 0;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        switch (text[at]) {
+        case '"':
+            ++at;
+            while (at < text.size() && text[at] != '"') {
+                at += text[at] == '\\' ? 2 : 1;
+            }
+            break;
+        case '{':
+        case '[':
+            if (open >= MAX_DEPTH) {
+                return true;
+            }
+            ++open;
+            break;
+        case '}':
+        case ']':
+            if (open > 0) {
+                --open;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    return false;
+}
 
 namespace detail {
 

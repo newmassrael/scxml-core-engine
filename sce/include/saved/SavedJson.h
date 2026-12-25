@@ -11,6 +11,11 @@
 // two values from one text. A value is null, a bool, a string, a number (its text), an
 // array, or an object whose members stay in the order they were written.
 //
+// A text is read to a stated depth (JsonText::MAX_DEPTH), judged as each container opens,
+// so no caller has to scan a text before it hands it over: the reader descends by recursion,
+// and so do the copying, the writing and the destruction of the value it answers, and none
+// of them goes deeper than the reader went (docs/adr/0087, "Amendment (2026-12-25)").
+//
 // The same value model is written in the JSON Canonicalization Scheme (RFC 8785) by
 // writeCanonical, which the test profile's runtime writes its test log with
 // (docs/SCE_TEST_PROFILE.md §12.5, sce/include/test/TestLog.h).
@@ -200,7 +205,8 @@ inline JsonError malformed(const std::string &what) {
 
 class Reader {
 public:
-    explicit Reader(std::string_view text) : text_(text) {}
+    /// A reader of @p text that stands in at most @p bound containers at once.
+    Reader(std::string_view text, std::size_t bound) : text_(text), bound_(bound) {}
 
     [[nodiscard]] bool atEnd() const {
         return at_ >= text_.size();
@@ -219,11 +225,16 @@ public:
             throw malformed("it ends where a value was expected");
         }
         const char c = text_[at_];
-        if (c == '{') {
-            return readObject();
-        }
-        if (c == '[') {
-            return readArray();
+        if (c == '{' || c == '[') {
+            // Refused where the container would stand in more than `bound_` others, before
+            // anything of it is read.
+            if (level_ >= bound_) {
+                throw JsonError("nested deeper than the " + std::to_string(bound_) + " levels a JSON text is read to");
+            }
+            ++level_;
+            JsonValue container = c == '{' ? readObject() : readArray();
+            --level_;
+            return container;
         }
         if (c == '"') {
             return JsonValue(readString());
@@ -481,6 +492,9 @@ private:
 
     std::string_view text_;
     std::size_t at_ = 0;
+    /// The most containers the reader stands in, and how many it stands in now.
+    std::size_t bound_;
+    std::size_t level_ = 0;
 };
 
 inline void writeInto(const JsonValue &value, std::string &out) {
@@ -523,16 +537,45 @@ inline void writeInto(const JsonValue &value, std::string &out) {
 
 }  // namespace detail
 
-/// Reads `text` as exactly one JSON value, surrounding whitespace aside. Throws
-/// JsonError, in the words every backend uses, when it is not one.
-inline JsonValue parseJson(std::string_view text) {
-    detail::Reader reader(text);
+/// parseJson for a text that holds, @p above containers below its root, a value another text
+/// held at its own root: a trace holds the data of a delivery three below. It is read to
+/// JsonText::MAX_DEPTH and @p above more, so a value read where it stood is read where it was
+/// put.
+inline JsonValue parseJsonAround(std::string_view text, std::size_t above) {
+    detail::Reader reader(text, JsonText::MAX_DEPTH + above);
     JsonValue value = reader.readValue();
     reader.skipWhitespace();
     if (!reader.atEnd()) {
         throw JsonError("more than one JSON value");
     }
     return value;
+}
+
+/// Reads `text` as exactly one JSON value, surrounding whitespace aside, of at most
+/// JsonText::MAX_DEPTH containers one inside another. Throws JsonError, in the words every
+/// backend uses, when it is not one.
+inline JsonValue parseJson(std::string_view text) {
+    return parseJsonAround(text, 0);
+}
+
+/// How many containers @p value nests: 0 for a value that is none, 1 for an object or an array
+/// that holds none, and one more for each inside another.
+[[nodiscard]] inline std::size_t depthOf(const JsonValue &value) {
+    std::size_t inner = 0;
+    if (value.isArray()) {
+        for (const JsonValue &item : value.asArray()) {
+            inner = std::max(inner, depthOf(item));
+        }
+        return 1 + inner;
+    }
+    if (value.isObject()) {
+        const JsonObject &object = value.asObject();
+        for (std::size_t at = 0; at < object.size(); ++at) {
+            inner = std::max(inner, depthOf(object.valueAt(at)));
+        }
+        return 1 + inner;
+    }
+    return 0;
 }
 
 /// `value` as compact JSON text. A number is written in the spelling it carries, so a

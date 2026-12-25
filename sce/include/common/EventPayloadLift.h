@@ -1334,7 +1334,10 @@ public:
      * engine takes for the same string. The whole text is held to the JSON
      * grammar first, so a text that is not one JSON value, or holds an object
      * that repeats a name at any depth, is refused before any field is read
-     * (docs/adr/0087, section 2.3). Nothing is copied: `out` borrows the
+     * (docs/adr/0087, section 2.3). A delivery that opens a container past the
+     * depth a JSON text is read to is refused whole for that before the rest is
+     * said of its text (`TooDeep`, `JsonText::MAX_DEPTH`), decided over its
+     * brackets alone as a lift's is. Nothing is copied: `out` borrows the
      * characters, so the event record must outlive it — which it does, the lift
      * runs while the event is being dispatched.
      */
@@ -1346,6 +1349,13 @@ public:
         const char *p = detail::EventPayloadScan::skipSpace(data.c_str());
         if (*p == '\0') {
             return EventPayloadRefusal(RefusalCode::NotJson, "", "the event carries no data");
+        }
+        if (JsonText::nestsTooDeep(data)) {
+            return EventPayloadRefusal(RefusalCode::TooDeep,
+                                       scanTooDeep(data, JsonText::MAX_DEPTH, DELIVERY_PATH_BOUND).value_or(""),
+                                       "the event's data opens a container deeper than the " +
+                                           std::to_string(JsonText::MAX_DEPTH) + " levels a JSON text is read to",
+                                       JsonText::MAX_DEPTH);
         }
         bool trailing = false;
         const std::string notJson = detail::EventPayloadScan::checkText(p, trailing);
@@ -1448,6 +1458,34 @@ public:
      * bound is `depth`. The scan keeps one entry per open container, at most `depth` of them.
      */
     static EventPayloadRefusal liftTooDeep(const std::string &text, uint32_t depth, uint32_t pathBound) {
+        std::optional<std::string> pointer = scanTooDeep(text, depth, pathBound);
+        if (!pointer.has_value()) {
+            return {};
+        }
+        return EventPayloadRefusal(RefusalCode::TooDeep, *std::move(pointer),
+                                   "the text opens a container deeper than the " + std::to_string(depth) +
+                                       " levels a value of its schema holds",
+                                   depth);
+    }
+
+private:
+    /** One container `scanTooDeep` stands in: whether it is an array, the elements it has passed,
+     * the last text closed in it, and the member a `:` after that text named. */
+    struct LiftScanLevel {
+        bool array;
+        uint64_t index;
+        std::string_view lastText;
+        std::string_view member;
+    };
+
+    /** The most UTF-8 bytes of the pointer a delivery refused for its nesting names the container
+     * by: the room the standard refusal's `path` has (`stdlib/lift/refusal.scxml`), since the
+     * names on the way are the sender's. */
+    static constexpr uint32_t DELIVERY_PATH_BOUND = 256;
+
+    /** The pointer to the first container `text` opens past `depth`, held to `pathBound` bytes, or
+     * nothing when it opens none: the walk `liftTooDeep` describes. */
+    static std::optional<std::string> scanTooDeep(const std::string &text, uint32_t depth, uint32_t pathBound) {
         std::vector<LiftScanLevel> open;
         for (size_t at = 0; at < text.size(); ++at) {
             const char c = text[at];
@@ -1459,7 +1497,7 @@ public:
                     at += text[at] == '\\' ? 2 : 1;
                 }
                 if (at >= text.size()) {
-                    return {};
+                    return std::nullopt;
                 }
                 if (top != nullptr) {
                     top->lastText = std::string_view(text).substr(start, at + 1 - start);
@@ -1473,30 +1511,17 @@ public:
                 ++top->index;
             } else if (c == '{' || c == '[') {
                 if (open.size() >= depth) {
-                    return EventPayloadRefusal(RefusalCode::TooDeep, liftScanPointer(open, pathBound),
-                                               "the text opens a container deeper than the " + std::to_string(depth) +
-                                                   " levels a value of its schema holds",
-                                               depth);
+                    return liftScanPointer(open, pathBound);
                 }
                 open.push_back(LiftScanLevel{c == '[', 0, {}, {}});
             } else if ((c == '}' || c == ']') && top != nullptr) {
                 open.pop_back();
             }
         }
-        return {};
+        return std::nullopt;
     }
 
-private:
-    /** One container `liftTooDeep` stands in: whether it is an array, the elements it has passed,
-     * the last text closed in it, and the member a `:` after that text named. */
-    struct LiftScanLevel {
-        bool array;
-        uint64_t index;
-        std::string_view lastText;
-        std::string_view member;
-    };
-
-    /** The pointer to the place `open` stands at, as `liftTooDeep` writes it. */
+    /** The pointer to the place `open` stands at, as `scanTooDeep` writes it. */
     static std::string liftScanPointer(const std::vector<LiftScanLevel> &open, uint32_t pathBound) {
         std::string pointer;
         for (const LiftScanLevel &level : open) {

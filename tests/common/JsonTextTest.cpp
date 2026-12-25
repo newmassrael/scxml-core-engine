@@ -423,6 +423,25 @@ TEST(JsonText, AFloatThatIsNotFiniteHasNoJsonSpellingAndAWireOne) {
     }
 }
 
+// What an untyped machine makes of an arriving text is read to the depth every runtime reads one to, whatever the
+// library behind the reader takes: the value a script engine is handed is built by a call per level. Red, by the
+// process ending, if `JsonUtils::parseJson` hands the library a text it does not ask `nestsTooDeep` about; red by
+// its answer if the bound is another one.
+TEST(JsonText, ATextNestedPastTheBoundIsNoValueForAScriptEngine) {
+    const auto nested = [](size_t depth) { return std::string(depth, '[') + std::string(depth, ']'); };
+    EXPECT_TRUE(SCE::EventDataHelper::jsonStringToScriptValue(nested(SCE::JsonText::MAX_DEPTH)).has_value());
+    EXPECT_FALSE(SCE::EventDataHelper::jsonStringToScriptValue(nested(SCE::JsonText::MAX_DEPTH + 1)).has_value());
+    EXPECT_FALSE(SCE::EventDataHelper::jsonStringToScriptValue(nested(200'000)).has_value());
+    // A bracket inside a text opens nothing, and one after an escaped quote is still inside it.
+    EXPECT_FALSE(SCE::JsonText::nestsTooDeep("\"" + std::string(100, '[') + "\\\"[\""));
+    // A bracket closed is a level given back.
+    std::string siblings = "[";
+    for (int i = 0; i < 100; ++i) {
+        siblings += "[],";
+    }
+    EXPECT_FALSE(SCE::JsonText::nestsTooDeep(siblings + "0]"));
+}
+
 TEST(JsonText, TheSelectedEngineStringifiesTheOneForm) {
     const auto cases = loadCases();
     ASSERT_GE(cases.size(), kTableFloor);

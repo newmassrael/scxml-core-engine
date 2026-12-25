@@ -89,6 +89,19 @@ std::optional<json> JsonUtils::parseJson(const std::string &jsonString, std::str
         return std::nullopt;
     }
 
+    // The library reads and frees a value without a call per level; what this runtime makes of
+    // the value does not, so a text is held to the depth every runtime reads one to before it
+    // is read (docs/adr/0087, "Amendment (2026-12-25)").
+    if (JsonText::nestsTooDeep(jsonString)) {
+        const std::string refused =
+            "nested deeper than the " + std::to_string(JsonText::MAX_DEPTH) + " levels a JSON text is read to";
+        if (errorOut) {
+            *errorOut = refused;
+        }
+        SCE_LOG_DEBUG("JsonUtils: Failed to parse JSON: {}", refused);
+        return std::nullopt;
+    }
+
     try {
         return json::parse(jsonString);
     } catch (const json::parse_error &e) {
