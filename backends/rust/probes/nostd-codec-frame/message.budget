@@ -1,0 +1,54 @@
+# What a message of many chains costs an image, in bytes, and how far each
+# figure may drift.
+#
+# Read by scripts/codec_frame_probe.sh, off the image that holds the message
+# documents/codec_walks_message.scxml states, generated with the lists of
+# documents/message.lists: one dispatch over eight codecs, two on the build's
+# hot path, one with its chain walked in place and five cold, whose chains state
+# a table of identities each. Three classes of function are weighed at both
+# profiles, the MCU's and a consumer's x86_64 one:
+#
+#   MESSAGE_READS  the reads of the message by the document's own set, every
+#                  function made for them but the walk below: what each site of a
+#                  chain hands its walk, and the loop of the chain walked in
+#                  place;
+#   MESSAGE_WALK   the straight walk the seven other chains share, out of line;
+#   MESSAGE_JUDGE  the judgement of the bodies the set's chains read.
+#
+# WHY FIGURES. Two parts of what a downstream consumer measured its images to
+# grow by stand in every read of a chain alike, whoever judges it, so no figure
+# of one image is a bound for another: the rule of a chain made of its parts at
+# each site that hands it to a walk, and the judgement of a body that computes
+# its verdict in each of its arms (docs/adr/0225, D7, eleventh amendment). The
+# script printed the bytes of its image all along and held none of them. A third
+# part, a loop held in place at a site nobody named, needs no figure: it is
+# refused by a relation the script holds between the plain reads of the message
+# and these.
+#
+# HELD IN BOTH DIRECTIONS, as nostd-footprint/footprint.budget is and for its
+# reasons: a figure is not a ceiling to raise. One that moves is re-pinned by
+# the commit that moves it, and that commit says what the bytes bought or what
+# gave them back. A figure that falls unsaid is as much a red: the reading may
+# have stopped seeing.
+#
+# A figure not measured yet reads `unmeasured`, and the script prints what it
+# measured, as the lines to pin, and fails.
+
+# The toolchain the figures were measured with. Not enforced; the script prints
+# it beside its own on a red, so that a figure only the compiler moved says so.
+MEASURED_WITH=unmeasured
+
+# How far a figure may stand from its pin. A site that makes its rule of its
+# parts costs its read some tens of bytes more, and the message has several, so
+# one habit taken up by every site stands well outside this.
+TOLERANCE_BYTES=32
+
+# thumbv7em-none-eabihf, opt-level s, lto.
+MESSAGE_READS_MCU=unmeasured
+MESSAGE_WALK_MCU=unmeasured
+MESSAGE_JUDGE_MCU=unmeasured
+
+# x86_64-unknown-linux-gnu, opt-level 3, fat lto.
+MESSAGE_READS_CONSUMER=unmeasured
+MESSAGE_WALK_CONSUMER=unmeasured
+MESSAGE_JUDGE_CONSUMER=unmeasured

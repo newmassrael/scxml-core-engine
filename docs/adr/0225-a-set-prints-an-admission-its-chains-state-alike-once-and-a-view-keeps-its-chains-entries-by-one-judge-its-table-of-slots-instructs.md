@@ -1103,6 +1103,19 @@ again on them.
 - **What a hot site pays.** The form held in place of a hot codec whose chain is not named now calls the shared walk,
   and that walk reads each entry by the entry's entry point, where the loop in place read it held in place. This is
   not measured: no read of the consumer's image reaches such a form.
+- **What the probe reads, so that the next such growth is seen here.** The rule made at each site and the verdict in
+  three copies stood in the probe's image too, and nothing was red: `scripts/codec_frame_probe.sh` printed the bytes
+  of its walks and judgements and held none. The loop of a hot chain could not stand in it: it read each chain by an
+  entry point of its own, off goldens, and no golden is printed with a build's list. It now generates and reads one
+  message, the shape a consumer's image takes: `codec_walks_message`, one dispatch over eight codecs of the walks set,
+  each with a table of identities of its own, two hot, one with its chain named and five cold, by `ByDocument` and by
+  a hook that names no admission. A loop held at a chain nobody named is refused by a relation and needs no figure:
+  the two reads of one message differ in the walk their sites call and in the loops held in place, and a loop in place
+  is that walk with its site's rule constant, so the read by the document may be larger by one walk for each chain
+  named and no more. The rule made at each site and the verdict in three copies stand in both reads alike, so no
+  relation shows them: the bytes of the read by the document, of its walk and of the judgement of a body are held to
+  figures (`message.budget`), in both directions and at both profiles, as the footprint probe's are. A figure is no
+  ceiling to raise: the commit that moves one re-pins it and says what the bytes bought or gave back.
 - **Tests of the name.**
   - `a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone` reads the units of a dispatcher and four arms:
     with no codec hot, with the arm hot and with the dispatcher hot, the named arm's own read walks at the rule that
@@ -1395,6 +1408,12 @@ No verdict moves, and no byte a codec reads or writes.
   (`a_site_hands_its_walk_the_rule_its_codec_states_whole`, which reads the source), and the rule a walk is handed is
   the site's, at one type for a site read in place and every other
   (`a_site_read_in_place_and_every_other_hand_one_walk_one_rule`).
+- `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, eleventh amendment): a message of many chains, generated
+  with a build's lists, is walked by one instance out of line in each of its two reads, holds in place no loop its build
+  does not name, and weighs what `message.budget` says, at both profiles.
+  `sce-build/tests/generate_with_imports.rs`,
+  `the_message_the_codec_probe_weighs_is_generated_by_the_lists_it_states`, holds the message's document and lists to
+  each other where no MCU target is.
 
 ## Consequences
 

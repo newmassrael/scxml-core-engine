@@ -1,0 +1,10 @@
+# The lists the build of codec_walks_message gives its codecs: the hot roots
+# (docs/adr/0140), the chain walked in place (docs/adr/0225, D7, eleventh
+# amendment) and every codec of the set, so that one off the hot path is kept
+# printed and none is a table (docs/adr/0180, D1). scripts/codec_frame_probe.sh
+# sources this file, and sce-build/tests/generate_with_imports.rs reads it line
+# by line: each line is NAME=value with no quotes, the names of a list joined
+# by commas.
+MESSAGE_HOT=codec_walks_one_b,codec_walks_one_d
+MESSAGE_IN_PLACE=codec_walks_one_h.extensions
+MESSAGE_PRINTED=codec_walks_message,codec_walks_one_a,codec_walks_one_b,codec_walks_one_c,codec_walks_one_d,codec_walks_one_e,codec_walks_one_f,codec_walks_one_h,codec_walks_one_k,codec_walks_entry,codec_walks_unit,codec_walks_count,codec_walks_run,codec_walks_stamp,codec_walks_stamp_inner,codec_walks_origin

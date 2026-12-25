@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- The message the codec frame probe weighs as a consumer's build prints one
+     (docs/adr/0225, D7, eleventh amendment): one dispatch over codecs of the
+     walks set, each with a chain of its own over codec_walks_entry and a table
+     of its own identities. scripts/codec_frame_probe.sh generates the set with
+     its build's lists, so some of the codecs are on the hot path, one chain is
+     walked in place, and the rest are cold.
+
+       byte 0  : tag    (uint8), which codec the body is
+       byte 1..: id     (uint64, VLE)
+       then    : body, laid out as the codec the tag names says -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_message">
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_a.scxml" kind="codec"
+              as="codec_walks_one_a"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_b.scxml" kind="codec"
+              as="codec_walks_one_b"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_c.scxml" kind="codec"
+              as="codec_walks_one_c"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_d.scxml" kind="codec"
+              as="codec_walks_one_d"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_e.scxml" kind="codec"
+              as="codec_walks_one_e"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_f.scxml" kind="codec"
+              as="codec_walks_one_f"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_h.scxml" kind="codec"
+              as="codec_walks_one_h"/>
+  <sce:import src="../../../../../tests/forge/resources/codec_walks_one_k.scxml" kind="codec"
+              as="codec_walks_one_k"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="id" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:variant tag="tag">
+      <sce:arm value="0x01" type="codec_walks_one_a" default="true"/>
+      <sce:arm value="0x02" type="codec_walks_one_b"/>
+      <sce:arm value="0x03" type="codec_walks_one_c"/>
+      <sce:arm value="0x04" type="codec_walks_one_d"/>
+      <sce:arm value="0x05" type="codec_walks_one_e"/>
+      <sce:arm value="0x06" type="codec_walks_one_f"/>
+      <sce:arm value="0x07" type="codec_walks_one_h"/>
+      <sce:arm value="0x08" type="codec_walks_one_k"/>
+      <sce:default type="codec_walks_one_a"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

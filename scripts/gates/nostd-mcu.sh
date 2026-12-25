@@ -701,11 +701,13 @@ printf '  [nostd-mcu] log seam: a sink costs %d byte(s)\n' "$(( sink_bytes - pla
 # projection of the chain codec or the paired one that reaches the
 # bounds-check panic, which a list's walk by value whose drop indexes its
 # slots puts there (docs/adr/0180, D2), once a control has shown the reading
-# finds that call. The same script with `--at <rev>` records the frames of an
-# earlier commit's goldens.
-sce_gate_step "codec frames and projections (no whole inline list in a frame, no bounds check in an owned projection)"
+# finds that call. It also weighs a message of many chains, which it generates
+# with a build's lists, against the figures of the probe's `message.budget`
+# (docs/adr/0225, D7, eleventh amendment). The same script with `--at <rev>`
+# records the frames of an earlier commit's goldens.
+sce_gate_step "codec frames, projections and a message's weight (no whole inline list in a frame, no bounds check in an owned projection, no loop of a chain its build does not name)"
 scripts/codec_frame_probe.sh \
-    || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list, or an owned projection reaches a bounds check"
+    || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list, an owned projection reaches a bounds check, or a message of many chains weighs other than its budget"
 
 # The stack tool's own cases: a trait object's call is followed into every
 # implementation it may reach, which is what the stack above rests on, and a

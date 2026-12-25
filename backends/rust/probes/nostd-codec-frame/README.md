@@ -134,6 +134,29 @@ The script prints the three with their bytes among the walks, and their disassem
 that the last two reach no walker and no judgement of a set, which the first reaches, and that the last reaches no
 straight read out of line (`chain::walk_chain_by_document`), which the second reaches.
 
+Two more read one message of many chains (docs/adr/0225, D7, eleventh amendment), the shape a consumer's image takes:
+`codec_walks_message` (`documents/`), one dispatch over eight codecs of the walks set, each with a chain and a table of
+identities of its own. Two of the codecs are on the build's hot path, a third has its chain walked in place, and five
+are cold (`documents/message.lists`). No golden is generated with a build's lists, so the script generates this set
+into `src/message/`, by the generator of the checkout's sources (`scripts/lib/sce_codegen.sh`), and `--at` does not
+reach it:
+
+| entry point | read by |
+|---|---|
+| `sce_codec_frame_message_walked_decode` | the hook's own walk, the walker's |
+| `sce_codec_frame_message_by_document_decode` | `ByDocument` |
+
+Both are handed `MessageObserver`, and the functions made for each are told apart by its name and by `JudgedBy`, which
+wraps it in the second. The script holds, at both profiles:
+
+- one walk out of line in each read, `chain::walk_chain_with` in the first and `chain::walk_chain_by_document` in the
+  second, which holds no walker, and one judgement of a body for the set;
+- the functions of the second read larger than those of the first by at most one walk out of line for each chain the
+  build names in place. A loop held at a chain nobody named stands past that;
+- the bytes of the second read's functions, of its walk and of the judgement of a body to the figures of
+  `message.budget`, in both directions. What every site of a chain pays alike stands in both reads, so no relation
+  between them shows it. A figure not measured yet reads `unmeasured`: the script prints the lines to pin and fails.
+
 The script builds the crate a second time at the profile a consumer builds its x86_64 image at (`[profile.consumer]`:
 fat LTO at opt-level 3) for `x86_64-unknown-linux-gnu`, reads it for the same instances, and prints at both profiles
 the bytes of the walks, of the judgements and of the read of a body, and the image's bytes by section (`text`,

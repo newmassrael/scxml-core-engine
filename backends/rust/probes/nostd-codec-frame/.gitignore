@@ -1,10 +1,11 @@
 # The detached probe's own lock and target directory, as the sibling probes'
 # are, and the codec and algorithm goldens `scripts/codec_frame_probe.sh`
 # stages into `src/` from `tests/forge/expected/` (or from an earlier commit)
-# before each build.
+# before each build, and the set of the message it generates there.
 /target
 Cargo.lock
 /src/codec_*.rs
 /src/shared_bodies.rs
 /src/staged_modules.rs
 /src/algorithm_*.rs
+/src/message/

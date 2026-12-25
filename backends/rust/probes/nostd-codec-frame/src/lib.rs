@@ -141,6 +141,18 @@
 //! and prints the three with their bytes, and their disassembly where it is
 //! asked for.
 //!
+//! Two more read one message of many chains (`message`, docs/adr/0225, D7,
+//! eleventh amendment): one dispatch over eight codecs of the walks set, each
+//! with a chain and a table of identities of its own, generated with a build's
+//! lists by the tree's generator and not staged from a golden, since no golden
+//! holds a codec on a build's hot path or a chain walked in place. Two of the
+//! codecs are hot, a third has its chain walked in place, and five are cold.
+//! Both are handed [`MessageObserver`], and one reads by the document's own
+//! set. The script holds that its chains are walked by one instance out of
+//! line, that no more loops stand in the reads by the document than the build
+//! names, and the bytes of the reads, the walk and the judgement of a body to
+//! the figures of `message.budget`, at both profiles.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -166,7 +178,8 @@ use sce_forge_runtime::table::{
 // reach. Each names the codecs it holds as siblings (`use super::<codec>`), and
 // the module of the set's shared bodies the codecs its bodies read
 // (docs/adr/0225, D6), so all of them are modules of the crate root, declared
-// by the script as it stages them.
+// by the script as it stages them. The set of the message is a tree of its own,
+// the module `message` beside them.
 include!("staged_modules.rs");
 
 use codec_bodies_entry_one::CodecBodiesEntryOneView;
@@ -195,6 +208,7 @@ use codec_zenoh_ext_entry::{
 use codec_zenoh_ext_zbuf::CodecZenohExtZbufParts;
 use codec_zenoh_reply::CodecZenohReplyExtensionsField;
 use codec_zenoh_response::{CodecZenohResponseExtensionsField, CodecZenohResponseIn};
+use message::codec_walks_message::CodecWalksMessageView;
 use shared_bodies::SetBodies;
 
 /// The profile every entry point decodes at: bytes borrowed from the frame,
@@ -1424,6 +1438,77 @@ pub unsafe extern "C" fn sce_codec_frame_sole_straight_decode(
         sole(reader, out, hook, SOLE_NAMED)
     });
     lent(read, hook.shown)
+}
+
+/// The hook of the reads of the message: what [`Observer`] stores of each entry,
+/// over the entry codec of the message's own set, a type of its own so that the
+/// functions of the reads handed it are told apart.
+#[derive(Default)]
+pub struct MessageObserver(Observer);
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for MessageObserver {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, message::codec_walks_entry::CodecWalksEntryView<'f>> for MessageObserver {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &message::codec_walks_entry::CodecWalksEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        use message::codec_walks_entry::CodecWalksEntryViewVariant as Body;
+        let number = match &entry.body {
+            Body::CodecWalksCount(count) => count.value,
+            Body::CodecWalksRun(run) => run.value_len,
+            _ => 0,
+        };
+        self.0.observe(site, entry.header, number, bytes);
+        Ok(())
+    }
+}
+
+/// Read the message at `bytes` into `out`, each chain walked by the walker its
+/// sites share, and answer what [`lent`] answers of the entries the observer
+/// was shown.
+///
+/// # Safety
+///
+/// `bytes` points at `len` readable bytes, which outlive every use of `out`,
+/// and `out` at a [`CodecWalksMessageView`] this call may write.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_message_walked_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<CodecWalksMessageView<'static>>();
+    let mut observer = MessageObserver::default();
+    let read = CodecWalksMessageView::decode_with(&mut SceCursor::new(frame), out, &mut observer);
+    lent(read, observer.0.entries)
+}
+
+/// [`sce_codec_frame_message_walked_decode`] by the document's own set
+/// (`ByDocument`): the chain the build names is walked where it is read, and
+/// every other by the straight read out of line.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_message_walked_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_message_by_document_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<CodecWalksMessageView<'static>>();
+    let mut observer = MessageObserver::default();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut observer, |reader, hook| {
+        CodecWalksMessageView::read_into_with(reader, out, hook)
+    });
+    lent(read, observer.0.entries)
 }
 
 /// The control of the projections' reading: an index into a slice whose

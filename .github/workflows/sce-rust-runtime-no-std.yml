@@ -39,7 +39,8 @@ name: sce-rust-runtime no_std MCU target build
 # whether any of them reaches a panic or an algorithm's proven read can stop
 # (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`,
 # docs/adr/0219): the committed goldens it reads, the runtime and the probe
-# trigger it.
+# trigger it. So does what a message of many chains is generated from, whose
+# bytes the same script holds (docs/adr/0225, D7, eleventh amendment).
 #
 # It also runs the runtime's tests with `std` and without `http-send`, which read the
 # tables they share with the other engines (`tests/json_text/`, `tests/durations/`,
@@ -72,6 +73,18 @@ on:
       # sibling they reach, which follows what the generator shares between
       # codecs (docs/adr/0225, D6), so the filter names the top-level goldens.
       - 'tests/forge/expected/*.rs'
+      # The message the same script generates and weighs (docs/adr/0225, D7,
+      # eleventh amendment): the codecs it is stated over, and what prints a
+      # view's chains with a build's lists, which no golden is printed with.
+      - 'tests/forge/resources/codec_walks_*.scxml'
+      - 'sce-build/src/forge/body_reads.rs'
+      - 'sce-build/src/forge/chain_tables.rs'
+      - 'sce-build/src/forge/shared_admissions.rs'
+      - 'sce-build/src/forge/shared_bodies.rs'
+      - 'sce-build/src/forge/shared_chain_bodies.rs'
+      - 'sce-build/src/forge/generator.rs'
+      - 'sce-build/src/forge/generator/rust_view.rs'
+      - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
@@ -136,6 +149,18 @@ on:
       # sibling they reach, which follows what the generator shares between
       # codecs (docs/adr/0225, D6), so the filter names the top-level goldens.
       - 'tests/forge/expected/*.rs'
+      # The message the same script generates and weighs (docs/adr/0225, D7,
+      # eleventh amendment): the codecs it is stated over, and what prints a
+      # view's chains with a build's lists, which no golden is printed with.
+      - 'tests/forge/resources/codec_walks_*.scxml'
+      - 'sce-build/src/forge/body_reads.rs'
+      - 'sce-build/src/forge/chain_tables.rs'
+      - 'sce-build/src/forge/shared_admissions.rs'
+      - 'sce-build/src/forge/shared_bodies.rs'
+      - 'sce-build/src/forge/shared_chain_bodies.rs'
+      - 'sce-build/src/forge/generator.rs'
+      - 'sce-build/src/forge/generator/rust_view.rs'
+      - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
