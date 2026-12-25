@@ -1769,7 +1769,7 @@ topology:
         };
         for (url, read) in [
             ("https://api.example", ("https", "api.example", 443)),
-            ("http://127.0.0.1:8080", ("http", "127.0.0.1", 8080)),
+            ("http://127.0.0.1:9090", ("http", "127.0.0.1", 9090)),
             ("https://*.example:8443", ("https", "*.example", 8443)),
             ("https://[2001:db8::1]:8443", ("https", "2001:db8::1", 8443)),
             ("http://[::1]", ("http", "::1", 80)),
