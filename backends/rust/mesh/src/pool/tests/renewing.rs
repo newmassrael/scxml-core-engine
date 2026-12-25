@@ -29,11 +29,11 @@ struct Asked {
 
 /// A store whose renewals take [`Timed::commit_ms`] of the pool's clock for each transaction they
 /// are made in: the clock moves, and nothing waits.
-struct Timed {
-    inner: MemoryStore,
+pub(super) struct Timed {
+    pub(super) inner: MemoryStore,
     clock: Clock,
     /// How long a transaction takes, one that fails included.
-    commit_ms: AtomicU64,
+    pub(super) commit_ms: AtomicU64,
     /// Whether a transaction fails, and renews nothing.
     failing: AtomicBool,
     /// Whether the next transaction is refused as a whole, and renews nothing.
@@ -48,7 +48,7 @@ struct Timed {
 
 impl Timed {
     /// A store on `clock` whose transactions take no time, until it is told otherwise.
-    fn on(clock: &Clock) -> Arc<Self> {
+    pub(super) fn on(clock: &Clock) -> Arc<Self> {
         Arc::new(Self {
             inner: MemoryStore::new(),
             clock: clock.clone(),

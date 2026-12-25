@@ -1120,7 +1120,16 @@ Open question 2). The deployment this supports is one active process with a stan
   only by a thread that waits for nothing else (section 1): one that also saves idle sessions renews late by what the
   store takes for them. A renewal that failed counts for nothing, and the lease still runs out `lease_ttl_ms` after
   the last one kept. A lease's expiry is read by the wall clock of the process that gives the moment, so processes that
-  share a store keep their clocks synchronised; the fence, not the clock, decides whose writes land.
+  share a store keep their clocks synchronised, no further apart than a tenth of `lease_ttl_ms`; the fence, not the
+  clock, decides whose writes land.
+- **What is answered without a write.** A request that left its session as the store keeps it costs no write (ADR
+  0238, step 8; SCE_MESH.md section 10.11): a look up on the `http_api` binding is the common one. Nothing asks the
+  store then whether another process took the key, so the process answers so only within nine tenths of
+  `lease_ttl_ms`, counted by its wall clock and by its monotonic clock from before it asked for the lease or its last
+  renewal; past that it writes, and the fence decides. With a period of renewal of a third of the lease this is met as
+  long as one renewal in two is answered. It holds while the clocks are as near as the bullet above asks. A wall clock
+  that is set forward past the end of a lease on the standby lets it take the key early, and until its next write or
+  renewal the process that held the key may answer such a request from what it remembers; nothing it writes lands.
 - **How many sessions a lease holds.** A pass over the leases of a pool must take less than half of `lease_ttl_ms`, and
   less than `lease_ttl_ms - renew_every_ms`: 7.5 s for a lease of 15 s renewed every 5 s. A pool renews a thousand
   leases in a transaction (section 3), so what a pass takes is how fast the disk commits and who else writes the file

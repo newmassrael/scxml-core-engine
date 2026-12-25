@@ -65,6 +65,7 @@ use core::fmt;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedState, StateRefusal};
 use sce_rust_session_store::{Failure, SessionStore, WriteError, LATEST_MOMENT};
+use sha2::{Digest, Sha256};
 
 use crate::endpoint::Told;
 use crate::peers::store_session_of;
@@ -412,6 +413,22 @@ impl Checkpoint {
             ));
         }
         json::write(&object(members))
+    }
+
+    /// The checkpoint as JSON ([`Self::to_json`]), and the SHA-256 of all the text says but its own
+    /// number: two checkpoints of one session with one digest restore the same, whenever each was
+    /// sealed (docs/adr/0238, step 8, item 18).
+    pub(crate) fn written(&self) -> (String, [u8; 32]) {
+        let text = self.to_json();
+        let numbered = format!(
+            "{{\"format\":{FORMAT},\"checkpoint\":{},",
+            json::write(&count(self.sequence))
+        );
+        // The number stands before all else, so what comes after it is the rest. A text that
+        // began otherwise would be digested with its number, and equal no other.
+        let said = text.strip_prefix(numbered.as_str()).unwrap_or(&text);
+        let digest = Sha256::digest(said.as_bytes()).into();
+        (text, digest)
     }
 
     /// Read `sce-mesh-checkpoint` JSON, judged by its `format` before anything else is read.
@@ -2466,6 +2483,51 @@ mod tests {
         );
         hmi.receive("ecu", stream[0].clone());
         assert_eq!(names(&mut hmi), ["a", "b"]);
+    }
+
+    /// docs/adr/0238, step 8, item 18: a session that is as it was kept is told by what its
+    /// checkpoint says and not by its number, which every seal moves. Red if the digest takes the
+    /// number in, so that no two are ever equal, or leaves anything else out, so that a change of
+    /// it is never written.
+    #[test]
+    fn a_checkpoints_digest_is_of_all_it_says_but_its_number() {
+        let checkpoint = Checkpoint {
+            sequence: 7,
+            clean: false,
+            state: saved(&[r#"{"n":1}"#.to_string()], vec![tick_at(1_000_100)]),
+            endpoints: Vec::new(),
+            followed: BTreeMap::new(),
+            queues: BTreeMap::new(),
+            pulled: BTreeMap::new(),
+        };
+        let (text, digest) = checkpoint.written();
+        assert_eq!(text, checkpoint.to_json());
+        let later = Checkpoint {
+            sequence: 1_000,
+            ..checkpoint.clone()
+        };
+        assert_ne!(later.to_json(), text);
+        assert_eq!(later.written().1, digest);
+        for changed in [
+            Checkpoint {
+                clean: true,
+                ..checkpoint.clone()
+            },
+            Checkpoint {
+                state: saved(&[r#"{"n":2}"#.to_string()], vec![tick_at(1_000_100)]),
+                ..checkpoint.clone()
+            },
+            Checkpoint {
+                state: saved(&[r#"{"n":1}"#.to_string()], vec![tick_at(1_000_101)]),
+                ..checkpoint.clone()
+            },
+            Checkpoint {
+                queues: BTreeMap::from([("lobby".to_string(), 5)]),
+                ..checkpoint.clone()
+            },
+        ] {
+            assert_ne!(changed.written().1, digest, "{}", changed.to_json());
+        }
     }
 
     /// A checkpoint is written as the text it is read back from, every member

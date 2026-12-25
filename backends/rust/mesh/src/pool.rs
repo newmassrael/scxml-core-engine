@@ -1131,6 +1131,9 @@ struct Live<M, T, E> {
     last_active_ms: u64,
     /// Whether a macrostep ran since the state was last saved.
     dirty: bool,
+    /// What the store is known to keep of the session: what the last write of it kept, and nothing
+    /// before the first, or once a save was not answered as made, until one is.
+    kept: Option<Kept>,
     /// The receipts of the envelopes taken in since the last durable
     /// checkpoint, settled by the next one.
     unsaved: Vec<Receipt>,
@@ -1171,6 +1174,15 @@ struct Live<M, T, E> {
     /// process made kept: absent before its first, when only the store knows what the changelog
     /// holds ([`values::writing`]).
     published: BTreeMap<&'static str, Option<Vec<u8>>>,
+}
+
+/// What a write of a session kept, as much of it as tells whether another would keep anything else
+/// (docs/adr/0238, step 8, item 18): all the checkpoint said but its number, and the last of the
+/// session's notes the write took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Kept {
+    checkpoint: [u8; 32],
+    notes_through: u64,
 }
 
 /// What the pool answers a request with when it cannot serve its session.
@@ -1241,6 +1253,10 @@ enum Take {
 enum Checkpointed {
     /// A durable checkpoint holds it as was asked.
     Saved,
+    /// Nothing was written, as nothing was to be (docs/adr/0238, step 8, item 18): the store holds
+    /// it as its last kept write left it, or its machine finished, and its removal is what is
+    /// written next. A place that asks for a checkpoint goes on as after one that was saved.
+    Unchanged,
     /// No checkpoint of it could be made: its machine's state was not saved, or its endpoint not
     /// sealed. The store was asked for nothing, so its run goes on, unsaved.
     NotMade,
@@ -1275,6 +1291,8 @@ struct SealedCheckpoint {
     outbound: Vec<Unreleased>,
     /// What its write appends to the queues of machines bound over the store.
     outgoing: Vec<checkpoint::Append>,
+    /// What its write keeps, by which the next checkpoint tells whether it would keep anything else.
+    keeping: Kept,
 }
 
 /// A session [`Pool::stop`] saves, taken out of its slot, whose lock it keeps: a run that waits for
@@ -2543,7 +2561,7 @@ where
                 .collect();
             // Read before the store is asked: a lease counts from here, however
             // long the store then takes.
-            let now = self.wall_now();
+            let (now, monotonic) = self.clocks_now();
             let decided = match self.store.renew_many(&held, self.config.lease_ttl_ms, now) {
                 Ok(decided) => decided,
                 Err(failure) => {
@@ -2555,7 +2573,11 @@ where
             };
             for ((_, fence, slot), decided) in together.iter().zip(decided) {
                 match decided {
-                    Ok(_) => hold(&slot.lease).renewed(*fence, now),
+                    Ok(_) => {
+                        let mut lease = hold(&slot.lease);
+                        lease.renewed(*fence, now);
+                        lease.asked_at(*fence, monotonic);
+                    }
                     Err(LeaseError::Lost(why)) => {
                         // Given up while the store worked: refused, and nobody's loss.
                         if !hold(&slot.lease).refused(*fence) {
@@ -2639,7 +2661,7 @@ where
             return Evicted::stays(None);
         };
         match self.checkpoint(slot, session, now, Take::Clean) {
-            Checkpointed::Saved => {}
+            Checkpointed::Saved | Checkpointed::Unchanged => {}
             // Not saved: dropped, it would be lost.
             Checkpointed::NotMade | Checkpointed::Refused => return Evicted::stays(None),
             Checkpointed::Away(reason) => return Evicted::stays(Some(reason)),
@@ -2671,7 +2693,10 @@ where
             session.dirty = true;
             return Evicted::stays(match self.checkpoint(slot, session, now, Take::IfChanged) {
                 // Unsaved, it is saved by the run the input brings.
-                Checkpointed::Saved | Checkpointed::NotMade | Checkpointed::Refused => None,
+                Checkpointed::Saved
+                | Checkpointed::Unchanged
+                | Checkpointed::NotMade
+                | Checkpointed::Refused => None,
                 Checkpointed::Away(reason) => Some(reason),
                 Checkpointed::Fenced => self.fence(slot, live),
                 Checkpointed::Lost(reason) => {
@@ -3413,7 +3438,7 @@ where
                 },
             };
             let unsaved = match became {
-                Checkpointed::Saved => None,
+                Checkpointed::Saved | Checkpointed::Unchanged => None,
                 Checkpointed::NotMade => Some("its checkpoint could not be made".to_string()),
                 Checkpointed::Refused => Some("the store refused its checkpoint".to_string()),
                 Checkpointed::Fenced => {
@@ -3491,7 +3516,9 @@ where
     /// store when it holds one, started otherwise.
     fn load(&self, slot: &Slot<F::Machine, T, E>) -> Result<Live<F::Machine, T, E>, Refusal> {
         let key = slot.key.as_str();
-        let now = self.wall_now();
+        // Read before the store is asked: the term is counted from no later than its answer
+        // counts it.
+        let (now, monotonic) = self.clocks_now();
         let lease = match self
             .store
             .acquire(key, &self.config.owner, self.config.lease_ttl_ms, now)
@@ -3509,7 +3536,11 @@ where
             Err(AcquireError::Failed(failure)) => return Err(self.store_failed(key, failure)),
         };
         lock(&self.deferred).remove(&slot.indexed);
-        hold(&slot.lease).granted(lease.fence, now);
+        {
+            let mut held = hold(&slot.lease);
+            held.granted(lease.fence, now);
+            held.asked_at(lease.fence, monotonic);
+        }
         let built = self.build(key, now);
         match &built {
             Ok(_) => self.metrics().count(Counter::Loads, 1),
@@ -3607,6 +3638,8 @@ where
             // checkpoint holds yet; one told of notes is to be saved with them
             // taken; one that unbound an ended instance, without it.
             dirty: loaded.is_none() || notes_through > 0 || unbound,
+            // The store holds what was loaded, and the restore moved it on from there.
+            kept: None,
             unsaved: Vec::new(),
             provisional: loaded.is_none(),
             notes_through,
@@ -3840,6 +3873,29 @@ where
             outbound.extend(held);
         }
         outbound
+    }
+
+    /// Take out of `sections`, the endpoint sections of a checkpoint about to be written, the
+    /// answers they hold for clients of the `http_api` door (docs/adr/0238, step 8, item 18): the
+    /// exchange an answer goes back on ends with the process, so a restore has nobody to give it
+    /// to. The endpoint holds it until the checkpoint is durable, as it holds every envelope.
+    fn drop_answers(&self, sections: &mut [EndpointSection]) {
+        let answered: Vec<&str> = self
+            .machine
+            .peers
+            .iter()
+            .filter(|peer| matches!(peer.link, PeerLink::HttpApi { .. }))
+            .map(|peer| peer.name)
+            .collect();
+        if answered.is_empty() {
+            return;
+        }
+        for section in sections {
+            section
+                .router
+                .unreleased
+                .retain(|unreleased| !answered.contains(&unreleased.peer.as_str()));
+        }
     }
 
     /// Give back the places `outbound` took in their clients' outbox windows: envelopes no write
@@ -4211,7 +4267,7 @@ where
             // only if its machine is still running then (docs/adr/0109, D1).
             if !session.provisional {
                 match self.checkpoint(slot, session, now, Take::IfChanged) {
-                    Checkpointed::Saved | Checkpointed::NotMade => {}
+                    Checkpointed::Saved | Checkpointed::Unchanged | Checkpointed::NotMade => {}
                     Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
                     Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
                     Checkpointed::Fenced => return Served::Fenced,
@@ -4232,7 +4288,7 @@ where
                 session.last_active_ms = now;
             }
             match self.checkpoint(slot, session, now, Take::IfChanged) {
-                Checkpointed::Saved | Checkpointed::NotMade => {}
+                Checkpointed::Saved | Checkpointed::Unchanged | Checkpointed::NotMade => {}
                 Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
                 Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
                 Checkpointed::Fenced => return Served::Fenced,
@@ -4300,6 +4356,11 @@ where
     /// once the transaction that holds it is durable ([`Self::conclude`]).
     /// Nothing leaves while the last save is not known to be kept, whatever the
     /// session's state is by then: the next one writes.
+    ///
+    /// A write that would keep what the last one kept, and nothing beside it,
+    /// is not made (docs/adr/0238, step 8, item 18): the checkpoint the store
+    /// holds is the one a restart restores, so what the session made since is
+    /// released under the lease held, as an answer read from it.
     fn checkpoint(
         &self,
         slot: &Slot<F::Machine, T, E>,
@@ -4330,7 +4391,7 @@ where
         take: Take,
     ) -> Result<(SealedCheckpoint, HeldWrite), Checkpointed> {
         if session.machine.finished() || (take == Take::IfChanged && !session.dirty) {
-            return Err(Checkpointed::Saved);
+            return Err(Checkpointed::Unchanged);
         }
         let key = slot.key.as_str();
         let Some(fence) = fence_of(slot) else {
@@ -4345,6 +4406,9 @@ where
             });
             Checkpointed::NotMade
         };
+        // Known again once this save is answered as made (docs/adr/0248, D2): until then the store
+        // may hold this checkpoint or the one before it.
+        let kept = session.kept.take();
         let state = match session.machine.save(now) {
             Ok(state) => state,
             Err(reason) => return Err(not_made(reason)),
@@ -4392,6 +4456,12 @@ where
         // docs/adr/0182, D2: what it holds for a session of a peer bound over the store is
         // appended to the queue of the two by the same write.
         let outgoing = self.outgoing(&mut taken.endpoints);
+        self.drop_answers(&mut taken.endpoints);
+        let (document, checkpoint) = taken.written();
+        let keeping = Kept {
+            checkpoint,
+            notes_through: session.notes_through,
+        };
         let write = {
             let incarnation = if outbound.is_empty() {
                 String::new()
@@ -4408,7 +4478,6 @@ where
                 })
                 .collect();
             let enqueues = enqueues_of(&outgoing);
-            let document = taken.to_json();
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
             let facts = facts_of(&session.facts);
@@ -4419,7 +4488,7 @@ where
             let under = unders(&session.under);
             let rows = values::rows_of(&planned);
             let changelogs = values::writes_of(&planned, &rows);
-            HeldWrite::of(&Write {
+            let write = Write {
                 change: Change::Keep {
                     state: document.as_bytes(),
                     earliest_due: taken.earliest_due(),
@@ -4436,7 +4505,26 @@ where
                 under: &under,
                 values: &changelogs,
                 queue: &enqueues,
-            })
+            };
+            // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
+            // so already is left out, while this process may answer for the key without asking the
+            // store. An envelope the endpoint holds for a peer is one a restart would release, so
+            // the checkpoint that holds it is written.
+            let nothing_to_keep = kept == Some(keeping)
+                && write.keeps_the_state_alone()
+                && taken
+                    .endpoints
+                    .iter()
+                    .all(|section| section.router.unreleased.is_empty());
+            if nothing_to_keep && self.answers_for(slot) {
+                None
+            } else {
+                Some(HeldWrite::of(&write))
+            }
+        };
+        let Some(write) = write else {
+            self.saved(key, session, sequence, keeping);
+            return Err(Checkpointed::Unchanged);
         };
         let sealed = SealedCheckpoint {
             sequence,
@@ -4445,6 +4533,7 @@ where
             planned,
             outbound,
             outgoing,
+            keeping,
         };
         match write {
             Ok(write) => Ok((sealed, write)),
@@ -4482,13 +4571,7 @@ where
                 }
                 self.appended(&sealed.outgoing);
                 session.earliest_due = sealed.earliest_due;
-                session.dirty = false;
-                // Every envelope taken in so far was taken in before the seal:
-                // this checkpoint holds what the session made of each.
-                settle_all(&mut session.unsaved, Fate::Settled);
-                let mut endpoint = lock(&session.endpoint);
-                endpoint.durable(sealed.sequence);
-                self.report(key, &mut endpoint);
+                self.saved(key, session, sealed.sequence, sealed.keeping);
                 Checkpointed::Saved
             }
             // docs/adr/0113, D5: the run was made under an incarnation that ended, and nothing of
@@ -4520,6 +4603,19 @@ where
             Some(reason) => Checkpointed::Away(reason),
             None => Checkpointed::Refused,
         }
+    }
+
+    /// The store keeps `session` as its checkpoint `sequence` says it, which is `kept`: the session
+    /// has nothing left to save, and what the checkpoint held is released.
+    fn saved(&self, key: &str, session: &mut Live<F::Machine, T, E>, sequence: u64, kept: Kept) {
+        session.kept = Some(kept);
+        session.dirty = false;
+        // Every envelope taken in so far was taken in before the seal: the
+        // checkpoint holds what the session made of each.
+        settle_all(&mut session.unsaved, Fate::Settled);
+        let mut endpoint = lock(&session.endpoint);
+        endpoint.durable(sequence);
+        self.report(key, &mut endpoint);
     }
 
     /// The machine of `slot` finished: its saved session is removed from the
@@ -4957,6 +5053,21 @@ where
     fn wall_now(&self) -> u64 {
         lock(&self.environment).now_unix_ms()
     }
+
+    /// The host's two clocks: the wall clock, which the store and its other processes count a
+    /// lease by, and the monotonic one, as what it is past the least moment it can tell.
+    fn clocks_now(&self) -> (u64, u64) {
+        let mut environment = lock(&self.environment);
+        let monotonic = environment.now_ms().abs_diff(i64::MIN);
+        (environment.now_unix_ms(), monotonic)
+    }
+
+    /// Whether this process may answer for `slot`'s key from its memory now, asking the store
+    /// nothing: the clocks are read here, so whoever asks has what it answers already.
+    fn answers_for(&self, slot: &Slot<F::Machine, T, E>) -> bool {
+        let (now, monotonic) = self.clocks_now();
+        hold(&slot.lease).answers(now, monotonic, self.config.lease_ttl_ms)
+    }
 }
 
 /// A fact a session's run said that no durable write appended yet: the engine's entry, and how
@@ -5270,6 +5381,7 @@ mod tests {
     mod stopping;
     mod taking;
     mod unsaved;
+    mod unwritten;
 
     /// The wall clock every test starts at.
     const T0: u64 = 1_700_000_000_000;
@@ -5277,11 +5389,12 @@ mod tests {
     /// How many members a room admits: the rule the room's document owns.
     const LIMIT: u32 = 3;
 
-    /// The wall clock every handle of one test reads, and envelope ids that
-    /// never repeat across them.
+    /// The clocks every handle of one test reads, and envelope ids that never
+    /// repeat across them. The two tell one time until the wall clock is set.
     #[derive(Clone)]
     struct Clock {
         now: Arc<AtomicU64>,
+        monotonic: Arc<AtomicU64>,
         ids: Arc<AtomicU64>,
     }
 
@@ -5289,12 +5402,20 @@ mod tests {
         fn new() -> Self {
             Self {
                 now: Arc::new(AtomicU64::new(T0)),
+                monotonic: Arc::new(AtomicU64::new(T0)),
                 ids: Arc::new(AtomicU64::new(0)),
             }
         }
 
         fn advance(&self, ms: u64) {
             self.now.fetch_add(ms, Ordering::SeqCst);
+            self.monotonic.fetch_add(ms, Ordering::SeqCst);
+        }
+
+        /// Set the wall clock to `moment`, as an administrator or a time
+        /// service does; the monotonic clock knows nothing of it.
+        fn set_wall(&self, moment: u64) {
+            self.now.store(moment, Ordering::SeqCst);
         }
 
         fn at(&self) -> u64 {
@@ -5304,7 +5425,7 @@ mod tests {
 
     impl Environment for Clock {
         fn now_ms(&mut self) -> i64 {
-            i64::try_from(self.at()).unwrap_or(i64::MAX)
+            i64::try_from(self.monotonic.load(Ordering::SeqCst)).unwrap_or(i64::MAX)
         }
         fn now_unix_ms(&mut self) -> u64 {
             self.at()
