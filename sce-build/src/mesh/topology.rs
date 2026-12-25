@@ -423,6 +423,25 @@ pub enum TransportState {
         /// sets none.
         window: u32,
     },
+    /// The HTTP API binding (docs/adr/0238, step 8; SCE_MESH.md section 23): the machine's own
+    /// protocol over HTTP, spoken by a client that is no machine of the deployment. Every key is
+    /// resolved here, its default applied once (`crate::mesh::http_api`).
+    HttpApi {
+        /// `host:port` the server listens on.
+        listen: String,
+        /// Where the machine's API begins, an absolute path.
+        path: String,
+        /// The largest request body the server takes in before `413`.
+        max_body_bytes: u64,
+        /// How long the server waits for the machine's answer before `503`.
+        answer_ms: u32,
+        /// The edge's rate limits, of an address and of its failed proofs; the two of a client's
+        /// name are off, since a client has none. Boxed as [`Self::Https`]'s are.
+        rate: Box<HttpsRates>,
+        /// The proxies whose `Forwarded` header names the client's address: CIDR blocks, each as
+        /// written.
+        trusted_proxies: Vec<String>,
+    },
     /// Recognised in the registry but not yet implemented (can, …).
     /// Codegen rejects with `UnsupportedTransport` before this variant
     /// reaches the template — the variant exists so the sum type
@@ -450,6 +469,7 @@ impl TransportState {
             Self::Https { .. } => "https",
             Self::ZenohInbox => "zenoh_inbox",
             Self::Store { .. } => "store",
+            Self::HttpApi { .. } => super::http_api::TRANSPORT,
             Self::Unimplemented { transport_name } => transport_name,
         }
     }
@@ -2349,6 +2369,17 @@ fn validate_binding_extras(
         if pt.transport == "store" {
             validate_store_extras_partial(machine_name, pt)?;
         }
+        if pt.transport == super::http_api::TRANSPORT {
+            super::http_api::check_fields(&pt.extra).map_err(|(field, reason)| {
+                TopologyError::InvalidBindingField {
+                    machine: machine_name.to_string(),
+                    target: pt.target.clone(),
+                    transport: pt.transport.clone(),
+                    field: field.to_string(),
+                    reason,
+                }
+            })?;
+        }
 
         // SOME/IP per-event ID validation runs after `finalize_targets`
         // has fanned the per-binding resolution out into per-event entries.
@@ -2515,10 +2546,11 @@ pub fn build_resolved_targets(
         merge_partial_into(&mut partials, p);
     }
 
-    // docs/adr/0182, D3: a store binding is read whether or not the document
-    // sends over it, so each contributes after the senders and merges into
-    // what they produced for the same key.
-    for p in contribute_store_partials(bindings) {
+    // docs/adr/0182, D3, and docs/adr/0238, step 8: a store binding and an HTTP
+    // API's are read whether or not the document sends over them, so each
+    // contributes after the senders and merges into what they produced for the
+    // same key.
+    for p in contribute_read_partials(bindings) {
         merge_partial_into(&mut partials, p);
     }
 
@@ -2923,14 +2955,22 @@ pub(crate) fn contribute_targetexpr_partials(
 /// whether or not the document sends over it. The machine reads the queue its
 /// peer's binding back appends to (`deploy::validate_store_bindings` holds
 /// that both ends declare the binding), so the peer is in its table even where
-/// the machine sends it nothing. A binding the document does send over merges
-/// into the partial its sends made, which carries the same binding fields.
-fn contribute_store_partials(
+/// the machine sends it nothing. So is every binding on `transport: http_api`
+/// (docs/adr/0238, step 8), whose client asks first: a document that answers it
+/// only through a `targetexpr` still serves it. A binding the document does send
+/// over merges into the partial its sends made, which carries the same binding
+/// fields.
+fn contribute_read_partials(
     bindings: &std::collections::HashMap<TargetId, BindingConfig>,
 ) -> Vec<PartialTarget> {
     sorted_target_keys(bindings)
         .into_iter()
-        .filter(|target| bindings[target].transport == "store")
+        .filter(|target| {
+            matches!(
+                bindings[target].transport.as_str(),
+                "store" | super::http_api::TRANSPORT
+            )
+        })
         .map(|target| {
             let binding = &bindings[&target];
             PartialTarget {
@@ -3149,7 +3189,7 @@ fn check_dial_url(
 }
 
 /// Check a positive integer that fits a u32.
-fn check_positive_u32(value: &serde_yaml_ng::Value) -> Result<(), String> {
+pub(super) fn check_positive_u32(value: &serde_yaml_ng::Value) -> Result<(), String> {
     let n = value.as_u64().ok_or_else(|| {
         format!(
             "must be a positive integer (got {})",
@@ -3446,7 +3486,7 @@ fn check_key_name(value: &serde_yaml_ng::Value) -> Result<(), String> {
 /// is a positive integer, a burst and `max_tracked` fit a u32, and a
 /// limiter's span (`interval_ms` times `burst`) is at most
 /// [`HTTPS_RATE_MAX_SPAN_MS`].
-fn https_rates(value: &serde_yaml_ng::Value) -> Result<HttpsRates, String> {
+pub(super) fn https_rates(value: &serde_yaml_ng::Value) -> Result<HttpsRates, String> {
     if value.as_str() == Some("none") {
         return Ok(HttpsRates::NONE);
     }
@@ -3538,7 +3578,7 @@ fn https_rate(name: &str, value: &serde_yaml_ng::Value) -> Result<Option<HttpsRa
 /// The CIDR blocks of `trusted_proxies:` (docs/adr/0109, D2): a list of
 /// `<address>/<prefix>` or bare addresses, IPv4 or IPv6, the prefix at most
 /// the address's width.
-fn trusted_proxies(value: &serde_yaml_ng::Value) -> Result<Vec<String>, String> {
+pub(super) fn trusted_proxies(value: &serde_yaml_ng::Value) -> Result<Vec<String>, String> {
     let list = value.as_sequence().ok_or_else(|| {
         format!(
             "must be a list of CIDR blocks (got {})",
@@ -3581,7 +3621,7 @@ fn check_cidr(block: &str) -> Result<(), String> {
 
 /// Check a `host:port` listen endpoint: a host, and a port from 1 to 65535.
 /// An IPv6 host is bracketed (`[::1]:8443`).
-fn check_listen_endpoint(value: &serde_yaml_ng::Value) -> Result<(), String> {
+pub(super) fn check_listen_endpoint(value: &serde_yaml_ng::Value) -> Result<(), String> {
     let endpoint = value.as_str().ok_or_else(|| {
         format!(
             "must be a `host:port` string (got {})",
@@ -4111,6 +4151,8 @@ fn build_transport_state(
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(STORE_DEFAULT_WINDOW),
         },
+        // Every field was proven by `http_api::check_fields`.
+        super::http_api::TRANSPORT => super::http_api::state(&pt.extra),
         other => TransportState::Unimplemented {
             transport_name: other.to_string(),
         },
@@ -4302,7 +4344,7 @@ fn resolve_someip_ids(
 /// Render a YAML value compactly for diagnostic messages.
 /// Uses serde_yaml_ng's built-in serialization, falling back to Debug
 /// if serialization fails (should not happen for valid input).
-fn render_yaml_value(v: &serde_yaml_ng::Value) -> String {
+pub(super) fn render_yaml_value(v: &serde_yaml_ng::Value) -> String {
     serde_yaml_ng::to_string(v).map_or_else(|_| format!("{v:?}"), |s| s.trim().to_string())
 }
 
@@ -4367,7 +4409,7 @@ impl std::fmt::Display for EventCoverageWarning {
 ///
 /// Returns the set of event names that the model has `<transition event="...">`
 /// handlers for. Wildcard (`*`) events are represented as the literal `"*"`.
-fn collect_transition_events(model: &SCXMLModel) -> BTreeSet<String> {
+pub(super) fn collect_transition_events(model: &SCXMLModel) -> BTreeSet<String> {
     let mut events = BTreeSet::new();
     for state in model.states.values() {
         for transition in &state.transitions {
@@ -4389,7 +4431,7 @@ fn collect_transition_events(model: &SCXMLModel) -> BTreeSet<String> {
 /// This used to carry its own copy, which agreed with the specification on
 /// `brake.*` and not on a trailing-dot `brake.` — while the validator and the
 /// analyzer each disagreed somewhere else.
-fn event_matches_any(sent_event: &str, receiver_events: &BTreeSet<String>) -> bool {
+pub(super) fn event_matches_any(sent_event: &str, receiver_events: &BTreeSet<String>) -> bool {
     receiver_events.iter().any(|descriptor| {
         crate::event_descriptor::EventDescriptor::parse(descriptor).matches(sent_event)
     })
@@ -4564,6 +4606,12 @@ pub fn load_receiver_models(
     let mut out = Vec::new();
 
     for t in resolved {
+        // The client of an HTTP API is no machine of the deployment and has no
+        // document: what it is sent is held to the one event an exchange carries
+        // (`http_api::check_document`).
+        if matches!(t.state, TransportState::HttpApi { .. }) {
+            continue;
+        }
         let receiver = t.target.name().to_string();
         if !seen.insert(receiver.clone()) {
             continue;
@@ -8590,7 +8638,7 @@ topology:
 
     /// docs/adr/0182, D3 and D6: a store binding is in the machine's table though the document
     /// sends nothing over it, since the machine reads the queue its peer appends to; its window
-    /// is the binding's, or 1024 when it sets none. Red if `contribute_store_partials` is not
+    /// is the binding's, or 1024 when it sets none. Red if `contribute_read_partials` is not
     /// merged (no target), or the default moves.
     #[test]
     fn a_store_peer_is_resolved_though_the_document_sends_it_nothing() {

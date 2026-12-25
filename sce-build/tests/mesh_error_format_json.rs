@@ -317,7 +317,7 @@ topology:
     );
     assert_eq!(
         rec["fix"]["candidates"],
-        serde_json::json!(["wss", "zenoh_inbox", "https", "store"]),
+        serde_json::json!(["wss", "zenoh_inbox", "https", "store", "http_api"]),
         "record: {rec}"
     );
 }

@@ -476,7 +476,8 @@ impl TargetStateView {
             ),
             TransportState::Wss { .. }
             | TransportState::ZenohInbox
-            | TransportState::Store { .. } => unreachable!(
+            | TransportState::Store { .. }
+            | TransportState::HttpApi { .. } => unreachable!(
                 "TargetStateView::from_topology: '{}' is served by the host cores and \
                  should have been rejected by refuse_transports_not_served_by in generate_cpp_mesh",
                 state.transport_name()
@@ -1269,6 +1270,10 @@ pub struct MeshCodegenInputs<'a> {
     /// ([`super::topology::store_peer_pools`]): what a send to it is keyed by. Read only for a
     /// backend whose core carries the store binding; empty for every other.
     pub store_pools: &'a BTreeMap<String, super::topology::KeyedPool>,
+    /// How much of a request the machine's document holds, when a binding of it is an HTTP API's
+    /// (docs/adr/0238, step 8), as [`super::http_api::check_document`] read it; `None` for a
+    /// machine with no such binding.
+    pub http_request: Option<super::http_api::HttpRequestBounds>,
     /// The machine keeps a journal of the facts its sessions say
     /// (`journal: true`, docs/adr/0114, D1), which the Rust host core's write
     /// appends with each checkpoint; no pool in storage its host lends keeps
@@ -1770,8 +1775,10 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         open_machine: _,
         open,
         open_members: _,
-        // `generate_mesh` refused a keyed pool, which alone is bound over the store.
+        // `generate_mesh` refused a keyed pool, which alone is bound over the store and alone
+        // serves an HTTP API.
         store_pools: _,
+        http_request: _,
         // `generate_mesh` refused a keyed pool, which alone keeps a journal.
         journal: _,
         // A Rust flag: the C++ router is generated with `std` always.
@@ -2696,6 +2703,18 @@ enum HostLinkContext {
         key_from: super::deploy::SessionKeySource,
         max_key_bytes: u32,
     },
+    /// The HTTP API binding (docs/adr/0238, step 8): the address and the path the server serves
+    /// the machine's protocol at, what a client may cost it, and how much of a request the
+    /// machine's record holds.
+    HttpApi {
+        listen: String,
+        path: String,
+        max_body_bytes: u64,
+        answer_ms: u32,
+        rate: crate::mesh::topology::HttpsRates,
+        trusted_proxies: Vec<String>,
+        request: super::http_api::HttpRequestBounds,
+    },
 }
 
 /// deploy.yaml's word for an HTTPS binding's authenticator, which the peer-table templates map to
@@ -2787,6 +2806,7 @@ fn generate_host_mesh(
         open,
         open_members,
         store_pools,
+        http_request,
         values,
         ..
     } = inputs;
@@ -2935,6 +2955,27 @@ fn generate_host_mesh(
                         max_key_bytes: pool.max_key_bytes,
                     }
                 }
+                TransportState::HttpApi {
+                    listen,
+                    path,
+                    max_body_bytes,
+                    answer_ms,
+                    rate,
+                    trusted_proxies,
+                } => HostLinkContext::HttpApi {
+                    listen: listen.clone(),
+                    path: path.clone(),
+                    max_body_bytes: *max_body_bytes,
+                    answer_ms: *answer_ms,
+                    rate: **rate,
+                    trusted_proxies: trusted_proxies.clone(),
+                    request: http_request.unwrap_or_else(|| {
+                        unreachable!(
+                            "generate_host_mesh: machine '{deploy_machine_name}' serves an HTTP \
+                             API, and http_api::check_document read no record of a request"
+                        )
+                    }),
+                },
                 other => unreachable!(
                     "generate_host_mesh: '{}' passed refuse_transports_not_served_by(HostCore) \
                      but has no host binding arm",

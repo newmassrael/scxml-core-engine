@@ -1277,6 +1277,7 @@ question from whether the transport *supplies* ordering.
 | `zenoh_inbox` | host core | yes | RF | — | no | no | yes | None | None | no | yes | no | no | no | no | Unsupported |
 | `store` | host core | yes | RF | — | yes | yes | yes | None | None | no | no | no | no | no | no | Unsupported |
 | `https` | C++ template, host core | yes | RF | — | no | no | yes | None | None | no | yes | no | no | no | yes | Unsupported |
+| `http_api` | host core | yes | R | `listen:`, `path:`, `authenticator:` | yes | yes | yes | None | None | no | no | no | no | no | no | Unsupported |
 <!-- END transport-capability-matrix -->
 
 If SCXML uses a pattern that the bound transport does not support, sce-build emits a **build error** with the specific pattern/transport mismatch. The same holds for every other column: a deploy.yaml asking for something the row does not offer is rejected at parse or codegen time, never silently degraded.
@@ -3133,7 +3134,7 @@ Amended by ADR 0182 (decisions D1, D5 and D6): `transport: store` and its `windo
 
 Amended by ADR 0243 (decision D2): `pull:` on an observed stream, below, read and refused as `docs/SCE_ACCEPTED_SUBSET.md` section 2.8 says.
 
-Amended by ADR 0238 (order step 8): `inbound:` on an observed stream, below, read and refused as `docs/SCE_ACCEPTED_SUBSET.md` section 2.8 says.
+Amended by ADR 0238 (order step 8): `inbound:` on an observed stream, below, and `transport: http_api` with its keys on a binding (§23.2), read and refused as `docs/SCE_ACCEPTED_SUBSET.md` section 2.8 says.
 
 Revised in Session E (path B, 2026-04-14): deploy.yaml declares **topology and references to external infrastructure config**. Transport-native IDs (SOME/IP service/method IDs, Zenoh session parameters) are never duplicated in deploy.yaml — they live in `vsomeip.json`/`zenoh.json5`/etc. and are resolved by name at build time.
 
@@ -3400,7 +3401,8 @@ partitions:
 #
 # `inbound:` (docs/adr/0238, step 8): the other direction, in which the other
 # system calls and the machine answers: the one machine whose document says the
-# stream's entries, a keyed pool of this deployment, by `<send
+# stream's entries, a keyed pool of this deployment with a binding on
+# `transport: http_api` (section 23), over which the other system calls, by `<send
 # type="sce:journal" sce:origin="..." sce:version="...">`. The document names no
 # stream. Never beside `pull:`, and a machine is the `inbound` of one stream.
 # Every schema of the stream is said by the document and marks its valid time.
@@ -5001,3 +5003,48 @@ Added by ADR 0109, decision D9. Amended by ADR 0117, decision D4 (the freshness 
 
 **Implementations.** The Rust host core signs and verifies in `sce_rust_mesh::https::signature`, on `sce_rust_crypto`'s Ed25519, the one the host features sign their COSE objects with; its server takes `ServerSettings::signer` and `Authenticator::Key`, its client `ClientSettings::verify` and `Credential::Key`. The C++ client signs and verifies in `SCE::Mesh::Https::Signatures` (`mesh/transports/HttpsSignature.h`), whose `kTable` and `kSignedStatuses` are the rows and statuses of the Rust host core's `TABLE` and `SIGNED_STATUSES` in their order (amended by ADR 0181, decision D7), on the host's cryptography (`host/CoseCrypto.h`; libsodium in `host/SodiumCoseCrypto.h`), which the host hands the router in `ClientHost::crypto`, its key and trust sets through `Credentials::requestKeySeed` and `Credentials::trustSet`.
 
+
+## 23. HTTP API Binding
+
+Added by docs/adr/0238 (order step 8, items 2, 3, 13 and 17). The binding by which a system that is not SCE's asks a machine by a protocol of HTTP, a published standard's or the machine's own. The peer is a client: it is no machine of the deployment, has no document and proves no name, and what it sends and is sent is no envelope. A binding names it as `transport: http_api`, and its target is any `#<name>` that is no machine's, which is what the document answers. The machine is a keyed pool (§14.4), and a machine that is one session declares `sessions: { key_from: none }`. Only the Rust host core carries it.
+
+It complements §22 and shares none of its wire: a machine of SCE's reaches another by §22, whose exchange, mailbox and acknowledgement this binding has none of.
+
+### 23.1 What the Machine Takes and Says
+
+One request is one event, `service.request.http`, whose data is the record of `sce:std/http/http_request.scxml`; one answer is one send of the event `service.response.http` to the binding's target, whose data is the record of `sce:std/http/http_answer.scxml`. A request is answered by a run whose `_event.invokeid` is that request's, as every reply is matched to its request (§10.7): the run that takes it in, or a later one whose send names the id it kept (`sce:answers`). The document imports both records, and the build and the server read no other shape.
+
+What the request says is read before the machine sees it, so a document compares values and no spellings:
+
+- `path` is the segments below the binding's `path`, each percent-decoded; a segment that is empty is one, so `/Users/` is `Users` and an empty text.
+- `query` is the parameters in the order the target writes them, name and value each percent-decoded, `+` a space; one without `=` has the empty value.
+- `if_match` and `if_none_match` are the entity tags of the two headers as they stand, quotation marks and `W/` with them, or the one text `*`; a header that is absent is the empty list.
+- `media_type` is the body's, in lower case and without its parameters.
+- `body` is the values of its JSON text in document order, each at its place (`sce:std/json/json_node.scxml`), and `body_read` says how the reading ended. A body that is no JSON, nests too deep or holds more than the record has room for is told as such, and the document answers it.
+
+The answer is written the same way back: its `body` is a list of values, and the server writes the text. An answer no HTTP message can say is not sent: the client is answered `500`, and the host is told.
+
+### 23.2 Keys
+
+| Key | Meaning | Default |
+|---|---|---|
+| `listen` | `<host>:<port>` the server accepts on; one address leads to one machine, by one protocol | required |
+| `path` | where the machine's API begins: `/`, or segments of letters, digits, `-`, `.`, `_` and `~` | required |
+| `authenticator` | `bearer`: a token the server's configuration holds, sent as `Authorization: Bearer <token>` | required |
+| `max_body_bytes` | the largest request body taken in | 1048576 |
+| `answer_ms` | how long the server waits for the machine's answer | 10000 |
+| `rate` | the edge's limiters, as in §22, of which a client without a name has two: `address` and `failed_auth`, with `max_tracked`; `none` turns them off | as in §22 |
+| `trusted_proxies` | the proxies whose `Forwarded` header names the client's address, as in §22 | none |
+
+How much of a request the machine is told is the record's, in the build that generated the machine: the named bounds `http_segments`, `http_segment`, `http_parameters`, `http_parameter_name`, `http_parameter`, `http_tags`, `http_tag`, `http_body_nodes`, `json_name` and `json_text` are moved as every named bound is (`sce-codegen --limits`), and the server reads them from the peer table, so neither side is told of the other.
+
+### 23.3 What a Build Refuses
+
+A key that holds no value above is `mesh/topology-invalid-binding-field`, and one this binding does not have `mesh/deploy-unknown-binding-field`. The rest is `mesh/deploy-invalid-http-api-binding`, on the binding or its key:
+
+- the machine is no keyed pool, or the target names a machine of the deployment;
+- `receipt:`, `retry:` or `auth:`, none of which it reads; `deadline_ms:` is refused as on every binding that holds no request (`mesh/deploy-deadline-on-one-way-binding`);
+- another binding of the device, on this transport or `https`, accepts at the same address;
+- the document has no transition for `service.request.http`, imports another record for either event or none, sends the target another event, or answers it nothing.
+
+A `<invoke type="sce:mesh-rpc">` that may reach the client is `mesh/topology-request-over-one-way-binding`: the client asks and takes no request.

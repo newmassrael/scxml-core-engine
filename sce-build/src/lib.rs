@@ -15462,6 +15462,16 @@ pub fn compile_mesh_transport(
         .and_then(|d| d.transports.custom_tcp.as_ref())
         .is_some_and(mesh::deploy::CustomTcpTransportConfig::hosts_server);
 
+    // docs/adr/0238, step 8: a machine that serves an HTTP API takes the one
+    // record a request is and answers by the one an answer is, and the server
+    // refuses a request larger than the record holds in this build.
+    let http_request = mesh::http_api::check_document(
+        &effective_machine_name,
+        device.and_then(|d| d.machines.get(&effective_machine_name)),
+        &summary,
+        model,
+    )?;
+
     // SCE_MESH.md §14.4, "Keyed session pool": a machine the deployment
     // serves as a pool of sessions, one per key. Its key field is checked
     // against the requests this document serves before anything is emitted,
@@ -15876,6 +15886,7 @@ pub fn compile_mesh_transport(
             open: machine_entry.is_some_and(mesh::deploy::MachineConfig::is_open),
             open_members: &open_members,
             store_pools: &store_pools,
+            http_request,
             journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
             values: &subscription_values,

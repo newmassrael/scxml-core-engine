@@ -118,6 +118,53 @@ pub enum PeerLink {
         /// the peer acknowledges it (docs/adr/0109, D10); read under [`Receipt::Durable`].
         retain_ms: u64,
     },
+    /// The HTTP API binding (docs/adr/0238, step 8; SCE_MESH.md section 23): a client that is no
+    /// machine asks this one over HTTP, by the machine's own protocol. The peer's name is the
+    /// target the document answers a request at. A request is the event `service.request.http`
+    /// and its answer `service.response.http`, sent the client once the checkpoint of the run
+    /// that said it is durable.
+    HttpApi {
+        listen: &'static str,
+        /// deploy.yaml's `path`: where the machine's API begins, an absolute path.
+        path: &'static str,
+        /// deploy.yaml's `max_body_bytes`.
+        max_body_bytes: u64,
+        /// deploy.yaml's `answer_ms`: how long the server waits for the machine's answer.
+        answer_ms: u32,
+        /// deploy.yaml's `rate:`: the edge's limiters (docs/adr/0109, D2). The two of a client's
+        /// name are `None`: a client of this binding has no name.
+        rate: EdgeRates,
+        /// deploy.yaml's `trusted_proxies`, as in [`Self::HttpsAccept`].
+        trusted_proxies: &'static [&'static str],
+        /// How much of a request the machine's record of one holds.
+        request: HttpRequestBounds,
+    },
+}
+
+/// How much of a request the record a machine takes one as holds (docs/adr/0238, step 8;
+/// `sce:std/http/http_request.scxml`), as the build that generated the machine bounded it: the
+/// server tells a machine no value its document has no room for. Texts are counted in the bytes of
+/// their UTF-8, after a percent-encoding is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpRequestBounds {
+    /// The method's bytes.
+    pub method: u32,
+    /// The segments of the path below the binding's own, and the bytes of one.
+    pub segments: u32,
+    pub segment: u32,
+    /// The query's parameters, and the bytes of the name and of the value of one.
+    pub parameters: u32,
+    pub parameter_name: u32,
+    pub parameter: u32,
+    /// The entity tags of one conditional header, and the bytes of one.
+    pub tags: u32,
+    pub tag: u32,
+    /// The bytes of the body's media type.
+    pub media_type: u32,
+    /// The values of the body, and the bytes of a member's name and of a scalar's text in it.
+    pub body_nodes: u32,
+    pub body_name: u32,
+    pub body_text: u32,
 }
 
 impl PeerLink {
@@ -130,10 +177,12 @@ impl PeerLink {
     /// * the dialing side of `https` under `receipt: durable`, whose `Sce-Mesh-Ack` names no
     ///   other number (section 10.11), of a machine that is one: the restore of an instance of an
     ///   open machine ends the incarnation its server keeps a mailbox for, and what waited in it
-    ///   is not sent again (docs/adr/0113, D4).
+    ///   is not sent again (docs/adr/0113, D4);
+    /// * `http_api`, whose client is answered by what the run that took its request said, once
+    ///   that is durable (docs/adr/0238, step 8).
     fn acknowledges_once_durable(&self, instances: Instances) -> bool {
         match self {
-            PeerLink::HttpsAccept { .. } => true,
+            PeerLink::HttpsAccept { .. } | PeerLink::HttpApi { .. } => true,
             PeerLink::HttpsDial { receipt, .. } => {
                 matches!(receipt, Receipt::Durable { .. }) && instances == Instances::One
             }

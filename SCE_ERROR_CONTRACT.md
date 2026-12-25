@@ -1426,6 +1426,7 @@ references against a real document and drift silently.
 | `mesh/deploy-invalid-custom-tcp-socket` | `mesh-deploy` | no | SCE Mesh §16.8.3 |
 | `mesh/deploy-invalid-dds-qos` | `mesh-deploy` | no | SCE Mesh §8.2 |
 | `mesh/deploy-invalid-dedup-window` | `mesh-deploy` | no | SCE Mesh §10.5 |
+| `mesh/deploy-invalid-http-api-binding` | `mesh-deploy` | no | ADR 0238 D4 |
 | `mesh/deploy-invalid-instances` | `mesh-deploy` | no | ADR 0113 D7 |
 | `mesh/deploy-invalid-journal` | `mesh-deploy` | no | ADR 0114 D4 |
 | `mesh/deploy-invalid-liveliness` | `mesh-deploy` | no | SCE Mesh §16.7 |

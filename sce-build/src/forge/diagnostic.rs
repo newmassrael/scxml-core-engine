@@ -4149,6 +4149,11 @@ pub enum DiagnosticCode {
     /// the session store they share (docs/adr/0182, D1).
     #[serde(rename = "mesh/deploy-invalid-store-binding")]
     MeshDeployInvalidStoreBinding,
+    /// A binding on `transport: http_api` cannot serve its machine's protocol to a
+    /// client (docs/adr/0238, step 8): the deployment around it, or the machine's
+    /// document, leaves it nothing to serve.
+    #[serde(rename = "mesh/deploy-invalid-http-api-binding")]
+    MeshDeployInvalidHttpApiBinding,
     /// A binding that carries one-way sends (`transport: store`, `delivery: causal`)
     /// declares `deadline_ms:`, which bounds a request it does not hold
     /// (docs/adr/0182, D5).
@@ -5850,6 +5855,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployReceiptWithoutPersistence,
         // ADR 0182, D1: a store binding that cannot join its two machines
         MeshDeployInvalidStoreBinding,
+        // ADR 0238, step 8: an HTTP API binding that serves its machine to no client
+        MeshDeployInvalidHttpApiBinding,
         // ADR 0182, D5: a request's deadline on a binding that holds no request
         MeshDeployDeadlineOnOneWayBinding,
         MeshDeployInvalidRetryPolicy,
@@ -6972,6 +6979,8 @@ impl DiagnosticCode {
 
             // ── A server program a deployment declares (docs/adr/0238, D1) ──
             MeshDeployInvalidServer | MeshCodegenServerUnsupported => Some("ADR 0238 D1"),
+            // ── A machine's own protocol over HTTP (docs/adr/0238, D4) ──
+            MeshDeployInvalidHttpApiBinding => Some("ADR 0238 D4"),
 
             // ── A machine that reads a person (docs/adr/0116, D10) ──
             MeshCodegenPrincipalUnproved => Some("ADR 0116 D10"),
@@ -8008,6 +8017,7 @@ impl DiagnosticCode {
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployInvalidHttpApiBinding
             | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
@@ -8893,6 +8903,7 @@ impl DiagnosticCode {
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
             MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
+            MeshDeployInvalidHttpApiBinding => "mesh/deploy-invalid-http-api-binding",
             MeshDeployDeadlineOnOneWayBinding => "mesh/deploy-deadline-on-one-way-binding",
             MeshDeploySessionsKeyNotInRequest => "mesh/deploy-sessions-key-not-in-request",
             MeshDeployConfigMissing => "mesh/deploy-config-missing",
@@ -25294,6 +25305,17 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:2e74161f612cafa9","code":"mesh/deploy-invalid-store-binding","stage":"mesh-deploy","spec":"ADR 0182 D1","message":"machine 'rooms': binding '#guest' on transport `store` cannot be kept — `receipt:` is not read on a store binding, since its receipt is the store's, durable by construction: an envelope is appended by the write that keeps the checkpoint that sent it, and taken in once by the session it names."}"#,
             ),
             (
+                "mesh/deploy-invalid-http-api-binding",
+                DeployError::InvalidHttpApiBinding {
+                    machine: "steward".into(),
+                    target: "#phone".into(),
+                    key: None,
+                    reason: "it names 'phone', a machine of the deployment, and its peer is a client that is not SCE's; join two machines by `https`, `wss` or `store`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8b0d896ba8a58f53","code":"mesh/deploy-invalid-http-api-binding","stage":"mesh-deploy","spec":"ADR 0238 D4","message":"machine 'steward': binding '#phone' on transport `http_api` cannot be served — it names 'phone', a machine of the deployment, and its peer is a client that is not SCE's; join two machines by `https`, `wss` or `store`."}"#,
+            ),
+            (
                 "mesh/deploy-deadline-on-one-way-binding",
                 DeployError::DeadlineOnOneWayBinding {
                     machine: "phone_list".into(),
@@ -28764,6 +28786,7 @@ mod tests {
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployInvalidHttpApiBinding
             | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
@@ -30593,6 +30616,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployInvalidHttpApiBinding
             | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy

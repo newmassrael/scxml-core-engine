@@ -1473,6 +1473,22 @@ pub enum DeployError {
         reason: String,
     },
 
+    /// A binding on `transport: http_api` that cannot serve the machine's protocol to a client
+    /// (docs/adr/0238, step 8): a machine that is no keyed pool, a peer that is a machine of the
+    /// deployment, an address another binding accepts on, a key the binding does not read, or a
+    /// document that does not take the library's request and answer it. `key` is the key of the
+    /// binding the refusal stands on, when it stands on one.
+    #[error(
+        "machine '{machine}': binding '{target}' on transport `http_api` cannot be served — \
+         {reason}."
+    )]
+    InvalidHttpApiBinding {
+        machine: String,
+        target: String,
+        key: Option<&'static str>,
+        reason: String,
+    },
+
     /// A binding that carries one-way sends declares `deadline_ms:` (docs/adr/0182, D5): the key is
     /// the fallback deadline of a request that waits for its reply, and `binding` says which
     /// setting makes the binding hold none, so the key could bound nothing. Judged by
@@ -3490,6 +3506,12 @@ impl DeployError {
                 target,
                 key,
                 ..
+            }
+            | Self::InvalidHttpApiBinding {
+                machine,
+                target,
+                key,
+                ..
             } => match *key {
                 Some(key) => binding(machine, target).key(key),
                 None => binding(machine, target),
@@ -5002,6 +5024,8 @@ pub enum OneWayBinding {
     Store,
     /// `delivery: causal` (docs/adr/0085, section 3.2): the route of a causal group.
     CausalGroup,
+    /// `transport: http_api` (docs/adr/0238, step 8): the client asks and the machine answers.
+    HttpApi,
 }
 
 impl OneWayBinding {
@@ -5013,6 +5037,7 @@ impl OneWayBinding {
                 "every member of the group is delivered what is sent to it, and none of them is the \
                  one that answers"
             }
+            Self::HttpApi => "its client asks the machine and takes no request of it",
         }
     }
 
@@ -5027,6 +5052,10 @@ impl OneWayBinding {
                 "Ask the group with `<send>` and take the answer as a later `<send>` of a member to \
                  the group, naming in the data of both which question it answers"
             }
+            Self::HttpApi => {
+                "Answer the client's own request with `<send event=\"service.response.http\">`, and \
+                 ask another system by a call of a seam"
+            }
         }
     }
 
@@ -5035,6 +5064,9 @@ impl OneWayBinding {
         match self {
             Self::Store => "over a transport that carries a request",
             Self::CausalGroup => "without `delivery: causal`, as the one machine that answers",
+            Self::HttpApi => {
+                "as a machine of the deployment, over a transport that carries a request"
+            }
         }
     }
 }
@@ -5044,6 +5076,7 @@ impl std::fmt::Display for OneWayBinding {
         f.write_str(match self {
             Self::Store => "transport: store",
             Self::CausalGroup => "delivery: causal",
+            Self::HttpApi => "transport: http_api",
         })
     }
 }
@@ -5544,6 +5577,21 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             actual: None,
             // A machine made a keyed pool, a binding declared or moved to another transport, a
             // key removed: which depends on what the deployment is for, so nothing is offered.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), target.clone(), reason.clone()],
+        },
+        DeployError::InvalidHttpApiBinding {
+            machine,
+            target,
+            reason,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployInvalidHttpApiBinding,
+            stage: Stage::MeshDeploy,
+            // As for a store binding: the refusal stands on the binding, or on the key of it at
+            // fault, and what repairs it depends on what the deployment is for.
+            actual: None,
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), target.clone(), reason.clone()],

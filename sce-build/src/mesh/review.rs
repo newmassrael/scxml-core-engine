@@ -73,7 +73,7 @@ use crate::generator::Language;
 use crate::mesh::error::MeshError;
 use crate::mesh::pattern::CommunicationPattern;
 use crate::mesh::topology::{
-    EventPatternInfo, ResolvedTarget, Responders, SendSite, TransportState,
+    EventPatternInfo, HttpsRate, ResolvedTarget, Responders, SendSite, TransportState,
 };
 use crate::model::SCXMLModel;
 
@@ -357,30 +357,18 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
                 at("max-response-bytes"),
                 max_response_bytes.to_string(),
             ));
-            for (name, limiter) in [
-                ("address", rate.address),
-                ("client", rate.client),
-                ("failed-auth", rate.failed_auth),
-                ("new-names", rate.new_names),
-            ] {
-                let said = limiter.map_or_else(
-                    || "none".to_string(),
-                    |r| format!("{} ms, burst {}", r.interval_ms, r.burst),
-                );
-                out.push(Fact::new(at(&format!("rate-{name}")), said));
-            }
-            out.push(Fact::new(
-                at("rate-max-tracked"),
-                rate.max_tracked.to_string(),
-            ));
-            out.push(Fact::new(
-                at("trusted-proxies"),
-                if trusted_proxies.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    trusted_proxies.join(", ")
-                },
-            ));
+            push_edge(
+                name,
+                &[
+                    ("address", rate.address),
+                    ("client", rate.client),
+                    ("failed-auth", rate.failed_auth),
+                    ("new-names", rate.new_names),
+                ],
+                rate.max_tracked,
+                trusted_proxies,
+                out,
+            );
             // docs/adr/0109, D9: what signs a response and what verifies it.
             // An absent one is not a default: it signs or verifies nothing.
             out.push(Fact::new(at("sign"), sign.as_deref().unwrap_or("(none)")));
@@ -416,10 +404,65 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
         TransportState::Store { window } => {
             out.push(Fact::new(at("window"), window.to_string()));
         }
+        // docs/adr/0238, step 8: every key in force, its default applied in
+        // `mesh::http_api`.
+        TransportState::HttpApi {
+            listen,
+            path,
+            max_body_bytes,
+            answer_ms,
+            rate,
+            trusted_proxies,
+        } => {
+            out.push(Fact::new(at("listen"), listen));
+            out.push(Fact::new(at("path"), path));
+            out.push(Fact::new(at("max-body-bytes"), max_body_bytes.to_string()));
+            out.push(Fact::new(at("answer-ms"), answer_ms.to_string()));
+            // The two limiters of a client's name are no key of this binding,
+            // whose client has none.
+            push_edge(
+                name,
+                &[("address", rate.address), ("failed-auth", rate.failed_auth)],
+                rate.max_tracked,
+                trusted_proxies,
+                out,
+            );
+        }
         TransportState::Unimplemented { transport_name } => {
             out.push(Fact::new(at("unimplemented"), transport_name));
         }
     }
+}
+
+/// How fast a client may ask a server that accepts HTTP requests: each of its
+/// `limiters`, how many keys each tracks, and the proxies that name a client's
+/// address, under `name`.
+fn push_edge(
+    name: &str,
+    limiters: &[(&str, Option<HttpsRate>)],
+    max_tracked: u32,
+    trusted_proxies: &[String],
+    out: &mut Vec<Fact>,
+) {
+    for (limiter, rate) in limiters {
+        let said = rate.map_or_else(
+            || "none".to_string(),
+            |r| format!("{} ms, burst {}", r.interval_ms, r.burst),
+        );
+        out.push(Fact::new(format!("{name}.rate-{limiter}"), said));
+    }
+    out.push(Fact::new(
+        format!("{name}.rate-max-tracked"),
+        max_tracked.to_string(),
+    ));
+    out.push(Fact::new(
+        format!("{name}.trusted-proxies"),
+        if trusted_proxies.is_empty() {
+            "(none)".to_string()
+        } else {
+            trusted_proxies.join(", ")
+        },
+    ));
 }
 
 /// One resolved event pattern.
