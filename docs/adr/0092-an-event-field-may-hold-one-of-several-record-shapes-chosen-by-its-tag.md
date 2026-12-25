@@ -11,7 +11,8 @@
   algorithm's parameter ("Decided while handing a union from one algorithm to another (2026-11-12)"); amended
   2026-12-08 by ADR 0213 (D9): two variants a fold spells alike are refused where the tag's enum is read, for
   every lane, so the refusals this record's lanes gave a union for "two variants of one spelling" are removed
-  and the rest of what a union refuses by name stands. Landed on
+  and the rest of what a union refuses by name stands; amended 2026-12-26: a read is typed and lowered where the
+  same expression proves its case ("Amendment (2026-12-26)"). Landed on
   `main` ("Landing order" numbers the steps):
   - step 1, the type and its document: f3786292f6 (the kind), 40d50d4506 (the type and its size), a1fcd00872 (the
     revision rule);
@@ -1552,6 +1553,25 @@ Held by `sce-build/tests/fixtures/union/algorithm_kind_corners.scxml`, whose tes
 `shape_kind`, two of them by one `||`, with no return after them, and `algorithm_kind_corners_missing.scxml`,
 which leaves `rect` and is refused, on every lane's `a_<lane>_algorithm_narrows_a_union_by_its_tag.rs` and the
 Interpreter's, and by the unit tests of `forge::algorithm_end` and `forge::narrowing`.
+
+## Amendment (2026-12-26): a read is typed and lowered where the same expression proves its case
+
+Section 6.1 item 2 admits `s.f` where the cases left each declare `f` with one type, and says that it is of that
+type; item 3 counts `&&`, `||` and `? :` among the constructs that narrow. The judge of the read kept both. Two
+later steps kept only the facts from outside the expression:
+
+1. **The type.** Inference, and every rule that asks what a path holds, read each operand in the context of the whole
+   expression. Of `s.kind === E.count && s.size > 3`, where two cases give `size` two types, the read had no type, so
+   a rule that needs one let the value through or refused it for having none. Each operand and each branch is now read
+   in the context the rest of the expression proves (`forge::expr::reading`), as the content of an `<if>` is.
+2. **The lowering.** A variant was spelled for the target before the union was read, and a test spelled so names no
+   case. The read was then refused by each lane that writes code, though the document had been accepted where it was
+   read. The variants are now spelled after the reads that ask what a test proves.
+
+Nothing is admitted that item 2 does not admit. What is refused more is a use the same read is already refused for in
+a block under the test, in the same words.
+
+Held by the unit tests of `forge::expr::reading`, the lowering for each of the seven targets among them.
 
 ## Consequences
 

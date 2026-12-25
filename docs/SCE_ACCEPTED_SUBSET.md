@@ -6744,7 +6744,9 @@ tests that hold there leave the subject `s` in cases that each declare the field
 with one type: `s.<tag> === E.v` (or `E.v === s.<tag>`) leaves `v` where it is true
 and every other case where it is false, `!==` the other way round, under the
 constructs and with the invalidations of an optional value above; where `a || b`
-is true, the cases either side leaves. Anywhere else the read is
+is true, the cases either side leaves. The read is of the type those cases declare,
+in the right operand of an `&&` or an `||` and in the branches of a `? :` as in a
+block under the test. Anywhere else the read is
 `expression/union-read-unproven`, placed at the read and naming the cases that
 declare the field and the test that proves one; a field no case declares is
 `expression/unknown-member`, naming the tag and every case's field. An element

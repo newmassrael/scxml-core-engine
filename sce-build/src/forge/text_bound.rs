@@ -44,6 +44,7 @@
 
 use std::ops::Range;
 
+use crate::forge::expr::reading::where_proven;
 use crate::forge::expr::{self, BinOp, ExprKind, Refusal, TypedExpr};
 use crate::forge::types::{InferredType, TypeCtx};
 use crate::forge::value_type::ValueType;
@@ -181,13 +182,16 @@ pub(crate) fn text_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     // A conditional is a choice of one of its branches, each judged by its own
     // type: its bound is the larger of theirs, whatever the inference makes of
     // the whole (two branches of different types meet at no one type).
+    // Each is bounded where the condition is true and false, which may prove the
+    // case of a union it is read from.
     if let ExprKind::Conditional {
+        condition,
         consequent,
         alternate,
-        ..
     } = &node.kind
     {
-        return text_bound(consequent, ctx).larger(text_bound(alternate, ctx));
+        return text_bound(consequent, &where_proven(condition, true, ctx))
+            .larger(text_bound(alternate, &where_proven(condition, false, ctx)));
     }
     // A number or a boolean is read as the text of its value, which is never
     // longer than the longest text of its type, whatever computes it.
@@ -422,12 +426,14 @@ pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBoun
     // A conditional is a byte string when both its branches are, each judged
     // by its own type, whatever the inference makes of the whole.
     if let ExprKind::Conditional {
+        condition,
         consequent,
         alternate,
-        ..
     } = &node.kind
     {
-        return byte_string_bound(consequent, ctx).larger(byte_string_bound(alternate, ctx));
+        return byte_string_bound(consequent, &where_proven(condition, true, ctx)).larger(
+            byte_string_bound(alternate, &where_proven(condition, false, ctx)),
+        );
     }
     if node.ty != InferredType::Bytes {
         return TextBound::Unbounded(Unbounded::at(

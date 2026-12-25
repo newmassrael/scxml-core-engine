@@ -2432,11 +2432,21 @@ impl<'a> TypeCtx<'a> {
     /// on the way is read over the cases [`TypeCtx::proven`] leaves it in
     /// (docs/adr/0092, section 6.1).
     pub fn value_of(&self, path: &str) -> Option<crate::forge::value_path::Place> {
+        self.value_where(path, &self.proven)
+    }
+
+    /// [`TypeCtx::value_of`] where `facts` hold in place of [`TypeCtx::proven`]: what a
+    /// pass that grows the facts itself as it walks an expression asks.
+    pub(crate) fn value_where(
+        &self,
+        path: &str,
+        facts: &crate::forge::narrowing::Facts,
+    ) -> Option<crate::forge::value_path::Place> {
         crate::forge::value_path::resolve_narrowed(
             self.value_scope,
             |name| self.values.get(name),
             path,
-            Some(&self.proven),
+            Some(facts),
         )
     }
 
