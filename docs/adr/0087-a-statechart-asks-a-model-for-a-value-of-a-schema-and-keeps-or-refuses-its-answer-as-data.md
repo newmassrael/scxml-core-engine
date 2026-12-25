@@ -45,6 +45,10 @@
   by schema, which writes a value of the schema as the JSON text the lift reads into a `string[N]`, or the refusal
   record; section 2.3 gains code 19, `notInLanguage`, a value the printer has no text for (a float that is not
   finite).
+- Amended 2026-12-25 ("Amendment (2026-12-25)", below): no runtime reads a JSON text past 64 containers, one inside
+  another, so a delivery applies a depth bound as a lift does (`tooDeep`, bound 64), a state no restore could read back
+  is not saved, and a type whose values nest past it is refused when it is generated. Sections 2.1 (items 4 and 5), 2.3
+  and 2.5 and the fifth consequence are to be read with it.
 - Amends:
   - ADR 0086 section 4.2: a refused delivery keeps its sentence, whose path that section calls a JSON Pointer; it is
     RFC 6901's reference tokens joined by `/` without the leading `/` the RFC requires. The sentence keeps that
@@ -483,7 +487,8 @@ section 4.3) and the Interpreter's `SceStatic`. The delivery lift is unchanged: 
 the same sentence, and the scenarios that compare sentences keep passing. Only the statement reads the new parts, and
 only the statement applies the depth bound: a delivery's later revision may carry a deeper value under a key this
 reader steps over (ADR 0044), and whether a delivery should be bounded by depth is a question for the delivery, left
-open here and recorded in "Consequences".
+open here and recorded in "Consequences". The amendment of 2026-12-25 answers it: a delivery is bounded too, by a number
+of the readers and not by its schema's depth.
 
 #### 2.6 Alternatives rejected
 
@@ -1234,7 +1239,7 @@ because the sections above do not settle it:
   because the readers are shared, for deliveries too.
 - The delivery lift keeps a reader without a depth bound for a delivery's text. Bounding it needs a rule that does not
   refuse a later revision's deeper field under a key an older reader steps over; it is recorded here and left to a
-  decision of its own.
+  decision of its own ("Amendment (2026-12-25)", below, is that decision).
 - Every committed generated tree changes once (two constants per schema unit, each as large as its type). The GBNF
   grammar of a schema with a large text bound is as large as that bound (open question 1), and is paid only by a
   machine that names that schema as an answer, or a host that asks `payload-schema` for it.
@@ -1316,3 +1321,124 @@ The owner accepted this ADR on 2026-11-04 ("accept"), with each open question an
      `App.fromNumber(LiftRefusalCode.toNumber(why.code))`, with no language change (section 6.1 item 2);
    - a call whose own deadline passed is retried within the attempt bound, which makes the overall deadline passing
      during a generation reachable (section 6.1 item 1 and its sample).
+
+## Amendment (2026-12-25): a JSON text is read to 64 containers, and a delivery past it is `tooDeep`
+
+### What was wrong
+
+A lift scans its text's brackets before it reads it (section 2.1, item 4). Nothing else did. A delivery, a session key,
+a journal position, a journal entry, a restored state, a checkpoint and the JSON of a CBOR record went to the reader as
+they were, and the reader descends one call per container. A body of 1 MiB of `[` is a stack's depth of calls, and
+dropping, copying, comparing or writing the value of such a text descends as well. Read in the code on 2026-12-25 (the
+Rust row was run as well), a delivery nested 100000 deep:
+
+| Runtime | The reader | The delivery |
+|---|---|---|
+| Rust | `json::parse`, one call per container | the process ends: a stack past its end aborts |
+| Kotlin | `Json.parse`, one call per container | `StackOverflowError` leaves the reader, which no caller takes for a refusal |
+| Swift | `parseJSON`, one call per container | the process ends |
+| Go | `encoding/json`'s tokens, one call of this runtime per container; its own limit of 10000 is of `Decode` | read, on a stack that grows to 1 GB; past that, the process ends |
+| Python | `json.loads`, whose recursion the interpreter limits | `RecursionError` leaves the reader |
+| C++, a typed payload | `EventPayloadScan`, which takes no call per container | read, and accepted where the container stands under an undeclared key |
+| C++, untyped data on Lua | `nlohmann::json`, iterative, then a copy that takes one call per container | the process ends for a text that closes them: 512 bytes a container in a release build, so 16384 of them on a thread of 8 MiB |
+| C++, untyped data on QuickJS | `JS_ParseJSON`, one call per container, which asks nothing of the stack | the process ends at 30840 containers on a thread of 8 MiB in a build without optimization (272 bytes each), and at 104857 in a release build (80 bytes each), so that one reads 100000 and is ended by a body of 1 MiB |
+| C11 | a walk that keeps no stack | read, in a time that is the depth times the length |
+| Interpreter | `JS_ParseJSON`, before the library sees the text | as C++ on QuickJS |
+
+The counts of the untyped C++ rows are computed, not run: the stack divided by the frame an x86-64 object of that
+function takes. A saved state was no better, but on C11, whose reader and writer stop at 64 and whose save then failed
+for a full buffer.
+
+### The rule
+
+1. **No runtime reads a JSON text past 64 containers, one inside another.** The reader refuses the 65th as it opens, so
+   no value deeper than that exists to be dropped, copied, compared or written, and no caller has a rule to remember.
+   RFC 8259 (section 9) lets a reader set the limit.
+2. **A delivery past it is refused whole**: `error.execution`, code `tooDeep` (3), its bound 64 and its pointer the
+   container's, held to the 256 bytes of the standard refusal's `path`. It is decided over the brackets alone, as a
+   lift's is (section 2.1, item 4), after an empty text and before every other refusal of a text (item 5), so one text
+   is one refusal on every runtime. `tests/json_text/payload_refusal.json` holds each reader to it.
+3. **Untyped data past it is no JSON** to any runtime, and `_event.data` is the text, its white space normalized, as for
+   any other text that is no JSON. `tests/ecmascript/event_data_readings.json` holds each script engine to it.
+4. **The number has one name.** `sce_rust_runtime::json::MAX_DEPTH` is it; the generator reads that constant
+   (`forge::json_depth::MAX_DEPTH`) and judges types by it. Every other runtime names its own
+   (`Json.MAX_DEPTH`, `jsonMaxDepth`, `JSONMaxDepth`, `JSON_MAX_DEPTH`, `JsonText::MAX_DEPTH`, `SCE_JSON_MAX_DEPTH`,
+   `JSON._MAX_DEPTH` of the shared Lua), held to it by the cases at the bound and one past it.
+
+The later revision's deeper field (section 2.5) is why the bound is the readers' and not the schema's. A receiver knows
+its own schema's depth and not that of the revision that sent the text; but the sender's schema was generated under rule
+6 below, so no field any revision declares nests past what every receiver reads, and nothing a sender can write by its
+type is refused by a receiver that steps over it.
+
+### Why 64
+
+- **C11 keeps one bit per container**: the writer of a saved state holds in a `uint64_t` whether the container at each
+  level has a member yet, so 64 is its limit, and a state one runtime saves is one every other restores. A larger number
+  would be one a state could be saved at and C11 could not read.
+- **It is below the limits of the libraries a text also meets**: `serde_json` stops at 128, which the mesh's messages
+  and a host feature's are read by, and `encoding/json` at 10000. So a value this bound admits is not refused by a
+  library it passes through, inside a message of that library's.
+- **It is far past the types**: a type nests one container for each list, record and union it is written of and two for
+  a map, so one of 63 is written by no hand.
+- **It costs little stack.** Measured on 2026-12-25 on x86-64, at the test profile's `opt-level = 1`: the reader before
+  this amendment spent 287 bytes of stack a container, so it read 7262 of them on a thread of 2 MiB and 3621 on one of
+  1 MiB, and ended the process (`SIGABRT`) at 200000 brackets on either. A bound of 64 is 18 KiB of that: the reader now
+  reads a text of 64 on a stack of 28 KiB, and refuses 200000 brackets on one of 256 KiB. The figure for wasm32, whose
+  stack is 1 MiB, is not measured; a reader there would have to spend 16 KiB a container to end it at 64.
+
+### What a saved state adds
+
+A value stands deeper where it is kept than where it arrived. Counted in containers, a value of a type that nests `d`:
+
+| Where it stands | Containers around it | Deepest `d` that is read back |
+|---|---|---|
+| a field of a delivery | the event's object | 63 |
+| a field of a fact in a page a journal read completes with | the completion's object, its `entries`, the entry and the `fact` | 60 |
+| a variable of a saved state | the state's object and its `variables` | 62 |
+| a variable of a session `s` sessions below the root | the same, and 3 for each: the parent's `invokes`, the child, its session | 62 - 3`s` |
+| a variable in a checkpoint's state | the checkpoint's object besides, read to 65 for it | as in the saved state |
+| a field of a delivery a test's trace holds | the trace's object, its list and the message besides, read to 67 for them | 63 |
+
+A set is one container in a saved state and a map two, an array of `[key, value]`; the state's own members (a waiting
+send, an event of the queue, whose data is a text) nest 5 at most. So **no one number does it**: a session that starts a
+session that starts a session has a depth only the run knows, and a value that a delivery carries may be read back at
+the root and not twenty sessions below it. What refuses it, and when:
+
+5. **A save refuses a state no restore would read.** The save judges the whole tree it is about to write, on every
+   runtime, and answers its state refusal while the machine still runs, with the sentence that says why. Twenty
+   sessions, each running inside the one before, are saved with a variable that nests 2 in the innermost, or nineteen
+   with a send waiting there; one more is refused.
+6. **A type that nests past the bound is refused when the document is read**, `validation/attribute-rule-violated` with
+   the count: a field of an event schema past 63, a statechart's variable past 62, a record a statechart imports or the
+   build derives for it (a journal page's is one) past 64 with its own object counted, and a record whose CBOR
+   description a runtime could not read. So no document compiles whose event can never be delivered, or whose variable
+   can never be restored at the root. A type that states its own depth is one more of these: the JSON value field of ADR
+   0163's amendment A4 is to be judged by the same constant and by the containers it stands in. An inductive type (ADR
+   0164), which no runtime lowers yet, is counted by its deepest tree, which its node bound and its depth decide.
+
+A C11 trace of a test (`docs/SCE_TEST_PROFILE.md`) is read to 64 in all and not to 67, since the writer that holds a
+trace to its canonical text has the 64 bits above: a value of 61 is its deepest, and one past it is refused by name.
+
+### Alternatives rejected
+
+- **A bound of each schema's depth, as a lift's.** It refuses the field a later revision added under a key an older
+  receiver steps over (ADR 0044), which is why section 2.5 left the question open.
+- **The guard at each caller.** It is what the lift had, and what every other caller lacked.
+- **An iterative reader with no bound.** The value it builds is still dropped, copied, compared and written by
+  recursion, in the languages' own code for some of them, and a state so deep is one other runtimes cannot read.
+- **A larger number, 128 or 256.** C11 would hold two or four words of bits for depths no type reaches, and a state
+  saved at 100 would be one the runtimes that stop at 64 cannot restore.
+- **A diagnostic code of its own for rule 6.** The rule is one an attribute's value breaks, with the count beside it, as
+  every other rule on what a `sce:type` may be.
+
+### What is not bounded
+
+- **An author's own `JSON.parse` on QuickJS and Rhino** is the script library's, one call per container with no question
+  to the stack: a document that parses a text it was sent parses it at that library's risk. On QuickJS a text past the
+  stack ends the process, at the counts of the table above on a thread of 8 MiB and at 13107 in a release build on the
+  1 MiB a thread of the JVM has. On Rhino it is a `StackOverflowError`, which is no `Exception`, so neither the engine
+  nor the generated code takes it for a failed expression: it leaves the machine in the middle of its macrostep and no
+  `error.execution` is raised. The Lua engines' `JSON.parse` is this repository's and stops at 64. Bounding the others
+  changes what a standard function answers to every ECMAScript document, on three engines, so it is left to a record of
+  its own.
+- **A value a script builds** is copied out of the script engine as deep as it is.

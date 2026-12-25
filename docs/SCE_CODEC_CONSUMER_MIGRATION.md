@@ -9332,10 +9332,22 @@ Landing: the commit that adds this section, Rust alone. No name and no signature
 
 Landing: the commits that hold this section's change, one for each runtime.
 
-- **A delivery that nests past 64 is refused whole.** An event's data whose text opens an object or an array inside 64
-  others is refused with `error.execution`, code `tooDeep` (3), the bound 64 and the pointer to the container, on every
-  runtime, a container under a key the schema does not declare included. Before, such a text was read, or ended the
-  process, by the runtime and its stack. A sender that nests so deep sends the inner value as a text of its own.
+- **A delivery that nests past 64 is refused whole**, on every runtime: an event's data whose text opens an object or an
+  array inside 64 others, a container under a key the schema does not declare included. Before, such a text was read, or
+  ended the process, by the runtime and its stack.
+- **What a machine does with one**: it takes no transition for the event and reads none of its data. A document with a
+  transition on `error.execution` takes that event in its place, as for any data its schema does not fit:
+  `_event.data.reason` is `payloadRefused` and `_event.data.detail` ends in `the event's data opens a container deeper
+  than the 64 levels a JSON text is read to` (on C11 the same without the number). A document with none stays where it
+  was, and nothing says why. The code `tooDeep` (3), the bound 64 and the pointer to the container are on the refusal a
+  host reads from the runtime itself (Rust `PayloadRefusal`), not in the event.
+- **Who is met by it**: a sender that carries a value of a shape no schema bounds, such as a tree under a key the
+  receiver steps over. It sends that value as a text of its own, in a `string[N]` field. A type a schema declares cannot
+  nest so deep (below). An event that waits in the external queue of a state an earlier build saved is judged when the
+  restored machine takes it, so it may be refused then. A text that nests past 64 and is not JSON either was refused as
+  `notJson` and is now `tooDeep`.
+- **A Rust pool keyed or positioned by a field** refuses a request whose data nests past 64 as it refuses data that is
+  no JSON, telling its sender `its data is nested deeper than the 64 levels a JSON text is read to`.
 - **Every reader of JSON in a runtime holds the same bound**: a saved state, a checkpoint, a journal page, a session
   key and a journal position. Rust `json::parse` answers `JsonError::TooDeep { bound }`, Kotlin `Json.parse` throws
   `Json.Error.TooDeep` and Swift `parseJSON` `JSONError.tooDeep(bound:)`: a `match`, `when` or `switch` over those
@@ -9353,5 +9365,6 @@ Landing: the commits that hold this section's change, one for each runtime.
   document generated before; no delivery or no saved state of it could be read now, so it is refused where it is
   written.
 - Untyped event data (a machine with a script engine) past the bound is no JSON to any runtime, so `_event.data` is the
-  text, its white space normalized, as for any other text that is no JSON. On the Lua engines an author's
-  `JSON.parse` reads by the same reader and answers nothing for such a text.
+  text, its white space normalized, as for any other text that is no JSON, and no error is raised: an expression that
+  reads a member of it finds none. On the Lua engines an author's `JSON.parse` reads by the same reader and answers
+  nothing for such a text. On QuickJS and Rhino an author's `JSON.parse` is the script library's, and is not bounded.

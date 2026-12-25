@@ -6916,7 +6916,9 @@ list and record a value of `R` holds inside another, 3 for a record of a list of
 records),
 decided over the text's brackets alone before the text is read as JSON, so neither the
 work nor the stack of a lift grows with what a text nests; then a text that is not one
-JSON object, as a delivery is refused. A `tooDeep` refusal names the container it
+JSON object, as a delivery is refused. A delivery is refused so too, by the depth any
+text is read to and not by its schema's ("The depth a text is read to", under
+"EventSchema kind"). A `tooDeep` refusal names the container it
 refused, by the index of each element and the name of each member it stands in, held
 to the bound of the refusal's `path` by whole tokens: the pointer stops before the first
 place it cannot write (a member with no name before its colon, a name that is no text,
@@ -13518,6 +13520,33 @@ either reading.
 engine exists whose reading this one would have to match, so the typed
 payload is the whole channel and neither the wire fill nor the lift is
 emitted.
+
+#### The depth a text is read to
+
+No runtime reads a JSON text past 64 containers, one inside another
+(docs/adr/0087, "Amendment (2026-12-25)"). A delivery that opens one more is refused
+whole, with `error.execution` in its place, whatever its schema declares and whatever
+key the container stands under: the refusal is `tooDeep`, its bound 64 and its pointer
+the container's, decided over the text's brackets before anything else the text is
+refused for but being empty (`tests/json_text/payload_refusal.json`). The event carries
+its sentence, as it carries that of every refused delivery, `payloadRefused` its reason. A machine with a
+script engine and no schema for the event reads such data as the text it is, as it reads
+any other text that is no JSON (`tests/ecmascript/event_data_readings.json`).
+
+So a document whose own types nest past it is refused where it is read, by the count,
+as `validation/attribute-rule-violated`: one container for each list, record and union
+a value stands in, one for a set, and two for a map, the array of its entries' pairs.
+
+- A field of an event schema nests at most 63, the event's object standing around it.
+- A variable of a statechart nests at most 62, the saved state's object and its
+  `variables` standing around it. An event schema a statechart imports is held to its
+  own rule there too.
+- A record a CBOR codec holds is read by a description of its type, which is a JSON text
+  the build writes, and is held to what that description nests to.
+
+A session that runs inside another is saved inside it, three containers deeper for each,
+to a depth no document says. A save whose text would nest past 64 is refused with the
+runtime's state refusal and the machine runs on, since no restore would read it.
 
 #### An event schema that grows — `sce:revision`, `sce:since`, `sce:default`
 

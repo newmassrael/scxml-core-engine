@@ -939,6 +939,34 @@ with its own engine's JSON parser:
 
 Do NOT write a new escaper; call the engine's writer above.
 
+### JSON Text Depth (One Bound)
+
+A JSON text is read to 64 containers, one inside another, by every reader of
+every runtime, and refused as the next one opens (docs/adr/0087, "Amendment
+(2026-12-25)"). The reader holds the bound, so no caller checks for it and no
+value deeper than it exists to be dropped, copied or written by recursion. The
+number is `sce_rust_runtime::json::MAX_DEPTH`, which the generator reads
+(`forge::json_depth`) to refuse a type whose values nest past it; each other
+runtime names its own, and the shared cases at the bound and one past it hold
+them to one:
+
+| Engine | Bound | Reader |
+|--------|-------|--------|
+| Rust | `json::MAX_DEPTH` | `json::parse`; `json::parse_around` for a text that stands inside another (a checkpoint, a trace) |
+| Kotlin | `Json.MAX_DEPTH` | `Json.parse` |
+| Swift | `jsonMaxDepth` | `parseJSON` |
+| Go | `JSONMaxDepth` | `ParseJSON`, `ParseJSONAround` |
+| Python | `JSON_MAX_DEPTH` | `parse_json`, `parse_json_around` |
+| C++ | `SCE::JsonText::MAX_DEPTH` | `Saved::parseJson`, `Saved::parseJsonAround`; `EventPayloadFields::decode` and `JsonUtils` scan before their library reads |
+| C11 | `SCE_JSON_MAX_DEPTH` (`sce/text.h`) | `sce_json_parse`, `sce_payload_decode` |
+| Interpreter | `JSON_MAX_DEPTH` (`sce_static.js`) | `parseText`, `dataTooDeep` |
+| Lua (all engines) | `JSON._MAX_DEPTH` | `JSON._parse_document` in `json_builtins.lua` |
+
+A library's own reader is asked nothing past the bound: a scan of the text's
+brackets (`lift_too_deep` and its siblings) comes first. The cases are in
+`tests/json_text/payload_refusal.json` for a delivery an event schema types and in
+`tests/ecmascript/event_data_readings.json` for one a script engine binds.
+
 ### JSON Number Text (Single Source of Truth)
 
 Amended by: ADR 0163 (D9 and D13; step 3 of its order of work): every Rust writer delegates to the one crate `sce-json-text`, which writes a `float32` from its own shortest digits (`write_f32`), as C11's `sce_number_text_float32` does; `tests/json_text/float32_text.json` holds the cases, and the payload writers move onto them in step 4.
