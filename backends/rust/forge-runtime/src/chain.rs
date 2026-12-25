@@ -648,11 +648,16 @@ impl KeptPlace for Infallible {
 /// It is data the site hands the walk beside the slots of its entries
 /// ([`Kept::keeping_bodies`]), of one type for the set. The walk reads none
 /// of it: the one body step of the set, out of line, looks for the entry's
-/// identity among the places before the codec of its body is chosen, so a
-/// chain that keeps no body holds a length of 0, its walk no test of it and
-/// its body step the one that finds no place.
+/// identity among the places before the codec of its body is chosen, so the
+/// walk of a chain that keeps no body holds no test of it and the body step
+/// the one that finds no place.
 pub struct KeptBodies<'n, P> {
-    places: &'n mut [(u64, P)],
+    /// The places, or none: the keep of a view that keeps no body of its
+    /// chain, which is most of them. None is one null word, stored with the
+    /// zeros of the keep around it, where an empty slice is an address and a
+    /// length that every such site writes (docs/adr/0225, D7, twelfth
+    /// amendment). The test of it is the body step's, once for each body.
+    places: Option<&'n mut [(u64, P)]>,
 }
 
 impl<'n, P> KeptBodies<'n, P> {
@@ -660,16 +665,16 @@ impl<'n, P> KeptBodies<'n, P> {
     /// place, which the caller makes none before the walk.
     #[inline]
     pub fn new(places: &'n mut [(u64, P)]) -> Self {
-        Self { places }
+        Self {
+            places: Some(places),
+        }
     }
 }
 
 impl<P> Default for KeptBodies<'_, P> {
     #[inline]
     fn default() -> Self {
-        Self {
-            places: Default::default(),
-        }
+        Self { places: None }
     }
 }
 
@@ -682,6 +687,7 @@ impl<P: KeptPlace> KeepsBodies for KeptBodies<'_, P> {
     /// the body by.
     fn place(&mut self, id: u64) -> Option<&mut P> {
         self.places
+            .as_deref_mut()?
             .iter_mut()
             .find_map(|(kept, place)| (*kept == id).then_some(place))
     }
@@ -7386,6 +7392,29 @@ mod tests {
         }
         assert_eq!(target.as_option(), Some(&2));
         assert!(empty.is_some());
+    }
+
+    /// docs/adr/0225, D7, twelfth amendment: the keep of a view that keeps no
+    /// body of its chain holds no place, as one of an empty slice does, and to
+    /// say so takes no word: every keep is an address and a length, so no frame
+    /// that holds one is larger by it.
+    ///
+    /// Turns red where a keep of no places answers one, or where telling it
+    /// apart takes a word of its own.
+    #[test]
+    fn a_keep_of_no_bodies_holds_no_place_and_takes_no_word_to_say_so() {
+        use core::mem::size_of;
+        assert_eq!(
+            size_of::<KeptBodies<'_, KeptView<'_>>>(),
+            size_of::<&mut [(u64, KeptView<'_>)]>()
+        );
+        assert!(KeptBodies::<KeptView<'_>>::default().place(1).is_none());
+        assert!(KeptBodies::<KeptView<'_>>::new(&mut []).place(1).is_none());
+        let mut target = Maybe::none();
+        let mut places = [(1, KeptView::Target(&mut target))];
+        let mut keep = KeptBodies::new(&mut places);
+        assert!(keep.place(1).is_some());
+        assert!(keep.place(2).is_none());
     }
 
     /// Two identities a view keeps the bodies of as views of one codec are

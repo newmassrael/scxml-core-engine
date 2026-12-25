@@ -46,7 +46,7 @@
   consumer, read off their listings part by part, and the parts of it that bought nothing taken back; the loop of a
   chain is held in place where its build names the chain, and no longer wherever its codec is hot).
 - Amended: 2026-12-26 (D7, twelfth amendment: the rest of that account's copies that stood at sites no build names; the
-  rank of an entry is read by one function out of line).
+  rank of an entry is read by one function out of line, and a keep of no bodies is one null word).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -1152,6 +1152,15 @@ not measured here.
   gives back one of the calls the amendment of 2026-12-20 removed, and a program that links that walk and no straight
   read had one copy before and has one now: it pays the call and gains no bytes. One function was chosen over two so
   that every program holds the count once, whichever walks it links. The instructions are not measured.
+- **A keep of no bodies is one null word.** The tenth amendment gave every keep the places its view keeps bodies in, a
+  slice, so a site whose view keeps none writes an empty one: an address that is not null and a length, 18 bytes of
+  code where the consumer's site had 35 for the whole keep, at each of 17. `KeptBodies` holds `Option` of the slice.
+  None is one word of zeros, which the compiler stores with the zeros of the keep beside it, and leaves the length
+  unwritten. The keep is as large as it was, so no frame grows, and its type is one for every view as it was. The body
+  step tests the address where it tested the length, once for each body a codec reads. What a site gives back is an
+  estimate off the listing, about 13 bytes, and built nowhere.
+- **The slots and the notes stay slices.** They would give back the same at each site that keeps no entry, and the walk
+  would test two addresses more for each entry its view keeps, which is the path the consumer counts.
 
 No verdict moves, and no byte a codec reads or writes.
 
@@ -1440,7 +1449,9 @@ No verdict moves, and no byte a codec reads or writes.
   each other where no MCU target is.
 - `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, twelfth amendment): the rank of an entry is read by one call
   of the one count, once for each entry, in the walk by a set and in the straight read out of line, and by none where
-  the site holds its walk in place (`a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place`).
+  the site holds its walk in place (`a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place`); and
+  a keep of no bodies finds no place and is no larger than one of some
+  (`a_keep_of_no_bodies_holds_no_place_and_takes_no_word_to_say_so`).
 
 ## Consequences
 
