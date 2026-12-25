@@ -255,7 +255,7 @@ done <<<"$GATED_REFS"
 if (( publishes )) && ! git diff --quiet HEAD --; then
     printf '\nERROR pre-push: the tracked tree differs from HEAD, so the gates would\n' >&2
     printf 'pre-push: judge edits this push does not publish:\n' >&2
-    git diff --name-only HEAD -- | sed 's/^/      /' >&2
+    git diff --name-only --no-renames HEAD -- | sed 's/^/      /' >&2
     tree_mismatch=1
 fi
 if (( tree_mismatch )); then
@@ -352,7 +352,8 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     else
         base="$remote_sha"
     fi
-    git diff --name-only "$base" "$local_sha" >>"$CHANGED_FILE"
+    # Both paths of a file the push moves, as the runner lists its range.
+    git diff --name-only --no-renames "$base" "$local_sha" >>"$CHANGED_FILE"
     RANGE_ARGS+=(--changed-in "${base}..${local_sha}")
 done <<<"$GATED_REFS"
 

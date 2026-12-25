@@ -2552,6 +2552,163 @@ fn a_path_that_only_resembles_a_declared_target_selects_nothing() {
     );
 }
 
+/// What git answers in a repository a test made, under an identity of its own.
+fn fixture_git(at: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(at)
+        .output()
+        .expect("git runs in the fixture");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed in the fixture: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A declared target moved elsewhere is a change to the casefile that names it,
+/// whether the move is committed or still staged.
+///
+/// Asked of the range the gate derives for itself, from the upstream to the
+/// working tree. git names a moved file by its new path alone unless it is told
+/// not to look for moves, and the casefile declares the path it left: its anchor
+/// is gone, and the round that would say so was the one not selected.
+#[test]
+fn a_declared_target_moved_elsewhere_selects_its_casefile() {
+    let dir = gate_fixture();
+    let corpus = casefiles();
+    let (casefile, target) = corpus
+        .iter()
+        .find_map(|casefile| {
+            declared_targets(casefile)
+                .into_iter()
+                .find(|target| {
+                    tree_of_target(target).is_none()
+                        && !a_tree_is_made_of(target)
+                        && !dir.path().join(target).exists()
+                })
+                .map(|target| (casefile, target))
+        })
+        .expect("a casefile declares a target the fixture does not hold yet");
+
+    let held = dir.path().join(&target);
+    fs::create_dir_all(held.parent().expect("a parent")).expect("create the target's directory");
+    fs::write(&held, "a text that is the same wherever it stands\n").expect("write the target");
+    fs::create_dir(dir.path().join("moved")).expect("create the directory it moves to");
+    fixture_git(dir.path(), &["add", "-A"]);
+    fixture_git(
+        dir.path(),
+        &["commit", "-q", "-m", "the target in its place"],
+    );
+    fixture_git(dir.path(), &["branch", "upstream"]);
+    fixture_git(dir.path(), &["branch", "-q", "--set-upstream-to=upstream"]);
+    fixture_git(dir.path(), &["mv", &target, "moved/elsewhere.txt"]);
+
+    for state in ["staged", "committed"] {
+        if state == "committed" {
+            fixture_git(dir.path(), &["commit", "-q", "-m", "the target moved"]);
+        }
+        let out = gate_shell()
+            .arg("scripts/gates/mutation-rounds.sh")
+            .current_dir(dir.path())
+            .env("SCE_MUTATION_ROUNDS_DRY_RUN", "1")
+            // A landing derives no range and runs the corpus.
+            .env_remove("SCE_GATE_LANDING")
+            .output()
+            .expect("run the gate");
+        let log = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            out.status.success(),
+            "the gate failed while choosing:\n{log}"
+        );
+        let chosen = report(&String::from_utf8_lossy(&out.stdout));
+        assert!(
+            chosen.contains_key(casefile),
+            "⚠ `{target}` was moved ({state}), and `{casefile}`, which edits it, \
+             was not selected: the change was listed by the file's new path \
+             alone. Chosen: {chosen:?}\n{log}"
+        );
+        assert!(
+            chosen.len() < corpus.len(),
+            "the gate resolved no range and ran the corpus, so this measured no \
+             selection:\n{log}"
+        );
+    }
+}
+
+/// The lane's own listing of a change, which it hands the gate, names both
+/// paths of a file that moved.
+///
+/// The step is executed as the workflow spells it, with the values of a pull
+/// request: a gate that reads the set rightly selects nothing for a path the
+/// lane left out of it.
+#[test]
+fn the_lane_lists_both_paths_of_a_file_that_moved() {
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("read the mutation-rounds workflow");
+    let dir = tempdir().expect("tempdir");
+    fixture_git(dir.path(), &["init", "-q"]);
+    fs::create_dir(dir.path().join("left")).expect("create the directory it leaves");
+    fs::create_dir(dir.path().join("came")).expect("create the directory it comes to");
+    fs::write(
+        dir.path().join("left/place.txt"),
+        "a text that is the same wherever it stands\n",
+    )
+    .expect("write the file");
+    fixture_git(dir.path(), &["add", "-A"]);
+    fixture_git(dir.path(), &["commit", "-q", "-m", "a file in its place"]);
+    let base = fixture_git(dir.path(), &["rev-parse", "HEAD"]);
+    fixture_git(dir.path(), &["mv", "left/place.txt", "came/place.txt"]);
+    fixture_git(dir.path(), &["commit", "-q", "-m", "the file moved"]);
+    let tip = fixture_git(dir.path(), &["rev-parse", "HEAD"]);
+
+    let script = [
+        ("github.event_name", "pull_request"),
+        ("github.event.pull_request.base.sha", base.as_str()),
+        ("github.sha", tip.as_str()),
+        ("github.repository", "unused"),
+        ("github.ref_name", "unused"),
+        ("github.event.before", "unused"),
+    ]
+    .iter()
+    .fold(run_body(&workflow, "changed"), |script, (name, value)| {
+        script.replace(&format!("${{{{ {name} }}}}"), value)
+    });
+    assert!(
+        !script.contains("${{"),
+        "⚠ the step reads a workflow expression this test gives no value, so it \
+         would run another string than CI does:\n{script}"
+    );
+    let step = dir.path().join("step.sh");
+    fs::write(&step, script).expect("write the step script");
+    let github_output = dir.path().join("github_output");
+    fs::write(&github_output, "").expect("create the outputs file");
+    let out = gate_shell()
+        .arg("-e")
+        .arg(&step)
+        .current_dir(dir.path())
+        .env("GITHUB_OUTPUT", &github_output)
+        .output()
+        .expect("run the workflow's step");
+    assert!(
+        out.status.success(),
+        "the step failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listed = fs::read_to_string(dir.path().join("changed.txt"))
+        .expect("the step resolved the range and wrote the change set");
+    assert_eq!(
+        listed.lines().collect::<BTreeSet<_>>(),
+        BTreeSet::from(["left/place.txt", "came/place.txt"]),
+        "⚠ a file that moved is a change to the path it left as much as to the one \
+         it came to"
+    );
+}
+
 /// The one function in the Rust test harness that asserts the W3C BasicHTTP
 /// fixture server is reachable, and panics with instructions when it is not
 /// (`backends/rust/tests/src/harness.rs`). A test that calls it cannot pass

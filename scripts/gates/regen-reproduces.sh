@@ -201,7 +201,7 @@ if (( ${#UNPRODUCED[@]} > 0 )); then
     sce_gate_fail "${#UNPRODUCED[@]} committed generated file(s) are not produced by the regeneration procedure — commit their removal, or restore what produced them"
 fi
 
-CHANGED="$(cd "$WT" && git status --porcelain -- . | grep -v '^?? target/' || true)"
+CHANGED="$(cd "$WT" && git status --porcelain --no-renames -- . | grep -v '^?? target/' || true)"
 if [[ -n "$CHANGED" ]]; then
     printf '\n%s\n' "$CHANGED" >&2
     # What reproduces it: the declared tree each changed file is in,
@@ -210,7 +210,6 @@ if [[ -n "$CHANGED" ]]; then
     first=""
     while IFS= read -r line; do
         path="${line:3}"
-        path="${path##* -> }"
         if [[ -n "$path" ]]; then
             regen_changed+=(--changed "$path")
             first="${first:-$path}"

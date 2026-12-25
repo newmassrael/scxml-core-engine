@@ -65,6 +65,31 @@ edit("scripts/gates/mutation-rounds.sh",
      'if [[ "$target" == "$changed"* ]] \\')
 PY
 
+# ── A moved file is listed by its new path alone ───────────────────
+#
+# What git does unless it is told not to look for moves. The casefile names the
+# path the file left, which the set then does not hold, so the one push that took
+# a case's anchor away is the one that selects no round for it. The gate lists a
+# range and what is not committed yet, and the lane lists a range of its own.
+
+mutation_case "the gate lists a committed move by its new path alone" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     'git diff --name-only --no-renames "$base" HEAD',
+     'git diff --name-only "$base" HEAD')
+PY
+
+mutation_case "the gate lists a staged move as one line of two paths" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     "git status --porcelain --short --no-renames",
+     "git status --porcelain --short")
+PY
+
+mutation_case "the lane lists a move by its new path alone" <<'PY'
+edit(".github/workflows/mutation-rounds.yml",
+     'git diff --name-only --no-renames "$base"',
+     'git diff --name-only "$base"')
+PY
+
 # ── Everything is selected regardless of the change set ────────────
 #
 # The shape the gate had before its change set reached it: correct, and

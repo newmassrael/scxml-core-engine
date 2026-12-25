@@ -283,7 +283,9 @@ jobs:
         # the gate answers that by running the corpus rather than nothing.
         if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
            && git cat-file -e "$base^{commit}" 2>/dev/null; then
-          git diff --name-only "$base" "${{ github.sha }}" > changed.txt
+          # Both paths of a file that moved, as `scripts/gate` lists a range: a
+          # target moved away is a change to the casefile that names it.
+          git diff --name-only --no-renames "$base" "${{ github.sha }}" > changed.txt
           echo "changed=$(wc -l < changed.txt)" >> "$GITHUB_OUTPUT"
           echo "file=changed.txt" >> "$GITHUB_OUTPUT"
         else

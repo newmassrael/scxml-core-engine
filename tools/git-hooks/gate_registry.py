@@ -4863,6 +4863,40 @@ def hosted_only(repo_root: Path, selected) -> list[str]:
                      - drop_hosted_only(selected, fleet_platforms(repo_root)))
 
 
+# ── A change is listed by both names of a file it moves ───────────
+#
+# git names a file a change moves by its new path alone unless it is told not to
+# look for moves (`diff.renames` is on by default). A listing made so leaves out
+# the path the file went away from, and the gate whose trigger holds that path is
+# not selected: what it judges has lost a file, and nothing asks it. Until
+# 2026-12-26 the runner (`--changed-in`), the push hook and the lane that runs
+# the mutation rounds each listed a change that way.
+#
+# So a `git diff` that lists paths (`--name-only`, `--name-status`) in a hook, a
+# script or a workflow says `--no-renames`. Two kinds need not, since a move
+# changes nothing of their answer: one whose `--diff-filter` leaves deletions out,
+# which asks for files that are there to be read, and one asked about a single
+# file by name after `--`. `a-change-is-listed-by-both-names-of-a-moved-file` in
+# the self-test holds it, reading each line with its continuations.
+CHANGE_LISTING_ROOTS = (".github/", "scripts/", "tools/git-hooks/")
+CHANGE_LISTING = re.compile(r"\bdiff\b([^|;&<>`]*--name-(?:only|status)\b[^|;&<>`]*)")
+
+
+def change_listings(text: str) -> list[tuple[str, bool]]:
+    """Each listing of changed paths the text of a hook, a script or a workflow
+    makes with `git diff`, and whether a move leaves its answer whole."""
+    listed = []
+    for asked in (asked for line in text.replace("\\\n", " ").splitlines()
+                  if not line.lstrip().startswith("#")
+                  for asked in CHANGE_LISTING.findall(line)):
+        kept = re.search(r"--diff-filter=(\w+)", asked)
+        listed.append((" ".join(asked.split()),
+                       "--no-renames" in asked
+                       or kept is not None and "D" not in kept.group(1)
+                       or re.search(r'\s-- "\$\w+"', asked) is not None))
+    return listed
+
+
 def ci_owed(repo_root: Path, changed: list[str]) -> list[str]:
     """The gates this change reaches that only CI will run.
 
@@ -18212,6 +18246,51 @@ def self_test(repo_root: Path) -> int:
         if found != wanted:
             failures.append(f"{submitted}: a change of {changed} asks {found}, not "
                             f"{wanted}")
+
+    # a-change-is-listed-by-both-names-of-a-moved-file ("A change is listed by
+    # both names of a file it moves" above). Over the tree, where the listings
+    # gates are selected by must be among those read; then over lines of its own.
+    # This file is not read: it lists no change, and the lines below are texts.
+    cases += 1
+    listings = "a-change-is-listed-by-both-names-of-a-moved-file"
+    listing_files = {}
+    for path in tracked_paths(repo_root):
+        if path.startswith(CHANGE_LISTING_ROOTS) \
+                and path != "tools/git-hooks/gate_registry.py" \
+                and (repo_root / path).is_file():
+            found = change_listings((repo_root / path).read_text(
+                encoding="utf-8", errors="replace"))
+            if found:
+                listing_files[path] = found
+    for path, found in sorted(listing_files.items()):
+        failures.extend(
+            f"{listings}: {path} lists a change with `git diff {asked}`, which names "
+            f"a moved file by its new path alone, so what reads the path it left is "
+            f"not asked: say --no-renames" for asked, whole in found if not whole)
+    for selector in ("scripts/gate", "tools/git-hooks/pre-push",
+                     "tools/git-hooks/submission_gates.py",
+                     ".github/workflows/mutation-rounds.yml",
+                     "scripts/gates/mutation-rounds.sh"):
+        if selector not in listing_files:
+            failures.append(f"{listings}: no listing of a change was read in "
+                            f"{selector}, which selects by one")
+    for line, wanted in (
+            ('git diff --name-only "$a" "$b" >>"$file"', [False]),
+            ('git diff --name-only --no-renames "$a" "$b" >>"$file"', [True]),
+            ('git diff --name-only \\\n    --no-renames "$a"', [True]),
+            ('git("diff", "--name-status", *over)', [False]),
+            ("git diff --cached --name-only --diff-filter=ACMR", [True]),
+            ("git diff --cached --name-only --diff-filter=ACMRD", [False]),
+            ('git diff --name-only "$range" -- "$GUIDE"', [True]),
+            ("git diff --name-only HEAD -- '*.rs'", [False]),
+            ("git diff --name-only | sort; git diff --name-only --no-renames",
+             [False, True]),
+            ("git diff --quiet HEAD\ngit diff --name-only HEAD", [False]),
+            ("# git diff --name-only", []), ("git diff --quiet HEAD --", []),
+            ("git ls-tree --name-only HEAD", [])):
+        found = [whole for _, whole in change_listings(line)]
+        if found != wanted:
+            failures.append(f"{listings}: {line!r} was read as {found}, not {wanted}")
 
     if failures:
         return print_self_test_failures(failures)

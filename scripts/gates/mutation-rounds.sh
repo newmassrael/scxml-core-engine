@@ -330,7 +330,9 @@ else
          && [[ -n "$base" ]]; then
         reason="declared target changed since $(git rev-parse --short "$base")"
         mapfile -t CHANGED < <(
-            { git diff --name-only "$base" HEAD; git status --porcelain --short | cut -c4-; } | sort -u
+            # Both paths of a file that moved: a casefile names the one it left.
+            { git diff --name-only --no-renames "$base" HEAD
+              git status --porcelain --short --no-renames | cut -c4-; } | sort -u
         )
     else
         # No range resolves — pre-push answers this condition by running

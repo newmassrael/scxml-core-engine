@@ -241,7 +241,7 @@ A casefile whose declaration cannot be read is one this stage cannot place."
     (( ${#selected[@]} )) || sce_gate_judged "no staged file is one a mutation case quotes"
 
     # The bytes the check reads, where they are not the bytes being committed.
-    mapfile -t unstaged < <(git diff --name-only)
+    mapfile -t unstaged < <(git diff --name-only --no-renames)
     differ=()
     for path in ${unstaged[@]+"${unstaged[@]}"}; do
         for casefile in "${selected[@]}"; do

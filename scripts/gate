@@ -399,7 +399,10 @@ if (( ${#RANGES[@]} )); then
             ids+=("$id")
         done
         RANGES[at]="${ids[0]}..${ids[1]}"
-        git diff --name-only "${ids[@]}" >>"$CHANGED_FILE"
+        # A file the range moves is named by both its paths: the gate whose
+        # trigger holds the one it left has lost a file it judges ("A change
+        # is listed by both names of a file it moves" in the registry).
+        git diff --name-only --no-renames "${ids[@]}" >>"$CHANGED_FILE"
     done
     sort -u "$CHANGED_FILE" -o "$CHANGED_FILE"
     printf 'gate: %s changed path(s) in %s\n' \

@@ -76,6 +76,11 @@
 #  64. a push that is no item asks none of them, and says nothing of them
 #  65. nor does an item bx does not describe, which every gate its change reaches is run for
 #
+# A file a push moves is a change to the gate whose trigger it left:
+#  66. the runner plans that gate for the range, and the one whose trigger it came to (scripts/gate
+#      itself, over the fixture's gates)
+#  67. and the hook names the one hosted CI runs for it
+#
 # Usage: tools/git-hooks/test-prepush-gates.sh   (no network, no build; a few seconds)
 
 set -euo pipefail
@@ -484,6 +489,75 @@ fixture_git mv words/moved.md other/moved.md
 commit_semantics "a text moved out of what a gate reads"
 submitted_case "54 a file moved out of what a gate reads asks that gate" 1 "runner --unit words" \
     "$COMMITTED" - PREPUSH_TEST_UNITS="words=1"
+# ── A file a push moves is a change to what it left ─────────────────────────────────────────────
+#
+# `words` and `audited`, which hosted CI alone runs, read `words/**`, and the push moves a file out of
+# it to a path `tables` reads, since a path no gate reads would select every gate. 66 asks the runner of this checkout for its plan, in a clone of the fixture: the registry there is
+# this checkout's too, less its self-test, which is of the tree's own gates and not of the fixture's. 66
+# turns red on a runner that lists the range as git does by default, the moved file by its new path
+# alone, and 67 on a hook that does.
+cat >"$REPO/tools/git-hooks/gates/audited.py" <<'PY'
+{
+    "workflows": ["audited.yml"],
+    "summary": "a gate of the fixture that hosted CI alone runs",
+    "cost_s": 1,
+    "ci_only": "of the fixture",
+    "commits": [],
+    "peak_gb": 1,
+    "parallelism": PARALLELISM_SCRIPT,
+}
+PY
+mkdir -p "$REPO/.github/workflows"
+cat >"$REPO/.github/workflows/audited.yml" <<'YAML'
+name: audited
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'words/**'
+jobs: {}
+YAML
+printf 'a text that is the same wherever it stands\n' >"$REPO/words/left.md"
+commit_semantics "a gate hosted CI runs, and a text it reads"
+HELD="$COMMITTED"
+fixture_git mv words/left.md other/left.txt
+commit_semantics "the text moved out of what both gates read"
+RUNNER_AT="$WORK/runner"
+git clone -q "$REPO" "$RUNNER_AT"
+cp "$HERE/../../scripts/gate" "$RUNNER_AT/scripts/gate"
+cp -R "$HERE/../../scripts/lib" "$RUNNER_AT/scripts/lib"
+cp "$HERE/../../rust-toolchain.toml" "$RUNNER_AT/"
+mv "$RUNNER_AT/tools/git-hooks/gate_registry.py" "$RUNNER_AT/tools/git-hooks/registry_itself.py"
+cat >"$RUNNER_AT/tools/git-hooks/gate_registry.py" <<'PY'
+import sys
+
+if "--self-test" in sys.argv:
+    sys.exit(0)
+import registry_itself
+
+sys.exit(registry_itself.main())
+PY
+planned=0
+(cd "$RUNNER_AT" && bash scripts/gate --plan --changed-in "$HELD..$COMMITTED") \
+    >"$WORK/plan.out" 2>"$WORK/plan.err" || planned=$?
+if [[ "$planned" == 0 ]] && grep -q -e '--unit", "words"' "$WORK/plan.out" \
+    && grep -q -e '--unit", "tables"' "$WORK/plan.out" \
+    && ! grep -q 'running every gate' "$WORK/plan.err"; then
+    pass "66 a file moved from one gate's trigger to another's selects both"
+else
+    fail "66 a file moved from one gate's trigger to another's selects both" \
+        "the runner ended $planned; its plan and its words:"
+    sed 's/^/      /' "$WORK/plan.out" "$WORK/plan.err"
+fi
+hook_case "67 a push that moves the file is handed the range" 0 "runner --changed-in $HELD..$COMMITTED" \
+    "refs/heads/unread $COMMITTED refs/heads/unread $HELD"
+if grep -Eq '^ +audited +audited\.yml$' "$WORK/hook.out"; then
+    pass "67 and names the gate hosted CI runs for what it left"
+else
+    fail "67 and names the gate hosted CI runs for what it left" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
+
 printf '{\n' >"$REPO/tools/git-hooks/gates/words.py"
 commit_semantics "an entry nothing can read"
 submitted_case "63 a registry that cannot be read is said and refuses nothing" 0 "" "$COMMITTED" \
