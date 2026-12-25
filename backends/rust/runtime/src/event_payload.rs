@@ -708,6 +708,14 @@ impl PayloadFields {
                 format!("the event's data is {}", JsonError::TooDeep { bound }),
             )
             .with_bound(bound),
+            // No event's data is read to a count of values ([`crate::json::parse`] keeps
+            // every one), so this is what one read so would be refused for.
+            JsonError::TooMany { bound } => PayloadRefusal::new(
+                RefusalCode::TooMany,
+                "",
+                format!("the event's data holds {}", JsonError::TooMany { bound }),
+            )
+            .with_bound(bound),
         })?;
         let Value::Object(fields) = value else {
             unreachable!("a text that starts with '{{' and parses is an object")

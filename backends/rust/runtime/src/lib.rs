@@ -584,6 +584,10 @@ pub mod invoke;
 #[cfg(feature = "std")]
 pub mod json;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+// `std` only, like the reader and the writer it stands on.
+#[cfg(feature = "std")]
+pub mod json_nodes;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 // No allocator and no `std`: a bare-metal host makes the value in a workspace it lends.
 pub mod json_object;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.

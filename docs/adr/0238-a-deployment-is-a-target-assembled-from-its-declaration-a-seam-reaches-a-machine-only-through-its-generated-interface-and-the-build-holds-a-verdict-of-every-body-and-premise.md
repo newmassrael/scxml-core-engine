@@ -483,7 +483,11 @@ documents that it sends.
          provisioning:
            source: sce:std/scim/provider.scxml
            sessions: { key_from: none, idle_ms: 600000 }
-           config: { issuer: "https://login.example/tenant", subject: external_id, group_key: external_id }
+           config:
+             address: "https://identity.example/scim/v2"
+             issuer: "https://login.example/tenant"
+             subject: external_id
+             group_key: external_id
            limits: { scim_accounts: 16384, scim_groups: 4096, scim_group_members: 16384, scim_memberships: 262144 }
            bindings:
              "#requester":
@@ -504,12 +508,17 @@ documents that it sends.
    - It refuses by itself what no document can judge, with an empty body: a target outside the path (`404`), a request
      without a valid token (`401` with `WWW-Authenticate`), a body past `max_body_bytes` (`413`) or too slow (`408`), a
      rate passed (`429`), and a server that is stopping or whose store does not answer (`503`), the last two with
-     `Retry-After`.
+     `Retry-After`. A request line or a header past the bound its field has in the record below is refused so too
+     (`414`, `431`, `501` for a method); a body past its own is told to the machine (item 3).
    - Every other request is one request of the machine, `service.request.http`, whose record is
-     `sce:std/http/request.scxml`: the method as sent, the segments of the path below `path` and the parameters of the
-     query, both percent-decoded, the entity tags of `If-Match` and `If-None-Match`, the media type, the moment the
+     `sce:std/http/http_request.scxml`: the method as sent, the segments of the path below `path` and the parameters of
+     the query, both percent-decoded, the entity tags of `If-Match` and `If-None-Match`, the media type, the moment the
      server took it, and the body (item 3). The machine answers `service.response.http` with
-     `sce:std/http/answer.scxml`: the status, the entity tag, the location, the media type and the body.
+     `sce:std/http/http_answer.scxml`: the status, the entity tag, the location, the media type and the body. An answer
+     no HTTP message can say is not sent: the client gets `500` and the host is told.
+   - The door writes no address. It knows only what a client or a proxy says the server is called, so the address a
+     client reaches the endpoint by, which `Location` and `meta.location` begin with, is a configuration value of the
+     protocol's document.
    - The client is answered once the write that holds the run is durable, never before (SCE_MESH.md section 10.11), so a
      client that has an answer has what it says. A write the store refused, a session past its inbox and a machine that
      answered nothing within `answer_ms` are `503`. After such a `503` the client does not know whether its request was
@@ -522,12 +531,12 @@ documents that it sends.
    say shows three things it cannot: a member's name may be no identifier (`$ref`, an extension's URN, `name.givenName`
    as one name), the value of a `PATCH` operation is any JSON value, and an attribute is named at run time, by a path in
    a `PATCH` and in a filter. RFC 7643 itself describes a resource as attributes named by paths under a schema that is
-   data. So a body is `list<record:JsonNode>`, `sce:std/json/node.scxml`: each value of the text, an object or a list
-   before what it holds, with its path from the root (member names as they stand, places of a list as decimal digits),
-   its kind and, for a scalar, its text. The two directions are one bijection with the text up to white space, escapes
-   and the spelling of a number, which is held as written; a name given twice in one object is refused. The door reads
-   and writes it with the runtime's JSON reader and writer, so no document holds a scanner of JSON. A body that is no
-   JSON, is deeper than 16 or has more nodes than `http_body_nodes` is told to the machine as such, in the request's
+   data. So a body is `list<record:JsonNode>`, `sce:std/json/json_node.scxml`: each value of the text, an object or a
+   list before what it holds, with its path from the root (member names as they stand, places of a list as decimal
+   digits), its kind and, for a scalar, its text. The two directions are one bijection with the text up to white space,
+   escapes and the spelling of a number, which is held as written; a name given twice in one object is refused. The door
+   reads and writes it with the runtime's JSON reader and writer, so no document holds a scanner of JSON. A body that is
+   no JSON, is deeper than 16 or has more nodes than `http_body_nodes` is told to the machine as such, in the request's
    `body_read`, and the protocol says how it refuses it.
 
    This is not a tree handed to logic, which ADR 0163 D11 rules out: it is a bounded list of typed rows, walked by

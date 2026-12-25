@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/http/http_answer.scxml - the answer to a request of an `http_api`
+  binding (sce:std/http/http_request.scxml). The door sends it once the write
+  that holds the run that said it is durable, and never before (SCE_MESH.md
+  section 10.11).
+
+  - `status`: 200 to 599;
+  - `entity_tag`: the `ETag` header, as it stands in it (`W/"7"`);
+  - `location`: the `Location` header, as it stands in it. The address a client
+    reaches the machine by is the document's to know, from its configuration:
+    the door knows only what a client or a proxy says it is;
+  - `media_type`: the `Content-Type` header, which an answer with a body has;
+  - `body`: the values of the JSON text that is its body
+    (sce:std/json/json_node.scxml), empty for an answer without one, as one of
+    `204` and `304` is.
+
+  An answer no HTTP message can say - another status, a field that is no value
+  of its header, a body under `204`, a list of nodes that is no text's - is not
+  sent: the client is answered `500` and the host is told.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="http_answer"
+       sce:event-name="service.response.http">
+  <sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>
+  <datamodel>
+    <data id="status" sce:type="uint16" sce:direction="in"/>
+    <data id="entity_tag" sce:type="optional&lt;string[http_tag=128]&gt;" sce:direction="in"/>
+    <data id="location" sce:type="optional&lt;string[http_location=1024]&gt;" sce:direction="in"/>
+    <data id="media_type" sce:type="optional&lt;string[128]&gt;" sce:direction="in"/>
+    <data id="body" sce:type="list&lt;record:JsonNode&gt;[http_answer_nodes=16384]" sce:direction="in"/>
+  </datamodel>
+</scxml>
