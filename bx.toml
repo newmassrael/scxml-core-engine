@@ -2503,15 +2503,15 @@ outputs = [
 # architecture, which a kept verdict needs (RFC 0020, section 4.3); a set that
 # left it false would let units ask for `cache` with nothing checking that.
 #
-# `fail_fast` is left off, where the runner stops at its first red. The runner
-# ran one gate after another on one machine, so every gate after a red was time
-# the developer waited for and learned nothing from. Here units run on several
-# machines at once and a red does not hold the others up, so a push learns every
-# red it has in one round. bx names each unit it did not finish as not measured,
-# so nothing that did not run reads as passed.
+# `fail_fast`: after a red no further unit starts; one that runs ends as it would. A candidate with a red
+# cannot land, and a unit that has not started may wait long for a machine: item 1032 (2026-12-26) held an
+# 8 s gate's red while its last unit waited 41 minutes for memory, and came back 53 minutes into its
+# judgment. The price is that a round no longer names every red it could have found. bx names each unit it
+# did not finish as not measured, so nothing that did not run reads as passed.
 [checks.prepush]
 plan  = ["bash", "scripts/gate", "--plan", "--all"]
 cache = true
+fail_fast = true
 
 # The landing queue (bx RFC 0024): `bx --land` submits a commit, and the
 # integrator rebases it onto main and judges it with tools/git-hooks/pre-push,
