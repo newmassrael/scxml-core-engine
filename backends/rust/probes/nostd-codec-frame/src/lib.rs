@@ -1244,8 +1244,8 @@ walks_decode!(
 
 /// The tables of the set of the one chain below, as the module of a set's
 /// shared bodies states its own: the scan of a chain that ends on its entry's
-/// flag; the admission of the one identity 0x4F, a mandatory one whose entry
-/// holds its body by a length, the encoding 0b11 reserved, its body read by the
+/// flag; the admission of the one identity 0x4F, its mandatory mark (bit 4)
+/// clear, whose entry holds its body by a length, the encoding 0b11 reserved, its body read by the
 /// codec the set numbers for [`STAMP_AT`]; and the one slot its view keeps
 /// that entry in.
 pub struct SoleChains;
