@@ -14,7 +14,7 @@
 use sce_portable_bytes::ListStorage;
 
 use super::{
-    log_lift, scan_too_deep, PayloadFields, PayloadRecord, PayloadRefusal, PayloadValue,
+    log_lift, scan_too_deep, text_end, PayloadFields, PayloadRecord, PayloadRefusal, PayloadValue,
     RefusalCode, ScanLevel, DELIVERY_PATH_BOUND,
 };
 use crate::json::{Value, MAX_DEPTH};
@@ -27,6 +27,16 @@ pub enum Way {
     Member(&'static str),
     /// Each element of an array.
     Each,
+    /// The object the way stands at, where it is a union of this case: its member `tag` holds
+    /// the text `variant`. It is no container of its own: a case's fields lie beside the tag.
+    /// Two cases may each hold a field of one name, of two types, so the tag alone says which
+    /// depth the part under that name is held to, wherever in the object it is written.
+    Case {
+        /// The name the union's tag is written under.
+        tag: &'static str,
+        /// The variant the case is for.
+        variant: &'static str,
+    },
 }
 
 /// Where a value of a schema holds a `json_object`, and the levels its type declares, which the
@@ -41,30 +51,86 @@ pub struct JsonPlace {
 
 /// The most containers that may stand open in the part a container about to open starts, and the
 /// bound that part has, where the container stands at one of `places`; `open` is what it stands
-/// in.
-pub(super) fn depth_here(places: &[JsonPlace], open: &[ScanLevel<'_>]) -> Option<(usize, usize)> {
-    places
+/// in, containers of `text`.
+pub(super) fn depth_here<'t>(
+    places: &[JsonPlace],
+    text: &'t str,
+    open: &mut [ScanLevel<'t>],
+) -> Option<(usize, usize)> {
+    let place = places
         .iter()
-        .find(|place| leads_here(place.way, open))
-        .map(|place| {
-            let depth = place.depth as usize;
-            (open.len() + depth, depth)
-        })
+        .find(|place| leads_here(place.way, open) && cases_hold(place.way, text, open))?;
+    let depth = place.depth as usize;
+    Some((open.len() + depth, depth))
 }
 
-/// Whether `way` is the way `open` stands on.
+/// Whether `way` is the way `open` stands on, whatever the cases of the unions on it.
 fn leads_here(way: &[Way], open: &[ScanLevel<'_>]) -> bool {
-    way.len() == open.len()
-        && way.iter().zip(open).all(|(step, level)| match step {
-            Way::Each => level.array,
-            Way::Member(name) => {
-                !level.array
-                    && matches!(
-                        level.member.map(crate::json::parse),
-                        Some(Ok(Value::Text(said))) if said == *name
-                    )
+    let mut levels = open.iter();
+    way.iter().all(|step| match step {
+        Way::Case { .. } => true,
+        Way::Each => levels.next().is_some_and(|level| level.array),
+        Way::Member(name) => levels
+            .next()
+            .is_some_and(|level| !level.array && says(level.member, name)),
+    }) && levels.next().is_none()
+}
+
+/// Whether each union on `way`, which leads to where `open` stands, is of the case it names.
+fn cases_hold<'t>(way: &[Way], text: &'t str, open: &mut [ScanLevel<'t>]) -> bool {
+    let mut levels = open.iter_mut().peekable();
+    way.iter().all(|step| match step {
+        Way::Member(_) | Way::Each => levels.next().is_some(),
+        Way::Case { tag, variant } => levels.peek_mut().is_some_and(|level| {
+            let inside = level.inside;
+            let said = *level.tag.get_or_insert_with(|| tag_of(text, inside, tag));
+            says(said, variant)
+        }),
+    })
+}
+
+/// Whether `written`, the text of a JSON string as it stands with its quotes, says `said`. A
+/// text longer than any spelling of `said` is not read: a container is asked for at each one
+/// opened, and a name as long as the whole text would be read again at every one.
+fn says(written: Option<&str>, said: &str) -> bool {
+    // The longest spelling writes each byte as one escape of six.
+    let longest = 2 + 6 * said.len();
+    written.is_some_and(|written| {
+        written.len() <= longest
+            && matches!(crate::json::parse(written), Ok(Value::Text(text)) if text == said)
+    })
+}
+
+/// The string the member `tag` holds of the object of `text` whose inside starts at `inside`, as
+/// it is written; `None` where the object has no such member, or one that is no string, which the
+/// reader of the union refuses.
+fn tag_of<'t>(text: &'t str, inside: usize, tag: &str) -> Option<&'t str> {
+    let bytes = text.as_bytes();
+    let (mut last, mut member) = (None, None);
+    let mut within = 0usize;
+    let mut at = inside;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                let start = at;
+                at = text_end(bytes, start)?;
+                if within == 0 {
+                    let written = &text[start..=at];
+                    if says(member, tag) {
+                        return Some(written);
+                    }
+                    last = Some(written);
+                }
             }
-        })
+            b':' if within == 0 => member = last.take(),
+            b',' if within == 0 => (last, member) = (None, None),
+            b'{' | b'[' => within += 1,
+            b'}' | b']' => within = within.checked_sub(1)?,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 /// Hold a delivery's `data` to the depths of the JSON values it carries, before it is read: the

@@ -526,6 +526,9 @@ pub fn json_nests_too_deep(text: &str) -> bool {
 /// the walk [`lift_too_deep`] describes. The container at one of `places`, and
 /// every one inside it, is held to the depth of that place instead, counted from
 /// the container itself ([`JsonPlace`]).
+///
+/// The work is linear in `text`: an object that holds a union's case is read for
+/// its tag once.
 fn scan_too_deep(
     text: &str,
     depth: usize,
@@ -539,13 +542,7 @@ fn scan_too_deep(
         match bytes[at] {
             b'"' => {
                 let start = at;
-                at += 1;
-                while at < bytes.len() && bytes[at] != b'"' {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-                if at >= bytes.len() {
-                    return None;
-                }
+                at = text_end(bytes, start)?;
                 if let Some(level) = open.last_mut() {
                     level.last_text = Some(&text[start..=at]);
                 }
@@ -567,7 +564,7 @@ fn scan_too_deep(
                     Some(ScanLevel {
                         held: Some(held), ..
                     }) => Some(*held),
-                    _ => json_object::depth_here(places, &open),
+                    _ => json_object::depth_here(places, text, &mut open),
                 };
                 let (most, bound) = held.unwrap_or((depth, depth));
                 if open.len() >= most {
@@ -575,6 +572,8 @@ fn scan_too_deep(
                 }
                 open.push(ScanLevel {
                     array: bytes[at] == b'[',
+                    inside: at + 1,
+                    tag: None,
                     index: 0,
                     last_text: None,
                     member: None,
@@ -591,12 +590,24 @@ fn scan_too_deep(
     None
 }
 
-/// One container [`scan_too_deep`] stands in: whether it is an array, the
+/// Where the text that opens at `start` closes, or `None` where it never does.
+fn text_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start + 1;
+    while at < bytes.len() && bytes[at] != b'"' {
+        at += if bytes[at] == b'\\' { 2 } else { 1 };
+    }
+    (at < bytes.len()).then_some(at)
+}
+
+/// One container [`scan_too_deep`] stands in: whether it is an array, where its
+/// inside starts, the text of the tag it holds once it was asked for, the
 /// elements it has passed, the last text closed in it, the member a `:` after
 /// that text named, and, where it stands in the part of a [`JsonPlace`], the most
 /// containers that may stand open there and the bound a refusal gives.
 struct ScanLevel<'t> {
     array: bool,
+    inside: usize,
+    tag: Option<Option<&'t str>>,
     index: u64,
     last_text: Option<&'t str>,
     member: Option<&'t str>,
