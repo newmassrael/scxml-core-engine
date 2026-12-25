@@ -2222,7 +2222,10 @@ reach the client is refused as over every binding that holds no request
 (`mesh/topology-request-over-one-way-binding`), and `deadline_ms:` on it
 (`mesh/deploy-deadline-on-one-way-binding`). The Rust backend generates the machine: its
 peer table carries the keys, and how much of a request the record holds in that build.
-Every other backend refuses the machine as it refuses any keyed pool.
+With the library's bounds of the request the machine names a `platform:` of `class: ap`,
+which keeps it on the heap, or it is refused as every payload past the stack is
+(`codegen/inline-value-over-stack-budget`). Every other backend refuses the machine as it
+refuses any keyed pool.
 
 A machine takes `instances: open`, the one value of the key (docs/adr/0113,
 D1): any number of copies of it run, each an instance. It is refused, as

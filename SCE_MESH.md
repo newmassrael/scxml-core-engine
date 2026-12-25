@@ -5042,6 +5042,8 @@ The answer is written the same way back: its `body` is a list of values, and the
 
 How much of a request the machine is told is the record's, in the build that generated the machine: the named bounds `http_segments`, `http_segment`, `http_parameters`, `http_parameter_name`, `http_parameter`, `http_tags`, `http_tag`, `http_body_nodes`, `json_name` and `json_text` are moved as every named bound is (`sce-codegen --limits`), and the server reads them from the peer table, so neither side is told of the other.
 
+With the library's bounds a request is larger than the stack of a thread, so the deployment names the platform of the machine, `platform: { class: ap, os: linux }` or another system of that class (§14): the machine then keeps what a request holds on the heap, as much of it as came. A machine of no platform keeps it in itself, and the build refuses that one by its size (`codegen/inline-value-over-stack-budget`).
+
 ### 23.3 What a Build Refuses
 
 A key that holds no value above is `mesh/topology-invalid-binding-field`, and one this binding does not have `mesh/deploy-unknown-binding-field`. The rest is `mesh/deploy-invalid-http-api-binding`, on the binding or its key:

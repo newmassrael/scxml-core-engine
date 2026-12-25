@@ -602,6 +602,7 @@ topology:
     machines:
       provider:
         source: sce:std/scim/provider.scxml
+        platform: { class: ap, os: linux }              # keeps what a request holds on the heap
         sessions: { key_from: none, idle_ms: 600000 }
         config:
           address: "https://identity.example/scim/v2"   # what the client reaches it by; no slash at its end

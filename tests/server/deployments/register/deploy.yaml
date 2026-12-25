@@ -17,6 +17,7 @@ topology:
     machines:
       register:
         source: ../../documents/register.scxml
+        platform: { class: ap, os: linux }
         sessions: { key_from: none, idle_ms: 600000 }
         bindings:
           "#requester": { transport: http_api, listen: "127.0.0.1:9441", path: /register, authenticator: bearer, rate: none }

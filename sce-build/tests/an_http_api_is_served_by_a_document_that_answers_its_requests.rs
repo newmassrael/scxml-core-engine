@@ -71,6 +71,10 @@ fn schema(event: &str) -> String {
     )
 }
 
+/// The platform of the program that serves an API, a server's: with it a machine keeps what a
+/// request holds on the heap.
+const PLATFORM: &str = "        platform: { class: ap, os: linux }\n";
+
 /// The deployment of `steward` as a pool of one session, its API at `path`.
 fn deployment(path: &str) -> String {
     format!(
@@ -80,7 +84,7 @@ topology:
     machines:
       steward:
         source: steward.scxml
-        sessions: {{ key_from: none, idle_ms: 1000 }}
+{PLATFORM}        sessions: {{ key_from: none, idle_ms: 1000 }}
         bindings:
           "#requester":
             transport: http_api
@@ -253,6 +257,20 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
         let run = generate("rust", &[], &doc, own, &deployment("/api/v1"));
         refused(&run, REFUSED, words);
     }
+}
+
+/// What a request holds is past the stack of every thread where a machine keeps it in itself, so a
+/// machine whose deployment names no platform is refused, by what says so. Red if the build writes
+/// one whose first request overflows, or if the binding is refused for something else first.
+#[test]
+fn a_machine_of_no_platform_holds_no_request() {
+    let nowhere = deployment("/api/v1").replace(PLATFORM, "");
+    let run = generate("rust", &[], &steward(), "own", &nowhere);
+    refused(
+        &run,
+        "codegen/inline-value-over-stack-budget",
+        "service.request.http",
+    );
 }
 
 /// A key's refusal is the binding's, at the key, as every transport's is. Red if the build reads

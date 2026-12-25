@@ -19,6 +19,7 @@ topology:
     machines:
       provider:
         source: sce:std/scim/provider.scxml
+        platform: { class: ap, os: linux }
         sessions: { key_from: none, idle_ms: 600000 }
         config:
           address: "https://people.example/scim/v2"
