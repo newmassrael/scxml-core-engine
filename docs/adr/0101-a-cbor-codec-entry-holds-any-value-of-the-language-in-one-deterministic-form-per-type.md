@@ -15,6 +15,11 @@
   items that land first, the typed decode refusal has landed; none of this record's own steps has. "Landing order"
   lists them.
 - Date: 2026-11-14
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A1 and A6), built on Rust: section 2.1's forms gain
+  `json_object[B, depth D, members K]`, a JSON object of no schema: major type 3, the canonical text of the value, so
+  that equal values are the same bytes; `C` is `h(B) + B`. A decode reads the text by the type's one reader, and one
+  that reader refuses is no value of the type. The journal's records are written so; the entry of a CBOR codec holds
+  none yet (`generate/unsupported-feature`).
 - Amends:
   - ADR 0086 section 1.7 ("A codec entry keeps a type of its own"): it now holds for a content-line codec alone;
     a CBOR codec's entry is typed by `ValueType` (section 1). Section 11's row "a composed type on a CBOR or

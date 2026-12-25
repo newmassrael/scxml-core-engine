@@ -45,6 +45,15 @@
   by schema, which writes a value of the schema as the JSON text the lift reads into a `string[N]`, or the refusal
   record; section 2.3 gains code 19, `notInLanguage`, a value the printer has no text for (a float that is not
   finite).
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A4 and A5), built on Rust, for a field of
+  `json_object[B, depth D, members K]`. Section 1.1's table gains its row: `S` is `{"type":"object"}` with
+  `x-sce-max-bytes`, `x-sce-max-depth` and `x-sce-max-members`, and there is no `G`, so a grammar asked of such a
+  schema is refused by name. Section 2.1 item 4: such a field holds `D` levels where it stands, and a container past
+  them there is `tooDeep` with the bound `D`, in a lift and in a delivery, before the text is read as JSON; item 5: the
+  value is judged with the fields, so a repeated name inside it is `notJson` for the whole text. In section 2.3
+  `wrongKind` is also said of a value there that is no object, `tooMany` of its members past `K`, `tooLong` of its
+  canonical text past `B`, `nulInText` of a text or a name in it that holds U+0000, and `outOfRange` of a number in it
+  whose exponent is past 999999999 either way; each names the field. No code is added.
 - Amended 2026-12-25 ("Amendment (2026-12-25)", below): no runtime reads a JSON text past 64 containers, one inside
   another, so a delivery applies a depth bound as a lift does (`tooDeep`, bound 64), a state no restore could read back
   is not saved, and a type whose values nest past it is refused when it is generated. Sections 2.1 (items 4 and 5), 2.3
@@ -1415,8 +1424,8 @@ the root and not twenty sessions below it. What refuses it, and when:
    the count: a field of an event schema past 63, a statechart's variable past 62, a record a statechart imports or the
    build derives for it (a journal page's is one) past 64 with its own object counted, and a record whose CBOR
    description a runtime could not read. So no document compiles whose event can never be delivered, or whose variable
-   can never be restored at the root. A type that states its own depth is one more of these: the JSON value field of ADR
-   0163's amendment A4 is to be judged by the same constant and by the containers it stands in. An inductive type (ADR
+   can never be restored at the root. A type that states its own depth is one more of these: the JSON object of ADR
+   0163's amendment (A4) is judged by the same constant and by the containers it stands in. An inductive type (ADR
    0164), which no runtime lowers yet, is counted by its deepest tree, which its node bound and its depth decide.
 
 A C11 trace of a test (`docs/SCE_TEST_PROFILE.md`) is read to 64 in all and not to 67, since the writer that holds a

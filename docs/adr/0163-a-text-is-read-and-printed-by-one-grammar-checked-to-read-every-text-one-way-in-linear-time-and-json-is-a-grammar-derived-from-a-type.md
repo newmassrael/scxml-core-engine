@@ -800,9 +800,9 @@ This amends ADR 0108 D7 and decides its Open question 1 for the text encodings.
 
 ### D11. A value of unknown type is held as its text, and a string may hold another codec's text
 
-*Amended on 2026-12-25, by "Amendment (2026-12-25)" before "Sources", confirmed and approved for building, and not yet
-built: it adds a type for a JSON value a document compares and reads one member of. It leaves the raw place of this
-section as it is.*
+*Amended on 2026-12-25, by "Amendment (2026-12-25)" before "Sources", built on Rust: it adds a type for a JSON value a
+document compares and reads one member of. It leaves the raw place of this section as it is. The sentence below that the
+type grammar gains no constructor is said of the raw place, and is true of it alone.*
 
 - **A raw place.** A JSON or JSON5 codec may name places whose value its type does not state, `<sce:raw at="..."/>`,
   each a field of `string[B]` (`grammar/raw-type` otherwise). `at` is an RFC 6901 pointer into the type, in which `*`
@@ -1313,7 +1313,9 @@ type-directed encoding a document declares, which is ADR 0168's (D19); and any o
 - **An untyped JSON tree handed to documents, or a library type of any JSON value** (an inductive `json_value` once ADR
   0164 is accepted). Logic would walk a tree whose shape no build has checked, each walk refusing or misreading in its
   own way, the gap the census names; and an arena of the largest tree for each such place costs the tree's node bound
-  where a raw text costs its bytes. A document whose logic needs a tree declares its own type (D11).
+  where a raw text costs its bytes. A document whose logic needs a tree declares its own type (D11). The type of
+  "Amendment (2026-12-25)" is no such tree: it is one text, bounded in bytes, levels and members, and hands a document
+  the text of one member and no part of a value to walk.
 - **A raw value held as the CBOR of the value** (RFC 8949 §6.2's conversion from JSON). The conversion chooses a type
   for each number and loses its spelling, and JSON5's numbers have no form there.
 - **RFC 8785's canonical JSON as the printed form.** Its numbers are binary64 only, so a 64-bit integer is not printed
@@ -1490,7 +1492,8 @@ Each was decided with its reason, and the acceptance kept each as amended below.
    should refuse a misspelt member, a type read from a newer peer should step over it, and only the document knows
    which.
 6. **How is a value of unknown type held?** As its normalized text, read later by a codec of a type (D11); a tree of it,
-   where logic needs one, is a type the document declares (ADR 0164).
+   where logic needs one, is a type the document declares (ADR 0164). A value a document compares, sends and keeps
+   without knowing its shape is an object of a type of its own, held as its canonical text ("Amendment (2026-12-25)").
 7. **Is C11 built with Rust?** Yes (D16): the consumer that asked generates its core for both from one set of documents,
    its rows on a device and in a C interface read text at their boundary, and the scope rule builds a facility on the
    backends a consumer needs. The walkers have no heap and no recursion, so C11 costs the lane and not a second design.
@@ -2115,6 +2118,41 @@ table; the depth scan of such a field in a delivery and in a lift; the classes `
 said of a JSON value), ADR 0063 section 4 (the vocabulary), ADR 0092's census of the constructors, ADR 0101 (a row of
 its forms), `docs/SCE_ACCEPTED_SUBSET.md` sections 2.15 and 3.4.1, and `ARCHITECTURE.md` "JSON Number Text" (a writer of
 exact decimals beside the writers of floats). No diagnostic code and no refusal code is added.
+
+### Decided while building it (2026-12-25)
+
+Where the sections above are silent, the change that builds the type decides, and says so here:
+
+1. **A root of another kind** is `wrongKind` whatever it holds: a string of any length or one with a U+0000 in it is no
+   object before it is anything else.
+2. **The refusal of a place** (A1) is `generate/unsupported-feature`, naming the place, the type and where it may stand.
+   Four places keep the code of the older rule that already refused them: the key of a map or a set
+   (`validation/map-key-type`), a module's parameter of a test suite and a bound of 0 in any of the three brackets
+   (`validation/attribute-rule-violated`), and a statechart variable that is neither `optional` nor given a value
+   (`scxml/static-datamodel-rule`). A test template, the message of a test port, a `<log>` and the value a deployment
+   gives a variable refuse it too, and a machine under the data model `ecmascript` or `null` imports no schema that
+   holds one, since its script engine holds a number as a double.
+3. **An argument of a host's method** (`<sce:action>`) is refused as `validation/native-action-argument`: the method
+   takes the text of a member, assigned to a variable first.
+4. **`member`** (A3) with a name that is no string literal is `expression/unsupported-construct`, and of a value that is
+   no object `expression/type-mismatch`, an `optional` one among them, whose `value` is read where it is proven
+   present. A literal that is no canonical text
+   (`member(v, 'n') === '1.0'`) equals no member, and nothing warns of it.
+5. **A value stands whole** in an `<assign>`, a `<param>` and a `<content expr>` that names one, and in no branch of a
+   conditional or `??`, whose two bounds would need a type of their own. A send holds it as `ScriptValue::Json`, its own
+   text, and never as a string.
+6. **A mark.** `sce:sensitivity="secret"` marks a field of the type as it marks any other; `personal` is refused, since
+   what a redaction keeps of an object of no shape has no rule.
+7. **The depth of a case.** Two cases of a union may name a field alike and give it two depths; the scan of A4 reads the
+   tag and holds each to its own. Where the tag is absent or names no case, the scan holds the union's depth, and the
+   refusal that follows is the tag's. A union adds no level: its tag stands beside its case's fields, so a page of the
+   journal still leaves an object 60 levels.
+8. **A run trace** says a variable of the type as the object it is, and nothing of the data of an event that holds one,
+   as it says nothing of any data the document's model holds no value of.
+9. **A change of a pulled page** (A1) has no place of its own to refuse on another lane, in the formal model or in the
+   proof harness of a seam: a lane other than Rust and C11 generates no seam, C11 and C++ make no call that waits, the
+   model of a pull says that its completion does not carry the page, and the harness lends an empty one. The record's
+   own type is refused there by name as any schema's is.
 
 ### What was confirmed
 

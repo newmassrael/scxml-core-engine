@@ -43,6 +43,13 @@
   itself within one such document is admitted with that bound, and through the imports of several stays refused; its
   sizes are computed by dynamic programming over the node count; a reader counts nodes and refuses the one past the
   bound (`tooManyNodes`); and every lane holds it in an arena.
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A1, A2 and A6), built on Rust: section 1.1's grammar gains
+  `json_object[B, depth D, members K]` in `T`, a JSON object of no schema held as its canonical text, whose three
+  bounds are each written, a number or `name=N`; it is no key of a map, and stands as a field of an event schema, a
+  variable, an `optional` of either and what a record that holds one may be. Section 2.1 gains its row: `J` is `B`,
+  since the text is the value's own JSON, and `C` is `h(B) + B`, a text string of it. In section 5.1 a value fits a
+  place whose three bounds are each at least its own. Section 6.1's refusal of `===` between two composed values
+  does not hold of two of these, which are compared by their texts.
 - Amended by: ADR 0192 D1 (2026-12-05, accepted, not yet built): section 1's bound, in a document with bound
   parameters, may be an expression of them (`+`, `*`, `/` by a positive natural), evaluated at each instance.
 - Amended by: ADR 0223 D1 to D3 and D6 (2026-12-11): section 6.1's whole value is also taken into a record's field
