@@ -28,8 +28,9 @@ schema = 1
 send    = "tracked"
 
 # What a release of bx that does not know it must refuse instead of passing over: one that ran the
-# actions below without `products` would hand their readers nothing (bx RFC 0105).
-critical = ["actions.*.products"]
+# actions below without `products` would hand their readers nothing, and one without `bootstrap` would
+# build the generator without a tree it is compiled from, and key it without that tree (bx RFC 0105).
+critical = ["actions.*.products", "actions.*.bootstrap"]
 
 # What crosses is what git tracks. `target` (a symlink into ~/.buildcache) and
 # `build` are untracked and stay home for that reason alone. `embed/` is
@@ -1449,11 +1450,14 @@ outputs = [
 # cargo build inside a run leaves nothing behind for another. A landing in between that moves one of the
 # inputs makes the key another one, and the generator is built once more.
 #
-# ITS BOOTSTRAP IS NOT AMONG THEM, AND THE RUN NEEDS IT. The generator is compiled from
-# backends/rust/runtime/generated, which `runtime-rust` writes with the generator, so as an input it
-# would order this action after the one that reads its product. bx has a key for such files
-# (`bootstrap`), which its installed release does not read yet; without it the copy this action runs in
-# lacks the tree and the build fails.
+# ITS BOOTSTRAP IS NAMED APART. The generator is compiled from backends/rust/runtime/generated, which
+# `regen-trees` writes with the generator, so as an input it would order this action after the one that
+# reads its product. `bootstrap` names what an action after this one writes and this one reads as the
+# tree a run starts with holds it (bx RFC 0105, 34): it is in the key and in the copy, and says no
+# order. Where the derive's run leaves that tree changed, bx makes the generator again from what was
+# written and runs its readers again, until a run leaves it as it was. A tree whose third run still
+# changes it is refused: its generator does not reproduce itself. The self-test holds the key to
+# `GENERATOR_BOOTSTRAP` of tools/git-hooks/gate_registry.py.
 #
 # IT IS BUILT ONCE, AND ITS BYTES ARE COMPARED ELSEWHERE. By default bx makes a product in two copies, one
 # after the other, and keeps it only where both gave the same bytes (RFC 0105, 4.4). That is the compile
@@ -1470,6 +1474,7 @@ cache = true
 reproducible = false
 # What cargo fetches is what Cargo.lock names, by its hash: the script builds with `--locked`.
 network = "pinned"
+bootstrap = ["backends/rust/runtime/generated/**"]
 inputs = [
     "scripts/build_codegen_product.sh",
     "scripts/lib/sce_codegen.sh",

@@ -7024,6 +7024,26 @@ CHECK_ACTIONS: dict[str, str] = {
 }
 
 
+def bx_critical(repo_root: Path) -> list[str]:
+    """The keys `critical` of bx.toml names, for which a release of bx that does
+    not know one refuses the file; read by its lines, as `bx_land_derive`
+    reads its list, before the file's first table. None where it names none."""
+    named: list[str] = []
+    open_list = False
+    for raw in (repo_root / "bx.toml").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and not open_list:
+            break
+        listed = re.fullmatch(r"critical\s*=\s*(.*)", line)
+        if listed or open_list:
+            value = listed.group(1) if listed else line
+            named.extend(re.findall(r'"([^"]*)"', value))
+            open_list = not value.endswith("]")
+    return named
+
+
 def bx_land_derive(repo_root: Path) -> list[str]:
     """The actions `derive` of bx.toml's `[land]` table names, read by its
     lines as `bx_action_tables` reads an action's lists; none where bx.toml
@@ -7479,6 +7499,32 @@ def generator_product_input_failures(repo_root: Path, action) -> list[str]:
     return failures
 
 
+# The key of bx.toml that names a producing action's bootstrap, as `critical`
+# names it.
+BOOTSTRAP_KEY = "actions.*.bootstrap"
+
+
+def generator_bootstrap_failures(action, critical) -> list[str]:
+    """Where bx.toml does not say what `action`, the table that makes the
+    generator, is built from that its readers write, a sentence each: its
+    `bootstrap` is not `GENERATOR_BOOTSTRAP`, so the copy it runs in lacks a
+    tree the build opens or the key holds one it does not; or `critical` does
+    not name the key, so a release of bx that does not know it would build
+    without the tree instead of refusing."""
+    failures = []
+    if action.get("bootstrap", []) != list(GENERATOR_BOOTSTRAP):
+        failures.append(
+            f"[actions.{GENERATOR_PRODUCT}] of bx.toml has the bootstrap "
+            f"{action.get('bootstrap', [])}, and what its readers write and it is "
+            f"compiled from is {list(GENERATOR_BOOTSTRAP)}")
+    if BOOTSTRAP_KEY not in critical:
+        failures.append(
+            f"critical of bx.toml does not name {BOOTSTRAP_KEY}, so a release of bx "
+            f"that does not know the key builds the generator without its bootstrap "
+            f"and keeps it by a key that does not say so")
+    return failures
+
+
 # ── A gate that compiles the generator says why ───────────────────────
 #
 # `codegen-build` builds the generator, and a gate that runs its program names
@@ -7660,7 +7706,7 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
                            "given no generator, if it compiles one at all"))
                 left = reached_beside(
                     repo_root, generator_witness_globs(repo_root),
-                    [*actions[judge]["inputs"], *GENERATOR_BOOTSTRAP])
+                    [*actions[judge]["inputs"], *actions[judge].get("bootstrap", [])])
                 if left:
                     failures.append(f"{slug}: is judged by the action {judge}, "
                                     f"whose inputs and bootstrap do not hold "
@@ -13499,19 +13545,17 @@ def self_test(repo_root: Path) -> int:
     whole_inputs = [g for g in generator_witness_globs(repo_root)
                     if g not in GENERATOR_BOOTSTRAP]
     builds_it = "scripts/build_codegen_product.sh"
+    act = {"run": builds_it, "inputs": whole_inputs, "outputs": [],
+           "products": ["probe/gen"], "bootstrap": list(GENERATOR_BOOTSTRAP)}
     judge_actions = {
-        "act": {"run": builds_it, "inputs": whole_inputs, "outputs": [],
-                "products": ["probe/gen"]},
-        "act-idle": {"run": builds_it, "inputs": whole_inputs, "outputs": [],
-                     "products": ["probe/idle"]},
-        "act-short": {"run": builds_it, "inputs": whole_inputs[1:], "outputs": [],
-                      "products": ["probe/gen"]},
-        "act-other": {"run": "python3 tests/forge/conformance/gen_cases.py",
-                      "inputs": whole_inputs, "outputs": [],
-                      "products": ["probe/gen"]},
+        "act": act,
+        "act-idle": {**act, "products": ["probe/idle"]},
+        "act-short": {**act, "inputs": whole_inputs[1:]},
+        "act-bare": {**act, "bootstrap": []},
+        "act-other": {**act, "run": "python3 tests/forge/conformance/gen_cases.py"},
         "act-given": {"run": "scripts/regen_all_committed_trees.sh runtime-go",
-                      "inputs": [*whole_inputs, "probe/g*"],
-                      "outputs": list(GENERATOR_BOOTSTRAP), "products": []}}
+                      "inputs": [*whole_inputs, *GENERATOR_BOOTSTRAP, "probe/g*"],
+                      "outputs": [], "products": []}}
     others = {
         "judge": {}, "blind": {}, "narrow": {}, "user": {"deps": ["made"]},
         "stands-aside": {"judged_by": {"judge": judges_it}},
@@ -13565,6 +13609,9 @@ def self_test(repo_root: Path) -> int:
             ("an action that does not read what is compiled in",
              ("judge", "act", "act-short", "after"), {}, {},
              [f"do not hold {whole_inputs[0]}"]),
+            ("an action that does not say what it starts from",
+             ("judge", "act-bare", "after"), {}, {},
+             ["do not hold backends/rust/runtime/generated/"]),
             ("an action that builds something else", ("judge", "act-other", "after"),
              {}, {}, ["cargo build of sce-build is run by none"]),
             ("no action", ("judge", "after"), {}, {},
@@ -17301,6 +17348,8 @@ def self_test(repo_root: Path) -> int:
            f"directory it tags as a cache is not known" for name in sorted(unread)]
         + (generator_product_input_failures(
             repo_root, action_tables[GENERATOR_PRODUCT])
+           + generator_bootstrap_failures(
+               action_tables[GENERATOR_PRODUCT], bx_critical(repo_root))
            if GENERATOR_PRODUCT in action_tables else [])))
     if not {"target", "build", "build_wasm"} <= trees:
         failures.append(f"{once}: the directories a gate tags as a cache read as "
@@ -17409,6 +17458,18 @@ def self_test(repo_root: Path) -> int:
             ("a pattern wider than what the build opens",
              opened + ["sce-build/tests/*.rs"], ["its build does not open"])):
         found = generator_product_input_failures(repo_root, {**made, "inputs": inputs})
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{once}: {label} gave {found}, not {wanted}")
+    starts_from = list(GENERATOR_BOOTSTRAP)
+    for label, bootstrap, critical, wanted in (
+            ("the bootstrap, and critical names the key", starts_from,
+             ["actions.*.products", BOOTSTRAP_KEY], []),
+            ("no bootstrap", [], [BOOTSTRAP_KEY], ["has the bootstrap []"]),
+            ("a bootstrap its readers do not write", [*starts_from, "stdlib/**"],
+             [BOOTSTRAP_KEY], ["has the bootstrap ["]),
+            ("a bootstrap an older release passes over", starts_from,
+             ["actions.*.products"], ["does not name actions.*.bootstrap"])):
+        found = generator_bootstrap_failures({**made, "bootstrap": bootstrap}, critical)
         if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
             failures.append(f"{once}: {label} gave {found}, not {wanted}")
     planned = {unit["name"]: unit for unit in plan_units(

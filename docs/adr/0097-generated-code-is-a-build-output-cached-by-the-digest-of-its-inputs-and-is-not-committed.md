@@ -1513,8 +1513,14 @@ memory over it in landing item 974. bx has since gained actions that make a file
   and the one that moved most often is a source of the generator (33).
 - **Its bootstrap.** The generator is compiled from `backends/rust/runtime/generated`, which `regen-trees` writes with
   the generator. Named as an input it would order the action after the one that reads its product. bx declares such
-  files as the action's `bootstrap`: read as the tree holds them, part of the key, and no order. The key is written
-  when the installed bx reads it. Until then the action cannot run, and this change does not land.
+  files as the action's `bootstrap` (its RFC 0105, 34): read as the tree holds them, part of the key, and no order.
+  `critical` names the key, so a release of bx that does not know it refuses `bx.toml` where it would otherwise build
+  without the files; every machine and every client has the release that knows it before this lands.
+- **A landing that changes the bootstrap builds the generator again.** Where the derive's run leaves
+  `backends/rust/runtime/generated` changed, bx builds the generator from what was written and runs its readers once
+  more, until a run changes nothing there. The landing's units are then given the last one, the generator of the tree
+  they judge. A third run that still changes it is refused: such a generator does not reproduce itself. 13 commits of
+  main changed that tree between 2026-11-17 and 2026-12-25.
 - **The steps stay one action.** They were joined for the compile, and that reason is gone, but it does not argue for
   splitting them either. A runtime's step takes a second or less, and an action of its own took 4.7 to 16 s with the
   generator built already; the rest is what any action costs, and apart it is paid nine times. Since every step reads

@@ -2404,7 +2404,7 @@ def image_context(containerfile: str) -> str:
 
 def bx_action_tables(repo_root: Path) -> dict[str, dict]:
     """Each `[actions.<name>]` table of bx.toml, by name: its `run`, its
-    `inputs`, `outputs` and `products` patterns, and what it says of its
+    `inputs`, `outputs`, `products` and `bootstrap` patterns, and what it says of its
     products' bytes (`reproducible`, None where it says nothing).
 
     Read by its lines, as `bx_action_runs` in gate_registry.py reads the
@@ -2430,7 +2430,8 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
             current = header.group(1) if header else None
             if current is not None:
                 tables[current] = {"run": "", "inputs": [], "outputs": [],
-                                   "products": [], "reproducible": None}
+                                   "products": [], "bootstrap": [],
+                                   "reproducible": None}
             continue
         if current is None:
             continue
@@ -2442,7 +2443,7 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
         if said:
             tables[current]["reproducible"] = said.group(1) == "true"
             continue
-        listed = re.fullmatch(r"(inputs|outputs|products)\s*=\s*(.*)", line)
+        listed = re.fullmatch(r"(inputs|outputs|products|bootstrap)\s*=\s*(.*)", line)
         if listed:
             key, value = listed.groups()
             tables[current][key].extend(re.findall(r'"([^"]*)"', value))
