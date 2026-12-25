@@ -690,3 +690,338 @@ impl SingleDiagnostic for FormalError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The records of this family, pinned beside its error: the tables of
+    //! `forge::diagnostic` hold those of the families raised there and name
+    //! `formal/` as raised above them (docs/adr/0245, D4).
+
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::forge::diagnostic::ALL_DIAGNOSTIC_CODES;
+
+    /// Who the records of these tests are written by: 64 hex digits, as a
+    /// digest of sources is, and the digest of nothing.
+    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    /// The wire line of `record`, written by [`WRITER`].
+    fn line_of(record: &Diagnostic) -> String {
+        serde_json::to_string(&record.written_by(WRITER)).expect("a record serializes")
+    }
+
+    /// One record of each `formal/*` code (docs/adr/0146, D1), without the
+    /// stamp of its writer. The manifest's path rides `actual` and not the
+    /// key, so these ids hold on any checkout.
+    fn golden_records() -> Vec<(&'static str, FormalError, &'static str)> {
+        vec![
+            (
+                "formal/declaration",
+                FormalError::Declaration {
+                    manifest: "docs/formal/models.json".into(),
+                    problems: vec!["M: no run takes out Part".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:fcddc97e4ccff2b9","code":"formal/declaration","stage":"formal","spec":"ADR 0146 D1","message":"docs/formal/models.json: the declaration is not as the tree is: M: no run takes out Part","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/verdict",
+                FormalError::Verdict {
+                    manifest: "docs/formal/models.json".into(),
+                    runs: 2,
+                    failures: vec!["M.cfg: 6 distinct states, and the manifest records 7".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:92602521c5854ebd","code":"formal/verdict","stage":"formal","spec":"ADR 0146 D1","message":"docs/formal/models.json: 1 of 2 run(s) are not as declared: M.cfg: 6 distinct states, and the manifest records 7","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/tool-unavailable",
+                FormalError::ToolUnavailable {
+                    tool: "TLC".into(),
+                    detail: "no TLC at /home/u/.cache/sce-formal/tla2tools-1.7.4.jar: sce-codegen formal install".into(),
+                },
+                r#"{"v":1,"id":"fnv1a:96a37a5b0ddc36d5","code":"formal/tool-unavailable","stage":"formal","spec":"ADR 0146 D1","message":"TLC is not available: no TLC at /home/u/.cache/sce-formal/tla2tools-1.7.4.jar: sce-codegen formal install","actual":"no TLC at /home/u/.cache/sce-formal/tla2tools-1.7.4.jar: sce-codegen formal install"}"#,
+            ),
+            (
+                "formal/tool-out-of-memory",
+                FormalError::OutOfMemory {
+                    tool: "TLC".into(),
+                    limit: MemoryLimit::Jvm {
+                        heap_mb: 2458,
+                        direct_mb: 1229,
+                    },
+                },
+                r#"{"v":1,"id":"fnv1a:58884e64ff7b97f5","code":"formal/tool-out-of-memory","stage":"formal","spec":"ADR 0146 D1","message":"TLC ran out of the memory the judge gave it (2458 megabytes of heap, 1229 off the heap), so the run judged nothing: give the judge more with --memory","actual":"-Xmx2458m -XX:MaxDirectMemorySize=1229m"}"#,
+            ),
+            (
+                "formal/tool-undecided",
+                FormalError::Undecided {
+                    manifest: "docs/formal/models.json".into(),
+                    undecided: vec!["MProof: the guard ended tlapm after 14400 seconds, before it finished, so nothing of it is decided".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:093c9567fd8129cf","code":"formal/tool-undecided","stage":"formal","spec":"ADR 0217 D3","message":"docs/formal/models.json: 1 thing(s) a clock ended undecided, which is no verdict: MProof: the guard ended tlapm after 14400 seconds, before it finished, so nothing of it is decided","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/no-translation",
+                FormalError::NoTranslation {
+                    document: "test.scxml".into(),
+                    refusals: vec!["the <onentry> of state `s0`: <log>, which has no translation".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:5ccc6b7cf6690d46","code":"formal/no-translation","stage":"formal","spec":"ADR 0115 D7","message":"test.scxml: no model is written, since 1 construct(s) have no translation into Appendix D: the <onentry> of state `s0`: <log>, which has no translation","actual":"test.scxml"}"#,
+            ),
+            (
+                "formal/isolation",
+                FormalError::Isolation {
+                    range: "1a2b3c4d5e6..4d5e6f7a8b9".into(),
+                    commits: vec!["4d5e6f7a8b9 feat: Change a property with its model".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:5408a9f493fb1cfd","code":"formal/isolation","stage":"formal","spec":"ADR 0115 D11","message":"1a2b3c4d5e6..4d5e6f7a8b9: 1 commit(s) change what a check says otherwise than by itself and for a reason: 4d5e6f7a8b9 feat: Change a property with its model","actual":"1a2b3c4d5e6..4d5e6f7a8b9"}"#,
+            ),
+            (
+                "formal/property-refused",
+                FormalError::PropertyRefused {
+                    document: "p.scxml".into(),
+                    refusals: vec!["`REQ-1` (<sce:always>): an assumption about the machine itself: it reads In('s0'), and an assumption is of what the environment does, the event that comes (_event.name), never of what the machine decides".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:c1f0189123ca6da2","code":"formal/property-refused","stage":"formal","spec":"ADR 0115 D15","message":"p.scxml: 1 propert(y/ies) are refused for what they say: `REQ-1` (<sce:always>): an assumption about the machine itself: it reads In('s0'), and an assumption is of what the environment does, the event that comes (_event.name), never of what the machine decides","actual":"p.scxml"}"#,
+            ),
+            (
+                "formal/no-paths",
+                FormalError::NoPaths {
+                    subject: "turnstile_properties.scxml".into(),
+                    why: vec!["the machine has no written transition, so no row is a goal".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:0ae74e939c75149d","code":"formal/no-paths","stage":"formal","spec":"ADR 0156 D16","message":"turnstile_properties.scxml: no path is run: the machine has no written transition, so no row is a goal","actual":"turnstile_properties.scxml"}"#,
+            ),
+            (
+                "formal/proof-unsound",
+                FormalError::ProofUnsound {
+                    manifest: "docs/formal/models.json".into(),
+                    findings: vec!["MutexLemmas.tla:7: OMITTED".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:fe332824c262ad92","code":"formal/proof-unsound","stage":"formal","spec":"ADR 0179 D4","message":"docs/formal/models.json: 1 thing(s) a proof takes on trust: MutexLemmas.tla:7: OMITTED","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/proof-incomplete",
+                FormalError::ProofIncomplete {
+                    manifest: "docs/formal/models.json".into(),
+                    failures: vec!["MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 12): failed".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:0539e2f96d328ef3","code":"formal/proof-incomplete","stage":"formal","spec":"ADR 0179 D4","message":"docs/formal/models.json: 1 obligation(s) of a theorem are not proved: MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 12): failed","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/schedule-not-a-behaviour",
+                FormalError::ScheduleNotABehaviour {
+                    schedules: vec!["uniform_seed_0.schedule.json".into()],
+                    refusals: vec![
+                        "uniform_seed_0.schedule.json: entry 9: actor 3 decides the post of input 4, which it has not begun".into(),
+                    ],
+                },
+                r#"{"v":1,"id":"fnv1a:ce9829932e2fa6e8","code":"formal/schedule-not-a-behaviour","stage":"formal","spec":"ADR 0178 D7","message":"uniform_seed_0.schedule.json: not a behaviour of the promise their door is held to: uniform_seed_0.schedule.json: entry 9: actor 3 decides the post of input 4, which it has not begun","actual":"uniform_seed_0.schedule.json"}"#,
+            ),
+            (
+                "formal/seam-harness-incomplete",
+                FormalError::SeamHarnessIncomplete {
+                    manifest: "docs/formal/seams.json".into(),
+                    refusals: vec!["link_tx_bodies.rs: BlockingLinkTx: clause 2: the operation `tx` holds a `loop`, which has no constant bound".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:5a2c92de0ebcb36d","code":"formal/seam-harness-incomplete","stage":"formal","spec":"ADR 0170 D5","message":"docs/formal/seams.json: 1 bod(y/ies) are refused before any harness runs, since a harness would not prove them complete: link_tx_bodies.rs: BlockingLinkTx: clause 2: the operation `tx` holds a `loop`, which has no constant bound","actual":"docs/formal/seams.json"}"#,
+            ),
+            (
+                "formal/allowlist",
+                FormalError::Allowlist {
+                    manifest: "formal-allowlist.json".into(),
+                    refusals: vec!["bodies/src/generated/lamp.rs: the generated file is not what the pinned generator writes".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:2a92b480cce4c618","code":"formal/allowlist","stage":"formal","spec":"ADR 0169 D14","message":"formal-allowlist.json: 1 thing(s) the allowlist does not accept: bodies/src/generated/lamp.rs: the generated file is not what the pinned generator writes","actual":"formal-allowlist.json"}"#,
+            ),
+            (
+                "formal/import-unresolved",
+                FormalError::ImportUnresolved {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json: not read: No such file or directory (os error 2)".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:c2ffdc780196163c","code":"formal/import-unresolved","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) resolve to no models manifest the judge may read: formal/models.json imports ../../service/formal/models.json: not read: No such file or directory (os error 2)","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-undeclared",
+                FormalError::ImportUndeclared {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json: takes Channel, which it does not declare".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:93b6d62db329aa99","code":"formal/import-undeclared","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 imported module(s) are not declared by the manifest they are taken from: formal/models.json imports ../../service/formal/models.json: takes Channel, which it does not declare","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-clash",
+                FormalError::ImportClash {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["Service.tla: brought by ../../service/formal/models.json, and beside formal/models.json".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:67d8d8739ef8cb6b","code":"formal/import-clash","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 module name(s) are held by an imported module and by another: Service.tla: brought by ../../service/formal/models.json, and beside formal/models.json","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-cycle",
+                FormalError::ImportCycle {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json, which imports formal/models.json".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:421443c73bc6dce0","code":"formal/import-cycle","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) lead back to a manifest on the way to them: formal/models.json imports ../../service/formal/models.json, which imports formal/models.json","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-changed",
+                FormalError::ImportChanged {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["../../service/formal/models.json: sha256 0123456789ab recorded, and its modules now give 89abcdef0123".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:8f6d98ff6aec749f","code":"formal/import-changed","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) changed since their digest was recorded, so nothing this manifest records stands over them: ../../service/formal/models.json: sha256 0123456789ab recorded, and its modules now give 89abcdef0123","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/discharge-mismatch",
+                FormalError::DischargeMismatch {
+                    manifests: "docs/formal/models.json".into(),
+                    mismatches: vec!["docs/formal/models.json: CausalLayer.cfg of CausalLayer discharges property:deploy.yaml:/gone:CausalLayer:CausalLayer, which the generator does not derive".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:549dd44c89c96329","code":"formal/discharge-mismatch","stage":"formal","spec":"ADR 0169 D5","message":"docs/formal/models.json: 1 disagreement(s) between the hand-written manifests and the obligations derived: docs/formal/models.json: CausalLayer.cfg of CausalLayer discharges property:deploy.yaml:/gone:CausalLayer:CausalLayer, which the generator does not derive","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/grandfather-grew",
+                FormalError::GrandfatherGrew {
+                    list: "docs/formal/grandfathered.json".into(),
+                    entries: vec!["inductive:lamp.scxml:/scxml:Safe:On: grandfathered here and not at the base, and the derivation of inductive is not introduced here: the list only shrinks".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:1e12efcbf0cbea49","code":"formal/grandfather-grew","stage":"formal","spec":"ADR 0169 D9","message":"docs/formal/grandfathered.json: 1 entr(y/ies) the base's list does not have: inductive:lamp.scxml:/scxml:Safe:On: grandfathered here and not at the base, and the derivation of inductive is not introduced here: the list only shrinks","actual":"docs/formal/grandfathered.json"}"#,
+            ),
+            (
+                "formal/grandfather-stale",
+                FormalError::GrandfatherStale {
+                    list: "docs/formal/grandfathered.json".into(),
+                    entries: vec!["inductive:lamp.scxml:/scxml:Safe:On: grandfathered, and it passes now: take it off the list".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:e89d3decaaa1add9","code":"formal/grandfather-stale","stage":"formal","spec":"ADR 0169 D9","message":"docs/formal/grandfathered.json: 1 stale entr(y/ies): inductive:lamp.scxml:/scxml:Safe:On: grandfathered, and it passes now: take it off the list","actual":"docs/formal/grandfathered.json"}"#,
+            ),
+            (
+                "formal/discharge-unattested",
+                FormalError::DischargeUnattested {
+                    record: "/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json".into(),
+                    problems: vec![r#"is signed by "laptop", which is no executor of the integrator: a record it signs is advice, never evidence"#.into()],
+                },
+                r#"{"v":1,"id":"fnv1a:4654ec09ce2c0af0","code":"formal/discharge-unattested","stage":"formal","spec":"ADR 0169 D6","message":"/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json: no executor of the integrator attests the record: is signed by \"laptop\", which is no executor of the integrator: a record it signs is advice, never evidence","actual":"/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json"}"#,
+            ),
+            (
+                "formal/derivation-narrowed",
+                FormalError::DerivationNarrowed {
+                    base: "base-obligations.json".into(),
+                    obligations: vec!["inductive:lamp.scxml:/scxml:Safe:On".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:216ac2da17a6f9ed","code":"formal/derivation-narrowed","stage":"formal","spec":"ADR 0169 D7","message":"base-obligations.json: 1 obligation(s) the base's generator derives and the candidate's does not: inductive:lamp.scxml:/scxml:Safe:On","actual":"base-obligations.json"}"#,
+            ),
+            (
+                "formal/obligation-undischarged",
+                FormalError::ObligationUndischarged {
+                    store: "/cache".into(),
+                    obligations: vec!["inductive:lamp.scxml:/scxml:Safe:On: no record under its key".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:de1cdbfc524c75b8","code":"formal/obligation-undischarged","stage":"formal","spec":"ADR 0169 D7","message":"/cache: 1 obligation(s) with no passing discharge attested: inductive:lamp.scxml:/scxml:Safe:On: no record under its key","actual":"/cache"}"#,
+            ),
+            (
+                "formal/premise-unjudged",
+                FormalError::PremiseUnjudged {
+                    manifest: "docs/formal/seams.json".into(),
+                    premises: vec![r#"charts/acting.scxml: <sce:action name="notify"> in the state waiting: a host operation no seam covers"#.into()],
+                },
+                r#"{"v":1,"id":"fnv1a:12c056bf127eb9af","code":"formal/premise-unjudged","stage":"formal","spec":"ADR 0238 D3","message":"docs/formal/seams.json: 1 premise(s) no seam judges and no assumption names: charts/acting.scxml: <sce:action name=\"notify\"> in the state waiting: a host operation no seam covers","actual":"docs/formal/seams.json"}"#,
+            ),
+            (
+                "formal/assumption-grew",
+                FormalError::AssumptionGrew {
+                    manifest: "docs/formal/seams.json".into(),
+                    assumptions: vec!["charts/acting.scxml: the act notify: assumed here (the host logs it) and not at the base: the list of assumptions only shrinks".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:b694b853c3c541c0","code":"formal/assumption-grew","stage":"formal","spec":"ADR 0238 D3","message":"docs/formal/seams.json: 1 premise(s) taken on trust that the base's manifest does not take: charts/acting.scxml: the act notify: assumed here (the host logs it) and not at the base: the list of assumptions only shrinks","actual":"docs/formal/seams.json"}"#,
+            ),
+        ]
+    }
+
+    /// A consumer that keeps a record by its `id` meets the same bytes for the
+    /// same failure. Turns red if a byte of a record moves, or if a
+    /// `formal/*` code of the closed list has no record here.
+    #[test]
+    fn every_formal_code_has_a_record_pinned_to_the_byte() {
+        let stamp = format!(",\"generator\":\"{WRITER}\"");
+        let mut drifted = Vec::new();
+        let mut covered = BTreeSet::new();
+        for (label, error, golden) in golden_records() {
+            let record = error.to_single_diagnostic();
+            covered.insert(record.code.as_str());
+            let line = line_of(&record);
+            let (before, after) = line
+                .split_once(&stamp)
+                .unwrap_or_else(|| panic!("{label}: the record names no writer: {line}"));
+            let actual = format!("{before}{after}");
+            if actual != golden {
+                drifted.push(format!(
+                    "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
+                ));
+            }
+        }
+        assert!(
+            drifted.is_empty(),
+            "records moved:{}\n\nIf this change is intentional, update the table AND bump \
+             SCHEMA_VERSION if the shape changed.",
+            drifted.concat()
+        );
+        let codes: BTreeSet<&str> = ALL_DIAGNOSTIC_CODES
+            .iter()
+            .map(DiagnosticCode::as_str)
+            .filter(|code| code.starts_with("formal/"))
+            .collect();
+        assert_eq!(
+            covered, codes,
+            "a `formal/*` code with no record here, or a record of another family"
+        );
+    }
+
+    /// What the catalog of SCE_ERROR_CONTRACT.md §5.4 lists of a code it takes
+    /// from the closed list alone, so each record is held to it here: the
+    /// stage, the anchor of its code, and no repair, nor the candidates one
+    /// would name. Its message is what the command line prints. Turns red if a
+    /// record of this family comes to carry a repair: the catalog has to be
+    /// told of it (`RAISED_ABOVE` in `forge::diagnostic`).
+    #[test]
+    fn every_formal_record_is_as_the_catalog_lists_its_code() {
+        for (label, error, _) in golden_records() {
+            let record = error.to_single_diagnostic();
+            assert_eq!(record.message, error.to_string(), "{label}");
+            assert!(
+                matches!(record.stage, Stage::Formal),
+                "{label}: {:?}",
+                record.stage
+            );
+            assert_eq!(record.spec, record.code.spec_anchor(), "{label}");
+            assert!(record.fix.is_none(), "{label}: {:?}", record.fix);
+            assert!(record.expected.is_none(), "{label}: {:?}", record.expected);
+        }
+    }
+
+    /// Turns red if a record of this family is not one the published schema
+    /// takes: a field it does not know, a code it does not list.
+    #[test]
+    fn every_formal_record_validates_against_the_wire_schema() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schemas/sce-diagnostic.v1.schema.json"
+        ))
+        .expect("the schema is JSON");
+        let validator = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(&schema)
+            .expect("the schema compiles as draft-07");
+        for (label, error, _) in golden_records() {
+            let line = line_of(&error.to_single_diagnostic());
+            let record: serde_json::Value = serde_json::from_str(&line).expect("a record is JSON");
+            let refused: Vec<String> = match validator.validate(&record) {
+                Ok(()) => Vec::new(),
+                Err(errors) => errors.map(|refusal| refusal.to_string()).collect(),
+            };
+            assert!(refused.is_empty(), "{label}: {refused:?}\n{line}");
+        }
+    }
+}

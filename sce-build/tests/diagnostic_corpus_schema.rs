@@ -13,7 +13,8 @@
 //
 // `diagnostic.rs::tests::every_golden_record_validates_against_the_wire_schema`
 // closes half of that: it validates the golden table, which
-// `every_code_has_a_golden` proves reaches every `DiagnosticCode`.
+// `every_code_has_a_golden` proves reaches every `DiagnosticCode`
+// but the formal judges', whose own table `formal/error.rs` validates.
 // It cannot close this half. Goldens are string literals authored by
 // hand, so they say nothing about framing — whether stderr is one JSON
 // object per line — and nothing about the values the pipeline actually

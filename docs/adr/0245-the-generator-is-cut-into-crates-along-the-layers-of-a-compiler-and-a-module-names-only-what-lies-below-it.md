@@ -140,9 +140,15 @@ What crosses is the family's error, not the code. The families above already imp
 modules. The one exception is `ForgeError::Mesh(Box<MeshError>)`: it becomes a boxed `SingleDiagnostic` (an error, sent
 and shared between threads), its two `From` go to `mesh`, and the places that match on the variant (eight in tests, one
 in the command line) ask for the family by a downcast. `ForgeError` is public, so the landing that does it carries a
-section of `docs/SCE_CODEC_CONSUMER_MIGRATION.md`. The golden tables that hold a sample of every family's records (297
-places in the tests of `forge::diagnostic`) move to a test of `sce-build`, where every family is in reach, and a family
-with no sample there is a failure as it is now.
+section of `docs/SCE_CODEC_CONSUMER_MIGRATION.md`.
+
+The golden table of a family stands in the unit tests beside its error. The tests of `forge::diagnostic` held a sample
+of every family's records (297 places), and may name only what lies below that module. A family raised above it is named
+there with the stage of its records (`RAISED_ABOVE`), and the test beside the error holds what the one table held:
+every code of the family has a record, to the byte and valid by the schema, and each is as the catalogue of
+SCE_ERROR_CONTRACT.md lists its code. A family with neither a place there nor a record in a table is a failure as it is
+now. One test of `sce-build` with every table in it was the other way: it is one more binary to link, and no lane that a
+change of the contract's document starts runs it, where the library's unit tests are run by one already.
 
 ### D5. The witness digest is the first obstacle
 
@@ -263,7 +269,7 @@ its line.
 | `sce_rust_runtime` in `document_tables.rs` 489 | 1 | `event_descriptor::attribute_matches`, which reduces a descriptor by the same rule. The runtime's matcher was called so that the table is decided by the function the engine decides by; two tests hold the two functions equal: `a_transitions_enabling_events_are_the_rows_its_event_enum_numbers` over every descriptor and event of the suite's documents, and `a_build_and_a_rust_machine_match_a_descriptor_alike` over every spelling the clause gives |
 | `sce_rust_runtime` in `forge/json_depth.rs` 37, which came with the bound on a JSON text's depth | 1 | `sce_json_text::MAX_DEPTH`: the number moves to the leaf crate that holds the JSON text, which the runtime links already, and both sides read it there. No second number is held to the first by a test |
 | `seam_contract_module_file` of `lib.rs`, which returns a type of `formal` (the map already places it there) | 1 function | The function moves to `formal`; the facade re-exports it at its old path |
-| Tests: 30 places of `formal_golden_entries` in `forge/diagnostic.rs`; 7 that compare a stamp | 37 | The table moves to a test of `sce-build` (D4); the seven stamp a text of their own |
+| Tests: 30 places of `formal_golden_entries` in `forge/diagnostic.rs`; 7 that compare a stamp | 37 | The table moves to the tests of `formal::error` (D4); the seven stamp a text of their own |
 
 Three helpers only a test build has are used across the cut (`confine::within_for_test`, `grammar_walk::fixture`,
 `test_executable::install_executable`). They stand behind a feature `test-support` of the core, which the cut crates ask
@@ -291,7 +297,7 @@ read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/cra
 2. The kinds a model holds, the seam bounds and `unit_name` move below their users.
 3. `document_tables` asks the crate's own matcher and `json_depth` reads its number from `sce-json-text`; `layers.toml`
    lets `ttcn3` and `formal` alone link the runtime.
-4. The golden table of `formal` moves to a test of `sce-build`. `layers.toml` closes `build`, `formal` and `ttcn3`.
+4. The golden table of `formal` moves beside its error. `layers.toml` closes `build`, `formal` and `ttcn3`.
 5. The 280 names are opened, the three helpers put behind `test-support`, and `SCE_BUILD_DIR` introduced.
 6. The cut: four manifests, the roots of three crates, the facade, the build scripts, a `BUILD.bazel` beside each
    manifest, the 148 files, and what names them: 27 casefiles, 8 workflows, 12 gate entries, 37 lines of `bx.toml`, 7
@@ -330,7 +336,8 @@ still re-runs every gate that uses the program.
 `tools/crate-layers/crate_layers.py` reads the sources with a reader of its own (584 files in 8 to 11 s, no build),
 resolves every path, import and `impl` to the item it names, and holds them to `layers.toml`:
 
-- a crate marked `closed` is named by nothing below it, in code or in a unit test. `diagram` is closed today;
+- a crate marked `closed` is named by nothing below it, in code or in a unit test. `diagram` is closed today, and
+  `build`, `formal` and `ttcn3` with commit 4 of D7;
 - a module belongs to a crate, and an entry names a module that exists, so a new module is placed when it is written;
 - a crate of the repository beside `sce-build` that a source names is declared, with the crates that may link it where
   not every one may: `sce-rust-runtime` is linked by `ttcn3` and `formal`, and a line of the core that names it is

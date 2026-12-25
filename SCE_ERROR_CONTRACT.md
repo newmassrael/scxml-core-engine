@@ -8,7 +8,9 @@ SCE's rejection signals without parsing human text.
 This document is the **wire contract**. It must move only in the directions
 defined in [§8 Evolution Policy](#8-evolution-policy). The on-disk
 enforcement is `forge::diagnostic::tests::diagnostic_goldens_are_byte_stable`
-— a byte-level golden check that fires on any accidental drift.
+— a byte-level golden check that fires on any accidental drift — and, for the
+records of the formal judges,
+`formal::error::tests::every_formal_code_has_a_record_pinned_to_the_byte`.
 
 ## 0. Counterpart documents
 
@@ -724,7 +726,9 @@ produces them. The set is extended additively — a code is never renamed
 or repurposed without a schema bump ([§8](#8-evolution-policy)).
 
 **The tables below are generated**, from the golden record each code
-emits plus `DiagnosticCode::spec_anchor`. They were hand-maintained
+emits plus `DiagnosticCode::spec_anchor`. The rows of §5.4 are generated
+from the closed list of codes, and the test that pins the records of the
+formal judges holds each record to its row. They were hand-maintained
 until 2026-08-12, and by then named 96 of 346 codes while opening with
 the sentence above: fifteen stages had no row at all, and no test read
 this file in either direction, so the claim had nothing holding it up.
@@ -1688,7 +1692,9 @@ and flip-to-`stable` procedure for every wire surface.
   authoritative section. Emission sites route through the method;
   the per-code table here is the documented counterpart.
 - Goldens: `sce-build/src/forge/diagnostic.rs` →
-  `diagnostic_goldens_are_byte_stable` test.
+  `diagnostic_goldens_are_byte_stable` test, and
+  `sce-build/src/formal/error.rs` →
+  `every_formal_code_has_a_record_pinned_to_the_byte`.
 - Non-overlap invariant: `sce-build/src/forge/diagnostic.rs` →
   `non_overlap_class`, `fix_carries_candidates_emitters_obey_non_overlap`,
   `expected_is_metadata_emitters_obey_non_overlap`. The classification

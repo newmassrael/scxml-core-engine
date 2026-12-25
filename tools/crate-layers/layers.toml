@@ -464,6 +464,7 @@ modules = [
 [[crate]]
 name = "ttcn3"
 step = 10
+closed = true
 modules = [
     "ttcn3_export",
 ]
@@ -494,6 +495,7 @@ modules = [
 [[crate]]
 name = "formal"
 step = 11
+closed = true
 modules = [
     "formal",
     "seam_contract_module_file",
@@ -503,6 +505,7 @@ modules = [
 [[crate]]
 name = "build"
 step = 12
+closed = true
 modules = [
     "GENERATOR_SOURCE_DIGEST",
     "action",

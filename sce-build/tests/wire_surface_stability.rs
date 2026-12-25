@@ -265,6 +265,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     ),
     (
         "schemas/sce-diagnostic.v1.schema.json",
+        "every_formal_record_validates_against_the_wire_schema",
+        "sce-build/src/formal/error.rs",
+    ),
+    (
+        "schemas/sce-diagnostic.v1.schema.json",
         "every_cli_diagnostic_in_the_fixture_corpus_validates_against_the_schema",
         "sce-build/tests/diagnostic_corpus_schema.rs",
     ),
