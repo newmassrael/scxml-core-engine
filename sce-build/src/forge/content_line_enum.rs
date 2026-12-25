@@ -11,6 +11,11 @@
 // variant that has none is called by its declared name, and a name is not
 // held to either rule where an enum is used for anything else, so it is held
 // here, where a codec reads it by that name.
+//
+// The codec holds each variant's number beside its text, as an unsigned number
+// of 64 bits on every backend, so the enum's underlying type is unsigned: the
+// number of an enum whose type is signed needs a sign the table has no place
+// for, whichever variants the enum has today.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,8 +30,9 @@ pub fn is_token(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Refuse a content-line codec whose `enum:<alias>` entry imports an enum with a
-/// variant that has no text a line can carry, or two that have the same one.
+/// Refuse a content-line codec whose `enum:<alias>` entry imports an enum whose
+/// underlying type is signed, or one with a variant that has no text a line can
+/// carry, or two that have the same one.
 pub fn check(
     parsed: &ParsedForge,
     base_dir: &Path,
@@ -67,6 +73,13 @@ pub fn check(
                 None,
             ))
         };
+        if vocabulary.underlying_type.is_signed() {
+            return refuse(format!(
+                "an enum whose sce:underlying-type is unsigned: the codec holds the number of \
+                 each variant beside its text, without a sign, and the enum's is `{}`",
+                vocabulary.underlying_type.as_attr()
+            ));
+        }
         let mut seen: BTreeMap<String, &str> = BTreeMap::new();
         for variant in &vocabulary.variants {
             let text = variant.wire_text();

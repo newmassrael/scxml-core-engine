@@ -8,13 +8,14 @@
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::content_line_codec;
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::model::{
     CodecEncoding, CodecModel, ContentLineEntry, EntryType, ForgeDocument, ForgeKind, SceType,
 };
 use sce_build::forge::parser::parse_forge;
 use sce_build::forge::{pseudo, unpseudo};
 use sce_build::generator::Language;
-use sce_build::DocumentLabel;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -750,8 +751,14 @@ fn every_backend_generates_an_enum_entry() {
     }
 }
 
-/// An enum document whose variants are `variants` (name, value, `sce:text`).
-fn status_document(variants: &[(&str, u32, Option<&str>)]) -> String {
+/// An enum document of the underlying type `uint8` whose variants are
+/// `variants` (name, value, `sce:text`).
+fn status_document(variants: &[(&str, i64, Option<&str>)]) -> String {
+    status_document_of("uint8", variants)
+}
+
+/// [`status_document`] of the underlying type `underlying`.
+fn status_document_of(underlying: &str, variants: &[(&str, i64, Option<&str>)]) -> String {
     let rows: String = variants
         .iter()
         .map(|(name, value, text)| {
@@ -762,7 +769,7 @@ fn status_document(variants: &[(&str, u32, Option<&str>)]) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="enum" name="probe_status" sce:underlying-type="uint8">
+       version="1.0" sce:kind="enum" name="probe_status" sce:underlying-type="{underlying}">
   <datamodel>
     <data id="variants">
 {rows}    </data>
@@ -905,6 +912,83 @@ fn the_enum_a_codec_reads_gives_each_variant_a_text_a_line_can_carry() {
         !said.contains("iana-token") && !said.contains("sce:text"),
         "{said}"
     );
+}
+
+/// The codec holds the number of each variant beside its text, without a sign
+/// on every backend: an enum whose underlying type is signed is refused for
+/// every one of them, at the first entry that reads it, whether or not a
+/// variant is below zero and whether the entry is a value or a parameter. An
+/// enum of an unsigned type of any width is generated.
+///
+/// Turns red where `content_line_enum::check` does not ask the enum's
+/// underlying type.
+#[test]
+fn the_enum_a_codec_reads_by_text_has_an_unsigned_underlying_type() {
+    let variants = |least: i64| {
+        [
+            ("needsAction", least, Some("NEEDS-ACTION")),
+            ("done", 1, None),
+        ]
+    };
+    // The entry that reads the enum first stands on the eighth row of both.
+    let parameter_alone = r#"    <data id="attendee" sce:type="optional&lt;string&gt;" sce:property="ATTENDEE" sce:max-size="40"/>
+    <data id="attendeePartstat" sce:type="optional&lt;enum:Status&gt;" sce:property="ATTENDEE" sce:param="PARTSTAT"/>"#;
+    let dir = tempdir().expect("tempdir");
+    let options = ForgeCompileOptions {
+        // A Go unit imports the enum's package by the module that holds it.
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..ForgeCompileOptions::default()
+    };
+    let generate = |status: &str, entries: &str, language: Language| {
+        std::fs::write(dir.path().join("probe_status.scxml"), status).expect("write the enum");
+        sce_build::compile_forge_with_imports(
+            &enum_document(entries),
+            label(),
+            language,
+            dir.path(),
+            &options,
+        )
+    };
+    for &language in Language::ALL {
+        for (entry, entries) in [
+            ("status", ENUM_ENTRIES),
+            ("attendeePartstat", parameter_alone),
+        ] {
+            for underlying in ["int8", "int16", "int32", "int64"] {
+                for least in [0, -1] {
+                    let status = status_document_of(underlying, &variants(least));
+                    let refused = match generate(&status, entries, language) {
+                        Ok(_) => panic!(
+                            "{language:?}: `{entry}` reads an enum of `{underlying}` by its text"
+                        ),
+                        Err(e) => e,
+                    };
+                    let said = refused.error.to_string();
+                    assert!(
+                        said.contains(&format!("entry '{entry}'"))
+                            && said.contains("an enum whose sce:underlying-type is unsigned")
+                            && said.contains(&format!("the enum's is `{underlying}`")),
+                        "{language:?}: {said}"
+                    );
+                    assert_eq!(
+                        refused.error.to_diagnostics()[0].code,
+                        DiagnosticCode::ValidationAttributeRuleViolated,
+                        "{language:?}: {said}"
+                    );
+                    assert_eq!(refused.location.line, Some(8), "{language:?}: {said}");
+                }
+            }
+            for underlying in ["uint8", "uint16", "uint32", "uint64"] {
+                let status = status_document_of(underlying, &variants(0));
+                if let Err(e) = generate(&status, entries, language) {
+                    panic!(
+                        "{language:?}: `{entry}` of an enum of `{underlying}` is refused: {}",
+                        e.error
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

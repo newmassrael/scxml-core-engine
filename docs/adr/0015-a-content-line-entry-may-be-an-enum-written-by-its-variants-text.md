@@ -3,7 +3,8 @@
 - Status: Accepted
 - Date: 2026-10-10
 - Amended by: ADR 0055 section 8: an entry that may be absent is `optional<enum:<alias>>`, and one
-  that must be present the bare `enum:<alias>`, in a document that declares `sce:codec-format="2"`
+  that must be present the bare `enum:<alias>`, in a document that declares `sce:codec-format="2"`;
+  the amendment of 2026-12-26 below: the enum's underlying type is unsigned
 - Scope: the `codec` kind's `sce:encoding="content-line"` (`SCE_FORGE.md` §4.6.4) and the `enum`
   kind's `<sce:variant>` (`SCE_FORGE.md` §4.3), `sce-build` (`forge/parser.rs`, `forge/model.rs`,
   `forge/content_line_codec.rs`, `forge/enum_naming.rs`), the runtime and the generator of each of
@@ -131,3 +132,20 @@ zero-initialised record starts a required enum at carrier 0, which a closed enum
   (ADR 0010, *Rejected*), and the mapping would be written again by every consumer.
 - *A case-sensitive match, with the case written into each `sce:text`.* It makes every conforming
   document that writes `accepted` unreadable, to save one ASCII fold.
+
+## Amendment (2026-12-26): the enum's underlying type is unsigned
+
+§4 holds "each text and the carrier value it stands for", and every backend's table holds that value as an unsigned
+number of 64 bits. An enum whose `sce:underlying-type` is signed was let through to it, and no backend but Python wrote
+it right. Rust converts the carrier to the table's type by a conversion that loses nothing, which there is none of from
+a signed type, so the unit did not compile. A variant below zero is no value of the table's type in Go, Kotlin and
+Swift, which do not compile it, and in C and C++ it became a number of 32 bits its own carrier does not come to, so the
+encode refused a variant the enum declares.
+
+An `enum:<alias>` entry whose enum has a signed underlying type is now refused where the codec's imports are read,
+before any language is rendered, on every backend and at the entry (`validation/attribute-rule-violated`). The type
+decides and not the variants an enum has today: a codec that was read would otherwise be refused for a variant added
+to a document it imports. No line carries the number, so an author loses nothing by giving the enum an unsigned type.
+
+Not taken: a table that holds a signed number too. It would make a second type of table in each of seven runtimes for a
+number no wire form holds; a CBOR entry, whose wire form is the number, reads and writes a signed one (ADR 0101).

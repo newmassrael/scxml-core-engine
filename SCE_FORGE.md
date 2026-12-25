@@ -2203,7 +2203,10 @@ value, a repeated property's value or a parameter. The text of a variant is the
 in the enum document, else its declared name; it is the ASCII letters, digits
 and `-` of an RFC 5545 `iana-token` and unique in its enum under ASCII case
 folding, which the enum document holds for an explicit `sce:text` and the codec
-holds for every variant it reads by name. Decode matches the value, once its quotes are
+holds for every variant it reads by name. The enum's `sce:underlying-type` is
+unsigned: the codec holds a variant's number beside its text without a sign, so an
+entry of an enum whose type is signed is refused at the entry
+(`validation/attribute-rule-violated`), on every backend. Decode matches the value, once its quotes are
 taken off, against the texts ASCII case-insensitively and gives the variant of
 the first; a text no variant declares, or a value longer than the longest text,
 is `line-bad-value`, and so it is for an open enum (`sce:strict-variants="false"`),

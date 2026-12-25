@@ -7198,7 +7198,8 @@ pub fn compile_forge_from_parsed(
 
     // A content-line codec reads a text off a line and names the variant whose
     // text it is, so an `enum:<alias>` entry needs an enum whose variants each
-    // have a text a line can carry and no other variant has (docs/adr/0015).
+    // have a text a line can carry and no other variant has, and a number
+    // without a sign, which the codec holds beside the text (docs/adr/0015).
     forge::content_line_enum::check(parsed, base_dir, label.diagnostic_label)?;
 
     // A `<sce:cycle>` stop that names no real value is a position no
