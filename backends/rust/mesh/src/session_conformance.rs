@@ -10,7 +10,8 @@
 //!
 //! * [`a_restored_session_runs_on_as_one_never_saved`]: a session saved at an
 //!   orderly stop and restored by the next process answers the rest of its
-//!   requests as a session that never left memory does, and is saved as it is.
+//!   requests as a session that never left memory does, and is saved as it is,
+//!   under the id and the incarnation it was started with.
 //! * [`a_restore_runs_no_initial_content`]: what the machine sends as its
 //!   initial configuration is entered is sent at its start, once, and not again
 //!   at a restore.
@@ -380,9 +381,11 @@ fn reply_to(seen: &[Seen], n: u32) -> Option<&Seen> {
 }
 
 /// `state` with what differs between two sessions of one key that were each
-/// started on their own: the session's id, which a start draws.
+/// started on their own: the session's id and its incarnation (docs/adr/0150,
+/// D6), which a start draws. Whether it holds an incarnation is compared.
 fn as_compared(mut state: SavedState) -> String {
     state.session_id = String::new();
+    state.incarnation = state.incarnation.map(|_| [0; 16]);
     state.to_json()
 }
 
@@ -400,7 +403,7 @@ fn steps_of<S: Subject + ?Sized>(subject: &S, key: &str) -> Vec<Request> {
 /// A session saved at an orderly stop between two of its requests, and
 /// restored by the next process at the second, answers every request as a
 /// session that never left memory answers it, and is then saved as that one
-/// is.
+/// is, still under the id and the incarnation it was started with.
 pub fn a_restored_session_runs_on_as_one_never_saved<S: Subject + ?Sized>(subject: &S) {
     let key = "kit-restored";
     let steps = steps_of(subject, key);
@@ -455,6 +458,11 @@ pub fn a_restored_session_runs_on_as_one_never_saved<S: Subject + ?Sized>(subjec
             .iter()
             .all(|reply| matches!(reply, Some((Some(RpcStatus::Ok), _)))),
         "a step was not answered Ok: {kept_replies:?}"
+    );
+    assert_eq!(
+        (&moved_state.session_id, moved_state.incarnation),
+        (&saved.state.session_id, saved.state.incarnation),
+        "a restored session is the session that was saved, by its id and its incarnation"
     );
     assert_eq!(
         as_compared(moved_state),
