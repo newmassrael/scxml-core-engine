@@ -958,7 +958,10 @@ pub struct TargetResolution {
 /// Visit every `<send>` action in the model, providing state ID and action ref.
 /// Single traversal point for entry/exit blocks, transitions, initial actions
 /// and each `<history>`'s default transition, read through the model's one
-/// walk of its content ([`SCXMLModel::content_blocks`]).
+/// walk of its content ([`SCXMLModel::content_blocks`]), and in each for
+/// what an `<if>` and a `<foreach>` nest ([`crate::model::Action::walk`]):
+/// a send the machine makes on a condition is one its deployment has to
+/// carry, as one it always makes is.
 ///
 /// Public because being the single traversal point is the point:
 /// [`crate::mesh::review`] has to count the sends this pipeline injects
@@ -981,14 +984,17 @@ where
             (ContentSite::Transition(_), None) => continue,
         };
         for action in block.actions() {
-            if action.action_type == "send" {
-                visitor(block.state, site, action);
-            }
+            action.walk(&mut |action| {
+                if action.action_type == "send" {
+                    visitor(block.state, site, action);
+                }
+            });
         }
     }
 }
 
-/// Which of a state's action lists a `<send>` was found in.
+/// Which of a state's action lists a `<send>` was found in, at whatever
+/// depth.
 ///
 /// Carried by [`for_each_send_action`] because a caller that reports a
 /// send to a person needs to say when it fires, and the state id alone
@@ -1156,48 +1162,46 @@ pub struct ServerBinding {
     pub instance_pool: Option<Vec<u16>>,
 }
 
-/// Detect server RPC pairs from an SCXML model.
-///
-/// SCE_MESH.md §mesh-13 Session E: a machine is a confirmed RPC server for
-/// suffix `X` iff:
-///   1. It has a `<transition event="service.request.X">` in any state.
-///   2. Somewhere in its actions (send or raise across all states), it
-///      produces `service.response.X`.
-///
-/// The detection is static and model-wide — no control-flow reachability
-/// analysis is performed. This is conservative: if the response event
-/// exists ANYWHERE in the model, the pair is confirmed. A future session
-/// may tighten this to reachability from the request-handling state.
 /// Collect every send/raise action's `<pattern>.X` suffix across the model.
 ///
-/// Shared scanner for server-role response detection: the server raises a
-/// response event (`service.response.X`, `field.notify.X`) from any state,
-/// and the detector needs a model-wide suffix set to pair against inbound
-/// request transitions. Only non-empty suffixes are returned (the bare
-/// pattern prefix carries no suffix identity to match).
+/// Shared scanner for server-role response detection, the second condition
+/// of SCE_MESH.md §mesh-13 Session E: the server raises a response event
+/// (`service.response.X`, `field.notify.X`) from any state, and the
+/// detector needs a model-wide suffix set to pair against inbound request
+/// transitions. A response stands where the document writes it, under
+/// an `<if>` or a `<foreach>` as well
+/// ([`crate::host_processor_analyzer::walk_model_actions`]). Only non-empty
+/// suffixes are returned (the bare pattern prefix carries no suffix identity
+/// to match).
 fn collect_response_suffixes(
     model: &SCXMLModel,
     pattern: super::pattern::CommunicationPattern,
 ) -> std::collections::HashSet<String> {
     let mut suffixes: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut scan = |actions: &[crate::model::Action]| {
-        for action in actions {
-            if action.action_type != "send" && action.action_type != "raise" {
-                continue;
-            }
-            if let Some(suffix) = pattern.match_suffix(&action.event) {
-                if !suffix.is_empty() {
-                    suffixes.insert(suffix.to_string());
-                }
+    crate::host_processor_analyzer::walk_model_actions(model, &mut |_state, action| {
+        if action.action_type != "send" && action.action_type != "raise" {
+            return;
+        }
+        if let Some(suffix) = pattern.match_suffix(&action.event) {
+            if !suffix.is_empty() {
+                suffixes.insert(suffix.to_string());
             }
         }
-    };
-    for block in model.content_blocks() {
-        scan(block.actions());
-    }
+    });
     suffixes
 }
 
+/// Detect server RPC pairs from an SCXML model.
+///
+/// A machine is a confirmed RPC server for suffix `X` iff:
+///   1. It has a `<transition event="service.request.X">` in any state.
+///   2. Somewhere in its actions (send or raise across all states), it
+///      produces `service.response.X` ([`collect_response_suffixes`]).
+///
+/// The detection is static and model-wide — no control-flow reachability
+/// analysis is performed. This is conservative: if the response event
+/// exists ANYWHERE in the model, the pair is confirmed. A future session
+/// may tighten this to reachability from the request-handling state.
 pub fn detect_server_pairs(model: &SCXMLModel) -> Vec<ServerRpcPair> {
     use super::pattern::CommunicationPattern;
 
@@ -1419,10 +1423,15 @@ pub fn detect_server_eventgroup_events(
 /// intercepted — the caller merges RPC response events and FieldAccess
 /// notify events (and any future server-response kind) into a single set
 /// so this function owns one responsibility: "after any raise of a known
-/// response event, append a synthetic self-send".
+/// response event, append a synthetic self-send". A raise is any the
+/// machine's content holds ([`SCXMLModel::content_blocks_mut`]), an
+/// `<if>`'s branches and a `<foreach>`'s body among it: the send stands in
+/// the list its raise stands in, so it is made when the raise is.
 ///
-/// Follows the same two-pass pattern as [`inject_auto_subscriptions`]:
-/// collect candidates (immutable), then inject (mutable).
+/// Answers the events injected, one for each raise. Called again on the
+/// model it answered it injects nothing: a raise its send follows is left
+/// as it is (the pipeline calls it before the machine is generated and
+/// again inside `compile_mesh_transport`).
 ///
 /// Must be called BEFORE `collect_send_summary` so the synthetic sends
 /// are visible to pattern detection.
@@ -1430,8 +1439,9 @@ pub fn inject_server_response_sends(
     model: &mut crate::model::SCXMLModel,
     response_events: &std::collections::HashSet<String>,
 ) -> Vec<String> {
+    let mut injected = Vec::new();
     if response_events.is_empty() {
-        return Vec::new();
+        return injected;
     }
 
     // The self-target for injected sends. Uses the SCXML name attribute
@@ -1443,133 +1453,55 @@ pub fn inject_server_response_sends(
         &model.scxml_name
     };
     let self_target = format!("#{scxml_name}");
-
-    // Adapt the caller's `HashSet<String>` to the `&str` probe used below.
-    let response_events: std::collections::HashSet<&str> =
-        response_events.iter().map(String::as_str).collect();
-
-    // Pass 1: collect (state_id, block_index, action_index) for qualifying raises.
-    struct Candidate {
-        state_id: String,
-        block_kind: BlockKind,
-        block_idx: usize,
-        action_idx: usize,
-        event: String,
+    for mut block in model.content_blocks_mut() {
+        follow_responses(
+            block.actions(),
+            response_events,
+            &self_target,
+            &mut injected,
+        );
     }
-    #[derive(Clone, Copy)]
-    enum BlockKind {
-        OnEntry,
-        OnExit,
-        Transition(usize),
-    }
-
-    // Idempotency guard: a raise is only a candidate if no synthetic
-    // send with the same event and self-target already follows it. This
-    // allows the function to be called multiple times (pre-SM and inside
-    // compile_mesh_transport) without inserting duplicate sends.
-    let already_followed_by_send =
-        |actions: &[crate::model::Action], ai: usize, event: &str| -> bool {
-            if ai + 1 < actions.len() {
-                let next = &actions[ai + 1];
-                next.action_type == "send" && next.event == event && next.target == self_target
-            } else {
-                false
-            }
-        };
-
-    let mut candidates: Vec<Candidate> = Vec::new();
-
-    for (state_id, state) in &model.states {
-        for (bi, block) in state.on_entry_blocks.iter().enumerate() {
-            for (ai, action) in block.iter().enumerate() {
-                if action.action_type == "raise"
-                    && response_events.contains(action.event.as_str())
-                    && !already_followed_by_send(block, ai, &action.event)
-                {
-                    candidates.push(Candidate {
-                        state_id: state_id.clone(),
-                        block_kind: BlockKind::OnEntry,
-                        block_idx: bi,
-                        action_idx: ai,
-                        event: action.event.clone(),
-                    });
-                }
-            }
-        }
-        for (bi, block) in state.on_exit_blocks.iter().enumerate() {
-            for (ai, action) in block.iter().enumerate() {
-                if action.action_type == "raise"
-                    && response_events.contains(action.event.as_str())
-                    && !already_followed_by_send(block, ai, &action.event)
-                {
-                    candidates.push(Candidate {
-                        state_id: state_id.clone(),
-                        block_kind: BlockKind::OnExit,
-                        block_idx: bi,
-                        action_idx: ai,
-                        event: action.event.clone(),
-                    });
-                }
-            }
-        }
-        for (ti, transition) in state.transitions.iter().enumerate() {
-            for (ai, action) in transition.actions.iter().enumerate() {
-                if action.action_type == "raise"
-                    && response_events.contains(action.event.as_str())
-                    && !already_followed_by_send(&transition.actions, ai, &action.event)
-                {
-                    candidates.push(Candidate {
-                        state_id: state_id.clone(),
-                        block_kind: BlockKind::Transition(ti),
-                        block_idx: 0,
-                        action_idx: ai,
-                        event: action.event.clone(),
-                    });
-                }
-            }
-        }
-    }
-
-    // Pass 2: inject synthetic sends AFTER each qualifying raise.
-    // Process in reverse order so insertion indices remain valid.
-    let mut injected = Vec::new();
-    candidates.sort_by(|a, b| {
-        a.state_id
-            .cmp(&b.state_id)
-            .then(b.action_idx.cmp(&a.action_idx)) // reverse action index
-    });
-
-    for c in &candidates {
-        let state = model
-            .states
-            .get_mut(&c.state_id)
-            .expect("state must exist — collected from the same model");
-
-        let send_action = crate::model::Action {
-            action_type: "send".to_string(),
-            event: c.event.clone(),
-            target: self_target.clone(),
-            ..crate::model::Action::default()
-        };
-
-        let insert_pos = c.action_idx + 1;
-        match c.block_kind {
-            BlockKind::OnEntry => {
-                state.on_entry_blocks[c.block_idx].insert(insert_pos, send_action);
-            }
-            BlockKind::OnExit => {
-                state.on_exit_blocks[c.block_idx].insert(insert_pos, send_action);
-            }
-            BlockKind::Transition(ti) => {
-                state.transitions[ti]
-                    .actions
-                    .insert(insert_pos, send_action);
-            }
-        }
-        injected.push(c.event.clone());
-    }
-
     injected
+}
+
+/// Put a send to `self_target` after each raise in `actions` of one of
+/// `response_events` that none follows, in every list nested in them as well,
+/// and note its event in `injected` ([`inject_server_response_sends`]).
+fn follow_responses(
+    actions: &mut Vec<crate::model::Action>,
+    response_events: &std::collections::HashSet<String>,
+    self_target: &str,
+    injected: &mut Vec<String>,
+) {
+    let mut at = 0;
+    while at < actions.len() {
+        for block in actions[at].nested_blocks_mut() {
+            follow_responses(block, response_events, self_target, injected);
+        }
+        let action = &actions[at];
+        at += 1;
+        if action.action_type != "raise" || !response_events.contains(&action.event) {
+            continue;
+        }
+        let followed = actions.get(at).is_some_and(|next| {
+            next.action_type == "send" && next.event == action.event && next.target == self_target
+        });
+        if followed {
+            continue;
+        }
+        let event = action.event.clone();
+        actions.insert(
+            at,
+            crate::model::Action {
+                action_type: "send".to_string(),
+                event: event.clone(),
+                target: self_target.to_string(),
+                ..crate::model::Action::default()
+            },
+        );
+        injected.push(event);
+        at += 1;
+    }
 }
 
 /// Resolve a deploy.yaml `server:` section into a [`ServerBinding`].
@@ -6220,19 +6152,21 @@ pub fn inject_auto_subscriptions(
     let mut candidates: Vec<Candidate> = Vec::new();
 
     for (state_id, state) in &model.states {
-        // Collect existing manual unsubscribe event names in onexit.
+        // Collect existing manual unsubscribe event names in onexit, one
+        // under an `<if>` among them: its author ends the subscription.
         // Used to suppress auto-symmetry (rule 3: manual takes precedence).
-        let manual_unsubscribes: std::collections::HashSet<String> = state
-            .on_exit_blocks
-            .iter()
-            .flat_map(|block| block.iter())
-            .filter(|a| a.action_type == "send")
-            .filter(|a| {
-                super::pattern::detect_pattern(&a.event)
-                    == Some(super::pattern::CommunicationPattern::Unsubscribe)
-            })
-            .map(|a| a.event.clone())
-            .collect();
+        let mut manual_unsubscribes: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for action in state.on_exit_blocks.iter().flatten() {
+            action.walk(&mut |a| {
+                if a.action_type == "send"
+                    && super::pattern::detect_pattern(&a.event)
+                        == Some(super::pattern::CommunicationPattern::Unsubscribe)
+                {
+                    manual_unsubscribes.insert(a.event.clone());
+                }
+            });
+        }
 
         // Also scan nested actions for subscribe patterns that don't
         // qualify (for lint notices).
@@ -8680,6 +8614,30 @@ topology:
             notices[0].reason,
             SubscriptionLintReason::ManualUnsubscribePresent
         ));
+    }
+
+    /// An unsubscribe the state makes on a condition is its author's: none is generated beside it.
+    /// Red while only what an `<onexit>` holds directly is read, which leaves the subscription twice.
+    #[test]
+    fn a_manual_unsubscribe_under_an_if_suppresses_auto_generation() {
+        let nested = MANUAL_UNSUB_SCXML
+            .replace("datamodel=\"null\"", "datamodel=\"ecmascript\"")
+            .replace("<onexit>", "<onexit><if cond=\"true\">")
+            .replace("</onexit>", "</if></onexit>");
+        let mut model = parse_model(&nested, "manual_test");
+        let (sites, notices) = inject_auto_subscriptions(&mut model);
+
+        assert!(sites.is_empty(), "{sites:?}");
+        assert!(
+            matches!(
+                notices.as_slice(),
+                [SubscriptionLintNotice {
+                    reason: SubscriptionLintReason::ManualUnsubscribePresent,
+                    ..
+                }]
+            ),
+            "{notices:?}"
+        );
     }
 
     #[test]

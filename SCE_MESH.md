@@ -1178,6 +1178,8 @@ No `TransportSet`, no `StaticRegistry`, no `make_runtime()`. The generated code 
 
 The build tool performs conservative static analysis across all SCXML documents. Since distributed state machine verification is generally undecidable (data-dependent conditional sends make exact analysis impossible), all checks use **over-approximation** — they may report false positives but will not miss real issues.
 
+A `<send>` counts wherever the document's executable content holds it, in a branch of an `<if>` and in the body of a `<foreach>` as at the top of a transition: one the machine makes on a condition needs its target's binding, a receiver for its event and a transport that carries its pattern as one it always makes does, and the generated wiring carries it. So does an answer a server raises (`service.response.X`, `field.notify.X`), by which the build knows the machine as the server of `X`.
+
 | Check | Description | Precision | Phase |
 |-------|-------------|-----------|-------|
 | Topology completeness | All `<send>` targets resolve in deploy.yaml | Exact | 2 |
@@ -2857,7 +2859,7 @@ An `<onentry>` `<send event="event.subscribe.X">` qualifies for automatic `<onex
 
 1. **Unconditional direct child**: the `<send>` is a direct child of `<onentry>` — not nested inside `<if>`, `<foreach>`, or any other conditional/iterative executable content.
 2. **Non-iterative**: the `<onentry>` is not the body of a parallel-region fork that the same state can re-enter concurrently. (History re-entry is not a problem — see §3 below.)
-3. **No manual unsubscribe present**: the state's `<onexit>` does not already contain a `<send event="event.unsubscribe.X">` for the same X. An explicit manual unsubscribe takes precedence and suppresses auto-generation.
+3. **No manual unsubscribe present**: the state's `<onexit>` does not already contain, at any depth, a `<send event="event.unsubscribe.X">` for the same X. An explicit manual unsubscribe takes precedence and suppresses auto-generation.
 
 If any condition fails, auto-generation is suppressed and the analyzer emits a **lint notice** directing the author to write an explicit `<onexit>` unsubscribe. The notice is not a build error — the document still compiles — but subscription lifecycle becomes the author's responsibility.
 

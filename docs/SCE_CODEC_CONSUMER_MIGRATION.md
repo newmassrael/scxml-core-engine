@@ -9659,3 +9659,26 @@ Landing: the commit that adds this section. A run that succeeds writes the files
   neither.
 - A write that the disk itself refuses (no room, no permission) can still leave some of the files written: the run says
   which file it could not write.
+
+## A send under `<if>` or `<foreach>` counts for the deployment
+
+Landing: the commit that adds this section. It concerns a machine generated with a `deploy.yaml` whose document sends to a
+machine of the deployment, or answers one, under an `<if>` or in a `<foreach>`. The generated files of every other machine
+are the same bytes.
+
+The build read the actions a transition, an `<onentry>` or an `<onexit>` holds directly, and not what an `<if>` or a
+`<foreach>` among them holds. What it now reads:
+
+- **A target sent to only under control is wired.** Its machine had no route to it: no `<machine>_transport.h` and no
+  peer table when it sent nothing else, and a router or a table without that peer when it did. What it sent reached no
+  one. A machine that worked around it by a send of the same target in a state no run reaches may drop that send.
+- **A document may be refused that was generated.** The target has no binding (`mesh/topology-unresolved-targets`): add
+  it. The receiver takes no such event (`mesh/topology-uncovered-events`): correct the event, or add the transition. The
+  transport does not carry the event's pattern (`mesh/topology-pattern-capability-violation`): change either. Each of
+  these was lost at run time.
+- **A C++ machine that answers under control is a server.** One whose every `service.response.X` or `field.notify.X`
+  stands under an `<if>`, or in an `<initial>` or a `<history>`'s default transition, was not registered for `X`, and an
+  answer raised there did not leave where the machine was registered by another. It now is, and each answer leaves, and
+  a SOME/IP server names the method of each such event in its `server:` block, as for any other.
+- **An unsubscribe under an `<if>` in `<onexit>` is the author's own**, so none is generated beside it, as none is
+  beside one written directly.
