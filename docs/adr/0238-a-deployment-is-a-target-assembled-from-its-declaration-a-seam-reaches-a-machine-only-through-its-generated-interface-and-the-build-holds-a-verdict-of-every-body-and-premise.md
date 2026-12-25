@@ -734,10 +734,11 @@ documents that it sends.
       - *So 8a* counts the term by the monotonic clock as well, read where the wall clock is read for the lease: once
         for each transaction, before it waits for its turn (ADR 0248, D2 and D3). An answer about another fence than the
         one held moves neither. The lease is held only while both clocks say so: the monotonic one that less than nine
-        tenths of `lease_ttl_ms` passed, the wall clock that it is a tenth or more before the end kept. A tenth of the
-        term is the stated bound on how far apart two processes of one store read the time; section 6 asks for clocks
-        kept together and names no bound today. Past it the run is written and the fence decides. A clock set forward,
-        and a machine that slept, are seen by the wall clock's part, a clock set back by the monotonic part.
+        tenths of `lease_ttl_ms` passed, the wall clock that it is more than a tenth before the end kept. A tenth of
+        the term is the stated bound on how far apart two processes of one store read the time (section 6), and a store
+        lets another process take the key at the moment that process's clock reads the end, not after it: so more than
+        a tenth, and not a tenth. Past it the run is written and the fence decides. A clock set forward, and a machine
+        that slept, are seen by the wall clock's part, a clock set back by the monotonic part.
       - *What it does not hold.* A wall clock set forward past the end of a lease and back again, between two of the
         holder's looks, lets a standby take the key early, and the holder answers from its state until it next writes or
         a renewal is answered: `renew_every_ms` and one wait at the store, which ADR 0248 D2 bounds (5 s by default),

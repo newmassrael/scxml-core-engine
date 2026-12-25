@@ -260,6 +260,10 @@ pub(crate) fn room(live: usize, max_live: u32) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyLease {
     state: Tenure,
+    /// When the store was asked for what it last answered of a lease held, its grant or a renewal,
+    /// read before the call on the process's monotonic clock: `None` before the first. One that
+    /// stands for an earlier lease is an earlier moment, so what is judged by it ends sooner.
+    asked_ms: Option<u64>,
 }
 
 /// Where a lease stands. Read only through a [`KeyLease`], whose field holding it no code
@@ -300,6 +304,7 @@ impl KeyLease {
     pub(crate) const fn unheld() -> KeyLease {
         KeyLease {
             state: Tenure::Unheld,
+            asked_ms: None,
         }
     }
 
@@ -464,6 +469,45 @@ impl KeyLease {
         let given = self.fence();
         self.state = Tenure::Unheld;
         given
+    }
+}
+
+/// How much of a lease of `ttl_ms` the process that holds it answers by: nine tenths of it, rounded
+/// down. The tenth left out is how far apart the clocks of two processes of one store may read the
+/// time (docs/SCE_SERVER_DEPLOY.md, section 6).
+fn safe_term(ttl_ms: u64) -> u64 {
+    ttl_ms / 10 * 9 + ttl_ms % 10 * 9 / 10
+}
+
+/// What the process answers by when it writes nothing, and so asks no store whether the key is
+/// still its own (docs/adr/0238, step 8, item 18).
+impl KeyLease {
+    /// The store was asked for the lease of `fence`, or for its renewal, at `monotonic_ms`, and
+    /// granted it: the term is counted from before it was asked, by a clock nobody sets. An answer
+    /// about another fence than the one held moves nothing.
+    pub(crate) fn asked_at(&mut self, fence: u64, monotonic_ms: u64) {
+        if self.holds(fence) {
+            self.asked_ms = Some(monotonic_ms);
+        }
+    }
+
+    /// Whether the process may answer for the key from its memory at `now_ms` on the wall clock and
+    /// `monotonic_ms` on its monotonic one, of a lease of `ttl_ms`: less than [`safe_term`] of the
+    /// term passed by either. The wall clock is the one another process takes the key by, at the
+    /// moment the term ends and not after it, and the monotonic one tells a wall clock that was set
+    /// back.
+    pub(crate) fn answers(&self, now_ms: u64, monotonic_ms: u64, ttl_ms: u64) -> bool {
+        match self.state {
+            Tenure::Held { renewed_ms, .. } => match self.asked_ms {
+                Some(asked_ms) => {
+                    let safe_ms = safe_term(ttl_ms);
+                    now_ms < renewal_moment(renewed_ms, safe_ms)
+                        && monotonic_ms < renewal_moment(asked_ms, safe_ms)
+                }
+                None => false,
+            },
+            Tenure::Unheld | Tenure::Lost => false,
+        }
     }
 }
 
@@ -705,7 +749,7 @@ fn a_lost_lease_is_neither_written_nor_renewed(
 
 #[cfg(test)]
 mod tests {
-    use super::{admission, renewal_moment, room, Door, Full, KeyLease};
+    use super::{admission, renewal_moment, room, safe_term, Door, Full, KeyLease};
 
     /// An inbox that took `counted` inputs the bound counts and `told` others, under a bound none
     /// met.
@@ -855,6 +899,54 @@ mod tests {
             "a release gave up a lease another holds"
         );
         assert!(!lease.is_lost());
+    }
+
+    /// Nine tenths of a term, never more: red if rounding gives a holder a moment more than the
+    /// store's clocks are held together by.
+    #[test]
+    fn a_holder_answers_by_nine_tenths_of_its_lease() {
+        assert_eq!(safe_term(10_000), 9_000);
+        assert_eq!(safe_term(15), 13);
+        assert_eq!([safe_term(0), safe_term(1), safe_term(9)], [0, 0, 8]);
+        assert_eq!(safe_term(u64::MAX), u64::MAX - u64::MAX / 10 - 1);
+    }
+
+    /// A lease answers while both clocks say it is held (docs/adr/0238, step 8, item 18). Red if
+    /// one of the two is not asked: the wall clock set back would lengthen the term, and one that
+    /// was set forward, by which another process takes the key, would not end it.
+    #[test]
+    fn a_lease_answers_while_both_clocks_say_it_is_held() {
+        let mut lease = KeyLease::unheld();
+        lease.asked_at(7, 5);
+        assert!(!lease.answers(100, 5, 100), "no lease is held");
+        lease.granted(7, 1_000);
+        assert!(
+            !lease.answers(1_000, 5, 100),
+            "nobody said when it was asked for"
+        );
+        lease.asked_at(6, 5);
+        assert!(!lease.answers(1_000, 5, 100), "another lease was asked for");
+        lease.asked_at(7, 5);
+        assert!(lease.answers(1_000, 5, 100));
+        assert!(lease.answers(1_089, 94, 100));
+        assert!(
+            !lease.answers(1_090, 94, 100),
+            "a clock a tenth of the term ahead reads the end, and takes the key"
+        );
+        assert!(!lease.answers(1_089, 95, 100), "the term has run");
+        assert!(
+            !lease.answers(500, 95, 100),
+            "a clock set back lengthened it"
+        );
+        lease.renewed(7, 1_050);
+        assert!(
+            !lease.answers(1_090, 95, 100),
+            "renewed, and not yet counted"
+        );
+        lease.asked_at(7, 55);
+        assert!(lease.answers(1_139, 144, 100));
+        lease.lose();
+        assert!(!lease.answers(1_051, 56, 100), "it is another's");
     }
 
     #[test]
