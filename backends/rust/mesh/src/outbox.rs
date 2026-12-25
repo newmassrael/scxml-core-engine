@@ -16,6 +16,10 @@
 //!   ([`Outboxes::acknowledge`]). The server answers an exchange from it
 //!   ([`Outboxes::response`]), and is woken when an append arrives ([`Outboxes::watch`]), which
 //!   ends a held exchange.
+//! - **No client waits for another's read.** An outbox is read with the table of them let go of, so a
+//!   store that keeps one read waiting holds up no exchange that is answered from memory, which a
+//!   server looks up on the threads its runtime shares (docs/adr/0248, D1). What is told of the
+//!   outbox meanwhile is taken in by what was read of it.
 //! - **No number is passed over.** A client acknowledges by the last number it was handed, which
 //!   deletes every entry up to it, so a response that began past an entry, or left one out, would
 //!   have the client acknowledge what it never saw. The writes of several sessions are made durable
@@ -86,6 +90,26 @@ struct Client {
     held: Option<Held>,
     /// The places taken by what the sessions produced for the client that no write appended yet.
     reserved: usize,
+    /// How many reads of the outbox go on now ([`BeingRead`]).
+    reading: usize,
+    /// What was told of the outbox while one goes on, oldest first; nothing while none does. A read
+    /// that began at a length of it takes in what follows ([`Client::take`]).
+    meanwhile: Vec<Told>,
+    /// How many reads were taken in, by which a read knows that another was since it began.
+    taken: u64,
+}
+
+/// A change of a client's outbox the store has made, told to the process that holds it.
+#[derive(Debug, Clone)]
+enum Told {
+    /// `entry` was appended to the outbox that numbers in `incarnation`.
+    Appended { incarnation: String, entry: Cached },
+    /// Every entry numbered at most `through` in `incarnation` was acknowledged and deleted.
+    Acknowledged { incarnation: String, through: u64 },
+    /// The entries of these numbers were deleted by an expiry.
+    Expired(Vec<u64>),
+    /// The outbox ended: an expiry closed it, and the client's next exchange opens another.
+    Closed,
 }
 
 impl Client {
@@ -93,6 +117,37 @@ impl Client {
     /// `sce_pool_outbox_depth`.
     fn depth(&self) -> usize {
         self.held.as_ref().map_or(0, Held::depth)
+    }
+
+    /// Take in `told`, and keep it for the reads that go on.
+    fn tell(&mut self, told: Told) {
+        if self.reading > 0 {
+            self.meanwhile.push(told.clone());
+        }
+        if self.held.as_mut().is_some_and(|held| !held.take_in(told)) {
+            self.held = None;
+        }
+    }
+
+    /// Hold `outbox`, what a read answered that began once `taken` reads had been taken in and
+    /// `since` changes told, with every change told while it went on. Whether it is what stands:
+    /// false when another read was taken in meanwhile, when what was told says that the outbox read
+    /// ended, or when the store held none and something was told of one.
+    fn take(&mut self, outbox: Option<Outbox>, taken: u64, since: usize) -> bool {
+        if self.taken != taken {
+            return false;
+        }
+        let mut meanwhile = self.meanwhile.iter().skip(since).cloned();
+        let Some(outbox) = outbox else {
+            return meanwhile.next().is_none();
+        };
+        let mut held = Held::of(outbox);
+        if !meanwhile.all(|told| held.take_in(told)) {
+            return false;
+        }
+        self.held = Some(held);
+        self.taken += 1;
+        true
     }
 }
 
@@ -111,6 +166,7 @@ struct Held {
 }
 
 /// An entry of an outbox: its number, when it was appended, and its envelope.
+#[derive(Debug, Clone)]
 struct Cached {
     number: u64,
     at_ms: u64,
@@ -148,6 +204,38 @@ impl Held {
     /// The oldest entry the process holds.
     fn oldest(&self) -> Option<&Cached> {
         self.entries.front().or_else(|| self.ahead.values().next())
+    }
+
+    /// Take in `told`, a change the store made before the outbox was read of it or after. Whether the
+    /// outbox still stands: false when it ended, or when an entry was appended in another
+    /// incarnation than its own, so that which numbering stands is read of the store.
+    fn take_in(&mut self, told: Told) -> bool {
+        match told {
+            Told::Appended { incarnation, entry } => {
+                if incarnation != self.incarnation {
+                    return false;
+                }
+                self.appended(entry);
+            }
+            Told::Acknowledged {
+                incarnation,
+                through,
+            } => {
+                // One of another incarnation deleted nothing of this one.
+                if incarnation == self.incarnation {
+                    self.let_go(|number| number <= through);
+                }
+            }
+            Told::Expired(numbers) => self.let_go(|number| numbers.contains(&number)),
+            Told::Closed => return false,
+        }
+        true
+    }
+
+    /// Let go of the entries whose numbers the store `deleted`.
+    fn let_go(&mut self, deleted: impl Fn(u64) -> bool) {
+        self.entries.retain(|entry| !deleted(entry.number));
+        self.ahead.retain(|number, _| !deleted(*number));
     }
 
     /// A write of this process appended `entry`: take it, and every one that waited for it, behind
@@ -322,25 +410,64 @@ impl Outboxes {
             return Ok(());
         };
         let full = |depth: usize| u32::try_from(depth).unwrap_or(u32::MAX);
+        // One the store holds none of is empty until the first append opens it, and is read again
+        // then.
+        if self
+            .ensure_held(client, false, || self.store().outbox(client))
+            .is_err()
+        {
+            return Err(full(binding.window));
+        }
         let mut clients = lock(&self.clients);
         let slot = clients.entry(client.to_string()).or_default();
-        if slot.held.is_none() {
-            // One the store holds none of is empty until the first append opens it, and is read
-            // again then.
-            match self.store().outbox(client) {
-                Ok(outbox) => {
-                    slot.held = outbox.map(Held::of);
-                    self.moved(0, slot.depth());
-                }
-                Err(_) => return Err(full(binding.window)),
-            }
-        }
         let depth = slot.depth() + slot.reserved;
         if depth >= binding.window {
             return Err(full(depth));
         }
         slot.reserved += 1;
         Ok(())
+    }
+
+    /// See to it that the process holds `client`'s outbox, by `read` when it holds none, or, when it
+    /// is to be `whole`, when it misses an entry another process appended. The table is let go of
+    /// while the store works, and what is told of the outbox meanwhile is taken in by what was read.
+    /// Read again only when that says the outbox read is not the one that stands, or when another
+    /// read of it was taken in. Afterwards the process holds it, or the store held none.
+    fn ensure_held(
+        &self,
+        client: &str,
+        whole: bool,
+        read: impl Fn() -> Result<Option<Outbox>, Failure>,
+    ) -> Result<(), Failure> {
+        loop {
+            let (taken, since) = {
+                let mut clients = lock(&self.clients);
+                let slot = clients.entry(client.to_string()).or_default();
+                if slot
+                    .held
+                    .as_ref()
+                    .is_some_and(|held| !(whole && held.misses_one()))
+                {
+                    return Ok(());
+                }
+                slot.reading += 1;
+                (slot.taken, slot.meanwhile.len())
+            };
+            // Ended after the table is let go of below, and when the store fails or panics.
+            let _reading = BeingRead {
+                outboxes: self,
+                client,
+            };
+            let outbox = read()?;
+            let mut clients = lock(&self.clients);
+            let slot = clients.entry(client.to_string()).or_default();
+            let before = slot.depth();
+            let stands = slot.take(outbox, taken, since);
+            self.moved(before, slot.depth());
+            if stands {
+                return Ok(());
+            }
+        }
     }
 
     /// Give back `places` taken for `client` by envelopes no write will append: their session
@@ -371,18 +498,16 @@ impl Outboxes {
                 if reserved {
                     client.reserved = client.reserved.saturating_sub(1);
                 }
-                match client.held.as_mut() {
-                    Some(held) if held.incarnation == kept.incarnation => held.appended(Cached {
+                // An outbox the process holds none of is read at its first use, this append among
+                // its entries.
+                client.tell(Told::Appended {
+                    incarnation: kept.incarnation.clone(),
+                    entry: Cached {
                         number: kept.number,
                         at_ms,
                         envelope: envelope.clone(),
-                    }),
-                    // The outbox ended and was opened again: which numbering stands is read of the
-                    // store.
-                    Some(_) => client.held = None,
-                    // Read at its first use, this append among its entries.
-                    None => {}
-                }
+                    },
+                });
                 self.moved(before, client.depth());
                 if !woken.contains(&kept.client) {
                     woken.push(kept.client.clone());
@@ -401,22 +526,20 @@ impl Outboxes {
     /// misses an entry of it that another process appended, and opened in `incarnation` at `now_ms`
     /// when the store holds none either. Answers the incarnation it numbers in.
     pub fn open(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<String, Failure> {
-        let mut clients = lock(&self.clients);
-        if let Some(held) = clients
-            .get(client)
-            .and_then(|held| held.held.as_ref())
-            .filter(|held| !held.misses_one())
-        {
-            return Ok(held.incarnation.clone());
+        loop {
+            self.ensure_held(client, true, || {
+                self.store()
+                    .open_outbox(client, incarnation, now_ms)
+                    .map(Some)
+            })?;
+            if let Some(held) = lock(&self.clients)
+                .get(client)
+                .and_then(|slot| slot.held.as_ref())
+            {
+                return Ok(held.incarnation.clone());
+            }
+            // It ended as soon as it was held, and is opened again.
         }
-        let outbox = self.store().open_outbox(client, incarnation, now_ms)?;
-        let held = Held::of(outbox);
-        let opened = held.incarnation.clone();
-        let slot = clients.entry(client.to_string()).or_default();
-        let before = slot.depth();
-        slot.held = Some(held);
-        self.moved(before, slot.depth());
-        Ok(opened)
     }
 
     /// Delete from `client`'s outbox, in the store and then here, every entry numbered at most
@@ -436,23 +559,13 @@ impl Outboxes {
         let deleted = self
             .committer
             .acknowledge(client, incarnation, through, now_ms)?;
-        let mut clients = lock(&self.clients);
-        if let Some(held) = clients
-            .get_mut(client)
-            .and_then(|held| held.held.as_mut())
-            .filter(|held| held.incarnation == incarnation)
-        {
-            let before = held.depth();
-            while held
-                .entries
-                .front()
-                .is_some_and(|entry| entry.number <= through)
-            {
-                held.entries.pop_front();
-            }
-            held.ahead.retain(|number, _| *number > through);
-            self.moved(before, held.depth());
-        }
+        self.tell(
+            client,
+            Told::Acknowledged {
+                incarnation: incarnation.to_string(),
+                through,
+            },
+        );
         Ok(deleted)
     }
 
@@ -542,24 +655,23 @@ impl Outboxes {
             let expired = u64::try_from(expiry.expired.len()).unwrap_or(u64::MAX);
             self.metrics().count(Counter::OutboxExpiries, expired);
         }
-        let mut clients = lock(&self.clients);
-        if let Some(held) = clients.get_mut(client) {
-            let depth = held.depth();
-            if expiry.closed {
-                held.held = None;
-            } else if let Some(cached) = held.held.as_mut() {
-                let kept = |number: u64| {
-                    !expiry
-                        .expired
-                        .iter()
-                        .any(|expired| expired.entry.number == number)
-                };
-                cached.entries.retain(|entry| kept(entry.number));
-                cached.ahead.retain(|number, _| kept(*number));
-            }
-            self.moved(depth, held.depth());
+        if expiry.closed {
+            self.tell(client, Told::Closed);
+        } else if !expiry.expired.is_empty() {
+            let numbers = expiry.expired.iter().map(|expired| expired.entry.number);
+            self.tell(client, Told::Expired(numbers.collect()));
         }
         Ok(expiry)
+    }
+
+    /// Tell `client`'s outbox, if the process holds or reads it, of a change the store made.
+    fn tell(&self, client: &str, told: Told) {
+        let mut clients = lock(&self.clients);
+        if let Some(slot) = clients.get_mut(client) {
+            let before = slot.depth();
+            slot.tell(told);
+            self.moved(before, slot.depth());
+        }
     }
 
     /// The retain of `client`'s binding, in milliseconds, when it keeps an outbox.
@@ -580,6 +692,24 @@ impl Outboxes {
                 Some(first.at_ms.saturating_add(retain))
             })
             .min()
+    }
+}
+
+/// One read of `client`'s outbox that goes on, whose end is told however it ends, so that what is
+/// told of the outbox is kept for no read that is over.
+struct BeingRead<'a> {
+    outboxes: &'a Outboxes,
+    client: &'a str,
+}
+
+impl Drop for BeingRead<'_> {
+    fn drop(&mut self) {
+        if let Some(slot) = lock(&self.outboxes.clients).get_mut(self.client) {
+            slot.reading = slot.reading.saturating_sub(1);
+            if slot.reading == 0 {
+                slot.meanwhile.clear();
+            }
+        }
     }
 }
 
@@ -604,7 +734,10 @@ fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sce_rust_session_store::{Append, MemoryStore};
+    use sce_rust_session_store::{
+        AcquireError, Append, Due, Lease, LeaseError, MemoryStore, Stored, Write, WriteError,
+        Written,
+    };
     use std::time::Duration;
 
     const PHONE: &str = "phone";
@@ -757,5 +890,155 @@ mod tests {
         outboxes.acknowledge(PHONE, FIRST, 4, 0).expect("the store");
         assert_eq!(outboxes.next_expiry_ms(), None);
         assert!(!outboxes.holds(PHONE));
+    }
+
+    /// What a test has happen between the store's answer to an opening and its reader's taking it.
+    type Between = Box<dyn FnOnce() + Send>;
+
+    /// A store that answers the opening of an outbox and has `between` happen before the caller is
+    /// given the answer, once.
+    struct AnswersThen {
+        inner: MemoryStore,
+        between: Mutex<Option<Between>>,
+    }
+
+    impl SessionStore for AnswersThen {
+        fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
+            SessionStore::get(&self.inner, key)
+        }
+
+        fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+            self.inner.write(key, write)
+        }
+
+        fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
+            self.inner.due_before(ms, limit)
+        }
+
+        fn indexed_after(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>, Failure> {
+            self.inner.indexed_after(after, limit)
+        }
+
+        fn acquire(
+            &self,
+            key: &str,
+            owner: &str,
+            ttl_ms: u64,
+            now_ms: u64,
+        ) -> Result<Lease, AcquireError> {
+            self.inner.acquire(key, owner, ttl_ms, now_ms)
+        }
+
+        fn renew(
+            &self,
+            key: &str,
+            fence: u64,
+            ttl_ms: u64,
+            now_ms: u64,
+        ) -> Result<Lease, LeaseError> {
+            self.inner.renew(key, fence, ttl_ms, now_ms)
+        }
+
+        fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
+            self.inner.release(key, fence)
+        }
+
+        fn open_outbox(
+            &self,
+            client: &str,
+            incarnation: &str,
+            now_ms: u64,
+        ) -> Result<Outbox, Failure> {
+            let opened = self.inner.open_outbox(client, incarnation, now_ms);
+            let between = lock(&self.between).take();
+            if let Some(between) = between {
+                between();
+            }
+            opened
+        }
+
+        fn acknowledge(
+            &self,
+            client: &str,
+            incarnation: &str,
+            through: u64,
+            now_ms: u64,
+        ) -> Result<u64, Failure> {
+            self.inner.acknowledge(client, incarnation, through, now_ms)
+        }
+
+        fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
+            self.inner.expire(client, before_ms, limit)
+        }
+    }
+
+    /// The outboxes kept in `store`, the first opening of one of which has `between` happen before
+    /// what the store answered is held.
+    fn read_with(
+        store: &MemoryStore,
+        between: impl FnOnce(&Outboxes) + Send + 'static,
+    ) -> Arc<Outboxes> {
+        let answers = Arc::new(AnswersThen {
+            inner: store.clone(),
+            between: Mutex::new(None),
+        });
+        let binding = OutboxBinding {
+            window: 8,
+            retain_ms: RETAIN_MS,
+        };
+        let outboxes = Arc::new(Outboxes::new(
+            Arc::new(Committer::new(
+                Arc::clone(&answers) as Arc<dyn SessionStore>,
+                Duration::ZERO,
+            )),
+            [(PHONE.to_string(), binding)].into_iter().collect(),
+        ));
+        let told = Arc::clone(&outboxes);
+        *lock(&answers.between) = Some(Box::new(move || between(&told)));
+        outboxes
+    }
+
+    /// The table of outboxes is let go of while the store reads one (docs/adr/0248, D1), so an
+    /// append and an acknowledgement are told of an outbox whose reading is not over. Red if what
+    /// was read is held as it was read: the phone would be handed again what it acknowledged, and
+    /// never what was appended.
+    #[test]
+    fn what_is_told_of_an_outbox_while_it_is_read_is_held_with_it() {
+        let store = MemoryStore::new();
+        append(&store, 1, 0);
+        append(&store, 2, 0);
+        let outboxes = read_with(&store, {
+            let store = store.clone();
+            move |outboxes| {
+                let third = append(&store, 3, 0);
+                outboxes.committed(&third.0, &third.1, 0, false);
+                outboxes.acknowledge(PHONE, FIRST, 1, 0).expect("the store");
+            }
+        });
+        open(&outboxes);
+        assert_eq!(answered(&outboxes), (Some(2), vec![2, 3]));
+        assert!(
+            lock(&outboxes.clients)
+                .get(PHONE)
+                .is_some_and(|slot| slot.reading == 0 && slot.meanwhile.is_empty()),
+            "what was told is kept for no read that is over"
+        );
+    }
+
+    /// An outbox that an expiry closes while it is read is opened again. Red if the one read is
+    /// held: the exchange would number in an incarnation the store no longer holds.
+    #[test]
+    fn an_outbox_that_ends_while_it_is_read_is_opened_again() {
+        const SECOND: &str = "b2";
+        let store = MemoryStore::new();
+        store.open_outbox(PHONE, FIRST, 0).expect("the store");
+        let outboxes = read_with(&store, |outboxes| {
+            let expiry = outboxes.expire(PHONE, RETAIN_MS + 1, 8).expect("the store");
+            assert!(expiry.closed, "nothing touched it for as long as it keeps");
+        });
+        let opened = outboxes
+            .open(PHONE, SECOND, RETAIN_MS + 1)
+            .expect("the outbox opened");
+        assert_eq!(opened, SECOND);
     }
 }

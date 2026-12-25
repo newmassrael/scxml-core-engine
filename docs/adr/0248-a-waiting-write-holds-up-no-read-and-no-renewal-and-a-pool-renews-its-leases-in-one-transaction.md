@@ -1,8 +1,8 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). Nothing of D1 to D3 is built. The tests that show what they are for are committed
-  beside this record and are red until it is built. It is accepted once they have been seen red for the reasons given
-  below, D1 to D3 are built, and the number of D3 is measured.
+- Status: Proposed (2026-12-25). D1 is built; D2 and D3 are not. Each is built with the tests that were red without it.
+  It is accepted once those have been seen red for the reasons given below, D1 to D3 are built, and the number of D3 is
+  measured.
 - Date: 2026-12-25
 - Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3); ADR 0109 D16 (what
   the readiness check reads is held to a time, and the liveness check asks no part, D1); `docs/SCE_SERVER_DEPLOY.md`
@@ -85,8 +85,13 @@ on the writing connection.
   two routes: `GET /ready` asks `health`, and `GET /live` asks nothing.
 - **No thread of the runtime waits for the store**, since `/live` is answered on the same threads. The proof of a name
   and its first pin move to where the server already makes its deliveries and its acknowledgements wait, the runtime's
-  blocking pool. The table of outboxes is not locked while the store works: an append told while an outbox is being read
-  makes the read begin again. An outbox being opened for one client then holds up no other client's exchange either.
+  blocking pool, and a program's own check of a token or a certificate with them.
+- **Names are proved sixteen at a time.** A failure counts against its rate once the proof was judged (ADR 0109, D2). Up
+  to now a guess held a thread of the runtime while it was judged, so no more were judged past the rate than it has
+  threads. The blocking pool has hundreds, so a bound of its own takes that one's place.
+- **The table of outboxes is not locked while the store works**, so an outbox being opened for one client holds up no
+  other client's exchange either. An append, an acknowledgement or an expiry told meanwhile is applied to what was read.
+  The outbox is read again only when what was told says that the one read has ended.
 
 ### D2. A call waits once, and a run waits once
 
@@ -178,11 +183,11 @@ a call as one step at any time.
 
 ## The tests that show it
 
-- `a_write_that_waits_holds_up_no_read_and_no_renewal` (`tests/server`) is D1's and D2's. Another process holds the
-  write lock, inside a write of its own, until the test lets it go; no clock decides how long. A checkpoint of a pool
-  waits for it, and the test then asks for a read, the pool's health and a renewal. The read and the health answer
-  within 1 s, all a Kubernetes probe is given by default; the renewal says it failed within its own wait of 3 s and a
-  second for the machine.
+- `a_write_that_waits_holds_up_no_read` (`tests/server`) is D1's; D2 adds the renewal to it and to its name. Another
+  process holds the write lock, inside a write of its own, until the test lets it go; no clock decides how long. A
+  checkpoint of a pool waits for it, and the test then asks for a read and the pool's health, and for a renewal with D2.
+  The read and the health answer within 1 s, all a Kubernetes probe is given by default; the renewal says it failed
+  within its own wait of 3 s and a second for the machine.
 - `every_lease_is_renewed_before_the_first_runs_out` (`backends/rust/mesh/src/pool/tests/renewing.rs`) is D3's. The
   store moves the pool's clock by 100 ms for each transaction, so nothing waits and no disk is asked. 200 sessions are
   20 s of commits, and 7 s are left of each lease: by the arithmetic 69 are renewed in time, and a second process may
@@ -193,7 +198,13 @@ Beside them, in the crates themselves:
 - D1, `backends/rust/mesh/src/https/server/tests/waiting.rs`: on a runtime of one thread, an exchange waits for the read
   of its client's pin, or for the keeping of the first one, and the runtime runs what else it is handed
   (`an_exchange_that_waits_for_its_pin_leaves_the_runtime_to_others`); a client's held exchange is answered as its hold
-  ends while another client's outbox is being opened (`an_outbox_being_opened_holds_up_no_other_clients_exchange`).
+  ends while another client's outbox is being opened (`an_outbox_being_opened_holds_up_no_other_clients_exchange`); of
+  24 guesses made at once 16 are judged and the rest refused
+  (`guesses_made_at_once_are_judged_no_further_past_their_rate`).
+- D1, `backends/rust/mesh/src/outbox.rs`: an append and an acknowledgement told while an outbox is read are held with it
+  (`what_is_told_of_an_outbox_while_it_is_read_is_held_with_it`), and one that ends meanwhile is opened again.
+- D1, `backends/rust/session-store/src/sqlite/tests.rs`: a read is answered while a write waits for another connection's,
+  is of one commit however many statements it makes, and writes nothing.
 - D2, `backends/rust/mesh/src/pool/tests/unsaved.rs`: a run with two inputs over a store that fails asks for one write,
   where it asks for three today, leaves the second input in the inbox, and is saved whole by the run of the next tick
   (`a_run_ends_at_its_first_save_that_failed`); three ticks that no run took are one input

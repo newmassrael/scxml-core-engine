@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! What a server's parts say of themselves to the program's readiness and liveness checks
-//! (docs/adr/0109, D16): `HttpsServer::health` and [`crate::pool::Pool::health`].
+//! What a server's parts say of themselves to the program's readiness check (docs/adr/0109, D16):
+//! `HttpsServer::health` and [`crate::pool::Pool::health`].
 //!
 //! A part is in one of three states: serving (it takes new work in), stopping (a stop has begun
 //! and what it holds is still being answered or saved), and stopped (it takes nothing in and
 //! holds nothing). Beside its state it says whether the store it keeps its state in answered a
 //! read just now. A program answers its readiness check with [`Health::ready`], so that a load
-//! balancer sends nothing to a process that stops or cannot reach its store, and its liveness
-//! check with whether `health` answered at all, which a process stuck past help does not: a
-//! store that does not answer makes a process unready, not dead, since restarting it reaches the
-//! same store.
+//! balancer sends nothing to a process that stops or cannot reach its store.
+//!
+//! Its liveness check asks none of them (docs/adr/0248, D1). `health` reads the store and waits as
+//! long as the store does, and a store that does not answer makes a process unready, not dead,
+//! since restarting it reaches the same store. That the route answered at all, on the threads that
+//! serve the clients, is what a process stuck past help does not do.
 
 /// What a part of a server says of itself. See the module documentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

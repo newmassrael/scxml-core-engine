@@ -589,8 +589,10 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   loss. The store refuses to open a file it cannot put in WAL mode, or that does not take `synchronous=FULL`.
 - **A local file system.** WAL keeps an index in shared memory beside the database, so the file lives on a local file
   system, never a network one. Beside `<file>` SQLite keeps `<file>-wal` and `<file>-shm`; all three are the store.
-- **Waiting for a lock.** A call that finds the database locked by another connection's write waits 5 s
+- **Waiting for a lock.** A write that finds the database locked by another connection's write waits 5 s
   (`SqliteStore::BUSY_TIMEOUT`, or the bound given to `open_with_busy_timeout`) before it fails.
+- **Reads wait for no write** (ADR 0248, D1). A store holds two connections to its file, one that writes and one that
+  only reads. A read is answered from the last commit while a write waits or is made.
 - **Many writes, one sync** (ADR 0109, D15). The pool writes the checkpoints of its sessions, and the acknowledgements
   of its durable clients, in batches (`SessionStore::write_many`): one `IMMEDIATE` transaction, one savepoint per write,
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
@@ -1248,12 +1250,13 @@ for the server the pool's store when it answers durable clients and the pin stor
 
 - **Readiness**: `server.health().and(pool.health()).ready()`, true while both accept and reach their stores. A load
   balancer that reads it sends nothing to a process that stops or cannot reach its store.
-- **Liveness**: that `health` answered at all. A store that does not answer makes the process unready, not dead:
-  restarting it reaches the same store.
+- **Liveness**: a route of the program that calls no part of the server (ADR 0248, D1), not even `health`, which reads
+  the store. It is answered on the threads that serve the clients, so that it answers says that they run. A store that
+  does not answer makes the process unready, not dead: restarting it reaches the same store.
 - **Stopped**: `Health::stopped()` once both have stopped (section 4.1); the program may exit then.
 
 A generated server answers both on `metrics.address`: `GET /ready` is `200` while every pool and every address is
-ready and `503` otherwise, and `GET /live` is `200`.
+ready and `503` otherwise, and `GET /live` is `200` and asks nothing of either.
 
 `health` reads the store, and blocks for as long as the store does: a program on tokio calls it on the blocking pool
 (`tokio::task::spawn_blocking`), as it calls `Pool::stop`.

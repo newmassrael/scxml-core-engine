@@ -3,6 +3,7 @@
 
 //! The reference session store: SQLite in WAL mode.
 
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -50,6 +51,9 @@ use crate::values::{
 use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
@@ -566,13 +570,17 @@ const LAYOUT_22: &str = "
 /// returned survives a power loss, which is what lets the host core release a reply only once the
 /// checkpoint that produced it is written (ADR 0107, D5).
 ///
-/// A handle is one connection. Several handles may be open on one file, in one process or in
-/// several, which is how two server processes share a store; SQLite's locks keep their
-/// transactions apart, and the leases' fences keep their sessions apart.
+/// A handle is two connections: one that writes, and one that only reads, so that no read waits for
+/// a write, of this process or of another (docs/adr/0248, D1). A write answers after its commit, and
+/// a read begun after that sees it. A read is one transaction however many statements it makes, so
+/// what it answers is of one commit; what a write reads to decide by, it reads in its own. Several
+/// handles may be open on one file, in one process or in several, which is how two server processes
+/// share a store; SQLite's locks keep their transactions apart, and the leases' fences keep their
+/// sessions apart.
 ///
 /// A handle keeps the sessions of one machine ([`SessionStore::machine`]): the one
 /// [`Self::open`] gives is of the machine the empty name stands for, and [`Self::of_machine`]
-/// gives one of another machine on the same connection, so the machines of a deployment keep
+/// gives one of another machine on the same connections, so the machines of a deployment keep
 /// their sessions in one file and an equal key of two of them names two sessions (ADR 0114, D2).
 /// Every write is an
 /// `IMMEDIATE` transaction: it takes the database's write lock before it reads the lease and the
@@ -580,6 +588,9 @@ const LAYOUT_22: &str = "
 /// transaction would read first and, when another connection committed in between, fail at its
 /// first write in a way the busy timeout cannot wait out.
 pub struct SqliteStore {
+    /// The connection every read goes through and no write: SQLite refuses it one.
+    reading: Arc<Mutex<Connection>>,
+    /// The connection every write goes through, and what a write reads to decide by.
     connection: Arc<Mutex<Connection>>,
     /// The machine whose sessions this handle keeps.
     machine: String,
@@ -607,6 +618,7 @@ impl SqliteStore {
         path: impl AsRef<Path>,
         busy_timeout: Duration,
     ) -> Result<Self, Failure> {
+        let path = path.as_ref();
         let mut connection = Connection::open(path)?;
         // Before anything else, so that a store opened while another connection writes waits for
         // it, the change of journal mode included.
@@ -631,29 +643,77 @@ impl SqliteStore {
                 "the database did not take synchronous=FULL; it is at {synchronous}"
             )));
         }
+        // Opened once the file is in WAL mode, where a read sees the last commit made before it and
+        // waits for no write. It has the bound too: SQLite answers a reader that the database is
+        // busy while a log is recovered, or while the last other connection closes.
+        let reading = Connection::open(path)?;
+        reading.busy_timeout(busy_timeout)?;
+        reading.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
+            reading: Arc::new(Mutex::new(reading)),
             connection: Arc::new(Mutex::new(connection)),
             machine: String::new(),
         })
     }
 
-    /// A handle on the same connection that keeps the sessions of `machine` (ADR 0114, D2): every
+    /// A handle on the same connections that keeps the sessions of `machine` (ADR 0114, D2): every
     /// call that names a key names the session of `machine` and that key, and what the handles
     /// share (the journal, the outboxes, the counter that numbers versions and fences) is one.
     pub fn of_machine(&self, machine: &str) -> Self {
         Self {
+            reading: Arc::clone(&self.reading),
             connection: Arc::clone(&self.connection),
             machine: machine.to_string(),
         }
     }
 
-    /// The connection, whatever a thread that panicked while it held it left: nothing, since a
-    /// transaction that is dropped unfinished, as unwinding drops it, is rolled back.
+    /// The connection that writes, whatever a thread that panicked while it held it left: nothing,
+    /// since a transaction that is dropped unfinished, as unwinding drops it, is rolled back.
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// A read, in a transaction of its own on the connection that only reads. It waits for the
+    /// other reads of the process and for no write.
+    fn reading(&self) -> Result<ReadTransaction<'_>, Failure> {
+        let connection = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        // One an earlier read could not end, which would go on answering from its commit.
+        end_read(&connection)?;
+        connection.execute_batch("BEGIN DEFERRED")?;
+        Ok(ReadTransaction(connection))
+    }
+}
+
+/// One read of a [`SqliteStore`], however many statements it makes: a transaction on the connection
+/// that only reads, which sees the last commit made before its first statement and no later one. It
+/// ends as this is dropped, and is open for no longer than a page or a row takes: while it is, the
+/// log cannot be started again from its beginning.
+struct ReadTransaction<'a>(MutexGuard<'a, Connection>);
+
+impl Deref for ReadTransaction<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.0
+    }
+}
+
+impl Drop for ReadTransaction<'_> {
+    fn drop(&mut self) {
+        // One that cannot be ended here is ended by the next read, which says why if it cannot.
+        let _ = end_read(&self.0);
+    }
+}
+
+/// End the transaction of a read on `connection`, if one is open: it kept nothing, so it is let go
+/// of and not committed.
+fn end_read(connection: &Connection) -> rusqlite::Result<()> {
+    if connection.is_autocommit() {
+        return Ok(());
+    }
+    connection.execute_batch("ROLLBACK")
 }
 
 /// Make the tables in a database that has none, bring one of an earlier layout to
@@ -746,7 +806,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let stored = connection
             .prepare_cached(
                 "SELECT state, version, earliest_due FROM sessions \
@@ -807,7 +867,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement = connection.prepare_cached(
             "SELECT session, earliest_due FROM sessions \
              WHERE machine = ?1 AND earliest_due IS NOT NULL AND earliest_due <= ?2 \
@@ -826,7 +886,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn indexed_after(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // A key is TEXT compared by the BINARY collation, which is the order of its UTF-8 bytes.
         let listed = match after {
@@ -922,7 +982,8 @@ impl SessionStore for SqliteStore {
     }
 
     fn outbox(&self, client: &str) -> Result<Option<Outbox>, Failure> {
-        Ok(outbox_of(&self.connection(), client)?)
+        let connection = self.reading()?;
+        Ok(outbox_of(&connection, client)?)
     }
 
     fn open_outbox(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<Outbox, Failure> {
@@ -1020,7 +1081,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement = connection.prepare_cached(
             "SELECT id, client, number, at_ms, envelope FROM outbox_notes \
              WHERE machine = ?1 AND session = ?2 ORDER BY id",
@@ -1044,7 +1105,7 @@ impl SessionStore for SqliteStore {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // A client is TEXT compared by the BINARY collation, which is the order of its UTF-8 bytes.
         let listed = match after {
@@ -1641,11 +1702,12 @@ fn naming_key_of(connection: &Connection) -> rusqlite::Result<Option<Vec<u8>>> {
 
 impl KeyStore for SqliteStore {
     fn key(&self, id: &str) -> Result<Option<KeyRow>, Failure> {
-        key_of(&self.connection(), id)
+        let connection = self.reading()?;
+        key_of(&connection, id)
     }
 
     fn ids(&self) -> Result<Vec<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement = connection.prepare_cached("SELECT id FROM keys ORDER BY id")?;
         let ids = statement
             .query_map([], |row| row.get(0))?
@@ -1654,7 +1716,7 @@ impl KeyStore for SqliteStore {
     }
 
     fn generated_by(&self, generation: &str) -> Result<Option<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let made = connection
             .prepare_cached("SELECT key FROM key_generations WHERE generation = ?1")?
             .query_row((generation,), |row| row.get(0))
@@ -1726,7 +1788,8 @@ impl KeyStore for SqliteStore {
     }
 
     fn naming_key(&self) -> Result<Option<Vec<u8>>, Failure> {
-        Ok(naming_key_of(&self.connection())?)
+        let connection = self.reading()?;
+        Ok(naming_key_of(&connection)?)
     }
 
     fn keep_naming_key(&self, wrapped: &[u8]) -> Result<Vec<u8>, Failure> {
@@ -1815,7 +1878,8 @@ fn pin_of(connection: &Connection, name: &str) -> Result<Option<Vec<u8>>, Failur
 
 impl PinStore for SqliteStore {
     fn pinned(&self, name: &str) -> Result<Option<Vec<u8>>, Failure> {
-        pin_of(&self.connection(), name)
+        let connection = self.reading()?;
+        pin_of(&connection, name)
     }
 
     fn pin(&self, name: &str, pin: &[u8]) -> Result<Vec<u8>, Failure> {
@@ -1832,7 +1896,7 @@ impl PinStore for SqliteStore {
     }
 
     fn pins(&self) -> Result<Vec<PinRow>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement =
             connection.prepare_cached("SELECT name, digest FROM credential_pins ORDER BY name")?;
         let rows = statement.query_map([], |row| {
@@ -1869,7 +1933,8 @@ impl PinStore for SqliteStore {
 
 impl TokenStore for SqliteStore {
     fn token(&self, digest: &Digest) -> Result<Option<TokenRow>, Failure> {
-        token_of(&self.connection(), digest)
+        let connection = self.reading()?;
+        token_of(&connection, digest)
     }
 
     fn issue(&self, row: &TokenRow) -> Result<TokenRow, Failure> {
@@ -1902,7 +1967,7 @@ impl TokenStore for SqliteStore {
     }
 
     fn tokens(&self) -> Result<Vec<TokenRow>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement = connection.prepare_cached(
             "SELECT digest, name, issued_ms, expires_ms, revoked, sealed FROM credential_tokens \
              ORDER BY digest",
@@ -2102,7 +2167,8 @@ impl ExchangeStore for SqliteStore {
         &self,
         identity: &OperationIdentity<'_>,
     ) -> Result<Option<KeptRequest>, Failure> {
-        kept_request_of(&self.connection(), identity)
+        let connection = self.reading()?;
+        kept_request_of(&connection, identity)
     }
 
     fn requests_after(
@@ -2110,7 +2176,7 @@ impl ExchangeStore for SqliteStore {
         after: Option<&KeptIdentity>,
         limit: usize,
     ) -> Result<Vec<(KeptIdentity, KeptRequest)>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         // The invocations come first, and the facts' after the last of them.
         let (mut page, fact) = match after.map(KeptIdentity::identity) {
             None => (invocations_after(&connection, None, limit)?, None),
@@ -2378,7 +2444,8 @@ impl OutboundCredentialStore for SqliteStore {
     }
 
     fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {
-        outbound_credential_of(&self.connection(), name)
+        let connection = self.reading()?;
+        outbound_credential_of(&connection, name)
     }
 
     fn write_outbound(
@@ -2425,7 +2492,7 @@ impl OutboundCredentialStore for SqliteStore {
         limit: usize,
     ) -> Result<Vec<OutboundCredentialRow>, Failure> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let connection = self.connection();
+        let connection = self.reading()?;
         let rows: Vec<OutboundCredentialRow> = match after {
             None => connection
                 .prepare_cached(
@@ -2571,7 +2638,7 @@ impl MembershipStore for SqliteStore {
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         Ok(Membership {
             member: member_of(&connection, member)?,
             offer: offer_of(&connection, member)?,
@@ -2675,7 +2742,7 @@ impl MembershipStore for SqliteStore {
     }
 
     fn delegated_after(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // A name is TEXT compared by the BINARY collation, which is the order of its UTF-8 bytes.
         let listed = match after {
@@ -2721,7 +2788,8 @@ impl MembershipStore for SqliteStore {
 
 impl KvStore for SqliteStore {
     fn get(&self, key: &str) -> Result<Option<KvEntry>, Failure> {
-        Ok(value_of(&self.connection(), key)?)
+        let connection = self.reading()?;
+        Ok(value_of(&connection, key)?)
     }
 
     fn put(&self, key: &str, value: &[u8], quota: Option<u64>) -> Result<Put, Failure> {
@@ -2786,7 +2854,7 @@ impl KvStore for SqliteStore {
         // A key is TEXT compared by the BINARY collation, which is the order of its UTF-8 bytes;
         // the keys with the prefix are contiguous in it, so the walk starts at the later of the
         // prefix and `after` and the first key it meets answers or ends it.
-        let connection = self.connection();
+        let connection = self.reading()?;
         let found: Option<String> = if after.is_empty() || after < prefix {
             connection
                 .prepare_cached("SELECT key FROM kv_values WHERE key >= ?1 ORDER BY key LIMIT 1")?
@@ -2806,7 +2874,7 @@ impl KvStore for SqliteStore {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<(String, KvEntry)>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let entry = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(String, KvEntry)> {
             Ok((
@@ -2838,7 +2906,8 @@ impl KvStore for SqliteStore {
     }
 
     fn first_result(&self, identity: &Identity<'_>) -> Result<Option<PutIf>, Failure> {
-        first_result_of(&self.connection(), identity)
+        let connection = self.reading()?;
+        first_result_of(&connection, identity)
     }
 
     fn keep_first(&self, identity: &Identity<'_>, result: &PutIf) -> Result<PutIf, Failure> {
@@ -2919,7 +2988,8 @@ type CheckpointColumns = (String, u64, Vec<u8>, Vec<u8>);
 
 impl AuditStore for SqliteStore {
     fn audit_head(&self, stream: &str) -> Result<AuditHead, Failure> {
-        audit_head_of(&self.connection(), stream)
+        let connection = self.reading()?;
+        audit_head_of(&connection, stream)
     }
 
     fn audit_append(
@@ -3001,7 +3071,7 @@ impl AuditStore for SqliteStore {
     }
 
     fn audit_rows(&self, stream: &str, after: u64, limit: usize) -> Result<Vec<AuditRow>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // A sequence past the largest signed 64-bit number is none SQLite holds.
         let Ok(after) = i64::try_from(after) else {
@@ -3037,7 +3107,7 @@ impl AuditStore for SqliteStore {
     }
 
     fn audit_checkpoints(&self, stream: &str) -> Result<Vec<AuditCheckpoint>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let mut statement = connection.prepare_cached(
             "SELECT stream, sequence, chain, signature FROM audit_checkpoints \
              WHERE stream = ?1 ORDER BY sequence",
@@ -3085,7 +3155,8 @@ impl AuditStore for SqliteStore {
     }
 
     fn audit_first(&self, identity: &Identity<'_>) -> Result<Option<u64>, Failure> {
-        Ok(audit_first_of(&self.connection(), identity)?)
+        let connection = self.reading()?;
+        Ok(audit_first_of(&connection, identity)?)
     }
 
     fn audit_streams_after(
@@ -3093,7 +3164,7 @@ impl AuditStore for SqliteStore {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<String>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // A stream is TEXT compared by the BINARY collation, which is the order of its UTF-8 bytes.
         let listed = match after {
@@ -3314,8 +3385,8 @@ fn with_reads(connection: &Connection, entries: &mut [JournalEntry]) -> rusqlite
 
 /// The journal's horizon in `connection`: the last position a committed transaction gave, since
 /// this store writes one transaction at a time and gives a position inside it ([`fact_in`]), so
-/// nothing can still appear at or below it. A read asks for it before it reads entries, and reads
-/// none above it, so that one committed in between, by another connection, is left to the next.
+/// nothing can still appear at or below it. A read ([`ReadTransaction`]) is of one commit, so the
+/// horizon it answers is the one its entries were read under.
 fn journal_horizon_of(connection: &Connection) -> rusqlite::Result<u64> {
     let issued: u64 = connection
         .prepare_cached("SELECT issued FROM journal_head WHERE id = 0")?
@@ -3377,7 +3448,7 @@ impl JournalStore for SqliteStore {
     }
 
     fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let horizon = journal_horizon_of(&connection)?;
         // A cursor at the horizon or past it has nothing after it to read; the positions read are
         // at or below the horizon, so each is one SQLite holds.
@@ -3402,7 +3473,7 @@ impl JournalStore for SqliteStore {
     }
 
     fn stream(&self, stream: Stream<'_>, after: u64, limit: usize) -> Result<JournalPage, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let horizon = journal_horizon_of(&connection)?;
         let Some(positions) = rules::readable(after, horizon) else {
             return Ok(JournalPage {
@@ -3430,7 +3501,7 @@ impl JournalStore for SqliteStore {
     }
 
     fn position_at(&self, ms: u64) -> Result<u64, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let horizon = journal_horizon_of(&connection)?;
         let Some(positions) = rules::readable(0, horizon) else {
             return Ok(0);
@@ -3457,7 +3528,7 @@ impl JournalStore for SqliteStore {
         after: AsOfCursor,
         limit: usize,
     ) -> Result<JournalPage, AsOfError> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let horizon = journal_horizon_of(&connection)?;
         as_of.admitted(horizon)?;
         let (name, key) = stream_columns(stream);
@@ -3532,7 +3603,7 @@ impl JournalStore for SqliteStore {
 
     fn read_through(&self, reader: &str) -> Result<u64, Failure> {
         let position: Option<u64> = self
-            .connection()
+            .reading()?
             .prepare_cached("SELECT position FROM journal_readers WHERE reader = ?1")?
             .query_row((reader,), |row| row.get(0))
             .optional()?;
@@ -3567,14 +3638,14 @@ impl JournalStore for SqliteStore {
 impl QueueStore for SqliteStore {
     fn identity(&self) -> Result<String, Failure> {
         let identity = self
-            .connection()
+            .reading()?
             .prepare_cached("SELECT identity FROM store_identity WHERE id = 0")?
             .query_row([], |row| row.get(0))?;
         Ok(identity)
     }
 
     fn queued(&self, queue: Queue<'_>, after: u64, limit: usize) -> Result<QueuePage, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let horizon = queue_horizon_of(&connection, queue)?;
         let Some(positions) = rules::readable(after, horizon) else {
             return Ok(QueuePage {
@@ -3605,14 +3676,14 @@ impl QueueStore for SqliteStore {
 
     fn queue_depth(&self, queue: Queue<'_>) -> Result<u64, Failure> {
         let depth: u64 = self
-            .connection()
+            .reading()?
             .prepare_cached("SELECT count(*) FROM queue_rows WHERE sender = ?1 AND receiver = ?2")?
             .query_row((queue.sender, queue.receiver), |row| row.get(0))?;
         Ok(depth)
     }
 
     fn queue_read_through(&self, queue: Queue<'_>) -> Result<u64, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         Ok(queue_head_of(&connection, queue)?.map_or(0, |(_, mark)| mark))
     }
 
@@ -3651,7 +3722,7 @@ impl QueueStore for SqliteStore {
         after: Option<Queue<'_>>,
         limit: usize,
     ) -> Result<Vec<QueueName>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // TEXT compares by its bytes (SQLite's BINARY collation), which is the UTF-8 order of the
         // names the contract asks for.
@@ -4180,7 +4251,7 @@ impl SubscriptionStore for SqliteStore {
         incarnation: u64,
         now_ms: u64,
     ) -> Result<Vec<Subscription>, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         if !stands_under(&connection, member, incarnation, now_ms)? {
             return Ok(Vec::new());
         }
@@ -4203,12 +4274,11 @@ impl SubscriptionStore for SqliteStore {
 
 impl ValueStore for SqliteStore {
     fn changelog(&self, key: &str, of: Published<'_>) -> Result<Option<Changelog>, Failure> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let Some(held) = value_log_of(&transaction, &self.machine, key, of)? else {
+        let connection = self.reading()?;
+        let Some(held) = value_log_of(&connection, &self.machine, key, of)? else {
             return Ok(None);
         };
-        let markers: u64 = transaction
+        let markers: u64 = connection
             .prepare_cached("SELECT count(*) FROM value_rows WHERE log = ?1 AND bytes IS NULL")?
             .query_row((held.log,), |row| row.get(0))?;
         Ok(Some(Changelog {
@@ -4220,35 +4290,29 @@ impl ValueStore for SqliteStore {
         }))
     }
 
-    /// One read transaction, so every head, the session's version and the rows are of one commit.
+    /// One read ([`ReadTransaction`]), so every head, the session's version and the rows are of one
+    /// commit.
     fn owed_together(
         &self,
         key: &str,
         asked: &[(Published<'_>, Cursor<'_>)],
         limit: usize,
     ) -> Result<Vec<Option<Owing>>, Failure> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let version = version_of(&transaction, &self.machine, key)?;
+        let connection = self.reading()?;
+        let version = version_of(&connection, &self.machine, key)?;
         let mut owing = Vec::with_capacity(asked.len());
         for (of, cursor) in asked {
-            let Some(held) = value_log_of(&transaction, &self.machine, key, *of)? else {
+            let Some(held) = value_log_of(&connection, &self.machine, key, *of)? else {
                 owing.push(None);
                 continue;
             };
-            owing.push(Some(owing_of(
-                &transaction,
-                &held,
-                version,
-                *cursor,
-                limit,
-            )?));
+            owing.push(Some(owing_of(&connection, &held, version, *cursor, limit)?));
         }
         Ok(owing)
     }
 
     fn held(&self, address: &Address) -> Result<u64, Failure> {
-        let connection = self.connection();
+        let connection = self.reading()?;
         let held = connection
             .prepare_cached(
                 "SELECT count(*) FROM \

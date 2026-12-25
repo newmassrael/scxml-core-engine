@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! What the SQLite store does with its connections, which the kits every store is held to do not
+//! see: they ask what a call answers, and not what it waits for. The session contract and the
+//! key-value one share the names `get` and `put`, so each call of either names its contract.
+
+use super::*;
+
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
+use common::Scratch;
+
+/// Longer than any test here takes, so that a call that waits for its bound is seen to wait.
+const LONG: Duration = Duration::from_secs(30);
+
+/// A store in a file of its own that holds the session `k`, with the version and the lease of it.
+fn holding_one(scratch: &Scratch) -> (SqliteStore, u64, Lease) {
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), LONG).expect("the store");
+    let lease = store.acquire("k", "a", 1_000, 0).expect("a lease");
+    let version = SessionStore::put(&store, "k", b"before", Some(100), 0, lease.fence)
+        .expect("the first write");
+    (store, version, lease)
+}
+
+/// Every read is answered while a write of this process waits for a write of another
+/// (docs/adr/0248, D1). Red while reads and writes share a connection: the read then waits for the
+/// write, and the write is over when it answers.
+#[test]
+fn a_read_waits_for_no_write() {
+    let scratch = Scratch::new("reads-beside-a-write");
+    let (store, version, lease) = holding_one(&scratch);
+    let mut other = Connection::open(scratch.database()).expect("another process's connection");
+    let holding = begin(&mut other).expect("the write lock");
+
+    std::thread::scope(|scope| {
+        let writer =
+            scope.spawn(|| SessionStore::put(&store, "k", b"after", None, version, lease.fence));
+        // The write holds the connection it is made on from before it waits for the lock.
+        while store.connection.try_lock().is_ok() {
+            std::thread::yield_now();
+        }
+        let read = SessionStore::get(&store, "k")
+            .expect("a read")
+            .expect("the session");
+        let due = store.due_before(100, 10).expect("a listing");
+        assert!(!writer.is_finished(), "the read waited for the write");
+        assert_eq!((read.version, due.len()), (version, 1));
+
+        holding.rollback().expect("letting the write lock go");
+        let after = writer.join().expect("no panic").expect("the write");
+        assert_eq!(
+            SessionStore::get(&store, "k")
+                .expect("a read")
+                .map(|read| read.version),
+            Some(after),
+            "a read begun after a write answered sees it"
+        );
+    });
+}
+
+/// A read is of one commit however many statements it makes: one made in between, by another
+/// connection as well as by this process's, is not seen by its later statements. Red if a read is
+/// no transaction.
+#[test]
+fn a_read_is_of_one_commit() {
+    let scratch = Scratch::new("one-commit");
+    let (store, version, lease) = holding_one(&scratch);
+    let read = store.reading().expect("a read");
+    assert_eq!(version_of(&read, "", "k").expect("a version"), version);
+    let after = SessionStore::put(&store, "k", b"after", None, version, lease.fence)
+        .expect("a write while a read is open");
+    assert_ne!(after, version);
+    assert_eq!(version_of(&read, "", "k").expect("a version"), version);
+    drop(read);
+    let next = store.reading().expect("the next read");
+    assert_eq!(version_of(&next, "", "k").expect("a version"), after);
+}
+
+/// SQLite refuses a write on the connection the reads are made on, so a call that writes there is
+/// found by its own test.
+#[test]
+fn nothing_is_written_on_the_connection_that_reads() {
+    let scratch = Scratch::new("reads-alone");
+    let (store, ..) = holding_one(&scratch);
+    let read = store.reading().expect("a read");
+    assert!(read.execute("DELETE FROM sessions", []).is_err());
+    drop(read);
+    assert!(SessionStore::get(&store, "k").expect("a read").is_some());
+}

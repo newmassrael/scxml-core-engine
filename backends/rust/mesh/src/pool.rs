@@ -151,7 +151,7 @@
 //! in memory, each one it loads, restores and evicts, each envelope it sheds
 //! and why, and each lease renewal the store refused. [`Pool::health`] says
 //! whether it takes work in, whether a stop is going on, and whether its store
-//! answers, for the program's readiness and liveness checks.
+//! answers, for the program's readiness check.
 //!
 //! What the pool decides of one session's slot under the slot's locks
 //! (whether an envelope is admitted or meets a bound, how an inbox counts what
@@ -1415,8 +1415,8 @@ where
         })
     }
 
-    /// What the pool says of itself to the program's readiness and liveness
-    /// checks (docs/adr/0109, D16): it accepts until [`Self::stop`] begins, is
+    /// What the pool says of itself to the program's readiness check
+    /// (docs/adr/0109, D16): it accepts until [`Self::stop`] begins, is
     /// stopping until that call ends, and its store is reachable when it
     /// answers a read now ([`Committer::store_answers`]). The read blocks for
     /// as long as the store does, so a program on an asynchronous runtime

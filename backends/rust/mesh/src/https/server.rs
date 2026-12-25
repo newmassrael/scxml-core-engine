@@ -70,11 +70,11 @@ use hyper::body::Incoming;
 use hyper::header::{
     HeaderName, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE as CONTENT_TYPE_NAME, HOST,
 };
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use sce_rust_crypto::cose::{cose_key_ed25519_required, ed25519_of_cose_key};
 use sce_rust_crypto::ed25519::PUBLIC_KEY_BYTES;
@@ -360,11 +360,12 @@ impl Listening {
 }
 
 /// A host's check of a bearer token: `(client name, token)`, true when the token proves the name.
+/// It may block, as one that reads a store does: the server runs it on its runtime's blocking pool.
 pub type BearerCheck = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
 /// A host's check of a client certificate: `(client name, the certificate's DER)`, true when the
 /// certificate (which TLS already verified against the deployment's client authorities) names
-/// the client.
+/// the client. It may block, as a [`BearerCheck`] may.
 pub type CertificateCheck = Arc<dyn Fn(&str, &[u8]) -> bool + Send + Sync>;
 
 /// Who may claim a name (§mesh-22.5). A binding with none is refused at deploy validation, so a
@@ -843,9 +844,17 @@ impl MailboxTransport {
     }
 }
 
+/// How many names are proved at once. A failure counts against its rate once the proof was judged,
+/// so this many guesses at most are judged past the rate (docs/adr/0109, D2). The store answers the
+/// reads of pins one after another and a signature keeps a core busy, so more would be judged no
+/// sooner.
+const PROOFS_AT_ONCE: usize = 16;
+
 struct Shared {
     settings: ServerSettings,
     authenticator: Authenticator,
+    /// A place for each name that may be proved now, [`PROOFS_AT_ONCE`] of them.
+    proving: Arc<Semaphore>,
     /// The freshness step of `settings.fresh` under the key the server drew (docs/adr/0117, D4).
     fresh: Option<Freshness>,
     is_bound: Box<dyn Fn(&str) -> bool + Send + Sync>,
@@ -1078,6 +1087,7 @@ impl HttpsServer {
             shared: Arc::new(Shared {
                 settings,
                 authenticator,
+                proving: Arc::new(Semaphore::new(PROOFS_AT_ONCE)),
                 fresh,
                 is_bound: Box::new(is_bound),
                 host: Arc::new(host),
@@ -1098,13 +1108,13 @@ impl HttpsServer {
         })
     }
 
-    /// What the server says of itself to the program's readiness and liveness checks
-    /// (docs/adr/0109, D16): it accepts until [`Self::stop`] is called, is stopping while an
-    /// exchange it took in before is still in flight, and its stores are reachable when each it
-    /// reads answers a read now: the pool's store, when it answers durable clients from their
-    /// outboxes ([`Self::keep_outboxes`]), and the pin store of `install` and `key`. A `bearer`
-    /// or `mtls` check is the program's, which reads its own store. The reads block for as long
-    /// as a store does, so a program on an asynchronous runtime calls this on its blocking pool
+    /// What the server says of itself to the program's readiness check (docs/adr/0109, D16): it
+    /// accepts until [`Self::stop`] is called, is stopping while an exchange it took in before is
+    /// still in flight, and its stores are reachable when each it reads answers a read now: the
+    /// pool's store, when it answers durable clients from their outboxes
+    /// ([`Self::keep_outboxes`]), and the pin store of `install` and `key`. A `bearer` or `mtls`
+    /// check is the program's, which reads its own store. The reads block for as long as a store
+    /// does, so a program on an asynchronous runtime calls this on its blocking pool
     /// (`tokio::task::spawn_blocking`).
     pub fn health(&self) -> Health {
         let shared = &self.shared;
@@ -1691,7 +1701,7 @@ fn asked(request: &Request<Incoming>, name: &str) -> Result<Option<Asked>, ()> {
     if instance_of(name).is_none() {
         return Ok(None);
     }
-    let field = |header: &str| header_field(request, header);
+    let field = |header: &str| header_field(request.headers(), header);
     let Some(tag) = Field::IfMatch.read(&field) else {
         let nonce = Field::Nonce.read(&field).ok_or(())?;
         let proof = match Field::Joining.read(&field) {
@@ -1810,18 +1820,17 @@ fn epoch_header(request: &Request<Incoming>) -> Option<Option<String>> {
 }
 
 /// The credential text after `scheme` in the `Authorization` header.
-fn credential<'a>(request: &'a Request<Incoming>, scheme: &str) -> Option<&'a str> {
-    let value = request.headers().get(AUTHORIZATION)?.to_str().ok()?;
+fn credential<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let (given, text) = value.split_once(' ')?;
     given.eq_ignore_ascii_case(scheme).then(|| text.trim())
 }
 
-/// The value of the request's field `name` as a signature covers it (RFC 9421 section 2.1):
+/// The value of the request header `name` as a signature covers it (RFC 9421 section 2.1):
 /// every line of it, each trimmed, joined by `", "`. `None` when there is none, or a line is not
 /// text.
-fn header_field(request: &Request<Incoming>, name: &str) -> Option<String> {
-    let lines: Option<Vec<&str>> = request
-        .headers()
+fn header_field(headers: &HeaderMap, name: &str) -> Option<String> {
+    let lines: Option<Vec<&str>> = headers
         .get_all(name)
         .iter()
         .map(|value| value.to_str().ok().map(str::trim))
@@ -1890,28 +1899,28 @@ enum Admission {
     Unavailable,
 }
 
-/// Where a request is judged: what the server reads of it beyond its headers.
-struct Judged<'a> {
+/// The name a request claims and what it brings to prove it, held apart from the request, so that
+/// the proof is judged on the runtime's blocking pool while the exchange waits for it
+/// (docs/adr/0248, D1): it reads the pins of a store, or runs the program's own check.
+struct Claim {
+    name: String,
+    headers: HeaderMap,
     /// The client's certificate, DER, under `mtls`.
-    certificate: Option<&'a [u8]>,
+    certificate: Option<Arc<Vec<u8>>>,
     /// The request's target URI, which a request signature covers.
-    target: Option<&'a str>,
+    target: Option<String>,
     /// How far a request signature's `created` may lie from the server's clock.
     max_skew: Duration,
 }
 
-fn admit(
-    authenticator: &Authenticator,
-    name: &str,
-    request: &Request<Incoming>,
-    judged: &Judged<'_>,
-) -> Admission {
+/// What `authenticator` makes of `claim`. Blocks for as long as the store it reads does.
+fn admit(authenticator: &Authenticator, claim: &Claim) -> Admission {
     // §mesh-22.5: the name the path claims is proved by the deployment's one authenticator, a
     // bearer token, an installation secret checked against its pin, a client certificate, or a
     // signature of the key the name is pinned to.
-    let certificate = judged.certificate;
+    let name = claim.name.as_str();
     match authenticator {
-        Authenticator::Bearer(check) => match credential(request, BEARER_SCHEME) {
+        Authenticator::Bearer(check) => match credential(&claim.headers, BEARER_SCHEME) {
             Some(token) if check(name, token) => Admission::Admitted {
                 pin: None,
                 new: false,
@@ -1920,7 +1929,8 @@ fn admit(
             _ => Admission::Refused,
         },
         Authenticator::Install(pins) => {
-            let Some(secret) = credential(request, INSTALL_SCHEME).and_then(decode_install_secret)
+            let Some(secret) =
+                credential(&claim.headers, INSTALL_SCHEME).and_then(decode_install_secret)
             else {
                 return Admission::Refused;
             };
@@ -1935,7 +1945,7 @@ fn admit(
                 Err(_) => Admission::Unavailable,
             }
         }
-        Authenticator::Mtls(check) => match certificate {
+        Authenticator::Mtls(check) => match &claim.certificate {
             Some(certificate) if check(name, certificate) => Admission::Admitted {
                 pin: None,
                 new: false,
@@ -1943,7 +1953,7 @@ fn admit(
             },
             _ => Admission::Refused,
         },
-        Authenticator::Key(keys) => admit_key(keys, name, request, judged),
+        Authenticator::Key(keys) => admit_key(keys, claim),
     }
 }
 
@@ -1951,19 +1961,15 @@ fn admit(
 /// profile, by the key the name is pinned to, or, for a name pinned to none under trust on first
 /// use, by the key the request offers, made within `max_skew` of the server's clock. The body is
 /// held to its signed `Content-Digest` once it has arrived.
-fn admit_key(
-    keys: &KeyPins,
-    name: &str,
-    request: &Request<Incoming>,
-    judged: &Judged<'_>,
-) -> Admission {
+fn admit_key(keys: &KeyPins, claim: &Claim) -> Admission {
     // §mesh-22.9: a signature of the profile by the key the name is pinned to, or under trust on
     // first use by the key the request offers, made within `max_skew` of the server's clock.
-    let field = |header: &str| header_field(request, header);
-    let (Ok(signature), Some(target)) = (RequestSignature::read(&field), judged.target) else {
+    let field = |header: &str| header_field(&claim.headers, header);
+    let (Ok(signature), Some(target)) = (RequestSignature::read(&field), claim.target.as_deref())
+    else {
         return Admission::Refused;
     };
-    let pinned = match keys.pins.pinned(name) {
+    let pinned = match keys.pins.pinned(&claim.name) {
         Ok(pinned) => pinned,
         Err(_) => return Admission::Unavailable,
     };
@@ -1979,7 +1985,7 @@ fn admit_key(
         },
         None => return Admission::Refused,
     };
-    let max_skew_s = judged.max_skew.as_secs();
+    let max_skew_s = claim.max_skew.as_secs();
     match signature.verify(&public_key, target, &field, unix_seconds(), max_skew_s) {
         Ok(()) => Admission::Admitted {
             pin: new.then(|| KeyPins::pin_of(&public_key)),
@@ -2056,7 +2062,12 @@ async fn exchange(
     let _counted = Counted(&shared.exchanges);
     // docs/adr/0109, D2: while the failed authentications of the name or of the address are past
     // their rate, the authenticator is not run, so a guess costs the guesser the rate and the
-    // server no check.
+    // server no check. Asked once the exchange has its place among the names being proved, so that
+    // the failures of those before it count.
+    let place = Arc::clone(&shared.proving)
+        .acquire_owned()
+        .await
+        .expect("the places are never closed");
     if let Verdict::Refused { wait } =
         shared.edge(|edge, now| edge.may_authenticate(&name, address, now))
     {
@@ -2067,30 +2078,46 @@ async fn exchange(
     let target = request_target(&request, scheme);
     let answered = match (
         &target,
-        header_field(&request, ACK_HEADER),
-        header_field(&request, NONCE_HEADER),
+        header_field(request.headers(), ACK_HEADER),
+        header_field(request.headers(), NONCE_HEADER),
     ) {
         (Some(target), Some(ack), Some(nonce)) => Some(Answered {
             target_uri: target.clone(),
             ack,
             nonce,
             // docs/adr/0152, D3: the response covers the body this request carried.
-            content_digest: header_field(&request, CONTENT_DIGEST_HEADER),
-            if_match: header_field(&request, IF_MATCH_HEADER),
+            content_digest: header_field(request.headers(), CONTENT_DIGEST_HEADER),
+            if_match: header_field(request.headers(), IF_MATCH_HEADER),
         }),
         _ => None,
     };
-    let signed_digest = header_field(&request, CONTENT_DIGEST_HEADER);
-    let judged = Judged {
-        certificate: certificate.as_deref().map(Vec::as_slice),
-        target: target.as_deref(),
+    let signed_digest = header_field(request.headers(), CONTENT_DIGEST_HEADER);
+    let claim = Claim {
+        name: name.clone(),
+        headers: request.headers().clone(),
+        certificate,
+        target,
         max_skew: settings.max_skew,
     };
-    let (pin, new, signed_by) = match admit(&shared.authenticator, &name, &request, &judged) {
-        Admission::Refused => {
-            shared.edge(|edge, now| edge.failed(&name, address, now));
-            return shared.unauthorized();
+    // A check of the program's that panicked judged nothing, so the client is not at fault then
+    // either; the panic is the program's to see in its own log.
+    let admission = tokio::task::spawn_blocking({
+        let shared = Arc::clone(&shared);
+        move || {
+            // The place is held, and a failure counted, for as long as the proof is judged and not
+            // the exchange waited for: a client gone meanwhile has made its guess all the same.
+            let _place = place;
+            let admission = admit(&shared.authenticator, &claim);
+            if matches!(admission, Admission::Refused) {
+                shared.edge(|edge, now| edge.failed(&claim.name, address, now));
+            }
+            admission
         }
+    })
+    .await
+    .unwrap_or(Admission::Unavailable);
+    let (pin, new, signed_by) = match admission {
+        Admission::Refused => return shared.unauthorized(),
         Admission::Admitted { pin, new, key } => (pin, new, key),
         // A store that failed is no failed authentication of the client's: it counts against no
         // rate.
@@ -2110,7 +2137,10 @@ async fn exchange(
     // older value, or none, is refused before anything of it is taken in (no pin, no body), and
     // given the present value to sign again. Its signature verified, so it is no failed
     // authentication and counts against no rate of failures.
-    if let Some(present) = shared.refusing(&name, header_field(&request, FRESH_HEADER).as_deref()) {
+    if let Some(present) = shared.refusing(
+        &name,
+        header_field(request.headers(), FRESH_HEADER).as_deref(),
+    ) {
         return stale(settings, &present, answered.as_ref());
     }
     // A name pinned for the first time is held to the rate at which its address pins new names.
@@ -2214,21 +2244,27 @@ async fn exchange(
     // §mesh-22.5: the name is pinned to the installation secret's SHA-256, or to the key whose
     // signature proved it, in one step with the check, so of two first exchanges that bring
     // different secrets or keys one is refused `401`.
-    if let Some(wanted) = pin {
-        if let Some(pins) = shared.authenticator.pins() {
-            match pins.pin(&name, &wanted) {
-                Ok(held) if same_secret(&held, &wanted) => {}
-                Ok(_) => {
-                    shared.edge(|edge, now| edge.failed(&name, address, now));
-                    return shared.unauthorized();
-                }
-                Err(_) => {
-                    return shared.shed(
-                        ServerShed::Store,
-                        ResponseStatus::ServiceUnavailable,
-                        settings.retry_after,
-                    )
-                }
+    if let (Some(wanted), Some(pins)) = (pin, shared.authenticator.pins().cloned()) {
+        let client = name.clone();
+        let held = tokio::task::spawn_blocking(move || {
+            let held = pins.pin(&client, &wanted).ok()?;
+            Some(same_secret(&held, &wanted))
+        })
+        .await
+        .ok()
+        .flatten();
+        match held {
+            Some(true) => {}
+            Some(false) => {
+                shared.edge(|edge, now| edge.failed(&name, address, now));
+                return shared.unauthorized();
+            }
+            None => {
+                return shared.shed(
+                    ServerShed::Store,
+                    ResponseStatus::ServiceUnavailable,
+                    settings.retry_after,
+                )
             }
         }
     }
@@ -2837,6 +2873,8 @@ pub fn server_tls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod waiting;
 
     /// §mesh-22.1: a server serves both versions of the binding and refuses any other at the path.
     /// Red if a version the server does not speak is taken, so that a client writing frames of a
@@ -3540,10 +3578,15 @@ mod tests {
 
     /// `server` on a loopback port, the runtime it runs on, and the reference adapter.
     fn listening(server: HttpsServer) -> Serving {
+        listening_on(server, 2)
+    }
+
+    /// [`listening`] on a runtime of `threads` threads.
+    fn listening_on(server: HttpsServer, threads: usize) -> Serving {
         use super::super::adapter::{AdapterSettings, HyperTransport, ProxyPolicy};
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(threads)
             .enable_all()
             .build()
             .expect("a runtime");
