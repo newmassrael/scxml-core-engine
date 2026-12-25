@@ -962,9 +962,11 @@ data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), a
   is moved, as the keeper did. No view is held twice, and the walker's frame holds one pointer.
 - **What the consumer's image gains and does not.** The walker is one instance for each walk, hook and admission type
   again, and the step that keeps a body is the step that judges it. What stays of the growth over a runtime that
-  kept the entry is the lookup and the move, once for each kept codec of the set. This is what the instances say and not
-  a measured size: the consumer measures its images on this change, and its bar is that none is larger than at its
-  earlier pin.
+  kept the entry is the lookup and the move, once for each kept codec of the set. The consumer measured three of its
+  images on 2026-12-25 against its earlier pin, their reads naming `ByDocument`. The tree before this amendment is
+  10,812, 13,400 and 13,224 bytes of flash over the pin and this amendment 6,799, 6,623 and 6,575, so it takes 4,013,
+  6,777 and 6,649 off, with no byte of memory moved. Its bar for moving its pin, that no image is larger than at the
+  pin, is not met by this amendment alone. The rest is of other changes since that pin, and is repaired apart.
 - **What the consumer's receive path executes.** Its second condition is that the path takes no more instructions than
   at that pin. This is read from the code and not measured; the consumer measures it. The pin is older than the eighth
   amendment: its views kept the entry in the slot of its rank, and read the body a second time after the walk had judged
@@ -978,10 +980,11 @@ data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), a
 - **What holds it.** `scripts/codec_frame_probe.sh` reads the walks set at thumbv7em and at the consumer's x86_64
   profile. Of its twelve chains over one entry codec, two keep the body of the stamp, one the body of the origin and
   nine none. The script holds the twelve to one instance of the walker, which they are by their types. It is 1,094
-  bytes at thumbv7em and 1,754 at x86_64. On a tree of 2026-12-23 that had a type for each view, two of the twelve
-  keeping a body, the script printed three: 1,032, 1,084 and 1,084 bytes, and 1,740, 1,914 and 1,909. That tree's
-  runtime differs in more than this amendment, so the counts compare and the bytes do so only roughly. The count was
-  printed then and not held, which is how the eighth amendment passed.
+  bytes at thumbv7em and 1,754 at x86_64. The commit before this amendment printed three, of 1,066, 1,104 and 1,104
+  bytes, and of 1,767, 1,930 and 1,945. The step that judges a body and the one that reads it grew, since they keep it
+  now: 330 to 516 and 390 to 556 bytes at thumbv7em, 477 to 909 and 417 to 751 at x86_64. The whole library went from
+  47,850 to 45,920 bytes, and from 84,856 to 81,311. The count was printed then and not held, which is how the eighth
+  amendment passed.
 - **What the count does not say.** The set's other four chains are over an entry that is handed an input. The walk of
   such an entry is a type of its chain (`{Codec}{Chain}Walk`), as the judge of its chain's law is, so each of the four
   asks for an instance. It is so before this amendment and at the consumer's pin too, and this amendment does not
