@@ -164,9 +164,12 @@ fn run(args: &[&str], probe: &str, siblings: &[(&str, String)], more: &[&str]) -
     )
 }
 
+/// The check of a document on the lane that serves the type. A check that names no
+/// backend answers with the verdict of each and passes, so a test always names one.
+const SERVED: [&str; 3] = ["check", "-l", "rust"];
+
 /// `sce-codegen check -l <lang>` refuses `probe` beside `siblings` with `code`,
-/// naming each of `naming`. A check that names no backend answers with the verdict
-/// of each and passes, so one is always named.
+/// naming each of `naming`.
 fn refused_on(
     lang: Language,
     what: &str,
@@ -192,8 +195,8 @@ fn refused_on(
     }
 }
 
-/// [`refused_on`] the one lane that is to serve the type, whose refusal is so of the
-/// place and not of the type.
+/// [`refused_on`] the lane that serves the type, whose refusal is so of the place and
+/// not of the type.
 fn refused(what: &str, probe: &str, siblings: &[(&str, String)], code: &str, naming: &[&str]) {
     refused_on(Language::Rust, what, probe, siblings, code, naming);
 }
@@ -257,7 +260,7 @@ fn a_bound_that_is_left_out_or_leaves_no_value_is_refused_at_the_attribute() {
 fn a_moved_bound_is_judged_as_a_written_one() {
     let named = "json_object[extra_text=16, depth extra_depth=2, members extra_members=3]";
     let probe = schema("item", &[], &[("extra", named, "")]);
-    let (ok, out) = run(&["check"], &probe, &[], &[]);
+    let (ok, out) = run(&SERVED, &probe, &[], &[]);
     assert!(ok, "a field of three named bounds:\n{out}");
     for (moved, ok) in [
         ("extra_text=2", true),
@@ -265,7 +268,7 @@ fn a_moved_bound_is_judged_as_a_written_one() {
         ("extra_depth=63", true),
         ("extra_depth=64", false),
     ] {
-        let (passed, out) = run(&["check"], &probe, &[], &["--limit", moved]);
+        let (passed, out) = run(&SERVED, &probe, &[], &["--limit", moved]);
         assert_eq!(passed, ok, "{moved}:\n{out}");
         assert!(
             ok || out.contains("validation/attribute-rule-violated"),
@@ -317,7 +320,7 @@ fn a_field_holds_an_object_and_a_record_that_holds_one() {
             &[]
         };
         let probe = schema("probe", aliases, &[("f", &ty, "")]);
-        let (ok, out) = run(&["check"], &probe, &[item()], &[]);
+        let (ok, out) = run(&SERVED, &probe, &[item()], &[]);
         assert!(ok, "{ty} in a field:\n{out}");
     }
 }
@@ -440,7 +443,7 @@ fn every_other_place_refuses_an_object_and_a_record_that_holds_one() {
 fn a_union_stands_where_the_record_of_its_case_may() {
     let siblings = fact();
     let (_, union) = &siblings[0];
-    let (ok, out) = run(&["check"], union, &siblings[1..], &[]);
+    let (ok, out) = run(&SERVED, union, &siblings[1..], &[]);
     assert!(ok, "a union a case of which holds an object:\n{out}");
     for ty in [
         "union:Fact",
@@ -454,7 +457,7 @@ fn a_union_stands_where_the_record_of_its_case_may() {
                  sce:direction=\"in\"/>\n  </datamodel>\n"
             ),
         );
-        let (ok, out) = run(&["check"], &probe, &siblings, &[]);
+        let (ok, out) = run(&SERVED, &probe, &siblings, &[]);
         assert!(ok, "{ty} in a field:\n{out}");
     }
 }
@@ -520,6 +523,99 @@ fn an_inductive_document_holds_no_object_through_a_union() {
     );
 }
 
+/// ... a view, a seam and the documents of a test among them.
+#[test]
+fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
+    let unsupported = "generate/unsupported-feature";
+    let held = "holds the field 'extra' of";
+    let plain = ("plain.scxml", schema("plain", &[], &[("id", "uint32", "")]));
+    let imported = imports(&[("Item", "item.scxml"), ("Plain", "plain.scxml")]);
+    let view = |param: &str, row: &str, result: &str| {
+        // A view with a parameter is read by pages (docs/adr/0194, D4).
+        let page = if param.is_empty() {
+            ""
+        } else {
+            "  <sce:page type=\"record:Plain\" after=\"record:Plain\"/>\n"
+        };
+        document(
+            "sce:kind=\"view\" name=\"probe\"",
+            &format!(
+                "{imported}{param}  <sce:table name=\"rows\" \
+                 type=\"map&lt;uint32, record:{row}&gt;[10]\" public=\"true\"/>\n  <sce:query>\n    \
+                 <sce:from table=\"rows\" as=\"r\"/>\n    <sce:select>\n      \
+                 <sce:field name=\"id\" expr=\"r.row.id\"/>\n    </sce:select>\n    \
+                 <sce:order by=\"id asc\"/>\n  </sce:query>\n  \
+                 <sce:result type=\"record:{result}\" key=\"id\" bound=\"rows=10\"/>\n{page}"
+            ),
+        )
+    };
+    let param = format!("  <sce:param name=\"given\" type=\"{OBJECT}\"/>\n");
+    let seam = |result: &str| {
+        document(
+            "sce:kind=\"seam\" name=\"probe\"",
+            &format!("{imported}  <sce:operation name=\"ask\" result=\"{result}\"/>\n"),
+        )
+    };
+    let template = |ty: &str| {
+        document(
+            &format!("sce:kind=\"test-template\" name=\"probe\" sce:type=\"{ty}\""),
+            &format!("{imported}  <sce:any-value/>\n"),
+        )
+    };
+    let port = document(
+        "sce:kind=\"test-port-type\" name=\"probe\"",
+        &format!("{imported}  <sce:message type=\"Item\" direction=\"in\"/>\n"),
+    );
+    let siblings = [item(), plain];
+    for (what, probe, naming) in [
+        (
+            "a parameter of a view",
+            view(&param, "Plain", "Plain"),
+            "<sce:param name=\"given\">",
+        ),
+        (
+            "a table of a view",
+            view("", "Item", "Plain"),
+            "<sce:table name=\"rows\">",
+        ),
+        (
+            "the result of a view",
+            view("", "Plain", "Item"),
+            "<sce:import as=\"Item\">",
+        ),
+        ("the answer of a seam", seam(OBJECT), "seam 'probe'"),
+        ("the record a seam answers", seam("record:Item"), held),
+        ("the type of a template", template(OBJECT), OBJECT),
+        ("the record of a template", template("record:Item"), held),
+        ("a message of a port", port, "<sce:message type=\"Item\">"),
+    ] {
+        refused(
+            what,
+            &probe,
+            &siblings,
+            unsupported,
+            &[naming, OBJECT, PLACES],
+        );
+    }
+    // A suite's module parameter is a literal, and no text is a value of the type,
+    // so its own rule refuses it before the place is asked.
+    let suite = document(
+        "sce:kind=\"test-suite\" name=\"probe\"",
+        &format!(
+            "  <sce:import kind=\"test-case\" src=\"probe_case.scxml\" as=\"Case\"/>\n  \
+             <sce:module-parameter id=\"given\" type=\"{OBJECT}\" value=\"{{}}\"/>\n  \
+             <sce:execute test-case=\"Case\"/>\n"
+        ),
+    );
+    refused(
+        "a module parameter of a suite",
+        &suite,
+        &[],
+        "validation/attribute-rule-violated",
+        &["<sce:module-parameter id=\"given\">", OBJECT],
+    );
+}
+
 /// ... an algorithm's parameters, its locals and its return among them.
 #[test]
 fn an_algorithm_holds_no_object_and_no_record_that_holds_one() {
@@ -568,15 +664,11 @@ fn a_lane_serves_an_object_or_refuses_it_by_name() {
             continue;
         }
         assert!(!ok, "{name} takes an object in silence:\n{out}");
-        let served = if JSON_OBJECT_BACKENDS.is_empty() {
-            "none yet".to_string()
-        } else {
-            JSON_OBJECT_BACKENDS
-                .iter()
-                .map(|lang| language_wire_name(*lang))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let served = JSON_OBJECT_BACKENDS
+            .iter()
+            .map(|lang| language_wire_name(*lang))
+            .collect::<Vec<_>>()
+            .join(", ");
         for named in [
             "generate/unsupported-feature",
             "the field 'extra'",

@@ -266,13 +266,14 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
 /// Refuse the first name the document declares twice, and a callable it
 /// declares under a name of the expression vocabulary.
 ///
-/// The vocabulary (`len`, `eq`, `round`, `floor`, the tests `matches` and
-/// `search` of docs/adr/0149, the eight wrapping and saturating operations
-/// of docs/adr/0063, and `max` and `min`) is declared before any document: a
-/// call of one of its names is the vocabulary's whatever the document says,
-/// so an import alias or a helper of that name would be shadowed without a
-/// word, and is one name declared twice. A value of that name is not: no
-/// expression calls a value, so a parameter `len` stays a parameter.
+/// The vocabulary ([`crate::forge::expr::vocabulary_names`]: `len`, `eq`,
+/// `round`, `floor`, the tests `matches` and `search` of docs/adr/0149, the
+/// eight wrapping and saturating operations of docs/adr/0063, `max`, `min`, and
+/// the others docs/SCE_ACCEPTED_SUBSET.md §3.4.1 lists) is declared before any
+/// document: a call of one of its names is the vocabulary's whatever the
+/// document says, so an import alias or a helper of that name would be shadowed
+/// without a word, and is one name declared twice. A value of that name is not:
+/// no expression calls a value, so a parameter `len` stays a parameter.
 pub fn check(parsed: &ParsedForge, document: &str) -> Result<(), Located<ForgeError>> {
     let kind: ForgeKind = parsed.document.kind();
     let mut first: BTreeMap<&str, Declared> = BTreeMap::new();
