@@ -15446,7 +15446,8 @@ def self_test(repo_root: Path) -> int:
             for path, text in {
                     "Cargo.toml": f'[workspace]\nmembers = ["crate", "{word}"]\n',
                     f"{word}/Cargo.toml": '[package]\nname = "beside"\n',
-                    "crate/Cargo.toml": f'[package]\nname = "{word}"\n',
+                    "crate/Cargo.toml": f'[package]\nname = "{word}"\n[dependencies]\n'
+                                        f'near = {{ path = "../{word}" }}\n',
                     "crate/src/lib.rs": f'mod {word};\n'
                                         f'const TEXT: &str = include_str!("{word}.txt");\n',
                     f"crate/src/{word}.rs": "", f"crate/src/{word}.txt": "",
@@ -15466,6 +15467,7 @@ def self_test(repo_root: Path) -> int:
                 (asked_tree / path).write_text(text, encoding="utf-8")
             fixture_git(asked_tree, "add", "-A")
 
+        asked_build = "cargo build --manifest-path crate/Cargo.toml\n"
         asked = {
             "every tracked path": lambda: tracked_paths(asked_tree),
             "the paths of a directory": lambda: tracked_paths(asked_tree, "crate/src"),
@@ -15480,6 +15482,12 @@ def self_test(repo_root: Path) -> int:
                 lambda: trigger_globs.cargo_loaded_packages(asked_tree),
             "a package's name":
                 lambda: trigger_globs.cargo_package_name(asked_tree, "crate"),
+            "the crates a crate is built with":
+                lambda: trigger_globs.cargo_path_deps(asked_tree, "crate"),
+            "what a cargo command answers by":
+                lambda: trigger_globs.cargo_command_reads_in(asked_tree, asked_build),
+            "what cargo loads for a command":
+                lambda: trigger_globs.cargo_command_loads_in(asked_tree, asked_build),
             "the modules of a source":
                 lambda: trigger_globs.rust_module_walk(asked_tree, ["crate/src/lib.rs"]),
             "the files a crate names":

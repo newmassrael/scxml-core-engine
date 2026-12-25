@@ -365,6 +365,7 @@ _CARGO_STRING_VALUE = re.compile(r'^\s*(path|build)\s*=\s*"([^"]+)"')
 _CARGO_BUILD_OFF = re.compile(r'^\s*build\s*=\s*false\b')
 
 
+@read_once
 def cargo_path_deps(repo_root: Path, crate: str, tables=_CARGO_DEP_TABLE) -> list[str]:
     """The directories of the path dependencies `crate/Cargo.toml` builds, or
     of those the tables `tables` matches (`_CARGO_DEV_DEP_TABLE` for what a
@@ -1405,20 +1406,14 @@ def cargo_package_load_reads(repo_root: Path, package: str) -> list[str]:
     return reads
 
 
-_LOAD_CACHE: dict[str, list[str]] = {}
-
-
+@read_once
 def workspace_load_reads(repo_root: Path) -> list[str]:
     """What cargo reads to load this workspace, as input patterns:
     `cargo_package_load_reads` of every package it loads, whichever of them a
-    command builds. Read once a root: every cargo command as a member of the
-    workspace loads it whole."""
-    key = str(repo_root.resolve())
-    if key not in _LOAD_CACHE:
-        _LOAD_CACHE[key] = [
-            read for package in cargo_loaded_packages(repo_root)
+    command builds: every cargo command as a member of the workspace loads it
+    whole."""
+    return [read for package in cargo_loaded_packages(repo_root)
             for read in cargo_package_load_reads(repo_root, package)]
-    return list(_LOAD_CACHE[key])
 
 
 def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
@@ -2320,6 +2315,7 @@ def _commanded_builds(repo_root: Path, command: CargoCommand) -> list[str]:
         for dep in cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE))]))
 
 
+@read_once
 def cargo_command_loads_in(repo_root: Path, text: str):
     """What cargo reads for the commands of a shell script's `text` beside what
     changes their answers (`cargo_reads_beside` of what each builds), as input
@@ -2351,6 +2347,7 @@ def cargo_run_reads(repo_root: Path, script: str):
                                       or None)
 
 
+@read_once
 def cargo_command_reads_in(repo_root: Path, text: str):
     """What the cargo commands of a shell script's `text` read that changes
     what they answer, as input patterns (see "What a gate's cargo commands
