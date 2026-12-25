@@ -202,26 +202,20 @@ fn the_peer_table_says_how_much_of_a_request_the_machine_holds() {
     }
 }
 
-/// A document that answers through a `targetexpr` serves its client as one that names it does: the
-/// binding is read whether or not a send names it. Red if the peer table is built of the targets
-/// the document names alone.
-#[test]
-fn a_document_that_answers_by_the_origin_of_the_request_is_served() {
-    let by_origin = ANSWERED.replace(r##"target="#requester""##, r#"targetexpr="_event.origin""#);
-    let doc = statechart(REQUEST, ANSWER, "service.request.http", &by_origin);
-    let run = generate("rust", &[], &doc, "own", &deployment("/api/v1"));
-    assert!(run.ok, "{}", run.said);
-    assert!(run.written.contains("link: PeerLink::HttpApi {"));
-}
-
 /// A document that does not speak the binding is refused where it is generated with its
 /// deployment. Red if one of the checks of `http_api::check_document` is dropped: the server would
 /// wait `answer_ms` for an answer no run says, tell the machine a record it does not read, or hold
-/// an event no exchange of HTTP carries.
+/// an event no exchange of HTTP carries. An answer sent by a computed target is none: the routes
+/// it may take are declared, and a client is no route.
 #[test]
 fn a_document_that_does_not_answer_the_client_is_refused() {
     let taken = "service.request.http";
     let another = format!("{ANSWERED}\n      <send target=\"#requester\" event=\"news\"/>");
+    let computed = ANSWERED.replace(
+        r##"target="#requester""##,
+        r##"targetexpr="'#_internal'" sce:targets="#_internal""##,
+    );
+    assert_ne!(computed, ANSWERED);
     for (doc, own, words) in [
         (
             statechart(REQUEST, ANSWER, "go", ANSWERED),
@@ -253,6 +247,11 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
             "own",
             "sends '#requester' no `service.response.http`",
         ),
+        (
+            statechart(REQUEST, ANSWER, taken, &computed),
+            "own",
+            "sends '#requester' no `service.response.http`",
+        ),
     ] {
         let run = generate("rust", &[], &doc, own, &deployment("/api/v1"));
         refused(&run, REFUSED, words);
@@ -260,12 +259,17 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
 }
 
 /// What a request holds is past the stack of every thread where a machine keeps it in itself, so a
-/// machine whose deployment names no platform is refused, by what says so. Red if the build writes
-/// one whose first request overflows, or if the binding is refused for something else first.
+/// machine that reads its requests and whose deployment names no platform is refused, by what says
+/// so, and the same machine on a platform is not. Red if the build writes one whose first request
+/// overflows, or if the binding is refused for something else first.
 #[test]
 fn a_machine_of_no_platform_holds_no_request() {
+    let reads = format!(r#"<if cond="_event.data.method !== ''">{ANSWERED}</if>"#);
+    let doc = statechart(REQUEST, ANSWER, "service.request.http", &reads);
+    let placed = generate("rust", &[], &doc, "own", &deployment("/api/v1"));
+    assert!(placed.ok, "{}", placed.said);
     let nowhere = deployment("/api/v1").replace(PLATFORM, "");
-    let run = generate("rust", &[], &steward(), "own", &nowhere);
+    let run = generate("rust", &[], &doc, "own", &nowhere);
     refused(
         &run,
         "codegen/inline-value-over-stack-budget",
@@ -286,12 +290,20 @@ fn a_path_no_request_can_name_is_refused() {
 }
 
 /// Only the Rust host core keeps a keyed pool in a store, and the client is answered once that
-/// store holds what the run said, so every other lane refuses the machine. Red if one generates a
-/// router that has no door.
+/// store holds what the run said, so every other lane refuses the machine by name: most by the
+/// list of values its answer holds, before they come to its pool. Red if one generates a router
+/// that has no door.
 #[test]
 fn every_other_lane_refuses_the_machine() {
-    for language in ["cpp", "kotlin", "swift"] {
+    for language in ["cpp", "c11", "kotlin", "go", "python", "swift"] {
         let run = generate(language, &[], &steward(), "own", &deployment("/api/v1"));
-        refused(&run, "mesh/codegen-keyed-pool-unsupported", "steward");
+        assert!(!run.ok, "{language} took the machine:\n{}", run.written);
+        let named = [
+            "generate/unsupported-feature",
+            "mesh/codegen-keyed-pool-unsupported",
+        ]
+        .iter()
+        .any(|code| run.said.contains(&format!("\"code\":\"{code}\"")));
+        assert!(named, "{language}: {}", run.said);
     }
 }

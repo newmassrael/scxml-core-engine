@@ -31,9 +31,9 @@
   not serve /Bulk, /Me, /.search, a sorted list or a change of a password.
 
   A bound that is reached refuses the request with 507 and changes nothing. The
-  limits file of the build moves them (`sce-codegen --limits`): `scim_accounts`,
-  `scim_groups`, `scim_group_members`, `scim_memberships`, and `scim_values`, the
-  values one resource has.
+  limits file a build is given moves them: `scim_accounts`, `scim_groups`,
+  `scim_group_members`, `scim_memberships`, and `scim_values`, the values one
+  resource has.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="serving" datamodel="sce-static" name="provider">
