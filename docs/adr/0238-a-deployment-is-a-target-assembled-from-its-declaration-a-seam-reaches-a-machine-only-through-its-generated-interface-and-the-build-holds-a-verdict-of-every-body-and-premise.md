@@ -692,10 +692,10 @@ documents that it sends.
     the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever the directory's size; a
     `GET` of a group without its members reads the group's row in memory, touches no membership and writes nothing (item
     18). A query for a `userName` is a lookup; one for another attribute reads every account in memory. The rows are a
-    facet of the store, with its layout, its sealed form, its kit and its model, so they have a record of their own.
-    That record has a second use beside this one: a session that follows a journal and holds what it folds of it in
-    tables, the accounts and the memberships of this stream among them, writes its whole state for each entry it takes
-    in, by reading and not measured.
+    facet of the store, with its layout, its sealed form, its kit and its model, so they have a record of their own (ADR
+    0249, proposed). That record has a second use beside this one: a session that follows a journal and holds what it
+    folds of it in tables, the accounts and the memberships of this stream among them, writes its whole state for each
+    entry it takes in, by reading and not measured.
 16. **Four landings, each whole by itself.**
     - **8a, the door.** `http_api`, the request, the answer and the nodes, `inbound:`, an observation said by a
       document, and `source: sce:std/...`. *Accepted when*: a protocol written by the fixture deployment as a document

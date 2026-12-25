@@ -1,0 +1,303 @@
+# ADR 0249 — A table of a session is kept by its rows, and a write carries the rows its runs moved
+
+- Status: Proposed (2026-12-26). No code before it is read and accepted.
+- Date: 2026-12-26
+- Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
+  ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
+  first; the contract is general; what is special to one application stays in the application.
+- Requested by: ADR 0238, "Decided while building step 8", item 15 and landing 8d of item 16: a directory of 16384
+  accounts, 4096 groups and 262144 memberships is one session, and each request that changes something writes it whole.
+- Amends, once accepted (each amended document gains an "Amended by: ADR 0249" line in the landing that moves it):
+  - ADR 0238, item 15: the deployment says that the tables of a machine are kept by their rows, and names none (D1).
+  - `SCE_MESH.md` section 10.11: a checkpoint holds the machine's state, or the state without its tables, whose rows the
+    same write moved (D3, D4). Section 14: `sessions.tables` (D1).
+  - `schemas/sce-mesh-checkpoint.v1.schema.json` and its row in `SCE_WIRE_CONTRACTS.md`: format 2 (D4).
+  - `docs/SCE_SERVER_DEPLOY.md` section 3 (the store's next layout, whose number is given in landing order) and the
+    table of what a crash leaves; `docs/SCE_SEALED_RECORD.md`: the name rows are sealed for, and what a medium shows of
+    them (D7).
+- Depends on: ADR 0107 D5 and D6 (one write under a lease, a fence and a version); ADR 0108 D2 (a map's order is a fact
+  of its history); ADR 0207 (or the comparison its type names); ADR 0109 D8 (the sealed store) and D11 (a document's
+  migration); ADR 0101 (one deterministic CBOR form of a value); ADR 0248 D2 (what a write that was not answered leaves
+  behind). It is built over ADR 0248 and lands after it.
+- Related: ADR 0151 D4 (a view is maintained by the change of a table); ADR 0152 D2 (a published value's changelog,
+  whose rows by key are what a subscriber is owed, and not a state); ADR 0114 (a fact and the state that says it in one
+  write).
+- Scope: `portable-bytes` (the map's storage), `sce-rust-session-store`, `sce-rust-crypto` (the sealed store),
+  `sce-rust-mesh` (the pool and the checkpoint), `sce-build` (the generated save and restore, `deploy.yaml`). A keyed
+  pool is Rust's alone, so no other backend has a part in it, and one that is asked refuses by name (D8).
+
+## Context
+
+A session is durable by one write: the machine's whole saved state, under the key's lease, fence and version, with what
+the run said beside it (facts, observations, envelopes, revocations). For a session that is a doorkeeper, a cart or a
+game's turn that is right: the state is small, and a write of it whole is the simplest thing that is atomic.
+
+It is wrong for a session that holds a table. The state is the table, a request changes one entry of it, and the write
+is of all of it. ADR 0238 item 15 gives the figures by arithmetic: some 40 MB for each change of a directory at the
+bounds a consumer set. Three costs are in it: the machine writes every variable into its saved state (`save`), the core
+writes and digests the text, and the store writes it. All three are of the size of the table, and none of the change.
+
+A second kind of session has the same shape, by reading: one that follows a journal and holds what it folds of it in
+tables. It writes its whole state for each entry it takes in.
+
+## The textbook structure
+
+- **A table is a relation, and a change of it is a set of rows removed and a set of rows put** (Codd 1970; the same
+  delta a view is maintained by, ADR 0151 D4). How a relation is stored is not part of what a program over it means:
+  that is Codd's data independence, and it is why the document does not say it (D1).
+- **What is durable is one version of the whole, whatever parts it is stored in** (Gray and Reuter 1993, atomicity and
+  durability). The store's transaction already gives that to a session's state and its facts. Rows join the same
+  transaction, so nothing new has to agree with anything.
+- **Changes since the last state known to be durable are what is left to write** (a dirty page table; Mohan et al. 1992,
+  ARIES). A write that was not answered may have been made, so its changes stay unwritten until one is known to be (ADR
+  0248 D2).
+- **A stored form is changed by reading both and writing one** (expand and contract), one session at a time and at its
+  own next write, with no pass over the store.
+
+## Decision
+
+### D1. The deployment says it, for every table of a machine
+
+```yaml
+machines:
+  provisioning:
+    source: sce:std/scim/provider.scxml
+    sessions: { key_from: none, idle_ms: 600000, tables: rows }
+```
+
+`tables: rows` keeps each **table** of the pool's machine by its rows. A table is a `map` or a `set` variable of the
+session the pool runs, in the `sce-static` data model. Its row is an entry: the key, the value, and its place in the
+order of the map. A map inside a record, a list, the value of a view, and the variables of a session the machine invoked
+are part of what holds them, and stay in the checkpoint. Without the key a session is kept whole, as today, in the bytes
+of today.
+
+No table is named. A name would be one of a document the deployment may not have written: a deployment of
+`sce:std/scim/provider.scxml` would list six variables of a library and follow each release of it. Nothing is lost by
+taking all: a table worked in and cleared within a run was never kept, so it costs no row, and a table of four entries
+costs a write of the entries that moved.
+
+### D2. A map records its own changes, in the storage that holds it
+
+A generated machine whose deployment says D1 declares its tables in a storage of their own, one more beside `Inline`,
+`Heap` and `Linear` (ADR 0108 D4). For each slot it keeps the entry's **place**, a number above that of every entry put
+before it, kept when the value is replaced, so the rows in the order of their places are the map in its order (ADR 0108
+D2); for a map whose type names a comparison the place is not used, since its order is found again from its keys. And it
+keeps what moved since it was last **settled**: the slots put or lent for writing, and the keys of entries the store
+holds that were removed. Every operation that changes a map marks what it changes: `put`, `remove`, `clear`, a value
+lent by `get_mut`, and a map assigned whole, whose entries are the new ones and whose removals are the keys the old one
+had kept.
+
+It is the container that records and not the statement. A view is fed by the statements that put and remove, and is
+built again from the whole table after any other write of it (an `<assign>`, a call that writes its argument in place, a
+`<script>`). Here that would write the whole table for a call that moved one entry. A generated algorithm is generic
+over the storage of a map it is lent, so the storage meets each write wherever it is made, and there is no list of
+statements to keep complete.
+
+What it holds is bounded by the table's bound N, with no bound of its own: at most N slots moved, and at most N keys
+removed, since a removed key is kept only when the store holds its row, and the store holds at most N. Settling costs
+what moved. Reading what moved does not walk the table.
+
+### D3. A write carries what moved, in the transaction of the state
+
+`Write` gains `tables`, one entry for each table that moved:
+
+- **moved**: the keys whose rows are removed, then the rows put, each its key, its place and its value. A key removed
+  and put again is one row put, at its new place;
+- **whole**: every row of the table, in place of whatever the store holds of it: the first write of a session by rows,
+  and the write after a migration (D5);
+- **dropped**: no row of it is held any more (D5).
+
+It is one transaction with the state, the facts, the envelopes and the revocations, under the same fence, version and
+incarnations, and refused whole with them. A write that removes a session removes its rows. In a commit of several
+sessions (ADR 0109 D15) it is the item's, and leaves nothing when the item is refused.
+
+**Which changes a write carries is ADR 0248's rule**: all since the last write known to be kept. The pool settles a
+machine's tables when a write is answered as kept, and at no other moment; it holds the session from the save to that
+answer, so no run stands between them. After a write that failed, or was not answered, the next one carries the rows of
+both runs over the version the first was made over. If the store had kept the first after all, it refuses the second for
+its version, and the session is let go and restored from the store.
+
+A run that moved a row is a run that changed something: it is never answered without a write (ADR 0238 item 18), though
+the state beside the rows be equal to the last one kept.
+
+A row's key and value are the deterministic CBOR (ADR 0101) of the entry's key and value under the description the build
+writes, the form ADR 0152 D2 writes a published value's row in. The store reads neither.
+
+### D4. What a checkpoint holds
+
+For a session kept by rows, `sce-mesh-checkpoint` **format 2**. It is format 1 with two differences:
+
+| Part | Format 1, a session kept whole | Format 2, a session kept by rows |
+|---|---|---|
+| `checkpoint`, `clean` | as it is | the same |
+| `state.variables` | every variable | every variable that is no table of the session the pool runs |
+| `state`: the configuration, histories, waiting sends, invocations with the whole states of invoked sessions | as it is | the same |
+| `endpoints`, `followed`, `queues`, `pulled` | as they are | the same |
+| `tables` | absent | each table by name with the count of its rows, a table that holds none included |
+
+The count is there so that a table that lost a row is told from one that never had it. A restore reads the checkpoint
+and the rows in **one read transaction**, so a write of another process between the two cannot give it the rows of one
+version and the state of another. It puts each table's rows in the order of their places, and refuses the session, as it
+refuses a state it cannot read today, where a count differs, a key comes twice, a table is past its bound, or a row is
+no entry of the table's type. After it, the tables are settled with the places the rows had.
+
+Format 1 is written for every other session, byte for byte what it was. A core that knows format 1 alone refuses format
+2 by its number, which it judges before anything else, and does not start a session with its tables empty.
+
+### D5. A kept session, when its form changes
+
+Nothing is moved when a server starts. A session changes its form at its own next write, whole and at once, and a
+session nobody wakes stays as it is and is read as it is.
+
+| The store holds | The build says | The restore reads | The next write |
+|---|---|---|---|
+| the session whole (format 1) | `tables: rows` | the state, as today | each table whole, and a checkpoint of format 2 |
+| the session by rows (format 2) | no `tables` | the checkpoint and the rows, put together into the state | the state whole in format 1, and each table dropped |
+| by rows, of another version of the document | `tables: rows`, with the document's migration (ADR 0109 D11) | the checkpoint and the rows, put together into the state the migration is written for | each table whole, those the new version no longer has dropped |
+| by rows, of another version, no migration declared | either | refused, as today | none; what is held stays |
+| by rows | an earlier build | the store refuses it for its layout, before a session is read; a checkpoint copied elsewhere is refused by its format | none |
+
+The shape of a document does not say how its tables are kept, so turning D1 on or off needs no migration of the
+document. The layout of the store gains the table of rows, empty: no session is written by the upgrade of the file.
+
+The one write that costs the size of the table is the first, once for each session: at most the bytes each request
+writes today, and an index entry for each row. It holds the store's one writer while it runs, so its time at the bounds
+of item 15 is measured before D1 is documented for them, and stands beside the time a caller waits for the store (ADR
+0248).
+
+### D6. What a crash leaves
+
+There is one transaction, so there are two states a crash can leave and not three. The columns are what a restore finds.
+
+| The process ends | The rows | The checkpoint | What was said and answered |
+|---|---|---|---|
+| after the run, before the write | those of the last version | the last version | nothing of the run: it is asked again, and runs again |
+| in the write, before the transaction commits | those of the last version: the medium undoes the transaction when it is opened next | the last version | nothing of the run |
+| after the commit, before the pool is told, or before it releases what it held | those of the new version | the new version | the facts of the run, once; what the outbox holds is sent; a request asked again is answered as a repeat by its document, or by its key, as today |
+| in the first write by rows, or the write that drops them | the old form whole, or the new form whole | the same | as above |
+| while a restore reads | unmoved | unmoved | nothing: a restore writes nothing |
+
+Two that are no end of a process:
+
+- **A write that was not answered and was made.** The machine's tables are not settled. Its next write is refused for
+  the version, and the session is restored: the rows of its first run are held, once, and those of the second are not.
+- **A process that lost its lease while it restored.** It read one version, whole. Its first write is refused by the
+  fence.
+
+The stages the suite kills a server at are around the store's call and its read (`CheckpointBefore`, `CheckpointAfter`,
+`Load`), and are enough: inside the call there is no state a restore could find. That a transaction is whole after a
+loss of power is the medium's contract, as it is for the checkpoint today.
+
+### D7. The sealed store, and what a medium shows
+
+A row is a sealed record of its own (ADR 0109 D8), sealed for a name of its own and for its entry, the keyed digest of
+the session's entry, the table's name and the row's key, each under its length. The key is inside the record. The place
+is beside it in the clear, as a session's version is, since a restore reads by it. The passes that seal again after a
+key is retired take the rows a page at a time.
+
+Two things are given up against one record for the whole state, and the record of the sealed form says both:
+
+- A medium that is watched shows how many rows a session holds, their sizes, and which row a write moved, under a digest
+  that is the same each time. Today it shows that the session was written.
+- The sealed store has never given freshness against someone who writes the medium: an earlier sealing of a session
+  opens. By rows, an earlier sealing of one row opens alone, so such a hand can put back one account, and not only the
+  whole directory. The first open point is about that.
+
+### D8. What the build refuses
+
+- `tables:` with any word but `rows`; on a machine that has no table, or whose document is of another data model than
+  `sce-static`; on a machine that is no keyed pool, where it is a key of `sessions:` and so cannot be written.
+- A machine generated for a backend that has no keyed pool, as every other key of `sessions:` is.
+
+### D9. The model
+
+`docs/formal/SessionTables.tla`: a session with a table in memory, its places, what moved and what was removed; a store
+with a checkpoint, a version and rows; a run, a write, a write whose answer is lost made or not made, a crash, a
+restore, a second process that takes the lease, and the change of form of D5. Its theorem is a **refinement**: with the
+store's checkpoint and rows read together as one state, every behaviour is one of a session whose state is written
+whole, in the order of its entries too. `CheckpointWrite.tla` and the models under it take a session's state as one
+value written at once, so what they prove holds of a session kept by rows by that refinement, and none of them changes.
+
+Each part is taken out by a run that must find what it breaks: the rows in another transaction than the checkpoint; the
+tables settled by a write that failed; removals left out; a key removed and put again at its old place; the checkpoint
+and the rows read in two transactions; a row put that is not in the count.
+
+The new storage carries the contracts the map's other storages carry (ADR 0169), and one of its own: what it says moved,
+applied to the map as it was last settled, is the map as it is, in its order.
+
+## The write of one entry, at two sizes
+
+By arithmetic from the figures of ADR 0238 item 15 (an account of 1.5 KB, a membership of 70 bytes), not measured.
+**Small** is 100 accounts and 1000 memberships, **large** 10 000 accounts and 100 000 memberships.
+
+| One request | Kept whole, small | Kept whole, large | By rows, either size |
+|---|---|---|---|
+| a patch that adds one member to a group | 0.2 MB | 22 MB | 2 rows put (the group, the membership), none removed |
+| a create of an account | 0.2 MB | 22 MB | 3 rows put (the account, its name, its subject) |
+| a change of an account's `userName` | 0.2 MB | 22 MB | 2 rows put, 1 removed |
+| a delete of an account that is in three groups | 0.2 MB | 22 MB | 3 rows put (the groups), 6 removed (the account, its name, its subject, three memberships) |
+| one entry `member_added` taken in by a session that follows the stream and holds the memberships | the size of its tables | the same | 1 row put |
+
+Beside the rows, each write carries its facts and a checkpoint of the variables that are no table, some kilobytes that
+do not grow with the directory.
+
+What is equal at both sizes, and is counted and compared by the acceptance test: the rows put, the rows removed, the
+bytes of those rows, and the entries the save walks. Two checkpoints of a machine that stands the same but for its
+tables differ by the digits of their counts alone. What is not equal, and is said: the pages an index of the medium
+touches for one row grow with its depth, which is the logarithm of the size. What this record does not change: a restore
+reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR 0207 say it does.
+
+## Accepted when
+
+1. The storage: a random run of every operation of a map, with settles between, gives moves that turn a copy of the last
+   settled map into the map, its order included; for `map` and `set`, in put order and under a comparison.
+2. The store: the kit of the contract holds each of D3, D4 and D6 for the store in memory, the store on SQLite, and both
+   sealed: a refused write leaves no row, a removal takes them, whole replaces, a read is of one version.
+3. The pool: a write that failed and was not made, and one that failed and was made, end as D3 says; a run that moved
+   only a row is written; a run that moved nothing is still answered with no write.
+4. The five rows of D5's table, each a test, and a checkpoint of format 1 with the bytes it had.
+5. The scenarios of step 8 over `tables: rows`, killed at the three stages of D6; and the counts of the section above at
+   the two sizes for a patch and for a followed entry, equal.
+6. The first write at the bounds of item 15, its time measured and written into `docs/SCE_SERVER_DEPLOY.md`.
+7. The model checked, with each run that leaves a part out finding what it breaks.
+
+## Alternatives rejected
+
+- **The deployment lists its tables.** A library's variables would be a deployment's interface (D1).
+- **Every keyed pool by rows, with no key.** It is the likely end: a session's form is then no choice. It would change
+  the form of every session of every deployment at its next write, before a small session's cost by rows is measured.
+  The fourth open point.
+- **The state compared with the last one written, and the difference written.** Nothing new in the machine, but the
+  save, the comparison and a copy of the last state are each of the size of the table, for each request.
+- **A log of the changes beside a whole state now and then.** The write is small, a restore reads the state and the log,
+  and the state is still written whole at times. The store's own journal does the same one level below, for every table
+  it holds, and gives the rows back in order.
+- **A table read from the store when a run asks for a key.** Then a step of a machine waits for a medium and can fail in
+  its middle; a macrostep reads its variables and nothing else. It would also be what makes a restore cheap, and it is a
+  different decision from this one.
+- **The rows of ADR 0152's changelog as the state.** A changelog is started again at will, drops what is old, and exists
+  while someone subscribes. A state's row may do none of these. A published table that is kept by rows is written in
+  both, as its value is today.
+
+## Open points, each with what is recommended
+
+1. **One earlier row put back into a sealed store** (D7). The checkpoint could hold, for each table, a keyed digest of
+   its rows as a set that one change moves at the cost of the change (Clarke et al. 2003, incremental multiset hash
+   functions), and a restore would refuse rows that are not that set. *Recommended: not in this step.* The whole session
+   can be put back today, so it closes one grain of a hole that stays open; freshness is a record of its own, for the
+   store and not for tables.
+2. **The first write at the largest size in one transaction.** *Recommended: as D5 says, and measured.* Writing the rows
+   ahead in parts, under a generation the checkpoint then names, is possible later without a change of the form.
+3. **The order of landing.** *Recommended: after ADR 0248*, whose rule D3 uses and whose answer of a checkpoint says
+   when a machine is settled.
+4. **`tables: rows` as the only form.** *Recommended: decided by a measurement of the suite's small sessions after this
+   lands*, and then as an amendment, with the key refused by name.
+
+## Order of work, once accepted
+
+1. The model, with the runs that leave a part out.
+2. The storage of D2, its contracts and test 1.
+3. The store's facet: `Write.tables`, the read of one version, the layout, the kit, the sealed form and its passes.
+4. The generated save and restore, the checkpoint's format 2, and the pool, with tests 3 and 4.
+5. `sessions.tables`, its refusals, the schema of `deploy.yaml` and the documents.
+6. The scenarios and the counts of test 5, and the measurement of test 6.
