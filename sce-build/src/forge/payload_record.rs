@@ -51,6 +51,7 @@
 //!   the machine by name.
 
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
+use crate::forge::json_depth;
 use crate::forge::model::SceType;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{TypeEnv, TypeOf, TypeScope, ValueType};
@@ -302,8 +303,34 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
 /// Every other type is written by the two alike, which
 /// `tests/forge/conformance/numerical_reference.json`
 /// (`codec_cbor_payload_record`) holds on Rust and C++.
+///
+/// And the refusal of a type whose description nests deeper than a runtime reads
+/// one where the machine holds it, in the list of a journal read's cases at most
+/// ([`json_depth::DESCRIBED_WITHIN`]): every record would be refused as it is
+/// written.
 pub fn describe(ty: &ValueType, env: &dyn TypeEnv) -> Result<String, String> {
-    describe_value(ty, env, &mut Vec::new()).map(|value| value.to_string())
+    let described = describe_value(ty, env, &mut Vec::new())?;
+    let (nests, most) = (
+        nesting(&described),
+        json_depth::MAX_DEPTH - json_depth::DESCRIBED_WITHIN,
+    );
+    if nests > most {
+        return Err(format!(
+            "`{ty}` nests too deep: the description a runtime reads its bytes by nests {nests} \
+             containers, and at most {most} are read where the machine holds it"
+        ));
+    }
+    Ok(described.to_string())
+}
+
+/// How many containers `value` nests, 0 for one that is none.
+fn nesting(value: &serde_json::Value) -> u32 {
+    let deepest = match value {
+        serde_json::Value::Array(items) => items.iter().map(nesting).max(),
+        serde_json::Value::Object(members) => members.values().map(nesting).max(),
+        _ => return 0,
+    };
+    1 + deepest.unwrap_or(0)
 }
 
 fn describe_value(
@@ -939,6 +966,28 @@ mod tests {
         assert_eq!(
             described,
             r#"{"record":[["id",false,{"uint":32},null],["keys",false,{"list":{"max":2,"min":0,"of":{"bytes":4}}},null],["memo",true,{"text":8},null],["level",false,{"enum":{"closed":true,"variants":[["low",0],["fault",-1]]}},null],["title",false,{"text":16},null]]}"#
+        );
+    }
+
+    /// A description nests two containers for each list and one for the number
+    /// it holds, and is read two containers inside the cases of a journal read:
+    /// one that nests past what is left of the reader's bound is refused as the
+    /// document is read. Red if `describe` hands out what no runtime reads.
+    #[test]
+    fn a_type_whose_description_no_runtime_would_read_is_refused() {
+        let nested = |lists: usize| {
+            (0..lists).fold(TypeOf::Scalar(SceType::Uint8), |elem, _| TypeOf::List {
+                elem: Box::new(elem),
+                max: Bound::of(1),
+            })
+        };
+        let described = describe(&nested(30), &TypeScope::default()).expect("61 containers");
+        let read = sce_rust_runtime::json::parse(&format!("[[{described}]]"));
+        assert_eq!(read.map(|value| value.depth()), Ok(63));
+        let refused = describe(&nested(31), &TypeScope::default()).expect_err("63 containers");
+        assert!(
+            refused.contains("nests 63 containers, and at most 62 are read"),
+            "{refused}"
         );
     }
 

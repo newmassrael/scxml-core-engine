@@ -7162,6 +7162,10 @@ pub fn compile_forge_from_parsed(
     // (docs/adr/0108, D13).
     forge::record_map::check(parsed, base_dir, label.diagnostic_label)?;
 
+    // The record of an event schema nests no deeper than every runtime reads a
+    // delivery (docs/adr/0087, "Amendment (2026-12-25)").
+    forge::json_depth::check(parsed, base_dir, label.diagnostic_label)?;
+
     // A seam's declared failures, its init's one success, its initial
     // variants and every contract it states, in the scope each reads, judged
     // where the enumerations it imports are read (docs/adr/0170, D1).
@@ -10370,6 +10374,13 @@ fn validate_and_enrich_imports(
             // So is a document it imports that names a record that holds a
             // map or a set (docs/adr/0108, D13).
             forge::record_map::check(
+                &parsed,
+                source.path.parent().unwrap_or(base_dir),
+                &src_label,
+            )?;
+            // So is an event schema it imports, whose record a runtime has to
+            // read back (docs/adr/0087, "Amendment (2026-12-25)").
+            forge::json_depth::check(
                 &parsed,
                 source.path.parent().unwrap_or(base_dir),
                 &src_label,

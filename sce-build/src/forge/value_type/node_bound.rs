@@ -24,7 +24,7 @@
 //! document's own scope. Each answer is exact: a term reaches it.
 
 use super::{
-    add, cbor_head_len, cbor_integer_len, depth_at, json_escaped_len, mul, size, GroupBody,
+    add, cbor_head_len, cbor_integer_len, container_depth, json_escaped_len, mul, size, GroupBody,
     Measure, ScopedCase, ScopedGroup, SizeError, TypeEnv, UnionForm, ValueType,
 };
 
@@ -63,7 +63,7 @@ impl Fold {
     fn fixed(self, ty: &ValueType, env: &dyn TypeEnv) -> Result<u64, SizeError> {
         match self {
             Self::Size(measure) => size(ty, measure, env, &mut Vec::new()),
-            Self::Depth => depth_at(ty, env, &mut Vec::new()).map(u64::from),
+            Self::Depth => container_depth(ty, env).map(u64::from),
         }
     }
 

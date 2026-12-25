@@ -85,6 +85,7 @@ pub mod int_ranges;
 pub mod intrinsic_registry;
 pub mod iteration_bound;
 pub mod journal;
+pub mod json_depth;
 pub mod kind_basis;
 pub mod kind_catalog;
 pub mod lent;

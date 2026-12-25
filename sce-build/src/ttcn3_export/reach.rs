@@ -199,6 +199,7 @@ pub(super) fn check_document(
     crate::forge::union_check::check(parsed, dir, label)?;
     crate::forge::inductive::check(parsed, dir, label)?;
     crate::forge::record_map::check(parsed, dir, label)?;
+    crate::forge::json_depth::check(parsed, dir, label)?;
     crate::forge::test_template_check::check(parsed, dir, label)?;
     crate::forge::test_profile_assembly::check(parsed, dir, label)?;
     Ok(())

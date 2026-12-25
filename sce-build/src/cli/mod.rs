@@ -17296,6 +17296,11 @@ fn cmd_payload_schema(
     if let Err(e) = crate::forge::record_map::check(&parsed, base_dir, doc_label.diagnostic_label) {
         error_format.emit_forge_and_exit(&positions.authored(e));
     }
+    // A record that nests past what a runtime reads has no payload to describe
+    // (docs/adr/0087, "Amendment (2026-12-25)").
+    if let Err(e) = crate::forge::json_depth::check(&parsed, base_dir, doc_label.diagnostic_label) {
+        error_format.emit_forge_and_exit(&positions.authored(e));
+    }
     let format = match format {
         PayloadSchemaFormat::JsonSchema => crate::forge::payload_schema::PayloadFormat::JsonSchema,
         PayloadSchemaFormat::Gbnf => crate::forge::payload_schema::PayloadFormat::Gbnf,

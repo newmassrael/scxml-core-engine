@@ -5120,8 +5120,20 @@ fn leave_case(case: &ScopedCase, records: &mut Vec<String>) {
     }
 }
 
+/// Which JSON form of a value [`depth_at`] counts the containers of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nested {
+    /// The one a delivery carries, in which a map and a set have no form.
+    Carried,
+    /// The one a saved state holds, in which a map is an array of its entries,
+    /// each an array of the key and its value, and a set an array of its keys
+    /// (docs/adr/0108, D8).
+    Saved,
+}
+
 fn depth_at(
     ty: &ValueType,
+    form: Nested,
     env: &dyn TypeEnv,
     records: &mut Vec<String>,
 ) -> Result<u32, SizeError> {
@@ -5131,13 +5143,13 @@ fn depth_at(
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => Ok(0),
-        ValueType::Optional { elem } => depth_at(elem, env, records),
-        ValueType::List { elem, .. } => Ok(depth_at(elem, env, records)?.saturating_add(1)),
+        ValueType::Optional { elem } => depth_at(elem, form, env, records),
+        ValueType::List { elem, .. } => Ok(depth_at(elem, form, env, records)?.saturating_add(1)),
         ValueType::Record { alias } => {
             let (fields, inner) = enter_record(alias, env, records)?;
             let mut deepest = 0u32;
             for (_, field) in &fields {
-                deepest = deepest.max(depth_at(field, inner, records)?);
+                deepest = deepest.max(depth_at(field, form, inner, records)?);
             }
             records.pop();
             Ok(deepest.saturating_add(1))
@@ -5151,12 +5163,20 @@ fn depth_at(
             for case in &union.cases {
                 let (fields, inner) = enter_case(union, case, records)?;
                 for (_, field) in &fields {
-                    deepest = deepest.max(depth_at(field, inner, records)?);
+                    deepest = deepest.max(depth_at(field, form, inner, records)?);
                 }
                 leave_case(case, records);
             }
             records.pop();
             Ok(deepest.saturating_add(1))
+        }
+        ValueType::Map { key, value, .. } if form == Nested::Saved => {
+            let key = depth_at(key, form, env, records)?;
+            let value = depth_at(value, form, env, records)?;
+            Ok(key.max(value).saturating_add(2))
+        }
+        ValueType::Set { key, .. } if form == Nested::Saved => {
+            Ok(depth_at(key, form, env, records)?.saturating_add(1))
         }
         // No lift reads a map: it has no wire form yet (docs/adr/0108, D7).
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
@@ -5194,7 +5214,14 @@ fn depth_at(
 /// before it reads it (`tooDeep`), so its work and its stack are bounded by the
 /// type whatever the text holds.
 pub fn container_depth(ty: &ValueType, env: &dyn TypeEnv) -> Result<u32, SizeError> {
-    depth_at(ty, env, &mut Vec::new())
+    depth_at(ty, Nested::Carried, env, &mut Vec::new())
+}
+
+/// [`container_depth`] of a value of `ty` as a saved state holds it: a map and
+/// a set have a form there, two levels and one around what they hold, and every
+/// other type the one a delivery carries.
+pub fn saved_depth(ty: &ValueType, env: &dyn TypeEnv) -> Result<u32, SizeError> {
+    depth_at(ty, Nested::Saved, env, &mut Vec::new())
 }
 
 fn pointer_at(
@@ -9196,6 +9223,8 @@ mod tests {
             ("record:Batch", 3),
         ] {
             assert_eq!(container_depth(&ty(text), &env), Ok(depth), "depth({text})");
+            // A value of no map is saved as it is carried.
+            assert_eq!(saved_depth(&ty(text), &env), Ok(depth), "saved({text})");
         }
         env.records.insert(
             "Node".into(),
@@ -11846,6 +11875,16 @@ mod tests {
             assert_eq!(cbor_max_len(&t, &env), Err(no_wire.clone()), "{text}");
             assert_eq!(container_depth(&t, &env), Err(no_wire.clone()), "{text}");
             assert_eq!(longest_pointer(&t, &env), Err(no_wire), "{text}");
+        }
+        // ... but one in a saved state (D8): a map an array of the arrays of its
+        // entries, a set an array of its keys.
+        for (text, depth) in [
+            ("map<uint32, bool>[4]", 2),
+            ("map<uint32, list<uint8>[2]>[4]", 3),
+            ("set<string[8]>[2]", 1),
+            ("record:Holder", 3),
+        ] {
+            assert_eq!(saved_depth(&ty(text), &env), Ok(depth), "saved({text})");
         }
         assert_eq!(
             payload_json_max_len(&[("faces".into(), ty("set<uint8>[2]"))], &env),
