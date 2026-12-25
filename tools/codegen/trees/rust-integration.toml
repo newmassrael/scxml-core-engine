@@ -305,6 +305,15 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/carrier.scxml
 place = "backends/rust/tests/src/integration/carrying_seam"
 keep = ["*_sm.rs"]
 
+# A statechart that says what another system tells it as entries of the observed
+# stream its deployment names it the `inbound` of (docs/adr/0238, step 8), which
+# only the Rust lane serves:
+# tests/an_observation_is_an_entry_of_the_stream_its_machine_says.rs runs it.
+[[generation]]
+arguments = ["generate", "tests/integration/observing/steward.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/steward"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by

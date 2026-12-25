@@ -205,6 +205,14 @@
           "description": "`<sce:action released-by=\"op\">` (docs/adr/0038): the `<sce:action>` of the same machine that gives back what this `duty` took, performed on the `<onexit>` of the state whose `<onentry>` took it. Empty for a duty that lasts the machine's life and for a `notice`.",
           "type": "string"
         },
+        "observed_origin": {
+          "description": "`sce:origin` (docs/adr/0238, step 8): the thing an observation is of, as a text expression of a `datamodel=\"sce-static\"` document that computes the id the thing has where it is kept. Written only on a `<send type=\"sce:journal\">`, which with it says an observation of the observed stream the deployment names the machine the `inbound` of and raises nothing; empty for every other send, a fact of the machine's own journal among them.",
+          "type": "string"
+        },
+        "observed_version": {
+          "description": "`sce:version` (docs/adr/0238, step 8): the version of that thing the observation says, as a text expression. Written with `sce:origin` and never alone: the two name the entry, so one said again is a repeat of it and is kept once.",
+          "type": "string"
+        },
         "on_full": {
           "description": "`<sce:append on-full>` (docs/adr/0157, D4): what an append to a full list does, `refuse`, `drop-newest` or `evict-oldest`, as written. Empty where the append names none, which is `refuse`, and on every other action.",
           "type": "string"

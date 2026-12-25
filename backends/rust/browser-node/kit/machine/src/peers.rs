@@ -128,6 +128,7 @@ pub static KIT: Machine = Machine {
         commit_delay_us: 0,
         follows: Follows::NONE,
         position_from: None,
+        observes: None,
         subscribable: &[Subscribable {
             value: BOARD,
             audience: &[OPEN],

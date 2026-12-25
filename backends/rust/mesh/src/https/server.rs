@@ -5896,6 +5896,7 @@ mod tests {
             commit_delay_us: 0,
             follows: crate::peers::Follows::NONE,
             position_from: None,
+            observes: None,
             subscribable: &[crate::peers::Subscribable {
                 value: "board",
                 audience: &["phone"],

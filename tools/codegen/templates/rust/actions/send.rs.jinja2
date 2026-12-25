@@ -19,6 +19,28 @@
 {% macro raise_send_error(machine_name, error_event, reason, carries_id) -%}
 {% if carries_id %}engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ error_event | to_event_variant }}, {{ reason }}, {{ caller() }});{% else %}engine.raise_platform_error({{ machine_name }}Event::{{ error_event | to_event_variant }}, {{ reason }}, {{ caller() }});{% endif %}
 {%- endmacro %}
+{# A text a `datamodel="sce-static"` send computes from the machine's fields for one of its
+   `sce:` attributes, bound to `local` when the send runs. An operation that fails cannot be
+   evaluated: the argument error. #}
+{% macro send_text(local, native, fails, attribute) %}
+    let {{ local }}: String = if _send_arg_error.is_none() {
+{% if fails %}
+        match (|| -> Result<String, sce_forge_runtime::algorithm::AlgorithmError> {
+            Ok({{ native | rust_in_predicate }})
+        })() {
+            Ok(text) => text,
+            Err(_) => {
+                _send_arg_error = Some((::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> {{ attribute }} could not be evaluated"));
+                String::new()
+            }
+        }
+{% else %}
+        {{ native | rust_in_predicate }}
+{% endif %}
+    } else {
+        String::new()
+    };
+{%- endmacro %}
 {# §scxml-C-1: the sender of an event this session sends — its own session,
    whose published location the SCXML processor writes as `_event.origin`, the
    location a reply goes back to (docs/adr/0090). One spelling for every arm
@@ -289,7 +311,7 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
    `delayexpr` to the microseconds it computes (`Action::native_delay_us`,
    docs/adr/0134), so each is an argument like the others but needs no engine to
    be read. #}
-{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_us and not action.native_delay_us_total) or action.native_event or action.native_target or action.native_idlocation or action.native_answers %}
+{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_us and not action.native_delay_us_total) or action.native_event or action.native_target or action.native_idlocation or action.native_answers or action.native_observed_origin or action.native_observed_version %}
 {% if send_prologue %}
 {% if model.needs_script_engine %}
     self.assert_script_session();
@@ -413,23 +435,13 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
     // the machine's fields now and carried out as the send's invokeid in place
     // of the one of the event being processed (SCE_MESH.md section 10.7). An
     // operation that fails cannot be evaluated: the argument error.
-    let _send_answers: String = if _send_arg_error.is_none() {
-{% if action.native_answers_fails %}
-        match (|| -> Result<String, sce_forge_runtime::algorithm::AlgorithmError> {
-            Ok({{ action.native_answers | rust_in_predicate }})
-        })() {
-            Ok(invoke_id) => invoke_id,
-            Err(_) => {
-                _send_arg_error = Some((::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> sce:answers could not be evaluated"));
-                String::new()
-            }
-        }
-{% else %}
-        {{ action.native_answers | rust_in_predicate }}
+{{ send_text('_send_answers', action.native_answers, action.native_answers_fails, 'sce:answers') }}
 {% endif %}
-    } else {
-        String::new()
-    };
+{% if action.native_observed_origin %}
+    // docs/adr/0238, step 8: the thing an observation is of and the version it
+    // says of it, each a string computed from the machine's fields now.
+{{ send_text('_send_origin', action.native_observed_origin, action.native_observed_origin_fails, 'sce:origin') }}
+{{ send_text('_send_version', action.native_observed_version, action.native_observed_version_fails, 'sce:version') }}
 {% endif %}
 {% if action.typeexpr %}
     if _send_arg_error.is_none() {
@@ -942,12 +954,22 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
     } else {
 {% endif %}
 {% if action.journal_record %}
+{% if action.native_observed_origin %}
+    // docs/adr/0238, step 8: an observation is an entry of the observed stream
+    // the deployment names this machine the `inbound` of. The engine keeps it
+    // until the host core's write of the checkpoint that holds this macrostep
+    // appends it, and raises nothing: the machine's state holds the change
+    // already. A record that has no encoding, an origin or a version that is
+    // empty or past its bound, and a machine that is no stream's are the argument
+    // error: nothing is said.
+{% else %}
     // docs/adr/0114, D1: to say a fact is to take it. The entry is the record's
     // deterministic CBOR, which the engine keeps until the host core's write of
     // the checkpoint that holds this macrostep appends it; the event, with the
     // entry's data, goes on the internal queue as a <raise> does (§scxml-5.10.1),
     // so the transitions that apply the fact run in this macrostep. A record that
     // has no encoding is the argument error: nothing is said and nothing is taken.
+{% endif %}
 {% if payload_can_fail %}
     if !_param_failed {
 {% endif %}
@@ -957,15 +979,26 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
         event_data,
         "{{ action.journal_record | escape_rust }}",
         {% if action.journal_valid_time %}Some("{{ action.journal_valid_time | escape_rust }}"){% else %}None{% endif %},
+{% if action.native_observed_origin %}
+    )
+    .map_err(|why| why.to_string())
+    .and_then(|entry| {
+        engine
+            .record_observation(_send_origin, _send_version, entry)
+            .map_err(|why| why.to_string())
+    }) {
+        Ok(()) => {}
+{% else %}
     ) {
         Ok(entry) => {
             engine.record_journal_entry(entry);
             engine.raise_with({{ machine_name }}Event::{{ action.event | to_event_variant }}, |meta| meta.set_event_data(event_data));
         }
+{% endif %}
         Err(why) => {
             ::sce_rust_runtime::sce_log_error!("<send type=\"sce:journal\" event=\"{{ action.event | escape_rust }}\"> has no entry: {}", why);
 {% if 'error.execution' in model.events %}
-            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send type=\"sce:journal\"> carries a record that has no encoding, so the fact is not said");
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, {% if action.native_observed_origin %}"<send type=\"sce:journal\" sce:origin> makes no entry of an observed stream, so the observation is not said"{% else %}"<send type=\"sce:journal\"> carries a record that has no encoding, so the fact is not said"{% endif %});
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block

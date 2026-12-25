@@ -19,6 +19,13 @@
 //! (`sce_rust_session_store::Write::journal`), so an entry exists exactly when the
 //! state that made it does. Until then it has no position. Nothing here is part of a
 //! saved state: the state is the checkpoint, and a restore replays nothing.
+//!
+//! With `sce:origin` and `sce:version` the send says an observation instead
+//! (docs/adr/0238, step 8): the same entry, of an observed stream and not of the
+//! session's journal, named by the thing it is of and that thing's version, raised
+//! in no queue and kept for the same write
+//! ([`EngineState::record_observation`](crate::EngineState::record_observation),
+//! `sce_rust_session_store::Write::observed`).
 
 use crate::event::{Principal, PrincipalSlot};
 
@@ -94,6 +101,73 @@ impl<A: PrincipalSlot> JournalEntry<A> {
             principal: principal.into_record(),
         }
     }
+}
+
+/// The most bytes the id of the thing an observation is of holds: what every store
+/// holds an origin id to (docs/adr/0114, D6; `sce_rust_session_store::ORIGIN_BYTES`).
+pub const ORIGIN_BYTES: usize = 256;
+
+/// The most bytes the version an observation says of its thing holds: what every
+/// store holds a version to (docs/adr/0243, D3;
+/// `sce_rust_session_store::VERSION_BYTES`).
+pub const VERSION_BYTES: usize = 128;
+
+/// Why an observation is not said (docs/adr/0238, step 8). Each is the argument
+/// error of the send that says it: a store that is asked to keep one refuses the
+/// whole write, so it is judged where the document can still answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationRefusal {
+    /// The host named the machine no observed stream
+    /// ([`EngineState::observe_into`](crate::EngineState::observe_into)): no
+    /// deployment runs it as the `inbound` of one.
+    NoStream,
+    /// The `sce:origin` holds no byte, or more than [`ORIGIN_BYTES`].
+    Origin {
+        /// How many it holds.
+        bytes: usize,
+    },
+    /// The `sce:version` holds no byte, or more than [`VERSION_BYTES`].
+    Version {
+        /// How many it holds.
+        bytes: usize,
+    },
+}
+
+impl core::fmt::Display for ObservationRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NoStream => f.write_str(
+                "the machine is the `inbound` of no observed stream, so the observation has none \
+                 to be an entry of",
+            ),
+            Self::Origin { bytes } => write!(
+                f,
+                "its sce:origin is {bytes} bytes, and the id of a thing holds 1 to {ORIGIN_BYTES}"
+            ),
+            Self::Version { bytes } => write!(
+                f,
+                "its sce:version is {bytes} bytes, and a version holds 1 to {VERSION_BYTES}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ObservationRefusal {}
+
+/// Whether `origin` and `version` name an observation: each holds a byte, and no
+/// more than its bound.
+pub(crate) fn names_an_observation(origin: &str, version: &str) -> Result<(), ObservationRefusal> {
+    if origin.is_empty() || origin.len() > ORIGIN_BYTES {
+        return Err(ObservationRefusal::Origin {
+            bytes: origin.len(),
+        });
+    }
+    if version.is_empty() || version.len() > VERSION_BYTES {
+        return Err(ObservationRefusal::Version {
+            bytes: version.len(),
+        });
+    }
+    Ok(())
 }
 
 /// The entry of a fact said of the schema `schema` at `revision`, whose record is
@@ -412,6 +486,36 @@ mod tests {
     /// A record of two fields, the second the valid time, each of the first revision.
     const DESCRIPTION: &str =
         r#"{"record":[["at",false,{"int":64},null],["room",false,{"text":16},null]]}"#;
+
+    /// docs/adr/0238, step 8: an observation is named by a thing and a version of it,
+    /// each a text of at least one byte and at most its bound. Red if either bound,
+    /// or the empty text of either, is let through, which a store then refuses with
+    /// the whole write of the session that said it.
+    #[test]
+    fn an_observation_is_named_by_a_thing_and_a_version_within_their_bounds() {
+        let longest = "o".repeat(ORIGIN_BYTES);
+        let newest = "v".repeat(VERSION_BYTES);
+        assert_eq!(names_an_observation(&longest, &newest), Ok(()));
+        assert_eq!(names_an_observation("a", "1"), Ok(()));
+        for (origin, version, refused) in [
+            ("", "1", ObservationRefusal::Origin { bytes: 0 }),
+            ("a", "", ObservationRefusal::Version { bytes: 0 }),
+        ] {
+            assert_eq!(names_an_observation(origin, version), Err(refused));
+        }
+        assert_eq!(
+            names_an_observation(&format!("{longest}o"), "1"),
+            Err(ObservationRefusal::Origin {
+                bytes: ORIGIN_BYTES + 1
+            })
+        );
+        assert_eq!(
+            names_an_observation("a", &format!("{newest}v")),
+            Err(ObservationRefusal::Version {
+                bytes: VERSION_BYTES + 1
+            })
+        );
+    }
 
     #[test]
     fn an_entry_is_the_records_cbor_and_its_valid_time() {

@@ -3608,6 +3608,9 @@ enum Instances {
 ///   items:
 ///     schemas: [schemas/item_changed.scxml, schemas/item_removed.scxml]
 ///     pull: tracker_watch
+///   accounts:
+///     schemas: [schemas/account_changed.scxml, schemas/account_removed.scxml]
+///     inbound: provisioning
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3620,9 +3623,17 @@ pub struct StreamConfig {
     /// `pull:` (docs/adr/0243, D2): the one machine of the deployment whose
     /// sessions may pull into the stream, a keyed pool, whose calls of an
     /// operation that pulls name the stream (`sce:observes`). `None` for a
-    /// stream only an adapter observes.
+    /// stream no machine pulls into.
     #[serde(default)]
     pub pull: Option<String>,
+    /// `inbound:` (docs/adr/0238, step 8): the one machine of the deployment
+    /// whose sessions say the stream's entries, a keyed pool, by `<send
+    /// type="sce:journal" sce:origin sce:version>`: the other direction of
+    /// `pull:`, in which the other system calls and the machine answers. Its
+    /// document names no stream; this does. Never beside `pull:`. `None` for a
+    /// stream no machine says.
+    #[serde(default)]
+    pub inbound: Option<String>,
 }
 
 /// `invoked_by:` of a machine entry: the site that starts the machine as a
@@ -8327,7 +8338,11 @@ fn is_stream_name(name: &str) -> bool {
 /// * a stream of `streams:` whose name is no stream name
 ///   ([`is_stream_name`]) or is a machine's, since one name is never of both
 ///   (D4, D6), that names no schema, or names one twice or by an empty or
-///   absolute path.
+///   absolute path;
+/// * `pull:` or `inbound:` of a stream (docs/adr/0243, D2; docs/adr/0238, step
+///   8) that names no machine of the deployment, or one that is no keyed pool;
+///   both on one stream, whose entries one of the two writes; and one machine
+///   that is the `inbound` of two streams, whose document names neither.
 ///
 /// What needs the documents (an entry's schema, the key field of a followed
 /// entry) is judged where the machine is generated. Walks streams and machines
@@ -8343,6 +8358,7 @@ fn validate_journal(cfg: &DeployConfig) -> Result<(), DeployError> {
                 .map(move |(name, machine)| (name.as_str(), (device_name.as_str(), machine)))
         })
         .collect();
+    let mut inbound_of: BTreeMap<&str, &str> = BTreeMap::new();
     for (stream, declared) in &cfg.streams {
         let refuse = |reason: String| {
             Err(DeployError::InvalidJournal {
@@ -8384,24 +8400,57 @@ fn validate_journal(cfg: &DeployConfig) -> Result<(), DeployError> {
                 return refuse(format!("it names the schema '{schema}' twice"));
             }
         }
-        // docs/adr/0243, D2: the machine whose sessions pull into the stream is a keyed pool
-        // of the deployment, whose write of a session's checkpoint appends the page.
-        if let Some(puller) = &declared.pull {
-            match machines.get(puller.as_str()) {
+        // docs/adr/0243, D2 and docs/adr/0238, step 8: the machine whose sessions write the
+        // stream is a keyed pool of the deployment, whose write of a session's checkpoint
+        // appends what the session pulled or said.
+        for (key, named, act, appended) in [
+            (
+                "pull",
+                &declared.pull,
+                "pull into",
+                "a pulled page is appended by the write that keeps a keyed session's \
+                 checkpoint, with the cursor past it",
+            ),
+            (
+                "inbound",
+                &declared.inbound,
+                "say the entries of",
+                "an observation is appended by the write that keeps the checkpoint of the \
+                 keyed session that said it",
+            ),
+        ] {
+            let Some(writer) = named else { continue };
+            match machines.get(writer.as_str()) {
                 None => {
                     return refuse(format!(
-                        "its `pull:` names '{puller}', which is no machine of the deployment, \
-                         and the sessions that pull into a stream are those of one of its machines"
+                        "its `{key}:` names '{writer}', which is no machine of the deployment, \
+                         and the sessions that {act} a stream are those of one of its machines"
                     ))
                 }
                 Some((_, machine)) if machine.sessions.is_none() => {
                     return refuse(format!(
-                        "its `pull:` names '{puller}', which declares no `sessions:`, and a \
-                         pulled page is appended by the write that keeps a keyed session's \
-                         checkpoint, with the cursor past it"
+                        "its `{key}:` names '{writer}', which declares no `sessions:`, and \
+                         {appended}"
                     ))
                 }
                 Some(_) => {}
+            }
+        }
+        if let Some(inbound) = &declared.inbound {
+            if declared.pull.is_some() {
+                return refuse(
+                    "it has both `pull:` and `inbound:`, and a stream is written from one \
+                     side: the deployment's machine asks the other system for its changes, or \
+                     the other system tells them"
+                        .to_string(),
+                );
+            }
+            if let Some(other) = inbound_of.insert(inbound.as_str(), stream.as_str()) {
+                return refuse(format!(
+                    "its `inbound:` names '{inbound}', which is the `inbound` of the stream \
+                     '{other}' already, and the machine's document names no stream, so what it \
+                     says is an entry of one"
+                ));
             }
         }
     }
@@ -11690,6 +11739,80 @@ topology:
             reason.contains("'nobody', which is no machine of the deployment"),
             "{reason}"
         );
+    }
+
+    /// docs/adr/0238, step 8: `inbound:` names the keyed pool whose sessions say
+    /// the stream's entries. Red if `inbound:` is not read, or names a machine
+    /// unjudged, or one of two streams or beside `pull:`, where an observation
+    /// would have two streams to be an entry of, or a stream two writers.
+    #[test]
+    fn a_stream_said_inbound_names_the_one_machine_that_says_it() {
+        let cfg = parse_deploy_str(&journaled(
+            "",
+            "",
+            "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: view\n",
+        ))
+        .expect("a stream the view says");
+        assert_eq!(cfg.streams["directory"].inbound.as_deref(), Some("view"));
+        assert_eq!(cfg.streams["directory"].pull, None);
+        for (streams, stream, said) in [
+            (
+                "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: nobody\n",
+                "directory",
+                "its `inbound:` names 'nobody', which is no machine of the deployment",
+            ),
+            (
+                "streams:\n  directory:\n    schemas: [a.scxml]\n    pull: view\n    \
+                 inbound: view\n",
+                "directory",
+                "has both `pull:` and `inbound:`",
+            ),
+            (
+                "streams:\n  accounts:\n    schemas: [a.scxml]\n    inbound: view\n  \
+                 groups:\n    schemas: [b.scxml]\n    inbound: view\n",
+                "groups",
+                "which is the `inbound` of the stream 'accounts' already",
+            ),
+        ] {
+            let (at, reason) = journal_refusal(&journaled("", "", streams));
+            assert_eq!(
+                at,
+                JournalDeclaration::Stream {
+                    stream: stream.into()
+                }
+            );
+            assert!(reason.contains(said), "{streams}: {reason}");
+        }
+    }
+
+    /// docs/adr/0243, D2 and docs/adr/0238, step 8: the sessions that write a
+    /// stream are a keyed pool's, whose write of a checkpoint appends what they
+    /// pulled or said. Red if either key takes a machine that keeps no
+    /// checkpoint of a session.
+    #[test]
+    fn the_machine_that_writes_a_stream_is_a_keyed_pool() {
+        for key in ["pull", "inbound"] {
+            let yaml = format!(
+                r#"
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      single: {{ source: single.scxml }}
+streams:
+  directory:
+    schemas: [a.scxml]
+    {key}: single
+"#
+            );
+            let (_, reason) = journal_refusal(&yaml);
+            assert!(
+                reason.contains(&format!(
+                    "its `{key}:` names 'single', which declares no `sessions:`"
+                )),
+                "{reason}"
+            );
+        }
     }
 
     /// A refusal of a journal stands on the key it refuses: a machine's

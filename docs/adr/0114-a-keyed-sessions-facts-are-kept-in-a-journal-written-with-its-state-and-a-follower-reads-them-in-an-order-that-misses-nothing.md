@@ -36,6 +36,10 @@
   (stream, origin id, source version), the version empty for an entry given without one (D3 there); a pushed adapter
   calls `JournalStore::observe` as before. D7: `docs/formal/OutsideStore.tla` covers the observed stream this record's
   model leaves out, and the call that carries a fact out (D9 there).
+- Amended by: ADR 0238 (2026-12-26, "Decided while building step 8", items 5 and 6). D1: a journal send that writes
+  `sce:origin` and `sce:version` says an observation and no fact, an entry of an observed stream that raises nothing in
+  the machine that says it. D6: a stream may be declared `inbound`, its adapter then the one machine of the deployment
+  whose document says its entries, each kept once for its origin and its version by the write that keeps the state.
 - Amended 2026-12-17 at a downstream consumer's question: D5, a valid time keeps its `int64` and the turn's instant
   (`_x.now_ms`, ADR 0172 D3) its `uint64`, and a document gives the instant to the field its schema marks as it is,
   held to the field's range where the entry is made ("Amended: a valid time from the turn's instant (2026-12-17)").

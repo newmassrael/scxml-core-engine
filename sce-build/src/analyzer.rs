@@ -618,6 +618,8 @@ fn check_action_event_fields(action: &Action, model: &mut SCXMLModel) {
         &action.typeexpr,
         &action.idlocation,
         &action.answers,
+        &action.observed_origin,
+        &action.observed_version,
     ];
     for field in &fields_to_check {
         check_event_field(field, model);

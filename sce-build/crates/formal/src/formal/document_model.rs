@@ -10562,8 +10562,9 @@ fn cancel_timer(id: &str) -> String {
 /// it may compute its event (`eventexpr`), and its target among the values
 /// its `sce:targets` declare (`targetexpr`), each of which is judged as the
 /// target it would be written as; and it may say a fact into the session's
-/// journal (`type="sce:journal"`, D5). It names no request it answers
-/// (`sce:answers`, docs/adr/0240, D5). A type no processor of the build
+/// journal (`type="sce:journal"`, D5), but no observation of another
+/// system's thing (`sce:origin`, docs/adr/0238, step 8). It names no request
+/// it answers (`sce:answers`, docs/adr/0240, D5). A type no processor of the build
 /// serves is refused as the type it is ([`Construct::UnservedSend`]),
 /// whatever the document's data model.
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
@@ -10595,7 +10596,7 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
     }
     let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
     let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
-    let parts: [(bool, &'static str); 15] = [
+    let parts: [(bool, &'static str); 16] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
@@ -10643,6 +10644,13 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
         // docs/adr/0240, D5: the request a reply answers is a wire id, which no
         // event of the model carries.
         (!action.answers.is_empty(), "a sce:answers"),
+        // docs/adr/0238, step 8: an observation is an entry of a stream the
+        // deployment names, which no model of the document alone holds, and
+        // raises nothing, where a fact raises its event.
+        (
+            !action.observed_origin.is_empty() || !action.observed_version.is_empty(),
+            "a sce:origin",
+        ),
     ];
     let unserved = action
         .send_type_unsupported
@@ -17072,6 +17080,30 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             [format!(
                 "transition 0 of state `idle`: {}",
                 Construct::Send("a sce:answers")
+            )]
+        );
+    }
+
+    /// docs/adr/0238, step 8: an observation (`sce:origin` on a send of the
+    /// journal) is refused by name. Made here on a parsed document, as the facts
+    /// above are. Turns red if the origin is dropped in silence and the
+    /// observation told as a fact, whose event the machine would take.
+    #[test]
+    fn an_observation_said_into_a_stream_is_refused_by_name() {
+        let mut model = fixture_text("formal_properties", SAYS);
+        let said = &mut model
+            .states
+            .get_mut("idle")
+            .expect("the state idle")
+            .transitions[0]
+            .actions[0];
+        said.observed_origin = "'a1'".to_string();
+        said.observed_version = "'1'".to_string();
+        assert_eq!(
+            refused(&model, Options::default()),
+            [format!(
+                "transition 0 of state `idle`: {}",
+                Construct::Send("a sce:origin")
             )]
         );
     }

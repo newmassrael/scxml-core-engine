@@ -1994,6 +1994,54 @@ fn a_reply_renders_the_request_it_answers_and_reads_back_with_it() {
     assert_eq!(back.states["s0"].on_entry_blocks[0][0].answers, "asked");
 }
 
+/// The thing an observation is of and the version it says of it
+/// (docs/adr/0238, step 8) are clauses of the send's page, and read back with
+/// it. Red if the renderer drops `sce:origin` or `sce:version`, which leaves the
+/// page a fact of the machine's own journal, or if the reader has no clause for
+/// one.
+#[test]
+fn an_observation_renders_what_it_is_of_and_reads_back_with_it() {
+    use sce_build::model::{Action, SCXMLModel, State};
+
+    let mut state = State {
+        id: "s0".to_string(),
+        ..Default::default()
+    };
+    state.on_entry_blocks = vec![vec![Action {
+        action_type: "send".to_string(),
+        event: "account.changed".to_string(),
+        send_type: "sce:journal".to_string(),
+        observed_origin: "account".to_string(),
+        observed_version: "version".to_string(),
+        ..Default::default()
+    }]];
+    let mut m = SCXMLModel {
+        name: "m".to_string(),
+        initial: "s0".to_string(),
+        ..Default::default()
+    };
+    m.states.insert("s0".to_string(), state);
+
+    let page = render(&ForgeDocument::Statechart(Box::new(m))).unwrap();
+    assert!(
+        page.contains("        origin account\n        version version\n"),
+        "the two are clauses of the send; got:\n{page}"
+    );
+    let back = match unpseudo::parse(&page) {
+        Ok(ForgeDocument::Statechart(back)) => back,
+        Ok(_) => panic!("the page reads back as a statechart"),
+        Err(refused) => panic!("line {}: {}", refused.line, refused.why),
+    };
+    let send = &back.states["s0"].on_entry_blocks[0][0];
+    assert_eq!(
+        (
+            send.observed_origin.as_str(),
+            send.observed_version.as_str()
+        ),
+        ("account", "version")
+    );
+}
+
 /// A page states the bound of every loop and of every parameter of a type with
 /// a length, as the document does (docs/adr/0169, D2): a page that states them
 /// reads back with each, and one that leaves either out is refused on its line,

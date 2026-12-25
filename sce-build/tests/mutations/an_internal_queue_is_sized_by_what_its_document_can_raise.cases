@@ -89,10 +89,10 @@ mutation_case "an internal send is not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
      r'''            self.held.insert(action.event.clone());
             1
-        } else if to_own_external {''',
+        } else if to_own_external || observation {''',
      r'''            self.held.insert(action.event.clone());
             0
-        } else if to_own_external {''')
+        } else if to_own_external || observation {''')
 PY
 
 # A `<donedata>` `<param>` that cannot be computed raises nothing.

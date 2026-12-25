@@ -2635,21 +2635,23 @@ fn collect_send_targets(
     Ok(out)
 }
 
-/// Read `sce:answers` of a `<send>` (docs/adr/0240, D1): the request a reply answers,
-/// named by the Correlation Identifier it came with, its `_event.invokeid`, as a text
-/// expression of `datamodel="sce-static"`, whose judge holds it to a send of an event the
-/// target's peer table lists as a reply (`crate::forge::static_datamodel`). Refused where it
-/// is written when it is present and blank, and under any other data model, whose script
-/// engine no lane hands the expression to: the reply would carry the invokeid of the event
-/// being processed and say nothing of the one the document named.
-fn read_send_answers(
+/// Read `sce:<attribute>` of a `<send>`, a text expression of `datamodel="sce-static"` that
+/// names `names`: `sce:answers`, the request a reply answers, by the Correlation Identifier it
+/// came with, its `_event.invokeid` (docs/adr/0240, D1); `sce:origin` and `sce:version`, the
+/// thing an observation is of and the version it says of it (docs/adr/0238, step 8). Which sends
+/// take each is the judge's (`crate::forge::static_datamodel`). Refused where it is written when
+/// it is present and blank, and under any other data model, whose script engine no lane hands the
+/// expression to: the send would go without what the document named.
+fn read_send_text(
     node: &roxmltree::Node,
+    attribute: &str,
+    names: &str,
     model: &SCXMLModel,
     source_name: &str,
 ) -> Result<String, crate::forge::error::Located<crate::forge::error::ForgeError>> {
     use crate::forge::error::ValidationError;
 
-    let Some(raw) = crate::sce_attr::read(node, "answers") else {
+    let Some(raw) = crate::sce_attr::read(node, attribute) else {
         return Ok(String::new());
     };
     if raw.trim().is_empty() {
@@ -2658,7 +2660,7 @@ fn read_send_answers(
             source_name,
             ValidationError::EmptyValue {
                 element: "<send>".to_string(),
-                attr: "sce:answers".to_string(),
+                attr: format!("sce:{attribute}"),
             },
         ));
     }
@@ -2667,11 +2669,12 @@ fn read_send_answers(
             node,
             source_name,
             ScxmlSemanticError::StaticDatamodelRule {
-                construct: format!("sce:answers=\"{raw}\""),
+                construct: format!("sce:{attribute}=\"{raw}\""),
                 datamodel: model.datamodel.as_str().to_string(),
-                rule: "`sce:answers` names the request a reply answers by a text expression of \
-                       `datamodel=\"sce-static\"`, the one data model whose machines compute it"
-                    .to_string(),
+                rule: format!(
+                    "`sce:{attribute}` names {names} by a text expression of \
+                     `datamodel=\"sce-static\"`, the one data model whose machines compute it"
+                ),
                 state: owning_state(node),
                 observed: Some(raw.to_string()),
             },
@@ -6208,9 +6211,33 @@ impl SCXMLParser {
         action.typeexpr = elem.attribute("typeexpr").unwrap_or("").to_string();
         action.targets = collect_send_targets(elem, action, source_name)?;
         action.types = collect_send_types(elem, action, source_name)?;
-        action.answers = read_send_answers(elem, model, source_name)?;
+        action.answers = read_send_text(
+            elem,
+            "answers",
+            "the request a reply answers",
+            model,
+            source_name,
+        )?;
         action.answers_spelling =
             AttributeSpelling::of(elem, Some(crate::forge::model::SCE_NAMESPACE), "answers");
+        action.observed_origin = read_send_text(
+            elem,
+            "origin",
+            "the thing an observation is of",
+            model,
+            source_name,
+        )?;
+        action.observed_origin_spelling =
+            AttributeSpelling::of(elem, Some(crate::forge::model::SCE_NAMESPACE), "origin");
+        action.observed_version = read_send_text(
+            elem,
+            "version",
+            "the version an observation says of its thing",
+            model,
+            source_name,
+        )?;
+        action.observed_version_spelling =
+            AttributeSpelling::of(elem, Some(crate::forge::model::SCE_NAMESPACE), "version");
         // docs/adr/0116, D4: a quote of the person the event came for, refused
         // until a deployment lists the machines a machine takes one from.
         crate::forge::principal::refuse_quote(elem, model, source_name)?;
@@ -6492,6 +6519,19 @@ impl SCXMLParser {
                  answers, which a frame sent over a link is not (docs/adr/0240, D1)"
                     .to_string(),
             ));
+        }
+        for attribute in ["origin", "version"] {
+            if crate::sce_attr::read(elem, attribute).is_some() {
+                return Err(refused(
+                    elem,
+                    &format!("sce:{attribute}"),
+                    format!(
+                        "`sce:{attribute}` is written, and it names what an entry of an observed \
+                         stream is of, which a frame sent over a link is not (docs/adr/0238, \
+                         step 8)"
+                    ),
+                ));
+            }
         }
         if let Some(content) = scxml_child(elem, "content") {
             return Err(refused(

@@ -122,6 +122,12 @@
 //! the printed body keeps in slots of its own, the other two ask `In()`, whose
 //! answer it has written in. They live with the others of their class and
 //! `tests/a_compiled_machine_runs_as_its_engine_does.rs` drives both forms.
+//!
+//! `steward` is the forty-third: a statechart that says what another system
+//! tells it as entries of an observed stream (docs/adr/0238, step 8), which only
+//! the Rust lane serves. It lives with the records it says at
+//! `tests/integration/observing/steward.scxml`, and
+//! `tests/an_observation_is_an_entry_of_the_stream_its_machine_says.rs` runs it.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

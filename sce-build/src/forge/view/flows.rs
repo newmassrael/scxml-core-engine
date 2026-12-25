@@ -874,8 +874,9 @@ impl<'m> Flows<'m> {
         }
     }
 
-    /// What a send reads: its event, target, type and delay, each parameter,
-    /// each name of its namelist and its content.
+    /// What a send reads: its event, target, type and delay, the request it
+    /// answers, what it observes, each parameter, each name of its namelist and
+    /// its content.
     fn send_reads(&mut self, action: &Action, events: &[String]) -> Vec<usize> {
         let mut reads = Vec::new();
         for text in [
@@ -885,6 +886,8 @@ impl<'m> Flows<'m> {
             &action.delayexpr,
             &action.contentexpr,
             &action.answers,
+            &action.observed_origin,
+            &action.observed_version,
         ] {
             reads.extend(self.reads(text, events));
         }

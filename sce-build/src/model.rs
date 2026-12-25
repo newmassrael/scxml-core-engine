@@ -451,6 +451,23 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub answers: String,
 
+    /// `sce:origin` (docs/adr/0238, step 8): the thing an observation is of, as
+    /// a text expression of a `datamodel="sce-static"` document that computes
+    /// the id the thing has where it is kept. Written only on a
+    /// `<send type="sce:journal">`, which with it says an observation of the
+    /// observed stream the deployment names the machine the `inbound` of and
+    /// raises nothing; empty for every other send, a fact of the machine's own
+    /// journal among them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub observed_origin: String,
+
+    /// `sce:version` (docs/adr/0238, step 8): the version of that thing the
+    /// observation says, as a text expression. Written with `sce:origin` and
+    /// never alone: the two name the entry, so one said again is a repeat of it
+    /// and is kept once.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub observed_version: String,
+
     /// `true` when [`Self::send_type`] is a literal naming an Event I/O
     /// Processor this build has no delivery path for, so the emitted
     /// code raises `error.execution` at this site instead of sending
@@ -856,6 +873,30 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_answers_fails: bool,
+    /// Codegen-internal: the `sce:origin` of a `<send type="sce:journal">` in a
+    /// `sce-static` document, as an owned string expression in the backend's own
+    /// language, read from the machine's fields when the send runs
+    /// (docs/adr/0238, step 8). Empty for a send that writes none. Transient and
+    /// outside the AST contract, as [`Self::native_code`] is.
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_observed_origin: String,
+    /// Codegen-internal: whether [`Self::native_observed_origin`] can fail, a
+    /// checked integer operation in the expression. A failure is an argument
+    /// that cannot be evaluated: nothing is said and the block ends.
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_observed_origin_fails: bool,
+    /// Codegen-internal: the `sce:version` of that send, as
+    /// [`Self::native_observed_origin`] is its `sce:origin`.
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_observed_version: String,
+    /// Codegen-internal: whether [`Self::native_observed_version`] can fail, as
+    /// [`Self::native_observed_origin_fails`] is said of the origin.
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_observed_version_fails: bool,
     /// Codegen-internal: an id of a `sce-static` document that is computed, as an
     /// owned string expression in the backend's own language, read from the
     /// machine's fields when the action runs — the id of the send a `<cancel>`
@@ -1083,6 +1124,14 @@ pub struct Action {
     /// in [`Self::spellings`].
     #[serde(skip)]
     pub answers_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// The `sce:origin` of a `<send>`, as written and where, for the reason
+    /// [`Self::answers_spelling`] gives.
+    #[serde(skip)]
+    pub observed_origin_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// The `sce:version` of a `<send>`, as written and where, for the same
+    /// reason.
+    #[serde(skip)]
+    pub observed_version_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     /// A `<script>` body as written and where — the element text
     /// [`Self::content`] was read from, so a refusal of a statement in it is
     /// placed on the row that statement sits on rather than at the
@@ -1544,6 +1593,10 @@ impl Action {
                 "test_template",
                 // The request a reply answers (docs/adr/0240, D1).
                 "answers",
+                // What an observation is of, and the version it says of it
+                // (docs/adr/0238, step 8).
+                "observed_origin",
+                "observed_version",
             ],
             _ => &[],
         }
@@ -7477,9 +7530,10 @@ impl SCXMLModel {
     /// Whether an expression of this document reads the dotted `path`, such as
     /// `_event.origin` ([`reads_path_in`]): a condition of a transition, of an
     /// `<if>` or of an `<elseif>`, or an expression or a location of a
-    /// statement, `<send sce:answers>` included. The one walk a pass asks which
-    /// member of `_event` a document reads by, so a lane that holds none of it
-    /// refuses exactly the document that reads it.
+    /// statement, the `sce:answers`, `sce:origin` and `sce:version` of a `<send>`
+    /// included. The one walk a pass asks which member of `_event` a document
+    /// reads by, so a lane that holds none of it refuses exactly the document
+    /// that reads it.
     pub fn reads_path(&self, path: &str) -> bool {
         let conditions = self
             .states
@@ -7510,6 +7564,8 @@ impl SCXMLModel {
                         a.typeexpr.as_str(),
                         a.idlocation.as_str(),
                         a.answers.as_str(),
+                        a.observed_origin.as_str(),
+                        a.observed_version.as_str(),
                     ];
                     found |= written
                         .into_iter()

@@ -328,6 +328,9 @@ pub struct Endpoint<T, E> {
     /// publishes, as its link last told it (docs/adr/0152, D7;
     /// [`Self::peer_values_held`]), by peer: kept by the next checkpoint.
     values: std::collections::BTreeMap<String, crate::values::holding::Holding>,
+    /// The observed stream the machine's observations are entries of
+    /// ([`Self::observe_into`]).
+    observes: Option<&'static str>,
 }
 
 /// The verdict of a causal peer's layer on a change the machine sent to it
@@ -382,7 +385,18 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             sealer: None,
             verdicts: Vec::new(),
             values: std::collections::BTreeMap::new(),
+            observes: None,
         }
+    }
+
+    /// Name `stream` the observed stream the observations its machine's
+    /// document says are entries of (docs/adr/0238, step 8): the stream its
+    /// deployment names the machine the `inbound` of. The document names none, so
+    /// a machine served by an endpoint that was told none is refused each it says.
+    /// Called before [`register`], which hands it to the engine, so that the
+    /// machine's initial configuration may say one as every later run may.
+    pub fn observe_into(&mut self, stream: &'static str) {
+        self.observes = Some(stream);
     }
 
     /// Start the causal layer of the causal peer `peer` (see
@@ -1445,7 +1459,8 @@ pub type SharedEndpoint<T, E> = Arc<Mutex<Endpoint<T, E>>>;
 /// The send handler answers the engine with nothing, and a request that
 /// starts is answered with nothing too: what either produces for the
 /// document is queued on the endpoint, and the host applies it with
-/// [`apply_to`] after the step that sent it.
+/// [`apply_to`] after the step that sent it. The engine is told the observed
+/// stream the endpoint was named ([`Endpoint::observe_into`]) with them.
 pub fn register<P, T, E>(engine: &mut Engine<P>, endpoint: &SharedEndpoint<T, E>)
 where
     P: StatePolicy,
@@ -1454,6 +1469,9 @@ where
 {
     const HELD: &str =
         "a Mesh endpoint is never left mid-update: nothing in it panics while locked";
+    if let Some(stream) = endpoint.lock().expect(HELD).observes {
+        engine.observe_into(stream);
+    }
     let sender = Arc::clone(endpoint);
     engine.register_mesh_router(move |request| {
         sender.lock().expect(HELD).send(&request);

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  steward.scxml - a statechart that says what another system tells it as
+  observations (docs/adr/0238, step 8): entries of the observed stream its
+  deployment names it the `inbound` of, each of the account sce:origin names and
+  the version sce:version says of it. The document names no stream.
+
+  As it starts it says the account it holds itself. `account.put` says one
+  observation, and `account.renamed` two in one block, the end of the id the
+  account had before the beginning of the one it has. An observation raises
+  nothing: `heard` counts the times the machine was raised one of its own, which
+  it never is. `refused` counts the sends that were an argument error, each of
+  which ends its block, and `answered` the blocks that ran to their end.
+
+  backends/rust/tests/tests/an_observation_is_an_entry_of_the_stream_its_machine_says.rs
+  runs it, by hand and as the one session of a keyed pool.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="steward">
+  <sce:import kind="event-schema" src="account_put.scxml" as="AccountPut"/>
+  <sce:import kind="event-schema" src="account_renamed.scxml" as="AccountRenamed"/>
+  <sce:import kind="event-schema" src="account_changed.scxml" as="AccountChanged"/>
+  <sce:import kind="event-schema" src="account_removed.scxml" as="AccountRemoved"/>
+  <datamodel>
+    <data id="answered" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refused" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="heard" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="serving">
+    <onentry>
+      <send type="sce:journal" event="account.changed" sce:origin="'steward'" sce:version="'1'">
+        <param name="account" expr="'steward'"/>
+        <param name="active" expr="true"/>
+        <param name="at" expr="1767225600000"/>
+      </send>
+    </onentry>
+    <transition event="account.put" type="internal">
+      <send type="sce:journal" event="account.changed" sce:origin="_event.data.account" sce:version="_event.data.version">
+        <param name="account" expr="_event.data.account"/>
+        <param name="active" expr="_event.data.active"/>
+        <param name="at" expr="_event.data.at"/>
+      </send>
+      <assign location="answered" expr="answered + 1"/>
+    </transition>
+    <transition event="account.renamed" type="internal">
+      <send type="sce:journal" event="account.removed" sce:origin="_event.data.was" sce:version="_event.data.version">
+        <param name="account" expr="_event.data.was"/>
+        <param name="at" expr="_event.data.at"/>
+      </send>
+      <send type="sce:journal" event="account.changed" sce:origin="_event.data.account" sce:version="_event.data.version">
+        <param name="account" expr="_event.data.account"/>
+        <param name="active" expr="true"/>
+        <param name="at" expr="_event.data.at"/>
+      </send>
+      <assign location="answered" expr="answered + 1"/>
+    </transition>
+    <transition event="account.changed account.removed" type="internal">
+      <assign location="heard" expr="heard + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="refused" expr="refused + 1"/>
+    </transition>
+  </state>
+</scxml>
