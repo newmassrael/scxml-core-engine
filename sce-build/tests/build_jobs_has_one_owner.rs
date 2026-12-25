@@ -122,18 +122,27 @@ fn nothing_spells_the_parallel_jobs_rule_a_second_time() {
     );
 }
 
-/// What the owner's rule prints with `env` set, the three channels that decide
-/// it cleared first so the machine running the test chooses nothing.
+/// What the owner's rule prints with `env` set.
 #[cfg(target_os = "linux")]
 fn rule_answer(env: &[(&str, &str)]) -> String {
+    owner_answer("sce_build_jobs_value", env)
+}
+
+/// What `call`, a function of the owner with its arguments, prints with `env`
+/// set, the channels that decide it cleared first so the machine running the
+/// test chooses nothing.
+#[cfg(target_os = "linux")]
+fn owner_answer(call: &str, env: &[(&str, &str)]) -> String {
     let mut command = std::process::Command::new("bash");
     command
         .arg("-c")
-        .arg("source \"$1\" && sce_build_jobs_value")
+        .arg(format!("source \"$1\" && {call}"))
         .arg("bash")
         .arg(repo_root().join(OWNER))
         .env_remove("SCE_BUILD_JOBS")
         .env_remove("BX_GRANT_CORES")
+        .env_remove("BX_GRANT_MEM_MB")
+        .env_remove("BX_ACTION")
         .env_remove("RUNNER_ENVIRONMENT");
     for (name, value) in env {
         command.env(name, value);
@@ -182,5 +191,56 @@ fn a_hosted_runner_is_given_every_processor_it_has() {
         ]),
         "5",
         "a bx grant is no longer asked before the hosted runner"
+    );
+}
+
+/// A declared action of bx.toml stays inside the memory it is given, so the step
+/// that takes memory by the job runs no more jobs than it holds. A gate promised
+/// nothing and is bounded by its cores alone, whatever memory its run was given.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_action_runs_no_more_jobs_at_once_than_its_memory_holds() {
+    let given = |env: &[(&str, &str)]| owner_answer("sce_build_jobs_in_memory 512 512", env);
+    let cores = ("BX_GRANT_CORES", "24");
+    let action = ("BX_ACTION", "regen-embed-manifest");
+
+    assert_eq!(
+        given(&[cores, action, ("BX_GRANT_MEM_MB", "4096")]),
+        "7",
+        "4096 MB hold 512 beside the jobs and seven jobs of 512"
+    );
+    assert_eq!(
+        given(&[
+            ("BX_GRANT_CORES", "4"),
+            action,
+            ("BX_GRANT_MEM_MB", "14336")
+        ]),
+        "4",
+        "memory for more jobs than the run has cores gave it more jobs"
+    );
+    assert_eq!(
+        given(&[cores, action, ("BX_GRANT_MEM_MB", "600")]),
+        "1",
+        "an action given less than one job takes still runs one"
+    );
+    assert_eq!(
+        given(&[cores, action]),
+        "24",
+        "an action told of no memory was bounded by some"
+    );
+    assert_eq!(
+        given(&[cores, ("BX_GRANT_MEM_MB", "4096")]),
+        "24",
+        "a run that is no action was bounded by the memory it was given"
+    );
+
+    let step = without_comments(
+        &std::fs::read_to_string(repo_root().join("scripts/regen_all_committed_trees.sh"))
+            .expect("read the script that regenerates the trees"),
+    );
+    assert!(
+        step.contains("sce_build_jobs_in_memory "),
+        "no step of the regeneration sizes its jobs by the memory of its action, \
+         and regen-embed-manifest declares one in bx.toml"
     );
 }

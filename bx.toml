@@ -1213,8 +1213,18 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # It took over the work of the fifteen actions `replaces` names, one each of these trees had. bx
 # reads what memory the action needs from their runs until it has one of its own that wrote a tree
 # (bx RFC 0003, "replaces").
+#
+# ITS MEMORY IS SAID AND NOT LEARNED, as that of `regen-embed-manifest` below. bx keeps one figure an
+# action, the most its runs of seven days needed, and a run of it by itself (`bx --action`) builds the
+# generator first, in the same run: 7.5 to 11.3 GB in the runs recorded up to 2026-12-25. A landing makes the
+# generator apart, and reserved 17,229 MB for a run of this action that used 592. The figure is the
+# least it is given and what its unit is held to in a set. Its steps run one generator after another
+# and compile nothing, the last of them the one that writes what the generator is compiled from, so 2 GB
+# holds three times what was read. A run of it by itself takes the largest figure of the actions it
+# runs, the build of the generator among them.
 [actions.regen-trees]
 run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance formal-models runtime-rust'
+memory = { floor_mb = 2048, want_mb = 2048 }
 replaces = { actions = [
     "regen-runtime-rust",
     "regen-runtime-kotlin",
@@ -1469,6 +1479,14 @@ outputs = [
 # `the-generators-bytes-are-compared-once` in the self-test holds this key and that gate to each other.
 [actions.sce-codegen]
 run = 'scripts/build_codegen_product.sh'
+# The figure of every gate that builds the generator, 12 GiB (`PEAK_GENERATOR_BUILD` in
+# tools/git-hooks/gate_table.py). A run of this action needed 9,750 MB on 2026-12-25, and the most a
+# recorded run that built the generator before another action needed is 11,320. That is one crate's
+# compile and did not move with the cores, 1 to 24, so the command stays inside the figure on any
+# number of them. It is said here because the actions that read the product say theirs: a run of one
+# of them by itself runs this one first, under the largest figure they declare
+# (`generator_memory_failures` in tools/git-hooks/gate_registry.py).
+memory = { floor_mb = 12288, want_mb = 12288 }
 products = ["bin/sce-codegen"]
 cache = true
 reproducible = false
@@ -2164,7 +2182,17 @@ outputs = ["tests/forge/expected/**"]
 # what no scan the stamp records read (docs/adr/0097, the amendment of 2026-12-25). So the headers the
 # package carries are named here one source at a time, those of the C runtime's engine among them: a
 # header left out of this list moved neither the action nor the manifest. The scan takes the cores bx
-# grants it (scripts/lib/sce_build_jobs.sh).
+# grants it, as far as its memory holds a header a core (`sce_build_jobs_in_memory` in
+# scripts/lib/sce_build_jobs.sh): it compiles nothing, but a header takes up to half a gigabyte, so
+# its 4 GB hold seven at once. The runs of a landing used 398 MB, where few headers had moved; why
+# the figure is said is at `[actions.regen-trees]`.
+#
+# The most it wants is the least it takes, because a landing never gives it more: a set holds an action
+# to its floor, and only a run by itself is given what is free up to `want_mb` (bx RFC 0021, 6.1), which
+# here has the generator's 12 GB already. So the floor alone says how many headers a landing scans at
+# once. A scan of all 225 is about 560 s of processor time (docs/adr/0097, the amendment of
+# 2026-12-25): 80 s at seven, 23 at the 24 that 12.5 GB would hold, which a landing would wait for
+# each time, whatever moved.
 #
 # IT IS NOT A STEP OF `regen-trees`, though it runs the generator. It reads the C++ sources and headers
 # no other step reads (sce/src, cmake, third_party), so joined, an edit of one .cpp would run every
@@ -2175,6 +2203,7 @@ outputs = ["tests/forge/expected/**"]
 # given the one `regen-trees` is given (`[actions.sce-codegen]`).
 [actions.regen-embed-manifest]
 run = 'scripts/regen_all_committed_trees.sh embed-manifest'
+memory = { floor_mb = 4096, want_mb = 4096 }
 inputs = [
     # the generator, built once (`[actions.sce-codegen]`); the block after it is what it is asked
     # about and what it reads at run time

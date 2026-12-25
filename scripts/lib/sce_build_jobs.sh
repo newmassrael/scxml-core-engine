@@ -85,3 +85,27 @@ sce_build_jobs_value() {
     if [ "$jobs" -lt 1 ]; then jobs=1; fi
     printf '%s' "$jobs"
 }
+
+# The same count, as far as the memory of a declared action holds them:
+# `sce_build_jobs_in_memory <MB a job takes> <MB taken beside them>`.
+#
+# An action of bx.toml that declares `memory` promises to stay inside the
+# amount it is given (`$BX_GRANT_MEM_MB`, bx RFC 0021, 4.1), and bx then bounds
+# its cores by nothing else: the step that takes memory by the job is what
+# keeps the promise. So the amount is read where bx says that an action runs
+# (`$BX_ACTION`) and nowhere else. A gate has promised nothing: what its unit
+# is given is learned from what its runs took, and a run that did less because
+# it was given less would teach the next one to ask for less still.
+sce_build_jobs_in_memory() {
+    local each="$1" beside="$2" jobs held
+    jobs="$(sce_build_jobs_value)"
+    case "${BX_ACTION:+${BX_GRANT_MEM_MB:-}}" in
+        '' | *[!0-9]*) ;;
+        *)
+            held=$(( (10#$BX_GRANT_MEM_MB - beside) / each ))
+            if [ "$held" -lt 1 ]; then held=1; fi
+            if [ "$jobs" -gt "$held" ]; then jobs="$held"; fi
+            ;;
+    esac
+    printf '%s' "$jobs"
+}

@@ -37,7 +37,8 @@ the files parsed and the files the stamp records are one list.
 
 The headers are parsed as many at once as the run may use cores
 (`scripts/lib/sce_build_jobs.sh`: what bx granted the action; `JOBS`
-overrides it). The filter reads a dump one declaration at a time and parses only
+overrides it), and in the action `regen-embed-manifest` no more than its
+declared memory holds. The filter reads a dump one declaration at a time and parses only
 those that name a packaged header, so a header takes under half a gigabyte,
 where the largest took 3 GB while its dump was loaded whole.
 

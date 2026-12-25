@@ -57,11 +57,26 @@
     "cache": True,
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
-    # Read off the same run (PEAK_MEASURED in gate_registry.py): it needed
-    # 14,993,869 KB at its peak, 14.3 GiB, and was charged 16,304,128 KB, 15.5
-    # GiB, pages the kernel can take back among them. Eighteen is the need with
-    # the quarter bx asks above a measured peak (bx RFC 0010, 4.2), rounded up.
-    # One run, on the eight cores the unit asks for.
-    "peak_gb": 18,
+    # Read off two runs of its unit on the eight cores it asks for
+    # (PEAK_MEASURED in gate_registry.py). In the landing of 2026-12-25 it
+    # needed 14,194 MB at its peak and was charged 15,851, pages the kernel can
+    # take back among them; the run of 641s above had needed 14,642, before
+    # sce-build was built without debug information.
+    #
+    # The figure is the limit the unit is held to, and a unit that ends at the
+    # figure declared for it is a red that is not run again (bx RFC 0027, 4.4.1
+    # and 4.5), so the room above the need is part of it: 2,190 MB over the
+    # later reading, 1,742 over the earlier one. The quarter bx asks above a
+    # peak is its own, over what it has measured, and stops at this figure; what
+    # it reserves beyond the figure is the share of the batch the unit runs in.
+    # Eighteen, the figure of 2026-12-25, held a quarter here as well.
+    #
+    # The need grows with the compilers that run at once (`parallelism` below)
+    # and with sce-build, whose library and test programs are the largest
+    # compiles of the workspace: as that crate grows, and at once if it were
+    # built with debug information again (the root Cargo.toml says why it is
+    # not). A need read above 15 GiB is the time to raise the figure, before a
+    # landing is ended at it.
+    "peak_gb": 16,
     "parallelism": PARALLELISM_COMPILE,
 }

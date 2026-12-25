@@ -349,7 +349,9 @@ step_embed_manifest() {
     stage "Asking which public headers a scan would read otherwise than the recorded scans"
     scratch="$(mktemp -d --suffix=.embed)"
     work="$(mktemp -d --suffix=.embed-scan)"
-    jobs="$(sce_build_jobs_value)"
+    # A header takes up to half a gigabyte (scripts/emit_embed_manifest.sh); the
+    # other half is this step's own.
+    jobs="$(sce_build_jobs_in_memory 512 512)"
     "$REPO_ROOT/scripts/package_embed.sh" -o "$scratch" --skip-manifest >/dev/null
     python3 scripts/embed_manifest.py plan "$scratch" "$work" --jobs "$jobs"
 

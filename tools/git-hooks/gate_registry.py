@@ -1023,8 +1023,9 @@ PEAK_MEASURED: dict[str, str] = {
                        "runs (bx peaks.tsv, 2026-11-10), and killed at its own "
                        "16 GiB limit on a build machine (2026-11-13); declared 5, it was "
                        "killed at 5.2 and 7.8 GB in a landing (2026-11-20)",
-    "workspace-compiles": "14.3 GiB needed at the peak of one run of its unit "
-                          "on eight cores (bx, 2026-12-25), 15.5 GiB charged "
+    "workspace-compiles": "14,642 and 14,194 MB needed at the peak of two runs "
+                          "of its unit on eight cores (bx, 2026-12-25, the "
+                          "second in a landing), 15,922 and 15,851 MB charged "
                           "with what the kernel can take back",
 }
 
@@ -7755,6 +7756,38 @@ def uses_failures(table, tables, script_of) -> list[str]:
                        f"there what it does anywhere" if figures else
                        f"asks `sce_gate_uses {action}` and its entry gives no "
                        f"figure of what it does then"))
+    return failures
+
+
+def generator_memory_failures(place: str, tables) -> list[str]:
+    """Each action of `tables` (of `bx_action_tables`) that is given the
+    generator (an input of it names `place`) and declares no `memory`, and the
+    action that makes the generator declaring less than a build of it takes, as
+    a sentence each.
+
+    bx reads what an action needs from its runs of seven days, one figure for an
+    action whichever way it ran, unless the action declares one. In a landing
+    the generator is made apart, and the action runs it. Asked for by itself
+    (`bx --action`) it runs the action that makes the generator first, in the
+    same run and under the largest figure the two declare. So the figure learned
+    is that of the build, which a landing then reserves for a run that builds
+    nothing; and the figure declared for the action alone would end the build."""
+    failures = []
+    given = [name for name, action in sorted(tables.items())
+             if any(glob_to_regex(p).match(place) for p in action["inputs"])]
+    for name in given:
+        if not tables[name].get("memory"):
+            failures.append(f"[actions.{name}] of bx.toml is given the generator "
+                            f"and declares no memory, so a landing reserves for "
+                            f"it what its runs that built the generator took")
+    held = (tables.get(GENERATOR_PRODUCT, {}).get("memory") or {}).get("floor_mb", 0)
+    if given and held < PEAK_GENERATOR_BUILD * 1024:
+        failures.append(f"[actions.{GENERATOR_PRODUCT}] of bx.toml declares a "
+                        f"memory of {held} MB at least, and a build of the "
+                        f"generator takes {PEAK_GENERATOR_BUILD} GiB "
+                        f"(PEAK_GENERATOR_BUILD in gate_table.py): a run of "
+                        f"{', '.join(given)} by itself builds it under the "
+                        f"largest figure declared, and would be ended at it")
     return failures
 
 
@@ -18064,6 +18097,35 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"{once}: a gate that is given the generator and one that "
                         f"is not, both after the gate that builds it, were "
                         f"planned as {asked}")
+
+    # an-action-given-the-generator-declares-its-memory
+    # (`generator_memory_failures`). Over bx.toml, and over tables of its own
+    # that leave out one declaration at a time; the reader of bx.toml is held to
+    # the figures by the first, whose action that makes the generator declares
+    # them.
+    cases += 1
+    declares = "an-action-given-the-generator-declares-its-memory"
+    failures.extend(f"{declares}: {f}"
+                    for f in generator_memory_failures(place, action_tables))
+    room = {"floor_mb": PEAK_GENERATOR_BUILD * 1024,
+            "want_mb": PEAK_GENERATOR_BUILD * 1024}
+    makes = {**made, "memory": room}
+    takes = {**plain, "inputs": [place], "memory": {"floor_mb": 64, "want_mb": 64}}
+    for label, tables, wanted in (
+            ("each declares its own", {"a": takes, GENERATOR_PRODUCT: makes}, []),
+            ("one that is given it declares none",
+             {"a": {**takes, "memory": None}, GENERATOR_PRODUCT: makes},
+             ["[actions.a] of bx.toml is given the generator"]),
+            ("the one that makes it declares none",
+             {"a": takes, GENERATOR_PRODUCT: made}, ["memory of 0 MB at least"]),
+            ("the one that makes it declares too little",
+             {"a": takes, GENERATOR_PRODUCT: {
+                 **makes, "memory": {**room, "floor_mb": room["floor_mb"] - 1}}},
+             [f"memory of {room['floor_mb'] - 1} MB at least"]),
+            ("none is given it", {"b": plain, GENERATOR_PRODUCT: made}, [])):
+        found = generator_memory_failures(place, tables)
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"{declares}: {label} gave {found}, not {wanted}")
 
     # the-generators-bytes-are-compared-once ("The generator is built once for a
     # landing" above). Two readings. Over the tree, and over an action, an entry
