@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A flag is read, set and handed to a body where its carrier holds it,
+//! whatever the carrier's type and however many of its bits a frame holds
+//! (docs/adr/0102, amendment of 2026-12-25).
+//!
+//! A flag that says a length, a body's arm or an input of a body is shifted out
+//! of the carrier the decode has just read. The carriers of most codecs are a
+//! byte, and an expression written for a byte was wrong for a wider one: Rust
+//! handed a body the carrier's own type where it takes a `u8`, Kotlin shifted
+//! the thirty-two bits an `Int` holds, and C++ cleared a flag with the
+//! complement of a literal of thirty-two bits. Every run test compiles each
+//! codec as a consumer does, holds the encode of a decoded frame to the frame,
+//! and reads and sets each flag of a value.
+//!
+//! The codecs are `codec_flags_wide` and `codec_flags_wide_tag` of the tree's
+//! fixtures, whose carriers are of sixty-four bits, and [`IN_A_BYTE`], whose
+//! carrier is of sixteen and holds eight in a frame.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sce_build::generator::Language;
+use sce_build::toolchain::require_or_skip;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+/// The module the Go codecs are generated into, and the run test's
+/// `go.mod` declares.
+const GO_MODULE: &str = "example.com/sce-wide-flags";
+
+/// The fixtures of the tree the set holds, each after those it imports.
+const FIXTURES: [&str; 7] = [
+    "codec_every_arm_says_near",
+    "codec_chain_handed_entry",
+    "codec_variant_session_open",
+    "codec_variant_session_close",
+    "codec_source_leaf",
+    "codec_flags_wide",
+    "codec_flags_wide_tag",
+];
+
+/// A carrier of the type `uint16` of which a frame holds a byte: `deep` is an
+/// input the entry's value does not say, which the encode of it is handed, and
+/// `inner` the tag of the variant after it.
+const IN_A_BYTE: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="flag_in_a_byte">
+  <sce:import src="codec_chain_handed_entry.scxml" kind="codec" as="codec_chain_handed_entry">
+    <sce:flag-bind input="after_marker" source="mark.deep"/>
+  </sce:import>
+  <sce:import src="codec_source_leaf.scxml" kind="codec" as="codec_source_leaf">
+    <sce:variant-dispatch flag="mark.inner"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="mark" sce:type="uint16" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="deep" bit="3"/>
+      <sce:flag name="inner" bit="4"/>
+    </sce:flags>
+    <sce:embed id="entry" type="codec_chain_handed_entry" sce:byte="1"/>
+    <sce:embed id="near" type="codec_source_leaf" sce:byte="2"/>
+  </datamodel>
+</scxml>"#;
+
+/// A codec and a frame of it, in hexadecimal: the encode of the value a decode
+/// reads from the frame writes the frame.
+const FRAMES: [(&str, &str); 10] = [
+    // No bit of either carrier.
+    ("codec_flags_wide", "0000000000000000000000000000000007"),
+    // Every bit of the first, and of the second every one no gate, length or
+    // body of the frame decides.
+    ("codec_flags_wide", "ffffffffffffffff7ffffef0ffffffff07"),
+    // Fifteen bytes of payload, the suffix of the body and the note, each named
+    // by a flag past the thirty-second bit.
+    (
+        "codec_flags_wide",
+        "80000000000000008000010f80000000000102030405060708090a0b0c0d0e01026162ff",
+    ),
+    // One byte of payload, and an empty suffix that is there.
+    (
+        "codec_flags_wide",
+        "0123456789abcdef800003010000000009020000",
+    ),
+    // The open arm of the body and of the codec, the close arm of each, and a
+    // tag no arm names.
+    ("codec_flags_wide_tag", "000001000000000000070102"),
+    ("codec_flags_wide_tag", "00010202000000020405"),
+    ("codec_flags_wide_tag", "80ffff0000000000000109"),
+    // Neither flag; each of them; and the bits above them, with an entry whose
+    // own flag has its value there.
+    ("flag_in_a_byte", "00010102"),
+    ("flag_in_a_byte", "18020905"),
+    ("flag_in_a_byte", "e043070008"),
+];
+
+/// Every document of the set, by name, each after those it imports.
+fn documents() -> Vec<(&'static str, String)> {
+    let resources = repository("tests/forge/resources");
+    let mut set: Vec<(&'static str, String)> = FIXTURES
+        .iter()
+        .map(|name| {
+            let path = resources.join(format!("{name}.scxml"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            (*name, text)
+        })
+        .collect();
+    set.push(("flag_in_a_byte", IN_A_BYTE.to_string()));
+    set
+}
+
+/// A path of the repository.
+fn repository(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(rel)
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// Every file of extension `ext` that `language` writes for the set, each once,
+/// as the document it is generated for, its file name and its text.
+fn generated(language: Language, ext: &str) -> Vec<(&'static str, String, String)> {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = documents();
+    for (name, text) in &set {
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text)
+            .unwrap_or_else(|e| panic!("write {name}: {e}"));
+    }
+    let mut options = ForgeCompileOptions::default();
+    if matches!(language, Language::Go) {
+        options.go_module_prefix = Some(GO_MODULE.to_string());
+    }
+    let mut files: Vec<(&'static str, String, String)> = Vec::new();
+    for (name, text) in &set {
+        let output = sce_build::compile_forge_with_imports(
+            text,
+            DocumentLabel::symmetric(name),
+            language,
+            dir.path(),
+            &options,
+        )
+        .unwrap_or_else(|e| panic!("{name} generates for {language:?}: {e}"));
+        for (path, code) in output.files {
+            let path = Path::new(&path);
+            if path.extension().and_then(|e| e.to_str()) != Some(ext) {
+                continue;
+            }
+            let file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("a generated file has a name")
+                .to_string();
+            if !files.iter().any(|(_, seen, _)| *seen == file) {
+                files.push((name, file, code));
+            }
+        }
+    }
+    files
+}
+
+/// What `line` answers for the codec and the bytes of each frame of
+/// [`FRAMES`], one line each; the bytes are `0x..` separated by commas.
+fn for_each_frame(line: impl Fn(&str, &str) -> String) -> String {
+    FRAMES
+        .iter()
+        .map(|(codec, hex)| {
+            let bytes: Vec<String> = hex
+                .as_bytes()
+                .chunks(2)
+                .map(|byte| {
+                    format!(
+                        "0x{}",
+                        std::str::from_utf8(byte).expect("hexadecimal is ASCII")
+                    )
+                })
+                .collect();
+            line(codec, &bytes.join(", ")) + "\n"
+        })
+        .collect()
+}
+
+/// The type a codec is generated as: its name in `PascalCase`.
+fn type_name(codec: &str) -> String {
+    codec
+        .split('_')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters
+                .next()
+                .map(|first| first.to_ascii_uppercase().to_string() + letters.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Run `command` in `dir` and fail with what it said when it fails.
+fn run(mut command: Command, dir: &Path, what: &str) {
+    let out = command
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("run {what}: {e}"));
+    assert!(
+        out.status.success(),
+        "{what} failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Write `text` as `dir`/`name`.
+fn write(dir: &Path, name: &str, text: &str) {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().expect("a file lies in a folder"))
+        .unwrap_or_else(|e| panic!("make the folder of {name}: {e}"));
+    std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+}
+
+// ── Rust ────────────────────────────────────────────────────────────────
+
+/// A body is handed a flag as the `u8` it takes, off a carrier of any type and
+/// at each of the three places that hand one: the decode of a body whose input
+/// or whose arm the carrier says, and the encode of a body whose value does not
+/// say the input. The accessors of a carrier of sixty-four bits read and set
+/// each flag, one as wide as the carrier among them.
+///
+/// Turns red where `thread_arg_list` of `rust_source.rs` chooses its cast by
+/// the bits a frame holds, where `embed_flag_bind_thread_args_supplying` or
+/// `caller_tag_arg_decode` states the carrier's type as `u8`, or where the
+/// mask of a flag of sixty-four bits is none.
+#[test]
+fn a_rust_body_is_handed_a_flag_of_a_carrier_of_any_type() {
+    let Some(rustc) = require_or_skip("rustc", "compile and run the Rust codecs of wide flags")
+    else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let mut program = String::new();
+    for (name, _, code) in generated(Language::Rust, "rs") {
+        program += &format!("#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}\n");
+    }
+    program += r#"
+use ::sce_forge_runtime::codec::{SceCursor, VecSink};
+use codec_flags_wide::CodecFlagsWide;
+
+/// Decode `frame` and encode the value it decoded: the bytes must be the
+/// frame's.
+macro_rules! round_trip {
+    ($codec:path, $frame:expr) => {{
+        let frame: &[u8] = &$frame;
+        let value = <$codec>::decode(&mut SceCursor::new(frame)).expect("the frame decodes");
+        let mut out = Vec::new();
+        assert!(
+            value.encode(&mut VecSink::new(&mut out)).is_ok(),
+            "the value of {frame:02x?} encodes"
+        );
+        assert_eq!(out, frame, "the encode writes back the frame it decoded");
+    }};
+}
+
+fn main() {
+"#;
+    program += &for_each_frame(|codec, bytes| {
+        format!("    round_trip!({codec}::{}, [{bytes}]);", type_name(codec))
+    });
+    program += r#"
+    let frame = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xfe, 0xf0, 0xff, 0xff, 0xff,
+        0xff, 0x07,
+    ];
+    let mut value = CodecFlagsWide::decode(&mut SceCursor::new(&frame)).expect("a frame");
+    assert_eq!(value.every(), u64::MAX);
+    assert_eq!((value.low(), value.run()), (0x7fff_ffff, 0x3f_ffff));
+    assert_eq!((value.edge(), value.hint(), value.last()), (true, false, false));
+    value.set_every(0x0123_4567_89ab_cdef);
+    assert_eq!(value.whole, 0x0123_4567_89ab_cdef);
+    value.set_edge(false);
+    assert_eq!(value.marks, 0x7fff_fef0_7fff_ffff);
+    value.set_edge(true);
+    value.set_low(0);
+    value.set_run(1);
+    value.set_last(true);
+    assert_eq!(value.marks, 0x8000_02f0_8000_0000);
+    value.set_last(false);
+    assert_eq!(value.marks, 0x0000_02f0_8000_0000);
+}
+"#;
+    write(dir.path(), "main.rs", &program);
+    let mut build = Command::new(rustc);
+    build
+        .args(["--edition", "2021", "main.rs", "-o", "driver"])
+        .args(common::rust_runtime::rustc_flags(
+            &dir.path().join("runtime"),
+        ));
+    run(build, dir.path(), "rustc");
+    run(
+        Command::new(dir.path().join("driver")),
+        dir.path(),
+        "the Rust driver",
+    );
+}

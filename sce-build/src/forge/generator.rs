@@ -22634,21 +22634,15 @@ fn render_codec(
                         // SSOT minimal bit-extract: `(carrier >> bit) & mask`,
                         // narrowed `as result_ty` only when the carrier type
                         // differs (e.g. a u16 tag field sliced to a u8 tag).
-                        // The peek byte is u8; an own/caller tag carries its
-                        // declared width. The common u8-header / u8-tag case
-                        // collapses to a bare `carrier & mask` — a clean match
-                        // scrutinee with no redundant cast or `>> 0`.
-                        let from_ty = if peek_mode {
-                            "u8".to_string()
-                        } else {
-                            rust_type(&tag_type).to_string()
-                        };
+                        // The common u8-header / u8-tag case collapses to a
+                        // bare `carrier & mask` — a clean match scrutinee with
+                        // no redundant cast or `>> 0`.
                         let expr = rust_bit_extract(
                             &carrier_id,
                             bit,
                             width,
                             &value_mask_lit,
-                            &from_ty,
+                            rust_type(&carrier_type),
                             &result_ty,
                         );
                         (expr.clone(), expr)
@@ -28429,11 +28423,11 @@ fn embed_flag_bind_thread_args_supplying(
                     .fields
                     .iter()
                     .find(|f| f.is_flags_carrier() && f.id == *carrier);
-                let (bit, width) = match carrier_field
-                    .and_then(|cf| cf.flags.iter().find(|fl| fl.name == *flag))
-                {
-                    Some(fl) => (fl.bit, fl.width.max(1)),
-                    None => continue,
+                let Some((carrier_ty, bit, width)) = carrier_field.and_then(|cf| {
+                    let fl = cf.flags.iter().find(|fl| fl.name == *flag)?;
+                    Some((&cf.sce_type, fl.bit, fl.width.max(1)))
+                }) else {
+                    continue;
                 };
                 let mask: u64 = flag_bits(0, width);
                 let (decode_arg, encode_arg) = match lang {
@@ -28456,11 +28450,11 @@ fn embed_flag_bind_thread_args_supplying(
                         // ref must match — idempotent for snake ids.
                         let snake = filters::to_snake_case(carrier.clone());
                         let mask_lit = format!("0x{mask:X}");
-                        // The carrier is a uint8 single-byte flags carrier and
-                        // the child encode param is u8, so the extract needs no
-                        // narrowing cast — SSOT `rust_bit_extract`.
+                        // The child takes a `u8`, narrowed from a carrier of
+                        // another type — SSOT `rust_bit_extract`.
+                        let from_ty = rust_type(carrier_ty);
                         (
-                            format!(", {}", rust_bit_extract(&snake, bit, width, &mask_lit, "u8", "u8")),
+                            format!(", {}", rust_bit_extract(&snake, bit, width, &mask_lit, from_ty, "u8")),
                             format!(
                                 ", {}",
                                 rust_bit_extract(
@@ -28468,7 +28462,7 @@ fn embed_flag_bind_thread_args_supplying(
                                     bit,
                                     width,
                                     &mask_lit,
-                                    "u8",
+                                    from_ty,
                                     "u8"
                                 )
                             ),
@@ -28759,8 +28753,8 @@ fn caller_tag_arg_decode(
                         ),
                         Language::Rust => {
                             // Decode-site local is snake_cased per
-                            // codec_field_id; carrier ref must match. uint8
-                            // carrier → u8 child arg, so no narrowing cast.
+                            // codec_field_id; carrier ref must match. The
+                            // child takes its tag as a `u8`.
                             let snake = filters::to_snake_case(carrier_name.to_string());
                             format!(
                                 ", {}",
@@ -28769,7 +28763,7 @@ fn caller_tag_arg_decode(
                                     bit,
                                     width,
                                     &format!("0x{mask:X}"),
-                                    "u8",
+                                    rust_type(&carrier_field.sce_type),
                                     "u8"
                                 )
                             )

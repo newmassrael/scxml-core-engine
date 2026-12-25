@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the tags of two variants in one carrier of
+     sixty-four bits (docs/adr/0102, amendment of 2026-12-25).
+
+     `head.inner` is the tag the codec hands the body it embeds, one bit past
+     the thirty-second, and `head.kind` the tag of its own variant, sixteen
+     bits further up. A decode that shifts the carrier as a number of thirty-two
+     bits hands the body and the variant another flag's bits. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_flags_wide_tag">
+  <sce:import src="codec_source_leaf.scxml" kind="codec" as="codec_source_leaf">
+    <sce:variant-dispatch flag="head.inner"/>
+  </sce:import>
+  <sce:import src="codec_variant_session_open.scxml"
+              kind="codec" as="codec_variant_session_open"/>
+  <sce:import src="codec_variant_session_close.scxml"
+              kind="codec" as="codec_variant_session_close"/>
+  <datamodel>
+    <sce:flags id="head" sce:type="uint64" sce:byte="0" sce:bit-size="64">
+      <sce:flag name="first" bit="1"/>
+      <sce:flag name="inner" bit="33"/>
+      <sce:flag name="kind" bit="40" width="16"/>
+    </sce:flags>
+    <sce:embed id="near" type="codec_source_leaf" sce:byte="8"/>
+    <sce:variant tag="head.kind">
+      <sce:arm value="0x0001" type="codec_variant_session_open" default="true"/>
+      <sce:arm value="0x0102" type="codec_variant_session_close"/>
+      <sce:default type="codec_variant_session_close"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

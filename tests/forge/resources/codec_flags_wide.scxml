@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: flags of carriers of sixty-four bits (docs/adr/0102,
+     amendment of 2026-12-25).
+
+     `whole` is one flag, as wide as its carrier: its mask is every bit of the
+     carrier, and its getter and setter are the carrier read and set.
+
+     `marks` has a flag on each side of the places a narrower number ends: one
+     that fills the thirty-one bits a signed number of thirty-two holds, one at
+     the sign of it, a length, a gate of a body and a run of bits past the
+     thirty-second, and a gate at the top bit of the carrier. Each is read by a
+     shift of the carrier as it is, and a language that shifts it as a number of
+     thirty-two bits reads another flag. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_flags_wide">
+  <sce:import src="codec_every_arm_says_near.scxml" kind="codec" as="codec_every_arm_says_near">
+    <sce:flag-bind input="N" source="marks.hint"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="whole" sce:type="uint64" sce:byte="0" sce:bit-size="64">
+      <sce:flag name="every" bit="0" width="64"/>
+    </sce:flags>
+    <sce:flags id="marks" sce:type="uint64" sce:byte="8" sce:bit-size="64">
+      <sce:flag name="low" bit="0" width="31"/>
+      <sce:flag name="edge" bit="31"/>
+      <sce:flag name="payload_len" bit="32" width="4"/>
+      <sce:flag name="hint" bit="40"/>
+      <sce:flag name="run" bit="41" width="22"/>
+      <sce:flag name="last" bit="63"/>
+    </sce:flags>
+    <sce:field id="payload" sce:type="bytes" sce:byte="16" sce:bit-size="length-ref"
+               sce:length-field="marks.payload_len" sce:max-size="15"/>
+    <sce:embed id="near" type="codec_every_arm_says_near" sce:byte="17"/>
+    <sce:field id="note" sce:type="uint8" sce:byte="18" sce:bit-size="8"
+               sce:present-if="marks.last"/>
+  </datamodel>
+</scxml>

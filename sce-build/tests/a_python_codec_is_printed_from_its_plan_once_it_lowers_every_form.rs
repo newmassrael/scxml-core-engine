@@ -1533,6 +1533,8 @@ const PRINTED: &[&str] = &[
     "codec_fixed_sync",
     "codec_fixed_tagged",
     "codec_flags_basic",
+    "codec_flags_wide",
+    "codec_flags_wide_tag",
     "codec_group_enum",
     "codec_init_cookie_body",
     "codec_init_syn_body",

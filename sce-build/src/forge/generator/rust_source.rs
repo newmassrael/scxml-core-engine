@@ -4201,7 +4201,9 @@ impl<'a> Plan<'a> {
                     let mask = flag_bits(0, *width);
                     let read = self.read(carrier, derived);
                     let bits = format!("{} & 0x{mask:X}", shr(&read, *bit));
-                    if carrier.fixed_bits().is_some_and(|b| b <= 8) {
+                    // The body takes a `u8`, and the carrier is read in its
+                    // type, however few of its bits a frame holds.
+                    if matches!(carrier.sce_type, SceType::Uint8) {
                         out.push(bits);
                     } else {
                         out.push(format!("({bits}) as u8"));
