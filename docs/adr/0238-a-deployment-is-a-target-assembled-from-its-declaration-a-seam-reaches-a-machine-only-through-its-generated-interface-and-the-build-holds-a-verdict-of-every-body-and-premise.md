@@ -693,7 +693,7 @@ documents that it sends.
     `GET` of a group without its members reads the group's row in memory, touches no membership and writes nothing (item
     18). A query for a `userName` is a lookup; one for another attribute reads every account in memory. The rows are a
     facet of the store, with its layout, its sealed form, its kit and its model, so they have a record of their own (ADR
-    0249, proposed). That record has a second use beside this one: a session that follows a journal and holds what it
+    0249). That record has a second use beside this one: a session that follows a journal and holds what it
     folds of it in tables, the accounts and the memberships of this stream among them, writes its whole state for each
     entry it takes in, by reading and not measured.
 16. **Four landings, each whole by itself.**
