@@ -659,10 +659,10 @@ documents that it sends.
     By arithmetic, not measured: 16384 accounts of some 1.5 KB and 262144 memberships of some 70 bytes are about 40 MB,
     written for each request that changes something. That is right for a few hundred accounts and wrong for the sizes
     above. The remedy is general and not SCIM's: **a table of a session is kept by its rows**. The checkpoint holds the
-    state without the tables the deployment names, and the write carries the entries put and removed since the last one,
-    in the same transaction, under the same fence and version; a restore reads the rows back in their order. Then a
-    patch of one member writes the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever
-    the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership
+    state without the tables the deployment names, and the write carries the entries put and removed since the last one
+    the store is known to have kept (ADR 0248, D2: a save that failed may have been made), in the same transaction,
+    under the same fence and version; a restore reads the rows back in their order. Then a patch of one member writes
+    the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership
     and writes nothing (item 18). A query for a `userName` is a lookup; one for another attribute reads every account in
     memory. The rows are a facet of the store, with its layout, its sealed form, its kit and its model, so they have a
     record of their own. That record has a second use beside this one: a session that follows a journal and holds what
@@ -697,9 +697,11 @@ documents that it sends.
     - **What decides is the checkpoint itself, not the method.** After the run the pool takes the checkpoint as it does
       for a write and compares the digest of its text, without its number, with that of the last one the store kept.
       Equal, with no fact, no observation, no revocation, no change of a published value and no envelope for any other
-      peer, nothing is owed to the store, and the answer is released. A `GET` that changed the state is written, and a
-      `PATCH` that did not is not. An answer to the door is in no checkpoint: the endpoint holds it until the write
-      answered, and the exchange that waits for it ends with the process, so a restore has nobody to give it to.
+      peer since that write, nothing is owed to the store, and the answer is released. What is counted is all since the
+      last write the store kept and not what the last run said, since a run may end with some of it unsaved (ADR 0248,
+      D2). A `GET` that changed the state is written, and a `PATCH` that did not is not. An answer to the door is in no
+      checkpoint: the endpoint holds it until the write answered, and the exchange that waits for it ends with the
+      process, so a restore has nobody to give it to.
     - **What moves in a run and is not state.** The moment of the last event, by which an idle session is let go, the
       metrics and the engine's clock are the process's own and are in no checkpoint. The machine's variables, its
       configuration, its waiting sends by the moment each is due, and its counters (of starts, of tokens and of the ids
@@ -712,9 +714,11 @@ documents that it sends.
       the wall clock in whole milliseconds, which two readings of the clocks may round to two numbers: a machine with
       one waiting may be written once more than it had to be, and is never written once too few.
     - **Why a crash after such an answer loses nothing.** The answer says what the last kept checkpoint holds, and that
-      is what a restart restores. A run whose write failed leaves a state that differs from the kept one, so the next
-      request is not answered from it until a write holds it. The first run of a session after a restore is always
-      written.
+      is what a restart restores. So the pool has to know which checkpoint that is, and after a save that failed it does
+      not: with A kept, a save of B whose outcome is unknown, and a request that brings the state back to A, the digest
+      is that of the last one known to be kept, and a restart may restore B. **While the last save failed, the next run
+      is written whatever the digest says**; the session is unsaved until a save is answered (ADR 0248, D2). The first
+      run of a session after a restore is written too.
     - **Why no other process's write is missed.** A write is refused to a process whose lease was taken over, and an
       answer without one asks nobody. It is a read under a lease (Gray and Cheriton 1989), right at the moment the lease
       was seen to hold, which is read after the run and before the answer. Which clock, and from when, decides it:
@@ -723,17 +727,20 @@ documents that it sends.
         sent, as it must be. But it is counted by a clock that can be set, and the process that takes over does not wait
         a term: it takes a key once its own wall clock reads past the end kept (docs/SCE_SERVER_DEPLOY.md section 6).
         That is enough for writes, which the fence decides, and it is not enough for an answer without one.
-      - *So 8a* counts the term by the monotonic clock as well, read before the call, and holds the lease only while
-        both clocks say so: the monotonic one that less than nine tenths of `lease_ttl_ms` passed, the wall clock that
-        it is a tenth or more before the end kept. A tenth of the term is the stated bound on how far apart two
-        processes of one store read the time; section 6 asks for clocks kept together and names no bound today. Past it
-        the run is written and the fence decides. A clock set forward, and a machine that slept, are seen by the wall
-        clock's part, a clock set back by the monotonic part.
+      - *So 8a* counts the term by the monotonic clock as well, read where the wall clock is read for the lease: once
+        for each transaction, before it waits for its turn (ADR 0248, D2 and D3). An answer about another fence than the
+        one held moves neither. The lease is held only while both clocks say so: the monotonic one that less than nine
+        tenths of `lease_ttl_ms` passed, the wall clock that it is a tenth or more before the end kept. A tenth of the
+        term is the stated bound on how far apart two processes of one store read the time; section 6 asks for clocks
+        kept together and names no bound today. Past it the run is written and the fence decides. A clock set forward,
+        and a machine that slept, are seen by the wall clock's part, a clock set back by the monotonic part.
       - *What it does not hold.* A wall clock set forward past the end of a lease and back again, between two of the
         holder's looks, lets a standby take the key early, and the holder answers from its state until it next writes or
-        renews, at most `renew_every_ms`. Nothing it writes lands. The remedy would be a taker that waits the whole term
-        by its own monotonic clock from when it first saw that lease, at the price of a term of silence for the first
-        request of each key after a failure; it is not built.
+        a renewal is answered: `renew_every_ms` and one wait at the store, which ADR 0248 D2 bounds (5 s by default),
+        and never past the nine tenths of the monotonic part, which a store that does not answer runs out. Nothing it
+        writes lands. The remedy would be a taker that waits the whole term by its own monotonic clock from when it
+        first saw that lease, at the price of a term of silence for the first request of each key after a failure; it is
+        not built.
       - A case holds it: the lease lapses between the last renewal and the answer, and the run is written and fenced.
     - What it saves is the write. Until the tables are kept by their rows the checkpoint compared is still the whole
       state, made and digested in memory.
