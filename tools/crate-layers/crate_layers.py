@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+"""Holds the modules of sce-build to the crates docs/adr/0245 cuts it into.
+
+`layers.toml` beside this file says which crate each module goes to and at which step of the order each crate stands.
+A module may name its own crate and the crates of a lower step. Every other reference is a back reference: it has to be
+gone before the two sides can be two crates, since cargo takes no cycle.
+
+A crate marked `closed` is one nothing below may name any more. A back reference into it is refused, in tests as well:
+a unit test of a crate below that names a crate above cannot stay where it is once they are two crates. The crates not
+yet closed are counted and refuse nothing, so a branch in flight is held to what is done and not to what is planned.
+
+    crate_layers.py                     the check
+    crate_layers.py --report            the size of each crate and what is left in the way
+    crate_layers.py --into CRATE...     every back reference into the crates named, with its file and line
+    crate_layers.py --cut CRATE...      what taking those crates out of the rest needs: the files that move, the back
+                                        references, and the names that have to be made public
+    crate_layers.py --self-test         the cases of the reader and of the rules
+"""
+
+import argparse
+import os
+import sys
+import tempfile
+import tomllib
+from collections import Counter, defaultdict
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from rust_modules import Crate, Unreadable  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(HERE))
+
+
+def spelled(path, item=None):
+    return "::".join(("crate",) + tuple(path) + ((item,) if item else ()))
+
+
+class Layers:
+    """What a layers file declares, held to a crate."""
+
+    def __init__(self, text):
+        declared = tomllib.loads(text)
+        self.root = declared["root"]
+        self.step, self.closed, self.place = {}, set(), {}
+        for crate in declared["crate"]:
+            name = crate["name"]
+            if name in self.step:
+                raise ValueError(f"the crate `{name}` is declared twice")
+            self.step[name] = crate["step"]
+            if crate.get("closed", False):
+                self.closed.add(name)
+            for entry in crate["modules"]:
+                path = tuple(p for p in entry.split("::") if p != "crate")
+                if path in self.place:
+                    raise ValueError(f"`{entry}` is placed in `{self.place[path]}` and in `{name}`")
+                self.place[path] = name
+
+    def of(self, module, item=None):
+        """The crate of an item, or of the module when no entry names the item, or None when nothing places it.
+
+        The root has no module above it, so its entry says nothing of the modules below."""
+        if item is not None and module + (item,) in self.place:
+            return self.place[module + (item,)]
+        for length in range(len(module), 0, -1):
+            if module[:length] in self.place:
+                return self.place[module[:length]]
+        return None if module else self.place.get(())
+
+    def faults(self, crate):
+        """What the file says that the crate does not, and what the crate has that the file does not place."""
+        for path, name in sorted(self.place.items()):
+            if path in crate.modules:
+                continue
+            parent = crate.modules.get(path[:-1])
+            if parent is None or path[-1] not in parent.items:
+                yield (f"`{'::'.join(path)}` is placed in `{name}` and is no module or item of {self.root}: "
+                       "take the entry out, or write the name it has now")
+        for path, module in sorted(crate.modules.items()):
+            if module.items and self.of(path) is None:
+                yield (f"`{'::'.join(path)}` is placed in no crate: add it to the `modules` of the crate whose step is "
+                       "the lowest that is above every crate it names")
+
+
+class Site:
+    """One back reference."""
+
+    def __init__(self, source, reference, target, below, above):
+        self.where = f"{source.path}:{source.line(reference.at)}"
+        self.kind, self.test = reference.kind, reference.test
+        self.module, self.item, self.target = reference.module, reference.item, target
+        self.below, self.above = below, above
+
+    def __str__(self):
+        said = "gives methods to" if self.kind == "impl" else "names"
+        if self.kind == "impl":
+            return (f"{self.where}: {spelled(self.target[0])} ({self.above}) {said} "
+                    f"{spelled(self.module, self.item)} ({self.below})")
+        return (f"{self.where}: {spelled(self.module, self.item)} ({self.below}) {said} "
+                f"{spelled(*self.target)} ({self.above}){' in a test' if self.test else ''}")
+
+
+def back_references(crate, layers):
+    for source, reference, target in crate.references():
+        # An import of a module says no more than the paths written through it, which are read themselves.
+        if target == ((), None):
+            continue
+        below, above = layers.of(reference.module, reference.item), layers.of(*target)
+        if None in (below, above) or below == above or layers.step[above] < layers.step[below]:
+            continue
+        if reference.through is not None and any(layers.of(*held) == above for held in reference.through):
+            continue
+        yield Site(source, reference, target, below, above)
+
+
+def check(crate, layers):
+    """(the faults, the back references that remain where the order is not closed)."""
+    faults, open_sites = list(layers.faults(crate)), []
+    for site in back_references(crate, layers):
+        if site.above in layers.closed:
+            faults.append(f"{site}. `{site.above}` is closed: nothing below may name it. Move what is named to the crate "
+                          "of the lowest step that uses it, or let the crate above hand it down")
+        else:
+            open_sites.append(site)
+    return faults, open_sites
+
+
+def report(crate, layers, out):
+    code = Counter()
+    for path, module in crate.modules.items():
+        code[layers.of(path)] += module.code
+    print(f"{'crate':<16}{'step':>5}{'code KB':>9}  closed", file=out)
+    for name, step in layers.step.items():
+        print(f"{name:<16}{step:>5}{code[name] / 1000:>9.0f}  {'yes' if name in layers.closed else ''}", file=out)
+    sites = list(back_references(crate, layers))
+    pairs, tests, targets, users = Counter(), Counter(), Counter(), defaultdict(set)
+    for site in sites:
+        pair = (site.below, site.above)
+        if site.test:
+            tests[pair] += 1
+            continue
+        pairs[pair] += 1
+        targets[(site.above,) + site.target] += 1
+        users[(site.above,) + site.target].add(site.module)
+    print(f"\nback references: {sum(pairs.values())} to {len(targets)} names, and {sum(tests.values())} in tests",
+          file=out)
+    print(f"\n{'from':<16}{'to':<16}{'sites':>7}{'in tests':>10}", file=out)
+    for pair in sorted(set(pairs) | set(tests), key=lambda p: (-pairs[p], -tests[p], p)):
+        print(f"{pair[0]:<16}{pair[1]:<16}{pairs[pair]:>7}{tests[pair]:>10}", file=out)
+    print(f"\n{'sites':>5}{'modules':>9}  what they name", file=out)
+    for target, sites_of in targets.most_common(60):
+        print(f"{sites_of:>5}{len(users[target]):>9}  {spelled(*target[1:])} ({target[0]})", file=out)
+
+
+def cut(crate, layers, out_of, out):
+    """What has to be done before the crates named are taken out of the rest."""
+    def part(module, item=None):
+        name = layers.of(module, item)
+        return name if name in out_of else None
+
+    def step(name):
+        return 0 if name is None else layers.step[name]
+
+    def shown(name):
+        return name or "the rest"
+
+    moves, sites, opened = defaultdict(set), [], defaultdict(set)
+    for source in crate.sources:
+        for path in source.modules:
+            if part(path) is not None:
+                moves[part(path)].add(os.path.relpath(source.path, REPO))
+    held_in = {path: source for source in crate.sources for path in source.modules}
+    members = defaultdict(list)
+    for source in crate.sources:
+        for module, name, member, at, public in source.members:
+            members[member].append((part(module), module, name, at, public))
+
+    def opens(above, module, said, at, below):
+        source = held_in[module]
+        where = f"{os.path.relpath(source.path, REPO)}:{source.line(at)}"
+        opened[(shown(above), f"{spelled(module)}::{said}" if module else f"crate::{said}", where)].add(shown(below))
+
+    named, tests = defaultdict(set), defaultdict(set)
+    for source, reference, target in crate.references():
+        below, above = part(reference.module, reference.item), part(*target)
+        if below == above or target == ((), None):
+            continue
+        if reference.through is not None and any(part(*held) == above for held in reference.through):
+            continue
+        named[below].add(target)
+        if step(above) >= step(below):
+            sites.append(Site(source, reference, target, shown(below), shown(above)))
+            continue
+        module, item = target
+        held = crate.modules[module]
+        if item in held.items and item not in held.public:
+            opens(above, module, item, held.at[item], below)
+        ways = [(module[:n], module[n]) for n in range(len(module))] + ([(module, item)] if item else [])
+        if any(name in crate.modules[path].tests for path, name in ways):
+            tests[(shown(above), spelled(module, item))].add(shown(below))
+        for length in range(len(module)):
+            parent, child = crate.modules[module[:length]], module[length]
+            if child not in parent.open and part(module[:length]) == above:
+                opens(above, module[:length], f"{child} (a module)", parent.at[child], below)
+    # A member is asked for by its name alone, which many types share: it is listed where the crate that reaches a
+    # member of that name names the type too.
+    for source in crate.sources:
+        for member, uses in source.reached.items():
+            for below in {part(module) for module, _ in uses}:
+                for above, module, name, at, public in members.get(member, ()):
+                    if not public and step(above) < step(below) and (module, name) in named[below]:
+                        opens(above, module, f"{name}.{member}", at, below)
+    for name in sorted(moves, key=step):
+        print(f"{name}: {len(moves[name])} files", file=out)
+        for path in sorted(moves[name]):
+            print(f"    {path}", file=out)
+    print(f"\nback references: {sum(not s.test for s in sites)}, and {sum(s.test for s in sites)} in tests", file=out)
+    for site in sites:
+        print(f"    {site}", file=out)
+    print(f"\nnames only a test build of the crate below has: {len(tests)}. A test above that uses one needs it handed "
+          "out behind a feature the test build turns on, or moved beside it", file=out)
+    for (above, name), below in sorted(tests.items()):
+        print(f"    {name} ({above}), for {', '.join(sorted(below))}", file=out)
+    print(f"\nnames to make public: {len(opened)}. A member of a type the crate never names, and a field only a literal "
+          "or a pattern names, are not read here: the compiler lists them", file=out)
+    for (above, name, where), below in sorted(opened.items(), key=lambda o: (o[0][0], o[0][2].split(":")[0], o[0][1])):
+        print(f"    {where}: {name} ({above}), for {', '.join(sorted(below))}", file=out)
+
+
+def crates_named(layers, names):
+    unknown = [n for n in names if n not in layers.step]
+    if unknown:
+        sys.exit(f"no crate is named {', '.join(unknown)}; the file declares {', '.join(layers.step)}")
+    return set(names)
+
+
+CASES = {
+    "lib.rs": """
+        pub mod low;
+        pub mod high;
+        pub mod beside;
+        #[path = "elsewhere/placed.rs"]
+        mod placed;
+        pub use high::Door as Way;
+        pub fn root_fn() {}
+    """,
+    "low.rs": """
+        // crate::high::Commented is prose.
+        const TEXT: &str = "crate::high::Quoted";
+        const RAW: &str = r#"crate::high::Raw"#;
+        const LIFE: &'static str = "";
+        pub struct Kept { pub(crate) shut: u8, pub open: u8 }
+        pub(crate) struct Shut;
+        pub struct Free;
+        impl Kept { pub(crate) fn hidden(&self) {} pub fn shown(&self) {} }
+        pub(crate) mod inner { pub struct Deep; }
+        #[cfg(test)]
+        impl Kept { fn only_tested(&self) {} }
+        #[cfg(test)]
+        pub fn probe() {}
+        fn by_path() { crate::high::by_path(); }
+        fn by_super() { super::high::deep::by_super(); }
+        fn by_import() { use crate::high::{deep::{self, Grouped}, Renamed as R}; deep::through(); R::new(); }
+        fn by_root() { crate::Way::open(); }
+        fn by_macro() { println!("{}", crate::high::IN_MACRO); }
+        #[cfg(test)]
+        mod tests { use crate::high::Tested; }
+    """,
+    "high/mod.rs": """
+        pub mod deep;
+        pub struct Door; pub struct Renamed; pub struct Tested; pub const IN_MACRO: u8 = 0;
+        pub fn by_path() {}
+        impl crate::low::Kept { pub fn given(&self) {} }
+        impl Clone for crate::low::Shut { fn clone(&self) -> Self { crate::low::Shut } }
+        trait Own {}
+        impl Own for crate::low::Free {}
+        impl From<Door> for crate::low::Free { fn from(_: Door) -> Self { crate::low::Free } }
+        fn allowed(kept: &crate::low::Kept) -> u8 { kept.hidden(); kept.shown(); kept.shut }
+        fn deeper() -> crate::low::inner::Deep { crate::low::inner::Deep }
+        #[cfg(test)]
+        mod tests { fn uses() { crate::low::probe(); } }
+    """,
+    "high/deep.rs": "pub struct Grouped; pub fn by_super() {} pub fn through() {}",
+    "beside.rs": "use crate::high::*; fn by_glob() -> Door { Door::open() } fn root() { crate::root_fn() }",
+    "elsewhere/placed.rs": "fn far() { crate::high::Door::open(); }",
+}
+CASE_LAYERS = """
+root = "lib.rs"
+[[crate]]
+name = "low"
+step = 1
+modules = ["low", "placed"]
+[[crate]]
+name = "high"
+step = 2
+closed = true
+modules = ["high"]
+[[crate]]
+name = "beside"
+step = 2
+modules = ["beside", "crate"]
+"""
+
+
+def self_test():
+    with tempfile.TemporaryDirectory() as at:
+        for name, text in CASES.items():
+            path = os.path.join(at, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+        crate = Crate(os.path.join(at, "lib.rs"))
+        layers = Layers(CASE_LAYERS)
+        assert not list(layers.faults(crate)), list(layers.faults(crate))
+        found = {(s.item, spelled(*s.target), s.test) for s in back_references(crate, layers) if s.below == "low"}
+        expected = {
+            ("by_path", "crate::high::by_path", False),
+            ("by_super", "crate::high::deep::by_super", False),
+            ("by_import", "crate::high::deep", False),
+            ("by_import", "crate::high::deep::Grouped", False),
+            ("by_import", "crate::high::Renamed", False),
+            ("by_import", "crate::high::deep::through", False),
+            ("by_root", "crate::high::Door", False),
+            ("by_macro", "crate::high::IN_MACRO", False),
+            (None, "crate::high::Tested", True),
+            ("Kept", "crate::high::Kept", False),
+            ("Shut", "crate::high::Shut", False),
+            ("far", "crate::high::Door", False),
+        }
+        assert found == expected, (found - expected, expected - found)
+        # Two crates of one step may not name each other, and an import by glob is followed.
+        beside = {spelled(*s.target) for s in back_references(crate, layers) if s.below == "beside"}
+        assert beside == {"crate::high", "crate::high::Door"}, beside
+        # A closed crate refuses, one that is not closed counts.
+        refused, remain = check(crate, layers)
+        assert len(refused) == len(expected) + 1 + len(beside) + 1, refused
+        assert not remain, [str(s) for s in remain]
+        refused, remain = check(crate, Layers(CASE_LAYERS.replace("closed = true", "closed = false")))
+        assert not refused and remain, refused
+        # An entry of a module that is gone, and a module no entry places.
+        said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))
+        assert "`gone` is placed" in said and "`placed` is placed in no crate" in said, said
+        # An item placed apart from its module goes where its own entry says.
+        apart = Layers(CASE_LAYERS.replace('modules = ["high"]', 'modules = ["high", "low::Shut"]'))
+        assert apart.of(("low",), "Shut") == "high" and apart.of(("low",), "Kept") == "low"
+        # What a cut has to open: an item, a method, a field and a module that are not public, and no public one; and
+        # what only a test build of the crate below has.
+        with open(os.path.join(at, "cut"), "w+", encoding="utf-8") as out:
+            cut(crate, layers, {"high"}, out)
+            out.seek(0)
+            said = out.read()
+        for name in ("low::Shut", "low::Kept.hidden", "low::Kept.shut", "low::inner (a module)", "low::probe"):
+            assert f"crate::{name} (the rest), for high" in said, said
+        said = said[said.index("names to make public"):]
+        for name in ("Kept.shown", "Kept.open", "inner::Deep", "low::Kept (the rest)", "probe"):
+            assert name not in said, said
+    print("crate_layers: the reader's cases and the rules' hold")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--into", nargs="+", metavar="CRATE")
+    parser.add_argument("--cut", nargs="+", metavar="CRATE")
+    parser.add_argument("--self-test", action="store_true")
+    asked = parser.parse_args()
+    if asked.self_test:
+        return self_test()
+    with open(os.path.join(HERE, "layers.toml"), encoding="utf-8") as text:
+        layers = Layers(text.read())
+    os.chdir(REPO)
+    crate = Crate(layers.root)
+    if asked.report:
+        return report(crate, layers, sys.stdout)
+    if asked.into:
+        named = crates_named(layers, asked.into)
+        for site in back_references(crate, layers):
+            if site.above in named:
+                print(site)
+        return None
+    if asked.cut:
+        return cut(crate, layers, crates_named(layers, asked.cut), sys.stdout)
+    faults, remain = check(crate, layers)
+    if faults:
+        sys.exit("\n".join(faults))
+    code = sum(not s.test for s in remain)
+    print(f"{len(crate.sources)} files in {len(layers.step)} crates, {len(layers.closed)} of them closed; "
+          f"{code} back references remain, and {len(remain) - code} in tests")
+    return None
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Unreadable as why:
+        sys.exit(str(why))

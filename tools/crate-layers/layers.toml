@@ -1,0 +1,511 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The crates docs/adr/0245 cuts sce-build into, and the module that goes to each. crate_layers.py beside this file
+# holds the sources to it and says what each field does. A module may name its own crate and those of a lower step.
+#
+# An entry places a module and all below it, or one item of a module; the longest entry decides. `crate` is the root
+# module alone, so a new module of the root or of `forge` needs an entry here: put it in the crate of the lowest step
+# that is above every crate it names. `closed = true` is set in the landing that takes the last back reference into the
+# crate away, and is never taken back. A crate that has been cut out leaves this file: cargo refuses the reference then.
+
+root = "sce-build/src/lib.rs"
+
+# The words, names and grammars a document and a generated file are written in, and the target languages.
+[[crate]]
+name = "text"
+step = 1
+modules = [
+    "attribute_spelling",
+    "cli_language",
+    "comment_text",
+    "confine",
+    "ecmascript",
+    "event_descriptor",
+    "feature_model",
+    "feature_selector",
+    "forge::bound_expr",
+    "forge::bound_spelling",
+    "forge::buffer_pool_fsm",
+    "forge::c11_reasons",
+    "forge::codegen_markers",
+    "forge::codegen_matrix",
+    "forge::document_digest",
+    "forge::enum_naming",
+    "forge::exemption",
+    "forge::expression_site",
+    "forge::intrinsic_registry",
+    "forge::limits",
+    "forge::namespace",
+    "forge::normal_form",
+    "forge::ownership_contract",
+    "forge::page",
+    "forge::present_if",
+    "forge::quantity",
+    "forge::ring_ops",
+    "forge::stdlib",
+    "forge::target_plugin",
+    "forge::term",
+    "generator_witness",
+    "go_file_name",
+    "history_common",
+    "limits",
+    "literal_text",
+    "name_folds",
+    "near_miss",
+    "position_map",
+    "presence_condition",
+    "provenance",
+    "query",
+    "read_ledger",
+    "resolve",
+    "run_time_files",
+    "rust_derive_policy",
+    "rust_lint_policy",
+    "sce_attr",
+    "send_id_bound",
+    "source_literal",
+    "source_tree",
+    "std_imports",
+    "strict_json",
+    "target_atomics",
+    "template_lexing",
+    "timings",
+    "toolchain",
+]
+
+# The one list of diagnostic codes, the record of a diagnostic and the errors of the layers below the drivers.
+[[crate]]
+name = "diagnostic"
+step = 2
+modules = [
+    "cli_error",
+    "forge::diagnostic",
+    "forge::error",
+    "forge::kind_basis",
+    "scxml_attributes",
+    "scxml_content_model",
+    "scxml_identifier",
+    "scxml_semantic",
+]
+
+# The model of a document and its types.
+[[crate]]
+name = "model"
+step = 3
+modules = [
+    "forge::bit_layout",
+    "forge::budget",
+    "forge::codec_format",
+    "forge::contract",
+    "forge::cross_doc_registry",
+    "forge::decimal_lanes",
+    "forge::decimal_result",
+    "forge::delay_count",
+    "forge::graph",
+    "forge::host_handle",
+    "forge::inductive",
+    "forge::iteration_bound",
+    "forge::kind_catalog",
+    "forge::lift",
+    "forge::limit_term",
+    "forge::model",
+    "forge::open_value_lanes",
+    "forge::pool_registry",
+    "forge::previous_value",
+    "forge::print",
+    "forge::provenance",
+    "forge::regexp_literal",
+    "forge::requirement_nodes",
+    "forge::seam",
+    "forge::standard_host",
+    "forge::symbol_mangling",
+    "forge::tensor_graph",
+    "forge::test_profile",
+    "forge::type_param",
+    "forge::types",
+    "forge::value_type",
+    "forge::view::plan",
+    "forge::view::relations",
+    "member_names",
+    "model",
+    "transition_records",
+]
+
+# XML, the schemas and the expansions, to the model.
+[[crate]]
+name = "read"
+step = 4
+modules = [
+    "forge::cycle_expand",
+    "forge::field_walk",
+    "forge::grammar",
+    "forge::import_source",
+    "forge::import_use",
+    "forge::instance",
+    "forge::manifest",
+    "forge::parser",
+    "forge::pseudo",
+    "forge::unpseudo",
+    "forge::xsd_validator",
+    "import_closure",
+    "parser",
+    "product_line",
+    "template",
+    "test_component",
+    "variant_lift",
+    "xinclude",
+]
+
+# What a document is refused for.
+[[crate]]
+name = "check"
+step = 5
+modules = [
+    "analyzer",
+    "anchor_index",
+    "bound_reading",
+    "c_unit_names",
+    "computed_route_analyzer",
+    "document_tables",
+    "forge::algorithm_end",
+    "forge::algorithm_graph",
+    "forge::algorithm_reads",
+    "forge::algorithm_union",
+    "forge::audit_entry",
+    "forge::buffer_call",
+    "forge::check_once",
+    "forge::codec_call",
+    "forge::codec_constraints",
+    "forge::codec_door",
+    "forge::codec_end",
+    "forge::codec_roles",
+    "forge::codec_size",
+    "forge::codec_totality",
+    "forge::const_fold",
+    "forge::content_line_enum",
+    "forge::cost_term",
+    "forge::coverage",
+    "forge::cross_kind_check",
+    "forge::cycle_check",
+    "forge::data_independence",
+    "forge::declared_names",
+    "forge::deployment",
+    "forge::event_schema_check",
+    "forge::extern_validator",
+    "forge::grammar_walk",
+    "forge::host_invoker_interface",
+    "forge::inline_size",
+    "forge::int_ranges",
+    "forge::journal",
+    "forge::json_depth",
+    "forge::lent",
+    "forge::link_close",
+    "forge::link_coupling",
+    "forge::link_dial",
+    "forge::link_framing",
+    "forge::link_handle",
+    "forge::link_rows",
+    "forge::link_send",
+    "forge::map_order",
+    "forge::map_searches",
+    "forge::model_answer",
+    "forge::narrowing",
+    "forge::native_action",
+    "forge::optional_record_call",
+    "forge::param_bounds",
+    "forge::payload_record",
+    "forge::payload_schema",
+    "forge::principal",
+    "forge::quantity_check",
+    "forge::queryables",
+    "forge::record_map",
+    "forge::record_view",
+    "forge::regexp_value",
+    "forge::retention",
+    "forge::review_table",
+    "forge::saved_migration",
+    "forge::schema_revision",
+    "forge::seam_call",
+    "forge::sensitivity",
+    "forge::static_datamodel",
+    "forge::static_enum",
+    "forge::static_imports",
+    "forge::test_profile_assembly",
+    "forge::test_template_check",
+    "forge::text_bound",
+    "forge::text_lift",
+    "forge::text_template",
+    "forge::transform_dep_check",
+    "forge::turn_sample",
+    "forge::type_ctx",
+    "forge::typed_invoke",
+    "forge::union_check",
+    "forge::validate",
+    "forge::value_path",
+    "forge::variant_default_overlay",
+    "forge::view",
+    "host_processor_analyzer",
+    "inbox_history",
+    "internal_queue_bound",
+    "macrostep_cost",
+    "microstep_bounds",
+    "page_surface",
+    "parent_send_analyzer",
+    "reader_names",
+    "scheduler_bound",
+    "script_engine_analyzer",
+    "scxml_exhaustiveness",
+    "scxml_guard_analysis",
+    "scxml_interface",
+    "scxml_reachability",
+    "scxml_recording_interception",
+    "scxml_references",
+    "scxml_self_send",
+    "scxml_send_delay",
+    "scxml_transition_function",
+    "transition_function",
+    "unresolved_check",
+]
+
+# The plans a printer prints from, and what they say in each language's terms.
+[[crate]]
+name = "lower"
+step = 6
+modules = [
+    "effect_plan",
+    "forge::body_reads",
+    "forge::cbor_codec",
+    "forge::chain_tables",
+    "forge::codec_failure",
+    "forge::composed_lowering",
+    "forge::content_line_codec",
+    "forge::cross_plan",
+    "forge::cross_print",
+    "forge::drift",
+    "forge::encode_failure",
+    "forge::encode_plan",
+    "forge::expr",
+    "forge::extern_emit",
+    "forge::extern_unit",
+    "forge::grammar_codec",
+    "forge::link_cpp",
+    "forge::quantity_codegen",
+    "forge::rust_algorithm_map",
+    "forge::rust_codec_call",
+    "forge::rust_optional",
+    "forge::schema_unit_type",
+    "forge::shared_admissions",
+    "forge::shared_bodies",
+    "forge::shared_chain_bodies",
+    "forge::shared_head_writes",
+    "forge::shared_scans",
+    "forge::shared_view_reads",
+    "forge::size_model",
+    "forge::sourcemap",
+    "forge::static_js",
+    "forge::static_js_algorithm",
+    "forge::static_lowering",
+    "forge::tensor_graph::lowering",
+    "lift_validation",
+    "name_table",
+    "variant_dialect",
+    "variant_merge",
+]
+
+# What every language's printer uses: the template environment, the walks, the notation.
+[[crate]]
+name = "print"
+step = 7
+modules = [
+    "filters",
+    "forge::generator::admission_plan",
+    "forge::generator::arm_dispatch",
+    "forge::generator::length_guard",
+    "forge::generator::printed_codec",
+    "forge::generator::source_notation",
+    "forge::generator::test_tables",
+    "forge::generator::test_template_walk",
+    "template_registry",
+]
+
+# The printer of each target language. None of them names another.
+[[crate]]
+name = "print-rust"
+step = 8
+modules = [
+    "forge::generator::rust_codec_door",
+    "forge::generator::rust_source",
+    "forge::generator::rust_table",
+    "forge::generator::rust_test_tables",
+    "forge::generator::rust_test_template",
+    "forge::generator::rust_view",
+]
+
+[[crate]]
+name = "print-cpp"
+step = 8
+modules = [
+    "forge::generator::cpp_admission",
+    "forge::generator::cpp_source",
+    "forge::generator::cpp_test_tables",
+    "forge::generator::cpp_test_template",
+]
+
+[[crate]]
+name = "print-c11"
+step = 8
+modules = [
+    "forge::c11_scratch",
+    "forge::generator::c11_admission",
+    "forge::generator::c11_scenario_table",
+    "forge::generator::c11_source",
+    "forge::generator::c11_test_tables",
+    "forge::generator::c11_test_template",
+]
+
+[[crate]]
+name = "print-go"
+step = 8
+modules = [
+    "forge::generator::go_admission",
+    "forge::generator::go_source",
+    "forge::generator::go_test_tables",
+    "forge::generator::go_test_template",
+]
+
+[[crate]]
+name = "print-kotlin"
+step = 8
+modules = [
+    "forge::generator::kotlin_admission",
+    "forge::generator::kotlin_source",
+    "forge::generator::kotlin_test_tables",
+    "forge::generator::kotlin_test_template",
+    "kotlin",
+]
+
+[[crate]]
+name = "print-python"
+step = 8
+modules = [
+    "forge::generator::python_admission",
+    "forge::generator::python_source",
+    "forge::generator::python_test_tables",
+    "forge::generator::python_test_template",
+]
+
+[[crate]]
+name = "print-swift"
+step = 8
+modules = [
+    "forge::generator::swift_admission",
+    "forge::generator::swift_codec",
+    "forge::generator::swift_test_tables",
+    "forge::generator::swift_test_template",
+]
+
+# A deployment: its topology, its checks and its transports.
+[[crate]]
+name = "mesh"
+step = 8
+modules = [
+    "mesh",
+]
+
+# What is kept beside a document: requirements, traces, scenarios, reports, tables.
+[[crate]]
+name = "records"
+step = 9
+modules = [
+    "acceptance_record",
+    "acceptance_report",
+    "annotation_overlay",
+    "authoring_profile",
+    "broadcast_history",
+    "design_set",
+    "design_surface",
+    "ecmascript_acceptance",
+    "forge::ast_export",
+    "forge::view::reference",
+    "gui_structure",
+    "manifest",
+    "observed_run",
+    "open_matters",
+    "output_reads",
+    "queue_history",
+    "requirement_manifest",
+    "requirement_set",
+    "requirement_sidecar",
+    "requirements_report",
+    "run_trace",
+    "scenario_closure",
+    "scenario_judge",
+    "scenario_replay",
+    "scenario_set",
+    "source_hash",
+    "transition_table",
+    "w3c_dist_manifest",
+    "w3c_registry",
+    "w3c_suite",
+]
+
+# A document drawn.
+[[crate]]
+name = "diagram"
+step = 10
+closed = true
+modules = [
+    "diagram",
+]
+
+# A document as a TTCN-3 suite.
+[[crate]]
+name = "ttcn3"
+step = 10
+modules = [
+    "ttcn3_export",
+]
+
+# One generation, from a document and its options to the files, in whichever language.
+[[crate]]
+name = "emit"
+step = 10
+modules = [
+    "crate",
+    "forge::generator",
+    "formatter",
+    "generator",
+    "test_executable",
+    "tests",
+    "unreachable_statements",
+]
+
+# The conformance suites the generator writes.
+[[crate]]
+name = "conformance"
+step = 11
+modules = [
+    "conformance",
+]
+
+# The models, the proofs and their judges.
+[[crate]]
+name = "formal"
+step = 11
+modules = [
+    "formal",
+    "seam_contract_module_file",
+]
+
+# The crate sce-build is: the command line, the action store, the generator's own digest.
+[[crate]]
+name = "build"
+step = 12
+modules = [
+    "GENERATOR_SOURCE_DIGEST",
+    "action",
+    "cli",
+    "ffi",
+    "formal::allowlist",
+]

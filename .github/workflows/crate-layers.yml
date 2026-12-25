@@ -1,0 +1,49 @@
+name: Crate Layers
+
+# The generator is one crate that docs/adr/0245 cuts into layers. Until two
+# layers are two crates the compiler takes a reference either way between them,
+# so this lane reads the sources and refuses one from a layer below into a
+# layer the order has already closed: tools/crate-layers/crate_layers.py, by
+# the gate `crate-layers`.
+#
+# It needs python3 and the checkout, and builds nothing.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'sce-build/src/**/*.rs'
+      - 'tools/crate-layers/**'
+      - '.github/workflows/crate-layers.yml'
+      # The gate the lane runs.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/crate-layers.sh'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'sce-build/src/**/*.rs'
+      - 'tools/crate-layers/**'
+      - '.github/workflows/crate-layers.yml'
+      # The gate the lane runs.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/crate-layers.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  crate-layers:
+    name: No layer of the generator names one above it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Hold the modules of the generator to their layers
+      run: scripts/gate crate-layers

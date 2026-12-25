@@ -326,6 +326,11 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // states the figure in its own workflow, as a long lane must. Replace it after 25 runs of its own
     // and delete this paragraph.
     ("cpp-thread-safe-suites.yml", 70.0, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-25, for a lane of no history: it checks out the tree and reads the Rust
+    // sources of sce-build once in one python3 process, 11 seconds on a workstation, and builds
+    // nothing, so the median is about a minute and far below the gap. Replace it after 25 runs of its
+    // own and delete this paragraph.
+    ("crate-layers.yml", 1.0, 0, 0, 0),
     // ⚠⚠⚠ CROSSED THE LINE, 15.9 -> 17.9 against a 17.6 gap. The row it
     // replaces named itself "the one to re-measure first"; re-measured on
     // instruction 2026-09-02T10:2xZ, it had moved past the threshold, and the

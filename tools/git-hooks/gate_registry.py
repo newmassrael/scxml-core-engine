@@ -418,7 +418,10 @@ def judgment_seconds(costs) -> float:
 # paced, `formal-parse` and `nostd-mcu` left the denominator when their costs were
 # read from the landing queue's runs (docs/adr/0196), and it is now 72s against
 # `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.347
+# 0.347 -> 0.301 on 2026-12-25, for the reason of the falls: `crate-layers` joined
+# the push with 11 measured seconds, so the denominator is 83s against
+# `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.301
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -566,6 +569,10 @@ COST_MEASURED: dict[str, str] = {
     # `scripts/gate --measure`: the seat the push budget bounds.
     "formal-parse": "2026-12-24",
     "rustdoc-links": "2026-12-04",
+    # 11s, the worst of five runs of the checker itself (`crate_layers.py`, 8 to
+    # 11s) on a workstation, which is all its script does beside the reader's own
+    # cases (0.1s).
+    "crate-layers": "2026-12-25",
     # `w3c-go` left `PACE_NORMALISED` on 2026-09-02, the third and cleanest.
     # Six runs read 9 10 9 10 10 10 with no cache-filling ramp and no lock
     # contention, against a declared 52 — stale by five times. The lock check
