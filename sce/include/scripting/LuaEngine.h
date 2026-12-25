@@ -338,8 +338,14 @@ private:
     // nothing when every one loaded.
     std::optional<std::string> registerBuiltins(lua_State *L, const std::string &sessionId);
     static void pushScriptValue(lua_State *L, const ScriptValue &value);
-    ScriptValue luaToScriptValue(lua_State *L, int index);
+    /// The value at `index` as a value outside the engine: nothing when it opens a table inside
+    /// `JsonText::MAX_DEPTH` others, `standsIn` of them around it already. One that holds
+    /// itself opens one, so it is answered the same way and the copy ends (docs/adr/0246, D2).
+    std::optional<ScriptValue> luaToScriptValue(lua_State *L, int index, std::uint32_t standsIn = 0);
     ScriptResult luaResultToScriptResult(lua_State *L, int status);
+    /// What a script that was run answers: its error, or a success with the value it returned,
+    /// undefined where that is not copied out. No attribute of a document reads it.
+    ScriptResult luaCompletionToScriptResult(lua_State *L, int status);
 
     // State query callbacks for In() predicate
     std::unordered_map<std::string, StateQueryCallback> stateQueryCallbacks_;

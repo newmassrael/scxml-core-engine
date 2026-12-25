@@ -4,6 +4,7 @@
 #include "scripting/LuaEngine.h"
 #include "SCXMLTypes.h"
 #include "common/EventDataHelper.h"
+#include "common/JsonText.h"
 #include "common/LogToLogger.h"
 #include "events/EventRaiserService.h"
 #include "runtime/DataContentHelpers.h"
@@ -29,7 +30,9 @@ extern "C" {
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <optional>
 #include <sstream>
+#include <utility>
 
 namespace {
 
@@ -853,7 +856,7 @@ ScriptResult LuaEngine::executeScriptInternal(const std::string &sessionId, cons
         sit->second.scopeGeneration == scopeGeneration) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, sit->second.chunkRef);
         int status = lua_pcall(L, 0, LUA_MULTRET, 0);
-        return luaResultToScriptResult(L, status);
+        return luaCompletionToScriptResult(L, status);
     }
 
     // Slow path: first-time execution for this script in this session
@@ -913,7 +916,7 @@ ScriptResult LuaEngine::executeScriptInternal(const std::string &sessionId, cons
         }
     }
 
-    return luaResultToScriptResult(L, status);
+    return luaCompletionToScriptResult(L, status);
 }
 
 ScriptResult LuaEngine::evaluateExpressionInternal(const std::string &sessionId, const ScriptSource &expression) {
@@ -1046,9 +1049,20 @@ ScriptResult LuaEngine::luaResultToScriptResult(lua_State *L, int status) {
         return ScriptResult::createSuccess(ScriptUndefined{});
     }
 
-    ScriptValue value = luaToScriptValue(L, -1);
+    std::optional<ScriptValue> value = luaToScriptValue(L, -1);
     lua_pop(L, 1);
-    return ScriptResult::createSuccess(std::move(value));
+    if (!value) {
+        return ScriptResult::createError(JsonText::valueNestsTooDeep());
+    }
+    return ScriptResult::createSuccess(*std::move(value));
+}
+
+ScriptResult LuaEngine::luaCompletionToScriptResult(lua_State *L, int status) {
+    ScriptResult completion = luaResultToScriptResult(L, status);
+    if (status == LUA_OK && !completion.isSuccess()) {
+        return ScriptResult::createSuccess(ScriptUndefined{});
+    }
+    return completion;
 }
 
 // === Variable Management ===
@@ -1104,10 +1118,15 @@ ScriptResult LuaEngine::getVariableInternal(const std::string &sessionId, const 
 
     lua_State *L = it->second->L;
     lua_getglobal(L, name.c_str());
-    ScriptValue value = luaToScriptValue(L, -1);
+    std::optional<ScriptValue> value = luaToScriptValue(L, -1);
     lua_pop(L, 1);
+    if (!value) {
+        SCE_LOG_ERROR("LuaEngine: the value of variable '{}' stays in the engine: {}", name,
+                      JsonText::valueNestsTooDeep());
+        return ScriptResult::createError(JsonText::valueNestsTooDeep());
+    }
 
-    return ScriptResult::createSuccess(std::move(value));
+    return ScriptResult::createSuccess(*std::move(value));
 }
 
 std::future<ScriptResult> LuaEngine::setVariableAsDOM(const std::string &sessionId, const std::string &name,
@@ -1643,7 +1662,7 @@ void LuaEngine::pushScriptValue(lua_State *L, const ScriptValue &value) {
         value);
 }
 
-ScriptValue LuaEngine::luaToScriptValue(lua_State *L, int index) {
+std::optional<ScriptValue> LuaEngine::luaToScriptValue(lua_State *L, int index, std::uint32_t standsIn) {
     switch (lua_type(L, index)) {
     case LUA_TNIL:
         return ScriptUndefined{};
@@ -1657,6 +1676,9 @@ ScriptValue LuaEngine::luaToScriptValue(lua_State *L, int index) {
     case LUA_TSTRING:
         return luaText(L, index);
     case LUA_TTABLE: {
+        if (standsIn >= JsonText::MAX_DEPTH) {
+            return std::nullopt;
+        }
         luaL_checkstack(L, kContainerSlots, kContainerPastStack);
         const int top = lua_gettop(L);
         int absIndex = index < 0 ? top + index + 1 : index;
@@ -1681,7 +1703,12 @@ ScriptValue LuaEngine::luaToScriptValue(lua_State *L, int index) {
             auto arr = std::make_shared<ScriptArray>();
             for (int i = 1; i <= len; ++i) {
                 lua_rawgeti(L, absIndex, i);
-                arr->elements.push_back(luaToScriptValue(L, -1));
+                std::optional<ScriptValue> element = luaToScriptValue(L, -1, standsIn + 1);
+                if (!element) {
+                    lua_settop(L, top);
+                    return std::nullopt;
+                }
+                arr->elements.push_back(*std::move(element));
                 lua_pop(L, 1);
             }
             converted = ScriptValue(arr);
@@ -1692,7 +1719,12 @@ ScriptValue LuaEngine::luaToScriptValue(lua_State *L, int index) {
             while (lua_next(L, absIndex) != 0) {
                 if (lua_isstring(L, -2)) {
                     std::string key = luaText(L, -2);
-                    obj->properties[key] = luaToScriptValue(L, -1);
+                    std::optional<ScriptValue> member = luaToScriptValue(L, -1, standsIn + 1);
+                    if (!member) {
+                        lua_settop(L, top);
+                        return std::nullopt;
+                    }
+                    obj->properties[key] = *std::move(member);
                 }
                 lua_pop(L, 1);
             }

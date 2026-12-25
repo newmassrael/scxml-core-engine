@@ -22,6 +22,8 @@ One for each script engine.
 - **C++, QuickJS, a thread with a small stack**: a recursion of a script is refused with the engine's `RangeError` where
   the thread ends, at most 1 MiB of it as before. On a platform that gives a thread less (macOS, musl, Emscripten) it
   ended the process, so a script that recursed further there than now stands was never safe.
+- **C++, Lua**: `evaluateExpression`, `getVariable` and `executeScript` answer as on QuickJS. A table that nests past the
+  bound, or holds itself, ended the process.
 - **Kotlin**: a value a `<param>`, a `namelist` name or a `<donedata>` carries is copied out of the engine where it is
   evaluated, by `StateMachineEngine.carriedOut`, which generated machines now call: compile a regenerated machine with
   the runtime of the same release. An `<invoke namelist>` name whose value does not leave starts no child, as one that

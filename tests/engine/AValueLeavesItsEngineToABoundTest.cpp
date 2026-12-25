@@ -32,6 +32,9 @@
 #include <variant>
 #include <vector>
 
+#ifdef SCE_ENABLE_LUA
+#include "scripting/LuaEngine.h"
+#endif
 #ifdef SCE_ENABLE_QUICKJS
 #include "scripting/JSEngine.h"
 #include "scripting/QuickJSLimits.h"
@@ -301,5 +304,37 @@ TEST(AValueLeavesItsEngineToABound, QuickJsRefusesARecursionPastTheStackItsThrea
     std::thread(recurseWithoutEnd, &answer).join();
 #endif
     EXPECT_EQ(answer, "RangeError");
+}
+#endif
+
+// The Lua engine hands a host no table at all, so the case about a host's
+// argument has nothing to refuse there.
+#ifdef SCE_ENABLE_LUA
+TEST(AValueLeavesItsEngineToABoundOnLuaEngine, LuaCopiesAValueToTheBound) {
+    auto &engine = SCE::LuaEngine::instance();
+    ASSERT_TRUE(engine.initialize());
+    expectAValueLeavesToTheBound(engine, "lua");
+}
+
+TEST(AValueLeavesItsEngineToABoundOnLuaEngine, LuaAnswersAScriptThatRanWithASuccess) {
+    auto &engine = SCE::LuaEngine::instance();
+    ASSERT_TRUE(engine.initialize());
+    expectAScriptThatRanIsASuccess(engine, "lua");
+
+    // A chunk this engine is handed in its own language may return a value.
+    // Both ways a chunk is run answer for it: the first run, and the one after.
+    Session session(engine, "lua_chunk_that_returns");
+    const auto chunk = SCE::ScriptSource::lua("ring = {} ring[1] = ring return ring", "ring");
+    for (const char *run : {"first", "second"}) {
+        const auto ran = engine.executeScript("lua_chunk_that_returns", chunk).get();
+        ASSERT_TRUE(ran.isSuccess()) << run << ": " << ran.getErrorMessage();
+        EXPECT_TRUE(std::holds_alternative<::ScriptUndefined>(ran.getInternalValue())) << run;
+    }
+}
+
+TEST(AValueLeavesItsEngineToABoundOnLuaEngine, ADocumentOnLuaMeetsErrorExecution) {
+    auto &engine = SCE::LuaEngine::instance();
+    ASSERT_TRUE(engine.initialize());
+    expectTheDocumentMeetsErrorExecution(engine);
 }
 #endif
