@@ -56,4 +56,12 @@
     # Its unit is given the generator that runs the actions. The comparer has a
     # feature of its own, so it is still built here and the figures stay.
     "uses": {"sce-codegen": {}},
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "target/fleet-compare/debug/sce-codegen":
+            "it runs the actions in a directory of its own under the temporary "
+            "one, named by the process, and only reads the fleet's cache",
+    },
 }

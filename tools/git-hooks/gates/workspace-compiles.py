@@ -79,4 +79,9 @@
     # landing is ended at it.
     "peak_gb": 16,
     "parallelism": PARALLELISM_COMPILE,
+    # Its unit writes into `target/` alone, which cargo locks for the build: beside
+    # another gate that builds there it waits, and reads nothing half written ("The
+    # gates that run beside others on a machine" in gate_registry.py, which says
+    # what to do where a landing shows the wait).
+    "beside_others": {},
 }

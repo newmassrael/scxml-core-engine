@@ -53,4 +53,12 @@
         "candidate (regen-embed-manifest in bx.toml, [land] derive), so it would "
         "refuse every branch that commits a header and leaves the manifest to "
         "the queue, as it should",
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "scripts/embed_manifest.py": "`check` compares the tree with its stamp and "
+                                     "writes nothing; the commands that write a "
+                                     "manifest are others",
+    },
 }

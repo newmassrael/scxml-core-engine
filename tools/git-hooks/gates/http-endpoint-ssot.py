@@ -67,4 +67,7 @@
         "derived": "a tree the derive has not written yet is the one the target "
                    "holds, and no tree of the target names the number",
     },
+    # Its unit searches the tree and writes nothing ("The gates that run beside
+    # others on a machine" in gate_registry.py).
+    "beside_others": {},
 }

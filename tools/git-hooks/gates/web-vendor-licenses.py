@@ -58,4 +58,7 @@
         "why": "it compares a few texts with the libraries beside them, and a "
                "library vendored without its licence is in the commit already",
     },
+    # Its unit reads the tree and writes nothing ("The gates that run beside others
+    # on a machine" in gate_registry.py).
+    "beside_others": {},
 }

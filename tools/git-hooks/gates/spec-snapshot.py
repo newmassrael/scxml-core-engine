@@ -68,4 +68,20 @@
     "not_at_submission":
         "it takes 13 s in a warm checkout, where a gate asked at submission may "
         "take 5",
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "tools/mnemosyne-adoption/check_spec_drift.py":
+            "it hashes the snapshots and compares them with their record, and "
+            "writes no file",
+        "tools/mnemosyne-adoption/gen_verifies_catalog.py":
+            "with --check it compares the catalog with the one it would write, "
+            "and writes none",
+        "tools/mnemosyne-adoption/gen_mesh_verifies_catalog.py":
+            "with --check it compares the catalog with the one it would write, "
+            "and writes none",
+        "python3 -m unittest": "the cases write into temporary directories each "
+                               "makes for itself, and only read the tree",
+    },
 }

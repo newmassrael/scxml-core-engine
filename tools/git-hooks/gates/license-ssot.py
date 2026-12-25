@@ -44,4 +44,12 @@
         "it asks cmake where the tree of each dependency is, and cmake fetches "
         "a tree the store does not hold yet, so a push would wait for the "
         "network and fail where there is none",
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "scripts/verify_licenses.sh":
+            "it reads the record and each dependency's tree, and cmake puts a tree "
+            "the store lacks beside its place and renames it in, whole",
+    },
 }

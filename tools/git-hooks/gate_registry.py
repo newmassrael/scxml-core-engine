@@ -52,6 +52,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -1034,14 +1035,14 @@ PEAK_MEASURED: dict[str, str] = {
 # `INPUTS_ARE_TRIGGERS` and `INPUTS_ARE_READS` are the names an entry may
 # use for a value.
 
-# Every unit names this, so a machine runs one gate of a set at a time. The
-# gates were written for a runner that ran them one after another in one
-# checkout, and several share what that checkout holds: the CMake tree under
-# `build/`, the endpoint port the C++ suites bind themselves, Gradle's project
-# directories, and the headers `genmc-queue` rewrites in place while it runs. A
-# batch's units run in one checkout, so two at once could read each other's
-# half-written state, and a kept pass could be one of those readings. Spreading
-# a set over machines is what runs gates side by side.
+# The name in `exclusive` of the unit of every gate that is not shown to run
+# beside others ("The gates that run beside others on a machine" below), so a
+# machine runs one of those of a set at a time, and nothing beside it. The gates
+# were written for a runner that ran them one after another in one checkout, and
+# several share what that checkout holds: the CMake tree under `build/`, Gradle's
+# project directories, and the headers `genmc-queue` rewrites in place while it
+# runs. Two at once could read each other's half-written state, and a kept pass
+# could be one of those readings.
 UNIT_EXCLUSIVE = "checkout"
 
 # The status every unit names as its machine's, not a verdict
@@ -4679,6 +4680,19 @@ def python_starts(where: str, text: str) -> tuple[list[str], list[str]]:
     return modules, wrong
 
 
+def shell_sources(code: str, starts) -> tuple[list[str], bool]:
+    """`(the shell files it sources, whether its text names each)` of a gate's
+    script or a file one sources, by its code (`script_code`) and what it starts
+    (`shell_starts`). The gate library, which runs around every gate, is not
+    among the files."""
+    sourced = SOURCED_LIBRARY.findall(code)
+    of_gates = [found.group(1) for found in
+                map(SOURCED_GATE_SCRIPT.match, code.splitlines()) if found]
+    return (sourced + [f"scripts/gates/{name}.sh" for name in of_gates if name != "lib"],
+            sum(words[0] in ("source", ".") for _, words in starts)
+            == len(sourced) + len(of_gates))
+
+
 def shell_start_refused(words: list[str], functions) -> tuple[str, str]:
     """`(what is wrong, the file it runs)` of one command a gate's script
     starts, `words` (`shell_starts`), each "" where there is none.
@@ -4748,13 +4762,9 @@ def submission_script_failures(repo_root: Path, slug: str) -> list[str]:
             continue
         functions.update(_SHELL_FUNCTION.findall(text))
         code = script_code(repo_root / path)
-        sourced = SOURCED_LIBRARY.findall(code)
-        of_gates = [found.group(1) for found in
-                    map(SOURCED_GATE_SCRIPT.match, code.splitlines()) if found]
+        sourced, whole = shell_sources(code, read[path])
         shells.extend(sourced)
-        shells.extend(f"scripts/gates/{name}.sh" for name in of_gates if name != "lib")
-        if sum(words[0] in ("source", ".") for _, words in read[path]) \
-                != len(sourced) + len(of_gates):
+        if not whole:
             wrong.append(f"{path} sources a file its text does not name")
         for _, words in read[path]:
             _, ran = shell_start_refused(words, functions)
@@ -4856,6 +4866,326 @@ def submission_selection(repo_root: Path, changed: list[str], table=None) -> lis
     reached = always.union(*(reaching(compiled, path) for path in changed))
     return sorted(reached,
                   key=lambda slug: (members[slug]["at_submission"]["warm_s"], slug))
+
+
+# ── The gates that run beside others on a machine: `beside_others` ──
+#
+# A unit names in `exclusive` what it must not run beside on one machine (bx RFC
+# 0004, section 4). bx keeps two units with a name in common apart inside a batch
+# and between the batches of one set, and gives the second of them to another
+# machine wherever one could take it. It has no name that holds for one checkout
+# alone. Until 2026-12-26 every unit said the one name, `UNIT_EXCLUSIVE`, so a
+# machine ran one gate of a set at a time, and the two longest of a landing,
+# `workspace-compiles` and `forge-goldens`, never ran beside each other.
+#
+# What two units on one machine can still meet at:
+#   * in two batches, nothing of the tree: each batch has a checkout of its own
+#     with a `target/` of its own, and each run a home, a /tmp and a network of
+#     its own but for the caches named shared (`[view]` of bx.toml; bx RFC 0031
+#     and 0035). A machine that cannot give a run those takes one run of this
+#     repository at a time;
+#   * in one batch, the directories of its checkout a build tags as caches
+#     (`tagged_build_trees`: `target/` and the CMake trees). A unit that names its
+#     inputs, or is given a product, runs in a copy of the tree, and bx shows
+#     every copy those same directories (bx RFC 0026, 4.5). A unit that does
+#     neither runs in the checkout itself.
+# `target/` is cargo's, which locks it for a whole build: the second of two
+# builds waits there for the first. That is time and no wrong answer.
+#
+# WHERE A LANDING SHOWS THE TWO WAITING FOR EACH OTHER. Cargo then writes
+# `Blocking waiting for file lock on build directory` in the log of one of them,
+# which happens only where one batch holds both. The remedy is a target directory
+# of its own for `workspace-compiles` (`--target-dir target/workspace-compiles`
+# in its script, as `generated-deterministic` has one). It is not taken before a
+# landing shows the wait, because it costs a second set of the workspace's
+# dependencies on the disk of every checkout and a cold compile of them there.
+#
+# So the entry of a gate that may run beside others says `beside_others`, and its
+# unit names its own slug alone, which keeps the parts of one gate apart and
+# nothing else (`unit_exclusive`). Any other gate, and every new one, names
+# `UNIT_EXCLUSIVE` and each of those slugs: a name keeps apart only units that
+# both say it, so a gate that said `UNIT_EXCLUSIVE` alone would run beside every
+# gate that does not. One such gate in a landing keeps all the others off its
+# machine, so a gate a landing judges says `beside_others`, or why it cannot in
+# `not_beside_others`, and silence is refused. `beside_failures` holds a gate
+# that says it to this:
+#   * its script, the scripts of the gates its unit runs, and what they source
+#     and run, start what the reader knows to write into no file another unit
+#     sees: the words of bash, the programs that read text, git for the tree
+#     alone, the functions of the gate library that say how a gate goes, and
+#     cargo;
+#   * `beside_others` maps every other thing they do that could write (a program,
+#     a script or a cargo command that runs what it built, a file a redirection
+#     opens) to why no other unit sees it. A script named there is not read, and a
+#     name nothing starts is refused, so a reason goes with what it was for;
+#   * no two of them link programs into one target directory, where one could
+#     start a program while the other replaces it: cargo's lock is held for a
+#     build and not for the run after it. `cargo check` and `cargo clippy` link
+#     none, and a script whose figures are smaller where its unit is given the
+#     generator (`uses`) builds none there.
+# It reads texts and no run. What a program named in `beside_others` writes is
+# what its reason says, and what an awk or a sed program writes is not read; nor
+# are the gate library and the runner, which write into directories of `mktemp`,
+# the home, and for a gate in an image `target/gate-containers/<slug>`.
+# `a-gate-beside-others-shares-no-write` in the self-test holds it.
+BESIDE_LIBRARY_FILES = frozenset({"scripts/gates/lib.sh", "scripts/lib/sce_codegen.sh"})
+BESIDE_LIBRARY = SUBMISSION_LIBRARY | {
+    "sce_codegen_given", "sce_gate_generator_names_no_machine",
+    "sce_gate_require_jdk", "sce_gate_requires_subject", "sce_gate_requires_tool",
+    "sce_gate_uses"}
+# The cargo commands that link no program into the target directory, and those
+# that link and run nothing they built.
+BESIDE_CARGO_CHECKS = frozenset({"check", "clippy"})
+BESIDE_CARGO_BUILDS = BESIDE_CARGO_CHECKS | {"build"}
+_CARGO_ELSEWHERE = re.compile(r"(--manifest-path|--config|-C)\b")
+_CARGO_PLACE = re.compile(r"\bCARGO_(?:BUILD_)?TARGET_DIR\b")
+_WRITES_TO = re.compile(r">[>|]?(&?)(.*)", re.S)
+_REDIRECTS = re.compile(r"(?:\d*|&)(?:>>|>\||>&?|<<<|<<|<&?|<>)(?!\()")
+
+
+def stands_beside(slug: str, table) -> bool:
+    """Whether the entry of `slug` says its unit may run beside others."""
+    return table[slug].get("beside_others") is not None
+
+
+def unit_exclusive(slug: str, table) -> list[str]:
+    """The names the unit of the gate `slug` keeps others off its machine by:
+    its own where the gate runs beside others, and where it does not
+    `UNIT_EXCLUSIVE`, which every such gate says, with the name of every gate
+    that does. `UNIT_EXCLUSIVE` comes first: bx counts the units of a batch by
+    the first name of each, and those never run at once."""
+    if stands_beside(slug, table):
+        return [slug]
+    return [UNIT_EXCLUSIVE, *sorted(s for s in table if stands_beside(s, table))]
+
+
+def without_substitutions(word: str) -> str:
+    """The word `word` (of `shell_tokens`) less what its command and process
+    substitutions hold."""
+    kept, depth, i = [], 0, 0
+    while i < len(word):
+        if word[i:i + 2] in ("$(", "<(", ">("):
+            depth += 1
+            i += 2
+            continue
+        if depth:
+            depth += {"(": 1, ")": -1}.get(word[i], 0)
+        else:
+            kept.append(word[i])
+        i += 1
+    return "".join(kept)
+
+
+def shell_writes(text: str) -> list[tuple[int, str]]:
+    """The files the redirections of the shell text `text` write, by the line
+    each command stands on and as its text names them; a descriptor and
+    `/dev/null` are none."""
+    found: list[tuple[int, str]] = []
+    for command in shell_commands(_ARITHMETIC_COMMAND.sub(":", text)):
+        words = command["words"]
+        for word in words:
+            for body in substitutions_in(word):
+                found.extend((command["line"], target)
+                             for _, target in shell_writes(body))
+        if not command["runs"]:
+            continue
+        for at, word in enumerate(words):
+            opened = _WRITES_TO.search(without_substitutions(word))
+            if not opened:
+                continue
+            target = opened.group(2) or "".join(words[at + 1:at + 2])
+            if target != "/dev/null" and not (
+                    opened.group(1) and re.fullmatch(r"\d+-?|-", target)):
+                found.append((command["line"], target))
+    return found
+
+
+def handed_on(words: list[str]) -> list[str]:
+    """The command `words` (`shell_starts`) runs in the end: past the
+    redirections written before its name (`shell_writes` reads those), `exec`,
+    `env` and the functions of the gate library that run what they are handed.
+    `:` stands for one that runs nothing, `command -v` among them."""
+    while words:
+        if words[:2] == ["command", "-v"]:
+            break
+        if _REDIRECTS.match(words[0]):
+            words = words[2 if _REDIRECTS.fullmatch(words[0]) else 1:]
+        elif words[0] in ("command", "exec", "env") or _ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif words[0] == "sce_gate_tested" and "--" in words:
+            words = words[words.index("--") + 1:]
+        elif words[0] == "sce_gate_run_suite":
+            words = words[2:]
+        else:
+            return words
+    return [":"]
+
+
+def cargo_writes(words: list[str]) -> tuple[str, str]:
+    """`(the directory it links programs into, what is not read of it)` of the
+    cargo command `words`, each "" where there is none. The directory is the
+    one its text names below `target`, or `target`."""
+    asked = [word for word in words[1:] if not word.startswith("+")][:1]
+    name = asked[0] if asked else ""
+    elsewhere = next((word for word in words if _CARGO_ELSEWHERE.match(word)), None)
+    if elsewhere:
+        return "", f"cargo {elsewhere.split('=')[0]}"
+    place = "target"
+    for at, word in enumerate(words):
+        if word.split("=")[0] == "--target-dir":
+            place = word.partition("=")[2] or "".join(words[at + 1:at + 2])
+    if not re.fullmatch(r"target(?:/[\w-][\w.-]*)*", place):
+        return "", "cargo --target-dir"
+    return ("" if name in BESIDE_CARGO_CHECKS else place,
+            "" if name in BESIDE_CARGO_BUILDS else f"cargo {name}")
+
+
+def beside_start(words: list[str], functions) -> tuple[str, str, str]:
+    """`(what of it is not read, the shell file it runs, the directory it links
+    programs into)` of one command a gate's script starts, `words`
+    (`handed_on`), each "" where there is none. `functions` are those the
+    scripts define."""
+    name = words[0]
+    if name == "cargo":
+        place, unread = cargo_writes(words)
+        return unread, "", place
+    if name == "sce_gate_codegen":
+        # The generator this unit was given, or the one it builds here.
+        return "", "", "target"
+    if name in SUBMISSION_BUILTINS or name in BESIDE_LIBRARY or name in functions:
+        return "", "", ""
+    if name in ("bash", "python3"):
+        rest = [word for word in words[1:] if word not in ("-I", "-B")]
+        program = rest[0] if rest else ""
+        if name == "bash" and _PATH_FROM_ROOT.fullmatch(program):
+            return "", posixpath.normpath(program), ""
+        return (posixpath.normpath(program) if _PATH_FROM_ROOT.fullmatch(program)
+                else " ".join([name, *rest[:2 if program == "-m" else 1]])), "", ""
+    if _PATH_FROM_ROOT.fullmatch(name):
+        path = posixpath.normpath(name)
+        return ("", path, "") if path.endswith(".sh") else (path, "", "")
+    if name == "git" and git_asked(words) in SUBMISSION_GIT:
+        return "", "", ""
+    acts = next((word for word in words[1:] if name == "sed" and re.match(
+        r"-[a-zA-Z]*i|--in-place", word) or name == "sort" and re.match(
+        r"-[a-zA-Z]*o|--output", word) or name == "find" and re.fullmatch(
+        r"-(?:(?:exec|ok)(?:dir)?|delete|fprint\w*|fls)", word)), None)
+    if acts:
+        return f"{name} {acts}", "", ""
+    if name in ("awk", "grep", "sed") or name in SUBMISSION_UTILITIES - {"rm"}:
+        return "", "", ""
+    return (f"git {git_asked(words)}" if name == "git" else name.strip('"')), "", ""
+
+
+def unit_writes(repo_root: Path, slug: str, table) -> tuple[dict, dict]:
+    """`(linked, unread)` of the unit of the gate `slug` of `table`: the
+    directories its scripts link programs into, and what they do that this
+    reader cannot tell to write nothing another unit sees, each by the name
+    `beside_others` gives it, and both with the place it stands at."""
+    named = table[slug].get("beside_others") or {}
+    given = table[slug].get("uses", {})
+    linked: dict[str, str] = {}
+    unread: dict[str, str] = {}
+    for gate in sorted({slug} | transitive_deps(slug, table)):
+        spec = table[gate]
+        image = next((s for s in (slug, gate) if table[s].get("container")), "")
+        # Given what a script builds, it builds none.
+        builds = not any(spec.get("uses", {}).get(action) for action in given)
+        shells = [f"scripts/gates/{gate}.sh"]
+        functions: set[str] = set()
+        started: list[tuple[str, list[str]]] = []
+        read: set[str] = set()
+        while shells:
+            path = shells.pop()
+            if path in read or path in BESIDE_LIBRARY_FILES:
+                continue
+            read.add(path)
+            try:
+                text = (repo_root / path).read_text(encoding="utf-8")
+                starts = shell_starts(text)
+                written = shell_writes(text)
+            except (OSError, UnicodeDecodeError, UnreadShell) as fault:
+                unread[f"{path}, which cannot be read ({fault})"] = "its unit"
+                continue
+            code = script_code(repo_root / path)
+            functions.update(_SHELL_FUNCTION.findall(text))
+            sourced, whole = shell_sources(code, starts)
+            shells.extend(sourced)
+            if not whole:
+                unread["source"] = path
+            if _CARGO_PLACE.search(code):
+                unread["CARGO_TARGET_DIR"] = path
+            for line, target in written:
+                unread[f"> {target}"] = f"{path}:{line}"
+            for line, words in starts:
+                words = handed_on(words)
+                started.append((f"{path}:{line}", words))
+                _, ran, _ = beside_start(words, ())
+                if ran in named:
+                    unread[ran] = f"{path}:{line}"
+                elif ran:
+                    shells.append(ran)
+        for where, words in started:
+            asks, _, place = beside_start(words, functions)
+            if asks:
+                unread[asks] = where
+            # `sce_gate_codegen` builds the generator where none was given.
+            if place and builds and not (
+                    words[0] == "sce_gate_codegen" and GENERATOR_PRODUCT in given):
+                linked[f"target/gate-containers/{image}{place[len('target'):]}"
+                       if image else place] = where
+    return linked, unread
+
+
+def beside_failures(repo_root: Path, table=None) -> list[str]:
+    """What the entries of `table` (every gate's unless given) get wrong of
+    `beside_others` ("The gates that run beside others on a machine"), each
+    failure one sentence."""
+    table = GATES if table is None else table
+    failures: list[str] = []
+    places: dict[str, tuple[str, str]] = {}
+    for slug, spec in sorted(table.items()):
+        why = spec.get("not_beside_others")
+        if stands_beside(slug, table) if why is not None else not (
+                stands_beside(slug, table) or spec.get("ci_only")):
+            failures.append(
+                f"{slug} says "
+                + ("nothing" if why is None else "both that it does and that it does not")
+                + " of whether its unit runs beside others on a machine, and one that "
+                  "does not keeps every unit of a landing off its own: its entry "
+                  "carries beside_others, or not_beside_others with the reason")
+        elif why is not None and (not isinstance(why, str) or len(why.strip()) < 30):
+            failures.append(f"{slug} gives no reason a reader can weigh for why its "
+                            f"unit does not run beside others: {why!r}")
+    for slug in sorted(s for s in table if stands_beside(s, table)):
+        named = table[slug]["beside_others"]
+        if not isinstance(named, dict):
+            failures.append(f"{slug} says beside_others={named!r}; it maps what its "
+                            f"scripts do that could write to why no other unit sees "
+                            f"it, and is empty where they do nothing of the kind")
+            continue
+        linked, unread = unit_writes(repo_root, slug, table)
+        failures.extend(
+            f"{slug} says it runs beside others and {where} has `{done}`, and what "
+            f"that writes is not read here: beside_others says why no other unit "
+            f"sees it, or the entry leaves beside_others out"
+            for done, where in sorted(unread.items()) if done not in named)
+        for done, why in sorted(named.items()):
+            if done not in unread:
+                failures.append(f"{slug} gives a reason in beside_others for `{done}`, "
+                                f"which nothing its unit runs does")
+            elif not isinstance(why, str) or len(why.strip()) < 30:
+                failures.append(f"{slug} gives no reason a reader can weigh for why no "
+                                f"other unit sees what `{done}` writes: {why!r}")
+        for place, where in sorted(linked.items()):
+            other, there = places.setdefault(place, (slug, where))
+            if other != slug:
+                failures.append(
+                    f"{other} and {slug} both say they run beside others and link "
+                    f"programs into {place}/ ({there}, {where}), so one could start a "
+                    f"program while the other replaces it: one builds into a "
+                    f"--target-dir of its own, or leaves beside_others out")
+    return failures
 
 
 def container_placement(order, table=None) -> list[tuple[str, str, str]]:
@@ -5783,7 +6113,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     run as "A gate planned as shards" says, its declared cost divided among
     them.
 
-    `exclusive` is `UNIT_EXCLUSIVE` for every unit. `secs` is the declared
+    `exclusive` is what `unit_exclusive` says of its gate. `secs` is the declared
     cost of everything the unit runs, a first estimate that bx replaces with
     its own timings, `mem_gb` the largest `peak_gb` among them (at least
     `IMAGE_BUILD_PEAK_GB` for a unit of a gate in an image, `unit_peak_gb`), and
@@ -5844,7 +6174,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
             unit = {
                 "name": name,
                 "argv": own + [slug],
-                "exclusive": [UNIT_EXCLUSIVE],
+                "exclusive": unit_exclusive(slug, table),
                 "cache": kept,
                 "broke": f"gate {name} FAILED: its log ends with the smallest "
                          f"command that reproduces each failure, and the whole "
@@ -16122,16 +16452,27 @@ def self_test(repo_root: Path) -> int:
                     f"plan[{label}]: unit {unit['name']} asks to be given "
                     f"{unit.get('uses', [])}, and its gate uses "
                     f"{sorted(GATES[gate].get('uses', {}))}")
-            if unit["exclusive"] != [UNIT_EXCLUSIVE]:
-                failures.append(
-                    f"plan[{label}]: unit {unit['name']} may share a checkout "
-                    f"with another unit ({unit['exclusive']})")
             others = {unit_gate(n) for n in names} - {gate}
             if others & transitive_deps(gate):
                 failures.append(
                     f"plan[{label}]: unit {unit['name']} runs "
                     f"{sorted(others & transitive_deps(gate))}, which "
                     f"are units of their own as well")
+        # Two units run at once on one machine where they are of two gates that
+        # both say they may, and nowhere else.
+        amiss = []
+        for unit, other in itertools.combinations(units, 2):
+            gates = {unit_gate(unit["name"]), unit_gate(other["name"])}
+            apart = bool(set(unit["exclusive"]) & set(other["exclusive"]))
+            if apart == (len(gates) == 2 and all("beside_others" in GATES[s]
+                                                 for s in gates)):
+                amiss.append(f"{unit['name']} ({unit['exclusive']}) and "
+                             f"{other['name']} ({other['exclusive']}) are "
+                             + ("kept apart" if apart else "left to run at once"))
+        if amiss:
+            failures.append(f"plan[{label}]: {len(amiss)} pair(s) of units are named "
+                            f"against what the entries of their gates say, the first: "
+                            f"on one machine {amiss[0]}")
         # A gate in shards is every one of its parts, each once.
         for gate in selection:
             want = list(range(1, counts[gate] + 1)) if counts[gate] > 1 else []
@@ -18457,6 +18798,177 @@ def self_test(repo_root: Path) -> int:
         if found != wanted:
             failures.append(f"{submitted}: a change of {changed} asks {found}, not "
                             f"{wanted}")
+
+    # a-gate-beside-others-shares-no-write ("The gates that run beside others on a
+    # machine" above). Over the tree first: what each such gate's unit does is read,
+    # or named with why no other unit sees it, and no two link programs into one
+    # directory. Then over scripts of their own, where each way to write is found
+    # by its name, and what writes nothing is not; and over the names.
+    cases += 1
+    beside = "a-gate-beside-others-shares-no-write"
+    failures.extend(f"{beside}: {wrong}" for wrong in beside_failures(repo_root))
+    if not any(stands_beside(slug, GATES) for slug in GATES):
+        failures.append(f"{beside}: no gate says beside_others, so none was held to it")
+    library = 'source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n'
+    other_script = "scripts/other.sh"
+    builds_it = "cargo build --bin sce-codegen -p sce-build\n"
+    with tempfile.TemporaryDirectory() as scratch:
+        held = Path(scratch)
+        for label, gates, table, wanted in (
+                ("what a gate that writes nothing does", {
+                    "one": library + (
+                        'found="$(git -C . grep -l needle 2>/dev/null | sort)" >&2\n'
+                        'look() { grep -q "a > b" "$1" >/dev/null 2>&1; }\n'
+                        'if [[ "$found" > a ]] && (( 2 > 1 )); then look a; fi\n'
+                        'command -v jq >/dev/null || sce_gate_fail "none"\n'
+                        '</dev/null 2> /dev/null LC_ALL=C grep a b\n'
+                        'sce_gate_tested --log "$log" -- env A=b cargo check -p a\n'
+                        'find . -name a | sed -n 1p; { look a; } 2>&1\n')},
+                 {"one": {}}, None),
+                *((f"{label}, unsaid", {"one": library + text, "other": text_of_other},
+                   {"one": {}}, f"has `{name}`")
+                  for label, text, text_of_other, name in (
+                      ("a program", "cmake -P a.cmake\n", "", "cmake"),
+                      ("one in a substitution", 'a="b$(curl c)"\n', "", "curl"),
+                      ("one a function of the library is handed",
+                       'sce_gate_run_suite "a" env A=b ctest a\n', "", "ctest"),
+                      ("one behind exec", "exec curl c\n", "", "curl"),
+                      ("one behind a redirection", "< a 2>/dev/null curl c\n", "",
+                       "curl"),
+                      ("a program only a run knows", '"$tool" a\n', "", "$tool"),
+                      ("one by its path", "./gradlew a\n", "", "gradlew"),
+                      ("a program in Python", "python3 -I tools/a.py --check\n", "",
+                       "tools/a.py"),
+                      ("a module of Python", "python3 -m unittest a\n", "",
+                       "python3 -m unittest"),
+                      ("Python in the script's own text", "python3 - <<'E'\na\nE\n", "",
+                       "python3 -"),
+                      ("a text it runs as it ends", "trap 'rm -f a' EXIT\n", "", "trap"),
+                      ("a file it takes away", "rm -f a\n", "", "rm"),
+                      ("a file sed writes in place", "sed -n -i p a\n", "", "sed -i"),
+                      ("a file sort writes", "sort a -o b\n", "", "sort -o"),
+                      ("files find takes away", "find . -name a -delete\n", "",
+                       "find -delete"),
+                      ("history it changes", "git commit -m a\n", "", "git commit"),
+                      ("a file a redirection opens", 'grep a b >"$out"\n', "",
+                       '> "$out"'),
+                      ("one after a space", "grep a b >> out.txt\n", "", "> out.txt"),
+                      ("one in a substitution's own text", 'a="$(grep a b >c)"\n', "",
+                       "> c"),
+                      ("one a block writes", "{ :; } 2> out.txt\n", "", "> out.txt"),
+                      ("a cargo command that runs what it built",
+                       "cargo test -p a\n", "", "cargo test"),
+                      ("a target directory only a run knows",
+                       'cargo build --target-dir "$dir"\n', "", "cargo --target-dir"),
+                      ("one out of the tree's", "cargo build --target-dir=target/../a\n",
+                       "", "cargo --target-dir"),
+                      ("one the environment names", "export CARGO_TARGET_DIR=a\n", "",
+                       "CARGO_TARGET_DIR"),
+                      ("another workspace's", "cargo build --manifest-path a/Cargo.toml\n",
+                       "", "cargo --manifest-path"),
+                      ("what a script it runs does", "bash scripts/other.sh a\n",
+                       "curl c\n", "curl"),
+                      ("what a file it sources does",
+                       'source "$SCE_REPO_ROOT/scripts/lib/other.sh"\n', "curl c\n",
+                       "curl"),
+                      ("a file it sources by a name only a run knows",
+                       'source "$a"\n', "", "source"),
+                      ("a script that is not there", "scripts/none.sh\n", "",
+                       "scripts/none.sh, which cannot be read ([Errno 2] No such "
+                       f"file or directory: '{held}/scripts/none.sh')"))),
+                ("text the reader cannot follow", {
+                    "one": library + "if true; then\n"}, {"one": {}},
+                 "which cannot be read"),
+                ("a program, with why no other unit sees it", {
+                    "one": library + "cmake -P a.cmake\n"},
+                 {"one": {"beside_others": {"cmake": weighed}}}, None),
+                ("a script, with why, which is then not read", {
+                    "one": library + "bash scripts/other.sh\n", "other": "curl c\n"},
+                 {"one": {"beside_others": {other_script: weighed}}}, None),
+                ("a reason too short to weigh", {
+                    "one": library + "cmake -P a.cmake\n"},
+                 {"one": {"beside_others": {"cmake": "harmless"}}}, "gives no reason"),
+                ("a reason for what nothing does", {"one": library},
+                 {"one": {"beside_others": {"cmake": weighed}}},
+                 "which nothing its unit runs does"),
+                ("a mark that maps nothing", {"one": library},
+                 {"one": {"beside_others": True}}, "beside_others=True"),
+                ("silence", {"one": library}, {"one": {"beside_others": None}},
+                 "one says nothing"),
+                ("silence of a gate no landing judges", {"one": library},
+                 {"one": {"beside_others": None, "ci_only": weighed}}, None),
+                ("why it does not", {"one": library + "cmake -P a.cmake\n"},
+                 {"one": {"beside_others": None, "not_beside_others": weighed}}, None),
+                ("why it does not, too short to weigh", {"one": library},
+                 {"one": {"beside_others": None, "not_beside_others": "slow"}},
+                 "gives no reason"),
+                ("both", {"one": library}, {"one": {"not_beside_others": weighed}},
+                 "both that it does"),
+                ("two that link into one directory", {
+                    "one": library + builds_it, "two": library + "cargo build -p a\n"},
+                 {"one": {}, "two": {}}, "link programs into target/"),
+                ("two that check in one directory", {
+                    "one": library + "cargo clippy -p a\n",
+                    "two": library + "cargo +nightly check\n"},
+                 {"one": {}, "two": {}}, None),
+                ("two that link into directories of their own", {
+                    "one": library + builds_it,
+                    "two": library + "cargo build --target-dir target/two\n"},
+                 {"one": {}, "two": {}}, None),
+                ("two that link beside each other in an image each", {
+                    "one": library + builds_it, "two": library + builds_it},
+                 {"one": {"container": "a"}, "two": {"container": "a"}}, None),
+                ("one that links beside one that does not say so", {
+                    "one": library + builds_it, "two": library + builds_it},
+                 {"one": {}, "two": {"beside_others": None, "ci_only": weighed}}, None),
+                ("two whose units run one gate that links", {
+                    "one": library, "two": library, "both": library + builds_it},
+                 {"one": {"deps": ["both"]}, "two": {"deps": ["both"]},
+                  "both": {"beside_others": None, "ci_only": weighed}},
+                 "link programs into target/"),
+                ("the same, each given what that gate builds", {
+                    "one": library, "two": library, "both": library + builds_it},
+                 {"one": {"deps": ["both"], "uses": {"made": {}}},
+                  "two": {"deps": ["both"], "uses": {"made": {}}},
+                  "both": {"beside_others": None, "ci_only": weighed,
+                           "uses": {"made": {"cost_s": 1}}}},
+                 None),
+                ("two that take a generator nothing gave them", {
+                    "one": library + 'a="$(sce_gate_codegen)"\n',
+                    "two": library + 'a="$(sce_gate_codegen)"\n'},
+                 {"one": {}, "two": {}}, "link programs into target/"),
+                ("two that take the one they are given", {
+                    "one": library + 'a="$(sce_gate_codegen)"\n',
+                    "two": library + 'a="$(sce_gate_codegen)"\n'},
+                 {"one": {"uses": {GENERATOR_PRODUCT: {}}},
+                  "two": {"uses": {GENERATOR_PRODUCT: {}}}}, None)):
+            files = {f"scripts/gates/{slug}.sh": text for slug, text in gates.items()
+                     if slug != "other"}
+            files.update({path: gates["other"] for path in (
+                other_script, "scripts/lib/other.sh") if gates.get("other")})
+            for rel, text in files.items():
+                (held / rel).parent.mkdir(parents=True, exist_ok=True)
+                (held / rel).write_text(text, encoding="utf-8")
+            found = beside_failures(held, {slug: {"beside_others": {}, **entry}
+                                           for slug, entry in table.items()})
+            if (wanted is None) != (not found) or len(found) > 1 \
+                    or wanted and wanted not in found[0]:
+                failures.append(f"{beside}: {label} gave {found}, not "
+                                f"{'nothing' if wanted is None else repr(wanted)}")
+            for rel in files:
+                (held / rel).unlink()
+    # Two that may run beside each other share no name; one that may not shares
+    # one with each of them, with another such, and with a part of itself.
+    said = {slug: set(unit_exclusive(slug, {
+        "one": {"beside_others": {}}, "two": {"beside_others": {"a": weighed}},
+        "apart": {}, "unsaid": {}})) for slug in ("one", "two", "apart", "unsaid")}
+    for slug, other, wanted in (("one", "two", False), ("one", "apart", True),
+                                ("two", "unsaid", True), ("apart", "unsaid", True),
+                                ("one", "one", True), ("apart", "apart", True)):
+        if bool(said[slug] & said[other]) != wanted:
+            failures.append(f"{beside}: {slug} names {sorted(said[slug])} and {other} "
+                            f"{sorted(said[other])}, which "
+                            f"{'leaves them to run at once' if wanted else 'keeps them apart'}")
 
     # a-change-is-listed-by-both-names-of-a-moved-file ("A change is listed by
     # both names of a file it moves" above). Over the tree, where the listings

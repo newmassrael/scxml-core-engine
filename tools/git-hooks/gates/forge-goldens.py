@@ -89,4 +89,16 @@
     # off a run.
     "peak_gb": PEAK_GENERATOR_BUILD,
     "parallelism": PARALLELISM_COMPILE,
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "gradlew": "Gradle writes below the Kotlin projects, in directories no "
+                   "other gate that runs beside others reads, and in its own "
+                   "home, whose caches it locks for builds that run at once",
+        "cargo test": "the cases write into directories of their own under the "
+                      "temporary one, by the process, and what they compile goes "
+                      "to target/sce_rustc_check, which no other gate that runs "
+                      "beside others builds into",
+    },
 }

@@ -78,4 +78,11 @@
     # The judge is the one the landing built once: its own script does the same
     # with it, and `codegen-build` inside the image builds none.
     "uses": {"sce-codegen": {}},
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "$codegen": "`formal isolation` asks git for the commits and prints what it "
+                    "found, and writes no file",
+    },
 }

@@ -62,4 +62,12 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    # What its unit does that could write, and why no other unit on the machine
+    # sees it ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "scripts/test_emit_manifest_fail_fast.sh":
+            "it plants its header in a package it makes with mktemp, and has the "
+            "manifest emitted there",
+    },
 }

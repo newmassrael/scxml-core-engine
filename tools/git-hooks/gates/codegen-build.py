@@ -87,4 +87,8 @@
             "parallelism": PARALLELISM_SCRIPT,
         },
     },
+    # A unit of it is given the generator, builds none and writes nothing ("The
+    # gates that run beside others on a machine" in gate_registry.py). One that
+    # built it could replace the program `forge-goldens` is running.
+    "beside_others": {},
 }
