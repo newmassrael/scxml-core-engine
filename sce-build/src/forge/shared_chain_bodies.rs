@@ -348,7 +348,10 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
 /// the view of ([`Self::keeps`]): the type that reads the bodies prints one
 /// sum of the places such views are kept in, so every view hands the walk of
 /// its chain a keep of one type, and what a view keeps asks for no instance of
-/// the walker (docs/adr/0225, D7, amendment of 2026-12-25).
+/// the walker (docs/adr/0225, D7, amendment of 2026-12-25). Of those it holds
+/// which have a view read by its value read ([`Self::keeps_by_value`]), a fact
+/// of the codec's model, which the type that reads the bodies names no import
+/// of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NumberedBodies {
     /// Each codec, by its document's name.
@@ -356,6 +359,9 @@ pub(crate) struct NumberedBodies {
     /// The codecs whose view the view of a chain added keeps a body as, by
     /// their documents' names.
     kept: BTreeSet<String>,
+    /// Those of [`Self::kept`] whose view is read by its value read
+    /// ([`CodecModel::view_is_read_by_value`]).
+    kept_by_value: BTreeSet<String>,
     /// The numbers of each chain that reads a body, by rank, each distinct run
     /// once, in their order.
     runs: BTreeSet<Vec<u8>>,
@@ -405,6 +411,27 @@ impl NumberedBodies {
     /// whose document is named `document` ([`KnownBodyAliases::kept`]).
     pub(crate) fn keeps(&self, document: &str) -> bool {
         self.kept.contains(document)
+    }
+
+    /// Whether the view a body is kept as, of the codec whose document is named
+    /// `document`, is read by its value read, so the place that keeps it stores
+    /// it whole and makes no default of it first (docs/adr/0227, amendment of
+    /// 2026-12-18): `false` of one read into its place, and where the codecs
+    /// numbered are those of no set ([`Self::know_the_views`]).
+    pub(crate) fn keeps_by_value(&self, document: &str) -> bool {
+        self.kept_by_value.contains(document)
+    }
+
+    /// Note which of the codecs a body is kept as the view of have a view read
+    /// by its value read, by the models of the codecs of `set`.
+    fn know_the_views(&mut self, set: &[SetCodec<'_>]) {
+        self.kept_by_value = set
+            .iter()
+            .filter(|member| {
+                self.kept.contains(&member.codec.name) && member.codec.view_is_read_by_value()
+            })
+            .map(|member| member.codec.name.clone())
+            .collect();
     }
 
     /// Each codec read only in the builds its module is compiled in, by the
@@ -592,6 +619,7 @@ impl SetChainBodies {
         }
         if !reading.is_empty() {
             bodies.compiled_in(&module_gates(set));
+            bodies.know_the_views(set);
         }
         Self { reading, bodies }
     }

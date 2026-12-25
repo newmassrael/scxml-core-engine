@@ -16,7 +16,7 @@ use super::*;
 use crate::__private::Sealed;
 use crate::chain::{
     judge_known_body, read_known_body, show_body, ChainAdmit, ChainBodies, ChainBodiesShown,
-    ChainEnd, ChainScanTable, KeepBody, KeptEntry, KeptPlaces, RefusedFor, Repeat, NO_PLACE,
+    ChainEnd, ChainScanTable, KeptEntry, KeptPlaceOf, KeptPlaces, RefusedFor, Repeat, NO_PLACE,
 };
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
@@ -2769,8 +2769,7 @@ impl ChainBodies for HopBodies {
     fn judge<'n, 'f: 'n>(
         number: u8,
         reader: &mut SceReader<'f>,
-        _keeps: &mut Self::Keeps<'n, 'f>,
-        _keep: KeepBody,
+        _place: Option<&mut KeptPlaceOf<'n, 'f, Self>>,
     ) -> bool {
         match number {
             0 => judge_known_body::<HopValueWalk>(reader),
@@ -2789,7 +2788,7 @@ impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for HopBodies {
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
-        _keeps: &mut Self::Keeps<'n, 'f>,
+        _place: Option<&mut KeptPlaceOf<'n, 'f, Self>>,
     ) -> Result<(), RefusedFor>
     where
         'f: 'n,

@@ -380,20 +380,23 @@ pub use crate::records::{
 // the bodies of a set, each admission holding where its own start; the view
 // shown to a hook only where the hook looks at it (`show_body`), and kept
 // where the chain's view keeps it, in the places the keep of its site hands
-// the walk (`KeptBodies`, `judge_kept_body`, docs/adr/0180, D6, amendment of
-// 2026-12-25), of the one type the set's bodies state (`KeepsOf`). The rule of
+// the walk (`KeptBodies`, `KeptPlace`, `judge_body_in_place` and
+// `judge_kept_body`, docs/adr/0180, D6, amendment of 2026-12-25; docs/adr/0225,
+// D7, eleventh amendment), of the one type the set's bodies state (`KeepsOf`,
+// `KeptPlaceOf`). The rule of
 // a chain's site names its scan, what it admits and the runs of places its
 // view keeps and notes the entries by in the tables of its set's chains
 // (`ChainTables`, `places_of`, `NO_PLACES`, docs/adr/0225, D7, fifth
 // amendment).
 pub use crate::chain::{
-    body_step, codec_number, judge_entry_body, judge_kept_body, judge_known_body, places_of,
-    read_chain_into, read_entry_body, read_known_body, show_body, walk_chain, walk_chain_with,
-    Admission, Admits, AdmitsEvery, AdmitsReading, ByDocument, BySet, ChainAdmit, ChainBodies,
-    ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScanRule, ChainScanTable,
-    ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers, HoldsFirst, JudgedBy, KeepBody,
-    KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlaces, KnownBody, NoFirst, Rank,
-    RefusedFor, Repeat, SiteAdmitted, Straight, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
+    body_step, codec_number, judge_body_in_place, judge_entry_body, judge_kept_body,
+    judge_known_body, places_of, read_chain_into, read_entry_body, read_known_body, show_body,
+    walk_chain, walk_chain_with, Admission, Admits, AdmitsEvery, AdmitsReading, ByDocument, BySet,
+    ChainAdmit, ChainBodies, ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules,
+    ChainScanRule, ChainScanTable, ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers,
+    HoldsFirst, JudgedBy, KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlace,
+    KeptPlaceOf, KeptPlaces, KnownBody, NoFirst, Rank, RefusedFor, Repeat, SiteAdmitted, Straight,
+    KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

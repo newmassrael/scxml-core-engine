@@ -6219,6 +6219,33 @@ impl CodecModel {
         })
     }
 
+    /// Whether the codec's Rust view is read by its value read, so that a read
+    /// into a place stores that value there whole: a view of its own that holds
+    /// no variant and no embedded body (docs/adr/0227, amendment of
+    /// 2026-12-13) and keeps no entry of a chain in a field of its own
+    /// (amendment of 2026-12-22), or a codec that is its own view and is read
+    /// as a value, one laid out by position or with no field. Whatever holds
+    /// such a body where it stands stores that value and makes no default of
+    /// it first (docs/adr/0227, amendment of 2026-12-18; docs/adr/0225, D7,
+    /// eleventh amendment).
+    ///
+    /// The same rule the codec's own generation reads its view by
+    /// (`view_read_in_place` of `forge/rust/codec.rs.jinja2`, the decode of a
+    /// codec that is its own view), from its model alone. A view that rule
+    /// reads by its value read only for a fact of its set, a table or a body
+    /// shared with views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is
+    /// answered `false` here: such a body is read into its place, which is
+    /// sound for every view.
+    pub(crate) fn view_is_read_by_value(&self) -> bool {
+        if self.has_own_view() {
+            self.variant.is_none()
+                && !self.fields.iter().any(|f| f.is_embed())
+                && !self.keeps_chain_entries()
+        } else {
+            self.fields.is_empty() || self.positional_layout_is_valid()
+        }
+    }
+
     /// The build feature the fields of a gated arm are compiled under
     /// (docs/adr/0201): the one the codec's fields name, the parser holding a
     /// codec to one. `None` where no field names one.

@@ -44,36 +44,26 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
 }
 
 /// Whether the view of the codec imported as `alias` is read by its value
-/// read, so that a read into a place stores that value there whole: a view of
-/// its own that holds no variant and no embedded body (docs/adr/0227,
-/// amendment of 2026-12-13) and keeps no entry of a chain in a field of its
-/// own (amendment of 2026-12-22), or a codec that is its own view and is read
-/// as a value, one laid out by position or with no field. A view read in place
-/// holds such a body by one call of its value read, stored where the place
-/// stands, and makes no default of it first (docs/adr/0227, amendment of
-/// 2026-12-18): its read into place would store that same value read whole.
-///
-/// The same rule the body's own generation reads its view by
-/// (`view_read_in_place` of `forge/rust/codec.rs.jinja2`, the decode of a
-/// codec that is its own view), from its model alone. A view that rule reads by
-/// its value read only for a fact of its set, a table or a body shared with
-/// views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is answered
-/// `false` here, and an import whose model the enrichment did not read: such a
-/// body is read into its place as it was, which is sound for every view.
+/// read, which a read into a place stores there whole
+/// ([`CodecModel::view_is_read_by_value`]). A view read in place holds such a
+/// body by one call of its value read, stored where the place stands, and makes
+/// no default of it first (docs/adr/0227, amendment of 2026-12-18): its read
+/// into place would store that same value read whole.
 pub(super) fn read_by_value(imports: &[ImportContext], alias: &str) -> bool {
     imports
         .iter()
         .find(|i| i.alias == alias && i.kind == "codec")
-        .and_then(|i| i.codec_model.as_deref())
-        .is_some_and(|m| {
-            if m.has_own_view() {
-                m.variant.is_none()
-                    && !m.fields.iter().any(|f| f.is_embed())
-                    && !m.keeps_chain_entries()
-            } else {
-                m.fields.is_empty() || m.positional_layout_is_valid()
-            }
-        })
+        .is_some_and(import_read_by_value)
+}
+
+/// [`read_by_value`] of the import `codec`: `false` of one whose model the
+/// enrichment did not read, whose body is read into its place, which is sound
+/// for every view.
+fn import_read_by_value(codec: &ImportContext) -> bool {
+    codec
+        .codec_model
+        .as_deref()
+        .is_some_and(CodecModel::view_is_read_by_value)
 }
 
 /// The type of a list field of a view: a `sce_forge_runtime::view::ListView` read by
@@ -2519,6 +2509,10 @@ pub(super) struct BodyCodec {
     pub(super) walk: String,
     /// The name of the codec's document.
     pub(super) document: String,
+    /// Whether the codec's view is read by its value read, which a place that
+    /// keeps a body as the view stores whole ([`read_by_value`]); any other is
+    /// read into its place.
+    pub(super) by_value: bool,
 }
 
 impl BodyCodec {
@@ -2527,13 +2521,19 @@ impl BodyCodec {
         Self {
             walk: codec_walk(codec),
             document: codec.document_name.clone(),
+            by_value: import_read_by_value(codec),
         }
     }
 
     /// The codec of the set whose document is named `document`, named from the
     /// module of another codec of the set as an import of it would name it
-    /// ([`super::forge_import_identity`]).
-    fn of_set(document: &str, options: &crate::ForgeCompileOptions) -> Self {
+    /// ([`super::forge_import_identity`]), its view kept as the set's count of
+    /// its bodies says ([`NumberedBodies::keeps_by_value`]).
+    fn of_set(
+        document: &str,
+        numbered: &NumberedBodies,
+        options: &crate::ForgeCompileOptions,
+    ) -> Self {
         let identity = super::forge_import_identity(
             document,
             &crate::generator::Language::Rust,
@@ -2547,6 +2547,7 @@ impl BodyCodec {
                 entry_walk_name(&identity.type_name)
             ),
             document: document.to_string(),
+            by_value: numbered.keeps_by_value(document),
         }
     }
 
@@ -2570,18 +2571,42 @@ impl BodyCodec {
     }
 
     /// The arm `at` of a `ChainBodies::judge` that reads a body by the codec
-    /// and keeps its view where the walk's keep holds a place of the body's
-    /// identity for it (`judge_kept_body`), `place` the path of the variant
-    /// of the sum of the places that holds one ([`Self::kept_variant_item`]).
+    /// and keeps its view in the place the body step hands it where that is one
+    /// of the codec's view, `place` the path of the variant of the sum of the
+    /// places that holds one ([`Self::kept_variant_item`]): read where it
+    /// stands (`judge_body_in_place`, docs/adr/0225, D7, eleventh amendment)
+    /// by the name every view reads into its place with, or, of a view read by
+    /// its value read, stored whole (`judge_kept_body`).
     fn judged_and_kept(&self, at: &str, place: &str) -> String {
+        let (judge, read_into) = if self.by_value {
+            ("judge_kept_body", String::new())
+        } else {
+            (
+                "judge_body_in_place",
+                format!(
+                    "                |reader, view| <{view}>::read_into_with(reader, view, &mut ()),\n",
+                    view = self.view(),
+                ),
+            )
+        };
         format!(
-            "            {at} => {RUNTIME_CODEC}::judge_kept_body::<{walk}>(reader, keep, |view| {{\n                \
-                 if let Some({place}(at)) = keeps.of(keep.id) {{\n                    \
-                     **at = view;\n                \
-                 }}\n            \
-             }}),",
+            "            {at} => {RUNTIME_CODEC}::{judge}::<{walk}>(\n                \
+                 reader,\n                \
+                 match place {{\n                    \
+                     Some({place}(at)) => Some(&mut **at),\n                    \
+                     _ => None,\n                \
+                 }},\n\
+                 {read_into}            \
+             ),",
             walk = self.walk,
         )
+    }
+
+    /// The arm of a `KeptPlace::leave_none` that leaves the place of a body
+    /// read by the codec none, `variant` the variant of the sum of the places
+    /// that holds one ([`Self::kept_variant_item`]).
+    fn left_none(variant: &str) -> String {
+        format!("            Self::{variant}(at) => **at = {RUNTIME_CODEC}::Maybe::none(),")
     }
 
     /// The arm `at` of a `ChainBodiesShown::read` that reads a body by the
@@ -2596,7 +2621,7 @@ impl BodyCodec {
             "            {at} => {RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)\n                \
                  .map(|view| {{\n                    \
                      {cfg}{RUNTIME_CODEC}::show_body(reader, hook, entry_of, &view, body);\n                    \
-                     if let Some({place}(at)) = keeps.of(entry_of.1) {{\n                        \
+                     if let Some({place}(at)) = place {{\n                        \
                          at.set(view);\n                    \
                      }}\n                \
                  }}),",
@@ -3084,7 +3109,7 @@ pub(super) fn set_bodies_item(
             SET_BODIES.to_string(),
             "the chains of the set".to_string(),
             numbered,
-            |document| BodyCodec::of_set(document, options),
+            |document| BodyCodec::of_set(document, numbered, options),
         )),
     ))
 }
@@ -3106,8 +3131,10 @@ pub(super) fn set_bodies_item(
 /// docs/adr/0180, D6, and docs/adr/0225, D7, amendments of 2026-12-25): the
 /// runtime's `KeptBodies` of one sum of the places ([`bodies_kept_name`]), a
 /// variant for each codec a view keeps a body as the view of, and the two
-/// arms of such a codec keep the view they read in the place of the body's
-/// identity ([`BodyCodec::judged_and_kept`]). Where none keeps one it is `()`.
+/// arms of such a codec keep the view they read in the place the body step
+/// found of the body's identity and hands them, where it is one of that
+/// codec's view ([`BodyCodec::judged_and_kept`]); the sum says how a place is
+/// left none (`KeptPlace`), whatever codec's. Where none keeps one it is `()`.
 ///
 /// Each arm is under
 /// the cfg of the builds it is read in, those its identities are known in and
@@ -3135,6 +3162,7 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
     let mut names: Vec<String> = Vec::new();
     let places = bodies_kept_name(name);
     let mut variants: Vec<String> = Vec::new();
+    let mut left_none: Vec<String> = Vec::new();
     for (number, numbered) in item.codecs.iter().enumerate() {
         let NumberedCodec {
             codec,
@@ -3145,11 +3173,17 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         names.push(format!("\"{}\"", codec.document));
         let (judge, show) = match kept {
             // docs/adr/0180, D6, amendment of 2026-12-25: a codec whose view a
-            // view of the chains keeps a body as is the one whose arm looks
-            // for the place the walk's keep holds of the body.
+            // view of the chains keeps a body as is the one whose arm takes
+            // the place the body step found of the body.
             Some(variant) => {
                 variants.extend(read_in.as_ref().map(|read_in| format!("    #[cfg({read_in})]")));
                 variants.extend(codec.kept_variant_item(variant));
+                left_none.extend(
+                    read_in
+                        .as_ref()
+                        .map(|read_in| format!("            #[cfg({read_in})]")),
+                );
+                left_none.push(BodyCodec::left_none(variant));
                 let place = format!("{places}::{variant}");
                 let at = number.to_string();
                 (
@@ -3231,8 +3265,8 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
             .filter(|codec| codec.kept.is_some())
             .map(|codec| codec.read_in.as_deref()),
     );
-    // The parameters by which a body is kept, read by the arm of a codec a view
-    // keeps one as the view of alone.
+    // The place a body is kept in, read by the arm of a codec a view keeps one
+    // as the view of alone.
     let unkept = if keeps { "" } else { "_" };
     // A build in which a codec is not read reads no body by it, so the
     // parameters only its arm reads are unread there.
@@ -3287,6 +3321,7 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         ]);
         out.append(&mut variants);
         out.extend(["}".to_string(), String::new()]);
+        out.extend(kept_place_item(&places, kept_in.as_deref(), left_none));
     }
     out.extend([
         format!("impl {RUNTIME_CODEC}::ChainBodies for {name} {{"),
@@ -3357,22 +3392,51 @@ fn keeps_item(places: &str) -> String {
     format!("    type Keeps<'n, 'f: 'n> = {RUNTIME_CODEC}::KeptBodies<'n, {places}<'n, 'f>>;")
 }
 
-/// The opening of the `ChainBodies::judge` of a type of bodies, the parameters
-/// by which a body is kept named with `unkept` before them: `_` where no arm
-/// of it keeps one.
-fn judge_signature(unkept: &str) -> [String; 7] {
+/// How a place of the sum `places` ([`bodies_kept_name`]) is left none
+/// (`KeptPlace`), `arms` the arm of each of its variants
+/// ([`BodyCodec::left_none`]), in the builds of the `cfg` predicate `kept_in`
+/// where the sum is of those alone.
+fn kept_place_item(places: &str, kept_in: Option<&str>, arms: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = kept_in
+        .iter()
+        .map(|kept_in| format!("#[cfg({kept_in})]"))
+        .collect();
+    out.extend([
+        format!("impl<'n, 'f: 'n> {RUNTIME_CODEC}::KeptPlace for {places}<'n, 'f> {{"),
+        "    fn leave_none(&mut self) {".to_string(),
+        "        match self {".to_string(),
+    ]);
+    out.extend(arms);
+    out.extend([
+        "        }".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        String::new(),
+    ]);
+    out
+}
+
+/// The parameter of a type of bodies' two reads that is the place the body
+/// step found of the body, named with `unkept` before it: `_` where no arm of
+/// the type keeps a body.
+fn place_parameter(unkept: &str) -> String {
+    format!("        {unkept}place: Option<&mut {RUNTIME_CODEC}::KeptPlaceOf<'n, 'f, Self>>,")
+}
+
+/// The opening of the `ChainBodies::judge` of a type of bodies, the place a
+/// body is kept in named as [`place_parameter`] names it.
+fn judge_signature(unkept: &str) -> [String; 6] {
     [
         "    #[inline(always)]".to_string(),
         "    fn judge<'n, 'f: 'n>(".to_string(),
         "        number: u8,".to_string(),
         format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
-        format!("        {unkept}keeps: &mut Self::Keeps<'n, 'f>,"),
-        format!("        {unkept}keep: {RUNTIME_CODEC}::KeepBody,"),
+        place_parameter(unkept),
         "    ) -> bool {".to_string(),
     ]
 }
 
-/// The opening of the `ChainBodiesShown::read` of a type of bodies, its keep
+/// The opening of the `ChainBodiesShown::read` of a type of bodies, its place
 /// named as [`judge_signature`] names it.
 fn read_signature(unkept: &str) -> [String; 13] {
     [
@@ -3384,7 +3448,7 @@ fn read_signature(unkept: &str) -> [String; 13] {
         "        number: u8,".to_string(),
         "        body: &'f [u8],".to_string(),
         "        refuse_unread: bool,".to_string(),
-        format!("        {unkept}keeps: &mut Self::Keeps<'n, 'f>,"),
+        place_parameter(unkept),
         format!("    ) -> Result<(), {RUNTIME_CODEC}::RefusedFor>"),
         "    where".to_string(),
         "        'f: 'n,".to_string(),
@@ -3423,6 +3487,7 @@ fn gated_keeps_item(
     let places = bodies_kept_name(name);
     let of_set = format!("<{set} as {RUNTIME_CODEC}::ChainBodies>");
     let mut variants: Vec<String> = Vec::new();
+    let mut left_none: Vec<String> = Vec::new();
     let mut numbers: Vec<String> = Vec::new();
     let mut judged: Vec<String> = Vec::new();
     let mut read: Vec<String> = Vec::new();
@@ -3435,6 +3500,7 @@ fn gated_keeps_item(
             )
         });
         variants.extend(numbered.codec.kept_variant_item(variant));
+        left_none.push(BodyCodec::left_none(variant));
         let number = format!("KEPT_{at}");
         numbers.push(format!(
             "        const {number}: u8 = {RUNTIME_CODEC}::codec_number({of_set}::CODECS, \"{}\");",
@@ -3481,10 +3547,11 @@ fn gated_keeps_item(
         format!("pub enum {places}<'n, 'f: 'n> {{"),
     ];
     out.append(&mut variants);
+    out.extend(["}".to_string(), String::new()]);
+    let off = format!("not({on})");
+    out.extend(kept_place_item(&places, Some(&off), left_none));
     out.extend([
-        "}".to_string(),
-        String::new(),
-        format!("#[cfg(not({on}))]"),
+        format!("#[cfg({off})]"),
         format!("impl {RUNTIME_CODEC}::ChainBodies for {name} {{"),
         format!("    const CODECS: &'static [&'static str] = {of_set}::CODECS;"),
         format!("    const NUMBERS: &'static [u8] = {of_set}::NUMBERS;"),
@@ -3498,7 +3565,7 @@ fn gated_keeps_item(
     out.push("        match number {".to_string());
     out.append(&mut judged);
     out.extend([
-        format!("            _ => {of_set}::judge(number, reader, &mut Default::default(), keep),"),
+        format!("            _ => {of_set}::judge(number, reader, None),"),
         "        }".to_string(),
         "    }".to_string(),
         "}".to_string(),
@@ -3524,7 +3591,7 @@ fn gated_keeps_item(
         "                number,".to_string(),
         "                body,".to_string(),
         "                refuse_unread,".to_string(),
-        "                &mut Default::default(),".to_string(),
+        "                None,".to_string(),
         "            ),".to_string(),
         "        }".to_string(),
         "    }".to_string(),
@@ -3940,7 +4007,8 @@ mod tests {
         );
     }
 
-    /// The codec of the document `name` of a set, as its bodies name it.
+    /// The codec of the document `name` of a set, as its bodies name it, its
+    /// view read into its place.
     fn body_codec(name: &str) -> BodyCodec {
         BodyCodec {
             walk: format!(
@@ -3948,6 +4016,7 @@ mod tests {
                 filters::to_pascal_case(name.to_string())
             ),
             document: name.to_string(),
+            by_value: false,
         }
     }
 
@@ -4093,12 +4162,15 @@ mod tests {
         let none = numbered(&[("stamp", None, None), ("unit", None, None)]);
         for said in [
             "    type Keeps<'n, 'f: 'n> = ();\n",
-            "        _keeps: &mut Self::Keeps<'n, 'f>,\n        _keep: ::sce_forge_runtime::codec::KeepBody,\n",
+            "        _place: Option<&mut ::sce_forge_runtime::codec::KeptPlaceOf<'n, 'f, Self>>,\n    ) -> bool {\n",
             "            0 => ::sce_forge_runtime::codec::judge_known_body::<super::stamp::StampWalk>(reader),\n",
         ] {
             assert!(none.contains(said), "{said}\n--- in ---\n{none}");
         }
-        assert!(!none.contains("SetBodiesKept"), "{none}");
+        assert!(
+            !none.contains("SetBodiesKept") && !none.contains("::KeptPlace for"),
+            "{none}"
+        );
 
         let one = numbered(&[("stamp", None, Some("Stamp")), ("unit", None, None)]);
         for said in [
@@ -4107,15 +4179,22 @@ mod tests {
              Stamp(&'n mut ::sce_forge_runtime::codec::Maybe<\
              <super::stamp::StampWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>),\n}\n",
             "    type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;\n",
-            "        keeps: &mut Self::Keeps<'n, 'f>,\n        keep: ::sce_forge_runtime::codec::KeepBody,\n",
-            "            0 => ::sce_forge_runtime::codec::judge_kept_body::<super::stamp::StampWalk>(reader, keep, |view| {\n                \
-             if let Some(SetBodiesKept::Stamp(at)) = keeps.of(keep.id) {\n                    \
-             **at = view;\n                }\n            }),\n",
+            "impl<'n, 'f: 'n> ::sce_forge_runtime::codec::KeptPlace for SetBodiesKept<'n, 'f> {\n    \
+             fn leave_none(&mut self) {\n        match self {\n            \
+             Self::Stamp(at) => **at = ::sce_forge_runtime::codec::Maybe::none(),\n        }\n    }\n}\n",
+            "        place: Option<&mut ::sce_forge_runtime::codec::KeptPlaceOf<'n, 'f, Self>>,\n    ) -> bool {\n",
+            "        place: Option<&mut ::sce_forge_runtime::codec::KeptPlaceOf<'n, 'f, Self>>,\n    ) -> Result<",
+            "            0 => ::sce_forge_runtime::codec::judge_body_in_place::<super::stamp::StampWalk>(\n                \
+             reader,\n                match place {\n                    \
+             Some(SetBodiesKept::Stamp(at)) => Some(&mut **at),\n                    \
+             _ => None,\n                },\n                \
+             |reader, view| <<super::stamp::StampWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>\
+             ::read_into_with(reader, view, &mut ()),\n            ),\n",
             "            1 => ::sce_forge_runtime::codec::judge_known_body::<super::unit::UnitWalk>(reader),\n",
             "            0 => ::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)\n                \
              .map(|view| {\n                    \
              ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);\n                    \
-             if let Some(SetBodiesKept::Stamp(at)) = keeps.of(entry_of.1) {\n                        \
+             if let Some(SetBodiesKept::Stamp(at)) = place {\n                        \
              at.set(view);\n                    }\n                }),\n",
             "            1 => ::sce_forge_runtime::codec::read_known_body::<super::unit::UnitWalk>(body, refuse_unread)\n                \
              .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),\n",
@@ -4134,6 +4213,11 @@ mod tests {
             format!("#[cfg({any})]\n#[allow(dead_code)]\npub enum SetBodiesKept<'n, 'f: 'n> {{\n"),
             "    #[cfg(feature = \"zints\")]\n    /// A body read by `zint`.\n    Zint("
                 .to_string(),
+            format!(
+                "#[cfg({any})]\nimpl<'n, 'f: 'n> ::sce_forge_runtime::codec::KeptPlace for \
+                 SetBodiesKept<'n, 'f> {{\n    fn leave_none(&mut self) {{\n        \
+                 match self {{\n            #[cfg(feature = \"stamps\")]\n            Self::Stamp(at)"
+            ),
             format!("    #[cfg({any})]\n    type Keeps<'n, 'f: 'n> = ::sce_forge_runtime"),
             format!("    #[cfg(not({any}))]\n    type Keeps<'n, 'f: 'n> = ();\n"),
         ] {
@@ -4149,6 +4233,38 @@ mod tests {
                 && !either.contains("cfg(feature = \"zints\")]\n#[allow(dead_code)]\npub enum")
                 && !either.contains("type Keeps<'n, 'f: 'n> = ();"),
             "{either}"
+        );
+    }
+
+    /// docs/adr/0225, D7, eleventh amendment: the arm of a codec a view keeps
+    /// a body as the view of keeps it as the codec's view is read, a view read
+    /// into its place read where it is kept and one that is a value stored
+    /// there whole, with no default of it made first (docs/adr/0227, amendment
+    /// of 2026-12-18).
+    ///
+    /// Turns red where `BodyCodec::judged_and_kept` asks a view read by its
+    /// value read for its read into a place, or stores one read into its place
+    /// by its value.
+    #[test]
+    fn a_kept_body_is_stored_whole_where_its_view_is_a_value_and_else_read_in_place() {
+        let in_place = body_codec("stamp");
+        let by_value = BodyCodec {
+            by_value: true,
+            ..body_codec("stamp")
+        };
+        let arm = |codec: &BodyCodec| codec.judged_and_kept("0", "SetBodiesKept::Stamp");
+        assert_eq!(
+            arm(&by_value),
+            "            0 => ::sce_forge_runtime::codec::judge_kept_body::<super::stamp::StampWalk>(\n                \
+             reader,\n                match place {\n                    \
+             Some(SetBodiesKept::Stamp(at)) => Some(&mut **at),\n                    \
+             _ => None,\n                },\n            ),"
+        );
+        let printed = arm(&in_place);
+        assert!(
+            printed.contains("::judge_body_in_place::<super::stamp::StampWalk>(")
+                && printed.contains("::read_into_with(reader, view, &mut ()),"),
+            "{printed}"
         );
     }
 
@@ -4202,8 +4318,12 @@ mod tests {
              <super::shared::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS, \
              \"stamp\");\n"
                 .to_string(),
-            "            KEPT_0 => ::sce_forge_runtime::codec::judge_kept_body::<super::stamp::StampWalk>("
+            "            KEPT_0 => ::sce_forge_runtime::codec::judge_body_in_place::<super::stamp::StampWalk>("
                 .to_string(),
+            format!(
+                "#[cfg(not({on}))]\nimpl<'n, 'f: 'n> ::sce_forge_runtime::codec::KeptPlace for \
+                 CodecOneExtsBodiesKept<'n, 'f> {{\n"
+            ),
             format!(
                 "                    #[cfg({on})]\n                    \
                  ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body);\n"
@@ -4214,10 +4334,13 @@ mod tests {
              .map(|view| {\n                    ::sce_forge_runtime::codec::show_body("
                 .to_string(),
             "            _ => <super::shared::SetBodies as ::sce_forge_runtime::codec::ChainBodies>\
-             ::judge(number, reader, &mut Default::default(), keep),\n"
+             ::judge(number, reader, None),\n"
                 .to_string(),
             "            _ => <super::shared::SetBodies as \
-             ::sce_forge_runtime::codec::ChainBodiesShown<'f, H>>::read(\n"
+             ::sce_forge_runtime::codec::ChainBodiesShown<'f, H>>::read(\n                \
+             reader,\n                hook,\n                entry_of,\n                \
+             number,\n                body,\n                refuse_unread,\n                \
+             None,\n            ),\n"
                 .to_string(),
             "impl<'f, H: ?Sized + super::shared::SetBodiesHook<'f>> \
              ::sce_forge_runtime::codec::ChainBodiesShown<'f, H> for CodecOneExtsBodies {\n"

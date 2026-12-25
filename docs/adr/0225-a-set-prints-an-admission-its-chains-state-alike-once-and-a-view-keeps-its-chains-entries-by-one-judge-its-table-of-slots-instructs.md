@@ -943,7 +943,7 @@ data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), a
 - **The walk reads nothing of it.** The walker hands the keep's places to the body step, out of line, as one pointer
   more, and tests nothing. A view that keeps no body holds an empty slice. A set none of whose views keeps a body
   hands a `()`.
-- **The codec's arm of the body step keeps the view.** `ChainBodies::judge` and `ChainBodiesShown::read` take the
+- **The codec's arm of the body step keeps the view** (replaced by the eleventh amendment). `ChainBodies::judge` and `ChainBodiesShown::read` take the
   places and match the number of the codec, as before. The arm of a codec some view keeps a body as reads the body
   once, then looks for the entry's identity among the places and moves the view into the one it finds, where that place
   is of its codec (`judge_kept_body`, `KeptBodies::of`). The arm of any other codec is as it was. So the lookup is
@@ -1022,6 +1022,33 @@ again on them.
   admissions a walk judges by answer the rule they were handed, and `Straight` alone makes one, of the admission it
   wraps. What the ninth amendment made it for stays: a walk out of line is an instance at `Admits::Walked`, so a site
   read in place and every other site of its admission share one, and no rule brings a second walker.
+- **The body step finds a body's place once, reads the view there and judges once.** The arm of a codec a view keeps a
+  body by, as the tenth amendment has it, read the view as a value, took the body's verdict, looked for the place of
+  the entry's identity and moved the view into it, and the step took the verdict again for the entry. The consumer's
+  step, two of whose codecs its views keep a body by, went from 530 bytes to 1,221. Of the 691 more, 376 are the two
+  arms': the place looked for 106, written 105, the view built whole on the stack 75 and copied out of it 90. The
+  verdict, in three copies and no longer one, is 117, and what is live across an arm and so spilled and loaded again
+  is 111. The last 87 are the rule a refused body names, 57, and what is left. Counted in the step alone, what it calls
+  left out, a body kept took 139 instructions in place of 95 for one of the two codecs and 130 in place of 88 for the
+  other, and one no view keeps 95 in place of 91. The pin read a kept body a second time, outside the step.
+  The step now asks the keep for the place of the entry's identity before it chooses the codec, once
+  (`KeepsBodies::place`), and hands it to the arm (`ChainBodies::judge`, `ChainBodiesShown::read`), which reads the
+  view into it where it is a place of that codec's: a view read where it stands by its read into a place
+  (`judge_body_in_place`, docs/adr/0227), and one that is a value stored whole (`judge_kept_body`). The arm judges
+  nothing, and the step judges the body once after it. By an estimate off the same listing, built nowhere, that takes
+  back about 440 bytes of the step and about 30 instructions of each body kept.
+- **What a place holds of a body refused.** The tenth amendment kept a view only of a body read whole, which is why its
+  arm judged. A body refused refuses its frame, and a view whose frame is refused is not to be read, whatever a field
+  of it holds (docs/adr/0227). So the place of a refused body holds what the read made of it, as every place a view is
+  read into does. One refusal refuses no frame: a set that reads a body by another codec than the document's judges it
+  by that one, and the document's, whose view the field holds, may refuse it. The step leaves that place none
+  (`keep_by_document`, `KeptPlace::leave_none`), as it did.
+- **What stays of the tenth amendment's reason.** What a view keeps is data and no type: the keep of every chain of the
+  set is of one type, the step is generic over the set's bodies alone, and the place is found by a search of the
+  pairs the site hands the walk, so nothing here differs between two views but what those pairs hold. What it costs is
+  what the tenth amendment refused this order for: a body no view keeps, and a chain that keeps none, now pays the
+  lookup, which for a chain that keeps none is the test of a length. Against it stood the lookup, the verdict and the
+  copy in each arm, which that amendment stated and did not count.
 - **An image does hold a rule.** The fifth amendment said that no image holds or relocates one, since none is a
   `static`. The consumer's pin held each as an anonymous constant whose address the site passes, 23 rules of 16 bytes
   in the relocated read-only data, 29 in its other images, and that is the form this amendment returns to: 16 bytes
@@ -1104,8 +1131,15 @@ No verdict moves, and no byte a codec reads or writes.
 - **Find the body's place by its slot in the walk, as an entry's is (D7, tenth amendment).** Rejected: the walker would
   load and test the slot before the body step and keep it live across the step in every instance, for chains that keep
   none too, where the lookup by identity stands once, out of line, in the arm of a codec that is kept.
-- **Look for the place before the codec is chosen, once for every arm (D7, tenth amendment).** Rejected: a body no view
-  keeps, and a chain that keeps none, would pay the lookup.
+- **Look for the place before the codec is chosen, once for every arm (D7, tenth amendment).** Rejected there: a body
+  no view keeps, and a chain that keeps none, would pay the lookup. Taken by the eleventh amendment, once a listing
+  showed what each arm paid in place of it.
+- **Read a kept view that is a value into its place as well, by one form of the arm (D7, eleventh amendment).** Rejected:
+  its read into a place stores its value whole over a default the place was made holding first, the store
+  docs/adr/0227, amendment of 2026-12-18, removed everywhere else.
+- **Hand the arm the place through `ListWalk`, by a read into a place beside its read (D7, eleventh amendment).**
+  Rejected: every walk of every codec would print one more function, for the few codecs whose views keep a body by
+  them; the arm that keeps names the view's own read.
 - **One slice of places for each kept codec, in a struct the set states (D7, tenth amendment).** Rejected: every keep
   of the set, those that keep no body among them, would hold two words for each such codec, where one slice of a sum
   holds two words in all.
@@ -1276,6 +1310,17 @@ No verdict moves, and no byte a codec reads or writes.
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, tenth amendment): the twelve chains of the walks set over
   one entry codec, three of them keeping a body and of two codecs, are walked by one instance of the walker, and its
   sixteen chains by three once equal functions are folded.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, eleventh amendment): the place of a body is looked for
+  once, whatever codecs read it (`the_place_of_a_body_is_looked_for_once_whatever_codecs_read_it`); a kept body is read
+  at the address its view is kept at, over what the place held, and judged by no arm
+  (`a_kept_body_is_read_where_its_view_is_kept_and_judged_by_no_arm`); and the place of a body the document's codec
+  refuses, whose frame is read on, is left none
+  (`a_kept_body_a_set_reads_by_another_codec_is_kept_as_the_view_of_the_documents`).
+- `sce-build/src/forge/generator/rust_view.rs`, `tests`, and
+  `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, eleventh amendment): a kept view that
+  is a value is stored whole and any other is read into its place, in the arms alone and in a set that keeps one of each
+  (`a_kept_body_is_stored_whole_where_its_view_is_a_value_and_else_read_in_place`,
+  `the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance`, which holds them to one walker besides).
 - `backends/rust/forge-runtime/src/codec.rs` and `chain.rs`, `tests` (D7, eleventh amendment): the runtime makes a
   rule of the parts of another at the site read in place alone
   (`a_site_hands_its_walk_the_rule_its_codec_states_whole`, which reads the source), and the rule a walk is handed is

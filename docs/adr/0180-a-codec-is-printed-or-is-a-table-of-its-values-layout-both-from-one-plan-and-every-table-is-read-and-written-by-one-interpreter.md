@@ -809,14 +809,17 @@ measurement, the repair, and what it was weighed against. This section states wh
 - **How it is kept.** A view's read that keeps bodies holds a local array of pairs, each the identity and a borrow of the
   field, or of the local its value is built of, as an arm of the sum its set's bodies state
   (`let mut _bodies_extensions = [(0x41, SetBodiesKept::CodecWalksStamp(&mut _out.stamp))];`), and hands it to the
-  keep by `.keeping_bodies(KeptBodies::new(&mut _bodies_extensions))`. The arm of the body step that reads the body by
-  its codec finds the identity there and moves the view into the place. An identity whose entry is kept keeps its slot by rank;
-  one whose body is kept has none.
+  keep by `.keeping_bodies(KeptBodies::new(&mut _bodies_extensions))`. The body step finds the identity there and
+  hands its place to the arm that reads the body by its codec, which reads the view into it (ADR 0225, D7, eleventh
+  amendment; the tenth had each arm find it, judge the body and move the view). An identity whose entry is kept keeps
+  its slot by rank; one whose body is kept has none.
+- **What a field holds of a refused frame** is not to be read, as in every view read into a place (ADR 0227): a body
+  refused leaves in it what the read made of the body.
 - **Which name states it.** `ChainBodies::Keeps`, on the bodies the chains of the set's entry codec are admitted by. A
   set none of whose views keeps a body states `()`, and its chains print what they printed.
-- **What it costs.** No instance of the walker and no body step more for a view that keeps a body. The body step's arm of
-  a kept codec holds the search of the places and a move. The keep holds the places in the frame of the read that keeps,
-  an identity and a borrow for each.
+- **What it costs.** No instance of the walker and no body step more for a view that keeps a body. The body step holds
+  the search of the places once. The keep holds the places in the frame of the read that keeps, an identity and a
+  borrow for each.
 - **What moves.** The Rust text of every view that reads a chain over an entry whose set keeps a body, of the module of
   the set's bodies, and of a view that reads a chain at all, whose local keep's type gains the place it names for the
   places. No other backend's output, no byte a codec reads or writes, and no verdict.

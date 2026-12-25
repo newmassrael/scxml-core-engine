@@ -556,7 +556,16 @@ fn a_kept_body_a_set_reads_by_another_codec_is_read_again_by_the_documents() {
                 "as a set {as_a_set}: {KEEPS} does not print `{said}`:\n{code}"
             );
         }
-        let kept_arm = format!("=> ::sce_forge_runtime::codec::judge_kept_body::<{BODY_WALK}>(");
+        // Its view is read into the place that keeps it, which the arm is
+        // handed (docs/adr/0225, D7, eleventh amendment).
+        let kept_arm = format!(
+            "=> ::sce_forge_runtime::codec::judge_body_in_place::<{BODY_WALK}>( reader, \
+             match place {{ Some({}::CodecZenohExtZint(at)) => Some(&mut **at), _ => None, }}, \
+             |reader, view| <<{BODY_WALK} as ::sce_forge_runtime::codec::ListWalk<0>>\
+             ::Entry<'f>>::read_into_with(reader, view, &mut ()), ),",
+            // The type is printed where its sum is, so it names it alone.
+            place.rsplit("::").next().expect("a path ends in a name"),
+        );
         assert!(
             bodies.contains(&kept_arm),
             "as a set {as_a_set}: the bodies do not print `{kept_arm}`:\n{bodies}"
@@ -1626,9 +1635,11 @@ fn documents_keeping_bodies() -> Vec<(String, String)> {
 ///
 /// Turns red where `numbered_bodies_item` of `rust_view.rs` states a sum of a
 /// chain and not of the set, where `ChainNotes::kept_slots` names a place by
-/// another codec or identity, or where the keep of a view that keeps a body is
-/// of another type than the keep of one that keeps another or none, which made
-/// an instance of the walker for each such chain.
+/// another codec or identity, where the keep of a view that keeps a body is of
+/// another type than the keep of one that keeps another or none, which made an
+/// instance of the walker for each such chain, or where the set's count of its
+/// bodies (`NumberedBodies::keeps_by_value`) says another read of a view kept
+/// than its codec's model does.
 #[test]
 fn the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -1638,6 +1649,13 @@ fn the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance() {
         "pub enum SetBodiesKept<'n, 'f: 'n> { /// A body read by `codec_byte_body`. CodecByteBody(",
         "/// A body read by `codec_zenoh_ext_zint`. CodecZenohExtZint(",
         "type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;",
+        // The view of a codec laid out by position is a value, stored whole
+        // where it is kept; the other is read where it stands.
+        "::judge_kept_body::<super::codec_byte_body::CodecByteBodyWalk>( reader, match place { \
+         Some(SetBodiesKept::CodecByteBody(at)) => Some(&mut **at), _ => None, }, ),",
+        "::judge_body_in_place::<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk>( reader, \
+         match place { Some(SetBodiesKept::CodecZenohExtZint(at)) => Some(&mut **at), \
+         _ => None, }, |reader, view|",
     ] {
         assert!(
             module.contains(said),
