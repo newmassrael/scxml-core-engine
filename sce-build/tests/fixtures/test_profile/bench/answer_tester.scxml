@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5, §11.8: a main test component that asks
+     the device for its mode and passes when it reports the mode the suite
+     expects within the limit the suite gives, in milliseconds. A report of
+     another mode, and none in time, fail. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="answer_tester"
+       datamodel="sce-static" initial="asking">
+  <sce:import kind="test-port-type" src="bench_port.scxml" as="BenchPort"/>
+  <sce:import kind="test-template" src="mode_asked.scxml" as="ModeAsked"/>
+  <sce:import kind="test-template" src="mode_is.scxml" as="ModeIs"/>
+  <sce:import kind="enum" src="device_mode.scxml" as="DeviceMode"/>
+  <sce:test-port id="sut" type="BenchPort"/>
+  <sce:test-timer id="answer"/>
+  <datamodel>
+    <data id="answer_limit_ms" sce:type="uint32" sce:module-parameter="true"/>
+    <data id="expected_mode" sce:type="enum:DeviceMode" sce:module-parameter="true"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="ModeAsked"/>
+      <sce:start-timer timer="answer" durationexpr="answer_limit_ms / 1000"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="ModeIs"
+                sce:template-args="expected_mode" target="passed">
+      <sce:stop-timer timer="answer"/>
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" target="failed">
+      <sce:stop-timer timer="answer"/>
+      <sce:setverdict value="fail" reason="'the device is in another mode'"/>
+    </transition>
+    <transition sce:timeout="answer" target="failed">
+      <sce:setverdict value="fail" reason="'no answer in time'"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+  <final id="failed"/>
+</scxml>

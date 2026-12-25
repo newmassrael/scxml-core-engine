@@ -68,6 +68,13 @@ fn link_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/link_suite.scxml")
 }
 
+/// The suite whose documents hold every form a test manager shows a person
+/// (docs/adr/0247, D12): a version, a purpose, values with no default and a
+/// secret, which its maps hand the system adapter.
+fn bench_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/test_profile/bench/bench_suite.scxml")
+}
+
 fn codecs_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
 }
@@ -101,6 +108,7 @@ fn suites() -> Vec<PathBuf> {
         keepalive_suite(),
         octets_message_suite(),
         link_suite(),
+        bench_suite(),
     ]
 }
 

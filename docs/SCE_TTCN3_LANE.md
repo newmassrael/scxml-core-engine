@@ -562,8 +562,9 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     at 0.
   - `meets_a_negative_duration`: a timer started for `per - lease`, seven seconds less than none, a negative timer
     value, which ends the test case with `error` at 0.
-- **`link_suite`** (`sce-build/tests/fixtures/ttcn3_export/`), whose maps hand the system adapter values (docs/adr/0247,
-  D12), is exported and validated and runs nowhere yet: no backend generates such a configuration
+- **`link_suite`** (`sce-build/tests/fixtures/ttcn3_export/`) and **`bench_suite`**
+  (`sce-build/tests/fixtures/test_profile/bench/`), whose maps hand the system adapter values (docs/adr/0247, D12), are
+  exported and validated and run nowhere yet: no backend generates such a configuration
   (`codegen_matrix::MAP_PARAMETER_BACKENDS`).
 - **Every test case of `runtime_suite` has a trace and an expected log.** The
   traces are `sce-build/tests/fixtures/test_profile/runtime/traces/<test case>.json`, written by hand, each the

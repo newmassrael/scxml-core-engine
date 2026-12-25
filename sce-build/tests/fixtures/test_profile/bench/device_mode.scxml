@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The modes of the device under test. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="device_mode"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="idle" value="0"/>
+      <sce:variant name="active" value="1"/>
+      <sce:variant name="faulted" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

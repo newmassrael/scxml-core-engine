@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §6.2, §11.4: wakes the device because it did
+     not answer. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="wake_for_no_answer"
+       sce:type="record:WakeRequest">
+  <sce:import kind="event-schema" src="wake_request.scxml" as="WakeRequest"/>
+  <sce:record-match>
+    <sce:specific field="reason" value="no answer"/>
+  </sce:record-match>
+</scxml>

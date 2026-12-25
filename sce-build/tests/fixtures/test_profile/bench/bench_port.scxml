@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: the port to the device: requests out,
+     its answers in. Its adapter is handed where the device is reached and the
+     key of the link with every map of it (docs/adr/0247, D12). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="bench_port">
+  <sce:import kind="event-schema" src="mode_request.scxml" as="ModeRequest"/>
+  <sce:import kind="event-schema" src="wake_request.scxml" as="WakeRequest"/>
+  <sce:import kind="event-schema" src="mode_report.scxml" as="ModeReport"/>
+  <sce:message type="ModeRequest" direction="out"/>
+  <sce:message type="WakeRequest" direction="out"/>
+  <sce:message type="ModeReport" direction="in"/>
+  <sce:map-parameter id="link_address" type="string[64]"/>
+  <sce:map-parameter id="link_key" type="bytes[16]"/>
+</scxml>

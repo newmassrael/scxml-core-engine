@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.8: the features of the devices the bench
+     suite tests (ADR 0057 §2): one that is asked again, and one that is asked
+     again twice. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="bench_features">
+  <sce:feature name="retry"/>
+  <sce:feature name="retry-twice" requires="retry"/>
+</scxml>

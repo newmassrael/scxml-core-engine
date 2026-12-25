@@ -63,6 +63,7 @@ fn suites() -> Vec<PathBuf> {
         keepalive_suite(),
         octets_message_suite(),
         link_suite(),
+        manifest_dir().join("tests/fixtures/test_profile/bench/bench_suite.scxml"),
     ]
 }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.7: a test case that says what it is to
+     show. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="answers_in_time"
+       sce:configuration="Answering"
+       sce:description="The device answers a request within the limit while it stays in the
+                        mode it is expected in.">
+  <sce:import kind="test-configuration" src="answering_configuration.scxml" as="Answering"/>
+</scxml>

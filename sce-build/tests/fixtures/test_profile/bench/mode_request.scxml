@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: asks the device for its mode, and says
+     which attempt of the tester it is. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="mode_request"
+       sce:event-name="mode.request">
+  <datamodel>
+    <data id="attempt" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

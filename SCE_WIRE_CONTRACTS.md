@@ -621,7 +621,9 @@ promises it does not make and enforcement that does not exist.
      holds. The negative halves,
      `the_frame_schema_rejects_what_no_executable_writes` and
      `the_request_schema_rejects_what_no_executable_takes`, change one member
-     of a line of an exchange at a time
+     of a line of an exchange at a time. That the frames say what the suite's
+     documents say is held apart, by
+     `sce-build/tests/a_test_run_exchange_says_what_its_suites_documents_say.rs`
    - Simulation schedule — `every_schedule_the_kit_holds_validates_against_the_wire_schema`
      (every schedule the hosts' conformance kit holds, the ones a run must
      write and the scripts it replays; that a host writes them byte for byte

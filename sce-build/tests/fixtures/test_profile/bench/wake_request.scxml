@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: wakes a device that may be asleep, and
+     says why it is woken. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="wake_request"
+       sce:event-name="wake.request">
+  <datamodel>
+    <data id="reason" sce:type="string[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

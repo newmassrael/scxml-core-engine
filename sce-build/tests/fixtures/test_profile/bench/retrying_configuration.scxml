@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.6: the tester that asks twice as the MTC, its port
+     mapped to the port of the device, whose adapter is handed the address and
+     the key whoever runs the test case gives (docs/adr/0247, D12). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="retrying_configuration">
+  <sce:import kind="test-component" src="retry_tester.scxml" as="RetryTester"/>
+  <sce:import kind="test-port-type" src="bench_port.scxml" as="BenchPort"/>
+  <sce:mtc type="RetryTester"/>
+  <sce:system-port id="sut" type="BenchPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut">
+    <sce:map-param name="link_address" module-parameter="device_address"/>
+    <sce:map-param name="link_key" module-parameter="access_key"/>
+  </sce:map>
+</scxml>

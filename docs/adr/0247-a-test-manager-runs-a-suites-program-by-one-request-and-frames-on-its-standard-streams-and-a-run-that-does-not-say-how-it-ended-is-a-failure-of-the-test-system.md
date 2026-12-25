@@ -1016,8 +1016,11 @@ Each step is one landing or a few, and is done when its test is green.
    for a suite does not change here, but for a module parameter without a default, which a suite's unit then declares
    and gives no value: a table nothing reads yet would be printed in seven languages and held by no test. Until the
    runtime of a backend hands an adapter the values of its ports, that backend refuses, by name, a configuration whose
-   maps give any, and generates no program that drops them. *Test:* a refused fixture for each refusal, and the
-   documents of the `bench_suite` the exchanges describe, held to the `suite` and `hello` frames that describe them.
+   maps give any, and generates no program that drops them. *Test:* a refused fixture for each refusal; and
+   `a_test_run_exchange_says_what_its_suites_documents_say`, which works the `suite` frame out from the documents of
+   each suite the exchanges describe, those of `bench_suite` in `sce-build/tests/fixtures/test_profile/bench/` among
+   them, and holds to the same documents the version `hello` gives, the names and the order of the refusals, and the
+   messages a run says crossed.
 3. **The Rust runtime**: the adapter of D6, whole, and `TestCaseEnd`'s third end, with the texts of "What the profile
    says after this" in the same commit; the tables a suite's unit prints for it, which are the version, descriptions,
    types, the two lists, the source-hash, and for each port a test case maps the port of its component, the message

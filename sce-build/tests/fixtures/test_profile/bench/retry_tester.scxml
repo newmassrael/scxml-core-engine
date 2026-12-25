@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5, §11.8: a main test component that asks
+     the device for its mode, and where none is reported within the limit the
+     suite gives, in milliseconds, wakes the device and asks once more. A
+     report after either request passes, and none in time after the second
+     fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="retry_tester"
+       datamodel="sce-static" initial="asking">
+  <sce:import kind="test-port-type" src="bench_port.scxml" as="BenchPort"/>
+  <sce:import kind="test-template" src="mode_asked.scxml" as="ModeAsked"/>
+  <sce:import kind="test-template" src="mode_asked_again.scxml" as="ModeAskedAgain"/>
+  <sce:import kind="test-template" src="wake_for_no_answer.scxml" as="WakeForNoAnswer"/>
+  <sce:test-port id="sut" type="BenchPort"/>
+  <sce:test-timer id="answer"/>
+  <datamodel>
+    <data id="answer_limit_ms" sce:type="uint32" sce:module-parameter="true"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="ModeAsked"/>
+      <sce:start-timer timer="answer" durationexpr="answer_limit_ms / 1000"/>
+    </onentry>
+    <transition sce:receive="sut" target="passed">
+      <sce:stop-timer timer="answer"/>
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:timeout="answer" target="asking_again"/>
+  </state>
+  <state id="asking_again">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="WakeForNoAnswer"/>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="ModeAskedAgain"/>
+      <sce:start-timer timer="answer" durationexpr="answer_limit_ms / 1000"/>
+    </onentry>
+    <transition sce:receive="sut" target="passed">
+      <sce:stop-timer timer="answer"/>
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:timeout="answer" target="failed">
+      <sce:setverdict value="fail" reason="'no answer to the second request'"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+  <final id="failed"/>
+</scxml>

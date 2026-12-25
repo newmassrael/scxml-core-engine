@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.8: the suite a test manager asks a person
+     the values of (docs/adr/0247, D12): it has a version of its own, an
+     address with no default and a key that is a secret, both for the system
+     adapter alone, and two values the testers read, each with the words that
+     tell what it is. The exchanges of the test run protocol that are of this
+     suite are held to its documents. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="bench_suite"
+       sce:suite-version="1.2.0">
+  <sce:import kind="feature-model" src="bench_features.scxml" as="Features"/>
+  <sce:import kind="enum" src="device_mode.scxml" as="DeviceMode"/>
+  <sce:import kind="test-case" src="answers_in_time.scxml" as="AnswersInTime"/>
+  <sce:import kind="test-case" src="retries_once.scxml" as="RetriesOnce"/>
+  <sce:module-parameter id="device_address" type="string[64]"
+      description="Where the device under test is reached, as the adapter reads an address."/>
+  <sce:module-parameter id="access_key" type="bytes[16]" secret="true"
+      description="The key the device was given."/>
+  <sce:module-parameter id="expected_mode" type="enum:DeviceMode" value="idle"
+      description="The mode the device is in when the test case starts."/>
+  <sce:module-parameter id="answer_limit_ms" type="uint32" value="500"
+      description="The longest an answer may take, in milliseconds."/>
+  <sce:execute test-case="AnswersInTime" guard="10s"/>
+  <sce:execute test-case="RetriesOnce" guard="10s" requires="retry"/>
+</scxml>
