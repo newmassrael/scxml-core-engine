@@ -3333,14 +3333,10 @@ pub fn json_object_unserved(place: &str, lane: &str) -> String {
         .iter()
         .map(|lang| crate::forge::codegen_matrix::language_wire_name(*lang))
         .collect();
-    let served = if served.is_empty() {
-        "none yet".to_string()
-    } else {
-        served.join(", ")
-    };
     format!(
         "`{place}`: a JSON object of no schema is a type of the language, and {lane} does not \
-         serve one; the lanes that serve one are {served} ({JSON_OBJECT}, A5)"
+         serve one; the lanes that serve one are {} ({JSON_OBJECT}, A5)",
+        served.join(", ")
     )
 }
 

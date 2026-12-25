@@ -255,8 +255,13 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
         InferredType::Bytes => return byte_string_bound(node, ctx),
         _ => return text_bound(node, ctx),
     }
-    // A call's present value is bounded by what its callee returns.
-    if let ExprKind::Call { callee, .. } = &node.kind {
+    // A call's present value is bounded by what its callee returns, and the text
+    // of a member by the object it is read of (docs/adr/0163, "Amendment
+    // (2026-12-25)", A3).
+    if let ExprKind::Call { callee, args, .. } = &node.kind {
+        if let Some(bytes) = expr::json_object::member_bound(callee, args, ctx) {
+            return TextBound::Bounded(bytes);
+        }
         return call_bound(node, callee, ctx);
     }
     let path = expr::place_path(node);

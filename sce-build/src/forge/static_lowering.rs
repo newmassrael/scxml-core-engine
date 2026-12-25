@@ -47,6 +47,8 @@ use crate::model::{Action, SCXMLModel};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
+pub(crate) mod json_object;
+
 /// The most states the automaton of `var`'s regular expression has
 /// ([`StaticField::regexp_states`]); `None` for a variable of any other type.
 fn regexp_states(var: &crate::model::Variable) -> Option<u32> {
@@ -2226,8 +2228,13 @@ pub struct LiftStatement<'a> {
     /// imports it under, and what the value is ([`Lifted`]).
     pub alias: &'a str,
     pub lifted: Lifted<'a>,
-    /// `depth(R)` ([`crate::forge::lift::depth`]).
+    /// `depth(R)` ([`crate::forge::lift::depth`]), without the levels of a JSON
+    /// object of no schema the value holds.
     pub depth: u32,
+    /// Each place of the value that holds a JSON object of no schema, whose
+    /// part of the text is held to a depth of its own (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A4); none on a target that holds none.
+    pub json_places: Vec<crate::forge::value_type::JsonObjectPlace>,
     /// The JSON object of the defaults of the fields a later revision of the
     /// schema added ([`crate::forge::schema_revision::defaults_wire`]).
     pub defaults: Option<String>,
@@ -8558,6 +8565,11 @@ impl StaticTarget for RustTarget<'_> {
     fn opens_values(&self) -> bool {
         true
     }
+    // The runtime's `JsonObject` of the three bounds, in the machine's storage
+    // (docs/adr/0163, "Amendment (2026-12-25)", A5).
+    fn holds_json_objects(&self) -> bool {
+        true
+    }
     // The runtime's map whose values lie in stripes, over the runs its opener
     // lends for the policy's life `'sce_open`, its slots and its index cells in
     // `LentIndexed` storage, the lent twin of the `Inline` a map variable is
@@ -9041,10 +9053,19 @@ impl StaticTarget for RustTarget<'_> {
                     depth = lift.depth,
                 )
             }
-            Lifted::Whole { reader, .. } => format!(
+            Lifted::Whole { reader, .. } if lift.json_places.is_empty() => format!(
                 "{PAYLOAD}::lift_value(&{text}, \"{schema}\", {depth}, {path_bound}, |v| {reader})",
                 text = lift.text,
                 depth = lift.depth,
+            ),
+            // The part of the text a JSON object of no schema stands in is held
+            // to that object's own depth.
+            Lifted::Whole { reader, .. } => format!(
+                "{PAYLOAD}::lift_value_holding(&{text}, \"{schema}\", {depth}, {places}, \
+                 {path_bound}, |v| {reader})",
+                text = lift.text,
+                depth = lift.depth,
+                places = json_object::rust_places(&lift.json_places),
             ),
         };
         // The refusal, as a record of the standard refusal document.
@@ -14149,6 +14170,14 @@ pub fn lower(
                     parts: Vec::new(),
                     open: None,
                 });
+                continue;
+            }
+            // A JSON object of no schema is held in the target's type of its
+            // three bounds, absent where the machine starts (docs/adr/0163,
+            // "Amendment (2026-12-25)", A1).
+            if let Some(field) = json_object::variable_field(var, model, target, machine)? {
+                rewrites.note(&var.expr, var.expr_spelling.as_ref(), &field.init);
+                fields.push(field);
                 continue;
             }
             // A union variable is held in the machine's own sum of the union's
@@ -36383,7 +36412,7 @@ fn lower_action(
             }
             // The statement is the element that does the lift and holds the text,
             // so the text is not noted beside it.
-            let depth = crate::forge::lift::depth(alias, &rewrites.type_scope)
+            let (depth, json_places) = json_object::lifted_depths(alias, &rewrites.type_scope)
                 .map_err(|e| unlowered(&format!("its schema has no depth: {e}")))?;
             let defaults = match &lifted {
                 Lifted::Record(schema) => crate::forge::schema_revision::defaults_wire(schema),
@@ -36401,6 +36430,7 @@ fn lower_action(
                 alias,
                 lifted,
                 depth,
+                json_places,
                 defaults,
                 location: renames.get(location).copied().unwrap_or(location),
                 location_optional,
@@ -38146,6 +38176,13 @@ fn composed_field_copy(
     let to = ctx
         .value_of(location)
         .ok_or_else(|| refused("its location names no field this build typed"))?;
+    // `null` empties a place of an optional JSON object of no schema, which no
+    // place holds (docs/adr/0163, "Amendment (2026-12-25)", A1).
+    if is_null_literal(&action.expr) {
+        if let Some(absent) = json_object::absent_copy(&to.ty, location, rewrites)? {
+            return Ok(Some(absent));
+        }
+    }
     let (path, from) = crate::forge::expr::written_place(&action.expr)
         .and_then(|path| ctx.value_of(&path).map(|place| (path, place)))
         .ok_or_else(|| {
@@ -38349,6 +38386,9 @@ enum WholeKind {
     /// record of entries is taken whole by the rule of its own
     /// ([`Rewrites::whole_record`]).
     Record,
+    /// A JSON object of no schema, or one that may be absent (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A1).
+    JsonObject,
 }
 
 impl WholeKind {
@@ -38357,6 +38397,7 @@ impl WholeKind {
         match self {
             Self::Union => "union",
             Self::Record => "record",
+            Self::JsonObject => "JSON object of no schema",
         }
     }
 
@@ -38365,12 +38406,14 @@ impl WholeKind {
         match self {
             Self::Union => "docs/adr/0092, section 7",
             Self::Record => "docs/adr/0086, section 6.1",
+            Self::JsonObject => crate::forge::value_type::JSON_OBJECT_LANDING,
         }
     }
 }
 
-/// The value a union variable, or a record variable whose schema holds a
-/// composition, takes whole ([`whole_composed_copy`]).
+/// The value a union variable, a variable of a JSON object of no schema, or a
+/// record variable whose schema holds a composition, takes whole
+/// ([`whole_composed_copy`]).
 struct WholeCopy {
     /// The copy, an expression of the variable's own type, with the reference
     /// a copy written where the variable stands reads ([`write_copy`]).
@@ -38388,10 +38431,11 @@ struct WholeCopy {
 /// item, the present value of an optional one, a list's element at an index,
 /// that list itself reached through an index or a field of an element at one)
 /// in the variable's own type, which the value's fits, as the judge proved.
-/// A record variable whose schema holds a composition takes a record a place
-/// holds whole by the same rule (docs/adr/0086, section 6.1): the payload's
-/// field at any depth, another variable, a field of one, a loop's item, a
-/// list's element at an index. `None` for an `<assign>` whose location is no
+/// A variable of a JSON object of no schema takes one by the same rule
+/// (docs/adr/0163, "Amendment (2026-12-25)", A1). A record variable whose
+/// schema holds a composition takes a record a place holds whole by the same
+/// rule (docs/adr/0086, section 6.1): the payload's field at any depth, another
+/// variable, a field of one, a loop's item, a list's element at an index. `None` for an `<assign>` whose location is no
 /// such variable, and for a record taken from what is no place a record is
 /// copied out of, which the rest of the walk lowers: the payload named whole,
 /// a value a call answers, the value of a map at a key, an entry a walk binds
@@ -38412,9 +38456,11 @@ fn whole_composed_copy(
     let Some((to, kind)) = ctx.value_of(location).and_then(|to| {
         let kind = match &to.ty {
             ValueType::Union { .. } => WholeKind::Union,
+            ValueType::Optional { elem } if elem.json_object().is_some() => WholeKind::JsonObject,
             ValueType::Optional { elem } => {
                 matches!(**elem, ValueType::Union { .. }).then_some(WholeKind::Union)?
             }
+            ValueType::JsonObject(_) => WholeKind::JsonObject,
             ValueType::Record { .. } => (rewrites.records.contains_key(location)
                 && rewrites.whole_record(location).is_none())
             .then_some(WholeKind::Record)?,
@@ -38427,7 +38473,6 @@ fn whole_composed_copy(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
-            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => return None,
         };
         Some((to, kind))
@@ -38476,9 +38521,9 @@ fn whole_composed_copy(
     };
     if is_null_literal(&action.expr) {
         let ValueType::Optional { elem } = &to.ty else {
-            return Err(refused(
-                "a union that is never absent takes no `null`".into(),
-            ));
+            return Err(refused(format!(
+                "a {noun} that is never absent takes no `null`"
+            )));
         };
         let (Some(names), Some(spelling)) = (
             rewrites.composed.as_ref(),
@@ -38499,11 +38544,9 @@ fn whole_composed_copy(
         });
     }
     let Some((path, from)) = place else {
-        return Err(refused(
-            "a union is put into one whole from another value of the same union, by its \
-             name"
-                .into(),
-        ));
+        return Err(refused(format!(
+            "a {noun} is put into one whole from another value of its type, by its name"
+        )));
     };
     let (Some(names), Some(spelling)) = (
         rewrites.composed.as_ref(),

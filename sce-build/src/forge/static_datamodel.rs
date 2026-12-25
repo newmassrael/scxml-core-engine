@@ -27,6 +27,7 @@ use crate::model::{Action, Datamodel, DoneDataParam, Invoke, Param, SCXMLModel, 
 use crate::scxml_semantic::ScxmlSemanticError;
 
 mod graph;
+mod json_object;
 
 /// `ctx` with `facts` the subjects proven present where an expression of it is
 /// read (docs/adr/0055): `ctx` itself when they are the ones it holds, so a
@@ -486,6 +487,13 @@ pub fn check(
                 ) =>
             {
                 judge.optional_union_variable(&plain, var)?;
+                continue;
+            }
+            // Nothing in a document writes a JSON object of no schema, so a
+            // variable of one starts absent (docs/adr/0163, "Amendment
+            // (2026-12-25)", A1).
+            Some(ty) if ty.json_object().is_some() => {
+                judge.json_object_variable(&plain, var)?;
                 continue;
             }
             _ => {}
@@ -6763,6 +6771,13 @@ impl<'a> Judge<'a> {
             spelling,
             Expected::Hint(InferredType::Unknown),
         )?;
+        // A JSON object of no schema crosses as the object it is where the
+        // element carries JSON, and as no text (docs/adr/0163, "Amendment
+        // (2026-12-25)", A6).
+        self.json_object_crosses(ctx, param, element, carrier)?;
+        if ty == InferredType::JsonObject {
+            return Ok(());
+        }
         // A whole union crosses only as a field of an event schema's union, by
         // its name (docs/adr/0092, section 6.1 item 7), which no lowering
         // spells yet: one carried here is refused by its type, for every
@@ -6816,6 +6831,7 @@ impl<'a> Judge<'a> {
                             Ok(crate::forge::static_enum::Held::Optional(_))
                         ),
                         crate::forge::types::OptionalElem::Record => false,
+                        crate::forge::types::OptionalElem::JsonObject => true,
                         present => present.present().wire_param_slot().is_some(),
                     };
                     (!crosses).then(|| {
@@ -8048,6 +8064,12 @@ impl<'a> Judge<'a> {
                 if let Some(judged) = self.union_assign(ctx, action, state) {
                     return judged;
                 }
+                // A JSON object of no schema is taken whole from a place whose
+                // value fits by its three bounds (docs/adr/0163, "Amendment
+                // (2026-12-25)", A1).
+                if let Some(judged) = self.json_object_assign(ctx, action) {
+                    return judged;
+                }
                 // Nothing in an expression makes a record, so a whole record is
                 // assigned from one that exists, by its name: a record
                 // variable of its schema, or a loop's record item.
@@ -8356,7 +8378,10 @@ impl<'a> Judge<'a> {
                 for pair in &pairs {
                     let wire = WireParam::of_param(pair);
                     self.regexp_param(ctx, action, pair, &wire, state)?;
-                    if self.composed_param(ctx, action, &wire, state)? {
+                    self.json_object_crosses(ctx, &wire, "<send>", carrier)?;
+                    if self.json_object_param(ctx, action, &wire)?
+                        || self.composed_param(ctx, action, &wire, state)?
+                    {
                         continue;
                     }
                     self.wire_param(ctx, &wire, "<send>", carrier, state)?;

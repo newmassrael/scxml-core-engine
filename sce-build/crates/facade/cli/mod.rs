@@ -17581,9 +17581,9 @@ fn cmd_payload_schema(
     if let Err(e) = crate::forge::record_map::check(&parsed, base_dir, doc_label.diagnostic_label) {
         error_format.emit_forge_and_exit(&positions.authored(e));
     }
-    // A union whose case holds a record that holds a JSON object of no schema is
-    // refused where the case is written (docs/adr/0163, "Amendment
-    // (2026-12-25)", A1).
+    // A JSON object of no schema in a place that holds none has no payload
+    // schema (docs/adr/0163, "Amendment (2026-12-25)", A1): it is refused where
+    // the place is written.
     if let Err(e) =
         crate::forge::json_object_positions::check(&parsed, base_dir, doc_label.diagnostic_label)
     {

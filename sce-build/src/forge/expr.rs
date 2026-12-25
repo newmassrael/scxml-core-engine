@@ -79,6 +79,7 @@ pub type Refusal = Spanned<ExprError>;
 pub(crate) mod c_tree;
 pub(crate) mod cpp_tree;
 pub(crate) mod go_tree;
+pub(crate) mod json_object;
 pub(crate) mod kotlin_tree;
 pub(crate) mod reading;
 pub(crate) mod rust_tree;
@@ -1926,11 +1927,14 @@ fn reject_composed_operands(
                 .map(str::to_string);
             return Err(ExprError::UnsupportedConstruct {
                 construct: format!(
-                    "`{}`, a value of `{}`, as an operand (a list, a record or a union is read \
-                     through its fields, its elements, its length and its tag, and is taken \
-                     whole only into a variable whose type it fits or by a <foreach>)",
+                    "`{}`, a value of `{}`, as an operand ({})",
                     observed.as_deref().unwrap_or_default(),
-                    place.ty
+                    place.ty,
+                    json_object::read_as(&place.ty).unwrap_or(
+                        "a list, a record or a union is read through its fields, its elements, \
+                         its length and its tag, and is taken whole only into a variable whose \
+                         type it fits or by a <foreach>"
+                    )
                 ),
                 observed,
             }
@@ -1973,6 +1977,20 @@ fn reject_composed_operands(
         }
         ExprKind::Call { callee, args, .. } if is_len_builtin(callee, args) => {
             reject_composed_operands(&args[0], ctx, source, ReadThrough::Part)
+        }
+        // A JSON object of no schema is read through by `member`, whose name is
+        // a literal, and compared with another (docs/adr/0163, "Amendment
+        // (2026-12-25)", A3 and A6).
+        ExprKind::Call { callee, args, .. } if json_object::is_member_read(callee) => args
+            .iter()
+            .try_for_each(|arg| reject_composed_operands(arg, ctx, source, ReadThrough::Part)),
+        ExprKind::Binary {
+            op: BinOp::StrictEq | BinOp::StrictNeq,
+            left,
+            right,
+        } if json_object::compares_two(left, right) => {
+            reject_composed_operands(left, ctx, source, ReadThrough::Part)?;
+            reject_composed_operands(right, ctx, source, ReadThrough::Part)
         }
         // A map or a set is read through by `len` and `has`, and a key stands
         // where [`key_stands`] says (docs/adr/0108, D3).
@@ -5415,6 +5433,8 @@ fn reject_call_argument_mismatches(
         } else if is_regexp_made(callee) {
             judge_arguments(REGEXP_MADE, &REGEXP_MADE_PARAMS, callee, args, source)?;
             judge_regexp_made(callee, &args[0], ctx, source)?;
+        } else if json_object::is_member_read(callee) {
+            json_object::judge_member_read(callee, args, source)?;
         }
     }
     for (child, ctx) in expr_children(expr)
@@ -10380,6 +10400,13 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                     *call_fails = !regexp_made_of_a_literal(args);
                     InferredType::Str
                 }
+                // `member(v, 'name')` answers the text of one member of a JSON
+                // object of no schema, or no value (docs/adr/0163, "Amendment
+                // (2026-12-25)", A3).
+                None if json_object::is_member_read(callee) => {
+                    *call_params = json_object::MEMBER_PARAMS.to_vec();
+                    json_object::MEMBER_TEXT
+                }
                 // `matches(t, r)` and `search(t, r)` answer whether a text is in a
                 // regular language, whole or in part (docs/adr/0149, D1). Their
                 // parameters are recorded so the argument check judges them as it
@@ -11946,13 +11973,15 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// `nfc`, `is_nfc`, `nfkc`, `is_nfkc` and `is_stabilized` normalise a text and
 /// test it by the pinned Unicode data (docs/adr/0149, D5; docs/adr/0188),
 /// served on the same lane and refused by name on every other
-/// ([`NormalForm`]). Every
+/// ([`NormalForm`]). `member` reads one member of a JSON object of no schema
+/// (docs/adr/0163, "Amendment (2026-12-25)", A3), which only a lane that serves
+/// the type holds. Every
 /// other callable reaches a forge expression by being REGISTERED — a stateless
 /// cross-file import, an `<sce:helper>` declaration, or a stateful import's
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
 /// and saturating operations (docs/adr/0063) and `max` and `min` are the
 /// vocabulary too, but are never calls past the parser ([`total_operation`]).
-const EXPR_BUILTINS: [&str; 12] = [
+const EXPR_BUILTINS: [&str; 13] = [
     "len",
     "eq",
     "round",
@@ -11965,10 +11994,11 @@ const EXPR_BUILTINS: [&str; 12] = [
     "is_nfkc",
     "is_stabilized",
     REGEXP_MADE,
+    json_object::MEMBER_READ,
 ];
 
 /// Every name the forge expression vocabulary provides without the document
-/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the twelve builtins, the
+/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the thirteen builtins, the
 /// eight wrapping and saturating operations, and `max` and `min`. A call of
 /// one of them is the vocabulary's, whatever the document declares, so a
 /// callable the document declares under one of these names could never be
@@ -15983,13 +16013,15 @@ fn rust_element_by_reference(ty: InferredType) -> Option<RustElement> {
 
 /// Whether the present value of an optional value of type `ty` is read by
 /// reference where the build has proven it present, through the runtime's
-/// `proven_ref`: a record's and a list's, which are not `Copy` and stay with
-/// what holds them. Any other present value is read as it is
-/// ([`rust_optional::proven`]).
+/// `proven_ref`: a record's, a list's and a JSON object's of no schema, which are
+/// not `Copy` and stay with what holds them. Any other present value is read as it
+/// is ([`rust_optional::proven`]).
 fn rust_present_by_reference(ty: InferredType) -> bool {
     matches!(
         ty,
-        InferredType::Optional(OptionalElem::Record | OptionalElem::List(_))
+        InferredType::Optional(
+            OptionalElem::Record | OptionalElem::List(_) | OptionalElem::JsonObject
+        )
     )
 }
 
@@ -16353,6 +16385,9 @@ fn emit_rust_owned_optional(expr: &TypedExpr, expected: InferredType) -> Result<
 /// text or byte string is read borrowed ([`rust_optional::view`]), as a place
 /// that holds a present one is.
 fn rust_emit_node(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
+    if let Some(compared) = json_object::rust_equality(expr)? {
+        return Ok(compared);
+    }
     if let Some(form) = optional_form(expr) {
         return rust_optional_form(form, expr);
     }
@@ -16384,10 +16419,10 @@ fn rust_optional_form(form: OptionalForm<'_>, whole: &TypedExpr) -> Result<RustE
                 rust_optional::is_absent(view)
             }
         }
-        // A record and a list are read in place, through a borrow, and the field
-        // `.f`, the length or the element read is taken of it: neither is `Copy`,
-        // and `x.value` taken whole is no expression (docs/adr/0055, step 9;
-        // docs/adr/0086, section 6.1).
+        // A record, a list and a JSON object of no schema are read in place, through
+        // a borrow, and the field `.f`, the length, the element or the member read is
+        // taken of it: none is `Copy`, and `x.value` taken whole is no expression
+        // (docs/adr/0055, step 9; docs/adr/0086, section 6.1).
         OptionalForm::Proven { subject } if rust_present_by_reference(subject.ty) => {
             rust_optional::proven_ref_expr(read(subject)?)
         }
@@ -16754,6 +16789,9 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             }
             if let Some(form) = normal_form_of(callee) {
                 return rust_normal_form(form, args);
+            }
+            if json_object::is_member_read(callee) {
+                return json_object::rust_member_read(args);
             }
             let mut emitted_args = Vec::with_capacity(args.len());
             for (i, a) in args.iter().enumerate() {

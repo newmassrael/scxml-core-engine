@@ -2979,10 +2979,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — twenty-two names
+### §3.4.1 The forge expression vocabulary — twenty-three names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly twenty-two
+expression of a `datamodel="sce-static"` statechart) may call exactly twenty-three
 names without the document registering them:
 
 | Name | What it does |
@@ -2999,6 +2999,7 @@ names without the document registering them:
 | `is_nfkc(t)` | whether `t` is in NFKC, a `bool` |
 | `is_stabilized(t)` | whether no code point of `t` is unassigned at the pin, a noncharacter excepted, so that no later version normalises it otherwise, a `bool` (docs/adr/0188, D2) |
 | `regexp(t)` | the `string[N]` `t` made a value of `regexp[N]`, which fails `invalid-regexp` where `t` is no I-Regexp and `regexp-too-large` where its automaton has more states than `regexp_nfa_states` (docs/adr/0149, D3) |
+| `member(v, 'name')` | the canonical text of the member `name` at the first level of `v`, a value of `json_object[B, depth D, members K]`: an `optional<string[B]>`, absent where `v` has no such member, which never fails (docs/adr/0163, "Amendment (2026-12-25)", A3) |
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
 | `max(a, b)`, `min(a, b)` | the greater and the lesser of two values of the operands' one integer type, which is one of them (added 2026-11-29) |
@@ -3063,7 +3064,25 @@ anywhere else it is refused as `expression/unsupported-construct`. Rust and
 C11 hold the text within its operand's bound, so a text with no bound is
 refused there by name.
 
-The twenty-two are declared before any document. A call of one of them is the
+`member(v, 'name')` reads one member of a JSON object of no schema
+(docs/adr/0163, "Amendment (2026-12-25)", A3). `v` is a value of the type that
+is present: a payload's field, a variable's `.value` where a test proves it
+present, or a field of a record that holds one. `name` is a string literal,
+the member's name as it is and not as JSON spells it. An absent member is
+`null`, a member whose value is JSON's null is the text `null`, and any other
+is its canonical text, a string with its quotes, so the three stay apart and
+`member(v, 'state') === '"done"'` compares values, a number written `5.0`
+answering `5`. A call is no subject of a proof of presence
+(docs/adr/0055, section 3), so a document that reads the text on gives it to a
+variable of `optional<string[N]>`, which raises `error.execution` where the
+text is longer than `N`, or reads it by `??`. A name that is no literal is
+`expression/unsupported-construct`; a first argument of another type, or one
+that may be absent, `expression/type-mismatch`. Two values of the type are
+compared by `===` and `!==`, by what they say and whatever the bounds of each;
+no other operator takes one, and none compares one with a string. The lanes
+that serve the type serve the call (section 2.15).
+
+The twenty-three are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`
@@ -7972,11 +7991,32 @@ value itself the first, and `K` the members of every object it holds together.
   which stands where the union does. Every other place refuses the type by name, and
   every record that holds such a field there, as `generate/unsupported-feature` naming
   the place and the type: a list's own element, a map's value, a member of an inductive
-  document (a union that is one, and a union a member's field names, among them), a
-  module's parameter, the entry of a CBOR codec, the rule of a text codec, a test
-  template and a test port's message, a seam's types, a view's tables, parameters and
-  result, and an algorithm's parameters, locals and return. A map's or a set's key of
-  the type is `validation/map-key-type`, as every type that is no key is.
+  document (a union that is one, and a union a member's field names, among them), the
+  entry of a CBOR codec, the rule of a text codec, a test template and a test port's
+  message, a seam's types, a view's tables, parameters and result, and an algorithm's
+  parameters, locals and return. A map's or a set's key of the type is
+  `validation/map-key-type`, as every type that is no key is, and a test suite's module
+  parameter `validation/attribute-rule-violated`, as every type with no literal is.
+- **What a statechart does with one** (`datamodel="sce-static"`). Nothing in a document
+  writes a value, so a variable is `optional<json_object[...]>` with `expr="null"`;
+  any other is `scxml/static-datamodel-rule`. An `<assign>` and a `<param>` take one
+  whole, from a payload's field, a variable, a field of either or a loop's item, into a
+  place whose three bounds are each at least the value's, or `null` into an optional
+  place; a smaller bound is `expression/type-mismatch`, naming both types. `===` and
+  `!==` compare two, and `member(v, 'name')` reads one member (section 3.4.1).
+- **What a delivery and a `<sce:lift>` refuse, and in which order.** First an object that
+  nests past its `D` (`tooDeep` with the bound `D`, naming the container), then a text
+  that is no JSON, a name given twice in one object among them (`notJson`, naming the
+  whole text). Then the field, by the first of these its text holds: a value that is no
+  object (`wrongKind`), more members than `K` (`tooMany`), a canonical text past `B`
+  (`tooLong`), a U+0000 (`nulInText`) or a number whose exponent is past 999999999
+  either way (`outOfRange`).
+- **It crosses as the object it is.** A `<send>` through the SCXML event processor, a
+  `<donedata>`, a Mesh request and a saved state hold the object, never a string that
+  holds JSON; an entry of the event journal holds its canonical text, so one value is
+  one entry however it was spelled. A BasicHTTP `<send>`, the `<param>`s of an
+  `<invoke>` the host runs, the records `sce:request` and `sce:result` name and the
+  entry of an audit log refuse one by name.
 - **It has no literal**, so a field of the type a later revision adds is `optional` and
   reads absent from a delivery that lacks it; one that is not is
   `validation/attribute-rule-violated` at its `sce:since`.
@@ -7989,7 +8029,8 @@ value itself the first, and `K` the members of every object it holds together.
   TTCN-3 export and the surface a page is written against refuse a document that holds
   one, as `generate/unsupported-feature` naming the place, the type and the lanes that
   serve it. So does every backend a statechart of another data model than `sce-static`,
-  whose script engine holds a number as a double. No lane serves one yet.
+  whose script engine holds a number as a double. The Rust backend serves one, in a
+  machine with an allocator and in one without.
 
 **String variables.** `sce:type="string"` holds text, and declares the most
 UTF-8 **bytes** it ever holds with `sce:capacity`, a whole number of at least one

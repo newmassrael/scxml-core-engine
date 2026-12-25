@@ -529,7 +529,7 @@ pub const DECIMAL_BACKENDS: &[Language] = &[Language::Rust];
 /// [`crate::forge::json_object_lanes::refusal`]), naming the place, the type and
 /// the lanes listed here; so do the Interpreter and the TTCN-3 export, which are
 /// no [`Language`].
-pub const JSON_OBJECT_BACKENDS: &[Language] = &[];
+pub const JSON_OBJECT_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that open a machine with an open value, `<data sce:from="open">`
 /// (docs/adr/0206, D7): the lanes whose generated constructor takes the values

@@ -7900,10 +7900,15 @@ data,\n                    \"{}\",\n                    {},\n                   
             // another's: a payload that holds a list at its bound is made on the
             // stack once, where the event that carries it is lifted.
             lift_reads_data = true;
+            // docs/adr/0163, "Amendment (2026-12-25)", A4: the part of the data a
+            // JSON object of no schema stands in is held to the object's own
+            // depth before the data is read as JSON.
+            let depths =
+                crate::forge::static_lowering::json_object::rust_delivery_depths(model, event);
             lift_arms.push_str(&format!(
                 "            {machine_name}Event::{variant} => {{\n                \
 ::sce_rust_runtime::place::try_assign(payload, || {{\n                \
-{opened}let fields = ::sce_rust_runtime::event_payload::PayloadFields::{decode}?;\n                \
+{opened}{depths}let fields = ::sce_rust_runtime::event_payload::PayloadFields::{decode}?;\n                \
 ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(\
 {enum_name}::{variant}({struct_name} {{\n{lift_fields}                \
 }}))\n                }})?;\n            }}\n"
