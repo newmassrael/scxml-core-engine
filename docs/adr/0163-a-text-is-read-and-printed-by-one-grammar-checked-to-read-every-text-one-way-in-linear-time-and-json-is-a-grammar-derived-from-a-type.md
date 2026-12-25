@@ -23,6 +23,9 @@
 - Amended by: ADR 0208 (2026-12-08, accepted, built on Rust): "Decided while building step 6", items 6 and 7. The
   binder of a text codec's type is printed once, in the codec's unit, with the entry point `read` a host calls; a
   lift's statement calls that `read` in a workspace the unit sizes, and the machine declares no binder.
+- Draft amendment (2026-12-25, awaiting the reading of the consumer who asked for it; not accepted, nothing of it
+  built): "Amendment (2026-12-25, draft)", before "Sources": beside D11's raw place, a type for a JSON value of unknown
+  shape that a document compares and reads one member of.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A
@@ -796,6 +799,9 @@ This amends ADR 0108 D7 and decides its Open question 1 for the text encodings.
   order, and a record's in its codec's `sce:member-order`.
 
 ### D11. A value of unknown type is held as its text, and a string may hold another codec's text
+
+*A draft amendment of 2026-12-25, below before "Sources" and awaiting its consumer's reading, adds a type for a JSON
+value a document compares and reads one member of. It leaves the raw place of this section as it is.*
 
 - **A raw place.** A JSON or JSON5 codec may name places whose value its type does not state, `<sce:raw at="..."/>`,
   each a field of `string[B]` (`grammar/raw-type` otherwise). `at` is an RFC 6901 pointer into the type, in which `*`
@@ -1765,6 +1771,336 @@ of the codec's imports declare, beside `read`, the entry point a host calls; the
 `workspace_bytes(N)` at the text's bound and its steps the plan's depth), calls the unit's `read`, and makes the value
 read the machine's before it replaces the location. What item 6 states of the blank value, of the location replaced
 only where the read succeeds, and of no heap, and what item 7 states of each site's steps, stand.
+
+## Amendment (2026-12-25, draft): a JSON value of unknown shape is a value of a type of its own, held as canonical text
+
+- Status: a draft that awaits the reading of the consumer who asked for it. It is not accepted, nothing of it is built,
+  and no test or proof of it has been run. Its building was approved on 2026-12-25, after ADR 0238 and before ADR 0162's
+  remaining steps; what the consumer has to confirm first is listed at its end.
+- What was asked for: a field of an event whose value is a JSON object of a shape the document does not know, held
+  within bounds the field states (in the case at hand 16384 bytes, a depth of 4 and 64 keys); two values equal when they
+  say the same thing, a number by its exact decimal value and an object without regard to the order of its members; one
+  member at the first level readable by the document; the value itself on the wire, not a string that holds JSON; and
+  the same value out of the journal and a saved state that went in.
+
+D11 does not serve this. Its raw place is a place of a JSON codec and not a field of an event, its type is `string[B]`,
+which every wire writes as a JSON string, its text keeps the spelling it arrived in, so `1` and `1.0` are two values
+there, and it says that nothing walks the text before a type reads it. All four hold for what D11 is for, a text carried
+until its type is known, and D11 stays as it is. What is asked for is a value a document compares, so it needs what D11
+avoided: a type.
+
+### A1. The type
+
+`json_object[B, depth D, keys K]` is a new constructor of the one type grammar (ADR 0086 section 1.1), its bracket
+written as ADR 0164 D3 writes a second bound. Each bound is a number or `name=N`, moved by `--limit`:
+
+```xml
+<data id="extra" sce:direction="in"
+      sce:type="json_object[extra_text=16384, depth extra_depth=4, keys extra_keys=64]"/>
+```
+
+A value of it is a JSON object (RFC 8259) of at most `B` bytes of canonical text (A2), at most `D` levels and at most
+`K` members, each counted as A4 says. It is held as its canonical text and nothing else, in a type of its own that only
+the one reader of A4 makes, as a value of `regexp[N]` is a text only its check makes (ADR 0149 D3).
+
+- **All three bounds are required.** `B` is the storage, `D` the stack of a reader and `K` its table of members, and a
+  build with no heap sizes each. A bracket that lacks one, a depth of 0, or a `B` below 2 (the bytes of `{}`) is
+  `validation/attribute-rule-violated`, judged again after `--limit`.
+- **Where it stands at first:** a field of an event schema, a variable of a statechart, and `optional` of either. A
+  record that holds such a field may itself be a field, a variable, an `optional` or an element of a list. Every other
+  place refuses the type by name until one is asked for: a list's own element, a map's or a set's key or value, a member
+  of an inductive type, a module's parameter, the entry of a CBOR codec, a place of a text codec, a grammar's token, and
+  an algorithm's parameters, locals and return, with every record that holds such a field there.
+- **It has no default.** Nothing in a document writes one (A7), so a variable that starts with no value is
+  `optional<json_object[...]>` with `expr="null"`, as a variable of a union is (ADR 0092, amendment of 2026-11-07), and
+  a field a later revision adds is `optional`, the one kind that needs no `sce:default`.
+- **Assigning.** A value fits a place whose three bounds are each at least its own. A place with a smaller bound is
+  refused when the document is read (`expression/type-mismatch`), so no store of one can fail.
+
+Not chosen: the bounds beside a `string[B]` as attributes of the field. A bound is part of a type here (ADR 0086 section
+1), and a `string[B]` would be written as a string by the wire, the journal and the saved state alike. Nor a type of any
+JSON value: the root asked for is an object, and a member read (A3) has a meaning only there.
+
+### A2. The canonical text
+
+One value has one text, and two values are equal exactly when their texts are the same bytes.
+
+- **White space:** none (RFC 8785 section 3.2.1).
+- **Objects:** the members in ascending order of their names by code point, which is the order of their UTF-8 bytes, at
+  every depth: `ARCHITECTURE.md` "JSON Object Key Order". The names are compared as read, after their escapes, not as
+  written. **Arrays:** in the order read. An array is a sequence and is never sorted.
+- **Texts and names:** the one spelling of `ARCHITECTURE.md` "JSON Text", which is also RFC 8785 section 3.2.2.2's:
+  `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, any other character below U+0020 as `\u00xx` in lowercase, and every other
+  character as itself, so `\/` and `\u0061` are read and never written. No text is normalised: U+00E9 and U+0065 U+0301
+  are two texts, as they are on every reader today (ADR 0149).
+- **Numbers:** the exact decimal value, never through a double. The digits are those of the value with no leading and no
+  trailing zero, all of them, placed as `ARCHITECTURE.md` "JSON Number Text" places a float's digits: plain notation
+  where 1e-6 <= |x| < 1e21, `d[.ddd]e+n` or `d[.ddd]e-n` elsewhere. Zero is `0` and has no sign.
+
+  | Read | Written | |
+  |---|---|---|
+  | `1`, `1.0`, `1e0`, `10e-1` | `1` | one value |
+  | `-0`, `0.0`, `-0e5` | `0` | a decimal value has one zero, as in ADR 0162; a float's zero keeps its sign in D8, and this is no float |
+  | `1E400`, `10e399` | `1e+400` | past every double |
+  | `9007199254740993` | `9007199254740993` | 2^53 + 1, which no double holds |
+  | `1e20` | `100000000000000000000` | the text may be longer than what was read |
+  | `0.0000001` | `1e-7` | |
+
+- **The exponent has a limit.** A number whose written exponent (the `n` above, before the choice of notation) is past
+  999999999 either way is refused. RFC 8259 section 9 lets a reader set the range it takes. With this one every reader
+  holds an exponent in 32 bits. It is judged on the value and not on the spelling, so `0.1e1000000000` is accepted,
+  `10e999999999` refused, and a zero of any exponent is `0`.
+
+**RFC 8785.** It fits for white space, texts, arrays, literals, the UTF-8 output and the refusal of a repeated name
+(section 3.1). It does not fit in two places. Section 3.2.2.3 writes a number as the shortest text of an IEEE double, so
+`9007199254740993` and `9007199254740992` become one text, and `1E400` has none. Section 3.2.3 orders names by UTF-16
+code units, which puts U+1F600 before U+FF5E, where every writer of this repository puts it after. For an object whose
+numbers are each written with the shortest digits of a double, and whose names hold no character past U+FFFF, the two
+texts are the same bytes. "Alternatives rejected" gives a third reason against RFC 8785, that it writes a negative zero
+as `0`: here that is what is wanted, and the first and third of its reasons are the ones that hold. The runtimes' RFC
+8785 writers (`json::write_canonical` on Rust, and its siblings) stay what they are, the form of the test log and the
+trace. The text of this type is another text and gets another name in code.
+
+### A3. One member read
+
+`member(v, 'name')` joins the closed vocabulary of `docs/SCE_ACCEPTED_SUBSET.md` section 3.4.1 as its twenty-third name.
+`v` is a value of `json_object[B, ...]` and the name is a string literal. Its type is `optional<string[B]>`, and it is
+the canonical text of the member of that name at the first level of the value. It never fails and raises nothing.
+
+| The member | `member(v, 'due')` | The guard that tells it |
+|---|---|---|
+| absent | `null` | `member(v, 'due') === null` |
+| present, JSON `null` | the text `null` | `member(v, 'due') === 'null'` |
+| present, anything else | its canonical text | `member(v, 'due') !== null && member(v, 'due') !== 'null'` |
+
+The three stay apart because the text of a JSON string has its quotes: the string "null" reads as `"null"`, six
+characters. Since the text is canonical, comparing it with a literal compares values: `member(v, 'state') === '"done"'`,
+and `member(v, 'count') === '5'` for `5`, `5.0` and `5e0` alike.
+
+```xml
+<data id="due" sce:type="optional&lt;string[due_text=64]&gt;" expr="null"/>
+...
+<transition event="item.changed" cond="member(_event.data.extra, 'due') === null"> <!-- not said --> </transition>
+<transition event="item.changed" cond="member(_event.data.extra, 'due') === 'null'"> <!-- cleared --> </transition>
+<transition event="item.changed">                                                     <!-- said -->
+  <assign location="due" expr="member(_event.data.extra, 'due')"/>
+</transition>
+```
+
+To use the text beyond a comparison, a document assigns it to a variable and tests that, since a call is no subject of a
+proof of presence (ADR 0055 section 3). A text past the variable's own bound fails there as any store does,
+`error.execution` with nothing written. An object read so is then read by its schema where the document knows one:
+`<sce:lift text="due" schema="Due" .../>`, which reads a `string[N]` on every lane already.
+
+The type each lane has for it is the one ADR 0055 gives an optional text, so nothing new crosses to a host:
+
+| Lane | Absent | Present |
+|---|---|---|
+| Rust | `None` | `Some(text)` |
+| Kotlin | `null` | the `String` |
+| C++ | `std::nullopt` | the text in a `std::optional` |
+| Go | `optional.None[T]()` | `optional.Some(text)` |
+| Python | `None` | the `str` |
+| Swift | `nil` | the `String` |
+| C11 | `sce_optional_<elem>_none()` | `sce_optional_<elem>_some(text)` |
+
+Only the Rust row is built at first (A5); the others say what a lane has to answer when it joins.
+
+Not chosen: `has(v, k)` with `v[k]`, the form of a map (ADR 0108). The indexed read fails where the name is absent, and
+a JSON null would need a third form. Nor an enum of three cases beside the text: the optional already tells absent from
+present, and the text tells null from the rest.
+
+### A4. The bounds, and what refuses
+
+**One reader makes every value**, on every way in: a delivery, a `<sce:lift>`, a restored state, a journal entry and a
+host's call. It walks the text of the field once, with an explicit stack and no recursion, writes the canonical text,
+and gives the value or one refusal. Its work is linear in the text it reads, but for putting the members in order, which
+takes on the order of `K log K` comparisons of names. No part of a refused value reaches the machine: a delivery is
+refused whole and raises `error.execution`, and a lift leaves its location as it was and writes the refusal record (ADR
+0087 section 2).
+
+No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_code.scxml` already declares:
+
+| What the text holds | Code | `bound` | What is counted |
+|---|---|---|---|
+| more canonical text than `B` | `tooLong` (9) | `B` | UTF-8 bytes of the canonical text; exactly `B` is accepted |
+| a container below level `D` | `tooDeep` (3) | `D` | the field's own object is level 1, and each object or array inside another adds one |
+| more members than `K` | `tooMany` (10) | `K` | the members of every object of the value, at every depth, together; the elements of an array are not counted |
+| a name twice in one object, compared after its escapes | `notJson` (1) | none | |
+| half of a UTF-16 pair | `notJson` (1) | none | |
+| U+0000 in a text or a name | `nulInText` (13) | none | as D11 and every reader of a text have it |
+| a number past the limit of the exponent | `outOfRange` (8) | none | |
+| a JSON value that is not an object | `wrongKind` (6) | none | a string that holds the text of an object is a string |
+| `null`, where the field is not optional | `nullNotOptional` (5) | none | |
+
+- **The bytes are those of the canonical text and not of what arrived.** The type bounds what it holds, and one value is
+  then accepted or refused whatever its sender's spacing. So a longer text with spaces may fit, and `1e20` counts 21
+  bytes. How long a delivery may be before it is read stays the host's bound, as today.
+- **The place a refusal names** is the field, since no name below it is one the schema declares and `path` is bounded.
+  The exception is `tooDeep`, which names the container, cut at a whole token, as it does everywhere (ADR 0087 section
+  2.4).
+- **When each is judged.** The depth comes first, over the brackets alone, before the text is parsed. A lift does this
+  already for its whole record. A delivery applies no depth bound today and the Rust parser descends by recursion, so
+  for a schema with such a field the scan is made of the field's part of a delivery too, or the bound would be judged
+  after the stack was spent. Then the text is held to JSON as a whole, as ADR 0087 section 2.1 item 5 orders it. Then
+  the field's own refusals come in the order of its text. The canonical length only grows as the text is read, whatever
+  order the members end up in, so the token that passes a bound is a fact of the text and not of the reader.
+- **With no heap** the value is held in `B` bytes of its own, the fixed storage ADR 0086 section 16.3 gives a text on a
+  machine of class `mcu` (it grows on one of class `ap`, never past `B`), and the reader takes a workspace its caller
+  lends, of a size the three bounds fix, as `Workspace` is (ADR 0208): a second buffer of `B` bytes through which
+  members are put in order, `D` frames and `K` spans. Nothing grows and nothing is cut. A Rust machine built `--no-std`
+  reads no event data as JSON text, so its host makes the value by this reader and raises the event with it. A device
+  pays `B` bytes for each variable and each waiting event that holds one. The measure of ADR 0086 section 16.11 counts
+  them, so a payload past the stack is refused when the machine is generated, and every bound moves by `--limit`.
+- **One text, one refusal.** The reader alone, handed only the field's text, answers the first rule the text breaks in
+  the text's order, and for one name or value that breaks two, what it holds before what it adds to a count; a delivery
+  or a lift puts the depth and then JSON as a whole first. A text that breaks two rules may so be refused under two
+  codes on the two ways in, until Rust's lift reads through D8's binder and both take the least offset (D13). It is
+  refused on both.
+
+### A5. Lanes
+
+- **Rust carries it first**, native, on `wasm32-unknown-unknown`, and `no_std` with no heap as A4 says: the owner's
+  scope rule builds a facility on the lanes a consumer needs, Rust by default.
+- **Kotlin, Python, Go, Swift, C++ and C11**, the Interpreter, and the TTCN-3 export refuse a document that holds the
+  type, by name: `generate/unsupported-feature`, naming the place, the type and the lanes that serve it, from one table
+  beside `DECIMAL_BACKENDS` (`sce-build/src/forge/codegen_matrix.rs`). A lane joins that table in the change that lands
+  its reader and its run of A8's table, and in no other.
+- **The Interpreter** could not carry it by reading what it holds: its event data is a value of the script engine, whose
+  numbers are doubles. It joins only with a reader over the text.
+- **The surface a page is written against** (ADR 0117 D7) refuses it by name for the same reason: a page's numbers are
+  doubles, so an object a page read and wrote back would be another value.
+- **A schema handed to a model** (ADR 0087 section 1). The JSON Schema of the type is `{"type":"object"}` with
+  `x-sce-max-bytes`, `x-sce-max-depth` and `x-sce-max-keys` beside it, which a reader enforces and a validator does not,
+  as ADR 0164 D4 has it for a count of nodes. A GBNF grammar cannot count members or bytes across a nested value, so a
+  position that needs the exact grammar refuses the type by name.
+- **The formal model** (ADR 0156 D17) refuses a document that holds one, `formal/no-translation`, by an arm of its table
+  beside `Construct::Decimal`, until a value of the type has a translation.
+
+### A6. What is compared, and what is kept
+
+- **Guards.** `===` and `!==` between two values of the type compare the bytes of the canonical texts, whatever the
+  bounds of each. A composed value is not compared today (`expression/unsupported-construct`, ADR 0086 section 6.1, ADR
+  0092 section 5); this one is held as one text, so its comparison is a text's. `optional` of the type compares as ADR
+  0055 has it. There is no `<`, and no comparison with a string.
+- **The wire** carries the value itself: a JSON object in the event's data, in its canonical text where SCE writes it
+  and in any spelling where SCE reads it. The runtime's JSON reader on Rust keeps each number in the spelling it was
+  written in, so nothing in the runtime rounds one before the reader of A4 has it.
+- **The journal** (ADR 0114 D1). An entry is the deterministic CBOR of its record, and the field is a CBOR text string
+  of the canonical text. Two equal values then make the same bytes, so what ADR 0243 D3 draws from them holds for
+  values: where a source states no version, an item pulled again with `1.0` where `1` stood, or with its members in
+  another order, is a repeat and no new entry. The value as CBOR maps and numbers was rejected for D11 and is rejected
+  here for its reason: the conversion chooses a type for each number. The JSON a document reads an entry as holds the
+  object itself.
+- **A saved state** holds the object itself, as the wire does, and a restore reads it by A4's reader: the same value,
+  and the same bytes when it is saved again. The schema of a saved state already admits an object as a variable's value,
+  so its format stays 5. The shape names the type and its three bounds. A larger bound is a widening, which a migration
+  needs no element for, and a value past a smaller one is refused when it is restored.
+- **What SCE does not keep** is the spelling. `1.0` goes in and `1` comes out of a send, an entry and a state.
+- **Three places on Rust are outside this at first**, and refuse the type by name: the entry of an audit append, whose
+  redaction reads JSON by a library that holds a fraction as a double (`backends/rust/host-features/src/audit.rs`) and
+  whose bound is 4096 bytes; the records of a host-run invocation (`sce:request`, `sce:result`), whose request is text
+  alone; and a BasicHTTP send, which is text alone too.
+
+### A7. What is out
+
+Reading below the first level: a document that knows the shape of a member lifts the member's text by its schema (A3).
+Writing or removing a member. Building a value in a document, by a literal or from parts: a value comes whole from an
+event, a variable or a restored state. The names or the number of the members. A member's number, text or truth value as
+a typed value: a document compares its text. The whole value as a `string`. An order between two values, and one as the
+key of a map. A name for `member` computed when the machine runs. Each may be added later without changing a value, a
+byte or a refusal stated here.
+
+### A8. The tests that would hold it
+
+One table, `tests/json_text/json_object.json`, written by hand and read by a lane in the change that joins it: Rust's at
+first, in its delivery, its lift and its reader alone, with a heap and without. It is not a part of
+`payload_refusal.json`, which every lane reads today. Each case gives the three bounds, a text, and its canonical text
+or its refusal (code, pointer, bound). **Both texts are strings of the table**, not JSON values in it, because the
+readers of these files take a number through a double or refuse it, so `1E400` written as a number would test the file's
+reader.
+
+| Case | Answer | What gets it wrong |
+|---|---|---|
+| names U+1F600, then U+FF5E | U+FF5E first | an order by UTF-16 unit |
+| `{"#":1,"\"":2}` | `{"\"":2,"#":1}` | an order of the names as written, with their escapes |
+| `{"b":[2,1],"a":{"d":1,"c":2}}` | `{"a":{"c":2,"d":1},"b":[2,1]}` | sorting the first level only, or sorting an array |
+| `9007199254740993` and `9007199254740992` | two values | a number through a double |
+| `0.1` and `0.1000000000000000055511151231257827` | two values | the same, on a fraction |
+| `1E400` and `10e399` | both `1e+400` | a double's infinity, or a comparison of spellings |
+| `1`, `1.0`, `1e0`; `-0`, `0.0` | `1`; `0` | the spelling kept, as D11 keeps it |
+| `1e20`, `1e21`, `0.000001`, `0.0000001` | `100000000000000000000`, `1e+21`, `0.000001`, `1e-7` | a notation chosen one place off |
+| `0.1e1000000000`; `10e999999999`; `1e18446744073709551617` | `1e+999999999`; `outOfRange`; `outOfRange` | the limit judged on the spelling; an exponent that wraps at 2^64 and reads as 1 |
+| `{"a":1,"\u0061":2}` | `notJson` | names compared before their escapes are read |
+| `{"a":{"x":1},"b":{"x":1}}` | accepted | one set of names for the whole value |
+| depth 4: `{"a":{"b":{"c":{}}}}`, `{"a":[[[]]]}`, and each one level deeper | accepted; `tooDeep`, 4 | arrays not counted, or a count from 0 |
+| depth 4: `{"a":"[[[[["}` | accepted | brackets counted inside a text |
+| keys 3: `{"a":{"b":1},"c":2}`; `{"a":{"b":1},"c":{"d":2}}` | accepted; `tooMany`, 3 | the first level counted alone, or each object by itself |
+| keys 1: `{"a":[1,2,3]}` | accepted | elements counted |
+| `{"a":1e20}`, whose canonical text is 27 bytes, at 27 and at 26 | accepted; `tooLong`, 26 | the bytes that arrived counted, which are 10 |
+| `{ "a" : 1 }` at 7 | accepted | the same, the other way |
+| `{"a":"\u0000"}`, `{"\u0000":1}` | `nulInText` | a name not checked |
+| the field given `"{}"`; `[]`; `null` | `wrongKind`; `wrongKind`; `nullNotOptional` | JSON inside a string taken for the value |
+
+Beside the table:
+
+- **The bounds asked for, at size:** a value of exactly 16384 canonical bytes and one of 16385, 64 members spread over
+  nested objects and 65, a depth of 4 and of 5.
+- **The three cases of a member**, in a scenario: `{}`, `{"x":null}`, `{"x":"null"}`, `{"x":{"b":1,"a":2}}`,
+  `{"y":{"x":1}}` (absent: a search of the text finds the inner one) and `{"\u0078":1}` (present).
+- **Equality of values, not of spellings:** two events that spell one value differently take the guard `===` to true,
+  make the same entry bytes, and as two pulls of one item make one entry. A value read from the journal, and one saved
+  and restored, is the bytes that went in.
+- **A generated test** on Rust, seeded, against a reference that holds each number as an exact fraction: a value written
+  in random orders, spacings, escapes and exponents reads as one text; that text reads as itself; and two values have
+  one text exactly when the reference calls them equal.
+- **Every refusal by name:** each lane and each reader of A5, each place of A1, and the three of A6.
+
+A lane that joins later runs the whole table and the scenario, so A5's list says what is owed and no lane answers
+otherwise in silence.
+
+### A9. What it would amend, once accepted
+
+This record: D11 (its sentence that no constructor is added, true of the raw place and not of this type), "Alternatives
+rejected" (the entry on an untyped tree: this type hands out no tree, only the text of one member) and Open question 6.
+Beyond it: ADR 0086 sections 1.1 and 2.1 (the constructor and its sizes: at most `B` bytes of JSON, and `B` and a CBOR
+head), ADR 0087 sections 1, 2.1 and 2.3 (a row of the schema's table; the depth scan of such a field in a delivery; the
+classes `tooLong`, `tooMany` and `outOfRange` said of a JSON value), ADR 0063 section 4 (the vocabulary), ADR 0092's
+census of the constructors, ADR 0101 (a row of its forms), `docs/SCE_ACCEPTED_SUBSET.md` sections 2.15 and 3.4.1, and
+`ARCHITECTURE.md` "JSON Number Text" (a writer of exact decimals beside the writers of floats). No diagnostic code and
+no refusal code is added.
+
+### For the consumer to confirm
+
+The draft assumes each of these. The ones marked (open) are choices this repository gave no answer to.
+
+1. **"Unchanged" means the value, not its spelling**: `1.0` comes back as `1`, and members in the order of their names.
+2. **The 16384 bytes** are of the canonical text in UTF-8, and exactly 16384 is accepted. A sender may have sent more
+   (spaces) or fewer (`1e20`).
+3. **The depth of 4** counts the field's own object as the first level, and arrays as well as objects.
+4. **The 64 keys** are the members of all the objects at every depth together, 64 accepted, and an array's elements are
+   not keys.
+5. (open) **An exponent past 999999999** either way is refused. Is any number of yours outside that?
+6. **`-0` equals `0`**, and is written `0`.
+7. **U+0000** in any text or name refuses the value, as it does in every text of an event today.
+8. **A member is read as text**: a JSON null as `null`, a JSON string with its quotes, a number as its canonical digits.
+   A document compares it or lifts an object by a schema; it gets no typed number or text from it.
+9. (open) **The member's name is written in the document**, not computed. Several calls may read several members, one
+   each.
+10. **The field itself, if `optional`**, is absent both when it is left out and when it is `null` (ADR 0055). The three
+    cases are told apart inside the value only.
+11. **Rust alone** at first, on an event, a pulled change, a journal entry and a saved state. Is one of these needed as
+    well: another lane, the Interpreter, a page, a model's answer, an audit entry, or the request or the completion of
+    an invocation the host runs?
+12. **A page of the journal** is at most 65536 bytes (`journal_page_bytes`), so it holds at most three entries of the
+    full size, and a read that asks for more of them fails as `too_large`: the reader asks for fewer or the bound is
+    raised.
+13. **The systems on either side**: one that reads the JSON through doubles and writes it back changes a number like
+    `9007199254740993`, and the change is then a change.
+14. (open) **The names** `json_object`, `keys` and `member`.
+
+RFC 8259 and RFC 8785 are cited from the texts as known and were not read again for this draft; the sections named are
+to be checked against them before it is accepted.
 
 ## Sources
 
