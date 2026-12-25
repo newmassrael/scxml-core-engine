@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# An endpoint another system's provisioning client writes accounts and groups
+# into by SCIM 2.0 (docs/adr/0238, step 8): the library's machine
+# `sce:std/scim/provider.scxml`, whose one session is the whole directory, and
+# each change it is told of an entry of the stream `directory`. This file and
+# the bounds of the build (limits.json, which every generation of a run is given
+# as `--limits`) are all there is of it.
+#
+# The session stays in memory for a whole run, so that it is loaded once in the
+# life of a server and a write that a scenario counts is one a request made. A
+# lease lasts longer than a run, so that no live session spends a write on
+# renewing it; a server started again takes its lease over at once, under the
+# same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      provider:
+        source: sce:std/scim/provider.scxml
+        sessions: { key_from: none, idle_ms: 600000 }
+        config:
+          address: "https://people.example/scim/v2"
+          issuer: "https://login.example/tenant"
+          subject: external_id
+          group_key: external_id
+        bindings:
+          "#requester": { transport: http_api, listen: "127.0.0.1:9441", path: /scim/v2, authenticator: bearer, rate: none }
+    servers:
+      provisioning:
+        machines: [provider]
+        lease: { ttl_ms: 1800000, renew_every_ms: 900000 }
+        store: clear
+        stop_within_ms: 20000
+streams:
+  directory:
+    schemas:
+      - sce:std/directory/person_changed.scxml
+      - sce:std/directory/person_removed.scxml
+      - sce:std/directory/group_changed.scxml
+      - sce:std/directory/group_removed.scxml
+      - sce:std/directory/member_added.scxml
+      - sce:std/directory/member_removed.scxml
+    inbound: provider

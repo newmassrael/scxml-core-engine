@@ -8,7 +8,8 @@
 #   entry of a `servers:` in a deployment of tests/server/deployments, its
 #   composition root with every module the root names, in a directory of its
 #   own. A deployment is a directory named as its one server; the one that
-#   declares two servers has a rule that lists them;
+#   declares two servers has a rule that lists them, and so has the one that is
+#   built with bounds of its own;
 # - the machines its in-process scenarios build pools of: the two versions of
 #   the document a server is upgraded between in place
 #   (tests/server/documents/server_upgrade_1.scxml and
@@ -35,8 +36,16 @@ keep = ["*.rs"]
 
 # A deployment of one server, which its directory is named as.
 [[generation]]
-each = { directories = "tests/server/deployments/*", as = "server", except = ["journal"] }
+each = { directories = "tests/server/deployments/*", as = "server", except = ["journal", "provisioning"] }
 arguments = ["orchestrate", "--deploy", "tests/server/deployments/{server}/deploy.yaml", "--server", "{server}", "-l", "rust", "-o", "{out}"]
+place = "tests/server/src/servers/{server}"
+keep = ["*.rs", "*.config.json", "*.config.schema.json"]
+
+# The deployment whose bounds are its build's and not its documents': small
+# ones, which a scenario reaches.
+[[generation]]
+each = { list = ["provisioning"], as = "server" }
+arguments = ["orchestrate", "--deploy", "tests/server/deployments/{server}/deploy.yaml", "--server", "{server}", "--limits", "tests/server/deployments/{server}/limits.json", "-l", "rust", "-o", "{out}"]
 place = "tests/server/src/servers/{server}"
 keep = ["*.rs", "*.config.json", "*.config.schema.json"]
 

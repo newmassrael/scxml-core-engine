@@ -43,7 +43,8 @@ impl Answer {
 
 impl Api {
     /// Ask `request`, a method and a target (`GET /register/items/a`), with `headers` beside the
-    /// client's own, and `body`, a JSON text, or none where it is empty.
+    /// client's own, and `body`, or none where it is empty: a JSON text, unless `headers` say a
+    /// `content-type` of their own. Their names are written in lower case.
     ///
     /// An error is an exchange that ended with no whole answer: a client that has one does not know
     /// whether its request was carried out.
@@ -54,7 +55,8 @@ impl Api {
         if let Some(token) = &self.token {
             text.push_str(&format!("authorization: Bearer {token}\r\n"));
         }
-        if !body.is_empty() {
+        let typed = headers.iter().any(|(name, _)| *name == "content-type");
+        if !body.is_empty() && !typed {
             text.push_str("content-type: application/json\r\n");
         }
         for (name, value) in headers {
