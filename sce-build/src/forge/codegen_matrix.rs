@@ -564,6 +564,17 @@ pub const TEST_PROFILE_UNION_BACKENDS: &[Language] = &[
 /// of the landing (docs/adr/0102, Landing order, steps 5 and 6).
 pub const CODEC_MESSAGE_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that generate a test configuration one of whose maps hands the
+/// system adapter a value (docs/adr/0247, D12): the tables hold what each
+/// system port is mapped with, a literal the configuration fixes or a module
+/// parameter of the suite, and the runtime gives the maker of the port's
+/// adapter the values of the test case it makes one for. A backend joins this
+/// list in the change that lands both, and in no other change. A backend not
+/// listed refuses such a configuration by name (`generate/unsupported-feature`):
+/// tables that left the values out would start an adapter that was told
+/// nothing.
+pub const MAP_PARAMETER_BACKENDS: &[Language] = &[];
+
 /// The backends that lower an algorithm over a union (docs/adr/0092, Landing
 /// order step 5): a parameter, a local and a return of `union:U`, each the
 /// type the union's own unit declares, its tag and its cases' fields read where

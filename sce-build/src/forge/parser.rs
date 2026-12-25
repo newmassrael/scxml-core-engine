@@ -2494,6 +2494,48 @@ fn read_profile_type(
         .map_err(|refusal| type_rule_refusal(node, doc_name, element, attr, text, &refusal))
 }
 
+/// The type the `type` of `element`, `node`, names of a value a document
+/// gives a test as a literal: one a literal is written for
+/// ([`crate::forge::test_profile::literal_of`]) and an optional's absence is
+/// not part of. `why` says which literal it is of, as the refusal of any other
+/// type ends (docs/SCE_TEST_PROFILE.md §11.8).
+fn read_given_type(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    why: &str,
+) -> Result<ValueType, Located<ForgeError>> {
+    use crate::forge::value_type::TypeOf;
+    let text = require_attr(node, "type", element, doc_name)?;
+    let ty = read_profile_type(node, doc_name, element, "type", &text)?;
+    let given = match &ty {
+        TypeOf::Scalar(scalar) => !scalar.is_float(),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } => true,
+        TypeOf::Optional { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. } => false,
+    };
+    if given {
+        return Ok(ty);
+    }
+    Err(located(
+        node,
+        doc_name,
+        ValidationError::AttributeRuleViolated {
+            element: element.to_string(),
+            attr: "type".into(),
+            value: text,
+            rule: format!("an integer, `bool`, `enum:`, `string[N]` or `bytes[N]` type: {why}"),
+        },
+    ))
+}
+
 /// The `max-size` of the `<sce:message>` `node`, whose `type` is `schema`:
 /// the bound of the octets message type (docs/adr/0102, amendment of
 /// 2026-12-23), which it requires, a positive integer; and none on any other
@@ -2584,10 +2626,13 @@ fn refuse_octets_beside_a_decoded_codec(
 /// §11.3): one `<sce:message type direction>` per message, `type` an
 /// imported event schema or codec (docs/adr/0102, section 1.1), or the octets
 /// message type with its `max-size` (amendment of 2026-12-23), and
-/// `direction` one of `in`, `out`, `inout`. A port type of no message, one
-/// type listed twice, and the octets message type on the `in` list beside a
-/// codec message type are refused here; two types with one event name need the
-/// schemas and the record views, and are asked where the imports are read.
+/// `direction` one of `in`, `out`, `inout`; and one `<sce:map-parameter id
+/// type>` per value the system adapter is handed with a system port of the type
+/// (docs/adr/0247, D12). A port type of no message, one type listed twice, the
+/// octets message type on the `in` list beside a codec message type, one map
+/// parameter declared twice and one of a type no literal is written for are
+/// refused here; two types with one event name need the schemas and the record
+/// views, and are asked where the imports are read.
 fn parse_test_port_type(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -2650,9 +2695,37 @@ fn parse_test_port_type(
             },
         ));
     }
+    let mut map_parameters: Vec<TestMapParameter> = Vec::new();
+    for node in sce_children(root, "map-parameter") {
+        let id = required_name(&node, doc, "<sce:map-parameter>", "id")?;
+        if map_parameters.iter().any(|p| p.id == id) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "map parameter".into(),
+                    id,
+                },
+            ));
+        }
+        let parameter_type = read_given_type(
+            &node,
+            doc,
+            &format!("<sce:map-parameter id=\"{id}\">"),
+            "a map gives the parameter a literal or the value of a module parameter \
+             (docs/SCE_TEST_PROFILE.md §11.3)",
+        )?;
+        map_parameters.push(TestMapParameter {
+            id,
+            parameter_type,
+            source_line: Some(row_of(&node)),
+        });
+    }
     Ok(TestPortTypeModel {
         name: label.identifier.to_string(),
         messages,
+        map_parameters,
         source_location: forge_source_location_of(root, doc),
     })
 }
@@ -3452,6 +3525,7 @@ fn parse_test_configuration(
             component,
             port,
             system_port,
+            params: parse_map_params(&node, doc)?,
             source_line: Some(row_of(&node)),
         });
     }
@@ -3523,6 +3597,59 @@ fn parse_test_configuration(
         connects,
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The `<sce:map-param>` children of the `<sce:map>` `map`
+/// (docs/SCE_TEST_PROFILE.md §11.6): each the `name` of a parameter, once, and
+/// its value from exactly one place, a literal (`value`) or a module parameter
+/// of the suite (`module-parameter`). Which parameters there are, and of which
+/// types, the port type of the map's system port says, and whether the suite
+/// declares the module parameter, the suite; both are asked where the imports
+/// are read.
+fn parse_map_params(
+    map: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<Vec<TestMapParam>, Located<ForgeError>> {
+    let mut params: Vec<TestMapParam> = Vec::new();
+    for node in sce_children(map, "map-param") {
+        let name = required_name(&node, doc_name, "<sce:map-param>", "name")?;
+        if params.iter().any(|p| p.name == name) {
+            return Err(located(
+                &node,
+                doc_name,
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::TestConfiguration,
+                    what: "parameter of a <sce:map>".into(),
+                    id: name,
+                },
+            ));
+        }
+        let element = format!("<sce:map-param name=\"{name}\">");
+        if let Some(refusal) = exactly_one_form(
+            &node,
+            doc_name,
+            element.clone(),
+            &[&["value"], &["module-parameter"]],
+            |_| true,
+        ) {
+            return Err(refusal);
+        }
+        let given = match node.attribute("value") {
+            Some(value) => TestMapValue::Value(value.to_string()),
+            None => TestMapValue::ModuleParameter(required_name(
+                &node,
+                doc_name,
+                &element,
+                "module-parameter",
+            )?),
+        };
+        params.push(TestMapParam {
+            name,
+            given,
+            source_line: Some(row_of(&node)),
+        });
+    }
+    Ok(params)
 }
 
 /// Read a `sce:kind="test-case"` document (docs/SCE_TEST_PROFILE.md §11.7):
@@ -3646,38 +3773,12 @@ fn parse_test_suite(
             ));
         }
         let element = format!("<sce:module-parameter id=\"{id}\">");
-        let type_text = require_attr(&node, "type", &element, doc)?;
-        let parameter_type = read_profile_type(&node, doc, &element, "type", &type_text)?;
-        let literal_type = match &parameter_type {
-            crate::forge::value_type::TypeOf::Scalar(scalar) => !scalar.is_float(),
-            crate::forge::value_type::TypeOf::Text { .. }
-            | crate::forge::value_type::TypeOf::Regexp { .. }
-            | crate::forge::value_type::TypeOf::Bytes { .. } => true,
-            crate::forge::value_type::TypeOf::Optional { .. }
-            | crate::forge::value_type::TypeOf::Record { .. }
-            | crate::forge::value_type::TypeOf::Union { .. }
-            | crate::forge::value_type::TypeOf::List { .. }
-            | crate::forge::value_type::TypeOf::Map { .. }
-            | crate::forge::value_type::TypeOf::Set { .. }
-            | crate::forge::value_type::TypeOf::Decimal(_)
-            | crate::forge::value_type::TypeOf::Param { .. }
-            | crate::forge::value_type::TypeOf::Inductive { .. } => false,
-        };
-        if !literal_type {
-            return Err(located(
-                &node,
-                doc,
-                ValidationError::AttributeRuleViolated {
-                    element,
-                    attr: "type".into(),
-                    value: type_text,
-                    rule: "an integer, `bool`, `enum:`, `string[N]` or `bytes[N]` type: a \
-                           module parameter's default is a literal (docs/SCE_TEST_PROFILE.md \
-                           §11.8)"
-                        .into(),
-                },
-            ));
-        }
+        let parameter_type = read_given_type(
+            &node,
+            doc,
+            &element,
+            "a module parameter's default is a literal (docs/SCE_TEST_PROFILE.md §11.8)",
+        )?;
         let value = node.attribute("value").map(str::to_string);
         if let Some(value) = &value {
             if let Err(rule) = crate::forge::test_profile::literal_of(&parameter_type, value) {

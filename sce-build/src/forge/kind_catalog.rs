@@ -860,6 +860,9 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "one <sce:message type direction> per message, type the alias of an imported \
                  event schema or codec, each listed once; a codec's value is its record view, \
                  which no backend generates yet",
+                "one <sce:map-parameter id type> per value the system adapter is handed with a \
+                 system port of the type, an address or a side that opens a link; it has no \
+                 default, since every map of such a port gives it",
                 "no backend writes a file for it: the units of the components and \
                  configurations that read it hold what they need of it by name",
             ],
@@ -935,6 +938,9 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  created by the component's <invoke> of the same id",
                 "one <sce:system-port id type> per port of the test system interface; every \
                  port takes part in exactly one <sce:map> or <sce:connect>",
+                "a <sce:map> holds one <sce:map-param name> per <sce:map-parameter> of its system \
+                 port's type, with a value the configuration fixes or the module-parameter of \
+                 the suite it is from; no backend generates one yet",
                 "every backend generates it: a unit whose configuration() is the table the \
                  profile's runtime reads, whose machine() makes each component's machine \
                  and whose moduleParameters() (Rust and Python: module_parameters()) lists \

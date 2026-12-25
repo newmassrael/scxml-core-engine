@@ -5482,6 +5482,13 @@
               ],
               "type": "string"
             },
+            "map_parameters": {
+              "description": "The `<sce:map-parameter>` children, in document order: what the system adapter is handed with a system port of the type (docs/adr/0247, D12).",
+              "items": {
+                "$ref": "#/definitions/TestMapParameter"
+              },
+              "type": "array"
+            },
             "messages": {
               "description": "The `<sce:message>` children, in document order.",
               "items": {
@@ -11943,6 +11950,13 @@
         "component": {
           "type": "string"
         },
+        "params": {
+          "description": "The `<sce:map-param>` children, in document order: what the system adapter is handed with the system port.",
+          "items": {
+            "$ref": "#/definitions/TestMapParam"
+          },
+          "type": "array"
+        },
         "port": {
           "type": "string"
         },
@@ -11956,6 +11970,68 @@
         "system_port"
       ],
       "type": "object"
+    },
+    "TestMapParam": {
+      "description": "One `<sce:map-param name>` of a [`TestMap`]: the value of one parameter the type of the system port declares ([`TestMapParameter`]).",
+      "properties": {
+        "given": {
+          "$ref": "#/definitions/TestMapValue"
+        },
+        "name": {
+          "description": "The `id` of the `<sce:map-parameter>` it gives.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "given",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TestMapParameter": {
+      "description": "One `<sce:map-parameter id type>` of a [`TestPortTypeModel`]: a value the system adapter is handed with a system port of the type, which each map of such a port gives (docs/adr/0247, D12).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parameter_type": {
+          "$ref": "#/definitions/ValueType"
+        }
+      },
+      "required": [
+        "id",
+        "parameter_type"
+      ],
+      "type": "object"
+    },
+    "TestMapValue": {
+      "description": "Where the value of a [`TestMapParam`] is from: a literal the document fixes, as written, which the parameter's type reads, or a module parameter of the suite, by its id.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "module_parameter": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "module_parameter"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "TestMatcher": {
       "description": "One matcher of a [`TestTemplateModel`] (docs/SCE_TEST_PROFILE.md §11.4): its form, and the attributes every matcher may carry.",

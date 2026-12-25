@@ -1298,6 +1298,11 @@ pub enum DiagnosticCode {
     /// message type (docs/adr/0102, amendment of 2026-12-23).
     #[serde(rename = "test-profile/octets-message")]
     TestProfileOctetsMessage,
+    /// A `<sce:map>` of a test configuration that gives no value of a
+    /// parameter the type of its system port declares, or gives one the type
+    /// does not declare (docs/adr/0247, D12).
+    #[serde(rename = "test-profile/map-parameter")]
+    TestProfileMapParameter,
     #[serde(rename = "validation/mesh-rpc-reserved-param")]
     ValidationMeshRpcReservedParam,
     #[serde(rename = "validation/mesh-rpc-missing-target")]
@@ -5254,6 +5259,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TestProfileTraceValue,
         TestProfileTraceOctets,
         TestProfileOctetsMessage,
+        TestProfileMapParameter,
         ValidationMeshRpcReservedParam,
         ValidationMeshRpcMissingTarget,
         ValidationMeshRpcDuplicateTarget,
@@ -6495,6 +6501,7 @@ impl DiagnosticCode {
             | TestProfileTraceValue
             | TestProfileTraceOctets => Some("SCE TTCN-3 Lane §10.2"),
             TestProfileOctetsMessage => Some("SCE Test Profile §11.3"),
+            TestProfileMapParameter => Some("SCE Test Profile §11.6"),
 
             // ── Mesh-RPC invoke reserved params (SCE_MESH.md §9.5) ──
             ValidationMeshRpcReservedParam
@@ -7585,6 +7592,7 @@ impl DiagnosticCode {
             | TestProfileTraceValue
             | TestProfileTraceOctets
             | TestProfileOctetsMessage
+            | TestProfileMapParameter
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -8357,6 +8365,7 @@ impl DiagnosticCode {
             TestProfileTraceValue => "test-profile/trace-value",
             TestProfileTraceOctets => "test-profile/trace-octets",
             TestProfileOctetsMessage => "test-profile/octets-message",
+            TestProfileMapParameter => "test-profile/map-parameter",
             ValidationMeshRpcReservedParam => "validation/mesh-rpc-reserved-param",
             ValidationMeshRpcMissingTarget => "validation/mesh-rpc-missing-target",
             ValidationMeshRpcDuplicateTarget => "validation/mesh-rpc-duplicate-target",
@@ -12164,6 +12173,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 TestProfileRule::SpecificTemplate => DiagnosticCode::TestProfileSpecificTemplate,
                 TestProfileRule::ExportName => DiagnosticCode::TestProfileExportName,
                 TestProfileRule::OctetsMessage => DiagnosticCode::TestProfileOctetsMessage,
+                TestProfileRule::MapParameter => DiagnosticCode::TestProfileMapParameter,
             },
             stage: Stage::Validation,
             expected: None,
@@ -20147,6 +20157,24 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:39429cfe2c0bf303","code":"test-profile/octets-message","stage":"validation","spec":"SCE Test Profile §11.3","message":"test-port-type 'frame_port': the octets message type is on the `in` list beside the codec message type 'frame': a frame the system adapter hands the run is read by one decoder, so the octets message type of such a port type is `out`, and a test that judges a malformed frame maps a port whose codec holds the frame as a byte string (docs/adr/0102, section 2.3, amendment of 2026-12-23)","actual":"inout"}"#,
+            ),
+            (
+                // A map that gives a parameter the type of its system port does
+                // not declare (docs/adr/0247, D12): the name is `actual`.
+                "forge/test-profile-map-parameter",
+                ValidationError::TestProfile {
+                    rule: TestProfileRule::MapParameter,
+                    kind: ForgeKind::TestConfiguration,
+                    document: "bench_configuration".into(),
+                    actual: "vlan".into(),
+                    detail: "the <sce:map> of the port 'sut' of the component 'mtc' gives the \
+                             parameter 'vlan', which the type of the system port 'sut' does not \
+                             declare as an <sce:map-parameter>: it declares 'device_address', \
+                             'opens_the_link'"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b4c298c2f0b1420e","code":"test-profile/map-parameter","stage":"validation","spec":"SCE Test Profile §11.6","message":"test-configuration 'bench_configuration': the <sce:map> of the port 'sut' of the component 'mtc' gives the parameter 'vlan', which the type of the system port 'sut' does not declare as an <sce:map-parameter>: it declares 'device_address', 'opens_the_link'","actual":"vlan"}"#,
             ),
             (
                 // A text that is no trace (docs/SCE_TTCN3_LANE.md §10.2): the
@@ -28155,6 +28183,7 @@ mod tests {
             | TestProfileTraceValue
             | TestProfileTraceOctets
             | TestProfileOctetsMessage
+            | TestProfileMapParameter
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -29435,6 +29464,7 @@ mod tests {
                 | TestProfileTraceValue
                 | TestProfileTraceOctets
                 | TestProfileOctetsMessage
+                | TestProfileMapParameter
                 | ValidationMeshRpcReservedParam
                 | ValidationMeshRpcMissingTarget
                 | ValidationMeshRpcDuplicateTarget
@@ -30046,9 +30076,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            770,
+            771,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 770 distinct variants to match the DiagnosticCode \
+             expected 771 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30760,6 +30790,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TestProfileTraceValue
             | TestProfileTraceOctets
             | TestProfileOctetsMessage
+            | TestProfileMapParameter
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget

@@ -15,6 +15,10 @@
 
 use std::path::{Path, PathBuf};
 
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
+use sce_build::forge::error::{ForgeError, Located};
+use sce_build::generator::Language;
+
 /// The root element's namespaces and version, which every document writes.
 const ROOT: &str =
     "xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\"";
@@ -223,4 +227,43 @@ pub fn write_suite(dir: &Path, message: &str, matched: bool) -> PathBuf {
              <sce:execute test-case=\"ProbeCase\"/>\n",
         ),
     )
+}
+
+/// The committed test configuration whose map hands the system adapter three
+/// values (docs/adr/0247, D12), `opens_the_link` the first its map writes.
+pub fn linked_configuration() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/assembly/ping_link_configuration.scxml")
+}
+
+/// `generated`, what `language` makes of [`linked_configuration`], is the
+/// refusal of a backend that generates no value a map hands the system adapter
+/// yet (`codegen_matrix::MAP_PARAMETER_BACKENDS`): it names the map, the
+/// parameter and the backend.
+///
+/// The change that gives a runtime those values turns its backend's test over:
+/// the test then holds the values of the tables, and calls this no more.
+pub fn assert_map_parameters_are_not_generated(
+    generated: Result<Vec<(String, String)>, Located<ForgeError>>,
+    language: Language,
+) {
+    let Err(refusal) = generated else {
+        panic!("a map that hands the system adapter a value generated on {language:?}");
+    };
+    let record = &refusal.error.to_diagnostics()[0];
+    assert_eq!(
+        record.code,
+        DiagnosticCode::GenerateUnsupportedFeature,
+        "{refusal:?}"
+    );
+    let named = format!(
+        "the <sce:map> of the port 'sut' of the component 'mtc' hands the system adapter the \
+         parameter 'opens_the_link', which is not generated on {} yet",
+        language.canonical_name()
+    );
+    assert!(
+        record.message.contains(&named),
+        "the refusal says `{named}`: {}",
+        record.message
+    );
 }

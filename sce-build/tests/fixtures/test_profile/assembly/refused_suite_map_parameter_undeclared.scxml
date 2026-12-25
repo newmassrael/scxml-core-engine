@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: the configuration of the test case hands the system adapter the
+     module parameter 'device_address', which the suite does not declare
+     (docs/SCE_TEST_PROFILE.md §11.8). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite"
+       name="refused_suite_map_parameter_undeclared">
+  <sce:import kind="test-case" src="ping_link_case.scxml" as="PingLinkCase"/>
+  <sce:module-parameter id="limit" type="uint32" value="500"/>
+  <sce:execute test-case="PingLinkCase"/>
+</scxml>

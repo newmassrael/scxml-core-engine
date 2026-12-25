@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.8: a suite that declares the module
+     parameter its tester reads and the one its configuration hands the
+     system adapter, each with the type it is read as. The address has no
+     default: whoever runs the test case gives it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="ping_link_suite">
+  <sce:import kind="test-case" src="ping_link_case.scxml" as="PingLinkCase"/>
+  <sce:module-parameter id="limit" type="uint32" value="500"/>
+  <sce:module-parameter id="device_address" type="string[64]"/>
+  <sce:execute test-case="PingLinkCase"/>
+</scxml>

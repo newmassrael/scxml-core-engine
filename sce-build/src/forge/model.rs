@@ -12508,6 +12508,10 @@ pub struct TestPortTypeModel {
     pub name: String,
     /// The `<sce:message>` children, in document order.
     pub messages: Vec<TestPortMessage>,
+    /// The `<sce:map-parameter>` children, in document order: what the system
+    /// adapter is handed with a system port of the type (docs/adr/0247, D12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_parameters: Vec<TestMapParameter>,
     /// Post-preprocessor source position of the root element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
@@ -12551,6 +12555,19 @@ pub struct TestPortMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
     /// Source line of the `<sce:message>`.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One `<sce:map-parameter id type>` of a [`TestPortTypeModel`]: a value the
+/// system adapter is handed with a system port of the type, which each map of
+/// such a port gives (docs/adr/0247, D12).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestMapParameter {
+    pub id: String,
+    pub parameter_type: crate::forge::value_type::ValueType,
+    /// Source line of the `<sce:map-parameter>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
 }
@@ -12870,9 +12887,37 @@ pub struct TestMap {
     pub component: String,
     pub port: String,
     pub system_port: String,
+    /// The `<sce:map-param>` children, in document order: what the system
+    /// adapter is handed with the system port.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<TestMapParam>,
     /// Source line of the `<sce:map>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+}
+
+/// One `<sce:map-param name>` of a [`TestMap`]: the value of one parameter the
+/// type of the system port declares ([`TestMapParameter`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestMapParam {
+    /// The `id` of the `<sce:map-parameter>` it gives.
+    pub name: String,
+    pub given: TestMapValue,
+    /// Source line of the `<sce:map-param>`.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// Where the value of a [`TestMapParam`] is from: a literal the document fixes,
+/// as written, which the parameter's type reads, or a module parameter of the
+/// suite, by its id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestMapValue {
+    Value(String),
+    ModuleParameter(String),
 }
 
 /// One `<sce:connect>` of a [`TestConfigurationModel`]: two component ports

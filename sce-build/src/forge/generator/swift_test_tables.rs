@@ -73,7 +73,7 @@ pub(super) fn render_test_configuration_swift(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::Swift)?;
     let literal = swift_text_literal;
     // A PTC's id is one key of the table, as each component type is one key
     // of the ports and of the timers (`configuration_rows`): a dictionary

@@ -78,14 +78,39 @@ pub(super) struct ConfigurationRows<'a> {
 /// The rows of the test configuration `m`, whose imports are `imports`.
 ///
 /// Refused by name where the MTC or a PTC names no test component the
-/// configuration imports, and where a `<sce:connect>` does not join exactly
-/// two endpoints.
+/// configuration imports, where a `<sce:connect>` does not join exactly two
+/// endpoints, and where a `<sce:map>` hands the system adapter a value on a
+/// `language` whose tables hold none
+/// ([`crate::forge::codegen_matrix::MAP_PARAMETER_BACKENDS`]).
 pub(super) fn configuration_rows<'a>(
     m: &'a TestConfigurationModel,
     imports: &'a [ImportContext],
+    language: crate::generator::Language,
 ) -> Result<ConfigurationRows<'a>, ForgeError> {
     let kind = ForgeKind::TestConfiguration;
     let at = m.source_location.as_ref();
+    if !crate::forge::codegen_matrix::MAP_PARAMETER_BACKENDS.contains(&language) {
+        let handed = m
+            .maps
+            .iter()
+            .find_map(|map| Some((map, map.params.first()?)));
+        if let Some((map, param)) = handed {
+            return Err(refused(
+                kind,
+                &m.name,
+                at,
+                format!(
+                    "the <sce:map> of the port '{}' of the component '{}' hands the system \
+                     adapter the parameter '{}', which is not generated on {} yet \
+                     (docs/adr/0247, D12)",
+                    map.port,
+                    map.component,
+                    param.name,
+                    language.canonical_name()
+                ),
+            ));
+        }
+    }
     let component_of = |alias: &str| {
         import_of(imports, alias, ForgeKind::TestComponent.as_attr())
             .and_then(|i| i.test_component.as_ref())

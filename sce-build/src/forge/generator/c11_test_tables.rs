@@ -92,7 +92,7 @@ pub(super) fn render_test_configuration_c11(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::C11)?;
     let ptcs: Vec<String> = rows
         .ptcs
         .iter()

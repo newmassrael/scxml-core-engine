@@ -123,7 +123,7 @@ pub(super) fn render_test_configuration_python(
     imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::Python)?;
     let ptcs: Vec<String> = rows
         .ptcs
         .iter()

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.7: a test case whose configuration hands the
+     system adapter values. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="ping_link_case"
+       sce:configuration="Linked">
+  <sce:import kind="test-configuration" src="ping_link_configuration.scxml" as="Linked"/>
+</scxml>

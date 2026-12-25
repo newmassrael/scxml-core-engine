@@ -2565,6 +2565,26 @@ fn a_name_another_definition_holds_is_refused_by_name() {
     );
 }
 
+/// docs/adr/0247, D12: the export writes no `map param` of a port type yet, so
+/// a suite one of whose port types declares a parameter of its maps is refused
+/// at the parameter, by its name, and not exported without it.
+#[test]
+fn a_map_parameter_is_refused_by_name() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/assembly/ping_link_suite.scxml");
+    let record = refusal(&suite);
+    assert_eq!(record["code"], "generate/unsupported-feature", "{record}");
+    assert_eq!(file_of(&record), "ping_link_port.scxml", "{record}");
+    assert_eq!(record["location"]["line"], 14, "{record}");
+    assert!(
+        message_of(&record).contains(
+            "test-port-type 'ping_link_port': its <sce:map-parameter> 'device_address' is not \
+             exported to TTCN-3 yet"
+        ),
+        "{record}"
+    );
+}
+
 /// A float, which the profile leaves out, has no type in the types module.
 #[test]
 fn a_float_field_is_refused_by_name() {

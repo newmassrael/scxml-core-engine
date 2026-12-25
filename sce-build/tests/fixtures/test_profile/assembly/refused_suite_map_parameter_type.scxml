@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: the suite declares the module parameter 'device_address' a
+     string[32], and the port type its map gives it to declares the parameter a
+     string[64] (docs/SCE_TEST_PROFILE.md §11.8). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite"
+       name="refused_suite_map_parameter_type">
+  <sce:import kind="test-case" src="ping_link_case.scxml" as="PingLinkCase"/>
+  <sce:module-parameter id="limit" type="uint32" value="500"/>
+  <sce:module-parameter id="device_address" type="string[32]"/>
+  <sce:execute test-case="PingLinkCase"/>
+</scxml>

@@ -790,6 +790,9 @@ impl Names<'_> {
                 for message in &m.messages {
                     self.name(&message.schema);
                 }
+                for parameter in &m.map_parameters {
+                    self.value_type_aliases(&parameter.parameter_type);
+                }
                 Ok(())
             }
             ForgeDocument::TestConfiguration(m) => {

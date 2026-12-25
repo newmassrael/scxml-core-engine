@@ -653,8 +653,9 @@ pub enum TestProfileRule {
     /// does not admit, and `any-value-or-none` as an element of a
     /// `list-match`. Wire code `test-profile/matcher-type`.
     MatcherType,
-    /// §11.4: a literal outside its type, in a matcher or as a module
-    /// parameter's default. Wire code `test-profile/literal`.
+    /// §11.4: a literal outside its type, in a matcher, as a module
+    /// parameter's default or as the value a map gives a parameter. Wire code
+    /// `test-profile/literal`.
     Literal,
     /// §11.4: a `param` or an `args` entry that is not a formal parameter of
     /// the template, or whose type is not its position's; §11.5: a
@@ -693,8 +694,9 @@ pub enum TestProfileRule {
     /// `test-profile/ptc-invocation`.
     PtcInvocation,
     /// §11.8: a module parameter that a component reached from the suite
-    /// reads and the suite does not declare, or declares of another type.
-    /// Wire code `test-profile/module-parameter`.
+    /// reads, or that a map of a configuration reached from it hands the
+    /// system adapter, and the suite does not declare, or declares of another
+    /// type. Wire code `test-profile/module-parameter`.
     ModuleParameter,
     /// docs/adr/0091 §3: a native expression (`cpp:`, `kt:`) in a
     /// `test-component`. Wire code `test-profile/native-code`.
@@ -759,6 +761,10 @@ pub enum TestProfileRule {
     /// type on the `in` list of a port type a codec message type of which is
     /// on it too. Wire code `test-profile/octets-message`.
     OctetsMessage,
+    /// docs/adr/0247, D12, and §11.6: a `map` that gives no value of a
+    /// parameter the type of its system port declares, or gives one the type
+    /// does not declare. Wire code `test-profile/map-parameter`.
+    MapParameter,
 }
 
 /// Why a recorded input trace does not fit the suite it is checked against

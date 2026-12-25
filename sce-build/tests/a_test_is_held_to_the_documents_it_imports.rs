@@ -76,7 +76,10 @@ fn options() -> ForgeCompileOptions {
 /// to a system port that imports the same two schemas under other aliases,
 /// whose connect joins two control ports, and whose PTC the tester creates;
 /// the test case; and the suite, whose selection names its model's features
-/// and which declares the tester's module parameter with its type.
+/// and which declares the tester's module parameter with its type. And the
+/// same test over a system port whose type declares what the system adapter is
+/// handed (docs/adr/0247, D12): a map that gives each parameter once, in an
+/// order of its own, and a suite that declares the module parameter it gives.
 #[test]
 fn a_test_whose_documents_agree_is_accepted() {
     for name in [
@@ -88,6 +91,10 @@ fn a_test_whose_documents_agree_is_accepted() {
         "ping_configuration.scxml",
         "ping_case.scxml",
         "ping_suite.scxml",
+        "ping_link_port.scxml",
+        "ping_link_configuration.scxml",
+        "ping_link_case.scxml",
+        "ping_link_suite.scxml",
     ] {
         if let Err(err) = check(name) {
             panic!("{name} is refused: {err:?}");
@@ -214,6 +221,39 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>, &str)] = &[
         None,
         "refused_configuration_map_crosses_nothing.scxml",
     ),
+    // §11.6, docs/adr/0247, D12: a map gives what the type of its system port
+    // declares, each a value of its type. One it leaves out is written in the
+    // port type's document alone.
+    (
+        "refused_configuration_map_parameter_undeclared.scxml",
+        DiagnosticCode::TestProfileMapParameter,
+        Some("vlan"),
+        "refused_configuration_map_parameter_undeclared.scxml",
+    ),
+    (
+        "refused_configuration_map_parameter_of_a_type_without.scxml",
+        DiagnosticCode::TestProfileMapParameter,
+        Some("device_address"),
+        "refused_configuration_map_parameter_of_a_type_without.scxml",
+    ),
+    (
+        "refused_configuration_map_parameter_left_out.scxml",
+        DiagnosticCode::TestProfileMapParameter,
+        None,
+        "refused_configuration_map_parameter_left_out.scxml",
+    ),
+    (
+        "refused_configuration_map_parameter_literal.scxml",
+        DiagnosticCode::TestProfileLiteral,
+        Some("yes"),
+        "refused_configuration_map_parameter_literal.scxml",
+    ),
+    (
+        "refused_configuration_map_parameter_enum.scxml",
+        DiagnosticCode::TestProfileLiteral,
+        Some("loud"),
+        "refused_configuration_map_parameter_enum.scxml",
+    ),
     // §2.2, §11.6: every port in exactly one join. The port is declared in
     // the component's document, and the join is written nowhere.
     (
@@ -289,6 +329,20 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>, &str)] = &[
         DiagnosticCode::TestProfileModuleParameter,
         Some("uint16"),
         "refused_suite_module_parameter_type.scxml",
+    ),
+    // The parameter is read in the configuration's map, and the suite declares
+    // none; or one of another type than the port type declares.
+    (
+        "refused_suite_map_parameter_undeclared.scxml",
+        DiagnosticCode::TestProfileModuleParameter,
+        None,
+        "refused_suite_map_parameter_undeclared.scxml",
+    ),
+    (
+        "refused_suite_map_parameter_type.scxml",
+        DiagnosticCode::TestProfileModuleParameter,
+        Some("string[32]"),
+        "refused_suite_map_parameter_type.scxml",
     ),
     // The variants of an enum are written in its document.
     (
@@ -380,10 +434,12 @@ fn every_refusal_fixture_is_judged() {
 /// A refusal stands on the row of what it names: the second message type of
 /// one event name, the PTC nothing creates, the module parameter declared of
 /// another type, the endpoint whose port sends what the other does not
-/// receive, the endpoint naming a port its component does not declare. One
-/// that names what this document does not write stands on the element it
-/// is about: the MTC whose port no join takes or whose invocation names an
-/// undeclared PTC, the execute that reaches an undeclared module parameter.
+/// receive, the endpoint naming a port its component does not declare, the
+/// parameter its map gives and the port type does not declare. One that names
+/// what this document does not write stands on the element it is about: the MTC
+/// whose port no join takes or whose invocation names an undeclared PTC, the
+/// map that leaves a parameter out, the execute that reaches an undeclared
+/// module parameter.
 #[test]
 fn each_refusal_is_placed_on_the_row_that_holds_it() {
     for (name, row) in [
@@ -396,6 +452,10 @@ fn each_refusal_is_placed_on_the_row_that_holds_it() {
         ("refused_configuration_port_unjoined.scxml", 10),
         ("refused_configuration_invoke_names_no_ptc.scxml", 11),
         ("refused_suite_module_parameter_undeclared.scxml", 9),
+        ("refused_configuration_map_parameter_undeclared.scxml", 18),
+        ("refused_configuration_map_parameter_left_out.scxml", 14),
+        ("refused_suite_map_parameter_undeclared.scxml", 11),
+        ("refused_suite_map_parameter_type.scxml", 11),
     ] {
         let err = check(name).expect_err("refused");
         assert_eq!(err.location.line, Some(row), "{name}: {err:?}");

@@ -37,7 +37,7 @@ pub(super) fn render_test_configuration_cpp(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::Cpp)?;
     let ptcs: Vec<serde_json::Value> = rows
         .ptcs
         .iter()

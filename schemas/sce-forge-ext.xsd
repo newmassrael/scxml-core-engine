@@ -1912,6 +1912,17 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- §11.3: a value the system adapter is handed with a system port of a
+       `test-port-type`, a formal parameter of the `map param` of a TTCN-3
+       port type (docs/adr/0247, D12): `type` is one a module parameter may
+       have. Every map of such a port gives it, so it has no default. -->
+  <xs:element name="map-parameter">
+    <xs:complexType>
+      <xs:attribute name="id" type="xs:string" use="required"/>
+      <xs:attribute name="type" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- §11.4: the matchers of a `test-template`, one element each. A
        container holds matchers of this group; how many is the parser's rule
        (a value list two or more, a complement one or more, a union case at
@@ -2175,9 +2186,23 @@
   </xs:element>
   <xs:element name="map">
     <xs:complexType>
+      <xs:sequence>
+        <!-- One per `map-parameter` the type of the system port declares. -->
+        <xs:element ref="sce:map-param" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
       <xs:attribute name="component" type="xs:string" use="required"/>
       <xs:attribute name="port" type="xs:string" use="required"/>
       <xs:attribute name="system-port" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+  <!-- The value of the parameter `name`: exactly one of `value`, a literal of
+       its type the document fixes, and `module-parameter`, the `id` of a
+       module parameter of the suite. -->
+  <xs:element name="map-param">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:string" use="required"/>
+      <xs:attribute name="value" type="xs:string"/>
+      <xs:attribute name="module-parameter" type="xs:string"/>
     </xs:complexType>
   </xs:element>
   <xs:element name="connect">

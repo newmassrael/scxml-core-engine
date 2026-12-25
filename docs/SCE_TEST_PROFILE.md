@@ -1013,11 +1013,16 @@ A port of `job_port` sends and receives a job's status, `job_status.scxml`, and 
   port whose type lists the octets message type of that bound (§11.5).
 - The `in` list of a port type is the set of messages with direction `in` or `inout`, and the `out` list is the set
   with `out` or `inout`. §11.6 checks ports against each other by these lists.
+- `<sce:map-parameter id type>`, any number, declares a value the system adapter is handed with a system port of the
+  type (docs/adr/0247, D12), as the `map param` of a TTCN-3 port type does (-1 §6.2.9): where the port is reached,
+  which side opens its link. `type` is one a module parameter may have (§11.8), and none has a default: every map
+  onto such a port gives each (§11.6).
 - Refused: a port type with no message; one type listed twice; two types with the same event name, because a message
   delivered to a port is told apart from the others by its event name; a `max-size` on a message other than the
   octets message type, and the octets message type on the `in` list beside a codec message type that is on it too,
   since a frame the system adapter hands the run is read by one decoder (`test-profile/octets-message`); the octets
-  message type with no `max-size` (`validation/missing-attribute`).
+  message type with no `max-size` (`validation/missing-attribute`); a map parameter declared twice
+  (`validation/duplicate-id`), or of a type no module parameter may have (`validation/attribute-rule-violated`).
 - Export (E3, §9.5): each message in document order with its direction, its type named as the types module names
   it, by the unit name of its `event-schema` document, the stem of its file in lower snake case:
 
@@ -1309,6 +1314,24 @@ not, since `JobCompleted` is on its `out` list and not on its `in` list.
 - `<sce:map>` joins a component port to a system port (-1 §21.1.1 c): the component port's `out` list is contained in
   the system port's `out` list, the system port's `in` list in the component port's `in` list, and at least one of
   those two is not empty.
+- A `<sce:map>` gives each `<sce:map-parameter>` the type of its system port declares (§11.3), exactly once, in a
+  child `<sce:map-param name>` (docs/adr/0247, D12), as what a TTCN-3 `map` gives in its `param` conforms to the
+  parameter list of the type of its system port (-1 §21.1.1). The value is from exactly one of two places:
+
+  ```xml
+  <sce:map component="mtc" port="sut" system-port="sut">
+    <sce:map-param name="device_address" module-parameter="device_address"/>
+    <sce:map-param name="opens_the_link" value="true"/>
+  </sce:map>
+  ```
+
+  - `module-parameter` names a module parameter of the suite, which declares it with the type of the map parameter
+    (§11.8): what whoever runs the test case gives.
+  - `value` is a literal of the type (§11.4): what belongs to the test case, which with another value is another
+    test.
+  - Refused: a name given twice (`validation/duplicate-id`); a `<sce:map-param>` with both sources or neither
+    (`validation/exactly-one-attribute`); a name the port type does not declare, and a parameter it declares that the
+    map leaves out (`test-profile/map-parameter`); a `value` that is none of its type (`test-profile/literal`).
 - Two lists hold one message type where they name one document, an `event-schema` or a `codec`, whatever alias each
   port type gives it.
 - **Ports are one-to-one** (§2.2): every component port and every system port takes part in exactly one `connect` or
@@ -1364,9 +1387,9 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
 - A test case is listed once.
 - `<sce:module-parameter id type value description secret>` declares a module parameter (-1 §8.2.1). Its type is a
   scalar, `string[N]` or `bytes[N]` type, and `value`, its default, is a literal of §11.4 (`test-profile/literal`),
-  of an enum the name of one of its variants. Every
-  `<data sce:module-parameter="true">` of a component reached from the suite has a declaration here with its `id` and
-  type.
+  of an enum the name of one of its variants. Every `<data sce:module-parameter="true">` of a component reached from
+  the suite, and every `module-parameter` a map of a configuration reached from it names (§11.6), has a declaration
+  here with its `id` and type (`test-profile/module-parameter`).
   - `value` may be left out: the document then has no value for it, and whoever runs a test case that reads it gives
     one (docs/adr/0247, D12). The unit of the suite sets none in its place, and a test case that reads one it is not
     given ends with `error` (§12.4).
@@ -1408,6 +1431,12 @@ component that uses such a template, and a configuration whose system port carri
 (`generate/unsupported-feature`, naming the language), until ADR 0102's step 6 lifts the refusal for each. The
 TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) and refuses by name a positional or a
 grammar codec that no binding binds to a consumer's module, until its step 8.
+
+What a map hands the system adapter (§11.3, §11.6, docs/adr/0247, D12) is parsed and checked on every backend and
+generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, none yet: a configuration one of whose maps gives a
+parameter is refused by name (`generate/unsupported-feature`, naming the map, the parameter and the language) until the
+backend's runtime gives the maker of a port's adapter the values. The TTCN-3 export refuses a port type that declares one
+in the same way.
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:

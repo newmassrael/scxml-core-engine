@@ -673,6 +673,18 @@ fn a_module_parameter_with_no_default_is_given_no_value() {
     }
 }
 
+/// §11.6, docs/adr/0247, D12: the tables of a configuration hold no value a map
+/// hands the system adapter yet, so a configuration whose map hands it one is
+/// refused by the parameter's name rather than written without it.
+#[test]
+fn a_map_that_hands_the_adapter_a_value_is_refused_by_name() {
+    let configuration = common::profile_suite::linked_configuration();
+    common::profile_suite::assert_map_parameters_are_not_generated(
+        generate(&configuration),
+        Language::C11,
+    );
+}
+
 /// §3.3, §12.4: a guard past the microseconds the runtime's clock counts to is
 /// refused by name rather than wrapped.
 #[test]

@@ -54,6 +54,20 @@ pub(super) fn port_types(
             &document.name,
             Declared::read("the port type", origin.clone()),
         )?;
+        // What a map hands the system adapter is a parameter list of the port
+        // type (-1 §6.2.9), which the export does not write yet
+        // (docs/adr/0247, D12): a module without it would map a port that is
+        // told nothing.
+        if let Some(parameter) = port_type.map_parameters.first() {
+            return Err(Site {
+                origin: origin.at(parameter.source_line),
+                subject: format!("test-port-type '{}'", port_type.name),
+            }
+            .refuse(format!(
+                "its <sce:map-parameter> '{}' is not exported to TTCN-3 yet (docs/adr/0247, D12)",
+                parameter.id
+            )));
+        }
         let mut messages = Vec::new();
         for message in &port_type.messages {
             let site = Site {

@@ -407,8 +407,8 @@ use crate::forge::model::{
     TensorArgumentValue, TensorConstant, TensorGraphModel, TensorOp, TensorPort,
 };
 use crate::forge::model::{
-    TestCaseModel, TestConfigurationModel, TestMatcher, TestMatcherForm, TestPortTypeModel,
-    TestSuiteModel, TestTemplateModel, TestValue,
+    TestCaseModel, TestConfigurationModel, TestMapValue, TestMatcher, TestMatcherForm,
+    TestPortTypeModel, TestSuiteModel, TestTemplateModel, TestValue,
 };
 use crate::forge::page::{Indent, Node, Part, Shape, Word, EN};
 use crate::model::BlockRole;
@@ -3506,7 +3506,8 @@ fn seam_contract_lines(out: &mut Out<'_>, requires: &[ContractClause], ensures: 
 
 /// A port type (§11.3): one line per message, its event schema and its
 /// direction, and the bound of the octets message type (docs/adr/0102,
-/// amendment of 2026-12-23).
+/// amendment of 2026-12-23); and one per value the system adapter is handed
+/// with a system port of the type (docs/adr/0247, D12).
 fn render_test_port_type(m: &TestPortTypeModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3523,6 +3524,13 @@ fn render_test_port_type(m: &TestPortTypeModel) -> Vec<Node> {
                 "message {} {}{bound}",
                 text(&message.schema),
                 message.direction.as_attr()
+            ));
+        }
+        for parameter in &m.map_parameters {
+            out.line(&format!(
+                "map-parameter {} {}",
+                text(&parameter.id),
+                parameter.parameter_type
             ));
         }
     });
@@ -3628,7 +3636,8 @@ fn render_test_matcher(m: &TestMatcher, out: &mut Out<'_>) {
 }
 
 /// A test configuration (§11.6): the MTC, each PTC, each port of the test
-/// system interface, each map and each connect.
+/// system interface, each map with what it hands the system adapter nested
+/// under it, and each connect.
 fn render_test_configuration(m: &TestConfigurationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3658,6 +3667,17 @@ fn render_test_configuration(m: &TestConfigurationModel) -> Vec<Node> {
                 text(&map.port),
                 text(&map.system_port)
             ));
+            out.nested(|out| {
+                for param in &map.params {
+                    let given = match &param.given {
+                        TestMapValue::Value(value) => format!("value {}", text(value)),
+                        TestMapValue::ModuleParameter(id) => {
+                            format!("module-parameter {}", text(id))
+                        }
+                    };
+                    out.line(&format!("map-param {} {given}", text(&param.name)));
+                }
+            });
         }
         for connect in &m.connects {
             let ends: Vec<String> = connect

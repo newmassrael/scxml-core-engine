@@ -65,7 +65,7 @@ pub(super) fn render_test_configuration_kotlin(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::Kotlin)?;
     let ptcs: Vec<String> = rows
         .ptcs
         .iter()

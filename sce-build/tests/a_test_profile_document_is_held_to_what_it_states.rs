@@ -22,8 +22,8 @@ use sce_build::forge::codegen_matrix::{self, EmitOutcome, KindClass};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, GenerateError, Located};
 use sce_build::forge::model::{
-    ForgeDocument, ForgeKind, ParsedForge, RuntimeDep, TestMatcherForm, TestMessageDirection,
-    TestValue,
+    ForgeDocument, ForgeKind, ParsedForge, RuntimeDep, TestMapValue, TestMatcherForm,
+    TestMessageDirection, TestValue,
 };
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::generator::Language;
@@ -132,6 +132,67 @@ fn a_port_type_reads_its_octets_message_type_with_its_bound() {
         Some(sce_build::forge::model::OCTETS_MESSAGE)
     );
     assert_eq!(sce_build::forge::model::octets_type_name(16), "octets_16");
+}
+
+/// §11.3, §11.6, docs/adr/0247, D12: a port type reads what the system adapter
+/// is handed with a system port of it, each a name and a type, and a map reads
+/// each value it gives, a literal or a module parameter, in document order. The
+/// page of each says all of them.
+#[test]
+fn a_port_type_and_a_map_read_what_the_adapter_is_handed() {
+    let read_page = |name: &str| {
+        let text = read(&fixture(&format!("assembly/{name}")));
+        let parsed = parse_forge_with_imports(&text, label(name))
+            .expect("the document parses")
+            .expect("a forge document");
+        let page = sce_build::forge::pseudo::render(&parsed.document).expect("the page renders");
+        (parsed.document, page)
+    };
+    let (document, page) = read_page("ping_link_port.scxml");
+    let ForgeDocument::TestPortType(port) = document else {
+        panic!("a port type");
+    };
+    let declared: Vec<(&str, String)> = port
+        .map_parameters
+        .iter()
+        .map(|p| (p.id.as_str(), p.parameter_type.to_string()))
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            ("device_address", "string[64]".to_string()),
+            ("opens_the_link", "bool".to_string()),
+            ("mode", "enum:Mode".to_string()),
+        ]
+    );
+    let lines = "\n  map-parameter device_address string[64]\n  map-parameter opens_the_link \
+                 bool\n  map-parameter mode enum:Mode\n";
+    assert!(page.contains(lines), "the page holds `{lines}`:\n{page}");
+
+    let (document, page) = read_page("ping_link_configuration.scxml");
+    let ForgeDocument::TestConfiguration(configuration) = document else {
+        panic!("a configuration");
+    };
+    let given: Vec<(&str, &TestMapValue)> = configuration.maps[0]
+        .params
+        .iter()
+        .map(|p| (p.name.as_str(), &p.given))
+        .collect();
+    assert_eq!(
+        given,
+        [
+            ("opens_the_link", &TestMapValue::Value("true".to_string())),
+            (
+                "device_address",
+                &TestMapValue::ModuleParameter("device_address".to_string())
+            ),
+            ("mode", &TestMapValue::Value("chatty".to_string())),
+        ]
+    );
+    let lines = "\n  map mtc sut system-port sut\n    map-param opens_the_link value true\n    \
+                 map-param device_address module-parameter device_address\n    map-param mode \
+                 value chatty\n  connect ";
+    assert!(page.contains(lines), "the page holds `{lines}`:\n{page}");
 }
 
 #[test]
@@ -454,6 +515,17 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         DiagnosticCode::TestProfileOctetsMessage,
         Some("inout"),
     ),
+    // docs/adr/0247, D12: what the system adapter is handed.
+    (
+        "refused_port_type_map_parameter_twice.scxml",
+        DiagnosticCode::ValidationDuplicateId,
+        Some("opens_the_link"),
+    ),
+    (
+        "refused_port_type_map_parameter_float.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("float32"),
+    ),
     // §11.4: the template.
     (
         "refused_template_no_type.scxml",
@@ -654,6 +726,21 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_configuration_system_port_twice.scxml",
         DiagnosticCode::ValidationDuplicateId,
         Some("sut"),
+    ),
+    (
+        "refused_configuration_map_param_twice.scxml",
+        DiagnosticCode::ValidationDuplicateId,
+        Some("opens_the_link"),
+    ),
+    (
+        "refused_configuration_map_param_two_sources.scxml",
+        DiagnosticCode::ValidationExactlyOneAttribute,
+        Some("module-parameter"),
+    ),
+    (
+        "refused_configuration_map_param_no_source.scxml",
+        DiagnosticCode::ValidationExactlyOneAttribute,
+        None,
     ),
     // §11.7: the test case.
     (

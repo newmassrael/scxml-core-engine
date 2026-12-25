@@ -951,10 +951,12 @@ meaning of (a `<script>`, a native action, a test statement, a `<finalize>`) is
 The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `docs/SCE_TEST_PROFILE.md` §11). Five are declarations read by the forge parser:
 `test-port-type` (`<sce:message type direction>` per message, `direction` one of `in`,
-`out`, `inout`), `test-template` (a root `sce:type`, value parameters as
+`out`, `inout`, and `<sce:map-parameter id type>` per value the system adapter is handed
+with a system port of the type), `test-template` (a root `sce:type`, value parameters as
 `<data sce:direction="in">` with no `expr`, and exactly one matcher of the §11.4
 table), `test-configuration` (`<sce:mtc>`, `<sce:ptc>`, `<sce:system-port>`,
-`<sce:map>`, `<sce:connect>` of two `<sce:endpoint>`), `test-case` (a root
+`<sce:map>` with a `<sce:map-param name>` per map parameter of its system port's type,
+its `value` or `module-parameter`, `<sce:connect>` of two `<sce:endpoint>`), `test-case` (a root
 `sce:configuration`, and `sce:description`, what the test case is to show, where it has
 one) and `test-suite` (a root `sce:suite-version`, the author's version of the suite,
 where it has one, `<sce:module-parameter id type>` with a default `value`, a
@@ -975,8 +977,9 @@ position's type does not admit, and `any-value-or-none` as an element of a
 or by two, and a component port joined twice, are `test-profile/port-connection`. A
 missing or misplaced attribute, a name declared twice, an alias that names no import of
 its kind, a `value-list` of fewer than two matchers, a `complement` of none, a
-`length-min` past `length-max`, a secret module parameter with a default, and a
-`sce:suite-version` or a description that says nothing are refused with the shape codes
+`length-min` past `length-max`, a secret module parameter with a default, a map parameter
+given from two sources or none, and a `sce:suite-version` or a description that says
+nothing are refused with the shape codes
 every kind uses (`validation/missing-attribute`, `validation/duplicate-id`,
 `validation/invalid-attribute`, `validation/attribute-rule-violated`,
 `validation/exactly-one-attribute`, `validation/empty-value`). The rules that
@@ -1079,15 +1082,20 @@ list within the other's `in` list, one `out` list not empty) and a `map` whose d
 (the component port's `out` list within the system port's, the system port's `in` list
 within the component port's, one of those not empty), the lists compared by the event
 schema documents the messages are, are `test-profile/port-lists`; a component port that
-no `connect` or `map` joins is `test-profile/port-connection`. A PTC that is the `id` of
+no `connect` or `map` joins is `test-profile/port-connection`. A `map` that gives a
+parameter the type of its system port does not declare, or leaves out one it declares, is
+`test-profile/map-parameter`, and a `value` it gives that is none of the parameter's type
+`test-profile/literal` (docs/adr/0247, D12); every backend and the TTCN-3 export refuse a
+document of the profile with a map parameter by name (`generate/unsupported-feature`) until
+`codegen_matrix::MAP_PARAMETER_BACKENDS` lists the backend. A PTC that is the `id` of
 no `<invoke>` of the configuration's components or of more than one, whose `<invoke>`
 starts a document other than its type, or that no chain of invocations from the MTC
 creates, and an `<invoke>` of a component that names no declared PTC, are
 `test-profile/ptc-invocation`. A suite's selection that names a feature its feature
 model does not declare is `validation/feature-undeclared` (ADR 0057 §3), the default of
 a module parameter of an enum that names none of its variants is `test-profile/literal`,
-and a module parameter a component of one of its test cases reads that the suite does not
-declare, or declares of another type, is `test-profile/module-parameter`. A message type is an
+and a module parameter that a component or a map of one of its test cases reads and the
+suite does not declare, or declares of another type, is `test-profile/module-parameter`. A message type is an
 event schema or a codec, whose value is its record view (docs/adr/0102, section 1.1): a
 codec whose value is not read from octets alone (a flag input, a caller's tag) or one
 of whose entries has no type of the profile is `generate/unsupported-feature`, named.
@@ -15247,7 +15255,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (770 codes)
+## Appendix — `DiagnosticCode` index (771 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15398,6 +15406,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `test-profile/trace-value` | Validation |
 | `test-profile/trace-octets` | Validation |
 | `test-profile/octets-message` | Validation |
+| `test-profile/map-parameter` | Validation |
 | `validation/mesh-rpc-reserved-param` | Validation |
 | `validation/mesh-rpc-missing-target` | Validation |
 | `validation/mesh-rpc-duplicate-target` | Validation |

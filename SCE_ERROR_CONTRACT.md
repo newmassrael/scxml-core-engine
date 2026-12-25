@@ -1078,6 +1078,7 @@ references against a real document and drift silently.
 | `test-profile/export-name` | `validation` | no | SCE Test Profile §9.5 |
 | `test-profile/invoke` | `validation` | no | SCE Test Profile §8.2 |
 | `test-profile/literal` | `validation` | no | SCE Test Profile §11.4 |
+| `test-profile/map-parameter` | `validation` | no | SCE Test Profile §11.6 |
 | `test-profile/matcher-type` | `validation` | no | SCE Test Profile §11.4 |
 | `test-profile/message-event-name` | `validation` | no | SCE Test Profile §11.3 |
 | `test-profile/message-read` | `validation` | no | SCE Test Profile §4.4 |

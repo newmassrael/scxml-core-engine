@@ -13,13 +13,14 @@
 //! * a configuration's components are test components and its system ports
 //!   are of port types; each `connect` and `map` joins ports the components
 //!   declare, whose message lists agree (-1 §21.1.1 b, c); every port takes
-//!   part in exactly one; and its PTCs are created by its components'
+//!   part in exactly one; each `map` gives what the type of its system port
+//!   declares (docs/adr/0247, D12); and its PTCs are created by its components'
 //!   invocations, each by one, as a document of its type, in a tree rooted at
 //!   the MTC (§11.6);
 //! * a test case runs in a test configuration (§11.7);
 //! * a suite selects its test cases by features of its feature model, and
-//!   declares, with its type, every module parameter a component it reaches
-//!   reads (§11.8).
+//!   declares, with its type, every module parameter a component or a map it
+//!   reaches reads (§11.8).
 //!
 //! A document a test reaches is held to these rules where it is reached: a
 //! suite's test cases, their configurations and the port types those read
@@ -44,7 +45,8 @@ use crate::forge::error::{
 use crate::forge::import_source::{type_scope, ImportSource};
 use crate::forge::model::{
     FeaturesModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestCaseModel,
-    TestCodecBinding, TestConfigurationModel, TestExecute, TestPortTypeModel, TestSuiteModel,
+    TestCodecBinding, TestConfigurationModel, TestExecute, TestMap, TestMapParameter, TestMapValue,
+    TestPortTypeModel, TestSuiteModel,
 };
 use crate::forge::record_view::message_scope;
 use crate::forge::stdlib;
@@ -349,8 +351,9 @@ fn quoted(names: &[&str]) -> String {
 
 // ── §11.3: the port type ───────────────────────────────────────
 
-/// The message types on a port type's `in` and `out` lists (§11.3): each keyed
-/// by the event schema document it is ([`stdlib::identity`]), so two port
+/// What a port type declares: the message types on its `in` and `out` lists
+/// (§11.3), and the parameters of a map onto a port of it. Each message type is
+/// keyed by the event schema document it is ([`stdlib::identity`]), so two port
 /// types that import one schema under two aliases list one type, and spelled
 /// as the port type's import names it.
 #[derive(Debug, Clone, Default)]
@@ -360,6 +363,9 @@ struct PortLists {
     /// Every message type of the port type, keyed as the lists are, as its
     /// import names it (docs/adr/0102, section 1.3).
     carried: BTreeMap<String, String>,
+    /// What the system adapter is handed with a system port of the type, in
+    /// document order (docs/adr/0247, D12).
+    map_parameters: Vec<TestMapParameter>,
     /// The port type's imports, the directory they resolve against and the
     /// label its refusals carry: where its message types are read.
     imports: Vec<ForgeImport>,
@@ -368,6 +374,15 @@ struct PortLists {
 }
 
 impl PortLists {
+    /// Where the port type's own types are read.
+    fn site(&self) -> Site<'_> {
+        Site {
+            imports: &self.imports,
+            dir: &self.dir,
+            label: &self.label,
+        }
+    }
+
     /// The scope the port type names its message types in, each codec's by
     /// its record view ([`message_scope`]).
     fn scope(&self) -> Result<TypeScope, Located<ForgeError>> {
@@ -399,6 +414,7 @@ fn check_port_type(
     site: &Site<'_>,
 ) -> Result<PortLists, Located<ForgeError>> {
     let mut lists = PortLists {
+        map_parameters: port_type.map_parameters.clone(),
         imports: site.imports.to_vec(),
         dir: site.dir.to_path_buf(),
         label: site.label.to_string(),
@@ -606,10 +622,11 @@ fn component_ports(
 /// `connect` or `map` naming a port the component's type does not declare
 /// (`validation/invalid-attribute`); a `connect` or `map` whose ports' lists
 /// do not agree (`test-profile/port-lists`); a component port no `connect` or
-/// `map` joins (`test-profile/port-connection`); and PTCs its components'
-/// invocations do not create as the configuration declares them
-/// (`test-profile/ptc-invocation`). Give the components' types, read, and
-/// the lists of their ports and of the system's.
+/// `map` joins (`test-profile/port-connection`); a `map` that does not give
+/// what the type of its system port declares ([`check_map_params`]); and PTCs
+/// its components' invocations do not create as the configuration declares them
+/// (`test-profile/ptc-invocation`). Give the components' types, read, the
+/// lists of their ports and of the system's, and what its maps read.
 fn check_configuration(
     configuration: &TestConfigurationModel,
     site: &Site<'_>,
@@ -656,6 +673,7 @@ fn check_configuration(
     // what the system port receives the component port receives, and
     // something crosses.
     let mut joined: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut reads: Vec<ParameterRead> = Vec::new();
     for map in &configuration.maps {
         let ours = components.port(site, &map.component, &map.port, "map", map.source_line)?;
         let theirs = system.get(map.system_port.as_str()).ok_or_else(|| {
@@ -724,6 +742,7 @@ fn check_configuration(
                 ),
             ));
         }
+        reads.extend(check_map_params(configuration, map, theirs, site)?);
         joined.insert((map.component.as_str(), map.port.as_str()));
     }
 
@@ -821,6 +840,7 @@ fn check_configuration(
         components: Vec::new(),
         component_ports: Vec::new(),
         system_ports: system.into_values().collect(),
+        map_reads: reads,
     };
     for ty in components.types.into_values() {
         configured.component_ports.extend(ty.ports.into_values());
@@ -829,12 +849,125 @@ fn check_configuration(
     Ok(configured)
 }
 
-/// What the checks of a configuration read: its component types, and the
-/// lists of each port of theirs and of each system port.
+/// What the checks of a configuration read: its component types, the lists of
+/// each port of theirs and of each system port, and the module parameters its
+/// maps hand the system adapter.
 struct Configured {
     components: Vec<Component>,
     component_ports: Vec<PortLists>,
     system_ports: Vec<PortLists>,
+    map_reads: Vec<ParameterRead>,
+}
+
+/// A module parameter a test case reads: its id, the type it is read as, as
+/// written and as two documents agree on it ([`type_key`]), and who reads it,
+/// phrased to stand after "the test case runs" and before "the module
+/// parameter".
+struct ParameterRead {
+    id: String,
+    ty: String,
+    key: String,
+    reader: String,
+}
+
+/// docs/adr/0247, D12, and §11.6: refuse a map that does not give each
+/// parameter `theirs`, the type of its system port, declares, or gives one the
+/// type does not declare (`test-profile/map-parameter`), as the parameter list
+/// of a `map` conforms to the one of the system port's type (-1 §21.1.1); and
+/// one whose literal is none of its parameter's type
+/// (`test-profile/literal`). The parser held each name to once. Give each
+/// module parameter the map reads: whether the suite declares it, and of that
+/// type, is the suite's rule.
+fn check_map_params(
+    configuration: &TestConfigurationModel,
+    map: &TestMap,
+    theirs: &PortLists,
+    site: &Site<'_>,
+) -> Result<Vec<ParameterRead>, Located<ForgeError>> {
+    let kind = ForgeKind::TestConfiguration;
+    let name = configuration.name.as_str();
+    let the_map = format!(
+        "the <sce:map> of the port '{}' of the component '{}'",
+        map.port, map.component
+    );
+    let scope = type_scope(&theirs.imports, &theirs.dir);
+    let mut reads = Vec::new();
+    for param in &map.params {
+        let Some(declared) = theirs.map_parameters.iter().find(|p| p.id == param.name) else {
+            let ids: Vec<&str> = theirs
+                .map_parameters
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect();
+            let declares = if ids.is_empty() {
+                "it declares none".to_string()
+            } else {
+                format!("it declares {}", quoted(&ids))
+            };
+            return Err(site.profile_refusal(
+                param.source_line,
+                TestProfileRule::MapParameter,
+                kind,
+                name,
+                &param.name,
+                format!(
+                    "{the_map} gives the parameter '{}', which the type of the system port '{}' \
+                     does not declare as an <sce:map-parameter>: {declares}",
+                    param.name, map.system_port
+                ),
+            ));
+        };
+        let ty = &declared.parameter_type;
+        match &param.given {
+            TestMapValue::Value(value) => test_profile::literal_of(ty, value)
+                .and_then(|()| test_profile::variant_of(ty, &scope, value))
+                .map_err(|rule| {
+                    site.profile_refusal(
+                        param.source_line,
+                        TestProfileRule::Literal,
+                        kind,
+                        name,
+                        value,
+                        format!(
+                            "<sce:map-param name=\"{}\"> value '{value}' is not a value of {ty}: \
+                             expected {rule}",
+                            param.name
+                        ),
+                    )
+                })?,
+            TestMapValue::ModuleParameter(id) => reads.push(ParameterRead {
+                id: id.clone(),
+                ty: ty.to_string(),
+                key: type_key(ty, &theirs.site()),
+                reader: format!(
+                    "the configuration '{name}', whose map parameter '{}' reads",
+                    param.name
+                ),
+            }),
+        }
+    }
+    // A parameter the map leaves out is written in the port type's document,
+    // so the refusal stands on the map and reports no `actual`.
+    if let Some(left_out) = theirs
+        .map_parameters
+        .iter()
+        .find(|p| !map.params.iter().any(|param| param.name == p.id))
+    {
+        return Err(site.profile_refusal(
+            map.source_line,
+            TestProfileRule::MapParameter,
+            kind,
+            name,
+            "",
+            format!(
+                "{the_map} gives no value of the parameter '{}' ({}), which the type of the \
+                 system port '{}' declares: a map gives each of them exactly once, in an \
+                 <sce:map-param>",
+                left_out.id, left_out.parameter_type, map.system_port
+            ),
+        ));
+    }
+    Ok(reads)
 }
 
 /// One `<invoke>` of a component of a configuration that creates a PTC: the
@@ -1041,8 +1174,9 @@ fn check_test_case(
 /// (`import/kind-mismatch`), or one that breaks a rule of §11.6 or §11.7;
 /// whose selection names a feature its feature model does not declare
 /// (`validation/feature-undeclared`, ADR 0057 §3); one of whose module
-/// parameters defaults to no variant of its enum (`test-profile/literal`); or that does not declare,
-/// with its type, a module parameter a component of a test case it runs reads
+/// parameters defaults to no variant of its enum (`test-profile/literal`); or
+/// that does not declare, with its type, a module parameter a test case it runs
+/// reads, in a component or in a map of its configuration
 /// (`test-profile/module-parameter`); or whose codec bindings break a rule of
 /// docs/adr/0102, section 1.3 (`test-profile/codec-binding`,
 /// [`check_codec_bindings`]).
@@ -1082,8 +1216,13 @@ fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<Fo
             _ => None,
         })?;
         let reached = check_test_case(&case.document, &case.site())?;
-        for component in &reached.components {
-            check_module_parameters(suite, site, execute, &case.document.name, component)?;
+        let reads: Vec<ParameterRead> = reached
+            .components
+            .iter()
+            .flat_map(component_reads)
+            .collect();
+        for read in reads.iter().chain(&reached.map_reads) {
+            check_module_parameter(suite, site, execute, &case.document.name, read)?;
         }
         configured.push(reached);
     }
@@ -1147,67 +1286,78 @@ fn check_selection(
     Ok(())
 }
 
-/// §11.5, §11.8: every `<data sce:module-parameter="true">` of `component`,
-/// which the test case `case` that `execute` runs reaches, has a
-/// `<sce:module-parameter>` of the suite with its `id` and its type.
-fn check_module_parameters(
+/// §11.5: the module parameters `component` reads, each a
+/// `<data sce:module-parameter="true">` of it, with the type it declares.
+fn component_reads(component: &Component) -> Vec<ParameterRead> {
+    let read = |id: &String| {
+        // A module parameter is a `<data>` of a `sce-static` component, which
+        // types every `<data>`, so the record and its type are there.
+        let ty = component.variable(id)?.value_type.as_ref()?;
+        let key = match ty.clone().bounded() {
+            Ok(ty) => type_key(&ty, &component.site()),
+            Err(_) => ty.to_string(),
+        };
+        Some(ParameterRead {
+            id: id.clone(),
+            ty: ty.to_string(),
+            key,
+            reader: format!("the component '{}', which reads", component.model.name),
+        })
+    };
+    let ids = component.profile.module_parameters.iter();
+    ids.filter_map(read).collect()
+}
+
+/// §11.5, §11.6, §11.8: the module parameter `read`, which the test case `case`
+/// that `execute` runs reads, has a `<sce:module-parameter>` of the suite with
+/// its `id` and its type.
+fn check_module_parameter(
     suite: &TestSuiteModel,
     site: &Site<'_>,
     execute: &TestExecute,
     case: &str,
-    component: &Component,
+    read: &ParameterRead,
 ) -> Result<(), Located<ForgeError>> {
     let kind = ForgeKind::TestSuite;
-    for id in &component.profile.module_parameters {
-        let Some(declared) = suite.module_parameters.iter().find(|p| p.id == *id) else {
-            // The parameter is read in the component's document and declared
-            // nowhere in the suite: the refusal stands on the execute that
-            // reaches the component, with no `actual`.
-            return Err(site.profile_refusal(
-                execute.source_line,
-                TestProfileRule::ModuleParameter,
-                kind,
-                &suite.name,
-                "",
-                format!(
-                    "the test case '{case}' runs the component '{}', which reads the module \
-                     parameter '{id}', and the suite declares no <sce:module-parameter> of that \
-                     id: every module parameter a component of the suite reads is declared in \
-                     the suite with its type",
-                    component.model.name
-                ),
-            ));
-        };
-        // A module parameter is a `<data>` of a `sce-static` component, which
-        // types every `<data>` (§11.5), so the record and its type are there.
-        let Some(read) = component
-            .variable(id)
-            .and_then(|variable| variable.value_type.as_ref())
-        else {
-            continue;
-        };
-        let read_key = match read.clone().bounded() {
-            Ok(ty) => type_key(&ty, &component.site()),
-            Err(_) => read.to_string(),
-        };
-        if type_key(&declared.parameter_type, site) != read_key {
-            let written = declared.parameter_type.to_string();
-            return Err(site.profile_refusal(
-                declared.source_line,
-                TestProfileRule::ModuleParameter,
-                kind,
-                &suite.name,
-                &written,
-                format!(
-                    "the module parameter '{id}' is declared of type {written}, and the \
-                     component '{}', which the test case '{case}' runs, reads it as {read}: a \
-                     module parameter is declared with the type its components read it as",
-                    component.model.name
-                ),
-            ));
-        }
+    let ParameterRead {
+        id,
+        ty,
+        key,
+        reader,
+    } = read;
+    let Some(declared) = suite.module_parameters.iter().find(|p| p.id == *id) else {
+        // The parameter is read in the document of a component or of a
+        // configuration and declared nowhere in the suite: the refusal stands
+        // on the execute that reaches it, with no `actual`.
+        return Err(site.profile_refusal(
+            execute.source_line,
+            TestProfileRule::ModuleParameter,
+            kind,
+            &suite.name,
+            "",
+            format!(
+                "the test case '{case}' runs {reader} the module parameter '{id}', and the suite \
+                 declares no <sce:module-parameter> of that id: every module parameter a test \
+                 case of the suite reads is declared in the suite with its type"
+            ),
+        ));
+    };
+    if type_key(&declared.parameter_type, site) == *key {
+        return Ok(());
     }
-    Ok(())
+    let written = declared.parameter_type.to_string();
+    Err(site.profile_refusal(
+        declared.source_line,
+        TestProfileRule::ModuleParameter,
+        kind,
+        &suite.name,
+        &written,
+        format!(
+            "the module parameter '{id}' is declared of type {written}, and the test case \
+             '{case}' runs {reader} it as {ty}: a module parameter is declared with the type it \
+             is read as"
+        ),
+    ))
 }
 
 /// The spelling of `ty` that two documents agree on when they name one type:

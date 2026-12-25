@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.3: the port of the test system interface of
+     ping_system_port.scxml, with what the system adapter is handed for it:
+     the address of the system under test, the side that opens the link and
+     the mode the system is asked to be in. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="ping_link_port">
+  <sce:import kind="event-schema" src="ping.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="pong.scxml" as="Reply"/>
+  <sce:import kind="enum" src="ping_mode.scxml" as="Mode"/>
+  <sce:message type="Request" direction="out"/>
+  <sce:message type="Reply" direction="in"/>
+  <sce:map-parameter id="device_address" type="string[64]"/>
+  <sce:map-parameter id="opens_the_link" type="bool"/>
+  <sce:map-parameter id="mode" type="enum:Mode"/>
+</scxml>

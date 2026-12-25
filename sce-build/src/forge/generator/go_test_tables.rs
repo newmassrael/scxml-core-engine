@@ -107,7 +107,7 @@ pub(super) fn render_test_configuration_go(
     imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
-    let rows = configuration_rows(m, imports)?;
+    let rows = configuration_rows(m, imports, Language::Go)?;
     let ptcs: Vec<String> = rows
         .ptcs
         .iter()
