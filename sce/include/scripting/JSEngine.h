@@ -578,7 +578,10 @@ private:
     void queueInternalEvent(const std::string &sessionId, const std::string &eventName);
 
     // Type conversion
-    ScriptValue quickJSToJSValue(JSContext *ctx, JSValue qjsValue);
+    /// `qjsValue` as a value outside the engine: nothing when it opens a container inside
+    /// `JsonText::MAX_DEPTH` others, `standsIn` of them around it already. One that holds
+    /// itself opens one, so it is answered the same way and the copy ends (docs/adr/0246, D2).
+    std::optional<ScriptValue> quickJSToJSValue(JSContext *ctx, JSValue qjsValue, std::uint32_t standsIn = 0);
     JSValue jsValueToQuickJS(JSContext *ctx, const ScriptValue &value);
 
     // Error handling

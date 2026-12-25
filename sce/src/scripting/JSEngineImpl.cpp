@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <optional>
+#include <utility>
 
 namespace SCE {
 
@@ -49,11 +51,15 @@ ScriptResult JSEngine::executeScriptInternal(const std::string &sessionId, const
         return error;
     }
 
+    // The completion value is for a host that asked for one; no attribute of a
+    // document reads it. A script that ran is a success whatever it was, so one
+    // that is not copied out (it nests too deep, or `a.self = a` completed with
+    // an object that holds itself) is answered as undefined.
     SCE_LOG_DEBUG("JSEngine: Script execution successful, converting result...");
-    ScriptValue jsResult = quickJSToJSValue(ctx, result);
+    const std::optional<ScriptValue> completion = quickJSToJSValue(ctx, result);
     JS_FreeValue(ctx, result);
     SCE_LOG_DEBUG("JSEngine: Result conversion completed, returning success");
-    return ScriptResult::createSuccess(jsResult);
+    return ScriptResult::createSuccess(completion.value_or(ScriptUndefined{}));
 }
 
 // Whether a location is an IdentifierReference rather than a member path:
@@ -130,8 +136,8 @@ ScriptResult JSEngine::assignInternal(const std::string &sessionId, const std::s
     // The script's completion value is released unread. Converting it to a
     // ScriptValue, as `executeScriptInternal` converts a script's result,
     // would be the crossing out of the engine the assignment exists to avoid:
-    // wasted for a DOM, which has no own properties to copy, and without end
-    // for an object that holds itself.
+    // wasted for a DOM, which has no own properties to copy, and no copy at all
+    // for an object that nests past what leaves the engine or holds itself.
     const std::string assignment = strictAssignmentScript(location, operand);
     ::JSValue result = JS_Eval(ctx, assignment.c_str(), assignment.length(), "<assign>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result)) {
@@ -229,8 +235,14 @@ ScriptResult JSEngine::evaluateExpressionInternal(const std::string &sessionId, 
 
     SCE_LOG_DEBUG("JSEngine::evaluateExpressionInternal - JS_Eval succeeded for expression '{}'", expression);
 
-    ScriptValue jsResult = quickJSToJSValue(ctx, result);
+    const std::optional<ScriptValue> copied = quickJSToJSValue(ctx, result);
     JS_FreeValue(ctx, result);
+    if (!copied) {
+        SCE_LOG_ERROR("JSEngine::evaluateExpressionInternal - the value of '{}' stays in the engine: {}", expression,
+                      JsonText::valueNestsTooDeep());
+        return ScriptResult::createError(JsonText::valueNestsTooDeep());
+    }
+    const ScriptValue &jsResult = *copied;
 
     // Debug logging for ScriptValue conversion
     std::string debug_type = "unknown";
@@ -416,12 +428,17 @@ ScriptResult JSEngine::getVariableInternal(const std::string &sessionId, const s
         SCE_LOG_DEBUG("JSEngine::getVariableInternal - Variable '{}' found with value", name);
     }
 
-    ScriptValue result = quickJSToJSValue(ctx, qjsValue);
+    const std::optional<ScriptValue> result = quickJSToJSValue(ctx, qjsValue);
     JS_FreeValue(ctx, qjsValue);
     JS_FreeValue(ctx, global);
+    if (!result) {
+        SCE_LOG_ERROR("JSEngine::getVariableInternal - the value of variable '{}' stays in the engine: {}", name,
+                      JsonText::valueNestsTooDeep());
+        return ScriptResult::createError(JsonText::valueNestsTooDeep());
+    }
 
     SCE_LOG_DEBUG("JSEngine::getVariableInternal - Successfully retrieved variable '{}'", name);
-    return ScriptResult::createSuccess(result);
+    return ScriptResult::createSuccess(*result);
 }
 
 /// What the ladder in `parseEventData` produced, and which of its rungs
@@ -803,7 +820,7 @@ ScriptResult JSEngine::setupSystemVariablesInternal(const std::string &sessionId
 
 // === Type Conversion ===
 
-ScriptValue JSEngine::quickJSToJSValue(JSContext *ctx, JSValue qjsValue) {
+std::optional<ScriptValue> JSEngine::quickJSToJSValue(JSContext *ctx, JSValue qjsValue, std::uint32_t standsIn) {
     // SCXML W3C Compliance: Handle null and undefined distinctly
     if (JS_IsUndefined(qjsValue)) {
         return ScriptUndefined{};
@@ -840,6 +857,9 @@ ScriptValue JSEngine::quickJSToJSValue(JSContext *ctx, JSValue qjsValue) {
         }
         return result;
     } else if (JS_IsArray(qjsValue)) {
+        if (standsIn >= JsonText::MAX_DEPTH) {
+            return std::nullopt;
+        }
         auto scriptArray = std::make_shared<ScriptArray>();
         JSValue lengthVal = JS_GetPropertyStr(ctx, qjsValue, "length");
         int64_t length = 0;
@@ -849,12 +869,20 @@ ScriptValue JSEngine::quickJSToJSValue(JSContext *ctx, JSValue qjsValue) {
         scriptArray->elements.reserve(static_cast<size_t>(length));
         for (int64_t i = 0; i < length; ++i) {
             JSValue element = JS_GetPropertyUint32(ctx, qjsValue, static_cast<uint32_t>(i));
-            scriptArray->elements.push_back(quickJSToJSValue(ctx, element));
+            std::optional<ScriptValue> copied = quickJSToJSValue(ctx, element, standsIn + 1);
             JS_FreeValue(ctx, element);
+            if (!copied) {
+                return std::nullopt;
+            }
+            scriptArray->elements.push_back(*std::move(copied));
         }
         return scriptArray;
     } else if (JS_IsObject(qjsValue) && !JS_IsFunction(ctx, qjsValue)) {
+        if (standsIn >= JsonText::MAX_DEPTH) {
+            return std::nullopt;
+        }
         auto scriptObject = std::make_shared<ScriptObject>();
+        bool whole = true;
         JSPropertyEnum *props = nullptr;
         uint32_t propCount = 0;
 
@@ -862,16 +890,24 @@ ScriptValue JSEngine::quickJSToJSValue(JSContext *ctx, JSValue qjsValue) {
             for (uint32_t i = 0; i < propCount; ++i) {
                 // A key is a text too, and is taken with its length as a value is.
                 size_t keyLength = 0;
-                const char *key = JS_AtomToCStringLen(ctx, &keyLength, props[i].atom);
+                const char *key = whole ? JS_AtomToCStringLen(ctx, &keyLength, props[i].atom) : nullptr;
                 if (key) {
                     JSValue propValue = JS_GetProperty(ctx, qjsValue, props[i].atom);
-                    scriptObject->properties[std::string(key, keyLength)] = quickJSToJSValue(ctx, propValue);
+                    std::optional<ScriptValue> copied = quickJSToJSValue(ctx, propValue, standsIn + 1);
                     JS_FreeValue(ctx, propValue);
+                    if (copied) {
+                        scriptObject->properties[std::string(key, keyLength)] = *std::move(copied);
+                    } else {
+                        whole = false;  // the atoms left are still freed below
+                    }
                     JS_FreeCString(ctx, key);
                 }
                 JS_FreeAtom(ctx, props[i].atom);
             }
             js_free(ctx, props);
+        }
+        if (!whole) {
+            return std::nullopt;
         }
         return scriptObject;
     }

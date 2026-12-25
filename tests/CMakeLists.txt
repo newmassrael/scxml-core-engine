@@ -2192,6 +2192,36 @@ target_link_libraries(an_assignment_stays_in_the_engine_test
 apply_sce_test_policies(an_assignment_stays_in_the_engine_test)
 
 add_test(NAME AnAssignmentStaysInTheEngine COMMAND an_assignment_stays_in_the_engine_test)
+
+# How deep a script reads a JSON text and how deep a value leaves its engine
+# (docs/adr/0246). A case that loses its bound ends the process, so it is a
+# program of its own. Names the engines for the reason the seam target above does.
+add_executable(a_value_leaves_its_engine_to_a_bound_test
+    engine/AValueLeavesItsEngineToABoundTest.cpp
+)
+
+target_include_directories(a_value_leaves_its_engine_to_a_bound_test
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/sce/include
+        ${CMAKE_SOURCE_DIR}/tests
+)
+
+target_link_libraries(a_value_leaves_its_engine_to_a_bound_test
+    PRIVATE
+        sce_runtime
+        GTest::gtest_main
+        pthread
+)
+
+target_compile_definitions(a_value_leaves_its_engine_to_a_bound_test
+    PRIVATE
+        SCE_JSON_TEXT_DEPTH_CASES_PATH="${CMAKE_SOURCE_DIR}/tests/ecmascript/json_text_depth.json"
+)
+
+apply_sce_test_policies(a_value_leaves_its_engine_to_a_bound_test)
+
+add_test(NAME AValueLeavesItsEngineToABound COMMAND a_value_leaves_its_engine_to_a_bound_test)
 endif() # SCE_TEST_FAMILY_ENGINE
 
 # ============================================================================

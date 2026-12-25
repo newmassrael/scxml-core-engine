@@ -1,0 +1,205 @@
+{
+  "about": [
+    "What an author's JSON.parse answers for a text by how deep it nests, on an engine",
+    "that runs the author's own ECMAScript (docs/adr/0246, D1).",
+    "",
+    "Such an engine brings a JSON.parse of its own, and each of ours reads by recursion",
+    "and asks nothing of its stack, so a text of nothing but brackets ended the process",
+    "that ran the script. The function a session has is therefore one of the runtime's,",
+    "which reads a text to the depth every reader of every runtime does and hands it to",
+    "the engine's: RangeError past it, since such a text IS JSON, and in every other way",
+    "the function ECMA-262 describes.",
+    "",
+    "The Lua engines are not read against this table: their JSON.parse is the shared",
+    "library's (sce/include/scripting/json_builtins.lua), which answers nothing for a text",
+    "it does not read, past the bound or not JSON at all.",
+    "",
+    "Readers:",
+    "  tests/engine/AValueLeavesItsEngineToABoundTest.cpp   QuickJS, as the C++ engine links it",
+    "  backends/kotlin/.../ecmascript/AScriptReadsJsonToTheBoundTest.kt   QuickJS and Rhino"
+  ],
+  "expect": {
+    "number": "a number; an engine may hold it as an integer or a double",
+    "string": "a string",
+    "bool": "a boolean",
+    "fails": "the evaluation fails, which is error.execution where a document evaluates it"
+  },
+  "cases": [
+    {
+      "why": "the deepest text any runtime reads",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); }",
+      "source": "JSON.parse(nested(64, '[', ']')).length",
+      "expect": {
+        "number": 1
+      }
+    },
+    {
+      "why": "one container more",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); } function refusal(text) { try { JSON.parse(text); return 'read'; } catch (e) { return e.name; } }",
+      "source": "refusal(nested(65, '[', ']'))",
+      "expect": {
+        "string": "RangeError"
+      }
+    },
+    {
+      "why": "objects count as arrays do",
+      "setup": "",
+      "source": "typeof JSON.parse('{\"a\":'.repeat(64) + '1' + '}'.repeat(64)).a",
+      "expect": {
+        "string": "object"
+      }
+    },
+    {
+      "why": "and the one past it is refused alike",
+      "setup": "function refusal(text) { try { JSON.parse(text); return 'read'; } catch (e) { return e.name; } }",
+      "source": "refusal('{\"a\":'.repeat(65) + '1' + '}'.repeat(65))",
+      "expect": {
+        "string": "RangeError"
+      }
+    },
+    {
+      "why": "a container that closed is not one the next stands in",
+      "setup": "",
+      "source": "JSON.parse('[' + '[],'.repeat(100) + '[]]').length",
+      "expect": {
+        "number": 101
+      }
+    },
+    {
+      "why": "a bracket in a text is a character of it",
+      "setup": "",
+      "source": "JSON.parse('[\"' + '['.repeat(100) + '\"]')[0].length",
+      "expect": {
+        "number": 100
+      }
+    },
+    {
+      "why": "and an escaped quote does not end the text",
+      "setup": "",
+      "source": "JSON.parse('[\"\\\\\"' + '['.repeat(100) + '\"]')[0].length",
+      "expect": {
+        "number": 101
+      }
+    },
+    {
+      "why": "a text of brackets is refused before the engine's reader is asked, which would end the process",
+      "setup": "function refusal(text) { try { JSON.parse(text); return 'read'; } catch (e) { return e.name; } }",
+      "source": "refusal('['.repeat(200000))",
+      "expect": {
+        "string": "RangeError"
+      }
+    },
+    {
+      "why": "the error is the language's own, so a script can tell it from another",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); }",
+      "source": "(function () { try { JSON.parse(nested(65, '[', ']')); } catch (e) { return e instanceof RangeError; } })()",
+      "expect": {
+        "bool": true
+      }
+    },
+    {
+      "why": "the message names the bound",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); }",
+      "source": "(function () { try { JSON.parse(nested(65, '[', ']')); } catch (e) { return String(e.message).indexOf('64') >= 0; } })()",
+      "expect": {
+        "bool": true
+      }
+    },
+    {
+      "why": "a refusal nothing catches is a failed evaluation",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); }",
+      "source": "JSON.parse(nested(65, '[', ']'))",
+      "expect": {
+        "fails": true
+      }
+    },
+    {
+      "why": "a text that is no JSON is the SyntaxError ECMA-262 names",
+      "setup": "function refusal(text) { try { JSON.parse(text); return 'read'; } catch (e) { return e.name; } }",
+      "source": "refusal('[1,')",
+      "expect": {
+        "string": "SyntaxError"
+      }
+    },
+    {
+      "why": "as is no argument, whose ToString is no JSON",
+      "setup": "",
+      "source": "(function () { try { JSON.parse(); return 'read'; } catch (e) { return e.name; } })()",
+      "expect": {
+        "string": "SyntaxError"
+      }
+    },
+    {
+      "why": "ToString of the argument is taken once",
+      "setup": "",
+      "source": "(function () { var taken = 0; JSON.parse({ toString: function () { taken += 1; return '1'; } }); return taken; })()",
+      "expect": {
+        "number": 1
+      }
+    },
+    {
+      "why": "a reviver is applied, inside out, to what was read",
+      "setup": "",
+      "source": "JSON.parse('[1,[2,3]]', function (key, value) { return typeof value === 'number' ? value * 2 : value; })[1][1]",
+      "expect": {
+        "number": 6
+      }
+    },
+    {
+      "why": "a script that keeps the function keeps the bounded one",
+      "setup": "function nested(levels, open, close) { return open.repeat(levels) + close.repeat(levels); } var kept = JSON.parse; JSON.parse = function () { return 'replaced'; };",
+      "source": "(function () { try { kept(nested(65, '[', ']')); return 'read'; } catch (e) { return e.name; } })()",
+      "expect": {
+        "string": "RangeError"
+      }
+    },
+    {
+      "why": "a script that replaces the function runs its own",
+      "setup": "JSON.parse = function () { return 'replaced'; };",
+      "source": "JSON.parse('1')",
+      "expect": {
+        "string": "replaced"
+      }
+    },
+    {
+      "why": "the function has the name the language gives it",
+      "setup": "",
+      "source": "JSON.parse.name",
+      "expect": {
+        "string": "parse"
+      }
+    },
+    {
+      "why": "and the length",
+      "setup": "",
+      "source": "JSON.parse.length",
+      "expect": {
+        "number": 2
+      }
+    },
+    {
+      "why": "and the property its attributes",
+      "setup": "",
+      "source": "(function () { var d = Object.getOwnPropertyDescriptor(JSON, 'parse'); return [d.enumerable, d.writable, d.configurable].join(); })()",
+      "expect": {
+        "string": "false,true,true"
+      }
+    },
+    {
+      "why": "JSON.stringify has no number of its own, and a value deeper than the engine's stack is a failure and not the end of the process",
+      "setup": "var deep = []; for (var i = 0; i < 50000; i++) { deep = [deep]; }",
+      "source": "JSON.stringify(deep)",
+      "expect": {
+        "fails": true
+      }
+    },
+    {
+      "why": "nor has it an answer for a value that holds itself",
+      "setup": "var ring = {}; ring.self = ring;",
+      "source": "JSON.stringify(ring)",
+      "expect": {
+        "fails": true
+      }
+    }
+  ]
+}

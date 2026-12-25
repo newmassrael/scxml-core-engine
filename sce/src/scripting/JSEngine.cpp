@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
 #include "scripting/JSEngine.h"
+#include "common/JsonText.h"
 #include "common/LogToLogger.h"
 #include "common/UniqueIdGenerator.h"
 #include "events/EventRaiserRegistry.h"
@@ -10,6 +11,7 @@
 #include "quickjs.h"
 #include "scripting/DOMBinding.h"
 #include "scripting/PlatformExecutionHelper.h"
+#include "scripting/QuickJSLimits.h"
 #include "scripting/ScriptResultUtils.h"
 #include "scripting/SessionRegistry.h"
 #include <chrono>
@@ -17,7 +19,9 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <sstream>
+#include <utility>
 
 namespace SCE {
 
@@ -604,6 +608,10 @@ std::optional<std::string> JSEngine::setupSCXMLBuiltins(JSContext *ctx, [[maybe_
         notInstalled = "the In() predicate did not install";
     } else if (!setupConsoleObject(ctx)) {
         notInstalled = "the console object did not install";
+    } else if (!QuickJSLimits::boundJsonParse(ctx)) {
+        // Before the objects of the language are held, so the JSON held for the
+        // engine's own script is the one a document's scripts read.
+        notInstalled = "the bounded JSON.parse did not install";
     } else if (!holdLanguageObjects(ctx)) {
         notInstalled = "the objects of the language the engine reads did not install";
     } else if (!setupSystemVariables(ctx)) {
@@ -1002,7 +1010,13 @@ bool JSEngine::setupSystemVariables(JSContext *ctx) {
     std::vector<ScriptValue> args;
     args.reserve(argc);
     for (int i = 0; i < argc; ++i) {
-        args.push_back(engine->quickJSToJSValue(ctx, argv[i]));
+        std::optional<ScriptValue> argument = engine->quickJSToJSValue(ctx, argv[i]);
+        if (!argument) {
+            // Thrown into the script that made the call: the host is not called with
+            // a value the engine kept.
+            return JS_ThrowRangeError(ctx, "%s", JsonText::valueNestsTooDeep().c_str());
+        }
+        args.push_back(*std::move(argument));
     }
 
     // 4. Call C++ callback

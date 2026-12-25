@@ -5,6 +5,7 @@
 #include "common/LogToLogger.h"
 #include "common/ThreadSupport.h"
 #include "quickjs.h"
+#include "scripting/QuickJSLimits.h"
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -44,7 +45,11 @@ public:
     }
 
     std::future<ScriptResult> executeAsync(std::function<ScriptResult()> operation) override {
-        // Execute immediately (no worker thread)
+        // Execute immediately (no worker thread), on the stack the caller has left
+        // it: judged here, since each call may stand elsewhere on it.
+        if (runtime_) {
+            QuickJSLimits::holdToThreadStack(runtime_);
+        }
         ScriptResult result = operation();
         std::promise<ScriptResult> promise;
         promise.set_value(std::move(result));
@@ -135,6 +140,10 @@ private:
         runtime_ = JS_NewRuntime();
         if (!runtime_) {
             SCE_LOG_ERROR("PlatformExecutionHelper: Failed to create QuickJS runtime on worker thread");
+        } else {
+            // Every operation runs on this thread, whose stack is the platform's
+            // default and may be less than QuickJS allows itself.
+            QuickJSLimits::holdToThreadStack(runtime_);
         }
 
         // Signal that runtime is ready

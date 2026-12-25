@@ -15,7 +15,8 @@
 // json_text/real_text.json holds those cases.
 //
 // And how deep a JSON text any runtime reads may nest (MAX_DEPTH), with the scan of
-// a text's brackets (nestsTooDeep) that says so before a reader descends.
+// a text's brackets (nestsTooDeep) that says so before a reader descends. A value a
+// script built leaves its engine no deeper (valueNestsTooDeep).
 //
 // Header-only and dependency-free because its callers include header-only
 // helpers that generated code compiles without nlohmann.
@@ -76,6 +77,15 @@ inline constexpr std::uint32_t MAX_DEPTH = 64;
         }
     }
     return false;
+}
+
+/// What is said of a value a script built that is not copied out of its engine: one that nests
+/// past MAX_DEPTH, or that holds itself, which nests past any depth. A value leaves to become a
+/// text or another session's data, and no runtime reads either back past the bound
+/// (docs/adr/0246, D2).
+inline std::string valueNestsTooDeep() {
+    return "the value nests deeper than the " + std::to_string(MAX_DEPTH) +
+           " levels a value leaves its script engine at, or holds itself";
 }
 
 namespace detail {
