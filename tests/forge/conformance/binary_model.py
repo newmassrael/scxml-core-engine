@@ -3959,9 +3959,13 @@ PUSH_ADMITTED = {"kind": 2, "extensions": [ext_zbuf(0x01, [0, 0], False)], "trai
 VALUE_LEAST = {"header": 0x01, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}
 
 #: A value of `codec_narrow_numbers` whose every number is zero, which every
-#: field holds.
-NARROW_ZERO = {"code": 0, "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0, "level": 0,
-               "serial": 0, "drift": 0}
+#: field holds, and whose code is a variant, by whose name a source states an
+#: enum (docs/adr/0081 §5). A number of the open enum no variant declares is
+#: therefore in no case: the runs of
+#: `sce-build/tests/a_number_past_the_bits_of_its_field_is_refused.rs` hold the
+#: code to its bits at both ends and past them.
+NARROW_ZERO = {"code": "generalReject", "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0,
+               "level": 0, "serial": 0, "drift": 0}
 
 
 #: Each fixture this model writes, with its hand-chosen sources: every edge of
@@ -4036,13 +4040,13 @@ FIXTURES = {
     ),
     "codec_narrow_numbers": Fixture(
         [
-            (NARROW_ZERO, "every number zero, and a code no variant declares"),
+            (NARROW_ZERO, "every number zero but the code, a variant's"),
             ({"code": "responsePending", "last": 1, "reach": 0xFFF, "step": 15, "marks": 0x3F,
               "lane": 3, "level": 127, "serial": 0xFFFFFF, "drift": (1 << 39) - 1},
              "each number at the most its bits hold but the code, a variant's"),
-            ({"code": 127, "last": 0, "reach": 0x800, "step": 8, "marks": 0, "lane": 0,
-              "level": -128, "serial": 1, "drift": -(1 << 39)},
-             "each signed number at the least its bits hold, and the most code they do"),
+            ({"code": "conditionsNotCorrect", "last": 0, "reach": 0x800, "step": 8, "marks": 0,
+              "lane": 0, "level": -128, "serial": 1, "drift": -(1 << 39)},
+             "each signed number at the least its bits hold"),
             ({"code": "generalReject", "last": 1, "reach": 0xABC, "step": 0, "marks": 0x15,
               "lane": 2, "level": -1, "serial": 0x030201, "drift": -2},
              "signed numbers of every bit set or all but one, the serial low byte first"),
@@ -4052,8 +4056,6 @@ FIXTURES = {
         "of them signed (docs/adr/0095, amendment of 2026-12-25). The encode refuses a number "
         "the bits of its field do not hold before its first byte, at each end.",
         refused=[
-            (NARROW_ZERO | {"code": 128}, VALUE_OUT_OF_RANGE,
-             "a code the enum's byte holds and its seven bits do not"),
             (NARROW_ZERO | {"last": 2}, VALUE_OUT_OF_RANGE, "last 2, past its one bit"),
             (NARROW_ZERO | {"reach": 0x1000}, VALUE_OUT_OF_RANGE,
              "reach one past its twelve bits, whose low twelve are zero"),

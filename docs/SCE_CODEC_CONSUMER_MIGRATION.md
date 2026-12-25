@@ -9455,6 +9455,8 @@ with no such field changes only through a codec it holds.
   `Result<Vec<u8>, CodecError>` on Rust, where `encode` and `measure` answer `CodecError` too, and
   `std::optional<std::vector<std::uint8_t>>` on C++; `EncodeToBytes` returns `([]byte, error)` on Go,
   `encodeToByteArray` a `ByteArray?` on Kotlin, and Swift's encode throws `CodecError`. C11 and Python keep theirs.
+  Its Rust parts lose their least value, `{Codec}Parts::VACANT`, which no codec whose encode can refuse has (ADR 0180,
+  amendment of 2026-12-13), and a Rust codec that was written as a table is written as functions.
 - **The runtimes of C++, Go, Kotlin, Python and Swift gain the error** Rust's and C's have
   (`CodecError::ValueOutOfRange`, `codec.ErrValueOutOfRange`, `CodecError.ValueOutOfRange`, `ValueOutOfRange`,
   `.valueOutOfRange`). A `when` or a `switch` over every `CodecError` names it, and a tree regenerated now is built

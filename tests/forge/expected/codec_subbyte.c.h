@@ -89,12 +89,23 @@ static inline const codec_subbyte_source_t *codec_subbyte_value_source(void) {
 
 /* Write the source `src` presents over `ctx` into `w`, each element read
  * once and written where the codec's encode plan lays it out
- * (docs/adr/0081). It refuses no value: it returns SCE_FORGE_CODEC_OK, or
+ * (docs/adr/0081). A value the encoding cannot carry is refused by the
+ * status that names why before the first byte is written (docs/adr/0065
+ * §2); any other returns SCE_FORGE_CODEC_OK, or
  * SCE_FORGE_CODEC_BUFFER_OVERFLOW where `w` has no room left. */
 static inline sce_forge_codec_status_t codec_subbyte_encode_source(const codec_subbyte_source_t *src, const void *ctx, sce_forge_writer_t *w) {
     const uint8_t _e_priority = src->priority(ctx);
     const uint8_t _e_channel = src->channel(ctx);
     const uint8_t _e_direction = src->direction(ctx);
+    if (_e_priority > 7) {
+        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;
+    }
+    if (_e_channel > 7) {
+        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;
+    }
+    if (_e_direction > 3) {
+        return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;
+    }
     SCE_FORGE_TRY_WRITE(sce_forge_writer_write_u8(w, (uint8_t)(((_e_priority & 0x07) << 5) | ((_e_channel & 0x07) << 2) | ((_e_direction & 0x03) << 0))));
     return SCE_FORGE_CODEC_OK;
 }

@@ -8822,12 +8822,11 @@ mod tests {
     /// A number the bits of its field do not hold (docs/adr/0095, amendment of
     /// 2026-12-25) reaches the Python harness as the value whose making raises,
     /// where the class of its element refuses it: an integer, one a gate decides
-    /// and one in the arm of a group among them. An open enum's class takes every
-    /// number of its carrier, so the harness makes the value and holds the encode
-    /// to refusing it, as every other backend's does for every number.
+    /// and one in the arm of a group among them. Every other backend's harness
+    /// makes the value and holds the encode to refusing it.
     ///
     /// Turns red where `python_refused_as_made` reads no member of a group's
-    /// arm, or answers for a number the class takes.
+    /// arm.
     #[test]
     fn a_number_past_its_bits_reaches_python_as_a_value_its_class_refuses_to_make() {
         let manifest_path =
@@ -8872,8 +8871,8 @@ mod tests {
         };
         let numbers = |id: &str, number: i64| {
             let mut source = serde_json::json!({
-                "code": 0, "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0, "level": 0,
-                "serial": 0, "drift": 0,
+                "code": "generalReject", "last": 0, "reach": 0, "step": 0, "marks": 0, "lane": 0,
+                "level": 0, "serial": 0, "drift": 0,
             });
             source[id] = serde_json::json!(number);
             ("codec_narrow_numbers", source)
@@ -8887,21 +8886,15 @@ mod tests {
                 }),
             )
         };
-        for ((name, source), as_made) in [
-            (numbers("code", 128), false),
-            (numbers("last", 2), true),
-            (numbers("level", -129), true),
-            (gated(serde_json::json!(1 << 23), 0), true),
-            (gated(serde_json::Value::Null, 256), true),
+        for (name, source) in [
+            numbers("last", 2),
+            numbers("level", -129),
+            gated(serde_json::json!(1 << 23), 0),
+            gated(serde_json::Value::Null, 256),
         ] {
-            let python = if as_made {
-                "OverflowError"
-            } else {
-                "sce_forge_runtime.codec.ValueOutOfRange"
-            };
             assert_eq!(
                 folded(name, &source, Language::Python),
-                (as_made, python.to_string()),
+                (true, "OverflowError".to_string()),
                 "{source}"
             );
             assert_eq!(

@@ -3696,7 +3696,7 @@ const LESS_IS_HELD: &str = "a length-ref's bound holds at least the bytes its le
 /// not hold. A range the document states would be the encode's to refuse too,
 /// and Python refuses a codec that states one by name
 /// (`prints_value_constraint`).
-pub(super) fn class_holds(check: &ValueCheck<'_>) -> bool {
+fn class_holds(check: &ValueCheck<'_>) -> bool {
     check.range().is_some() && int_width(check.field).is_some()
 }
 

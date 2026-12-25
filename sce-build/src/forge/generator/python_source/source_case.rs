@@ -180,11 +180,12 @@ pub(crate) fn source_case(
 
 /// Whether the value of the codec `plan` that `source` states is refused where
 /// its dataclass's constructor makes it, since an element's class holds no such
-/// number ([`super::class_holds`]): the constructor raises `OverflowError`, and
-/// no encode is handed the value (docs/adr/0095, amendment of 2026-12-25). The
-/// numbers the codec presents itself are read, an element's and a member of the
-/// arm a gate group holds; a body whose own value states one past its bits is a
-/// case of the body's codec.
+/// number: the constructor raises `OverflowError`, and no encode is handed the
+/// value (docs/adr/0095, amendment of 2026-12-25). The numbers the codec
+/// presents itself are read, an element's and a member of the arm a gate group
+/// holds; a body whose own value states one past its bits is a case of the
+/// body's codec, and an enum is stated by the name of a variant
+/// ([`enum_variant`]), whose number its bits hold.
 pub(crate) fn refused_as_made(plan: &EncodePlan<'_>, source: &serde_json::Value) -> bool {
     let stated = |id: &str| {
         source.get(id).or_else(|| {
@@ -196,7 +197,6 @@ pub(crate) fn refused_as_made(plan: &EncodePlan<'_>, source: &serde_json::Value)
     };
     plan.value_checks
         .iter()
-        .filter(|check| super::class_holds(check))
         .filter_map(|check| Some((check.range()?.0, stated(&check.field.id)?)))
         .any(|(range, json)| integer_value(json).is_ok_and(|value| !range.admits(value)))
 }

@@ -105,12 +105,13 @@ impl CodecSubbyte {
     /// `SliceSink` that holds every frame.
     pub const MAX_ENCODED_BYTES: usize = 1;
 
-    /// Encode `self` into the caller-owned sink. Every value has a frame
-    /// (docs/adr/0065), so the only error is the sink's own:
+    /// Encode `self` into the caller-owned sink. Returns the value's refusal
+    /// when the encoding cannot carry it (a length past its type, a list past
+    /// its bound, a gate that disagrees with a presence; the document declares
+    /// `sce:encode-may-fail`), or the sink's own error:
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
-    /// has insufficient remaining capacity, and none from a sink that cannot
-    /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    /// has insufficient remaining capacity.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         CodecSubbyteWire::encode_form(self, w)
     }
 
@@ -118,20 +119,22 @@ impl CodecSubbyte {
         /// Heap-backed convenience facade. Pre-reserves
         /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
         /// most one allocation, then delegates to `encode` over a
-        /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
-        /// no value and the vector cannot run out of room. Callers targeting
-        /// zero-alloc hot paths should call `encode` directly against a
-        /// caller-owned sink.
+        /// `VecSink`. Returns the freshly-encoded byte vector, or the error
+        /// `encode` refuses a value with: one the encoding cannot carry (a
+        /// length past its type, a list past its bound) or one a gate
+        /// disagrees with. Callers targeting zero-alloc hot paths should call
+        /// `encode` directly against a caller-owned sink.
         ///
         /// Present exactly where `sce-forge-runtime` is built with its `alloc`
         /// feature, as `VecSink` is: the runtime's `with_alloc!` reads that
         /// choice, so the crate that includes this unit declares nothing for it
         /// (docs/adr/0053, amendment of 2026-12-07). `no_std` builds without
         /// `alloc` see only the sink-based primary `encode`.
-        pub fn encode_to_vec(&self) -> Vec<u8> {
+        pub fn encode_to_vec(&self) -> Result<Vec<u8>, CodecError> {
             let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
-            let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
-            _sce_v
+            let mut _sce_sink = VecSink::new(&mut _sce_v);
+            self.encode(&mut _sce_sink)?;
+            Ok(_sce_v)
         }
     }
 }
@@ -156,7 +159,7 @@ pub trait CodecSubbyteSource {
     /// holds through this, whatever type holds it.
     #[doc(hidden)]
     #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         CodecSubbyteWire::write_printed(self, w)
     }
 }
@@ -175,7 +178,7 @@ impl<T: CodecSubbyteForm + ?Sized> CodecSubbyteForm for &T {
         (**self).direction()
     }
     #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         (**self).write_form(w)
     }
 }
@@ -215,25 +218,9 @@ impl CodecSubbyteParts {
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         CodecSubbyteWire::encode_form(self, w)
     }
-}
-
-#[allow(dead_code)]
-impl CodecSubbyteParts {
-    /// The least value of `CodecSubbyte`'s parts: every number zero, every
-    /// element a gate decides absent, every list, byte string and text
-    /// empty, each body its own least value and the arm of the variant
-    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
-    /// constant, which a writer fills a place no read reads with, as a
-    /// slot of a list it stages: the build decided each fact a
-    /// constructor of it would check.
-    pub const VACANT: Self = Self {
-        priority: 0,
-        channel: 0,
-        direction: 0,
-    };
 }
 
 impl CodecSubbyteForm for CodecSubbyte {
@@ -261,15 +248,24 @@ impl CodecSubbyteWire {
     /// Encode the value `src` holds into the caller-owned sink: the bytes
     /// `CodecSubbyte::encode` writes for it. A length, a count or a gate flag is
     /// computed from what
-    /// `src` holds. Every value `src` can hold has a frame, so the
-    /// only error is the sink's (docs/adr/0065).
-    pub fn encode_form<S: CodecSubbyteForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    /// `src` holds, and a value the encoding cannot carry is refused
+    /// before the first byte is written.
+    pub fn encode_form<S: CodecSubbyteForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         Self::write_printed(src, w)
     }
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_printed<S: CodecSubbyteForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecSubbyteForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
+        if src.priority() > 7 {
+            return Err(CodecError::ValueOutOfRange);
+        }
+        if src.channel() > 7 {
+            return Err(CodecError::ValueOutOfRange);
+        }
+        if src.direction() > 3 {
+            return Err(CodecError::ValueOutOfRange);
+        }
         w.write_u8(((src.priority() & 0x07) << 5) | ((src.channel() & 0x07) << 2) | (src.direction() & 0x03))?;
         Ok(())
     }
@@ -277,34 +273,43 @@ impl CodecSubbyteWire {
     /// The bytes [`Self::encode_form`] writes for `src`, found without
     /// writing them: the sum of the widths of its fields, each codec it
     /// holds by its own `size_of` (docs/adr/0200).
-    pub fn size_of<S: CodecSubbyteForm + ?Sized>(src: &S) -> usize {
-        let _ = src;
-        1
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecSubbyteForm + ?Sized>(src: &S) -> Result<usize, CodecError> {
+        let mut _n: usize = 0;
+        if src.priority() > 7 {
+            return Err(CodecError::ValueOutOfRange);
+        }
+        if src.channel() > 7 {
+            return Err(CodecError::ValueOutOfRange);
+        }
+        if src.direction() > 3 {
+            return Err(CodecError::ValueOutOfRange);
+        }
+        _n += 1;
+        Ok(_n)
     }
 }
 
 impl<S: CodecSubbyteForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecSubbyteWire {
-    type Error<E> = E;
+    type Error<E> = CodecError;
 
-    fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
+    fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         <S as CodecSubbyteForm>::write_form(src, w)
     }
 
     #[inline]
     fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
-        Ok(Self::size_of(src))
+        Self::size_of(src)
     }
 }
 
 #[allow(dead_code)]
 impl CodecSubbyteWire {
     /// The size of the frame [`Self::encode_form`] writes for `src`, found
-    /// with nothing written: the encode refuses no value, so neither does
-    /// this. The result writes the frame into a window of exactly that size
-    /// and cannot fail.
-    pub fn measure<S: CodecSubbyteForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
-        let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
-        measured
+    /// with nothing written, or the refusal that encode would give. The result
+    /// writes the frame into a window of exactly that size and cannot fail.
+    pub fn measure<S: CodecSubbyteForm + ?Sized>(src: &S) -> Result<::sce_forge_runtime::codec::Measured<'_, Self, S>, CodecError> {
+        ::sce_forge_runtime::codec::measure(src)
     }
 
     /// Write `src` into `window` in one pass and return the bytes it is, for a

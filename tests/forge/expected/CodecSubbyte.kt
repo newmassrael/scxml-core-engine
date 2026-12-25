@@ -49,24 +49,40 @@ data class CodecSubbyte(
     }
 
     /// Heap-backed convenience facade. Runs `encode` over a
-    /// `MutableListSink` and returns the freshly-encoded ByteArray.
-    /// Callers targeting zero-alloc hot paths should call `encode`
-    /// directly against a caller-owned sink (e.g. `ByteArraySink`).
-    fun encodeToByteArray(): ByteArray {
+    /// `MutableListSink` and returns the freshly-encoded ByteArray, or
+    /// `null` when `encode` refuses the value before its first byte: a
+    /// gated field and the `sce:present-if` that gates it contradict each
+    /// other (`CodecError.PresentIfMismatch`), or a byte string, text or
+    /// list lies outside its bound (`CodecError.LengthOutOfRange`,
+    /// `CodecError.TooManyElements`). Callers that need the reason, and
+    /// zero-alloc hot paths, call `encode` directly against a caller-owned
+    /// sink (e.g. `ByteArraySink`).
+    fun encodeToByteArray(): ByteArray? {
         val _list = mutableListOf<Byte>()
-        encode(MutableListSink(_list))
+        if (encode(MutableListSink(_list)) != null) return null
         return _list.toByteArray()
     }
 
     companion object {
         /// Write any source of [CodecSubbyte] into `w`: each element read once off
         /// `src` and written where the codec's encode plan lays it out
-        /// (docs/adr/0081). It refuses no value: it answers `null`, or
-        /// [CodecError.BufferOverflow] from a bounded sink with no room left.
+        /// (docs/adr/0081). It answers
+        /// [CodecError.ValueOutOfRange] for a value no frame carries,
+        /// before it writes a byte to `w`; otherwise `null`, or [CodecError.BufferOverflow]
+        /// from a bounded sink with no room left.
         fun encodeSource(src: CodecSubbyteSource, w: SceSink): CodecError? {
             val _e_priority = src.priority
             val _e_channel = src.channel
             val _e_direction = src.direction
+            if (_e_priority > 7u) {
+                return CodecError.ValueOutOfRange
+            }
+            if (_e_channel > 7u) {
+                return CodecError.ValueOutOfRange
+            }
+            if (_e_direction > 3u) {
+                return CodecError.ValueOutOfRange
+            }
             w.writeU8(((_e_priority.toInt() and 0x07 shl 5) or (_e_channel.toInt() and 0x07 shl 2) or (_e_direction.toInt() and 0x03 shl 0)).toByte())?.let { return it }
             return null
         }
