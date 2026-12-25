@@ -63,6 +63,7 @@ fn every_fixture_is_lowered_or_refused_by_name() {
     let mut refused = Vec::new();
     let mut unserved = Vec::new();
     let mut unprinted = Vec::new();
+    let mut untyped = Vec::new();
     for path in static_statecharts() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         // The set, not the document: a hybrid `<invoke>` starts a document of
@@ -126,6 +127,14 @@ fn every_fixture_is_lowered_or_refused_by_name() {
                     "{name}: a document it cannot lower is refused as an unsupported feature, \
                      not by another error: {text}"
                 );
+                // A machine that holds a JSON object of a shape no schema declares
+                // is refused by the type, which a lane whose event data is a value
+                // of a script engine cannot hold (docs/adr/0163, "Amendment
+                // (2026-12-25)", A5), and is no construct the lowering lacks.
+                if text.contains("the ecmascript lowering does not serve one") {
+                    untyped.push(name);
+                    continue;
+                }
                 refused.push((name, text));
             }
         }
@@ -320,6 +329,14 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         unprinted,
         ["static_lift_version", "static_print"],
         "the machines refused a text codec the Interpreter holds no reader or printer for"
+    );
+    // A JSON object of no schema is held on Rust alone, in a variable, in a
+    // record and in a case of a union (docs/adr/0163, "Amendment (2026-12-25)",
+    // A5), so the two machines that hold one are the ones refused by its type.
+    assert_eq!(
+        untyped,
+        ["static_json_object", "static_json_object_union"],
+        "the machines refused a JSON object of no schema"
     );
     // What is refused says which construct, so an author knows what to change.
     for (name, text) in &refused {

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `fact.said`: a fact of an item as a text, which `static_json_object_union.scxml` lifts
+  into a union whole.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_fact_said"
+       sce:event-name="fact.said">
+  <datamodel>
+    <data id="text" sce:type="string[256]" sce:direction="in"/>
+  </datamodel>
+</scxml>

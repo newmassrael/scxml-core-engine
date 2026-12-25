@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `fact.told`: a fact of an item, read by `static_json_object_union.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_fact_told"
+       sce:event-name="fact.told">
+  <sce:import kind="union" src="json_fact.scxml" as="Fact"/>
+  <datamodel>
+    <data id="fact" sce:type="union:Fact" sce:direction="in"/>
+  </datamodel>
+</scxml>

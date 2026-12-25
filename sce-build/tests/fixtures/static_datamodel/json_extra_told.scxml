@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `item.told`: what `static_json_object.scxml` sends to itself, the JSON object it
+  holds, under larger bounds, and the same one as a value that may be absent. The
+  value crosses as the object it is and never as a text that holds one.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_extra_told"
+       sce:event-name="item.told">
+  <datamodel>
+    <data id="extra" sce:type="json_object[512, depth 6, members 16]" sce:direction="in"/>
+    <data id="last" sce:type="optional&lt;json_object[256, depth 4, members 8]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

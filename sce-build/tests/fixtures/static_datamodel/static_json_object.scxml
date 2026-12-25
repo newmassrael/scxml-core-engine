@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15; docs/adr/0163,
+  "Amendment (2026-12-25)"): a JSON object of a shape no schema declares, read from
+  an event, lifted from a text, held, compared, sent and saved.
+
+  `item.changed` counts in `same` what says the value `held` already holds, however
+  its sender ordered the members and spelled the numbers, takes the new one, and tells
+  the three cases of the member `x`: `absent`, `cleared` (a JSON null) and `said`,
+  whose canonical text `x` then holds. The text of a member past the 16 bytes of `x`
+  fails there, after `held` was written, and raises error.execution.
+
+  `item.said` lifts a text into `item`, a record that holds such an object, or keeps
+  why it is none in `why`, and counts in `equal` a lifted object that is the one
+  `held` holds. `item.taken` takes the item's object into `held`, and `item.put` puts
+  one of smaller bounds into `held` and into the present item. `item.tell` sends the
+  one held to this machine, and `told` counts each that comes back as it left.
+
+  A delivery outside its type is refused whole where it is read: none of the content
+  runs, and `errors` counts the error.execution. Expected values are derived from the
+  document and the record, not observed from a backend.
+  scenarios/static_json_object.json replays it on every engine that holds the type;
+  every other engine refuses it by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="watching" datamodel="sce-static" name="static_json_object">
+  <sce:import kind="event-schema" src="json_extra_changed.scxml" as="Changed"/>
+  <sce:import kind="event-schema" src="json_extra_said.scxml" as="Said"/>
+  <sce:import kind="event-schema" src="json_extra_item.scxml" as="Item"/>
+  <sce:import kind="event-schema" src="json_extra_put.scxml" as="Put"/>
+  <sce:import kind="event-schema" src="json_extra_told.scxml" as="Told"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <datamodel>
+    <data id="held" sce:type="optional&lt;json_object[256, depth 4, members 8]&gt;" expr="null"/>
+    <data id="item" sce:type="optional&lt;record:Item&gt;" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
+    <data id="x" sce:type="optional&lt;string[16]&gt;" expr="null"/>
+    <data id="absent" sce:type="uint32" expr="0"/>
+    <data id="cleared" sce:type="uint32" expr="0"/>
+    <data id="said" sce:type="uint32" expr="0"/>
+    <data id="same" sce:type="uint32" expr="0"/>
+    <data id="equal" sce:type="uint32" expr="0"/>
+    <data id="told" sce:type="uint32" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="watching">
+    <transition event="item.changed" type="internal">
+      <if cond="held === _event.data.extra">
+        <assign location="same" expr="same + 1"/>
+      </if>
+      <assign location="held" expr="_event.data.extra"/>
+      <if cond="member(_event.data.extra, 'x') === null">
+        <assign location="absent" expr="absent + 1"/>
+      <elseif cond="member(_event.data.extra, 'x') === 'null'"/>
+        <assign location="cleared" expr="cleared + 1"/>
+      <else/>
+        <assign location="x" expr="member(_event.data.extra, 'x')"/>
+        <assign location="said" expr="said + 1"/>
+      </if>
+    </transition>
+    <transition event="item.said" type="internal">
+      <sce:lift text="_event.data.text" schema="Item" location="item" refusal="why"/>
+      <if cond="why === null &amp;&amp; item !== null &amp;&amp; item.value.extra === held">
+        <assign location="equal" expr="equal + 1"/>
+      </if>
+    </transition>
+    <transition event="item.taken" type="internal">
+      <if cond="item !== null">
+        <assign location="held" expr="item.value.extra"/>
+      </if>
+    </transition>
+    <transition event="item.put" type="internal">
+      <assign location="held" expr="_event.data.extra"/>
+      <if cond="item !== null">
+        <assign location="item.value.extra" expr="_event.data.extra"/>
+        <assign location="item.value.note" expr="null"/>
+      </if>
+    </transition>
+    <transition event="item.tell" type="internal">
+      <if cond="held !== null">
+        <send event="item.told">
+          <param name="extra" expr="held.value"/>
+          <param name="last" expr="held"/>
+        </send>
+      </if>
+    </transition>
+    <transition event="item.told" type="internal"
+                cond="_event.data.extra === held &amp;&amp; _event.data.last === held">
+      <assign location="told" expr="told + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+    <transition event="item.closed" target="closed"/>
+  </state>
+  <final id="closed">
+    <donedata>
+      <param name="extra" expr="held"/>
+    </donedata>
+  </final>
+</scxml>

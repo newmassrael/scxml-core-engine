@@ -1,0 +1,177 @@
+{
+  "machine": "static_json_object",
+  "about": "A JSON object of a shape no schema declares, held within the bytes, the levels and the members its type states (docs/adr/0163, \"Amendment (2026-12-25)\", A1 to A6). `item.changed` carries one, which `held` takes; `same` counts the ones equal to the value held before, by value and not by spelling; and the member `x` is told absent, JSON null or said, its canonical text then in `x`. A delivery past a bound, or whose field is no object, is refused whole and counted in `errors`. `item.said` lifts a text into `item`, or keeps the code, the place and the bound of the refusal in `why`: the place is the field, but for a level too deep, which names the container, and a text that is no JSON, which names the whole. `item.taken`, `item.put` and `item.tell` copy one out of a record, put a smaller one into two places and send the one held to this machine. The table of the canonical texts themselves is tests/json_text/json_object.json. Expected values are derived from the document and the record, not observed from a backend.",
+  "steps": [
+    { "note": "nothing arrived: no value is held and none is counted",
+      "expect": {"state": "watching", "variables": {"held": null, "item": null, "why": null, "x": null, "absent": 0, "cleared": 0, "said": 0, "same": 0, "equal": 0, "told": 0, "errors": 0}} },
+
+    { "note": "an object of no member: the member is absent, and the value is not the absent one held",
+      "event": "item.changed", "data": {"extra": {}},
+      "expect": {"variables": {"held": {}, "x": null, "absent": 1, "cleared": 0, "said": 0, "same": 0, "errors": 0}} },
+
+    { "note": "a member that is a JSON null is present, and its text is the four characters null",
+      "event": "item.changed", "data": {"extra": {"x": null}},
+      "expect": {"variables": {"held": {"x": null}, "x": null, "absent": 1, "cleared": 1, "said": 0}} },
+
+    { "note": "a member that is the string null reads with its quotes, so it is no JSON null",
+      "event": "item.changed", "data": {"extra": {"x": "null"}},
+      "expect": {"variables": {"held": {"x": "null"}, "x": "\"null\"", "absent": 1, "cleared": 1, "said": 1}} },
+
+    { "note": "a member that is an object reads as its canonical text, its own members in order",
+      "event": "item.changed", "data": {"extra": {"x": {"b": 1, "a": 2}}},
+      "expect": {"variables": {"held": {"x": {"a": 2, "b": 1}}, "x": "{\"a\":2,\"b\":1}", "said": 2}} },
+
+    { "note": "a member of that name below the first level is not the one asked for",
+      "event": "item.changed", "data": {"extra": {"y": {"x": 1}}},
+      "expect": {"variables": {"held": {"y": {"x": 1}}, "x": "{\"a\":2,\"b\":1}", "absent": 2, "cleared": 1, "said": 2}} },
+
+    { "note": "a value of two members, one an array, whose elements keep their order",
+      "event": "item.changed", "data": {"extra": {"x": 1, "y": [1.0, {"b": 2, "a": 1}]}},
+      "expect": {"variables": {"held": {"x": 1, "y": [1, {"a": 1, "b": 2}]}, "x": "1", "said": 3, "same": 0}} },
+
+    { "note": "the same value, its members in another order at each depth and its numbers spelled otherwise: the guard says it is the one held",
+      "event": "item.changed", "data": {"extra": {"y": [1, {"a": 1, "b": 2}], "x": 1.0}},
+      "expect": {"variables": {"held": {"x": 1, "y": [1, {"a": 1, "b": 2}]}, "x": "1", "said": 4, "same": 1}} },
+
+    { "note": "the elements of the array in another order: another value",
+      "event": "item.changed", "data": {"extra": {"y": [{"a": 1, "b": 2}, 1], "x": 1}},
+      "expect": {"variables": {"held": {"x": 1, "y": [{"a": 1, "b": 2}, 1]}, "said": 5, "same": 1}} },
+
+    { "note": "2^53 + 1, which no double holds, is held digit for digit",
+      "event": "item.changed", "data": {"extra": {"x": 9007199254740993}},
+      "expect": {"variables": {"held": {"x": 9007199254740993}, "x": "9007199254740993", "said": 6, "same": 1}} },
+
+    { "note": "2^53 is another value than 2^53 + 1, which a double takes for the same",
+      "event": "item.changed", "data": {"extra": {"x": 9007199254740992}},
+      "expect": {"variables": {"held": {"x": 9007199254740992}, "x": "9007199254740992", "said": 7, "same": 1}} },
+
+    { "note": "a member whose text is 18 bytes, past the 16 its variable holds: the value was taken before, the text is not, and the block ends there",
+      "event": "item.changed", "data": {"extra": {"x": "0123456789abcdef"}},
+      "expect": {"variables": {"held": {"x": "0123456789abcdef"}, "x": "9007199254740992", "said": 7, "errors": 1}} },
+
+    { "note": "a member whose text is the 16 bytes its variable holds, the quotes among them",
+      "event": "item.changed", "data": {"extra": {"x": "0123456789abcd"}},
+      "expect": {"variables": {"held": {"x": "0123456789abcd"}, "x": "\"0123456789abcd\"", "said": 8, "errors": 1}} },
+
+    { "note": "nine members, two of them in an object inside: one past the bound, so the delivery is refused whole",
+      "event": "item.changed", "data": {"extra": {"a": 1, "b": 2, "c": {"d": 3, "e": 4}, "f": 5, "g": 6, "h": 7, "i": 8}},
+      "expect": {"variables": {"held": {"x": "0123456789abcd"}, "absent": 2, "said": 8, "errors": 2}} },
+
+    { "note": "eight members, counted at every depth, and an array of nine elements, which are not counted",
+      "event": "item.changed", "data": {"extra": {"a": 1, "b": 2, "c": {"d": 3, "e": 4}, "f": 5, "g": 6, "h": [1, 2, 3, 4, 5, 6, 7, 8, 9]}},
+      "expect": {"variables": {"held": {"a": 1, "b": 2, "c": {"d": 3, "e": 4}, "f": 5, "g": 6, "h": [1, 2, 3, 4, 5, 6, 7, 8, 9]}, "absent": 3, "errors": 2}} },
+
+    { "note": "256 bytes of canonical text, the bound itself",
+      "event": "item.changed", "data": {"extra": {"y": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+      "expect": {"variables": {"held": {"y": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "absent": 4, "errors": 2}} },
+
+    { "note": "257 bytes: refused",
+      "event": "item.changed", "data": {"extra": {"y": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+      "expect": {"variables": {"held": {"y": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "absent": 4, "errors": 3}} },
+
+    { "note": "four levels, the object itself the first",
+      "event": "item.changed", "data": {"extra": {"a": {"b": {"c": {}}}}},
+      "expect": {"variables": {"held": {"a": {"b": {"c": {}}}}, "absent": 5, "errors": 3}} },
+
+    { "note": "five levels: refused",
+      "event": "item.changed", "data": {"extra": {"a": {"b": {"c": {"d": {}}}}}},
+      "expect": {"variables": {"held": {"a": {"b": {"c": {}}}}, "absent": 5, "errors": 4}} },
+
+    { "note": "five levels of which four are arrays: refused, since an array is a level too",
+      "event": "item.changed", "data": {"extra": {"a": [[[[]]]]}},
+      "expect": {"variables": {"held": {"a": {"b": {"c": {}}}}, "absent": 5, "errors": 5}} },
+
+    { "note": "a string that holds the text of an object is a string: refused",
+      "event": "item.changed", "data": {"extra": "{}"},
+      "expect": {"variables": {"errors": 6}} },
+
+    { "note": "an array is no object: refused",
+      "event": "item.changed", "data": {"extra": []},
+      "expect": {"variables": {"errors": 7}} },
+
+    { "note": "a number is no object: refused",
+      "event": "item.changed", "data": {"extra": 1},
+      "expect": {"variables": {"errors": 8}} },
+
+    { "note": "the field left out: refused",
+      "event": "item.changed", "data": {},
+      "expect": {"variables": {"held": {"a": {"b": {"c": {}}}}, "absent": 5, "cleared": 1, "said": 8, "same": 1, "errors": 9}} },
+
+    { "note": "a text whose name is written by an escape and whose numbers are spelled three ways, lifted into the record: the value and not its spelling",
+      "event": "item.said", "data": {"text": "{\"id\":1,\"extra\":{ \"\\u0079\" : 1.0, \"z\": [10e-1, -0] }}"},
+      "expect": {"variables": {"item": {"id": 1, "extra": {"y": 1, "z": [1, 0]}, "note": null}, "why": null, "equal": 0, "errors": 9}} },
+
+    { "note": "the object of the record is taken into the variable",
+      "event": "item.taken",
+      "expect": {"variables": {"held": {"y": 1, "z": [1, 0]}}} },
+
+    { "note": "another text of the same object, and a note: the object lifted is the one held",
+      "event": "item.said", "data": {"text": "{\"extra\":{\"z\":[1,0.0],\"y\":1e0},\"id\":2,\"note\":{\"b\":2,\"a\":1}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": null, "equal": 1}} },
+
+    { "note": "a name given twice, once by an escape: no JSON text, whose place is the whole text",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":1,\"\\u0061\":2}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "notJson", "path": "", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "a level past the four, in arrays: the place is the container past it",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":[[[[0]]]]}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "tooDeep", "path": "/extra/a/0/0/0", "bound": 4, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "eighty levels, past what any JSON text is read to as well: the same answer",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "tooDeep", "path": "/extra/a/0/0/0", "bound": 4, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "nine members: the place is the field, since no name below it is one a schema declares",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":1,\"b\":2,\"c\":{\"d\":3,\"e\":4},\"f\":5,\"g\":6,\"h\":7,\"i\":8}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "tooMany", "path": "/extra", "bound": 8, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "257 bytes of canonical text",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"y\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "tooLong", "path": "/extra", "bound": 256, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "a text that holds U+0000",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":\"\\u0000\"}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "nulInText", "path": "/extra", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "an exponent past the limit",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":1e1000000000}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "outOfRange", "path": "/extra", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "a string where the object is",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":\"{}\"}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "wrongKind", "path": "/extra", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "null where the object is, which is not optional",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":null}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "nullNotOptional", "path": "/extra", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "the object left out",
+      "event": "item.said", "data": {"text": "{\"id\":3}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "missing", "path": "/extra", "bound": null, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "the note is held to its own depth of one",
+      "event": "item.said", "data": {"text": "{\"id\":3,\"extra\":{\"a\":[1]},\"note\":{\"a\":[1]}}"},
+      "expect": {"variables": {"item": {"id": 2, "extra": {"y": 1, "z": [1, 0]}, "note": {"a": 1, "b": 2}}, "why": {"code": "tooDeep", "path": "/note/a", "bound": 1, "offset": null}, "equal": 1, "errors": 9}} },
+
+    { "note": "an object of smaller bounds is put into the variable and into the present record, whose note is emptied",
+      "event": "item.put", "data": {"extra": {"p": {"q": 1.0}}},
+      "expect": {"variables": {"held": {"p": {"q": 1}}, "item": {"id": 2, "extra": {"p": {"q": 1}}, "note": null}}} },
+
+    { "note": "three levels, past the two the event declares, though the places it is put into hold four: refused",
+      "event": "item.put", "data": {"extra": {"p": {"q": {}}}},
+      "expect": {"variables": {"held": {"p": {"q": 1}}, "errors": 10}} },
+
+    { "note": "the object is sent to this machine as the object it is, and comes back as the one held, under larger bounds and as a value that may be absent",
+      "event": "item.tell",
+      "expect": {"variables": {"held": {"p": {"q": 1}}, "told": 1, "errors": 10}} },
+
+    { "note": "restored from its saved state, the machine holds the value that went in: the next one that says it is the same",
+      "restore": true,
+      "event": "item.changed", "data": {"extra": {"p": {"q": 1e0}}},
+      "expect": {"state": "watching", "variables": {"held": {"p": {"q": 1}}, "item": {"id": 2, "extra": {"p": {"q": 1}}, "note": null}, "x": "\"0123456789abcd\"", "absent": 6, "cleared": 1, "said": 8, "same": 2, "equal": 1, "told": 1, "errors": 10}} },
+
+    { "note": "the data of the final holds the object itself",
+      "event": "item.closed",
+      "expect": {"ended": true, "donedata": {"extra": {"p": {"q": 1}}}} }
+  ]
+}

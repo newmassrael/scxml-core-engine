@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `item.put`: a JSON object of no schema under smaller bounds than the places
+  `static_json_object.scxml` puts it into, each of which holds every value of it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_extra_put"
+       sce:event-name="item.put">
+  <datamodel>
+    <data id="extra" sce:type="json_object[64, depth 2, members 4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

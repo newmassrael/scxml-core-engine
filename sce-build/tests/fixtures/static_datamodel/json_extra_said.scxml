@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `item.said`: an item as a text, which `static_json_object.scxml` lifts into the
+  record of `json_extra_item.scxml`. A text keeps how its sender spelled each number
+  and each name, so what the lift holds is told from what arrived.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_extra_said"
+       sce:event-name="item.said">
+  <datamodel>
+    <data id="text" sce:type="string[512]" sce:direction="in"/>
+  </datamodel>
+</scxml>

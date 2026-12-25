@@ -50,6 +50,10 @@ use tree::static_invoke_params_sm::{StaticInvokeParamsPersist, StaticInvokeParam
 use tree::static_invoke_sm::{StaticInvokePersist, StaticInvokePolicy};
 use tree::static_invoke_string_sm::{StaticInvokeStringPersist, StaticInvokeStringPolicy};
 use tree::static_invoke_tree_sm::{StaticInvokeTreePersist, StaticInvokeTreePolicy};
+use tree::static_json_object_sm::{StaticJsonObjectPersist, StaticJsonObjectPolicy};
+use tree::static_json_object_union_sm::{
+    StaticJsonObjectUnionPersist, StaticJsonObjectUnionPolicy,
+};
 use tree::static_lift_list_sm::{StaticLiftListPersist, StaticLiftListPolicy};
 use tree::static_lift_sm::{StaticLiftPersist, StaticLiftPolicy};
 use tree::static_lift_version_sm::{StaticLiftVersionPersist, StaticLiftVersionPolicy};
@@ -1062,6 +1066,60 @@ fn static_lift_list_reads_a_text_into_a_record_that_holds_a_list() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift_list.json"
+            ),
+        );
+    });
+}
+
+// A JSON object of a shape no schema declares: the three cases of a member, two
+// values compared and not two spellings, each bound met and passed on a delivery
+// and on a lift, a copy out of a record and into one of larger bounds, a send, a
+// saved state and a `<donedata>` (docs/adr/0163, "Amendment (2026-12-25)", A8).
+#[test]
+fn static_json_object_holds_the_value_and_not_its_spelling() {
+    on_a_stack_the_machine_fits(|| {
+        replay_with_hosts(
+            Box::new(Engine::new(StaticJsonObjectPolicy::new())),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Box::new(
+                    Engine::<StaticJsonObjectPolicy>::restore_with(
+                        StaticJsonObjectPolicy::new(),
+                        saved,
+                        SceClock::default(),
+                        0,
+                    )
+                    .expect("the saved machine restores"),
+                )
+            }),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_json_object.json"
+            ),
+        );
+    });
+}
+
+// ... and one in two cases of one union, under one name and two depths, which the
+// tag tells apart wherever the text writes it.
+#[test]
+fn static_json_object_union_holds_the_value_in_the_case_its_tag_names() {
+    on_a_stack_the_machine_fits(|| {
+        replay_with_hosts(
+            Box::new(Engine::new(StaticJsonObjectUnionPolicy::new())),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Box::new(
+                    Engine::<StaticJsonObjectUnionPolicy>::restore_with(
+                        StaticJsonObjectUnionPolicy::new(),
+                        saved,
+                        SceClock::default(),
+                        0,
+                    )
+                    .expect("the saved machine restores"),
+                )
+            }),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_json_object_union.json"
             ),
         );
     });

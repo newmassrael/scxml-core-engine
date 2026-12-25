@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  What a fact of an item says, the tag of `json_fact.scxml`: that it was added, that it
+  was changed, or that it was dropped.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="json_fact_kind"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="added" value="0"/>
+      <sce:variant name="changed" value="1"/>
+      <sce:variant name="dropped" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

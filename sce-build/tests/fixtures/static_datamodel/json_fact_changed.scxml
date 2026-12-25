@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An item was changed: the record of the case `changed` of `json_fact.scxml`. Its object
+  stands under the name the case `added` holds one by, and may be a level deeper, so the
+  tag alone says how deep the part under that name may be.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_fact_changed"
+       sce:event-name="fact.changed">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="extra" sce:type="json_object[128, depth 3, members 8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

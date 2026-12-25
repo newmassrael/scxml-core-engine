@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `item.changed` (docs/adr/0163, "Amendment (2026-12-25)", A1): what an item holds
+  beside what any document knows of it, a JSON object of a shape no schema declares,
+  of at most 256 bytes of canonical text, 4 levels and 8 members. Read by
+  `static_json_object.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="json_extra_changed"
+       sce:event-name="item.changed">
+  <datamodel>
+    <data id="extra" sce:direction="in"
+          sce:type="json_object[changed_text=256, depth changed_depth=4, members changed_members=8]"/>
+  </datamodel>
+</scxml>
