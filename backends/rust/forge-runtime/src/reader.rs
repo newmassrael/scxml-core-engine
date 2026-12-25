@@ -428,21 +428,34 @@ impl<'a> SceReader<'a> {
     /// input ends inside records `NeedMoreBytes` (see
     /// [`SceCursor::read_vle_u64`]).
     ///
-    /// The reader's read of a ZInt, held in place where a field is read: a
-    /// ZInt of one or two bytes, what nearly every field holds, is answered by
-    /// `codec::read_zint_short` with no call, and a longer one is a call of
-    /// [`Self::read_vle_long`], out of line (docs/adr/0138, amendment of
-    /// 2026-12-22). Where the build asks for size (`codec::FOR_SIZE`) every
-    /// ZInt is that call, and this read holds no answer of its own
-    /// (docs/adr/0138, amendment of 2026-12-13).
+    /// The reader's read of a ZInt at every field but those a body on the
+    /// build's hot path reads ([`Self::read_vle_held`]): one call, whatever
+    /// the ZInt's length, so a field holds no part of the read. In the fast
+    /// form it is a call of [`Self::read_vle_shared`], and where the build asks
+    /// for size (`codec::FOR_SIZE`) of [`Self::read_vle_long`], whose decode
+    /// answers every length (docs/adr/0138, amendments of 2026-12-13 and
+    /// 2026-12-26).
     #[inline(always)]
     fn read_vle_inner(&mut self, max_bits: u32) -> u64 {
-        if !FOR_SIZE {
-            if let Some(value) = read_zint_short(&mut self.place.rest) {
-                return value;
-            }
+        if FOR_SIZE {
+            self.read_vle_long(max_bits)
+        } else {
+            self.read_vle_shared(max_bits)
         }
-        self.read_vle_long(max_bits)
+    }
+
+    /// The fast form's read of a ZInt, out of line: [`Self::read_vle_held`]
+    /// once for every field no hot body holds, so a ZInt of one or two bytes,
+    /// what nearly every field holds, is answered before the decode is called.
+    ///
+    /// `#[inline(never)]` is load-bearing: the short answer is several times
+    /// the size of the call, and held where a field is read it is a copy at
+    /// each field of the program, where nobody named the field hot.
+    #[inline(never)]
+    fn read_vle_shared(&mut self, max_bits: u32) -> u64 {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::ReaderZintShared);
+        self.read_vle_held(max_bits)
     }
 
     /// The reader's one out-of-line read of a ZInt, for every width: a call of
@@ -468,9 +481,7 @@ impl<'a> SceReader<'a> {
     /// reads, which a body on the build's hot path holds so that a ZInt of one
     /// or two bytes is no call in either form (docs/adr/0140). A longer one is
     /// a call of [`Self::read_vle_long`], so no site holds the decode or the
-    /// record of its refusal. In the fast form it is [`Self::read_vle_inner`];
-    /// where the build asks for size it holds the short answer that read does
-    /// not.
+    /// record of its refusal.
     #[inline(always)]
     fn read_vle_held(&mut self, max_bits: u32) -> u64 {
         match read_zint_short(&mut self.place.rest) {
@@ -1301,17 +1312,26 @@ mod tests {
     /// by the frame reader's reads, by its reads held in place and by the
     /// cursor's.
     ///
-    /// Turns red where a ZInt of one or two bytes calls an out-of-line read
-    /// in the fast form (`SceCursor::read_vle_inner` or
-    /// `SceReader::read_vle_inner` out of line again), or where one of three
-    /// bytes is read with no call of the cursor's one read, the program's one
-    /// copy of the decode.
+    /// Turns red where a field nobody named hot answers a ZInt in place
+    /// (`SceCursor::read_vle_inner` or `SceReader::read_vle_inner` holding the
+    /// short answer), where a read held in place calls for a ZInt of one or
+    /// two bytes, where the fast form decodes one, or where one of three bytes
+    /// is read with no call of the cursor's one read, the program's one copy
+    /// of the decode.
     #[test]
     fn a_frames_zints_call_the_out_of_line_reads_this_many_times() {
         use crate::calls::{take, Body};
         const FIELDS: &[u8] = &[0x05, 0x81, 0x01, 0x7F, 0xFF, 0xFF, 0x03, 0x01];
-        let counted =
-            |calls: crate::calls::Calls| (calls.of(Body::ReaderZint), calls.of(Body::CursorZint));
+        // The reads out of line, each reader's shared one and its long one.
+        let counted = |calls: crate::calls::Calls| {
+            [
+                Body::ReaderZintShared,
+                Body::ReaderZint,
+                Body::CursorZintShared,
+                Body::CursorZint,
+            ]
+            .map(|body| calls.of(body))
+        };
         let _ = take();
         let mut r = SceReader::new(FIELDS);
         let read = (
@@ -1323,11 +1343,11 @@ mod tests {
         );
         assert_eq!(read, (5, 0x81, 0x7F, 0xFFFF, 1));
         assert_eq!(r.verdict(), Ok(()));
-        // The frame reader's reads: in the fast form a ZInt of one or two
-        // bytes is answered in place, and the three-byte one is a call of the
-        // reader's out-of-line read and the cursor's; in the small form every
-        // ZInt calls both.
-        let want = if FOR_SIZE { (5, 5) } else { (1, 1) };
+        // The frame reader's reads: in the fast form every field is one call,
+        // which answers a ZInt of one or two bytes, and the three-byte one goes
+        // on to the reader's long read and the cursor's; in the small form
+        // every ZInt calls both long reads.
+        let want = if FOR_SIZE { [0, 5, 0, 5] } else { [5, 1, 0, 1] };
         assert_eq!(counted(take()), want);
         let mut r = SceReader::new(FIELDS);
         let read = (
@@ -1340,7 +1360,7 @@ mod tests {
         assert_eq!(read, (5, 0x81, 0x7F, 0xFFFF, 1));
         // The reads held in place answer a short ZInt with no call in either
         // form.
-        assert_eq!(counted(take()), (1, 1));
+        assert_eq!(counted(take()), [0, 1, 0, 1]);
         let mut c = SceCursor::new(FIELDS);
         let read = (
             c.read_vle_u32(),
@@ -1350,9 +1370,10 @@ mod tests {
             c.read_vle_u64(),
         );
         assert_eq!(read, (Ok(5), Ok(0x81), Ok(0x7F), Ok(0xFFFF), Ok(1)));
-        // The cursor's reads: in the fast form only the three-byte ZInt calls
-        // its out-of-line read; in the small form every ZInt does.
-        let want = if FOR_SIZE { (0, 5) } else { (0, 1) };
+        // The cursor's reads: in the fast form every field is one call, and
+        // only the three-byte ZInt goes on to the decode; in the small form
+        // every ZInt calls the decode.
+        let want = if FOR_SIZE { [0, 0, 0, 5] } else { [0, 0, 5, 1] };
         assert_eq!(counted(take()), want);
     }
 

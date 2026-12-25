@@ -706,7 +706,7 @@ fn decode_zint_unrolled(bytes: &[u8]) -> Option<(u64, usize)> {
 ///
 /// The one decode of every ZInt, of every length and width, for the cursor's
 /// and the frame reader's reads alike (docs/adr/0130), written once and held
-/// inside `SceCursor::read_vle_long`, the one out-of-line ZInt read of the program, so
+/// inside `SceCursor::read_vle_long`, the one function of the program that runs it, so
 /// its answer is not handed back through memory (docs/adr/0138, fourth and
 /// fifth amendments). No field holds a read of its own.
 #[inline(always)]
@@ -734,11 +734,10 @@ pub(crate) fn read_zint(buf: &[u8], pos: usize, max_bits: u32) -> (Result<u64, C
 /// narrowest), so neither branch tests the width.
 ///
 /// Written once, held in the places that answer a short ZInt before the
-/// decode: the cursor's ZInt read and the frame reader's, each held in place at
-/// the field that reads it, in the fast form only ([`FOR_SIZE`]: in the small
-/// one the decode answers it), and the reads a body on the build's hot path
-/// holds in place, in both (docs/adr/0138, amendment of 2026-12-22;
-/// docs/adr/0140).
+/// decode: the cursor's ZInt read and the frame reader's, each one function out
+/// of line, in the fast form only ([`FOR_SIZE`]: in the small one the decode
+/// answers it), and the reads a body on the build's hot path holds in place, in
+/// both (docs/adr/0138, amendment of 2026-12-26; docs/adr/0140).
 #[inline(always)]
 pub(crate) fn read_zint_short(rest: &mut &[u8]) -> Option<u64> {
     let (&first, after_first) = rest.split_first()?;
@@ -977,13 +976,12 @@ impl<'a> SceCursor<'a> {
     /// more bytes have arrived reads again from a copy of the cursor taken
     /// before this read (`SceCursor` is `Copy`).
     ///
-    /// Held in place where a field is read: a ZInt of one or two bytes, what
-    /// nearly every field holds (an id, a length, a count), is answered by
-    /// [`read_zint_short`] with no call, and a longer one is a call of
-    /// [`Self::read_vle_long`], the one out-of-line ZInt read of the program
-    /// (docs/adr/0138, amendment of 2026-12-22). Where the build asks for size
-    /// ([`FOR_SIZE`]) every ZInt is that call and this read holds nothing
-    /// before it, so a field is a call as it was.
+    /// One call at every field, whatever the ZInt's length: the cursor has no
+    /// read a build can name held in place, so no field holds a part of it. In
+    /// the fast form it is a call of [`Self::read_vle_shared`], and where the
+    /// build asks for size ([`FOR_SIZE`]) of [`Self::read_vle_long`], whose
+    /// decode answers every length (docs/adr/0138, amendments of 2026-12-13
+    /// and 2026-12-26).
     ///
     /// The answer is the value and the refusal as a pair, which the calling
     /// convention hands back in two registers; a `Result<u64, CodecError>` is
@@ -992,27 +990,43 @@ impl<'a> SceCursor<'a> {
     /// makes the pair a `Result` where it is called.
     #[inline(always)]
     pub(crate) fn read_vle_inner(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
-        if !FOR_SIZE {
-            if let Some(value) = read_zint_short(&mut self.rest) {
-                return (value, None);
-            }
+        if FOR_SIZE {
+            self.read_vle_long(max_bits)
+        } else {
+            self.read_vle_shared(max_bits)
+        }
+    }
+
+    /// The fast form's read of a ZInt, out of line, once for every field a
+    /// cursor reads: a ZInt of one or two bytes, what nearly every field holds
+    /// (an id, a length, a count), is answered by [`read_zint_short`] before
+    /// the decode, and a longer one is a call of [`Self::read_vle_long`], with
+    /// the arguments this was handed and the answer it hands back.
+    ///
+    /// `#[inline(never)]` is load-bearing, as the frame reader's is
+    /// (`SceReader::read_vle_shared`).
+    #[inline(never)]
+    fn read_vle_shared(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::CursorZintShared);
+        if let Some(value) = read_zint_short(&mut self.rest) {
+            return (value, None);
         }
         self.read_vle_long(max_bits)
     }
 
-    /// The one out-of-line ZInt read of the program, for every width: the
-    /// cursor's for a ZInt [`Self::read_vle_inner`] does not answer in place,
-    /// and the frame reader's for one its own read does not, which the reader
-    /// runs over its place in its input, a cursor (docs/adr/0130,
-    /// docs/adr/0138 fifth amendment). The decode, [`read_zint`], is held
-    /// here, so the program holds one copy of it and the frame's sequence
-    /// number, the ZInt of four or five bytes the cursor reads in every frame,
-    /// is one call. Where the build asks for size ([`FOR_SIZE`]) the decode
-    /// answers every length, the short ones in its first two turns.
+    /// The one decode of a ZInt of the program, out of line, for every width:
+    /// the cursor's for a ZInt [`Self::read_vle_shared`] does not answer, and
+    /// the frame reader's for one its own reads do not, which the reader runs
+    /// over its place in its input, a cursor (docs/adr/0130, docs/adr/0138
+    /// fifth amendment). The decode, [`read_zint`], is held here, so the
+    /// program holds one copy of it. Where the build asks for size
+    /// ([`FOR_SIZE`]) the decode answers every length, the short ones in its
+    /// first two turns.
     ///
-    /// Out of line and not cold: the frame's sequence number takes it in every
-    /// frame, and a ZInt the input ends inside, of any length, is answered
-    /// here.
+    /// Out of line and not cold: the frame's sequence number, a ZInt of four or
+    /// five bytes, takes it in every frame, and a ZInt the input ends inside,
+    /// of any length, is answered here.
     #[inline(never)]
     pub(crate) fn read_vle_long(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
         #[cfg(test)]
@@ -3118,24 +3132,45 @@ mod tests {
         );
         let cursor = region(codec, "impl<'a> SceCursor<'a> {", "\n}\n");
         let frame = region(reader, "impl<'a> SceReader<'a> {", "\n}\n");
-        // A field's ZInt read is held in place where the field is read: in the
-        // fast form a short ZInt is answered there with no call, and a longer
-        // one is a call of the out-of-line read (docs/adr/0138, amendment of
-        // 2026-12-22).
-        let (attrs, held) = function(cursor, "read_vle_inner");
+        // A field's ZInt read is one call, whatever the ZInt's length: of the
+        // reader's shared read, which answers a short ZInt before the decode,
+        // in the fast form, and of its long read in the small one
+        // (docs/adr/0138, amendment of 2026-12-26).
+        for (owner, methods) in [("cursor", cursor), ("reader", frame)] {
+            let (attrs, body) = function(methods, "read_vle_inner");
+            assert!(
+                attrs.contains("#[inline(always)]"),
+                "the {owner}'s ZInt read is the call its form makes: {attrs}"
+            );
+            assert!(
+                body.contains("if FOR_SIZE {\n            self.read_vle_long(max_bits)\n        } else {\n            self.read_vle_shared(max_bits)\n        }")
+                    && !body.contains("read_zint")
+                    && !body.contains("read_vle_held"),
+                "a field of the {owner} holds a call and no part of the read:\n{body}"
+            );
+            let (attrs, _) = function(methods, "read_vle_shared");
+            assert!(
+                attrs.contains("#[inline(never)]") && !attrs.contains("#[cold]"),
+                "the {owner}'s shared ZInt read is out of line and not cold: {attrs}"
+            );
+        }
+        let (_, shared) = function(cursor, "read_vle_shared");
         assert!(
-            attrs.contains("#[inline(always)]"),
-            "the cursor's ZInt read is held where a field reads it: {attrs}"
+            shared.contains("if let Some(value) = read_zint_short(&mut self.rest) {")
+                && shared.contains("self.read_vle_long(max_bits)")
+                && !shared.contains("read_zint("),
+            "the cursor's shared read answers a short ZInt and calls the decode:\n{shared}"
         );
+        let (_, shared) = function(frame, "read_vle_shared");
         assert!(
-            held.contains("if !FOR_SIZE {\n            if let Some(value) = read_zint_short(&mut self.rest) {")
-                && held.contains("self.read_vle_long(max_bits)")
-                && !held.contains("read_zint("),
-            "the cursor's ZInt read answers a short ZInt in the fast form and calls the one read:\n{held}"
+            shared.contains("self.read_vle_held(max_bits)")
+                && !shared.contains("read_zint")
+                && !shared.contains("self.read_vle_long("),
+            "the reader's shared read is the held read, once:\n{shared}"
         );
-        // The cursor's long read is the one ZInt read of the program, out of
-        // line and not cold: it runs the decode, so the frame's sequence
-        // number is one call.
+        // The cursor's long read is the one ZInt read of the program that runs
+        // the decode, out of line and not cold: the frame's sequence number, a
+        // ZInt of four or five bytes, is answered there.
         let (attrs, shared) = function(cursor, "read_vle_long");
         assert!(
             attrs.contains("#[inline(never)]") && !attrs.contains("#[cold]"),
@@ -3146,19 +3181,8 @@ mod tests {
                 && !shared.contains("read_zint_short("),
             "the one ZInt read runs the decode and nothing before it:\n{shared}"
         );
-        // The frame reader's read is held in place the same way, and its long
-        // read, out of line, calls the cursor's; neither holds a decode.
-        let (attrs, body) = function(frame, "read_vle_inner");
-        assert!(
-            attrs.contains("#[inline(always)]"),
-            "the reader's ZInt read is held where a field reads it: {attrs}"
-        );
-        assert!(
-            body.contains("if !FOR_SIZE {\n            if let Some(value) = read_zint_short(&mut self.place.rest) {")
-                && body.contains("self.read_vle_long(max_bits)")
-                && !body.contains("read_zint("),
-            "the reader's ZInt read answers a short ZInt in the fast form and calls its long read:\n{body}"
-        );
+        // The frame reader's long read, out of line, calls the cursor's and
+        // holds no decode.
         let (attrs, body) = function(frame, "read_vle_long");
         assert!(
             attrs.contains("#[inline(never)]") && !attrs.contains("#[cold]"),

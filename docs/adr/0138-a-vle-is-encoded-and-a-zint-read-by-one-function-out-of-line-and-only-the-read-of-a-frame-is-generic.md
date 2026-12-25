@@ -17,10 +17,14 @@
   one (section "Amendment, 2026-12-13").
 - Amended (2026-12-22, on the same consumer's count of a get against the reference C implementation): in the fast
   form a field's ZInt read answers a ZInt of one or two bytes where the field is read, with no call, and only a
-  longer one calls the one out-of-line read (section "Amendment, 2026-12-22").
+  longer one calls the one out-of-line read (section "Amendment, 2026-12-22"). Replaced 2026-12-26: only at a site its
+  build names hot (section "Amendment, 2026-12-26").
 - Amended (2026-12-25, on a downstream consumer's measurement of its images): the sixth amendment's premise, that
   `CodecError` has no fields, is a rule a test holds, and the one variant that had come to hold one holds none
   (section "Amendment, 2026-12-25").
+- Amended (2026-12-26, on the same consumer's measurement of its images): a field answers a short ZInt in place only
+  where its build names the site hot; every other field is one call again, in both forms (section "Amendment,
+  2026-12-26").
 - Related: ADR 0061 (a sink's VLE of one or two bytes stored in line, and `CountSink`'s length), ADR 0128 (a frame's
   reads are total and its verdict is read once), ADR 0136 (a chain is read by one routine, dispatched statically).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
@@ -380,15 +384,16 @@ keeps every field a call.
 
 - In the fast form each reader's ZInt read is held where a field reads it (`#[inline(always)]`): a ZInt of one or two
   bytes is answered by `read_zint_short` there, with no call, and a longer one is a call of the reader's one
-  out-of-line read, `SceCursor::read_vle_long` and `SceReader::read_vle_long`. The cursor's long read holds the
-  decode (`read_zint`), the program's one copy of it, and the reader's calls it over its place and records the
-  refusal, as the fifth amendment placed them.
+  out-of-line read, `SceCursor::read_vle_long` and `SceReader::read_vle_long`. (Replaced by the amendment of
+  2026-12-26: so held only at a site its build names hot.) The cursor's long read holds the decode (`read_zint`), the
+  program's one copy of it, and the reader's calls it over its place and records the refusal, as the fifth amendment
+  placed them.
 - Both long reads stay out of line and not cold: the frame's sequence number, four or five bytes, is read by the
   cursor's in every frame, and a ZInt the input ends inside, of any length, is answered there.
 - In the small form (`optimize-for-size`) the held read holds nothing before the call, so every field is a call of the
   long read as it was, and the long read's decode answers the short ZInts in its first turns.
 - The reads a hot body holds in place (`read_vle_u16_inline` and its widths, ADR 0140) hold the short answer in both
-  forms, as before; in the fast form they are the same read as the plain widths.
+  forms, as before; in the fast form they are the same read as the plain widths (until the amendment of 2026-12-26).
 
 ### Consequences
 
@@ -447,3 +452,54 @@ a reading of the commits between found it; what share of that growth it is has n
   (SCE_CODEC_CONSUMER_MIGRATION.md).
 - To be measured by the consumer on the same images. The sixth amendment measured the same answer at 292 bytes of
   `.text` of an x86-64 library, when the cursor's read alone was changed.
+
+## Amendment, 2026-12-26: a short ZInt is answered in place only where its build names the site hot
+
+### Context
+
+The amendment of 2026-12-22 meant the size it cost: it held the short answer at every ZInt field of the fast form and
+said that the build that asks for speed pays for it. The consumer has since measured its images and read their growth
+part by part (ADR 0225, D7, eleventh amendment), and the rule it and this repository agreed is another: code stands
+more than once only at a site its build names. The fast form names no site. It is every image's that does not ask for
+size, so the copies stood at reads nobody had called hot: thirteen of them in the first of the consumer's images, in
+its extension entry's bodies, its timestamp, its encoding, its wire expression and the cold reads' own functions, about
+1,000 bytes by an estimate off the listing.
+
+What the build names was served already: a hot body reads its ZInts by the reads held in place (ADR 0140), which hold
+the short answer in both forms.
+
+### Decision
+
+- **A field no hot body holds reads a ZInt by one call, in either form.** `read_vle_u16` and its widths, of either
+  reader, are a call of `read_vle_inner`, which is a call and nothing more: in the fast form of `read_vle_shared`, one
+  function out of line for each reader, which answers a ZInt of one or two bytes before the decode and hands a longer
+  one on; in the small form of `read_vle_long`, whose decode answers every length, as before.
+- **The reads held in place stay as they are** (`read_vle_u16_inline` and its widths): the short answer where the field
+  is read, and a call of `read_vle_long` past it, which does not ask again whether the ZInt is short.
+- **The decode stays the cursor's `read_vle_long` alone**, and the frame reader's `read_vle_long` its call and the
+  record of a refusal. A program that reads no ZInt through a cursor's own fields, as an image whose frames are read by
+  the frame reader alone, links no `read_vle_shared` of the cursor.
+- **The cursor has no read held in place**: no generated body reads a ZInt by it at a hot site, so nothing names one.
+
+### Rejected
+
+- **Hold the short answer and the decode in one function, as before 2026-12-22.** The hot reads and the frame reader
+  would hand a longer ZInt to a function that tests again whether it is short.
+- **Leave it to the inliner** (no `inline` attribute on the shared read). The inliner judges one site at a time and
+  counts no other copy (ADR 0219, amendment of 2026-12-12), so which fields hold a copy would be its choice and not the
+  build's.
+
+### Consequences
+
+- No byte read changes, and no refusal: the same three functions of the read, placed otherwise. The runtime's tests hold
+  each to the reference at every length, width, cut and tail.
+- The generated code calls what it called, so no golden and no committed tree changes, and a consumer changes nothing.
+- A ZInt of one byte was counted in the consumer's listings at 17 instructions by the call and 11 in place. So a field
+  that is hot and not named so pays about six; the build names it.
+- `a_frames_zints_call_the_out_of_line_reads_this_many_times` counts the calls a header's five ZInts make (three of one
+  byte, one of two, one of three): in the fast form five of the shared read and one of the long one, by the frame
+  reader as by the cursor, and by the reads held in place none and one.
+  `every_zint_is_read_in_place_or_by_one_call_of_the_one_read` reads the source: no width of either reader holds a part
+  of the read, and the shared reads are out of line.
+
+To be measured by the consumer on its images, by bytes, and on its receive path, by instructions.

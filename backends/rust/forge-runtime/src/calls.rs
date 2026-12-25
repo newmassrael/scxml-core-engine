@@ -18,10 +18,10 @@ use core::cell::Cell;
 /// A body of a read whose calls a test counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Body {
-    /// The cursor's out-of-line read of a ZInt, `SceCursor::read_vle_long`.
+    /// The cursor's out-of-line decode of a ZInt, `SceCursor::read_vle_long`.
     CursorZint,
-    /// The frame reader's out-of-line read of a ZInt,
-    /// `SceReader::read_vle_long`.
+    /// The frame reader's out-of-line read of a ZInt it does not answer
+    /// before the decode, `SceReader::read_vle_long`.
     ReaderZint,
     /// `ChainAdmit::admit_judged`, the judgement of an entry.
     AdmitJudged,
@@ -38,10 +38,16 @@ pub(crate) enum Body {
     SoleCompared,
     /// `ChainAdmit::rank_counted`, the rank of an entry read out of line.
     RankCounted,
+    /// The cursor's read of a ZInt every field it reads calls in the fast
+    /// form, `SceCursor::read_vle_shared`.
+    CursorZintShared,
+    /// The frame reader's read of a ZInt every field no hot body holds calls
+    /// in the fast form, `SceReader::read_vle_shared`.
+    ReaderZintShared,
 }
 
 /// How many bodies [`Body`] names.
-const BODIES: usize = 9;
+const BODIES: usize = 11;
 
 std::thread_local! {
     /// The calls of each body on this thread since the last [`take`]: each
