@@ -531,8 +531,7 @@ mv "$RUNNER_AT/tools/git-hooks/gate_registry.py" "$RUNNER_AT/tools/git-hooks/reg
 cat >"$RUNNER_AT/tools/git-hooks/gate_registry.py" <<'PY'
 import sys
 
-if "--self-test" in sys.argv:
-    sys.exit(0)
+sys.argv = [word for word in sys.argv if word != "--exercised"]
 import registry_itself
 
 sys.exit(registry_itself.main())

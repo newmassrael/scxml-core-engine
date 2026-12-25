@@ -496,11 +496,11 @@ gate_select_rust() {
 # ── What the registry's self-test is run before ───────────────────────
 #
 # The registry decides what runs and in what order, so a broken registry is
-# a silent coverage loss rather than a loud failure. Exercise its own cases
-# before it decides anything: they are the only thing standing between a table
-# typo and a gate that quietly stops running.
+# a silent coverage loss rather than a loud failure. Its own cases are
+# exercised before what it decides is used: they are the only thing standing
+# between a table typo and a gate that quietly stops running.
 #
-# Before it DECIDES, and before nothing else. A selection (`--all`,
+# Before what it DECIDES, and before nothing else. A selection (`--all`,
 # `--changed-in`, `--changed-from`), a list and a plan ask the registry which
 # gates there are. A run of named gates was told, and asks `gate_table.py` for
 # the entries of those alone, so the cases say nothing about what it does.
@@ -516,14 +516,12 @@ gate_select_rust() {
 # `the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate` holds
 # which runs are which.
 #
-# It runs once, and what that run said is what a failure shows: a second run
-# to explain the first can pass where the first failed, and print a pass.
-if { (( PLAN )) || [[ "$MODE" != "named" ]]; } \
-        && ! REGISTRY_SELF_TEST="$(python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" 2>&1)"; then
-    printf '%s\n' "$REGISTRY_SELF_TEST" >&2
-    printf '\nERROR gate: registry self-test failed — refusing to run.\n' >&2
-    exit 1
-fi
+# So each of those runs asks its one question with `--exercised`, and the
+# registry tells the answer once the cases have passed, or names the case that
+# failed, ends 1 and tells nothing. It is one process because both read the
+# whole tree for the same things. Until 2026-12-26 the cases ran in one before
+# it, and a plan read the tree twice.
+decide() { python3 "$REGISTRY" --exercised --repo-root "$REPO_ROOT" "$@"; }
 
 # ── The plan: the units bx runs for the selection, and no gate here ────
 #
@@ -534,7 +532,7 @@ fi
 # machine. stdout is the plan and nothing else: every message above and below
 # goes to stderr.
 if (( PLAN )); then
-    PLAN_ARGS=(--repo-root "$REPO_ROOT" --plan "${LANDING_ARGS[@]}" ${GIVEN[@]+"${GIVEN[@]}"})
+    PLAN_ARGS=(--plan "${LANDING_ARGS[@]}" ${GIVEN[@]+"${GIVEN[@]}"})
     [[ -z "$PRE_LAND" ]] || PLAN_ARGS+=(--pre-land)
     case "$MODE" in
         all)     PLAN_ARGS+=(--all) ;;
@@ -555,22 +553,23 @@ if (( PLAN )); then
     PLAN_ARGS+=(--rust "$SCE_RUST_RELEASE")
     # Not `exec`: the EXIT trap owns the change-set file of `--changed-in`.
     plan_rc=0
-    python3 "$REGISTRY" "${PLAN_ARGS[@]}" || plan_rc=$?
+    decide "${PLAN_ARGS[@]}" || plan_rc=$?
     exit "$plan_rc"
 fi
 
 case "$MODE" in
     list)
-        exec python3 "$REGISTRY" --list --repo-root "$REPO_ROOT"
+        decide --list
+        exit
         ;;
     all)
         # Captured and THEN split, for the reason the `named` branch gives. The
         # registry's answer is the one `--plan --all` plans (`every_gate`).
-        if ! ORDER_TEXT="$(python3 "$REGISTRY" --repo-root "$REPO_ROOT" \
-                --all --explain "${LANDING_ARGS[@]}")"; then
+        ORDER_TEXT="$(decide --all --explain "${LANDING_ARGS[@]}")" || {
+            order_rc=$?
             printf 'gate: the registry could not list every gate\n' >&2
-            exit 2
-        fi
+            exit "$order_rc"
+        }
         while IFS= read -r _slug; do
             [[ -n "$_slug" ]] && ORDER+=("$_slug")
         done <<<"$ORDER_TEXT"
@@ -602,11 +601,11 @@ case "$MODE" in
         # that failed here left `ORDER` empty, and an empty `ORDER` is the
         # "no gate applies" exit 0 — a push told it had passed every gate
         # because the one program choosing them had died.
-        if ! ORDER_TEXT="$(python3 "$REGISTRY" --repo-root "$REPO_ROOT" \
-                --changed-from "$CHANGED_FILE" --explain "${LANDING_ARGS[@]}")"; then
+        ORDER_TEXT="$(decide --changed-from "$CHANGED_FILE" --explain "${LANDING_ARGS[@]}")" || {
+            order_rc=$?
             printf 'gate: the registry could not select gates for %s\n' "$CHANGED_FILE" >&2
-            exit 2
-        fi
+            exit "$order_rc"
+        }
         while IFS= read -r _slug; do
             [[ -n "$_slug" ]] && ORDER+=("$_slug")
         done <<<"$ORDER_TEXT"

@@ -3249,11 +3249,11 @@ def script_code(path: Path) -> str:
     )
 
 
-# The runner runs this file's self-test once, before this file chooses anything
-# for it and never for a run of named gates ("What the registry's self-test is
-# run before" in scripts/gate), and what a failure shows is what that run said
-# (`the-runner-shows-the-self-test-run-that-failed`).
-SELF_TEST_RUN = re.compile(r"--self-test\b")
+# The runner has this file's self-test run in one place, with the question that
+# has this file choose for it and never for a run of named gates ("What the
+# registry's self-test is run before" in scripts/gate), and what a failure shows
+# is what that run said (`the-runner-shows-the-self-test-run-that-failed`).
+SELF_TEST_RUN = re.compile(r"--(?:self-test|exercised)\b")
 
 
 def runner_self_test_failures(code: str) -> list[str]:
@@ -14689,6 +14689,11 @@ def self_test(repo_root: Path) -> int:
             ("one run whose output is kept and shown on a failure",
              'if ! said="$(python3 "$REGISTRY" --self-test 2>&1)"; then\n'
              '    printf \'%s\\n\' "$said" >&2\n    exit 1\nfi', False),
+            ("one place that asks a question and exercises with it",
+             'decide() { python3 "$REGISTRY" --exercised "$@"; }\ndecide --list', False),
+            ("a run of its own before the question that exercises",
+             'python3 "$REGISTRY" --self-test\npython3 "$REGISTRY" --exercised --list',
+             True),
             ("a quiet run and a loud one to explain it",
              'if ! python3 "$REGISTRY" --self-test >/dev/null 2>&1; then\n'
              '    python3 "$REGISTRY" --self-test >&2 || true\n    exit 1\nfi', True),
@@ -15520,6 +15525,46 @@ def self_test(repo_root: Path) -> int:
             if looked_up != listed:
                 failures.append(f"one-reading: the tracked paths of {spec!r} were "
                                 f"read as {looked_up}, and git lists {listed}")
+
+    # an-answer-waits-for-the-cases (`exercised`). What the registry is asked is
+    # told, both streams of it and its status, once the cases pass; when one
+    # fails nothing of it is, whether it was an answer, a misuse of the command
+    # line or a table that could not be read; and that last one is raised when
+    # the cases have nothing to say about it.
+    cases += 1
+
+    def told(answer, verdict: int):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                status = exercised(answer, lambda: verdict)
+            except KeyError as exc:
+                status = f"raised {exc.args[0]}"
+        return status, out.getvalue(), err.getvalue()
+
+    def answers_so(status, how: str):
+        def answer():
+            print("a unit")
+            print("a reason", file=sys.stderr)
+            if how == "misuse":
+                sys.exit(status)
+            if how == "hole":
+                raise KeyError("hole")
+            return status
+        return answer
+
+    refusal = (1, "", "gate_registry: a case of its self-test fails, so it "
+                      "answers nothing\n")
+    for how, status, passed in (
+            ("an answer", 0, (0, "a unit\n", "a reason\n")),
+            ("a refusal", 2, (2, "a unit\n", "a reason\n")),
+            ("misuse", 2, (2, "a unit\n", "a reason\n")),
+            ("hole", 0, ("raised hole", "", ""))):
+        for verdict, wanted in ((0, passed), (1, refusal)):
+            got = told(answers_so(status, how), verdict)
+            if got != wanted:
+                failures.append(f"exercised: {how} beside cases that end {verdict} "
+                                f"was told as {got}, not {wanted}")
 
     # what-the-workspace-compiles-from-is-derived. A command with
     # `--workspace --all-targets` compiles every target of every member, and
@@ -18578,6 +18623,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "of every unit whose gate reads the change set "
                          "(`commits: [\"CHANGES\"]`)")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--exercised", action="store_true",
+                    help="tell the answer to the question asked beside it only "
+                         "once the self-test has passed, over the same reading "
+                         "of the tree; ends 1 and tells none when a case fails")
     ap.add_argument("--list", action="store_true",
                     help="print every gate in run order")
     ap.add_argument("--explain", action="store_true",
@@ -18637,13 +18686,7 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
     repo_root = args.repo_root.resolve()
 
     if args.self_test:
-        # The cases ask for plans as a push and a run by hand do, so the
-        # parameters of a landing's dry plan, when the self-test runs inside
-        # one, are not theirs; the case that plans as a dry plan sets them.
-        # Neither is what this environment gives some gate to judge.
-        with plan_params({}), \
-                environment(gate_table.subject_names(GATES), {}):
-            return self_test(repo_root)
+        return own_cases(repo_root)
 
     if args.mapping:
         # A reader that scrapes this file's source picks up the self-test's
@@ -18742,6 +18785,47 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
         args.explain, args.landing)
 
 
+def own_cases(repo_root: Path) -> int:
+    """`self_test`, asked as a push and a run by hand ask it.
+
+    The parameters of a landing's dry plan, when the self-test runs inside one,
+    are not the cases' own; the case that plans as a dry plan sets them.
+    Neither is what this environment gives some gate to judge."""
+    with plan_params({}), environment(gate_table.subject_names(GATES), {}):
+        return self_test(repo_root)
+
+
+def exercised(answer, cases) -> int:
+    """The status of `answer()`, what one question of the command line is told,
+    with its words let out only once `cases()`, the self-test, has passed; 1
+    and not a word of them when it has not ("What the registry's self-test is
+    run before" in scripts/gate).
+
+    One process, so that the two read the tree once ("One reading of the tree"
+    in trigger_globs.py): the units of a plan are derived from the same files
+    the cases read. The answer is made first, so nothing a case leaves behind is
+    in it. One that cannot be made leaves the cases to say why, as a table with
+    a hole in it is what they are for, and is raised when they do not."""
+    out, err, broke = io.StringIO(), io.StringIO(), None
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = answer()
+    except SystemExit as exc:
+        # A misuse of the command line, which argparse reports so.
+        status = exc.code
+    except Exception as exc:  # noqa: BLE001  (raised below)
+        broke = exc
+    if cases():
+        print("gate_registry: a case of its self-test fails, so it answers nothing",
+              file=sys.stderr)
+        return 1
+    if broke is not None:
+        raise broke
+    sys.stdout.write(out.getvalue())
+    sys.stderr.write(err.getvalue())
+    return status
+
+
 def print_selection(repo_root: Path, asked, left, reason: str, audited,
                     explain: bool, landing: bool) -> int:
     """The gates a run in place runs of the ones `asked` for, less the ones
@@ -18768,7 +18852,10 @@ def main() -> int:
     args = ap.parse_args()
     # The whole command is about one tree and writes nothing to it ("One
     # reading of the tree" in trigger_globs.py).
-    with trigger_globs.one_reading(args.repo_root.resolve()):
+    repo_root = args.repo_root.resolve()
+    with trigger_globs.one_reading(repo_root):
+        if args.exercised:
+            return exercised(lambda: run_cli(ap, args), lambda: own_cases(repo_root))
         return run_cli(ap, args)
 
 

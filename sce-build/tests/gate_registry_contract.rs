@@ -9,9 +9,10 @@
 // every script is registered, and the derived run order puts dependencies
 // first and cheap gates ahead of expensive ones.
 //
-// The runner runs those cases before the registry chooses anything (a push's
-// selection, a plan, a list) and refuses to go on when they fail. A hosted lane
-// names its gate, so its run chooses nothing and does not exercise them
+// The runner has those cases run with every question that has the registry choose
+// (a push's selection, a plan, a list), whose answer is told only when they pass
+// (`--exercised`). A hosted lane names its gate, so its run asks for no choice
+// and does not exercise them
 // (`the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate`
 // below), and a registry edit that broke the selection could otherwise reach
 // main and only show up as gates quietly not running — the same class of
@@ -46,9 +47,10 @@ fn the_gate_registry_passes_its_own_cases() {
         registry.display()
     );
 
+    // Asked as the runner asks it, with a question the cases answer for.
     let out = Command::new("python3")
         .arg(&registry)
-        .arg("--self-test")
+        .args(["--exercised", "--list"])
         .arg("--repo-root")
         .arg(&root)
         .output()
@@ -71,6 +73,11 @@ fn the_gate_registry_passes_its_own_cases() {
         ran >= 26,
         "gate registry self-test reported {ran} case(s); it had 26 when this \
          floor was last raised, so the cases are not running:\n{stderr}"
+    );
+    let listed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        listed.contains("codegen-build"),
+        "the cases passed and the list they were run with was not told:\n{listed}"
     );
 }
 
@@ -3682,20 +3689,21 @@ fn a_slug_the_registry_does_not_carry_is_not_a_quiet_pass() {
     );
 }
 
-/// The registry's self-test is run before the registry chooses, and not for a
-/// gate that was named.
+/// The registry's self-test is run before what the registry chose is used, and
+/// not for a gate that was named.
 ///
 /// The registry decides which gates a push, a plan or a list holds, and a
 /// table broken in the wrong place answers with fewer of them and no error, so
-/// the runner exercises its cases before it asks. A run of named gates was told
-/// which gates, and asks `gate_table.py` for the entries of those alone:
+/// the runner has its cases run with the question (`--exercised`), whose answer
+/// is told only when they pass. A run of named gates was told which gates, and
+/// asks `gate_table.py` for the entries of those alone:
 /// nothing the cases say bears on it. It paid for them all the same until
 /// 2026-12-26, a minute or more a time and twice for a gate in an image, and
 /// every hosted lane names its gate.
 ///
 /// The runner is the tree's own, in a repository whose registry is a stand-in
-/// that writes down what it was asked and fails its self-test: a run that
-/// exercises it ends there, and one that does not leaves no line of it.
+/// that writes down what it was asked and answers as one whose cases fail: a run
+/// that exercises it ends there, and one of named gates leaves no line of it.
 #[test]
 fn the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate() {
     let root = repo_root();
@@ -3737,7 +3745,7 @@ fn the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate() {
         "import sys\n\
          with open('asked.txt', 'a') as asked:\n    \
              asked.write(' '.join(sys.argv[1:]) + '\\n')\n\
-         if '--self-test' in sys.argv:\n    \
+         if '--exercised' in sys.argv:\n    \
              sys.exit('a case of the stand-in failed')\n",
     )
     .expect("write the registry's stand-in");
@@ -3794,15 +3802,13 @@ fn the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate() {
         let (status, stderr, asked, ran) = run(choosing);
         let asked: Vec<&str> = asked.lines().collect();
         assert!(
-            asked.len() == 1 && asked[0].starts_with("--self-test "),
-            "`scripts/gate {}` asked the registry {asked:?}, not its self-test \
-             first and, that having failed, nothing after it:\n{stderr}",
+            asked.len() == 1 && asked[0].starts_with("--exercised "),
+            "`scripts/gate {}` asked the registry {asked:?}, not one question \
+             that exercises it and, that having failed, nothing after it:\n{stderr}",
             choosing.join(" ")
         );
         assert!(
-            status == Some(1)
-                && stderr.contains("registry self-test failed")
-                && stderr.contains("a case of the stand-in failed"),
+            status == Some(1) && stderr.contains("a case of the stand-in failed"),
             "`scripts/gate {}` ended {status:?} over a registry whose own case \
              failed, or did not show the case:\n{stderr}",
             choosing.join(" ")
