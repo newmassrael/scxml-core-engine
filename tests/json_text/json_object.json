@@ -1,0 +1,422 @@
+{
+  "about": [
+    "What a value of `json_object[B, depth D, members K]` is read from and held as,",
+    "and what refuses one, written out by hand (docs/adr/0163, \"Amendment",
+    "(2026-12-25)\", A2, A4 and A8).",
+    "",
+    "A value of the type is one JSON object of a shape the document does not know,",
+    "held as its canonical text: no white space, the members of every object in the",
+    "order of their names by code point, each text in the one spelling of",
+    "ARCHITECTURE.md \"JSON Text\", each number by the digits of its exact decimal",
+    "value. Two texts that say one value are one canonical text.",
+    "",
+    "Each case gives the three bounds (`bytes`, of the canonical text; `depth`, the",
+    "object itself the first level; `members`, those of every object together),",
+    "`text`, the text of the value as it arrives, and either `canonical`, the text",
+    "the value is held as, or `refused`: `code`, of",
+    "sce:std/lift/refusal_code.scxml; `pointer`, the place a delivery whose one",
+    "field `v` carries the text names (RFC 6901), empty where the delivery as a",
+    "whole is no JSON text; and `bound`, the bound the text broke, or null. The",
+    "reader handed the text alone answers the same code and bound, and names no",
+    "place.",
+    "",
+    "Both texts are strings of this table and not JSON values in it: the readers of",
+    "these files take a number through a double or refuse it, so `1E400` written as",
+    "a number would test the reader of the file.",
+    "",
+    "A lane that holds the type runs every case, in its delivery, in its lift and",
+    "in its reader alone, in the change that joins it."
+  ],
+  "cases": [
+    {
+      "name": "the empty object",
+      "bytes": 2, "depth": 1, "members": 1,
+      "text": "{}",
+      "canonical": "{}"
+    },
+    {
+      "name": "white space between tokens is none of the value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": " {\t\"a\" :\r\n[ 1 , 2 ] }\n",
+      "canonical": "{\"a\":[1,2]}"
+    },
+    {
+      "name": "the literals",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"n\":null,\"t\":true,\"f\":false}",
+      "canonical": "{\"f\":false,\"n\":null,\"t\":true}"
+    },
+    {
+      "name": "names past U+FFFF come after the ones before it, by code point and not by UTF-16 unit",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"\ud83d\ude00\":1,\"\uff5e\":2}",
+      "canonical": "{\"\uff5e\":2,\"\ud83d\ude00\":1}"
+    },
+    {
+      "name": "names are ordered as they read and not as they are written, with their escapes",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"#\":1,\"\\\"\":2}",
+      "canonical": "{\"\\\"\":2,\"#\":1}"
+    },
+    {
+      "name": "a name that is the start of another comes first",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"ab\":1,\"a\":2,\"\":3}",
+      "canonical": "{\"\":3,\"a\":2,\"ab\":1}"
+    },
+    {
+      "name": "members are ordered at every level, and the elements of an array are not",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"b\":[2,1],\"a\":{\"d\":1,\"c\":2}}",
+      "canonical": "{\"a\":{\"c\":2,\"d\":1},\"b\":[2,1]}"
+    },
+    {
+      "name": "objects in an array, each ordered where it stands",
+      "bytes": 256, "depth": 4, "members": 16,
+      "text": "{\"z\":[{\"b\":1,\"a\":2},0,{\"d\":{\"f\":3,\"e\":4},\"c\":5}],\"y\":6}",
+      "canonical": "{\"y\":6,\"z\":[{\"a\":2,\"b\":1},0,{\"c\":5,\"d\":{\"e\":4,\"f\":3}}]}"
+    },
+    {
+      "name": "each escape reads as its character, and only the ones the spelling has are written",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0061\\u000B\\u001f\\u007f\"}",
+      "canonical": "{\"a\":\"\\\"\\\\/\\b\\f\\n\\r\\ta\\u000b\\u001f\u007f\"}"
+    },
+    {
+      "name": "a UTF-16 pair is the one character it names",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"\\uD83D\\uDE00\":\"\\ud83d\\ude00\"}",
+      "canonical": "{\"\ud83d\ude00\":\"\ud83d\ude00\"}"
+    },
+    {
+      "name": "a text is not normalised",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\u00e9\",\"b\":\"e\u0301\"}",
+      "canonical": "{\"a\":\"\u00e9\",\"b\":\"e\u0301\"}"
+    },
+    {
+      "name": "2^53 + 1, which no double holds",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":9007199254740993}",
+      "canonical": "{\"a\":9007199254740993}"
+    },
+    {
+      "name": "2^53, another value than the one beside it",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":9007199254740992}",
+      "canonical": "{\"a\":9007199254740992}"
+    },
+    {
+      "name": "a tenth",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":0.1}",
+      "canonical": "{\"a\":0.1}"
+    },
+    {
+      "name": "the value of the double nearest a tenth, which is another value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":0.1000000000000000055511151231257827}",
+      "canonical": "{\"a\":0.1000000000000000055511151231257827}"
+    },
+    {
+      "name": "a number past every double",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":1E400}",
+      "canonical": "{\"a\":1e+400}"
+    },
+    {
+      "name": "the same number in another spelling",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":10e399}",
+      "canonical": "{\"a\":1e+400}"
+    },
+    {
+      "name": "one, however it is spelled",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[1,1.0,1e0,10e-1,1E+0,0.1e1]}",
+      "canonical": "{\"a\":[1,1,1,1,1,1]}"
+    },
+    {
+      "name": "zero has one spelling and no sign",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[-0,0.0,-0e5,0e99999999999999999999]}",
+      "canonical": "{\"a\":[0,0,0,0]}"
+    },
+    {
+      "name": "where the notation of a number changes",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[1e20,1e21,0.000001,0.0000001,-12.50,1.5e-7]}",
+      "canonical": "{\"a\":[100000000000000000000,1e+21,0.000001,1e-7,-12.5,1.5e-7]}"
+    },
+    {
+      "name": "the greatest exponent, judged on the value and not on its spelling",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":0.1e1000000000,\"b\":1e-999999999}",
+      "canonical": "{\"a\":1e+999999999,\"b\":1e-999999999}"
+    },
+    {
+      "name": "an exponent past the limit, though its spelling is not",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":10e999999999}",
+      "refused": { "code": "outOfRange", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "an exponent past the limit the other way",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":0.1e-999999999}",
+      "refused": { "code": "outOfRange", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "an exponent that wraps at 2^64 and would read as 1",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":1e18446744073709551617}",
+      "refused": { "code": "outOfRange", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "a name given twice, compared after its escapes",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":1,\"\\u0061\":2}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a name given twice in an object inside another",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"b\":{\"x\":1,\"y\":2,\"x\":3}}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a name given twice past the bound of the members is said before the count",
+      "bytes": 256, "depth": 4, "members": 1,
+      "text": "{\"a\":1,\"a\":2}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "one name in two objects",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":{\"x\":1},\"b\":{\"x\":1}}",
+      "canonical": "{\"a\":{\"x\":1},\"b\":{\"x\":1}}"
+    },
+    {
+      "name": "one name in an object and in the one around it",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"x\":{\"x\":{\"x\":1}}}",
+      "canonical": "{\"x\":{\"x\":{\"x\":1}}}"
+    },
+    {
+      "name": "half of a UTF-16 pair, the first",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\ud800\"}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "half of a UTF-16 pair, the second, in a name",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"\\udc00\":1}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a raw control character in a text",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\t\"}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "an escape there is none of",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\x41\"}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a number with a leading zero",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":01}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a comma with no member after it",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":1,}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a comma with no element after it",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[1,]}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a bracket that closes another kind",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[1}}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a text that goes on past the value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":1} 2",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a text that ends within the value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[1",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "a name with no value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\"}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "white space no JSON text has",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\u00a01}",
+      "refused": { "code": "notJson", "pointer": "", "bound": null }
+    },
+    {
+      "name": "four levels of objects",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":{\"b\":{\"c\":{}}}}",
+      "canonical": "{\"a\":{\"b\":{\"c\":{}}}}"
+    },
+    {
+      "name": "a fifth level of objects",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":{\"b\":{\"c\":{\"d\":{}}}}}",
+      "refused": { "code": "tooDeep", "pointer": "/v/a/b/c/d", "bound": 4 }
+    },
+    {
+      "name": "four levels, arrays among them",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[[[]]]}",
+      "canonical": "{\"a\":[[[]]]}"
+    },
+    {
+      "name": "a fifth level, an array",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":[[[[]]]]}",
+      "refused": { "code": "tooDeep", "pointer": "/v/a/0/0/0", "bound": 4 }
+    },
+    {
+      "name": "a level past the bound is named by the names on the way, escapes read",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a/b\":[0,{\"~\":{\"\\u0063\":[]}}]}",
+      "refused": { "code": "tooDeep", "pointer": "/v/a~1b/1/~0/c", "bound": 4 }
+    },
+    {
+      "name": "brackets inside a text open no level",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"[[[[[\"}",
+      "canonical": "{\"a\":\"[[[[[\"}"
+    },
+    {
+      "name": "as many members as the bound, in two objects",
+      "bytes": 256, "depth": 4, "members": 3,
+      "text": "{\"a\":{\"b\":1},\"c\":2}",
+      "canonical": "{\"a\":{\"b\":1},\"c\":2}"
+    },
+    {
+      "name": "one member more, in a third object",
+      "bytes": 256, "depth": 4, "members": 3,
+      "text": "{\"a\":{\"b\":1},\"c\":{\"d\":2}}",
+      "refused": { "code": "tooMany", "pointer": "/v", "bound": 3 }
+    },
+    {
+      "name": "elements are no members",
+      "bytes": 256, "depth": 4, "members": 1,
+      "text": "{\"a\":[1,2,3]}",
+      "canonical": "{\"a\":[1,2,3]}"
+    },
+    {
+      "name": "exactly the bound, in the bytes of the canonical text",
+      "bytes": 27, "depth": 4, "members": 8,
+      "text": "{\"a\":1e20}",
+      "canonical": "{\"a\":100000000000000000000}"
+    },
+    {
+      "name": "one byte past it, though fewer bytes arrived",
+      "bytes": 26, "depth": 4, "members": 8,
+      "text": "{\"a\":1e20}",
+      "refused": { "code": "tooLong", "pointer": "/v", "bound": 26 }
+    },
+    {
+      "name": "more bytes arrived than the bound, and the canonical text is within it",
+      "bytes": 7, "depth": 4, "members": 8,
+      "text": "{ \"a\" : 1 }",
+      "canonical": "{\"a\":1}"
+    },
+    {
+      "name": "one byte past it in the last bracket",
+      "bytes": 6, "depth": 4, "members": 8,
+      "text": "{ \"a\" : 1 }",
+      "refused": { "code": "tooLong", "pointer": "/v", "bound": 6 }
+    },
+    {
+      "name": "the bytes are those of UTF-8",
+      "bytes": 10, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\u00e9\"}",
+      "canonical": "{\"a\":\"\u00e9\"}"
+    },
+    {
+      "name": "one byte past it, counted in UTF-8",
+      "bytes": 9, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\u00e9\"}",
+      "refused": { "code": "tooLong", "pointer": "/v", "bound": 9 }
+    },
+    {
+      "name": "U+0000 in a text",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"a\":\"\\u0000\"}",
+      "refused": { "code": "nulInText", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "U+0000 in a name",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "{\"\\u0000\":1}",
+      "refused": { "code": "nulInText", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "U+0000 in a text past the bound of the bytes is said before the count",
+      "bytes": 10, "depth": 4, "members": 8,
+      "text": "{\"a\":\"0123456789\\u0000\"}",
+      "refused": { "code": "nulInText", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "a name past both counts is one member too many before it is too long",
+      "bytes": 8, "depth": 4, "members": 1,
+      "text": "{\"a\":1,\"b\":2}",
+      "refused": { "code": "tooMany", "pointer": "/v", "bound": 1 }
+    },
+    {
+      "name": "a string that holds the text of an object is a string",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "\"{}\"",
+      "refused": { "code": "wrongKind", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "an array",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "[]",
+      "refused": { "code": "wrongKind", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "a number",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "1",
+      "refused": { "code": "wrongKind", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "a truth value",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "true",
+      "refused": { "code": "wrongKind", "pointer": "/v", "bound": null }
+    },
+    {
+      "name": "null, where the field is not optional",
+      "bytes": 256, "depth": 4, "members": 8,
+      "text": "null",
+      "refused": { "code": "nullNotOptional", "pointer": "/v", "bound": null }
+    }
+  ]
+}
