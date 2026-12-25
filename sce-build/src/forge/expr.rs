@@ -80,6 +80,7 @@ pub(crate) mod c_tree;
 pub(crate) mod cpp_tree;
 pub(crate) mod go_tree;
 pub(crate) mod kotlin_tree;
+pub(crate) mod reading;
 pub(crate) mod rust_tree;
 pub(crate) mod swift;
 pub(crate) mod swift_tree;
@@ -1257,9 +1258,11 @@ pub(crate) fn transpile_typed_with_import_lowering(
 /// 4. An enum's conversions (`<alias>.toNumber`, `<alias>.fromNumber`) lowered
 ///    to the functions the context spells them with, each call whose function
 ///    answers something other than its value read as its signature says
-///    ([`lower_call_readings`]), and then the enum variants to this backend's
-///    spelling, once the names are known good; rename leaves the resulting
-///    `Raw` alone.
+///    ([`lower_call_readings`]); then the reads of a map and of a union, each by
+///    the case the expression proves; and then the enum variants to this
+///    backend's spelling, once the names are known good and no pass is left that
+///    reads which case a test of one proves; rename leaves the resulting `Raw`
+///    alone.
 /// 5. Rename.
 ///
 /// ⚠ Step 3 ran first, before inference, until 2026-09-24. Every check then
@@ -1305,7 +1308,6 @@ fn resolve_then_rename(
     lower_call_crossings(ast, ctx, target);
     append_map_seeds(ast, ctx);
     lower_call_readings(ast, ctx, target);
-    lower_enum_variant_refs(ast, ctx, target)?;
     // docs/adr/0108, D3: a read of a map or a set, judged above, spelled on the
     // one lowering that holds one, while each map is still the name the author
     // wrote.
@@ -1336,6 +1338,10 @@ fn resolve_then_rename(
     ) {
         lower_union_reads(ast, ctx, &ctx.proven, target)?;
     }
+    // After every read a test of the same expression proves the case of: the test
+    // names a variant as the author wrote it, and one spelled for the target tells
+    // no case.
+    lower_enum_variant_refs(ast, ctx, target)?;
     // A C string is a bounded buffer: a join of strings the data model sizes is
     // written into one the lowering sizes, and one it cannot size is refused at
     // emission, by name.
@@ -1992,9 +1998,13 @@ fn reject_composed_operands(
             reject_composed_operands(left, ctx, source, stands(left))?;
             reject_composed_operands(right, ctx, source, stands(right))
         }
-        _ => expr.children().into_iter().try_for_each(|child| {
-            reject_composed_operands(child, ctx, source, ReadThrough::Operand)
-        }),
+        _ => expr
+            .children()
+            .into_iter()
+            .zip(reading::of_children(expr, ctx))
+            .try_for_each(|(child, ctx)| {
+                reject_composed_operands(child, &ctx, source, ReadThrough::Operand)
+            }),
     }
 }
 
@@ -2541,7 +2551,8 @@ fn reject_arguments_past_bounds(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_arguments_past_bounds(child, ctx, source))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_arguments_past_bounds(child, &ctx, source))
 }
 
 /// Refuse every argument handed to a parameter of `regexp[N]` that no check made
@@ -2559,7 +2570,8 @@ fn reject_unmade_regexps(expr: &TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> R
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_unmade_regexps(child, ctx, source))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_unmade_regexps(child, &ctx, source))
 }
 
 /// The argument `arg`, the one at `index` of a call of `callee`, held to the rule
@@ -2982,7 +2994,8 @@ fn reject_unreadable_element_fields(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_unreadable_element_fields(child, ctx, source))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_unreadable_element_fields(child, &ctx, source))
 }
 
 /// The members of `union`: its tag, and every field a case's record declares,
@@ -3028,7 +3041,7 @@ fn reject_unproven_union_reads(
 ) -> Result<(), Refusal> {
     use crate::forge::narrowing::proves;
     if let ExprKind::Member { object, property } = &expr.kind {
-        let held = place_path(object).and_then(|path| ctx.value_of(&path));
+        let held = place_path(object).and_then(|path| ctx.value_where(&path, facts));
         let union = held
             .as_ref()
             .and_then(|place| crate::forge::value_path::union_of(ctx.value_scope, place));
@@ -3142,7 +3155,7 @@ fn lower_union_reads(
     let mut whole = None;
     let mut shared: Option<Vec<(String, String)>> = None;
     if let ExprKind::Member { object, property } = &expr.kind {
-        let place = place_path(object).and_then(|path| ctx.value_of(&path));
+        let place = place_path(object).and_then(|path| ctx.value_where(&path, facts));
         let union = place
             .as_ref()
             .and_then(|place| crate::forge::value_path::union_of(ctx.value_scope, place));
@@ -3463,7 +3476,8 @@ fn reject_misdirected_indexing(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_misdirected_indexing(child, ctx, source))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_misdirected_indexing(child, &ctx, source))
 }
 
 /// Refuse an element of a list of records read by index. A record is read
@@ -3531,7 +3545,8 @@ fn reject_unnamed_record_elements(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_unnamed_record_elements(child, ctx, source, false))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_unnamed_record_elements(child, &ctx, source, false))
 }
 
 /// Refuse the element of a list of unions an algorithm holds read at an index
@@ -3576,7 +3591,8 @@ fn reject_union_elements_as_parts(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_union_elements_as_parts(child, ctx, source, false))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_union_elements_as_parts(child, &ctx, source, false))
 }
 
 /// Where a record-valued node stands, for [`reject_records_as_operands`].
@@ -3642,9 +3658,13 @@ fn reject_records_as_operands(
             reject_records_as_operands(object, ctx, source, RecordPlace::Operand)?;
             reject_records_as_operands(index, ctx, source, RecordPlace::Key)
         }
-        _ => expr.children().into_iter().try_for_each(|child| {
-            reject_records_as_operands(child, ctx, source, RecordPlace::Operand)
-        }),
+        _ => expr
+            .children()
+            .into_iter()
+            .zip(reading::of_children(expr, ctx))
+            .try_for_each(|(child, ctx)| {
+                reject_records_as_operands(child, &ctx, source, RecordPlace::Operand)
+            }),
     }
 }
 
@@ -5397,8 +5417,11 @@ fn reject_call_argument_mismatches(
             judge_regexp_made(callee, &args[0], ctx, source)?;
         }
     }
-    for child in expr_children(expr) {
-        reject_call_argument_mismatches(child, ctx, source)?;
+    for (child, ctx) in expr_children(expr)
+        .into_iter()
+        .zip(reading::of_children(expr, ctx))
+    {
+        reject_call_argument_mismatches(child, &ctx, source)?;
     }
     Ok(())
 }
@@ -10102,7 +10125,7 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         ExprKind::Raw(_) => InferredType::Unknown,
         ExprKind::Binary { op, left, right } => {
             infer_types(left, ctx);
-            infer_types(right, ctx);
+            infer_types(right, &reading::right_operand(*op, left, ctx));
             // Bytes reinterpretation (RFC §bytesguard-3 B1): a string literal compared
             // against a `Bytes`-typed operand denotes the literal's bytes,
             // not a target-language string. Rewrite the `StringLit` child
@@ -10143,8 +10166,8 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             alternate,
         } => {
             infer_types(condition, ctx);
-            infer_types(consequent, ctx);
-            infer_types(alternate, ctx);
+            infer_types(consequent, &reading::where_proven(condition, true, ctx));
+            infer_types(alternate, &reading::where_proven(condition, false, ctx));
             // `c ? null : Alias.v` is an optional value of the enum
             // (docs/adr/0055, section 2), though the lattice names no type for
             // the enum value itself.
@@ -10762,8 +10785,9 @@ fn lower_keyed_reads_for_js(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(
         },
         _ => None,
     };
-    for child in expr.children_mut() {
-        lower_keyed_reads_for_js(child, ctx)?;
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
+        lower_keyed_reads_for_js(child, &ctx)?;
     }
     if measures_a_map {
         if let ExprKind::Call { mut args, .. } =
@@ -10905,8 +10929,9 @@ fn lower_keyed_reads_for_rust(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             return;
         }
     }
-    for child in expr.children_mut() {
-        lower_keyed_reads_for_rust(child, ctx);
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
+        lower_keyed_reads_for_rust(child, &ctx);
     }
     let Some((builtin, held)) = builtin else {
         return;
@@ -11315,8 +11340,9 @@ fn lower_keyed_reads_for_c(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<()
     // The key of a `has` is lowered as the probe it is handed as
     // ([`c_map_probe`]), and its map where the call is lowered below.
     if !matches!(builtin, Some((KeyedBuiltin::Has, _))) {
-        for child in expr.children_mut() {
-            lower_keyed_reads_for_c(child, ctx)?;
+        let readings = reading::of_children(expr, ctx);
+        for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
+            lower_keyed_reads_for_c(child, &ctx)?;
         }
     }
     let Some((builtin, held)) = builtin else {
@@ -11722,7 +11748,8 @@ fn reject_misread_keys(expr: &TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> Res
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_misread_keys(child, ctx, source))
+        .zip(reading::of_children(expr, ctx))
+        .try_for_each(|(child, ctx)| reject_misread_keys(child, &ctx, source))
 }
 
 /// `key`, read at a key of the map or the set `held` that `map` names, judged
@@ -12070,8 +12097,11 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
             }
         }
     }
-    for child in expr_children(expr) {
-        reject_unknown_callees(child, ctx)?;
+    for (child, ctx) in expr_children(expr)
+        .into_iter()
+        .zip(reading::of_children(expr, ctx))
+    {
+        reject_unknown_callees(child, &ctx)?;
     }
     Ok(())
 }
@@ -12155,8 +12185,11 @@ fn reject_unknown_names(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Refus
         }
         _ => {}
     }
-    for child in expr_children(expr) {
-        reject_unknown_names(child, ctx)?;
+    for (child, ctx) in expr_children(expr)
+        .into_iter()
+        .zip(reading::of_children(expr, ctx))
+    {
+        reject_unknown_names(child, &ctx)?;
     }
     Ok(())
 }
@@ -12748,8 +12781,9 @@ fn bound_rust_normal_forms(
     ctx: &TypeCtx<'_>,
     source: &str,
 ) -> Result<(), Refusal> {
-    for child in expr_children_mut(expr) {
-        bound_rust_normal_forms(child, ctx, source)?;
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+        bound_rust_normal_forms(child, &ctx, source)?;
     }
     let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
         return Ok(());
@@ -12790,8 +12824,9 @@ fn bound_rust_regexp_tests(
     ctx: &TypeCtx<'_>,
     source: &str,
 ) -> Result<(), Refusal> {
-    for child in expr_children_mut(expr) {
-        bound_rust_regexp_tests(child, ctx, source)?;
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+        bound_rust_regexp_tests(child, &ctx, source)?;
     }
     let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
         return Ok(());
@@ -12835,8 +12870,9 @@ fn lower_regexp_makes(
     target: ExprTarget,
     source: &str,
 ) -> Result<(), Refusal> {
-    for child in expr_children_mut(expr) {
-        lower_regexp_makes(child, ctx, target, source)?;
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+        lower_regexp_makes(child, &ctx, target, source)?;
     }
     let ExprKind::Call {
         callee,
@@ -13446,8 +13482,9 @@ fn is_bytes_eq_builtin(callee: &TypedExpr, ctx: &TypeCtx<'_>) -> bool {
 /// Runs after the arguments are judged, so a call it meets has the two
 /// arguments its signature declares.
 fn lower_bytes_eq(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
-    for child in expr_children_mut(ast) {
-        lower_bytes_eq(child, ctx);
+    let readings = reading::of_children(ast, ctx);
+    for (child, ctx) in expr_children_mut(ast).into_iter().zip(readings) {
+        lower_bytes_eq(child, &ctx);
     }
     let ExprKind::Call { callee, args, .. } = &mut ast.kind else {
         return;

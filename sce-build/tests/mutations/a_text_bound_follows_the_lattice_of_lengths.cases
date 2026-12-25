@@ -48,18 +48,18 @@ PY
 
 mutation_case "a choice of byte strings is as long as its two branches together" <<'PY'
 edit("sce-build/src/forge/text_bound.rs",
-     "        return byte_string_bound(consequent, ctx).larger(byte_string_bound(alternate, ctx));\n",
-     "        return byte_string_bound(consequent, ctx).plus(byte_string_bound(alternate, ctx));\n")
+     "        return byte_string_bound(consequent, &where_proven(condition, true, ctx)).larger(\n",
+     "        return byte_string_bound(consequent, &where_proven(condition, true, ctx)).plus(\n")
 PY
 
 mutation_case "a conditional is judged by the type inference gives the whole" <<'PY'
 edit("sce-build/src/forge/text_bound.rs",
-     "    if let ExprKind::Conditional {\n        consequent,\n        alternate,\n        ..\n    } = &node.kind\n    {\n        return text_bound(consequent, ctx).larger(text_bound(alternate, ctx));\n    }\n",
+     "    if let ExprKind::Conditional {\n        condition,\n        consequent,\n        alternate,\n    } = &node.kind\n    {\n        return text_bound(consequent, &where_proven(condition, true, ctx))\n            .larger(text_bound(alternate, &where_proven(condition, false, ctx)));\n    }\n",
      "")
 PY
 
 mutation_case "a choice of byte strings is judged by the type inference gives the whole" <<'PY'
 edit("sce-build/src/forge/text_bound.rs",
-     "    if let ExprKind::Conditional {\n        consequent,\n        alternate,\n        ..\n    } = &node.kind\n    {\n        return byte_string_bound(consequent, ctx).larger(byte_string_bound(alternate, ctx));\n    }\n",
+     "    if let ExprKind::Conditional {\n        condition,\n        consequent,\n        alternate,\n    } = &node.kind\n    {\n        return byte_string_bound(consequent, &where_proven(condition, true, ctx)).larger(\n            byte_string_bound(alternate, &where_proven(condition, false, ctx)),\n        );\n    }\n",
      "")
 PY
