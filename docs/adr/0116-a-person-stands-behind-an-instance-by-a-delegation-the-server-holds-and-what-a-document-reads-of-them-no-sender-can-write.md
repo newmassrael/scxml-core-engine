@@ -10,6 +10,8 @@
 - Amended (2026-12-25): D5's wait for a position is made on the store binding of ADR 0182 as on every other, a position
   that will not come is told to the session that sent it, and a document reads the position its session has taken in
   (section "Amendment of 2026-12-25"); items 8, 10 and 11 of "Decided while landing step 5" are extended there.
+- Amended (2026-12-26): a document may say a revocation, which its session's write ends (D6; ADR 0238, order step 8,
+  item 14).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -126,7 +128,9 @@ answer tells: section "Amendment of 2026-12-25: a position asked over the store,
   proved lately is not answered by a renewal. A proof of another person renews nothing and is refused: it is a join.
 - A revocation names a person, an instance or one incarnation, and **ends the incarnations it names**, in one write of
   the store. So does `until`, and so does the instance that gives it up. There is one way to end, and it is ADR 0113's:
-  the fence, with its reason.
+  the fence, with its reason. (Amended 2026-12-26.) A machine that keeps what a directory says of a person says itself
+  that the person stands no more, and the write that keeps its state ends their incarnations with it (ADR 0238, order
+  step 8, item 14).
 - **What is not yet done is not done.** An event that came under an incarnation that ended while it waited is fenced and
   not run. It is never run as nobody's: an event that was said for a person and is run for none is another event.
 - **What is in hand is not kept.** The write that keeps a run names the incarnations it was made under and is refused
