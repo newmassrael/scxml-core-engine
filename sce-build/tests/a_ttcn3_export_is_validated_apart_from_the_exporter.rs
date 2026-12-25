@@ -10,8 +10,11 @@
 //! changed in one place, in its modules or in its witness, is found, and
 //! named by the code of what changed.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::profile_suite::{write_event_schema, write_suite_of_component};
 use sce_build::ttcn3_export::{export_suite, ExportError, Ttcn3Export};
 use sce_ttcn3_validator::{validate, validate_directory, Export, Violation};
 
@@ -386,6 +389,49 @@ fn a_value_redirect_of_another_field_is_found() {
         let found = violations(&suite, &export.types_module, &changed, &export.witness);
         assert_eq!(codes(&found), ["form"], "{}", lines(&found));
     }
+}
+
+/// A module parameter with a default the suite does not give it, and one
+/// without the default the suite gives it (docs/SCE_TEST_PROFILE.md §11.8). The
+/// comment that says what a value is belongs to no construct, and is no
+/// violation.
+#[test]
+fn a_module_parameter_is_held_to_the_default_of_the_document() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    write_event_schema(
+        dir.path(),
+        "report",
+        "probe.report",
+        "",
+        "    <data id=\"elapsed_ms\" sce:type=\"uint32\" sce:direction=\"in\"/>\n",
+    );
+    let suite = write_suite_of_component(
+        dir.path(),
+        "report",
+        "waiting",
+        "",
+        "  <state id=\"waiting\">\n    <transition sce:receive=\"sut\" target=\"done\"/>\n  \
+         </state>\n  <final id=\"done\"/>\n",
+        "  <sce:module-parameter id=\"limit\" type=\"uint32\" description=\"The longest wait; it \
+         is given.\"/>\n  <sce:module-parameter id=\"spare\" type=\"uint32\" value=\"5\"/>\n",
+    );
+    let export = exported(&suite);
+    let judged = |from: &str, to: &str| {
+        let changed = export.behaviour_module.replacen(from, to, 1);
+        assert!(
+            export.behaviour_module.contains(from),
+            "`{from}` stands in\n{}",
+            export.behaviour_module
+        );
+        violations(&suite, &export.types_module, &changed, &export.witness)
+    };
+    let stated = "// The longest wait; it is given.\nmodulepar uint32 limit;\n";
+    let found = judged(stated, stated);
+    assert!(found.is_empty(), "{}", lines(&found));
+    let found = judged(stated, "modulepar uint32 limit := 5;\n");
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    let found = judged("modulepar uint32 spare := 5;", "modulepar uint32 spare;");
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
 }
 
 /// A branch whose witness claims it exits no state, where it exits

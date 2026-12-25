@@ -12,15 +12,16 @@ package {{ package }}
 {# `go_imports` are the packages of the test cases' units, each a sibling below
    the run's module path under the alias every Go unit imports a sibling by; the
    feature model writes no unit, so none is imported. The SCE runtime, whose
-   writers a default is written by, is imported where a module parameter is
-   declared, as Go refuses an import the text never names. `std_imports` are
-   read off the text by the render door, which lists none for this text. #}
+   writers a default and an integer the runner is given are written by, is
+   imported where the unit writes one, as Go refuses an import the text never
+   names. `std_imports` are read off the text by the render door, which lists
+   none for this text. #}
 
 import (
 {% for p in std_imports %}
 	"{{ p }}"
 {% endfor %}
-{% if parameters %}
+{% if reads_saved_values %}
 	{{ saved_values }} "github.com/newmassrael/sce-go-runtime"
 {% endif %}
 	"{{ runtime_path }}"
@@ -35,7 +36,7 @@ import (
 // selection that runs it in a world of the suite's features.
 func Suite() {{ runtime }}.Suite {
 	moduleParameters := &{{ runtime }}.ModuleParameters{}
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
 	moduleParameters.Set({{ parameter.id }}, {{ parameter.value }})
 {% endfor %}
 	return {{ runtime }}.Suite{

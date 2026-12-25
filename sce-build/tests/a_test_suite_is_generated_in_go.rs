@@ -28,6 +28,8 @@
 //! `scripts/materialize.sh go-static-datamodel`) and runs the suite through
 //! `testprofile.RunSuite`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -844,6 +846,45 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
     assert!(
         !text.contains("paint_color"),
         "an enum's default is its variant's name, so its unit is not imported"
+    );
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
+/// value by the suite's unit, which reads one the runner is given for it as it
+/// reads one of any other.
+#[test]
+fn a_module_parameter_with_no_default_is_given_no_value() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
+    let text = file_at(&path, "no_defaults");
+    for needle in [
+        "\tmoduleParameters.Set(\"run_label\", sce.SavedWriteString(\"nightly\"))\n",
+        "\tcase \"job\":\n\t\treturn testprofile.IntegerParameter(id, literal, \
+         sce.SavedWriteUint32)\n",
+        "\tcase \"key\":\n\t\treturn testprofile.BytesParameter(id, literal)\n",
+        SAVED_VALUES_IMPORT,
+    ] {
+        assert!(
+            text.contains(needle),
+            "no_defaults holds `{needle}`:\n{text}"
+        );
+    }
+    for id in ["job", "key"] {
+        assert!(
+            !text.contains(&format!("moduleParameters.Set(\"{id}\"")),
+            "the unit makes up no value of `{id}`:\n{text}"
+        );
+    }
+
+    let path = common::profile_suite::write_suite_of_one_text(dir.path());
+    let text = file_at(&path, "one_text");
+    assert!(
+        text.contains("\tcase \"label\":\n\t\treturn testprofile.TextParameter(literal)\n"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(SAVED_VALUES_IMPORT),
+        "a suite that writes no saved value names no writer, so Go refuses its import: {text}"
     );
 }
 

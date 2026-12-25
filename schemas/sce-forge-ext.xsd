@@ -2194,13 +2194,19 @@
     </xs:complexType>
   </xs:element>
 
-  <!-- §11.8: a module parameter of a `test-suite` and its default, and one
-       test case in run order with its guard and its selection. -->
+  <!-- §11.8: a module parameter of a `test-suite`, and one test case in run
+       order with its guard and its selection. A parameter's `value` is its
+       default, and one with none is given its value by whoever runs a test
+       case that reads it; `description` says to that person what the value
+       is; `secret` marks a value no document holds, so it is refused beside
+       a `value` (docs/adr/0247, D4, D12). -->
   <xs:element name="module-parameter">
     <xs:complexType>
       <xs:attribute name="id" type="xs:string" use="required"/>
       <xs:attribute name="type" type="xs:string" use="required"/>
-      <xs:attribute name="value" type="xs:string" use="required"/>
+      <xs:attribute name="value" type="xs:string"/>
+      <xs:attribute name="description" type="xs:string"/>
+      <xs:attribute name="secret" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
   <xs:element name="execute">

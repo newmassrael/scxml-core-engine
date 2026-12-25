@@ -22,7 +22,8 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::profile_suite::{
-    document, write, write_event_schema, write_suite, write_suite_of_component, write_suite_of_enum,
+    document, write, write_event_schema, write_suite, write_suite_of_component,
+    write_suite_of_enum, write_suite_without_defaults,
 };
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::ttcn3_export::behaviour::{Source, Statement};
@@ -3020,6 +3021,30 @@ module probe_suite {
         ),
         "{}",
         export.behaviour_module
+    );
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is a
+/// `modulepar` with none (-1 §8.2.1), whose value the caller gives, and what the
+/// value is stands as a comment before the declaration.
+#[test]
+fn a_module_parameter_with_no_default_is_declared_with_none() {
+    let dir = scratch();
+    let export = exported(&write_suite_without_defaults(
+        dir.path(),
+        &manifest_dir().join("tests/fixtures/test_profile/runtime"),
+    ));
+    assert_eq!(
+        definition(&export.module_parameters, "job"),
+        "// The job the device is asked for.\nmodulepar uint32 job;"
+    );
+    assert_eq!(
+        definition(&export.module_parameters, "run_label"),
+        "modulepar universal charstring run_label := \"nightly\"; // at most 8 bytes of UTF-8"
+    );
+    assert_eq!(
+        definition(&export.module_parameters, "key"),
+        "modulepar octetstring key; // at most 2 octets"
     );
 }
 

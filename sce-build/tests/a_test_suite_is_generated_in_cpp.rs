@@ -14,6 +14,8 @@
 //! `tests/integration/ATestSuiteRunsEndToEndTest.cpp`, which compiles them from
 //! the same fixtures and runs the suite through `SCE::Test::runSuite`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -418,6 +420,33 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
         !text.contains("paint_color.h"),
         "an enum's default is its variant's name, so its unit is not included"
     );
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
+/// value by the suite's unit, which reads one the runner is given for it as it
+/// reads one of any other.
+#[test]
+fn a_module_parameter_with_no_default_is_given_no_value() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
+    let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C++: {e:?}"));
+    let text = &files[0].1;
+    for needle in [
+        "suite.moduleParameters.set(\"run_label\", ::SCE::Saved::savedWriteString(\"nightly\"));",
+        "return ::SCE::Test::Runner::integerParameter(id, literal, &::SCE::Saved::savedWriteUint32);",
+        "return ::SCE::Test::Runner::bytesParameter(id, literal);",
+    ] {
+        assert!(
+            text.contains(needle),
+            "no_defaults holds `{needle}`:\n{text}"
+        );
+    }
+    for id in ["job", "key"] {
+        assert!(
+            !text.contains(&format!("moduleParameters.set(\"{id}\"")),
+            "the unit makes up no value of `{id}`:\n{text}"
+        );
+    }
 }
 
 /// §3.3, §12.4: a guard past the microseconds the runtime's clock counts to is

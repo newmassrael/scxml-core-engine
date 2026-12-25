@@ -3582,13 +3582,14 @@ fn parse_test_case(
 /// order.
 ///
 /// Held here: at most one imported feature model; each module parameter
-/// declared once, of a scalar, `string[N]` or `bytes[N]` type, its default a
-/// literal of that type; each test case an import, listed once; each guard a
-/// delay in whole microseconds; each selection a condition of ADR 0057's
-/// grammar, which needs a feature model to name. Whether a selection names
-/// only the model's features, and whether every module parameter a component
-/// reads is declared here with its type, need the imported documents, and are
-/// asked where the imports are read.
+/// declared once, of a scalar, `string[N]` or `bytes[N]` type, its default,
+/// where it has one, a literal of that type, and a secret one with none; each
+/// test case an import, listed once; each guard a delay in whole microseconds;
+/// each selection a condition of ADR 0057's grammar, which needs a feature
+/// model to name. Whether a selection names only the model's features, and
+/// whether every module parameter a component reads is declared here with its
+/// type, need the imported documents, and are asked where the imports are
+/// read.
 fn parse_test_suite(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -3677,24 +3678,50 @@ fn parse_test_suite(
                 },
             ));
         }
-        let value = require_attr(&node, "value", &element, doc)?;
-        if let Err(rule) = crate::forge::test_profile::literal_of(&parameter_type, &value) {
-            return Err(test_profile_refusal(
+        let value = node.attribute("value").map(str::to_string);
+        if let Some(value) = &value {
+            if let Err(rule) = crate::forge::test_profile::literal_of(&parameter_type, value) {
+                return Err(test_profile_refusal(
+                    &node,
+                    label,
+                    kind,
+                    TestProfileRule::Literal,
+                    value,
+                    format!(
+                        "{element} value '{value}' is not a value of {parameter_type}: expected \
+                         {rule}"
+                    ),
+                ));
+            }
+        }
+        let secret = read_boolean_attr(&node, doc, &element, "secret")?;
+        if secret && value.is_some() {
+            return Err(located(
                 &node,
-                label,
-                kind,
-                TestProfileRule::Literal,
-                &value,
-                format!(
-                    "{element} value '{value}' is not a value of {parameter_type}: expected \
-                     {rule}"
-                ),
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr: "secret".into(),
+                    value: node.attribute("secret").unwrap_or_default().to_string(),
+                    rule: "no `value` beside it: a default stands in the document, where a secret \
+                           is read by whoever reads the document (docs/SCE_TEST_PROFILE.md §11.8)"
+                        .into(),
+                },
             ));
         }
+        let description = text_for_a_person(
+            &node,
+            doc,
+            &element,
+            "description",
+            node.attribute("description").map(str::to_string),
+        )?;
         module_parameters.push(TestModuleParameter {
             id,
             parameter_type,
             value,
+            description,
+            secret,
             source_line: Some(row_of(&node)),
         });
     }

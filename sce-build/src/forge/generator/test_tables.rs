@@ -5,8 +5,8 @@
 //! (docs/SCE_TEST_PROFILE.md §11.6 to §11.8, §12.2): a test configuration's
 //! component types, its PTCs, its connections and mappings and the module
 //! parameters its components read; a test case's configuration; and a test
-//! suite's module parameters at their defaults and its test cases in run
-//! order, each with its guard and its selection.
+//! suite's module parameters, each with its default where it has one, and its
+//! test cases in run order, each with its guard and its selection.
 //!
 //! Which rows there are, in which order, and what is refused is decided once,
 //! here; a backend spells the rows in its language (`cpp_test_tables`,
@@ -508,34 +508,92 @@ pub(super) fn test_case_configuration<'i>(
 
 // ── §11.8: the suite ───────────────────────────────────────────
 
-/// Each module parameter of the suite `m`, its id and its default as the
-/// language `language` writes it, `saved_default` of its type and its literal,
-/// in document order.
+/// One module parameter of a suite, as its unit writes it.
+pub(super) struct ModuleParameterRow<'m> {
+    pub(super) id: &'m str,
+    /// Its default as the language writes the saved value of its type, or none
+    /// where the suite gives it none: the unit then sets no value of it, and a
+    /// run is given one or has none.
+    pub(super) value: Option<String>,
+    /// What reads a value of it the runner is given, with a default or with
+    /// none.
+    pub(super) reader: String,
+}
+
+impl ModuleParameterRow<'_> {
+    /// Whether the row is written by the module named `module`, so a unit that
+    /// holds it imports the module: a language that refuses an import nobody
+    /// reads is given one only then. A default is written by the module of the
+    /// saved values whatever text it holds, so a text that spells the module's
+    /// name never makes an import out of nothing.
+    pub(super) fn written_by(&self, module: &str) -> bool {
+        let call = format!("{module}.");
+        self.reader.contains(&call)
+            || self
+                .value
+                .as_ref()
+                .is_some_and(|value| value.contains(&call))
+    }
+
+    /// The row as a suite's template reads it, its id the literal `id` of the
+    /// language.
+    pub(super) fn json(&self, id: String) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "value": self.value,
+            "reader": self.reader,
+        })
+    }
+}
+
+/// Each module parameter of the suite `m` in document order, as the language
+/// `language` writes it: `saved_default` of its type and its default's
+/// literal, and `parameter_reader` of its type.
 ///
-/// Refused by name where `saved_default` has no value for one: a type a suite
-/// declares no module parameter of, or a literal that is none of its type.
-pub(super) fn module_parameter_defaults<'m>(
+/// Refused by name where either has nothing for one: a type a suite declares no
+/// module parameter of, or a literal that is none of its type.
+pub(super) fn module_parameter_rows<'m>(
     m: &'m TestSuiteModel,
     language: &str,
     saved_default: impl Fn(&ValueType, &str) -> Option<String>,
-) -> Result<Vec<(&'m str, String)>, ForgeError> {
+    parameter_reader: impl Fn(&ValueType) -> Option<String>,
+) -> Result<Vec<ModuleParameterRow<'m>>, ForgeError> {
+    let refuse = |why: String| {
+        refused(
+            ForgeKind::TestSuite,
+            &m.name,
+            m.source_location.as_ref(),
+            why,
+        )
+    };
     m.module_parameters
         .iter()
-        .map(|parameter| -> Result<(&'m str, String), ForgeError> {
-            let value =
-                saved_default(&parameter.parameter_type, &parameter.value).ok_or_else(|| {
-                    refused(
-                        ForgeKind::TestSuite,
-                        &m.name,
-                        m.source_location.as_ref(),
-                        format!(
-                            "the module parameter '{}' of type {} has no {language} value for its \
-                             default '{}'",
-                            parameter.id, parameter.parameter_type, parameter.value
-                        ),
-                    )
-                })?;
-            Ok((parameter.id.as_str(), value))
+        .map(|parameter| -> Result<ModuleParameterRow<'m>, ForgeError> {
+            let ty = &parameter.parameter_type;
+            let value = parameter
+                .value
+                .as_ref()
+                .map(|literal| {
+                    saved_default(ty, literal).ok_or_else(|| {
+                        refuse(format!(
+                            "the module parameter '{}' of type {ty} has no {language} value for \
+                             its default '{literal}'",
+                            parameter.id
+                        ))
+                    })
+                })
+                .transpose()?;
+            let reader = parameter_reader(ty).ok_or_else(|| {
+                refuse(format!(
+                    "the module parameter '{}' of type {ty} has no {language} reader of its value",
+                    parameter.id
+                ))
+            })?;
+            Ok(ModuleParameterRow {
+                id: &parameter.id,
+                value,
+                reader,
+            })
         })
         .collect()
 }

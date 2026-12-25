@@ -3706,12 +3706,21 @@ fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
             out.line(&format!("features {}", text(features)));
         }
         for parameter in &m.module_parameters {
-            out.line(&format!(
-                "module-parameter {} {} value {}",
+            let mut line = format!(
+                "module-parameter {} {}",
                 text(&parameter.id),
-                parameter.parameter_type,
-                text(&parameter.value)
-            ));
+                parameter.parameter_type
+            );
+            if parameter.secret {
+                line.push_str(" secret");
+            }
+            if let Some(value) = &parameter.value {
+                let _ = write!(line, " value {}", text(value));
+            }
+            out.line(&line);
+            if let Some(description) = &parameter.description {
+                out.nested(|out| out.line(&format!("description {}", text(description))));
+            }
         }
         for execute in &m.executes {
             let mut line = format!("execute {}", text(&execute.test_case));

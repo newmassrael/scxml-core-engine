@@ -1374,11 +1374,19 @@ impl<'d> Forms<'d> {
             return wrong(found, "a module parameter");
         };
         match self.detail() {
-            Detail::ModuleParameter { id, ty: declared } => {
+            Detail::ModuleParameter {
+                id,
+                ty: declared,
+                has_default,
+            } => {
                 named("the module parameter", name, id)?;
                 let declared = self.written(self.document, declared)?;
-                if declared.optional || *ty != declared.ty || value.is_none() {
-                    return Err(format!("it is not `modulepar {:?} {id} := …`", declared.ty));
+                if declared.optional || *ty != declared.ty || value.is_some() != *has_default {
+                    let default = if *has_default { " := …" } else { "" };
+                    return Err(format!(
+                        "it is not `modulepar {:?} {id}{default};`",
+                        declared.ty
+                    ));
                 }
                 Ok(())
             }

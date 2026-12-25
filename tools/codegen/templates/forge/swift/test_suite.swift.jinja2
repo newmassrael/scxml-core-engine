@@ -8,9 +8,9 @@
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
 
-{# The runtime's `SavedValues` writes each default, and is imported where the
-   suite declares a module parameter, and nowhere else. #}
-{% if parameters %}
+{# The runtime's `SavedValues` writes each default and each integer the runner
+   is given, and is imported where the unit writes one, and nowhere else. #}
+{% if reads_saved_values %}
 import {{ saved_values_module }}
 {% endif %}
 import {{ runtime }}
@@ -25,9 +25,9 @@ public enum {{ struct_name }} {
     /// type, and each `<sce:execute>` in run order, with its test case, its guard in microseconds
     /// and the selection that runs it in a world of the suite's features.
     public static func suite() -> {{ runtime }}.Suite {
-{% if parameters %}
+{% if defaults %}
         var moduleParameters = {{ runtime }}.ModuleParameters()
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
         moduleParameters.set({{ parameter.id }}, {{ parameter.value }})
 {% endfor %}
 {% else %}

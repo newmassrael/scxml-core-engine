@@ -21,7 +21,7 @@ package {{ package | kotlin_forge_package }}
  */
 fun suite(): {{ runtime }}.Suite {
     val moduleParameters = {{ runtime }}.ModuleParameters()
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
     moduleParameters.set({{ parameter.id }}, {{ parameter.value }})
 {% endfor %}
     return {{ runtime }}.Suite(

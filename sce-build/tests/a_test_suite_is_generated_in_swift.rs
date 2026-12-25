@@ -18,6 +18,8 @@
 //! `swift-static-datamodel`, which the package's build writes) and runs the suite through
 //! `SceTestProfile.runSuite`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -756,6 +758,45 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
     assert!(
         at(set, "\"job\"") < at(set, "\"armed\"") && at(set, "\"key\"") < at(set, "\"color\""),
         "the defaults are written in document order: {set}"
+    );
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
+/// value by the suite's unit, which reads one the runner is given for it as it
+/// reads one of any other.
+#[test]
+fn a_module_parameter_with_no_default_is_given_no_value() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
+    let text = file_at(&path, "NoDefaults");
+    for needle in [
+        "moduleParameters.set(\"run_label\", SceRuntime.SavedValues.of(\"nightly\"))\n",
+        "        case \"job\": return try SceRuntime.SavedValues.of(\
+         SceTestProfile.integerParameter(id, literal, UInt32.self))\n",
+        "        case \"key\": return try SceTestProfile.bytesParameter(id, literal)\n",
+        "\nimport SceRuntime\n",
+    ] {
+        assert!(
+            text.contains(needle),
+            "no_defaults holds `{needle}`:\n{text}"
+        );
+    }
+    for id in ["job", "key"] {
+        assert!(
+            !text.contains(&format!("moduleParameters.set(\"{id}\"")),
+            "the unit makes up no value of `{id}`:\n{text}"
+        );
+    }
+
+    let path = common::profile_suite::write_suite_of_one_text(dir.path());
+    let text = file_at(&path, "OneText");
+    assert!(
+        text.contains("        let moduleParameters = SceTestProfile.ModuleParameters()\n"),
+        "a suite with no default holds an empty table, and no variable nothing sets:\n{text}"
+    );
+    assert!(
+        !text.contains("\nimport SceRuntime\n"),
+        "a suite that writes no saved value imports no writer of one:\n{text}"
     );
 }
 

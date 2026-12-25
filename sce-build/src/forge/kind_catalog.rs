@@ -1004,8 +1004,12 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  imported feature model",
                 "the root's sce:suite-version is the author's version of the suite, a text; \
                  it may be left out",
-                "one <sce:module-parameter id type value> per module parameter: a scalar, \
-                 string[N] or bytes[N] type and a literal default",
+                "one <sce:module-parameter id type value description secret> per module \
+                 parameter: a scalar, string[N] or bytes[N] type; its value is a literal \
+                 default, and a parameter with none is given its value by whoever runs a \
+                 test case that reads it; its description says what the value is to the \
+                 person who gives it; secret=\"true\" marks one no document holds, which \
+                 has no value",
                 "every backend generates it: a unit whose suite() (Go: Suite(), C11: \
                  <name>_suite() in storage the caller places, Swift: a member of an enum \
                  named by the document) the runner (SCE::Test::runSuite, \

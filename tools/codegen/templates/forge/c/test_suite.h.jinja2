@@ -60,7 +60,7 @@ static inline const sce_test_suite_t *{{ prefix }}_suite({{ prefix }}_storage_t 
     memset(storage, 0, sizeof(*storage));
     storage->suite.name = {{ name_literal }};
     sce_test_module_parameters_init(&storage->suite.module_parameters);
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
     (void)sce_test_module_parameters_set(&storage->suite.module_parameters, {{ parameter.id }}, {{ parameter.value }});
 {% endfor %}
 {% for execute in executes %}

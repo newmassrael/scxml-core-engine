@@ -203,7 +203,7 @@ Every backend's runner takes one command line, so the downstream's lane calls th
 | `--log-dir <dir>` | the directory the logs are written to, made where it is missing: `<test case>.log.json` each, the canonical log's text with nothing after it (TP §12.5) |
 | `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case that ended before its trace was played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
 | `--world <feature>,...` | the features the world enables, by name, separated by commas; none where it is not given (ADR 0057 §2) |
-| `--module-parameter <id>=<value>` | a module parameter's value in place of its default, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
+| `--module-parameter <id>=<value>` | a module parameter's value, in place of its default where it has one, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
 
 The runner runs the test cases the world selects, in the suite's order, and prints `<test case> <verdict>` on a line
 for each, and nothing else on the standard output; every diagnostic of the run, the engine's log lines among them,

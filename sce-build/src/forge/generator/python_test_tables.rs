@@ -51,7 +51,7 @@ use super::python_test_template::{
     canonical_import, from_canonical_import, PythonCanonical, PythonReading, PYTHON_CANONICAL,
 };
 use super::test_tables::{
-    configuration_rows, execute_rows, module_parameter_defaults, selection_body_in,
+    configuration_rows, execute_rows, module_parameter_rows, selection_body_in,
     test_case_configuration, trace_records, EndpointRow,
 };
 use super::test_template_walk::{
@@ -373,28 +373,9 @@ pub(super) fn render_test_suite_python(
     imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
-    let parameters: Vec<serde_json::Value> = module_parameter_defaults(m, "Python", saved_default)?
-        .into_iter()
-        .zip(&m.module_parameters)
-        .map(|((id, value), parameter)| {
-            let reader = parameter_reader(&parameter.parameter_type).ok_or_else(|| {
-                super::test_tables::refused(
-                    ForgeKind::TestSuite,
-                    &m.name,
-                    m.source_location.as_ref(),
-                    format!(
-                        "the module parameter '{id}' of type {} has no Python reader of its value",
-                        parameter.parameter_type
-                    ),
-                )
-            })?;
-            Ok(serde_json::json!({
-                "id": literal(id),
-                "value": value,
-                "reader": reader,
-            }))
-        })
-        .collect::<Result<_, ForgeError>>()?;
+    let rows = module_parameter_rows(m, "Python", saved_default, parameter_reader)?;
+    let parameters: Vec<serde_json::Value> =
+        rows.iter().map(|row| row.json(literal(row.id))).collect();
     let mut python_imports = Vec::new();
     let mut executes = Vec::new();
     for execute in execute_rows(m, imports)? {
@@ -441,6 +422,10 @@ pub(super) fn render_test_suite_python(
     ctx.insert("saved_values_path".into(), SAVED_VALUES_PATH.into());
     ctx.insert("python_imports".into(), serde_json::json!(python_imports));
     ctx.insert("name_literal".into(), literal(&m.name).into());
+    ctx.insert(
+        "reads_saved_values".into(),
+        rows.iter().any(|row| row.written_by(SAVED_VALUES)).into(),
+    );
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));
     l.render(env, "test_suite", ctx)

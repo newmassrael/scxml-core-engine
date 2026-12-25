@@ -267,7 +267,7 @@ fn a_test_case_and_a_suite_read_as_what_they_name() {
             (
                 p.id.as_str(),
                 p.parameter_type.to_string(),
-                p.value.as_str(),
+                p.value.as_deref().expect("a default"),
             )
         })
         .collect();
@@ -339,6 +339,72 @@ fn a_test_case_and_a_suite_read_what_they_say_to_a_person() {
     assert_eq!(version.as_deref(), Some("1.4.0"));
     assert!(page.contains("\n  suite-version 1.4.0\n"), "{page}");
     assert_eq!(suite("").0, None);
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter reads its default, or that it
+/// has none; what its value is, as a sentence for the person who gives it; and
+/// whether the value is a secret. Its page says each it states.
+#[test]
+fn a_module_parameter_reads_what_a_person_gives_it_by() {
+    let text = read(&fixture("job_suite.scxml")).replace(
+        "  <sce:execute ",
+        "  <sce:module-parameter id=\"device_address\" type=\"string[64]\"\n                        \
+         description=\"Where the device\n is reached.\"/>\n  \
+         <sce:module-parameter id=\"access_key\" type=\"bytes[16]\" secret=\"true\"/>\n  \
+         <sce:module-parameter id=\"answer_limit\" type=\"uint32\" value=\"500\" secret=\"false\"\n                        \
+         description=\"The longest an answer may take.\"/>\n  <sce:execute ",
+    );
+    let parsed = parse_forge_with_imports(&text, label("job_suite.scxml"))
+        .expect("the suite parses")
+        .expect("a forge document");
+    let page = sce_build::forge::pseudo::render(&parsed.document).expect("the page renders");
+    let ForgeDocument::TestSuite(suite) = parsed.document else {
+        panic!("a suite");
+    };
+    type Read<'m> = (&'m str, Option<&'m str>, Option<&'m str>, bool);
+    let read: Vec<Read<'_>> = suite
+        .module_parameters
+        .iter()
+        .map(|p| {
+            (
+                p.id.as_str(),
+                p.value.as_deref(),
+                p.description.as_deref(),
+                p.secret,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("elapsed_limit", Some("500"), None, false),
+            ("run_label", Some("nightly"), None, false),
+            ("key", Some("0aff"), None, false),
+            (
+                "device_address",
+                None,
+                Some("Where the device is reached."),
+                false
+            ),
+            ("access_key", None, None, true),
+            (
+                "answer_limit",
+                Some("500"),
+                Some("The longest an answer may take."),
+                false
+            ),
+        ]
+    );
+    for lines in [
+        "\n  module-parameter elapsed_limit uint32 value 500\n",
+        "\n  module-parameter device_address string[64]\n    description Where the device is \
+         reached.\n",
+        "\n  module-parameter access_key bytes[16] secret\n",
+        "\n  module-parameter answer_limit uint32 value 500\n    description The longest an \
+         answer may take.\n",
+    ] {
+        assert!(page.contains(lines), "the page holds `{lines}`:\n{page}");
+    }
 }
 
 /// Every refusal of what one document of the profile states alone, by the
@@ -645,6 +711,16 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_suite_parameter_twice.scxml",
         DiagnosticCode::ValidationDuplicateId,
         Some("limit"),
+    ),
+    (
+        "refused_suite_parameter_description_empty.scxml",
+        DiagnosticCode::ValidationEmptyValue,
+        None,
+    ),
+    (
+        "refused_suite_secret_with_default.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("true"),
     ),
     (
         "refused_suite_condition_malformed.scxml",

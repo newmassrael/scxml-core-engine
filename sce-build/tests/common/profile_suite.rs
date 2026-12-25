@@ -114,6 +114,45 @@ pub fn write_suite_of_component(
     suite
 }
 
+/// Write to `dir` the suite `no_defaults.scxml`, which runs the test case
+/// `answers_the_job.scxml` of `runtime` and declares three module parameters:
+/// `job`, an integer the test case reads, and `key`, a secret byte string,
+/// neither with a default, and between them `run_label`, a text at
+/// `nightly`. Answer its path.
+pub fn write_suite_without_defaults(dir: &Path, runtime: &Path) -> PathBuf {
+    write(
+        dir,
+        "no_defaults",
+        &document(
+            "sce:kind=\"test-suite\" name=\"no_defaults\"",
+            &format!(
+                "  <sce:import kind=\"test-case\" src=\"{}/answers_the_job.scxml\" \
+                 as=\"AnswersTheJob\"/>\n  \
+                 <sce:module-parameter id=\"job\" type=\"uint32\" description=\"The job the device \
+                 is asked for.\"/>\n  \
+                 <sce:module-parameter id=\"run_label\" type=\"string[8]\" value=\"nightly\"/>\n  \
+                 <sce:module-parameter id=\"key\" type=\"bytes[2]\" secret=\"true\"/>\n  \
+                 <sce:execute test-case=\"AnswersTheJob\"/>\n",
+                runtime.display()
+            ),
+        ),
+    )
+}
+
+/// Write to `dir` the suite `one_text.scxml`, which runs no test case and
+/// declares one module parameter, the text `label`, with no default: a suite
+/// whose unit writes no saved value of its own. Answer its path.
+pub fn write_suite_of_one_text(dir: &Path) -> PathBuf {
+    write(
+        dir,
+        "one_text",
+        &document(
+            "sce:kind=\"test-suite\" name=\"one_text\"",
+            "  <sce:module-parameter id=\"label\" type=\"string[8]\"/>\n",
+        ),
+    )
+}
+
 /// Write the suite `probe_suite.scxml` to `dir`, with its test case, its
 /// configuration, its main test component and its port type, and answer the
 /// suite's path. The port type carries the record of `<message>.scxml`, which

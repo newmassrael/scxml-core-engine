@@ -771,7 +771,9 @@ direction, `in`, `out` or `inout`, so its `in` and `out` lists are stated explic
 
 **Module parameters.** Each `<sce:module-parameter>` of the suite is `modulepar T name := value;` (-1 §8.2.1), in
 the order the suite declares them, its value a literal of §11.4 as a template writes one, the bound of a text or a
-byte string stated beside it as a field's is. A component's `<data sce:module-parameter="true">` declares no
+byte string stated beside it as a field's is. One with no default is `modulepar T name;`, whose value the caller gives
+as it gives a feature's (E15). Its `description` (§11.8) stands before it as a comment. TTCN-3 has no mark for a
+secret, so the export writes none: no value of one is in it, since a secret has no default. A component's `<data sce:module-parameter="true">` declares no
 variable: every expression that reads it reads the `modulepar` of the same name. The witness names the suite's
 declaration and E15, the rule of the suite.
 
@@ -1360,9 +1362,17 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
   `sce:` element, so the attribute is `requires` (ADR 0057 §3). The selection is the suite's, as TTCN-3 writes it in
   the control part (`if (…) { execute(…) }`, -1 §26.1, §26.2); a test case document carries none.
 - A test case is listed once.
-- `<sce:module-parameter id type value>` declares a module parameter (-1 §8.2.1) and its default. Its type is a
-  scalar, `string[N]` or `bytes[N]` type, and `value` is a literal of §11.4. Every `<data sce:module-parameter="true">`
-  of a component reached from the suite has a declaration here with its `id` and type.
+- `<sce:module-parameter id type value description secret>` declares a module parameter (-1 §8.2.1). Its type is a
+  scalar, `string[N]` or `bytes[N]` type, and `value`, its default, is a literal of §11.4. Every
+  `<data sce:module-parameter="true">` of a component reached from the suite has a declaration here with its `id` and
+  type.
+  - `value` may be left out: the document then has no value for it, and whoever runs a test case that reads it gives
+    one (docs/adr/0247, D12). The unit of the suite sets none in its place, and a test case that reads one it is not
+    given ends with `error` (§12.4).
+  - `description` says in one sentence what the value is, to the person who gives it. It may be left out, and one that
+    says nothing is refused (`validation/empty-value`).
+  - `secret="true"` marks a value no document holds: beside a `value` it is refused
+    (`validation/attribute-rule-violated`), since a default is read by whoever reads the document.
 - Feature conditions appear only on `<sce:execute>`. The other kinds of the profile take none: a `test-component`
   that imports a `feature-model` is refused (`test-profile/component-construct`), and a `requires` with no model to
   read it against is refused by ADR 0057's own rules (§11.10).
@@ -1961,8 +1971,8 @@ package two rows name is imported once:
 - a suite declares `Suite()`, the `testprofile.Suite` of its module parameters at their defaults, each the saved
   value of its declared type written by the writer of that type (`sce.SavedWrite<Type>` of an untyped constant, which
   writes a 64-bit integer as its text and a byte string as its Latin-1 text; an enum's variant by the name its
-  document declares, written as a text is), which imports the SCE runtime as `sce` where a module parameter is
-  declared, and of its `<sce:execute>` entries in run order, each with its test case, its guard
+  document declares, written as a text is), which imports the SCE runtime as `sce` where the unit writes a saved
+  value, a default or an integer the runner is given, and of its `<sce:execute>` entries in run order, each with its test case, its guard
   (`testprofile.GuardOf` of its microseconds, or `testprofile.NoGuard`) and its selection as a function literal over
   the world's features, whose returned expression stands bare as Rust's closure's body does.
 
@@ -1988,7 +1998,7 @@ with a leading underscore, which no sibling's alias and no declaration of a tabl
   lies among tests, so the function says `__test__ = False`;
 - a suite declares `suite()`, the `Suite` of its module parameters at their defaults, each the saved value of its
   declared type written by the writer of that type (`sce_runtime.saved_values.saved_write_<type>`, imported as
-  `_sce_saved` where a module parameter is declared, which writes a 64-bit integer as its text and a byte string as
+  `_sce_saved` where the unit writes a saved value, which writes a 64-bit integer as its text and a byte string as
   its Latin-1 text; an enum's variant by the name its document declares, written as a text is), and of its
   `<sce:execute>` entries in run order, each with its test case, its guard in microseconds or `None`, and its
   selection as a `lambda` over the world's features in Python's `and` and `or`, whose body stands bare as Rust's
@@ -2041,7 +2051,7 @@ declares `TestCase`) hides one of the runtime's:
   declared type (a number, a `bool`, a text and a byte string by `SavedValues.of` of a literal of the type, a number's
   and a byte string's coerced to it so the writer of that type is the one called, which writes a 64-bit integer as its
   text and a byte string as its Latin-1 text; an enum's variant by the name its document declares, written as a text
-  is), which imports the SCE runtime (`SceRuntime`) where a module parameter is declared, and of its `<sce:execute>`
+  is), which imports the SCE runtime (`SceRuntime`) where the unit writes a saved value, and of its `<sce:execute>`
   entries in run order, each with its test case, its guard in microseconds or `nil`, and its selection as a closure
   over the world's features, whose body stands bare as Rust's closure's does.
 

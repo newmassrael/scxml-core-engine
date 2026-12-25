@@ -197,8 +197,13 @@ pub enum Detail {
     /// Nothing beyond its name and kind.
     #[default]
     Bare,
-    /// An `<sce:module-parameter>`: its id, its type and its value.
-    ModuleParameter { id: String, ty: String },
+    /// An `<sce:module-parameter>`: its id, its type, and whether it writes
+    /// a default.
+    ModuleParameter {
+        id: String,
+        ty: String,
+        has_default: bool,
+    },
     /// An `<sce:execute>`: the alias of its test case, its guard, and
     /// whether it writes a selection.
     Execute {
@@ -1118,11 +1123,16 @@ fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
             for parameter in children(root, SCE_NAMESPACE, "module-parameter") {
                 let id = attribute(&parameter, "id").unwrap_or_default();
                 let ty = attribute(&parameter, "type").unwrap_or_default();
+                let has_default = attribute(&parameter, "value").is_some();
                 document.push_detailed(
                     format!("sce:module-parameter '{id}'"),
                     Some(row(&parameter)),
                     Kind::ModuleParameter,
-                    Detail::ModuleParameter { id, ty },
+                    Detail::ModuleParameter {
+                        id,
+                        ty,
+                        has_default,
+                    },
                 );
             }
             for execute in children(root, SCE_NAMESPACE, "execute") {

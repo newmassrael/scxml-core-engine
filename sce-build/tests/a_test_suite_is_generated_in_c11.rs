@@ -17,6 +17,8 @@
 //! which compiles them from the same fixtures and runs the suite through
 //! `sce_test_run_suite`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -639,6 +641,36 @@ fn a_suite_of_no_test_case_holds_no_entry() {
         );
     }
     assert!(!text.contains("SCE_STATIC_ASSERT("), "{text}");
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
+/// value by the suite's unit, which reads one the runner is given for it as it
+/// reads one of any other.
+#[test]
+fn a_module_parameter_with_no_default_is_given_no_value() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
+    let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C11: {e:?}"));
+    let text = &files[0].1;
+    for needle in [
+        "\nSCE_STATIC_ASSERT(3u <= SCE_TEST_MAX_MODULE_PARAMETERS,\n",
+        "\n    (void)sce_test_module_parameters_set(&storage->suite.module_parameters, \
+         \"run_label\", \"\\\"nightly\\\"\");\n",
+        "\n        return sce_test_runner_unsigned_parameter(id, literal, UINT32_MAX, false, out, \
+         cap, err);\n",
+        "\n        return sce_test_runner_bytes_parameter(id, literal, out, cap, err);\n",
+    ] {
+        assert!(
+            text.contains(needle),
+            "no_defaults holds `{needle}`:\n{text}"
+        );
+    }
+    for id in ["job", "key"] {
+        assert!(
+            !text.contains(&format!("module_parameters, \"{id}\"")),
+            "the unit makes up no value of `{id}`:\n{text}"
+        );
+    }
 }
 
 /// §3.3, §12.4: a guard past the microseconds the runtime's clock counts to is

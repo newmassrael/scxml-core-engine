@@ -12965,14 +12965,25 @@ pub struct TestCodecBinding {
     pub source_line: Option<u32>,
 }
 
-/// One `<sce:module-parameter id type value>` of a [`TestSuiteModel`].
+/// One `<sce:module-parameter id type value description secret>` of a
+/// [`TestSuiteModel`].
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestModuleParameter {
     pub id: String,
     pub parameter_type: crate::forge::value_type::ValueType,
-    /// The default, a literal of `parameter_type` as written.
-    pub value: String,
+    /// The default, a literal of `parameter_type` as written; none for a
+    /// parameter whoever runs a test case that reads it gives its value
+    /// (docs/adr/0247, D12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// What the value is, for the person who gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Whether the value is a secret, which has no default, since a default
+    /// stands in the document (docs/adr/0247, D4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
     /// Source line of the `<sce:module-parameter>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,

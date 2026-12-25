@@ -107,8 +107,9 @@ pub struct Construct {
 
 /// A module parameter of the behaviour module, as
 /// `modulepar T name := value;` (-1 §8.2.1): one the suite declares (§11.8),
-/// with its default, or the one of a feature of the suite's feature model
-/// (E15), which has none, so its value is the caller's.
+/// with its default where it has one, or the one of a feature of the suite's
+/// feature model (E15), which has none. The value of one with no default is
+/// the caller's.
 #[derive(Debug, Clone, Serialize)]
 pub struct ModuleParameterView {
     pub name: String,
@@ -116,6 +117,9 @@ pub struct ModuleParameterView {
     pub ty: TypeExpr,
     /// The default, as a literal of the type, where it has one.
     pub value: Option<String>,
+    /// What the value is, the suite's words to the person who gives it, where
+    /// it has some.
+    pub description: Option<String>,
     pub source: Source,
 }
 
@@ -424,13 +428,19 @@ pub(super) fn module_parameters(
             ),
         };
         let ty = type_expr(&parameter.parameter_type, scope, &site)?;
-        let value = literal(&parameter.parameter_type, &parameter.value).ok_or_else(|| {
-            site.refuse(format!("'{}' is no literal of its type", parameter.value))
-        })?;
+        let value = parameter
+            .value
+            .as_ref()
+            .map(|value| {
+                literal(&parameter.parameter_type, value)
+                    .ok_or_else(|| site.refuse(format!("'{value}' is no literal of its type")))
+            })
+            .transpose()?;
         views.push(ModuleParameterView {
             name: parameter.id.clone(),
             ty,
-            value: Some(value),
+            value,
+            description: parameter.description.clone(),
             source: Source {
                 rule: "E15",
                 document: at.label.clone(),

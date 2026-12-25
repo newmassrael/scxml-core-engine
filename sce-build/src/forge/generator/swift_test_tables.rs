@@ -30,7 +30,7 @@ use super::swift_test_template::{
     swift_bytes_literal, swift_text_literal, unwritten, SwiftCanonical, SwiftReading,
 };
 use super::test_tables::{
-    configuration_rows, execute_rows, module_parameter_defaults, selection_body,
+    configuration_rows, execute_rows, module_parameter_rows, selection_body,
     test_case_configuration, trace_records, EndpointRow,
 };
 use super::test_template_walk::{
@@ -294,28 +294,11 @@ pub(super) fn render_test_suite_swift(
     m: &TestSuiteModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let parameters: Vec<serde_json::Value> = module_parameter_defaults(m, "Swift", saved_default)?
-        .into_iter()
-        .zip(&m.module_parameters)
-        .map(|((id, value), parameter)| {
-            let reader = parameter_reader(&parameter.parameter_type).ok_or_else(|| {
-                super::test_tables::refused(
-                    ForgeKind::TestSuite,
-                    &m.name,
-                    m.source_location.as_ref(),
-                    format!(
-                        "the module parameter '{id}' of type {} has no Swift reader of its value",
-                        parameter.parameter_type
-                    ),
-                )
-            })?;
-            Ok(serde_json::json!({
-                "id": swift_text_literal(id),
-                "value": value,
-                "reader": reader,
-            }))
-        })
-        .collect::<Result<_, ForgeError>>()?;
+    let rows = module_parameter_rows(m, "Swift", saved_default, parameter_reader)?;
+    let parameters: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| row.json(swift_text_literal(row.id)))
+        .collect();
     let executes: Vec<serde_json::Value> = execute_rows(m, imports)?
         .into_iter()
         .map(|execute| {
@@ -349,6 +332,16 @@ pub(super) fn render_test_suite_swift(
     ctx.insert("runtime".into(), SWIFT_TEST_RUNTIME_MODULE.into());
     ctx.insert("saved_values_module".into(), SWIFT_RUNTIME_MODULE.into());
     ctx.insert("name_literal".into(), swift_text_literal(&m.name).into());
+    ctx.insert(
+        "defaults".into(),
+        rows.iter().any(|row| row.value.is_some()).into(),
+    );
+    ctx.insert(
+        "reads_saved_values".into(),
+        rows.iter()
+            .any(|row| row.written_by(SWIFT_RUNTIME_MODULE))
+            .into(),
+    );
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));
     l.render(env, "test_suite", ctx)

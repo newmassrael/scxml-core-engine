@@ -32,6 +32,8 @@
 //! `sce_runtime.testprofile.run_suite`, `run_suite_with_traces` and the
 //! suite's runner program.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -846,6 +848,50 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
     assert!(
         !text.contains("paint_color"),
         "an enum's default is its variant's name, so its unit is not imported"
+    );
+}
+
+/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
+/// value by the suite's unit, which reads one the runner is given for it as it
+/// reads one of any other.
+#[test]
+fn a_module_parameter_with_no_default_is_given_no_value() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
+    let text = file_at(&path, "no_defaults");
+    for needle in [
+        "    module_parameters.set(\"run_label\", _sce_saved.saved_write_string(\"nightly\"))\n",
+        "    if parameter_id == \"job\":\n        return _sce_saved.saved_write_uint32(\
+         _sce_testprofile.integer_parameter(parameter_id, literal, \
+         _sce_testprofile.from_canonical.UINT32))\n",
+        "    if parameter_id == \"key\":\n        return \
+         _sce_testprofile.bytes_parameter(parameter_id, literal)\n",
+        SAVED_VALUES_IMPORT,
+    ] {
+        assert!(
+            text.contains(needle),
+            "no_defaults holds `{needle}`:\n{text}"
+        );
+    }
+    for id in ["job", "key"] {
+        assert!(
+            !text.contains(&format!("module_parameters.set(\"{id}\"")),
+            "the unit makes up no value of `{id}`:\n{text}"
+        );
+    }
+
+    let path = common::profile_suite::write_suite_of_one_text(dir.path());
+    let text = file_at(&path, "one_text");
+    assert!(
+        text.contains(
+            "    if parameter_id == \"label\":\n        return \
+             _sce_testprofile.text_parameter(literal)\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains(SAVED_VALUES_IMPORT),
+        "a suite that writes no saved value imports no writer of one: {text}"
     );
 }
 

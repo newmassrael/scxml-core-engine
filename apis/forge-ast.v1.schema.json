@@ -12284,23 +12284,36 @@
       "type": "string"
     },
     "TestModuleParameter": {
-      "description": "One `<sce:module-parameter id type value>` of a [`TestSuiteModel`].",
+      "description": "One `<sce:module-parameter id type value description secret>` of a [`TestSuiteModel`].",
       "properties": {
+        "description": {
+          "description": "What the value is, for the person who gives it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
         "parameter_type": {
           "$ref": "#/definitions/ValueType"
         },
+        "secret": {
+          "description": "Whether the value is a secret, which has no default, since a default stands in the document (docs/adr/0247, D4).",
+          "type": "boolean"
+        },
         "value": {
-          "description": "The default, a literal of `parameter_type` as written.",
-          "type": "string"
+          "description": "The default, a literal of `parameter_type` as written; none for a parameter whoever runs a test case that reads it gives its value (docs/adr/0247, D12).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "id",
-        "parameter_type",
-        "value"
+        "parameter_type"
       ],
       "type": "object"
     },

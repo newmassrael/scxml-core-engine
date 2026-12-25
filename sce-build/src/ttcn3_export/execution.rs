@@ -149,6 +149,7 @@ pub(super) fn execution(
                 name,
                 ty: TypeExpr::Boolean,
                 value: None,
+                description: None,
                 source: Source {
                     rule: "E15",
                     document: document.label.clone(),

@@ -10,10 +10,10 @@
 {# `python_imports` are the modules of the test cases' units, beside this one,
    under the alias every Python unit imports a sibling by; the feature model
    writes no unit, so none is imported. The runtime's writers of a saved value,
-   which a default is written by, are imported where a module parameter is
-   declared. #}
+   which a default and an integer the runner is given are written by, are
+   imported where the unit writes one. #}
 
-{% if parameters %}
+{% if reads_saved_values %}
 import {{ saved_values_path }} as {{ saved_values }}
 {% endif %}
 import {{ runtime_path }} as {{ runtime }}
@@ -31,7 +31,7 @@ def suite() -> {{ runtime }}.Suite:
     value of its declared type, and each ``<sce:execute>`` in run order, with its test case,
     its guard and the selection that runs it in a world of the suite's features."""
     module_parameters = {{ runtime }}.ModuleParameters()
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
     module_parameters.set({{ parameter.id }}, {{ parameter.value }})
 {% endfor %}
     return {{ runtime }}.Suite(

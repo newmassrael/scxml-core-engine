@@ -957,7 +957,8 @@ table), `test-configuration` (`<sce:mtc>`, `<sce:ptc>`, `<sce:system-port>`,
 `<sce:map>`, `<sce:connect>` of two `<sce:endpoint>`), `test-case` (a root
 `sce:configuration`, and `sce:description`, what the test case is to show, where it has
 one) and `test-suite` (a root `sce:suite-version`, the author's version of the suite,
-where it has one, `<sce:module-parameter id type value>` and
+where it has one, `<sce:module-parameter id type>` with a default `value`, a
+`description` and `secret="true"` where it has them, and
 `<sce:execute test-case guard requires>`). `test-component` is a `sce-static`
 statechart, read by the statechart parser, that takes the profile's `<sce:test-port>`,
 `<sce:test-timer>`, `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`,
@@ -973,10 +974,12 @@ position's type does not admit, and `any-value-or-none` as an element of a
 `test-profile/duration`; a port of the test system interface mapped by no `<sce:map>`
 or by two, and a component port joined twice, are `test-profile/port-connection`. A
 missing or misplaced attribute, a name declared twice, an alias that names no import of
-its kind, a `value-list` of fewer than two matchers, a `complement` of none and a
-`length-min` past `length-max` are refused with the shape codes every kind uses
-(`validation/missing-attribute`, `validation/duplicate-id`, `validation/invalid-attribute`,
-`validation/attribute-rule-violated`, `validation/exactly-one-attribute`). The rules that
+its kind, a `value-list` of fewer than two matchers, a `complement` of none, a
+`length-min` past `length-max`, a secret module parameter with a default, and a
+`sce:suite-version` or a description that says nothing are refused with the shape codes
+every kind uses (`validation/missing-attribute`, `validation/duplicate-id`,
+`validation/invalid-attribute`, `validation/attribute-rule-violated`,
+`validation/exactly-one-attribute`, `validation/empty-value`). The rules that
 need an imported document are asked where the imports are read. For a template, every
 position below a field of an imported record or a case of an imported union is held to the
 same rules, and to these: a `record-match` whose fields and its record's fields are not one

@@ -36,7 +36,7 @@ namespace SCE::Generated::{{ namespace }} {
 inline ::SCE::Test::Suite suite() {
     ::SCE::Test::Suite suite;
     suite.name = {{ name_literal }};
-{% for parameter in parameters %}
+{% for parameter in parameters if parameter.value is not none %}
     suite.moduleParameters.set({{ parameter.id }}, {{ parameter.value }});
 {% endfor %}
 {% for execute in executes %}
