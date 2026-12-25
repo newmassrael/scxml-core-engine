@@ -27,6 +27,18 @@ sce_rust_mesh::peers::KeyFrom::{% if key_from.source == "field" %}Field("{{ key_
 {%- macro edge_rate(rate) -%}
 {%- if rate %}Some(sce_rust_mesh::peers::EdgeRate { interval_ms: {{ rate.interval_ms }}, burst: {{ rate.burst }} }){% else %}None{% endif %}
 {%- endmacro %}
+{#- The limiters of a binding that accepts HTTP requests, and the proxies that name a client's
+    address (docs/adr/0109, D2). -#}
+{%- macro edge(link) -%}
+rate: sce_rust_mesh::peers::EdgeRates {
+                    address: {{ edge_rate(link.rate.address) }},
+                    client: {{ edge_rate(link.rate.client) }},
+                    failed_auth: {{ edge_rate(link.rate.failed_auth) }},
+                    new_names: {{ edge_rate(link.rate.new_names) }},
+                    max_tracked: {{ link.rate.max_tracked }},
+                },
+                trusted_proxies: &[{% for p in link.trusted_proxies %}"{{ p | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+{%- endmacro %}
 {#- SCE_MESH.md §mesh-19: one machine's peer table for the Rust host Mesh
     core (backends/rust/mesh). Data only — every value was decided by
     `mesh::codegen::peer_policy`, the function the C++ router's context is
@@ -165,14 +177,7 @@ pub const MACHINE: Machine = Machine {
                 mailbox: {{ peer.link.mailbox }},
                 max_clients: {{ peer.link.max_clients }},
                 max_response_bytes: {{ peer.link.max_response_bytes }},
-                rate: sce_rust_mesh::peers::EdgeRates {
-                    address: {{ edge_rate(peer.link.rate.address) }},
-                    client: {{ edge_rate(peer.link.rate.client) }},
-                    failed_auth: {{ edge_rate(peer.link.rate.failed_auth) }},
-                    new_names: {{ edge_rate(peer.link.rate.new_names) }},
-                    max_tracked: {{ peer.link.rate.max_tracked }},
-                },
-                trusted_proxies: &[{% for p in peer.link.trusted_proxies %}"{{ p | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+                {{ edge(peer.link) }}
                 sign: {{ optional_name(peer.link.sign) }},
                 max_skew_ms: {{ peer.link.max_skew_ms }},
                 fresh_ms: {% if peer.link.fresh_ms is not none %}Some({{ peer.link.fresh_ms }}){% else %}None{% endif %},
@@ -184,6 +189,31 @@ pub const MACHINE: Machine = Machine {
                 window: {{ peer.link.window }},
                 key_from: {{ key_source(peer.link.key_from) }},
                 max_key_bytes: {{ peer.link.max_key_bytes }},
+            },
+{%- elif peer.link.kind == "http_api" %}
+{#- The machine's own protocol over HTTP (docs/adr/0238, step 8), whose client is no machine:
+    the peer's name is the target the document answers. `request` is how much of a request the
+    machine's record holds, as `http_api::check_document` read it. #}
+            link: PeerLink::HttpApi {
+                listen: "{{ peer.link.listen | escape_rust }}",
+                path: "{{ peer.link.path | escape_rust }}",
+                max_body_bytes: {{ peer.link.max_body_bytes }},
+                answer_ms: {{ peer.link.answer_ms }},
+                {{ edge(peer.link) }}
+                request: sce_rust_mesh::peers::HttpRequestBounds {
+                    method: {{ peer.link.request.method }},
+                    segments: {{ peer.link.request.segments }},
+                    segment: {{ peer.link.request.segment }},
+                    parameters: {{ peer.link.request.parameters }},
+                    parameter_name: {{ peer.link.request.parameter_name }},
+                    parameter: {{ peer.link.request.parameter }},
+                    tags: {{ peer.link.request.tags }},
+                    tag: {{ peer.link.request.tag }},
+                    media_type: {{ peer.link.request.media_type }},
+                    body_nodes: {{ peer.link.request.body_nodes }},
+                    body_name: {{ peer.link.request.body_name }},
+                    body_text: {{ peer.link.request.body_text }},
+                },
             },
 {%- else %}
             link: PeerLink::WssAccept {

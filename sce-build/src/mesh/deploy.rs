@@ -4293,10 +4293,13 @@ impl BindingConfig {
     /// `delivery: causal` binding is the route of a group (docs/adr/0085, section 3.2): every
     /// member is delivered what is sent on it, so no one of them is the responder, and a route
     /// carries the changes its layer tagged, which no core's request is. A binding that declares
-    /// both is refused, so a binding has one answer.
+    /// both is refused, so a binding has one answer. The client of `transport: http_api`
+    /// (docs/adr/0238, step 8) asks the machine and takes no request of it.
     pub fn one_way(&self) -> Option<OneWayBinding> {
         if self.transport == "store" {
             Some(OneWayBinding::Store)
+        } else if self.transport == crate::mesh::http_api::TRANSPORT {
+            Some(OneWayBinding::HttpApi)
         } else if self.delivery == Some(DeliveryMode::Causal) {
             Some(OneWayBinding::CausalGroup)
         } else {
@@ -4404,6 +4407,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_sessions(&cfg)?;
     validate_instances(&cfg)?;
     validate_store_bindings(&cfg)?;
+    crate::mesh::http_api::validate_bindings(&cfg)?;
     validate_journal(&cfg)?;
     crate::mesh::subscribable::validate(&cfg)?;
     crate::mesh::server_program::validate(&cfg)?;
@@ -8341,8 +8345,10 @@ fn is_stream_name(name: &str) -> bool {
 ///   absolute path;
 /// * `pull:` or `inbound:` of a stream (docs/adr/0243, D2; docs/adr/0238, step
 ///   8) that names no machine of the deployment, or one that is no keyed pool;
-///   both on one stream, whose entries one of the two writes; and one machine
-///   that is the `inbound` of two streams, whose document names neither.
+///   an `inbound:` machine that serves no HTTP API, over which the other
+///   system tells its changes; both keys on one stream, whose entries one of
+///   the two writes; and one machine that is the `inbound` of two streams,
+///   whose document names neither.
 ///
 /// What needs the documents (an entry's schema, the key field of a followed
 /// entry) is judged where the machine is generated. Walks streams and machines
@@ -8437,6 +8443,16 @@ fn validate_journal(cfg: &DeployConfig) -> Result<(), DeployError> {
             }
         }
         if let Some(inbound) = &declared.inbound {
+            // docs/adr/0238, step 8, item 17: the other system tells its changes by the requests
+            // it makes, which reach a machine over an HTTP API alone.
+            let (_, says) = machines[inbound.as_str()];
+            if !crate::mesh::http_api::serves(says) {
+                return refuse(format!(
+                    "its `inbound:` names '{inbound}', which declares no binding on \
+                     `transport: http_api`, and what another system says reaches a machine as \
+                     the requests its client makes there"
+                ));
+            }
             if declared.pull.is_some() {
                 return refuse(
                     "it has both `pull:` and `inbound:`, and a stream is written from one \
@@ -11742,19 +11758,25 @@ topology:
     }
 
     /// docs/adr/0238, step 8: `inbound:` names the keyed pool whose sessions say
-    /// the stream's entries. Red if `inbound:` is not read, or names a machine
-    /// unjudged, or one of two streams or beside `pull:`, where an observation
-    /// would have two streams to be an entry of, or a stream two writers.
+    /// the stream's entries, by the requests its HTTP API takes. Red if `inbound:`
+    /// is not read, or names a machine unjudged, one that serves no HTTP API, or
+    /// one of two streams or beside `pull:`, where an observation would have two
+    /// streams to be an entry of, or a stream two writers.
     #[test]
     fn a_stream_said_inbound_names_the_one_machine_that_says_it() {
-        let cfg = parse_deploy_str(&journaled(
-            "",
-            "",
-            "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: view\n",
-        ))
-        .expect("a stream the view says");
+        const SAID: &str = "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: view\n";
+        const SERVED: &str = "        bindings:\n          \"#requester\": { transport: http_api, \
+                              listen: \"127.0.0.1:8080\", path: /api, authenticator: bearer }\n";
+        let cfg = parse_deploy_str(&journaled("", SERVED, SAID)).expect("a stream the view says");
         assert_eq!(cfg.streams["directory"].inbound.as_deref(), Some("view"));
         assert_eq!(cfg.streams["directory"].pull, None);
+        let (_, reason) = journal_refusal(&journaled("", "", SAID));
+        assert!(
+            reason.contains(
+                "its `inbound:` names 'view', which declares no binding on `transport: http_api`"
+            ),
+            "{reason}"
+        );
         for (streams, stream, said) in [
             (
                 "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: nobody\n",
@@ -11774,7 +11796,7 @@ topology:
                 "which is the `inbound` of the stream 'accounts' already",
             ),
         ] {
-            let (at, reason) = journal_refusal(&journaled("", "", streams));
+            let (at, reason) = journal_refusal(&journaled("", SERVED, streams));
             assert_eq!(
                 at,
                 JournalDeclaration::Stream {

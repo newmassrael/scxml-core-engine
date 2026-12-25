@@ -2202,6 +2202,28 @@ hexadecimal digits, the empty key of a pool of one the empty segment. A
 document answers it with `<send targetexpr="_event.origin">`, which reaches
 that session on the Rust lane; no document writes one.
 
+- Amended by: ADR 0238 (order step 8, items 2, 3 and 17): `transport: http_api` on a
+  binding, below; its code `mesh/deploy-invalid-http-api-binding` is in the appendix.
+
+A client that is not SCE's asks a machine over a binding of `transport: http_api`
+(SCE_MESH.md section 23), whose target is no machine of the deployment. Its keys are
+`listen`, `path` and `authenticator` (`bearer` alone), all three required, and
+`max_body_bytes` (default 1048576), `answer_ms` (default 10000), `rate` (the limiters
+`address` and `failed_auth`, and `max_tracked`) and `trusted_proxies`; a key whose value
+is none of these is `mesh/topology-invalid-binding-field`. Refused, as
+`mesh/deploy-invalid-http-api-binding`: a machine that is no keyed pool; a target that is
+a machine of the deployment; `receipt:`, `retry:` or `auth:` on the binding; an address
+another binding of the device accepts on, over this transport or `https`; and, where the
+machine is generated with its deployment, a document that has no transition for
+`service.request.http`, whose schema of it is not `sce:std/http/http_request.scxml` or of
+`service.response.http` not `sce:std/http/http_answer.scxml`, that sends the target
+another event, or that answers it nothing. A `<invoke type="sce:mesh-rpc">` that may
+reach the client is refused as over every binding that holds no request
+(`mesh/topology-request-over-one-way-binding`), and `deadline_ms:` on it
+(`mesh/deploy-deadline-on-one-way-binding`). The Rust backend generates the machine: its
+peer table carries the keys, and how much of a request the record holds in that build.
+Every other backend refuses the machine as it refuses any keyed pool.
+
 A machine takes `instances: open`, the one value of the key (docs/adr/0113,
 D1): any number of copies of it run, each an instance. It is refused, as
 `mesh/deploy-invalid-instances`, beside `sessions:`, `server:` or
@@ -2287,8 +2309,9 @@ machine of another device, whose journal is in a store no process of this one
 opens; a stream whose name is not a letter followed by letters, digits, `_` or
 `-`, or is a machine's, and one that names no schema, one twice, or one by an
 empty or absolute path, a `pull:` or an `inbound:` that names no machine of the
-deployment or one that declares no `sessions:`, both of them on one stream, and one
-machine that is the `inbound` of two streams. A machine that keeps or follows a journal is a keyed
+deployment or one that declares no `sessions:`, an `inbound:` machine with no binding
+on `transport: http_api`, over which the other system tells its changes, both keys on
+one stream, and one machine that is the `inbound` of two streams. A machine that keeps or follows a journal is a keyed
 pool, which only the Rust host core serves
 (`mesh/codegen-keyed-pool-unsupported`; a pool a C11 host or a Rust one
 generated `--no-std` keeps in storage it lends keeps and follows no journal,
@@ -15991,6 +16014,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-invalid-receipt` | Mesh Deploy |
 | `mesh/deploy-receipt-without-persistence` | Mesh Deploy |
 | `mesh/deploy-invalid-store-binding` | Mesh Deploy |
+| `mesh/deploy-invalid-http-api-binding` | Mesh Deploy |
 | `mesh/deploy-deadline-on-one-way-binding` | Mesh Deploy |
 | `mesh/deploy-invalid-retry-policy` | Mesh Deploy |
 | `mesh/deploy-invalid-auth-policy` | Mesh Deploy |

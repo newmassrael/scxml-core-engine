@@ -168,7 +168,8 @@ impl fmt::Display for ServiceKind {
 pub enum TransportCapability {
     /// Request/Response: method call, RPC, service invocation.
     RequestReply,
-    /// Fire-and-forget: one-way send. Supported by all transports.
+    /// Fire-and-forget: one-way send. Supported by every transport between two machines; the
+    /// client of an HTTP API is sent nothing but the answer to its request.
     FireForget,
     /// Pub/Sub: topic subscription and event notification.
     PubSub,
@@ -537,6 +538,8 @@ pub struct TransportDescriptor {
     /// - store needs no window: the receiving session keeps the last position
     ///   it took in of each queue with what the envelope did (docs/adr/0182,
     ///   D3)
+    /// - http_api sends no request twice: the server gives each an id of its
+    ///   own, and one a client sends again is another request
     pub supplies_dedup: bool,
     /// Does this transport inherently deliver per-(source, target)
     /// envelopes in send order?
@@ -560,6 +563,8 @@ pub struct TransportDescriptor {
     ///   after a refused put can land behind an envelope queued after it
     /// - store keeps the order of each (sending session, receiving key) pair
     ///   by the queue's positions (docs/adr/0182, D8)
+    /// - http_api: a client that waits for each answer has its requests taken
+    ///   in in the order it sent them, and two sent at once have no order
     pub supplies_ordering: bool,
     /// Can a receiver, given a sender-stamped per-(source, target)
     /// `sequence_no`, reconstruct send order?
@@ -1597,6 +1602,52 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         server_deadline_notice: ServerDeadlineNotice::Unsupported,
     };
 
+    // docs/adr/0238, step 8: the machine's own protocol over HTTP, spoken by a client that is not
+    // SCE's (SCE_MESH.md section 23). A request is one event of the machine,
+    // `service.request.http`, and the machine's answer, `service.response.http`, goes back on the
+    // exchange it came in on, once the write that keeps the run that said it is durable. So the
+    // machine is a keyed pool (`mesh::http_api::validate_bindings`), and only the Rust host core,
+    // whose `pool` module keeps one, carries it.
+    static HTTP_API: TransportDescriptor = TransportDescriptor {
+        served_by: TransportService::HOST_CORE,
+        // A request of the client and the machine's answer, and nothing the machine begins: an
+        // exchange of HTTP carries no other event, so a send of one is refused where the document
+        // is checked against the deployment (`mesh::http_api::check_document`).
+        capabilities: &[RequestReply],
+        implemented: true,
+        required_binding_fields: &["listen", "path", "authenticator"],
+        // The body's bound, how long the server waits for the machine, and the two bounds of the
+        // edge an `https` server has too.
+        optional_binding_fields: &["max_body_bytes", "answer_ms", "rate", "trusted_proxies"],
+        // The server gives each request an id of its own and sends none again, and a client that
+        // asks again asks anew: there is no copy for a window to drop. What makes a request that
+        // comes again harmless is the protocol's, in the machine's document.
+        supplies_dedup: true,
+        // A client that has one request answered before it sends the next has them taken in in
+        // that order; two it sends at once have none.
+        supplies_ordering: true,
+        // One client and one machine.
+        ordering_representable: true,
+        // A binding carries no address a `{name}` placeholder could substitute into.
+        pool_shape: PoolShape::None,
+        pool_member_carrier: PoolMemberCarrier::None,
+        // No pub/sub capability; machine-lifetime path does not apply.
+        supports_machine_lifetime_subscribe: false,
+        // The machine sends only answers, each while its request waits.
+        buffers_outbound: false,
+        // A pool serves keys, not declared instances.
+        supports_multi_instance_server: false,
+        // Between a machine and another system.
+        supports_inter_partition_ipc: false,
+        // The answer is the machine's own, on the exchange of the request it answers.
+        supports_cross_target_reply: false,
+        // The client is no machine, so none of its instances is one of an open machine.
+        serves_open_instances: false,
+        // How long the server waits is the binding's `answer_ms`; no arm of a `server:` block
+        // holds a request handle here.
+        server_deadline_notice: ServerDeadlineNotice::Unsupported,
+    };
+
     match transport {
         "local" => Some(&LOCAL),
         "shm" => Some(&SHM),
@@ -1609,6 +1660,7 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         "zenoh_inbox" => Some(&ZENOH_INBOX),
         "https" => Some(&HTTPS),
         "store" => Some(&STORE),
+        "http_api" => Some(&HTTP_API),
         _ => None,
     }
 }
@@ -1667,6 +1719,7 @@ pub fn known_names() -> &'static [&'static str] {
         "zenoh_inbox",
         "https",
         "store",
+        "http_api",
     ]
 }
 
@@ -1680,8 +1733,8 @@ pub fn known_names() -> &'static [&'static str] {
 /// over a client the host supplies, `ZenohClient`, and the Kotlin core has none), so a
 /// Kotlin peer table naming it is refused instead of emitted for a core with no `PeerLink`
 /// for it. The `https` binding is in the Rust core; the Kotlin and Swift cores gain it in
-/// later steps of ADR 0107. The store binding (ADR 0182) is in the Rust core, the only one that
-/// keeps a keyed pool.
+/// later steps of ADR 0107. The store binding (ADR 0182) and the HTTP API binding (ADR 0238) are
+/// in the Rust core, the only one that keeps a keyed pool.
 ///
 /// Empty for a transport no host core carries (every transport only the C++
 /// router serves, and an unknown name).
@@ -1690,7 +1743,7 @@ pub fn host_core_languages(transport: &str) -> &'static [crate::generator::Langu
     match transport {
         "wss" => &[Rust, Kotlin, Swift],
         "zenoh_inbox" => &[Rust, Swift],
-        "https" | "store" => &[Rust],
+        "https" | "store" | "http_api" => &[Rust],
         _ => &[],
     }
 }
@@ -1788,7 +1841,7 @@ mod tests {
         assert!(d.implemented);
         assert_eq!(
             implemented_names_served_by(ServiceKind::HostCore),
-            ["wss", "zenoh_inbox", "https", "store"]
+            ["wss", "zenoh_inbox", "https", "store", "http_api"]
         );
         assert!(!implemented_names_served_by(ServiceKind::CppTemplate).contains(&"wss"));
         // What the host cores route (§mesh-9.5, §mesh-10.7), and no more:
@@ -1909,6 +1962,32 @@ mod tests {
         assert_eq!(d.server_deadline_notice, ServerDeadlineNotice::Unsupported);
     }
 
+    #[test]
+    fn http_api_is_a_host_core_binding_the_rust_core_carries() {
+        // docs/adr/0238, step 8: a request of a client that is not SCE's, and its answer.
+        let d = lookup("http_api").expect("known");
+        assert_eq!(d.served_by, TransportService::HOST_CORE);
+        assert!(d.implemented);
+        assert!(implemented_names().contains(&"http_api"));
+        assert_eq!(
+            host_core_languages("http_api"),
+            [crate::generator::Language::Rust]
+        );
+        assert_eq!(d.capabilities, [RequestReply]);
+        assert_eq!(
+            d.required_binding_fields,
+            ["listen", "path", "authenticator"]
+        );
+        // Neither a window nor an order of its own is kept for a client that has no name.
+        assert!(d.supplies_dedup);
+        assert!(d.supplies_ordering);
+        assert!(!d.buffers_outbound);
+        assert!(!d.serves_open_instances);
+        assert!(!d.supports_cross_target_reply);
+        assert_eq!(d.pool_shape, PoolShape::None);
+        assert_eq!(d.server_deadline_notice, ServerDeadlineNotice::Unsupported);
+    }
+
     /// docs/adr/0113, D7: an open machine's bindings are on the transports
     /// whose link names its sender and that keep a mailbox per sender, `https`
     /// today, and the refusal's clause names the same ones. Red if a row flips
@@ -1946,6 +2025,7 @@ mod tests {
         assert_eq!(host_core_languages("zenoh_inbox"), [Rust, Swift]);
         assert_eq!(host_core_languages("https"), [Rust]);
         assert_eq!(host_core_languages("store"), [Rust]);
+        assert_eq!(host_core_languages("http_api"), [Rust]);
         // A transport only the C++ router serves and an unknown name belong to
         // no host core.
         for name in implemented_names_served_by(ServiceKind::CppTemplate) {
@@ -2094,6 +2174,8 @@ mod tests {
         //            which the C++ client arm and the host core's peer table
         //            read
         //   store  → `topology::build_transport_state` (TransportState::Store)
+        //   http_api → `http_api::state` (TransportState::HttpApi), which the
+        //            host core's peer table reads
         //
         // `zenoh_inbox` is absent on purpose: the peer is named by `#peer`
         // alone and the router endpoints are the host's client configuration,
@@ -2137,6 +2219,18 @@ mod tests {
                     ]
                 ),
                 ("store", vec!["window"]),
+                (
+                    "http_api",
+                    vec![
+                        "listen",
+                        "path",
+                        "authenticator",
+                        "max_body_bytes",
+                        "answer_ms",
+                        "rate",
+                        "trusted_proxies"
+                    ]
+                ),
             ]
         );
     }
@@ -2594,7 +2688,7 @@ mod tests {
         // Author-facing order: the three that need no middleware, then the
         // three that route through one, then the unimplemented bus, then
         // the three only the host cores serve, then the one both cores
-        // serve.
+        // serve, then the one whose client is not SCE's.
         const ORDER: &[&str] = &[
             "local",
             "shm",
@@ -2607,6 +2701,7 @@ mod tests {
             "zenoh_inbox",
             "store",
             "https",
+            "http_api",
         ];
         assert_eq!(
             ORDER.len(),

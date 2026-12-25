@@ -361,19 +361,21 @@ fn every_lane_but_rust_refuses_an_observation_by_name() {
     );
 }
 
-/// The deployment of `steward`, a pool of one session, beside `streams`, the entries under
-/// `streams:`.
+/// The deployment of `steward`, a pool of one session a client of another system asks over HTTP,
+/// beside `streams`, the entries under `streams:`.
 fn deployment(streams: &str) -> String {
     format!(
-        r#"version: "1.0"
+        r##"version: "1.0"
 topology:
   cloud:
     machines:
       steward:
         source: steward.scxml
         sessions: {{ key_from: none, idle_ms: 1000 }}
+        bindings:
+          "#requester": {{ transport: http_api, listen: "127.0.0.1:8080", path: /accounts, authenticator: bearer }}
 streams:
-{streams}"#
+{streams}"##
     )
 }
 
@@ -383,9 +385,35 @@ const SAID_BY_STEWARD: &str = "  accounts:
     inbound: steward
 ";
 
-/// Generate `doc` for Rust with `deploy` as its deployment.
+/// `doc`, which answers each request of its client `204`: what the machine of an HTTP API does.
+/// Every line of `doc` keeps its number.
+fn served(doc: &str) -> String {
+    let imports = r#"<sce:import kind="event-schema" src="sce:std/http/http_request.scxml" as="HttpRequest"/><sce:import kind="event-schema" src="sce:std/http/http_answer.scxml" as="HttpAnswer"/><sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>"#;
+    let nothing =
+        r#"<data id="nothing" sce:type="list&lt;record:JsonNode&gt;[http_answer_nodes=16384]"/>"#;
+    let answers = r##"<transition event="service.request.http" type="internal"><send target="#requester" event="service.response.http"><param name="status" expr="204"/><param name="body" expr="nothing"/></send></transition>"##;
+    let with = |text: &str, before: &str, written: &str| {
+        assert_eq!(
+            text.matches(before).count(),
+            1,
+            "`{before}` is written once"
+        );
+        text.replace(before, &format!("{written}{before}"))
+    };
+    let doc = with(doc, "\n  <datamodel>", imports);
+    let doc = with(&doc, "\n  </datamodel>", nothing);
+    with(&doc, "\n  </state>", answers)
+}
+
+/// Generate `doc`, which answers its client besides (`served`), for Rust with `deploy` as its
+/// deployment.
 fn deployed(doc: &str, marks: &str, deploy: &str) -> Run {
-    run(&["generate", "-l", "rust"], doc, marks, Some(deploy))
+    run(
+        &["generate", "-l", "rust"],
+        &served(doc),
+        marks,
+        Some(deploy),
+    )
 }
 
 /// The refusal `mesh/codegen-journal-mismatch` of `run`, which says `words`.

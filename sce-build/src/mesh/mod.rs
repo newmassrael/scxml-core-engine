@@ -19,6 +19,7 @@ pub mod deploy_marks;
 pub mod distributability;
 pub mod error;
 pub mod external;
+pub mod http_api;
 pub mod partitions;
 pub mod pattern;
 pub mod principal;
