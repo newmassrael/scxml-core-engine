@@ -485,6 +485,7 @@ mod sessions_in_memory {
             a_batch_is_decided_item_by_item,
             a_batch_sees_its_earlier_items_and_is_seen_whole_on_return,
             many_leases_are_renewed_lease_by_lease,
+            many_leases_are_given_up_lease_by_lease,
         ]
     );
 }
@@ -507,6 +508,7 @@ mod sessions_on_sqlite {
             a_batch_is_decided_item_by_item,
             a_batch_sees_its_earlier_items_and_is_seen_whole_on_return,
             many_leases_are_renewed_lease_by_lease,
+            many_leases_are_given_up_lease_by_lease,
         ]
     );
 }

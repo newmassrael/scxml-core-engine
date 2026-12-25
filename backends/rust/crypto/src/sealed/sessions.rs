@@ -162,6 +162,17 @@ enum SealedItem<'a, S> {
     },
 }
 
+/// `held`, each lease under its key's name in the wrapped store, which `named` holds in their order.
+fn leases_named<'a>(held: &[HeldLease<'_>], named: &'a [String]) -> Vec<HeldLease<'a>> {
+    held.iter()
+        .zip(named)
+        .map(|(lease, key)| HeldLease {
+            key,
+            fence: lease.fence,
+        })
+        .collect()
+}
+
 impl<S: SessionStore> Sealed<S> {
     /// What the record of the session under `entry` is bound to: the entry of its key, and, for a
     /// wrapped handle of a named machine, that machine (ADR 0114, D2), so that a record moved to
@@ -546,19 +557,17 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         now_ms: u64,
     ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
         let named: Vec<String> = held.iter().map(|lease| self.digest_of(lease.key)).collect();
-        let held: Vec<HeldLease<'_>> = held
-            .iter()
-            .zip(&named)
-            .map(|(lease, key)| HeldLease {
-                key,
-                fence: lease.fence,
-            })
-            .collect();
-        self.inner.renew_many(&held, ttl_ms, now_ms)
+        self.inner
+            .renew_many(&leases_named(held, &named), ttl_ms, now_ms)
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
         self.inner.release(&self.digest_of(key), fence)
+    }
+
+    fn release_many(&self, held: &[HeldLease<'_>]) -> Result<Vec<Result<(), LeaseError>>, Failure> {
+        let named: Vec<String> = held.iter().map(|lease| self.digest_of(lease.key)).collect();
+        self.inner.release_many(&leases_named(held, &named))
     }
 
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {

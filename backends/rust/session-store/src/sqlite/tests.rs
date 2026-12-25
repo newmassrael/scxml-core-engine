@@ -171,6 +171,44 @@ fn a_renewal_that_is_refused_leaves_the_others_renewed() {
     );
 }
 
+/// A release SQLite refuses is answered refused alone, and the others of its transaction are given up
+/// (docs/adr/0248, D6), so that one lease whose row cannot be written keeps no other key from the
+/// next process. Red if its failure ends the transaction.
+#[test]
+fn a_release_that_is_refused_leaves_the_others_given_up() {
+    let scratch = Scratch::new("one-release-refused");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), LONG).expect("the store");
+    let held = ["a", "b", "c"].map(|key| HeldLease {
+        key,
+        fence: store.acquire(key, "one", 100, 0).expect("a lease").fence,
+    });
+    Connection::open(scratch.database())
+        .expect("another connection")
+        .execute_batch(
+            "CREATE TRIGGER fails BEFORE DELETE ON leases WHEN OLD.session = 'b' \
+             BEGIN SELECT RAISE(ABORT, 'not this one'); END",
+        )
+        .expect("a lease the database does not let go of");
+    let decided: Vec<Result<(), FailureKind>> = store
+        .release_many(&held)
+        .expect("a transaction that was made")
+        .into_iter()
+        .map(|decided| match decided {
+            Ok(()) => Ok(()),
+            Err(LeaseError::Failed(failure)) => Err(failure.kind()),
+            Err(LeaseError::Lost(lost)) => panic!("a lease that is held was lost: {lost:?}"),
+        })
+        .collect();
+    assert_eq!(decided, [Ok(()), Err(FailureKind::Refused), Ok(())]);
+    for (key, free) in [("a", true), ("b", false), ("c", true)] {
+        assert_eq!(
+            store.acquire(key, "another", 100, 50).is_ok(),
+            free,
+            "{key}"
+        );
+    }
+}
+
 /// A failure says whether the store was away, so that whoever has more to ask for ends there, or
 /// refused this call alone (docs/adr/0248, D4): a lock another process holds, a turn that did not
 /// come and a file that may not be written are of the first kind, and a statement SQLite does not

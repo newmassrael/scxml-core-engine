@@ -106,6 +106,11 @@ fn in_memory_many_leases_are_renewed_lease_by_lease() {
 }
 
 #[test]
+fn in_memory_many_leases_are_given_up_lease_by_lease() {
+    conformance::many_leases_are_given_up_lease_by_lease(&in_memory());
+}
+
+#[test]
 fn in_memory_a_batch_sees_its_earlier_items_and_is_seen_whole_on_return() {
     conformance::a_batch_sees_its_earlier_items_and_is_seen_whole_on_return(&in_memory());
 }
@@ -238,6 +243,11 @@ mod on_sqlite {
     #[test]
     fn many_leases_are_renewed_lease_by_lease() {
         conformance::many_leases_are_renewed_lease_by_lease(&on_sqlite("many-renewals"));
+    }
+
+    #[test]
+    fn many_leases_are_given_up_lease_by_lease() {
+        conformance::many_leases_are_given_up_lease_by_lease(&on_sqlite("many-releases"));
     }
 
     #[test]

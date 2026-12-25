@@ -670,6 +670,10 @@ impl SessionStore for Watched {
         self.reach().release(key, fence)
     }
 
+    fn release_many(&self, held: &[HeldLease<'_>]) -> Result<Vec<Result<(), LeaseError>>, Failure> {
+        self.reach().release_many(held)
+    }
+
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
         self.reach().append(appends, now_ms)
     }

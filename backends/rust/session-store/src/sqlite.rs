@@ -869,6 +869,21 @@ fn renew_in(
     Ok(Lease { fence, expires_ms })
 }
 
+/// What [`SessionStore::release`] does to the lease on the session of `machine` that `key` names,
+/// in the transaction `connection` holds: one refused writes nothing.
+fn release_in(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    fence: u64,
+) -> Result<(), LeaseError> {
+    rules::admit_release(holding(connection, machine, key)?.as_ref(), fence)?;
+    connection
+        .prepare_cached("DELETE FROM leases WHERE machine = ?1 AND session = ?2")?
+        .execute((machine, key))?;
+    Ok(())
+}
+
 /// The version of the session of `machine` that `key` names, `0` when there is none.
 fn version_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<u64> {
     let version = connection
@@ -1076,12 +1091,28 @@ impl SessionStore for SqliteStore {
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        rules::admit_release(holding(&transaction, &self.machine, key)?.as_ref(), fence)?;
-        transaction
-            .prepare_cached("DELETE FROM leases WHERE machine = ?1 AND session = ?2")?
-            .execute((self.machine.as_str(), key))?;
+        release_in(&transaction, &self.machine, key, fence)?;
         transaction.commit()?;
         Ok(())
+    }
+
+    fn release_many(&self, held: &[HeldLease<'_>]) -> Result<Vec<Result<(), LeaseError>>, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let mut decided = Vec::with_capacity(held.len());
+        for lease in held {
+            match release_in(&transaction, &self.machine, lease.key, lease.fence) {
+                // As in `renew_many`: what was given up before this lease is not kept.
+                Err(LeaseError::Failed(failure))
+                    if failure.kind() == FailureKind::Away || transaction.is_autocommit() =>
+                {
+                    return Err(failure);
+                }
+                one => decided.push(one),
+            }
+        }
+        transaction.commit()?;
+        Ok(decided)
     }
 
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {

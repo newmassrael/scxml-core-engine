@@ -53,6 +53,8 @@
 //!   sees all it kept.
 //! * [`many_leases_are_renewed_lease_by_lease`] (ADR 0248, D3): leases renewed together are
 //!   renewed or refused each as it would be alone, and one refused leaves the others renewed.
+//! * [`many_leases_are_given_up_lease_by_lease`] (ADR 0248, D6): leases given up together are
+//!   each given up or refused as it would be alone, and one refused leaves the others given up.
 //! * [`a_session_is_its_machine_and_its_key`] (ADR 0114, D2): through handles of two machines on
 //!   one store, an equal key names two sessions, each with its own state, lease, due and listing.
 //!
@@ -949,6 +951,77 @@ pub fn many_leases_are_renewed_lease_by_lease(harness: &impl Harness) {
             .expect("renewals of nothing")
             .is_empty(),
         "renewals of nothing are answered with nothing"
+    );
+}
+
+/// ADR 0248, D6: leases given up together are each judged as a release judges one alone, and
+/// answered in the order given: one still held is given up, though it ran out, and its key is
+/// another owner's to take at once; one taken over and one given up before are refused, and who took
+/// the key over keeps it; and the ones refused leave the others given up. A lease given twice is
+/// given up once, and none given is none answered.
+pub fn many_leases_are_given_up_lease_by_lease(harness: &impl Harness) {
+    let store = harness.handle();
+    let first = granted(store.acquire("first", "a", 100, 0));
+    let taken = granted(store.acquire("taken", "a", 50, 0));
+    let ended = granted(store.acquire("ended", "a", 50, 0));
+    let given_up = granted(store.acquire("given-up", "a", 100, 0));
+    let last = granted(store.acquire("last", "a", 100, 0));
+    released(store.release("given-up", given_up.fence));
+    let taker = granted(store.acquire("taken", "b", 100, 50));
+
+    let held = [
+        ("first", first),
+        ("taken", taken),
+        ("ended", ended),
+        ("given-up", given_up),
+        ("last", last),
+        ("first", first),
+    ]
+    .map(|(key, lease)| HeldLease {
+        key,
+        fence: lease.fence,
+    });
+    let decided: Vec<Result<(), Lost>> = store
+        .release_many(&held)
+        .expect("releases the store could make")
+        .into_iter()
+        .map(|decided| {
+            decided.map_err(|refused| match refused {
+                LeaseError::Lost(lost) => lost,
+                LeaseError::Failed(failure) => panic!("a release failed alone: {failure}"),
+            })
+        })
+        .collect();
+    assert_eq!(
+        decided,
+        vec![
+            Ok(()),
+            Err(Lost::Superseded {
+                current: Some(taker.fence)
+            }),
+            Ok(()),
+            Err(Lost::Superseded { current: None }),
+            Ok(()),
+            Err(Lost::Superseded { current: None }),
+        ]
+    );
+
+    // Another handle finds each key free that was given up, long before its lease ran out.
+    let again = harness.handle();
+    for key in ["first", "ended", "last"] {
+        granted(again.acquire(key, "c", 100, 60));
+    }
+    assert_eq!(
+        held_by(&again, "taken", 60),
+        ("b".to_string(), 150),
+        "a refused release gave up the lease of who took the key over"
+    );
+    assert!(
+        store
+            .release_many(&[])
+            .expect("releases of nothing")
+            .is_empty(),
+        "releases of nothing are answered with nothing"
     );
 }
 

@@ -1167,6 +1167,19 @@ impl SessionStore for MemoryStore {
         Ok(())
     }
 
+    fn release_many(&self, held: &[HeldLease<'_>]) -> Result<Vec<Result<(), LeaseError>>, Failure> {
+        let mut records = self.records();
+        Ok(held
+            .iter()
+            .map(|lease| -> Result<(), LeaseError> {
+                let named = self.session(lease.key);
+                rules::admit_release(records.leases.get(&named), lease.fence)?;
+                records.leases.remove(&named);
+                Ok(())
+            })
+            .collect())
+    }
+
     fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
         Ok(self.records().append(&self.machine, appends, now_ms))
     }

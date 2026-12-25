@@ -327,13 +327,20 @@ pub trait SessionStore: Send + Sync {
     /// for a write that only keeps a state.
     ///
     /// As it stands, each item is its own transaction: correct, durable on return, and no cheaper
-    /// than the items written one by one. A store that can share one transaction among them
-    /// implements this, as both stores of this crate do, held to
-    /// [`conformance::a_batch_is_decided_item_by_item`] and its neighbours.
+    /// than the items written one by one. Once the store was away for an item, those after it are
+    /// answered failed for the same reason and not asked for, since each would wait as long again
+    /// (ADR 0248, D4). A store that can share one transaction among them implements this, as both
+    /// stores of this crate do, held to [`conformance::a_batch_is_decided_item_by_item`] and its
+    /// neighbours.
     fn write_many(&self, batch: &[Batched<'_>]) -> Result<Vec<Decided>, Failure> {
-        Ok(batch
-            .iter()
-            .map(|item| match *item {
+        let mut decided: Vec<Decided> = Vec::with_capacity(batch.len());
+        let mut away: Option<String> = None;
+        for item in batch {
+            if let Some(reason) = &away {
+                decided.push(Err(WriteError::Failed(Failure::new(reason.clone()))));
+                continue;
+            }
+            let one = match *item {
                 Batched::Write { key, write } => self.write(key, &write).map(Committed::Written),
                 Batched::Acknowledge {
                     client,
@@ -344,8 +351,15 @@ pub trait SessionStore: Send + Sync {
                     .acknowledge(client, incarnation, through, now_ms)
                     .map(Committed::Acknowledged)
                     .map_err(WriteError::Failed),
-            })
-            .collect())
+            };
+            if let Err(WriteError::Failed(failure)) = &one {
+                if failure.kind() == FailureKind::Away {
+                    away = Some(failure.cause.to_string());
+                }
+            }
+            decided.push(one);
+        }
+        Ok(decided)
     }
 
     /// Keep `state` as the session `key` names, with `earliest_due` as the earliest moment one of
@@ -475,6 +489,32 @@ pub trait SessionStore: Send + Sync {
     /// Refused with [`Lost::Superseded`] when it is no longer the lease held on `key`. A released
     /// lease's fence writes nothing more.
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError>;
+
+    /// Give up every lease of `held` in one transaction, durable as a whole when this returns, and
+    /// decided lease by lease (ADR 0248, D6): each is judged as [`SessionStore::release`] would
+    /// judge it alone, and one that is refused, as no longer the lease held on its key or because
+    /// the store cannot take this one back ([`FailureKind::Refused`]), leaves the others given up.
+    /// Answers each lease's decision, in the order given.
+    ///
+    /// Refused as a whole, giving up none, when the transaction cannot be made or made durable
+    /// ([`Failure`]). Each lease then runs out by itself.
+    ///
+    /// As it stands, each lease is given up in a transaction of its own: correct, and no cheaper
+    /// than one by one. A store that stopped answering among them fails the call, and those it had
+    /// given up stay so. A store that can share one transaction among them implements this, as both
+    /// stores of this crate do, held to [`conformance::many_leases_are_given_up_lease_by_lease`].
+    fn release_many(&self, held: &[HeldLease<'_>]) -> Result<Vec<Result<(), LeaseError>>, Failure> {
+        let mut decided = Vec::with_capacity(held.len());
+        for lease in held {
+            match self.release(lease.key, lease.fence) {
+                Err(LeaseError::Failed(failure)) if failure.kind() == FailureKind::Away => {
+                    return Err(failure);
+                }
+                one => decided.push(one),
+            }
+        }
+        Ok(decided)
+    }
 
     // The outbox (ADR 0109, D10; module [`outbox`]). A store that serves no binding with
     // `receipt: durable` need not keep one: these answer [`NoOutbox`] unless it does, and every
@@ -610,7 +650,8 @@ pub struct Lease {
     pub expires_ms: u64,
 }
 
-/// A lease its holder asks a store to renew with others ([`SessionStore::renew_many`]).
+/// A lease its holder asks a store to renew, or to take back, with others
+/// ([`SessionStore::renew_many`], [`SessionStore::release_many`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeldLease<'a> {
     /// The key it is on.
