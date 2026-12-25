@@ -11,7 +11,8 @@ calls the generator as a library. A deployment that names no such binding genera
 - **`transport: http_api` on a binding** gives a client that is not SCE's a machine to ask, by the records
   `sce:std/http/http_request.scxml` and `sce:std/http/http_answer.scxml` (SCE_MESH.md section 23). The machine is a
   keyed pool, and Rust alone serves it. The machine a stream names its `inbound` has one, over which the other system
-  tells its changes.
+  tells its changes. It names its platform, `platform: { class: ap, os: linux }`: a request of the library's bounds
+  is past every stack, and a machine of no platform would hold it there and is refused.
 - **`sce_rust_mesh::peers::PeerLink` has a variant `HttpApi`**: a host that opens its links by a `match` with no
   catch-all arm names it, and opens none for it. No other binding generates one.
 - **A library caller** that matches on `mesh::topology::TransportState`, `mesh::error::OneWayBinding`,
