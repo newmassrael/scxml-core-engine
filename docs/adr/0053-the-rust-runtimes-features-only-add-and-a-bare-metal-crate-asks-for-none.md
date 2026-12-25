@@ -413,13 +413,22 @@ and the attribute in a member's crate root, the probes excepted.
 
 `latest-dependencies.yml` runs the gate `latest-dependencies` once a week and on every change to a
 `Cargo.toml`. It moves the lock to the newest semver-compatible release of every dependency
-(`cargo update`), builds every target of the workspace with `-D warnings` in a target directory of
+(`cargo update`), checks every target of the workspace with `-D warnings` in a target directory of
 its own, runs the library and binary unit tests, and puts the checkout's lock back. Not the
 integration suites: they hold the tree to what it commits, and outputs keyed by the committed lock
 (docs/adr/0097) move with any other. Its verdict reads the registry as it stands the day it runs,
 so it is `ci_only`, no cache keeps it, and it gates no merge. A red names a release a requirement
 admits that the tree does not build or pass with: the requirement is raised past it and the code
 fixed for it, or bounded below it with the reason beside it.
+
+Until 2026-12-25 the targets were built and not checked, which linked a program for each integration
+suite the lane does not run. The hosted runner did not hold that. None of the thirteen runs from
+2026-12-17 to 2026-12-25 passed, and of the seven whose logs were read two named a release: rustls,
+whose `ring` provider had been deprecated, and minijinja 2.24, which prints a boolean as `True`
+(both repaired since). In four the runner was shut down in the middle of the build, and in the last
+the disk was full before the first unit test, so those five judged no dependency. `cargo check` says
+every warning and error of the compiler; what it leaves to the unit tests and to the lanes of the
+pinned lock is a link that fails.
 
 ### 3. The lowest releases a requirement admits are not built, and a requirement moves with its use
 

@@ -14,12 +14,18 @@
 # took `backends/rust/scenarios` by path, where this tree's lock still held
 # 0.3.8: 0.3.26 had deprecated the constructor `sce-build` called, and the
 # dependent met the warning first. So this gate moves the lock to the newest
-# semver-compatible release of every dependency (`cargo update`), builds
+# semver-compatible release of every dependency (`cargo update`), checks
 # every target of the workspace with every rustc warning denied (the gate
 # library's `-D warnings`, scripts/lib/rust_warnings.sh), and runs the
 # library and binary unit tests against them. Not the integration suites:
 # they hold the tree to what it commits, and the outputs keyed by the
 # committed lock among them (docs/adr/0097) move with any other lock.
+#
+# `cargo check` and not `cargo build`: a warning and an error of the compiler
+# are said by both, and what a build adds is a linked program for each of the
+# integration suites this gate does not run. Until 2026-12-25 it built them,
+# and the hosted runner did not hold that: it was shut down in the middle of
+# the build, or its disk was full before the unit tests began.
 #
 # A red here is a release a requirement admits that the tree does not build or
 # pass with: raise the requirement past it and fix the code for the release,
@@ -50,10 +56,14 @@ sce_gate_step "Cargo.lock moved to the newest compatible release of each depende
 cargo update \
     || sce_gate_cannot_run "cargo update could not resolve the newest compatible releases"
 
-sce_gate_step "every target built against them, every rustc warning denied"
-sce_gate_tested -- cargo build --workspace --all-targets --features "$features" \
+sce_gate_step "every target checked against them, every rustc warning denied"
+sce_gate_tested -- cargo check --workspace --all-targets --features "$features" \
     --target-dir "$target_dir" \
-    || sce_gate_fail "cargo build --workspace --all-targets --features $features, newest compatible dependencies"
+    || sce_gate_fail "cargo check --workspace --all-targets --features $features, newest compatible dependencies"
+
+# The unit tests are linked, so they are built without debug information, as
+# the lane that runs the whole suite builds them (rust-workspace-tests.yml).
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 
 sce_gate_run_suite "the unit tests, newest compatible dependencies" \
     cargo test --workspace --lib --bins --features "$features" --target-dir "$target_dir"

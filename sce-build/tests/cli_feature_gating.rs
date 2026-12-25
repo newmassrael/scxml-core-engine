@@ -246,9 +246,10 @@ fn command_files() -> Vec<(String, String)> {
 /// --all-targets` with no feature flag, so the declaration took 25
 /// integration targets out of lint coverage silently. `check` is how a
 /// landing compiles every target (`scripts/gates/workspace-compiles.sh`)
-/// and `build` how the lane of the newest dependencies does
-/// (`latest-dependencies.sh`) — the arm that only ever matches one
-/// spelling is the one that stops matching.
+/// and how the lane of the newest dependencies does
+/// (`latest-dependencies.sh`), which spelled it `build` until it filled its
+/// runner's disk — the arm that only ever matches one spelling is the one
+/// that stops matching.
 const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check", "cargo build"];
 
 /// The target-compiling cargo invocations a file carries, one string per
@@ -657,9 +658,8 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
     // The landing's compile earns one for the same reason: `cargo check` is the
     // one command that says, before main moves, that these targets compile
     // (`scripts/gates/workspace-compiles.sh`), and without the feature it
-    // would pass over every one of them. `build` gets no floor: the lane that
-    // sweeps through it builds against the newest dependencies, and may come
-    // and go.
+    // would pass over every one of them. `build` gets no floor: no lane sweeps
+    // through it today, and one that does may come and go.
     assert!(
         linting > 0,
         "no `cargo clippy` command sweeps this package's targets, so the \

@@ -8,7 +8,7 @@ name: Latest Compatible Dependencies
 # which resolves a lock of its own, meets them first: on 2026-12-07 a crate
 # that took `backends/rust/scenarios` by path resolved libxml 0.3.28, which
 # had deprecated a constructor `sce-build` called. This lane moves the lock
-# to the newest semver-compatible releases, builds every target with every
+# to the newest semver-compatible releases, checks every target with every
 # rustc warning denied and runs the unit tests (scripts/gates/latest-dependencies.sh).
 #
 # Its verdict moves with the registry, not with a commit, so it gates no merge:
