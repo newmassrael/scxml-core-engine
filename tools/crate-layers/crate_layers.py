@@ -14,6 +14,9 @@ yet closed are counted and refuse nothing, so a branch in flight is held to what
 A crate of this repository beside sce-build that a source names is declared too (`linked`), with the crates that may link
 it (`by`) where not every one may: a crate is compiled again when one it links changes, and so is all that is above it.
 
+The directory of the manifest a source is compiled by is another one after a cut, and no compiler says so: the constant
+PACKAGE_DIR of the root alone reads it, and a test that names that constant finds its fixtures from any crate.
+
     crate_layers.py                     the check
     crate_layers.py --report            the size of each crate and what is left in the way
     crate_layers.py --into CRATE...     every back reference into the crates named, with its file and line
@@ -43,6 +46,9 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 # How the crates of this repository are named in Rust, sce-build's own among them.
 BESIDE = "sce_"
+# What reads the directory of the manifest a source is compiled by, and the one constant that may.
+OWN_MANIFEST = '"CARGO_MANIFEST_DIR"'
+PACKAGE_DIR = "PACKAGE_DIR"
 
 
 def spelled(path, item=None):
@@ -168,9 +174,30 @@ def link_faults(crate, layers):
         yield f"the linked crate `{name}` is named by no source of {layers.root}: take the entry out"
 
 
+def manifest_faults(crate):
+    """Where a source reads the directory of its own manifest, which is another one once its crate is cut out.
+
+    A run-time read of the variable is the package a program is run for, and is not one."""
+    for source in crate.sources:
+        words = source.words
+        for i, word in enumerate(words):
+            if word not in ("env", "option_env") or words[i + 1:i + 3] != ["!", "("]:
+                continue
+            if source.text[source.starts[i + 3]:source.ends[i + 3]] != OWN_MANIFEST:
+                continue
+            item = i
+            while item and words[item - 1] not in (";", "{", "}"):
+                item -= 1
+            if any(words[at:at + 2] == ["const", PACKAGE_DIR] for at in range(item, i)):
+                continue
+            yield (f"{source.path}:{source.line(source.starts[i])}: `{word}!({OWN_MANIFEST})` is the directory of the "
+                   "crate this file is compiled in, and the file may go to another: a unit test names "
+                   f"`crate::{PACKAGE_DIR}`, that of the package sce-build in every crate")
+
+
 def check(crate, layers):
     """(the faults, the back references that remain where the order is not closed)."""
-    faults, open_sites = list(layers.faults(crate)) + list(link_faults(crate, layers)), []
+    faults, open_sites = [*layers.faults(crate), *link_faults(crate, layers), *manifest_faults(crate)], []
     for site in back_references(crate, layers):
         if site.above in layers.closed:
             faults.append(f"{site}. `{site.above}` is closed: nothing below may name it. Move what is named to the crate "
@@ -383,6 +410,16 @@ CASES = {
     "beside.rs": "use crate::high::*; fn by_glob() -> Door { Door::open() } fn root() { crate::root_fn() }",
     "elsewhere/placed.rs": "fn far() { crate::high::Door::open(); }",
 }
+# Who may read the directory of the manifest: the constant, by itself or through a function, and nothing else.
+CASE_MANIFEST = """
+    pub(crate) const PACKAGE_DIR: &str = up(env!("CARGO_MANIFEST_DIR"), 1);
+    fn asked() -> Option<OsString> { std::env::var_os("CARGO_MANIFEST_DIR") }
+    fn built() -> &'static str { include_str!(concat!(env!("OUT_DIR"), "/env!(CARGO_MANIFEST_DIR)")) }
+    fn named() -> PathBuf { Path::new(crate::PACKAGE_DIR).join("..") }
+    fn read() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("..") }
+    const TEXT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/a"));
+    fn after() { let _ = crate::PACKAGE_DIR; let _ = option_env!("CARGO_MANIFEST_DIR"); }
+"""
 CASE_LAYERS = """
 root = "lib.rs"
 [[crate]]
@@ -447,6 +484,12 @@ def self_test():
                         "crate::low::links (low) names sce_far::called"], said
         said = " ".join(link_faults(crate, Layers(CASE_LAYERS.replace("sce_far", "sce_gone"))))
         assert said.count("does not declare") == 3 and "`sce_gone` is named by no source" in said, said
+        # The directory of the manifest is read by the constant of the root alone.
+        own = os.path.join(at, "own.rs")
+        with open(own, "w", encoding="utf-8") as file:
+            file.write(CASE_MANIFEST)
+        said = [fault.removeprefix(f"{own}:").split(":")[0] for fault in manifest_faults(Crate(own))]
+        assert said == ["6", "7", "8"], said
         # An entry of a module that is gone, and a module no entry places.
         said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))
         assert "`gone` is placed" in said and "`placed` is placed in no crate" in said, said
