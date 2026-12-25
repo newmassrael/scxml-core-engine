@@ -6660,7 +6660,7 @@ mod tests {
     use super::*;
 
     fn derived_fields(fixture: &str) -> Vec<StructField> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let found = manifest
@@ -6732,7 +6732,7 @@ mod tests {
     /// field of the codec would assert a struct member that does not exist.
     #[test]
     fn a_record_parameter_is_refused_as_a_field_of_the_codec() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let mut fields = vec![StructField {
             name: "attendeeCn".to_owned(),
             ty: CanonicalType::String,
@@ -6767,8 +6767,7 @@ mod tests {
 
     #[test]
     fn loads_real_manifest() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let path = Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let m = Manifest::load(&path).expect("manifest must load and validate");
         assert_eq!(m.version, 1);
         assert!(
@@ -6801,8 +6800,8 @@ mod tests {
         // doesn't flag a "no newline at end of file" on every write.
         let generated = format!("{generated}\n");
 
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/forge/conformance/fixtures.schema.json");
+        let path =
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.schema.json");
 
         if std::env::var_os("UPDATE_EXPECT").is_some() {
             std::fs::write(&path, &generated)
@@ -6838,12 +6837,11 @@ mod tests {
     #[test]
     fn render_harness_all_languages() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
 
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
 
         // Every backend that emits anything has a harness; one that emits
         // nothing yet has no template directory to render.
@@ -6877,7 +6875,7 @@ mod tests {
     /// record that holds a text) and bare where it is not.
     #[test]
     fn the_rust_harness_names_a_records_payload_with_the_storage_it_is_generic_over() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let source = render_harness(
@@ -6904,11 +6902,10 @@ mod tests {
     #[test]
     fn a_source_case_reaches_the_rust_harness_as_a_parts_literal() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let rust = render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
             .expect("the Rust harness renders")
             .source;
@@ -6978,11 +6975,10 @@ mod tests {
     #[test]
     fn a_source_case_reaches_the_cpp_harness_as_a_constructed_value() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let cpp = render_harness(&manifest, Language::Cpp, &template_base, &resource_dir)
             .expect("the C++ harness renders")
             .source;
@@ -7090,10 +7086,10 @@ mod tests {
     #[test]
     fn a_source_case_reaches_no_harness_whose_printer_does_not_print_the_codec() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7150,9 +7146,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_c11_harness_by_every_set() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7258,9 +7254,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_kotlin_harness_by_its_companion() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7325,9 +7321,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_swift_harness_by_its_struct() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7390,9 +7386,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_python_harness_by_its_module() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7458,9 +7454,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_go_harness_by_its_package() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7525,9 +7521,9 @@ mod tests {
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_cpp_harness_by_its_members() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -7592,10 +7588,10 @@ mod tests {
     #[test]
     fn a_source_case_of_a_printed_python_codec_is_a_value_of_its_dataclass() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let fixture = manifest
             .fixtures
@@ -7660,10 +7656,10 @@ mod tests {
     #[test]
     fn a_source_case_of_a_printed_kotlin_codec_is_a_value_of_its_data_class() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let fixture = manifest
             .fixtures
@@ -7747,11 +7743,10 @@ mod tests {
         }
 
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let kotlin = render_harness(&manifest, Language::Kotlin, &template_base, &resource_dir)
             .expect("the Kotlin harness renders")
             .source;
@@ -7822,10 +7817,10 @@ mod tests {
     #[test]
     fn a_source_case_of_a_printed_c11_codec_sets_each_member_of_its_struct() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let fixture = manifest
             .fixtures
@@ -7893,10 +7888,10 @@ mod tests {
     #[test]
     fn a_c11_source_case_past_its_capacity_is_refused_where_it_is_folded() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let mut fixture = manifest
             .fixtures
@@ -7993,10 +7988,10 @@ mod tests {
     #[test]
     fn a_list_of_a_c11_source_case_is_set_entry_by_entry() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let mut fixture = manifest
             .fixtures
@@ -8062,10 +8057,10 @@ mod tests {
     #[test]
     fn a_c11_source_case_of_either_group_shape_is_set_as_its_struct_holds_it() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let corpus: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("read the corpus"),
@@ -8161,10 +8156,10 @@ mod tests {
     #[test]
     fn a_variant_of_a_c11_source_case_is_set_as_the_struct_holds_its_arm() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let mut fixture = manifest
             .fixtures
@@ -8226,10 +8221,10 @@ mod tests {
         language: Language,
     ) -> Result<serde_json::Value, String> {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let mut fixture = manifest
             .fixtures
@@ -8540,10 +8535,10 @@ mod tests {
     #[test]
     fn a_source_case_reaches_the_swift_harness_where_its_printer_prints_the_codec() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let reference_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let reference: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&reference_path).expect("the reference reads"),
@@ -8739,11 +8734,10 @@ mod tests {
     #[test]
     fn a_refused_case_reaches_the_rust_and_cpp_harnesses_as_the_refusal_its_encode_answers() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let rust = render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
             .expect("the Rust harness renders")
             .source;
@@ -8783,11 +8777,10 @@ mod tests {
     #[test]
     fn an_enum_a_given_input_and_a_stated_number_reach_both_harnesses() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let rust = render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
             .expect("the Rust harness renders")
             .source;
@@ -8830,9 +8823,9 @@ mod tests {
     #[test]
     fn a_number_past_its_bits_reaches_python_as_a_value_its_class_refuses_to_make() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let folded = |name: &str, source: &serde_json::Value, language: Language| {
             let mut fixture = manifest
                 .fixtures
@@ -8915,9 +8908,9 @@ mod tests {
     #[test]
     fn a_refused_case_names_a_refusal_its_encode_answers() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let reference_path = Path::new("numerical_reference.json");
         let fixture_of = |name: &str| {
             manifest
@@ -9039,11 +9032,10 @@ mod tests {
     #[test]
     fn a_caller_tag_case_hands_its_decode_the_tag_of_its_arm_in_both_harnesses() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let rust = render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
             .expect("the Rust harness renders")
             .source;
@@ -9108,9 +9100,9 @@ mod tests {
     #[test]
     fn a_case_hands_the_tag_of_its_arm_and_only_to_a_variant_with_none_of_its_own() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let reference_path = Path::new("numerical_reference.json");
         let fold = |name: &str, case: serde_json::Value| {
             let fixture = manifest
@@ -9195,8 +9187,7 @@ mod tests {
         )
         .expect("manifest");
         manifest.validate().expect("manifest validates");
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
 
         for lang in crate::forge::codegen_matrix::emitting(crate::forge::model::ForgeKind::Enum) {
             let rendered = render_harness(&manifest, lang, &template_base, &resource_dir)
@@ -9382,7 +9373,7 @@ mod tests {
     /// The catalog's fixtures named in `names`, alone.
     fn catalog_of(names: &[&str]) -> Manifest {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let catalog = Manifest::load(&manifest_path).expect("manifest must load and validate");
         let manifest = Manifest {
             version: catalog.version,
@@ -9411,9 +9402,8 @@ mod tests {
     #[test]
     fn an_algorithm_of_a_union_slot_reaches_every_harness() {
         let manifest = catalog_of(&DATE_EXPRESSION_FIXTURES);
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         for &lang in Language::ALL
             .iter()
             .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
@@ -9472,9 +9462,8 @@ mod tests {
             "the second argument is a list of date expressions: {:?}",
             args[1]
         );
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         for &lang in Language::ALL
             .iter()
             .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
@@ -9626,9 +9615,8 @@ mod tests {
     #[test]
     fn an_algorithm_that_holds_a_map_reaches_only_the_harnesses_that_lower_it() {
         let manifest = catalog_of(&TAKE_GENERATION_FIXTURES);
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let take = manifest
             .fixtures
             .iter()
@@ -9685,9 +9673,8 @@ mod tests {
     #[test]
     fn an_algorithm_that_searches_a_graph_reaches_only_the_harnesses_that_lower_one() {
         let manifest = catalog_of(&["reports_above"]);
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let fixture = &manifest.fixtures[0];
         for &lang in Language::ALL
             .iter()
@@ -9725,9 +9712,8 @@ mod tests {
     #[test]
     fn an_algorithm_that_builds_a_text_reaches_only_the_harnesses_that_build_one() {
         let manifest = catalog_of(&TEXT_BUFFER_FIXTURES);
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         for &lang in Language::ALL
             .iter()
             .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
@@ -9763,7 +9749,7 @@ mod tests {
     /// `after` no fragment compares would read as a claim nobody checked.
     #[test]
     fn every_case_of_an_algorithm_lent_a_map_states_the_maps_in_their_saved_form() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let oracle: serde_json::Value = serde_json::from_str(
@@ -9872,7 +9858,7 @@ mod tests {
     #[test]
     fn a_union_shape_is_read_from_its_document_in_the_order_of_its_tag() {
         let manifest = catalog_of(&DATE_EXPRESSION_FIXTURES);
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let shape = read_union_shape(&manifest, &resource_dir, "date_expression", Language::Rust)
             .expect("the standard date expression is a union");
         assert_eq!(shape.tag, "kind");
@@ -9990,7 +9976,7 @@ mod tests {
     /// is refused.
     #[test]
     fn a_catalog_instance_fixture_runs_its_instance_and_is_named_for_its_unit() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let resource_dir = root.join("tests/forge/resources");
@@ -10047,7 +10033,7 @@ mod tests {
     /// harness is left without its file.
     #[test]
     fn a_catalog_instance_compiles_into_the_file_the_rust_harness_includes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let resource_dir = root.join("tests/forge/resources");
@@ -10122,10 +10108,10 @@ mod tests {
     #[test]
     fn oracle_cross_check() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
 
-        let oracle_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let oracle_path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/conformance/numerical_reference.json");
         let oracle_text =
             std::fs::read_to_string(&oracle_path).unwrap_or_else(|e| panic!("read oracle: {e}"));
@@ -10253,7 +10239,7 @@ mod tests {
     /// first, and says which statement differs and where.
     #[test]
     fn an_enum_is_stated_the_same_by_its_document_the_manifest_and_the_oracle() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
             .expect("manifest must load and validate");
         let oracle: serde_json::Value = serde_json::from_str(
@@ -10372,12 +10358,11 @@ mod tests {
     #[test]
     fn rust_conformance_compile_gate() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+            Path::new(crate::PACKAGE_DIR).join("../tests/forge/conformance/fixtures.json");
         let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
 
-        let template_base =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let template_base = Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates");
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
 
         // The options the Rust harness generates its fixtures with
         // (`backends/rust/forge-conformance/build.rs`): with views, which a codec

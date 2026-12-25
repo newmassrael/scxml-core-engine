@@ -775,11 +775,8 @@ mod tests {
     /// The stream of the product-line fixture every lane reads, a document
     /// written against a feature model, as written (ADR 0057 §7).
     fn featured_stream() -> Vec<serde_json::Value> {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/product_line/session.scxml"
-        );
-        let model = SCXMLParser::new().parse_file(path).expect("parse");
+        let path = format!("{}/../tests/product_line/session.scxml", crate::PACKAGE_DIR);
+        let model = SCXMLParser::new().parse_file(&path).expect("parse");
         let mut buf = Vec::new();
         emit_transition_table_ndjson(&model, None, &mut buf).unwrap();
         String::from_utf8(buf)

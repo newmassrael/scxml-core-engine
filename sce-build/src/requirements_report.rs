@@ -30,13 +30,13 @@ use crate::model::SCXMLModel;
 use crate::provenance::{RequirementId, SpecProvenance};
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct RequirementRecord<'a> {
+pub struct RequirementRecord<'a> {
     /// Hierarchical path identifying the IR node — e.g.
     /// `"states.armed"`, `"states.armed.transitions[0]"`,
     /// `"states.armed.on_entry_blocks[0][1]"`,
     /// `"states.armed.invokes[0]"`. Stable across re-parses of the
     /// same document.
-    pub(crate) node_path: String,
+    pub node_path: String,
     /// Lowercase short tag for routing — `state` / `transition` /
     /// `action` / `invoke`. Action records additionally carry the
     /// SCXML element name (`raise`/`send`/...) on `action_type`.
@@ -122,8 +122,8 @@ pub fn emit_forge_requirements_ndjson<W: Write + ?Sized>(
 /// record's shape is a promise to consumers parsing stdout line by
 /// line: a field added for an in-crate caller would change every line
 /// of every report to serve something no consumer asked for.
-pub(crate) struct AnnotatedNode<'a> {
-    pub(crate) record: RequirementRecord<'a>,
+pub struct AnnotatedNode<'a> {
+    pub record: RequirementRecord<'a>,
     /// Whether this node carries at least one `<sce:unresolved>`.
     pub(crate) unresolved: bool,
     /// The IR node itself, for a reading that needs more than the
@@ -133,7 +133,7 @@ pub(crate) struct AnnotatedNode<'a> {
     /// Borrowed rather than copied into flat columns here, because the
     /// columns are the table's business: putting them on the shared
     /// node would make every reading pay for the widest one.
-    pub(crate) subject: NodeSubject<'a>,
+    pub subject: NodeSubject<'a>,
 }
 
 /// Where an executable action sits.
@@ -157,7 +157,7 @@ pub(crate) struct AnnotatedNode<'a> {
 /// block it sits in: it runs when that block runs. Its `node_path` is
 /// what says how deep it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ActionSite<'a> {
+pub enum ActionSite<'a> {
     Entry,
     Exit,
     /// Executable content inside the `<transition>` itself — run when
@@ -176,7 +176,7 @@ pub(crate) enum ActionSite<'a> {
 }
 
 /// Which kind of IR node a walk entry is, with the node behind it.
-pub(crate) enum NodeSubject<'a> {
+pub enum NodeSubject<'a> {
     State(&'a crate::model::State),
     Transition {
         state: &'a crate::model::State,
@@ -232,7 +232,7 @@ impl<'a> NodeSubject<'a> {
     /// this walk instead of keeping its own, which is what it did — and
     /// its own stopped short of a transition's actions, so
     /// `--strict-unresolved` passed a placeholder this walk could see.
-    pub(crate) fn unresolved(&self) -> &'a [crate::provenance::UnresolvedMarker] {
+    pub fn unresolved(&self) -> &'a [crate::provenance::UnresolvedMarker] {
         match self {
             NodeSubject::State(state) => &state.unresolved,
             NodeSubject::Transition { transition, .. } => &transition.unresolved,
@@ -367,7 +367,7 @@ pub(crate) fn annotated_nodes(model: &SCXMLModel) -> Vec<AnnotatedNode<'_>> {
 /// choice is between annotating such actions document-side and making
 /// `<transition>` inherit the way `<onentry>` does, and it wants its
 /// own round rather than being folded into this one.
-pub(crate) fn walk_nodes(model: &SCXMLModel) -> Vec<AnnotatedNode<'_>> {
+pub fn walk_nodes(model: &SCXMLModel) -> Vec<AnnotatedNode<'_>> {
     let mut out = Vec::new();
     // §scxml-5.3.3: the document's `<datamodel>` is initialised before
     // anything runs, so its variables lead the walk.

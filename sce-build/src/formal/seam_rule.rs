@@ -73,7 +73,7 @@ pub const METHODS: &[&str] = &[
 const CONSTRUCTORS: &[&str] = &["Ok", "Err", "Some", "Self"];
 
 /// The functions of `core::mem` clause 4 admits.
-pub(super) const MEM: &[&str] = &["replace", "swap", "take"];
+pub const MEM: &[&str] = &["replace", "swap", "take"];
 
 /// The fixed-width integers and the truth value, D2's scalar types.
 const SCALARS: &[&str] = &["bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"];
@@ -96,7 +96,7 @@ pub struct Body<'b> {
 impl Body<'_> {
     /// The name the type is declared by: its spelling's last segment, its
     /// arguments left off.
-    pub(super) fn ident(&self) -> &str {
+    pub fn ident(&self) -> &str {
         let head = self
             .type_spelling
             .split('<')
@@ -367,7 +367,7 @@ fn literal_int(expr: &Expr) -> Option<i128> {
 }
 
 /// The last segment of a path type.
-pub(super) fn type_ident(ty: &Type) -> Option<String> {
+pub fn type_ident(ty: &Type) -> Option<String> {
     match ty {
         Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
         Type::Paren(p) => type_ident(&p.elem),

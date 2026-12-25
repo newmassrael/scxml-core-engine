@@ -175,9 +175,9 @@ what they won. The cut itself then rewrites manifests and paths and no logic.
 
 | Landing | Crates after | Back references taken away | Names opened |
 |---|---|---|---|
-| 1. The top, `formal`, `diagram`, `ttcn3` leave | 5 | 35, and 37 in tests | 280 |
-| 2. `print`, the lanes, `mesh`, `records`, `emit`, `conformance` leave | 17 | 3,664, and 1,162 in tests | 1,004 |
-| 3. `read`, `check`, `lower` leave; `text`, `diagnostic`, `model` are what remains | 20 | 1,718, and 158 in tests | 184 |
+| 1. The top, `formal`, `diagram`, `ttcn3` leave | 5 | 35, and 37 in tests | 179 |
+| 2. `print`, the lanes, `mesh`, `records`, `emit`, `conformance` leave | 17 | 3,664, and 1,162 in tests | 952 |
+| 3. `read`, `check`, `lower` leave; `text`, `diagnostic`, `model` are what remains | 20 | 1,718, and 158 in tests | 167 |
 
 What each buys, modelled: the mean share of the code recompiled by a landing or a commit that recompiles any, the wall
 time of a build from nothing on 8 cores, and the largest crate, which is what one compiler process holds.
@@ -271,18 +271,28 @@ its line.
 | `seam_contract_module_file` of `lib.rs`, which returns a type of `formal` (the map already places it there) | 1 function | The function moves to `formal`; the facade re-exports it at its old path |
 | Tests: 30 places of `formal_golden_entries` in `forge/diagnostic.rs`; 7 that compare a stamp | 37 | The table moves to the tests of `formal::error` (D4); the seven stamp a text of their own |
 
-Three helpers only a test build has are used across the cut (`confine::within_for_test`, `grammar_walk::fixture`,
-`test_executable::install_executable`). They stand behind a feature `test-support` of the core, which the cut crates ask
-for as a development dependency.
+Three helpers only a test build has were used across the cut, and none is handed out: a feature of the core that a
+development dependency asks for is on in a test run and off in a build, so the two would compile the core, and all above
+it, once each. The test of `formal` that an import outside the confined folder is not read goes, since
+`tests/formal_judge.rs` holds it with the program itself (`an_import_outside_the_confined_folder_is_not_read`). The one
+that reads back the text a grammar prints takes its codec from a parsed statechart, as a lift does. `test_executable` is
+a file of the integration tests included by its path, and each crate that runs a stand-in includes it.
 
-**Visibility.** 280 names become `pub`: 264 of the core in 66 files, most in `forge/generator.rs` (28), `forge/expr.rs`
-(24) and `forge/seam.rs` (23), and 16 of `formal` for the command line. Each is one word on one line. The list is a
-lower bound: a member of a type the upper crate never names is found by the compiler.
+**Visibility.** 179 names become `pub`: 169 of the core in 31 files, most in `forge/generator/test_tables.rs` (25),
+`forge/expr.rs` (24) and `forge/generator.rs` (22), and 10 of `formal` for the command line. Each is one word on one
+line. They are the names an upper crate writes, the members it reaches, and the types the signature of either shows,
+which clippy refuses to be narrower than what shows them. A member of a type the upper crate never names is found by the
+compiler at the cut.
 
-**Paths.** `env!("CARGO_MANIFEST_DIR")` in 165 lines of the core, all but one in unit tests, means `sce-build`, and the
-core's manifest is one directory lower. Each becomes `env!("SCE_BUILD_DIR")`, which the build script sets to what the
-other says today and the core's own script to the directory above it. 12 relative `include_str!` of moved files gain two
-steps.
+**Paths.** A unit test finds its fixtures and the rest of the checkout from the directory of the package `sce-build`,
+which `env!("CARGO_MANIFEST_DIR")` gives while that is the package it is compiled in. The 221 lines that said so, all
+in unit tests, name the constant `PACKAGE_DIR` of their crate's root, which only a test build has. Every crate the cut
+leaves gives it the value seen from its own manifest, the command line's too, whose manifest then stands elsewhere: a
+`const fn` takes the last components off, and no test changes. A variable the build script sets was the other way, and
+is not open: its value would be the path of a checkout, and the script may hand the compiler only what the tree
+determines, so that the same sources make the same binary wherever they stand
+(`the_build_script_hands_the_compiler_only_what_the_tree_determines`).
+12 relative `include_str!` of moved files gain two steps.
 
 **The build script** divides with what it does. `sce-build/build.rs` keeps the witness digest. The core's copies the
 files the core compiles in and embeds the templates, the schemas and the standard library with the run-time digest;
@@ -298,7 +308,8 @@ read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/cra
 3. `document_tables` asks the crate's own matcher and `json_depth` reads its number from `sce-json-text`; `layers.toml`
    lets `ttcn3` and `formal` alone link the runtime.
 4. The golden table of `formal` moves beside its error. `layers.toml` closes `build`, `formal` and `ttcn3`.
-5. The 280 names are opened, the three helpers put behind `test-support`, and `SCE_BUILD_DIR` introduced.
+5. The 179 names are opened, the tests of `formal` ask for what is public in place of two helpers, and the unit tests
+   name the package's directory by one constant.
 6. The cut: four manifests, the roots of three crates, the facade, the build scripts, a `BUILD.bazel` beside each
    manifest, the 148 files, and what names them: 27 casefiles, 8 workflows, 12 gate entries, 37 lines of `bx.toml`, 7
    tests, the links of `tools/bazel/seam_tools.bzl`, the documents, and the ledgers' bindings through Mnemosyne's
@@ -370,28 +381,29 @@ three layers of the remainder.
 ## The branches in flight
 
 Moving a whole file does not conflict: git follows it, and a line changed on a branch lands in the moved file. Rewriting
-lines does. This was tried, not argued: landing 1 was made mechanically on a copy (the 148 moves, the 280 visibility
-edits, the 165 path lines, the include paths and the lines of the back references) and merged with the ten branches in
-flight, with git's default rename settings. None conflicted, and none of them conflicted with today's main either.
+lines does. This was tried, not argued: landing 1 was made mechanically on a copy (the 148 moves, 280 visibility
+edits where 179 were needed, 165 path lines, the include paths and the lines of the back references) and merged with the
+ten branches then in flight, with git's default rename settings. None conflicted, and none of them conflicted with that
+day's main either.
 Merging says nothing of meaning: a branch that adds a use of `GENERATOR_SOURCE_DIGEST` below the top, or a `pub(crate)`
 name of the core used from `formal`, merges and does not compile.
 
 **The JSON value type** (ADR 0163) is written while landing 1 is, and touches the type grammar, the checks, the Rust
-lowering and the Rust printer. The files where the decimal type is named show where it will go; 15 of them are edited
+lowering and the Rust printer. The files where the decimal type is named show where it will go; 12 of them are edited
 by landing 1 as well:
 
 | File | What landing 1 does there |
 |---|---|
-| `forge/expr.rs`, `forge/generator.rs`, `forge/types.rs`, `forge/type_ctx.rs`, `forge/static_datamodel.rs`, `forge/static_js.rs`, `forge/static_js_algorithm.rs`, `forge/static_lowering.rs`, `forge/value_type.rs`, `forge/model.rs` | opens names, one word each. `generator.rs` also asks the traced events elsewhere (2 lines), and `static_js.rs`, `static_js_algorithm.rs` and `value_type.rs` have path lines in their tests (6) |
-| `forge/payload_schema.rs`, `forge/rust_algorithm_map.rs`, `forge/schema_revision.rs`, `scenario_replay.rs` | path lines of tests |
-| `lib.rs` | opens 5 names, has 16 path lines in its tests, and one function leaves |
+| `forge/expr.rs`, `forge/generator.rs`, `forge/static_datamodel.rs`, `forge/static_js.rs`, `forge/static_js_algorithm.rs`, `forge/static_lowering.rs` | opens names, one word each. `generator.rs` also asks the traced events elsewhere (2 lines), and `static_js.rs` and `static_js_algorithm.rs` have path lines in their tests (5) |
+| `forge/value_type.rs`, `forge/payload_schema.rs`, `forge/rust_algorithm_map.rs`, `forge/schema_revision.rs`, `scenario_replay.rs` | path lines of tests |
+| `lib.rs` | opens 2 names, has 16 path lines in its tests, and one function leaves |
 
 One place is more than a word. A new kind of type needs an arm in `held` of `formal/static_terms.rs`, whose matches
 name every kind, and commit 2 moves that function to the core. The order that hurts least is therefore: commits 1 to 5
 land first, being small and touching no logic of the type; the branch takes main and writes its arm where `held` then
 stands; the cut (commit 6) lands whenever it is ready, before or after, since it moves no file the branch edits but
 `ttcn3_export/reach.rs` and `cli/mod.rs`, which git follows. If the arm is written first, commit 2 moves it with the
-rest and is redone, not merged. A new module of the branch (`forge/json_depth.rs`) needs its line in `layers.toml`.
+rest and is redone, not merged. A new module of the branch needs its line in `layers.toml`.
 
 **Landing 2** rewrites lines of `forge/generator.rs` and `generator.rs`, which most branches touch. Its moves of names
 go in small landings, one family at a time (`Language`, the naming and escaping functions, the expression tree, the
@@ -432,7 +444,8 @@ it.
 ## Risks
 
 - The reader is not a compiler. A name made by a macro, or a member reached through a value whose type is not named, is
-  not seen. The lists it prints are lower bounds, and the first build of a cut finds the rest.
+  not seen; and a member is matched by its name, so a list may hold one of another type. The first build of a cut finds
+  what is missing.
 - The wall times and shares come from a schedule model calibrated on one measured build. The order rests on their
   ranking, not on their digits, and D6 replaces them.
 - 17 and 20 crates are 17 and 20 manifests, build files and lint runs. A crate that turns out to be recompiled with its

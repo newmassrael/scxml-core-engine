@@ -106,7 +106,7 @@ mod tests {
     }
 
     fn example() -> ProcedureModel {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join("kind-examples")
             .join("procedure.scxml");
         parse(&path).expect("a procedure")
@@ -218,7 +218,7 @@ mod tests {
     /// refused.
     #[test]
     fn every_procedure_fixture_draws() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = std::path::Path::new(crate::PACKAGE_DIR)
             .parent()
             .unwrap()
             .join("tests/forge/resources");

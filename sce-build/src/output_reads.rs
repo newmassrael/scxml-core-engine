@@ -113,7 +113,7 @@ impl DocumentReads {
 /// A read inside the unit's own closure moves the header already, so it adds
 /// no `source:` line, and an output that read nothing outside its own closure
 /// carries the header `generate` gives its unit alone.
-pub(crate) fn generated_from(
+pub fn generated_from(
     seeds: Vec<PathBuf>,
     read: impl IntoIterator<Item = PathBuf>,
     include_dirs: &[PathBuf],

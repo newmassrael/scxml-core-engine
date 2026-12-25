@@ -1201,7 +1201,7 @@ mod tests {
     #[test]
     fn a_case_states_the_elements_in_the_order_the_constructor_takes_them() {
         let stem = "codec_content_line_event";
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join(format!("../tests/forge/resources/{stem}.scxml"));
         let text = std::fs::read_to_string(&path).expect("the fixture document reads");
         let Ok(Some(ForgeDocument::Codec(m))) =

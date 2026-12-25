@@ -296,8 +296,8 @@ mod tests {
     use crate::requirement_manifest::{classify, RequirementManifest};
 
     fn fixture() -> (SCXMLModel, RequirementManifest) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/requirement_closure");
+        let dir =
+            std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/requirement_closure");
         let model = SCXMLParser::new()
             .parse_file(
                 dir.join("doip_nl_connection_states.scxml")

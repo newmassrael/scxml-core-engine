@@ -228,7 +228,7 @@ fn written(bound: &Bound) -> bool {
 /// holds exactly `N` values, and not a list of a count, which holds at most
 /// `N` (docs/adr/0170, the amendment for a value that may be absent, item 1).
 /// Every reader of a seam's types tells the two apart here.
-pub(crate) fn fixed(bound: &Bound) -> bool {
+pub fn fixed(bound: &Bound) -> bool {
     bound.min == bound.max
 }
 
@@ -283,16 +283,16 @@ fn admits_scalar(ty: &ValueType) -> bool {
 
 /// An enumeration a seam imports, with the names of its variants in
 /// declaration order.
-pub(crate) struct Enumeration {
+pub struct Enumeration {
     model: EnumModel,
-    pub(crate) variants: Vec<String>,
+    pub variants: Vec<String>,
 }
 
 impl Enumeration {
     /// The enumeration `model` declares, its variants in declaration order:
     /// read from a seam's import here, and from a statechart's reading of the
     /// seam it calls (`crate::forge::seam_call::CallEnum`).
-    pub(crate) fn of(model: EnumModel) -> Self {
+    pub fn of(model: EnumModel) -> Self {
         let variants = model.variants.iter().map(|v| v.name.clone()).collect();
         Self { model, variants }
     }
@@ -302,7 +302,7 @@ impl Enumeration {
 /// declaration order: what every reader of a seam's types and contracts reads
 /// its enumerations from. An import whose enumeration cannot be read is left
 /// out, the import's to refuse.
-pub(crate) fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<String, Enumeration> {
+pub fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<String, Enumeration> {
     parsed
         .imports
         .iter()
@@ -326,11 +326,11 @@ pub(crate) fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<St
 /// seam imports by the alias the record's own import gives it, so a field's
 /// type reads in the seam's scope as it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResultRecord {
+pub struct ResultRecord {
     /// The document's `<scxml name>`.
     pub(crate) document: String,
     /// Each field, by its id, and its type.
-    pub(crate) fields: Vec<(String, ValueType)>,
+    pub fields: Vec<(String, ValueType)>,
     /// The marks the document declares on its fields (`sce:sensitivity`,
     /// docs/adr/0109, D14), by field id: what the completion of a call that
     /// answers the record holds each field under
@@ -393,10 +393,7 @@ impl ResultRecord {
 /// import: what every reader of a seam's results reads a record's fields
 /// from. An import that cannot be read, or is of no event schema, is left
 /// out, [`check`]'s to refuse.
-pub(crate) fn result_records(
-    parsed: &ParsedForge,
-    base_dir: &Path,
-) -> BTreeMap<String, ResultRecord> {
+pub fn result_records(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<String, ResultRecord> {
     let ForgeDocument::Seam(model) = &parsed.document else {
         return BTreeMap::new();
     };
@@ -689,7 +686,7 @@ fn check_pull(
 /// The variants of the init's result `enumeration` that are no declared
 /// failure of `init`: its success, when there is exactly one (docs/adr/0170,
 /// D1; `validation/seam-init-success` refuses every other count).
-pub(crate) fn successes<'e>(init: &SeamInit, enumeration: &'e Enumeration) -> Vec<&'e str> {
+pub fn successes<'e>(init: &SeamInit, enumeration: &'e Enumeration) -> Vec<&'e str> {
     enumeration
         .variants
         .iter()
@@ -720,7 +717,7 @@ pub fn check(
 /// amendment for the first seam written above another, item 2): what every
 /// reader of a seam above another reads the world below it from. Empty for a
 /// seam that imports none, and for a document of any other kind.
-pub(crate) fn belows(
+pub fn belows(
     parsed: &ParsedForge,
     base_dir: &Path,
     document: &str,
@@ -887,17 +884,17 @@ pub(crate) fn read_import(
 /// written above another, item 2): the alias the seam above imports it by,
 /// the seam as read, its enumerations, and the alias the seam at the top of
 /// the tree reads each enumeration a field of it is of by.
-pub(crate) struct Below {
+pub struct Below {
     /// The alias of the import, `<alias>` of `world.<alias>`.
-    pub(crate) alias: String,
+    pub alias: String,
     /// The seam below, and the seams below it.
     pub(crate) seam: ReadSeam,
     /// The enumerations the seam below imports, by its aliases.
-    pub(crate) enums: BTreeMap<String, Enumeration>,
+    pub enums: BTreeMap<String, Enumeration>,
     /// Each enumeration a field of the seam below is of, by its alias there,
     /// and the alias the seam at the top of the tree imports the same
     /// document by.
-    pub(crate) above_aliases: BTreeMap<String, String>,
+    pub above_aliases: BTreeMap<String, String>,
     /// The seam's imports as the Rust lane resolves them; empty until a
     /// reader of that lane fills them.
     #[cfg_attr(
@@ -912,12 +909,12 @@ pub(crate) struct Below {
 
 impl Below {
     /// The seam's document.
-    pub(crate) fn model(&self) -> &SeamModel {
+    pub fn model(&self) -> &SeamModel {
         self.seam.model()
     }
 
     /// The seams below this one.
-    pub(crate) fn below(&self) -> &[Below] {
+    pub fn below(&self) -> &[Below] {
         &self.seam.below
     }
 }
@@ -1002,7 +999,7 @@ fn relate(
 
 /// `ty` with each enumeration named by the alias `aliases` maps its alias to,
 /// so a type of a seam below reads in the seam above's scope.
-pub(crate) fn realiased(ty: &ValueType, aliases: &BTreeMap<String, String>) -> ValueType {
+pub fn realiased(ty: &ValueType, aliases: &BTreeMap<String, String>) -> ValueType {
     match ty {
         TypeOf::Scalar(SceType::Enum(reference)) => TypeOf::Scalar(SceType::Enum(EnumRef {
             alias: aliases
@@ -1025,7 +1022,7 @@ pub(crate) fn realiased(ty: &ValueType, aliases: &BTreeMap<String, String>) -> V
 /// behind `prefix` (`world` at the top): each field by its path, of its type
 /// in the aliases of the seam at the top, into `fields`, and each record a
 /// path names, `world.<alias>` and `world.<alias>.world`, into `records`.
-pub(crate) fn below_world(
+pub fn below_world(
     below: &[Below],
     prefix: &str,
     fields: &mut Vec<(String, ValueType)>,

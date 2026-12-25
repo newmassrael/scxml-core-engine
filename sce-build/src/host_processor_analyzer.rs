@@ -646,7 +646,7 @@ impl<'a> HostDeclaration<'a> {
 /// the formal model, which tells no output for it. One spelling, so the two
 /// refusals of one site are one answer; the manifest's `send-type` cause
 /// ([`analyze`]) names the same site for the lanes that compile it.
-pub(crate) fn unserved_send(send_type: &str) -> String {
+pub fn unserved_send(send_type: &str) -> String {
     format!("a <send> of type `{send_type}`")
 }
 
@@ -797,7 +797,7 @@ fn walk_actions(actions: &[Action], visit: &mut impl FnMut(&Action)) {
 /// transition's and each of its histories' default transition's
 /// ([`SCXMLModel::content_blocks`]) — with the id of the state it is written
 /// in, nesting included ([`walk_actions`]).
-pub(crate) fn walk_model_actions(model: &SCXMLModel, visit: &mut impl FnMut(&str, &Action)) {
+pub fn walk_model_actions(model: &SCXMLModel, visit: &mut impl FnMut(&str, &Action)) {
     for block in model.content_blocks() {
         walk_actions(block.actions(), &mut |action| visit(block.state, action));
     }
@@ -2304,9 +2304,9 @@ mod tests {
     /// nothing but this test reads them against each other.
     #[test]
     fn the_cpp_runtime_spelling_names_the_same_set() {
-        let header = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../sce/include/common/SendHelper.h"
+        let header = std::fs::read_to_string(format!(
+            "{}/../sce/include/common/SendHelper.h",
+            crate::PACKAGE_DIR
         ))
         .expect("the C++ send helper is part of this workspace");
         let body = header

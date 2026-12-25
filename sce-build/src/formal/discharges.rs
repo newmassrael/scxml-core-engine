@@ -504,7 +504,7 @@ mod tests {
     /// entry's `discharges` that is no list of names.
     #[test]
     fn this_repositorys_manifests_are_read_for_what_they_discharge() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let models = root.join("docs/formal/models.json");
         let proofs = root.join("docs/formal/proofs.json");
         let traces = root.join("docs/formal/traces.json");

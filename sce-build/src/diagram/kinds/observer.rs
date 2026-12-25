@@ -129,7 +129,7 @@ mod tests {
     use crate::DocumentLabel;
 
     fn example() -> ObserverModel {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join("kind-examples")
             .join("observer.scxml");
         let text = std::fs::read_to_string(&path).expect("reads");

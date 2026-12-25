@@ -6,7 +6,7 @@
 // Extends W3C SCXML with `sce:kind` attribute to support code generation
 // beyond state machines: transforms, lookups, conditions, codecs, and more.
 
-pub(crate) mod algorithm_end;
+pub mod algorithm_end;
 pub(crate) mod algorithm_graph;
 pub(crate) mod algorithm_reads;
 pub mod algorithm_union;
@@ -109,7 +109,7 @@ pub mod model_answer;
 pub mod namespace;
 pub mod narrowing;
 pub mod native_action;
-pub(crate) mod normal_form;
+pub mod normal_form;
 pub mod open_value_lanes;
 pub(crate) mod optional_record_call;
 pub mod ownership_contract;
@@ -136,7 +136,7 @@ pub mod regexp_value;
 pub mod requirement_nodes;
 pub mod retention;
 pub mod review_table;
-pub(crate) mod ring_ops;
+pub mod ring_ops;
 pub(crate) mod rust_algorithm_map;
 pub(crate) mod rust_codec_call;
 pub mod rust_optional;
@@ -159,7 +159,7 @@ pub mod static_datamodel;
 pub(crate) mod static_enum;
 pub mod static_imports;
 pub mod static_js;
-pub(crate) mod static_js_algorithm;
+pub mod static_js_algorithm;
 pub mod static_lowering;
 pub mod stdlib;
 pub mod symbol_mangling;

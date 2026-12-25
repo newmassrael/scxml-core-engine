@@ -757,7 +757,7 @@ pub fn static_content_wire(content: &str) -> String {
 
 /// Whether inline text is read as an XML document: its first non-blank
 /// character is `<` (§scxml-B-2-8-1). The receiver builds the DOM from the text.
-pub(crate) fn opens_as_xml(content: &str) -> bool {
+pub fn opens_as_xml(content: &str) -> bool {
     content.trim_start().starts_with('<')
 }
 
@@ -2827,7 +2827,7 @@ pub(crate) fn escape_ttcn3(text: String) -> String {
 /// [`escape_ttcn3`] writes it, and each other character its quadruple,
 /// joined by `&`; `""` for no text. The one spelling the TTCN-3 export
 /// writes a text value by (docs/SCE_TEST_PROFILE.md §9.5).
-pub(crate) fn ttcn3_charstring(text: String) -> String {
+pub fn ttcn3_charstring(text: String) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut run = String::new();
     for ch in text.chars() {
@@ -3377,9 +3377,9 @@ mod json_text_table {
     /// generated `_event.data` carries, so it is held to them too.
     #[test]
     fn the_generation_time_escaper_writes_the_one_form() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/json_text/string_escape.json"
+        let path = format!(
+            "{}/../tests/json_text/string_escape.json",
+            crate::PACKAGE_DIR
         );
         let table: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).expect("the shared escape table"))
@@ -3521,10 +3521,7 @@ mod inline_content_readings {
     /// held to, which a number finished at build time is written in too.
     #[test]
     fn a_number_is_spelled_as_every_engine_spells_it() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/json_text/real_text.json"
-        );
+        let path = format!("{}/../tests/json_text/real_text.json", crate::PACKAGE_DIR);
         let table: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).expect("the shared number table"))
                 .expect("the table is JSON");

@@ -258,9 +258,9 @@ struct ContentExpr<'a> {
 
 /// The record a `<content expr>` names whole, which the element carries as the
 /// pairs of its fields ([`crate::model::Action::payload_pairs`]).
-pub(crate) struct ContentRecord {
+pub struct ContentRecord {
     /// The ids of the record's fields, in the order its schema declares them.
-    pub(crate) fields: Vec<String>,
+    pub fields: Vec<String>,
     /// The place that holds the record, typed; `None` for the item of a
     /// `<foreach>` over a list of records, which the scope types by its schema.
     pub(crate) place: Option<crate::forge::value_path::Place>,
@@ -274,7 +274,7 @@ pub(crate) struct ContentRecord {
 /// records `base` declares; or the item of a `<foreach>` over a list of records
 /// (`loop_records`, each item with the alias of the schema `schemas` holds it
 /// by). `None` for an expression that names no record.
-pub(crate) fn content_record_of(
+pub fn content_record_of(
     ctx: &TypeCtx<'_>,
     base: &crate::forge::value_type::TypeScope,
     loop_records: &[(String, String)],
@@ -836,7 +836,7 @@ pub(crate) fn record_field_place(
 /// what a statement may write read: a value the deployment supplies
 /// (docs/adr/0109, D12) and a value held to the journal's facts
 /// (docs/adr/0114, D1).
-pub(crate) fn places_written(action: &Action) -> Vec<(&'static str, &'static str, &str)> {
+pub fn places_written(action: &Action) -> Vec<(&'static str, &'static str, &str)> {
     match action.action_type.as_str() {
         "assign" => vec![("<assign>", "location", action.location.as_str())],
         // docs/adr/0157, D4: an append writes its list, and the outcome it
@@ -914,7 +914,7 @@ pub(crate) fn chain_conds(action: &Action) -> Vec<&str> {
 
 /// A block an action nests, with the facts proven where its condition is read
 /// and where it runs ([`nested_blocks_proving`]).
-pub(crate) type ProvenBlock<'a> = (
+pub type ProvenBlock<'a> = (
     crate::model::NestedBlock<'a>,
     narrowing::Facts,
     narrowing::Facts,
@@ -928,7 +928,7 @@ pub(crate) type ProvenBlock<'a> = (
 /// are false ([`narrowing::Chain`]). One reading for the judge and for the check
 /// of a host action's arguments ([`crate::forge::native_action`]), so a call in
 /// a branch is typed under the facts the judge reads the branch under.
-pub(crate) fn nested_blocks_proving<'a>(
+pub fn nested_blocks_proving<'a>(
     proven: &narrowing::Facts,
     action: &'a Action,
 ) -> Vec<ProvenBlock<'a>> {
@@ -957,21 +957,21 @@ pub(crate) fn nested_blocks_proving<'a>(
 /// one held at a key of a map. One reading for the judge and for the check of a
 /// host action's arguments ([`crate::forge::native_action`]), so a call inside a
 /// loop is typed over the variables the judge binds there.
-pub(crate) struct LoopWalk {
+pub struct LoopWalk {
     /// The map or set variable the loop walks, and whether it walks a map or a
     /// set held at a key of it; `None` for a loop over a list.
     pub(crate) map: Option<(String, bool)>,
     /// What each pass's item holds: an element of the list, the value of a
     /// map's entry, or a set's key. `None` for an `array` that names none of
     /// them, which the judge refuses.
-    pub(crate) element: Option<crate::forge::value_path::Place>,
+    pub element: Option<crate::forge::value_path::Place>,
     /// The key of a map's entry, which `sce:key` binds beside the item; `None`
     /// for a list or a set.
-    pub(crate) key: Option<crate::forge::value_path::Place>,
+    pub key: Option<crate::forge::value_path::Place>,
 }
 
 /// The [`LoopWalk`] of a loop whose `array` attribute is `array`, read in `ctx`.
-pub(crate) fn loop_walk(scope: &StaticScope, ctx: &TypeCtx<'_>, array: &str) -> LoopWalk {
+pub fn loop_walk(scope: &StaticScope, ctx: &TypeCtx<'_>, array: &str) -> LoopWalk {
     let array = array.trim();
     // The list is a place a value holds, at any depth: a list variable, a
     // list the payload holds, or one an enclosing loop's item holds
@@ -1007,7 +1007,7 @@ pub(crate) fn loop_walk(scope: &StaticScope, ctx: &TypeCtx<'_>, array: &str) -> 
 /// item or key is read one entry per field of its schema among `records`, the
 /// document's records by alias. One binding for the judge and for the check of a
 /// host action's arguments ([`crate::forge::native_action`]).
-pub(crate) fn foreach_variables(
+pub fn foreach_variables(
     scope: &StaticScope,
     records: &std::collections::BTreeMap<String, crate::forge::model::EntrySchema>,
     action: &Action,
@@ -1049,7 +1049,7 @@ fn record_schema<'r>(
 /// scope, `base`, and otherwise the alias of the statechart's import of the
 /// same record document. `None` for a value that is no record, or a record
 /// the statechart does not import.
-pub(crate) fn statechart_record_alias(
+pub fn statechart_record_alias(
     base: &crate::forge::value_type::TypeScope,
     place: &crate::forge::value_path::Place,
 ) -> Option<String> {

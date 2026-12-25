@@ -1242,8 +1242,8 @@ mod tests {
 
     /// The codec of the conformance resource `name`.
     fn codec(name: &str) -> CodecModel {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../tests/forge/resources/{name}.scxml"));
+        let path =
+            Path::new(crate::PACKAGE_DIR).join(format!("../tests/forge/resources/{name}.scxml"));
         let loaded = crate::load_forge_source(&path, &[])
             .unwrap_or_else(|e| panic!("{name} is readable: {e:?}"));
         let spelled = path.to_string_lossy();

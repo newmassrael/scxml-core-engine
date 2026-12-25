@@ -1266,7 +1266,7 @@ mod tests {
 
     /// The directory of the test profile's documents.
     fn profile_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile")
+        Path::new(crate::PACKAGE_DIR).join("tests/fixtures/test_profile")
     }
 
     /// The test template `content` and its imports, read relative to

@@ -356,7 +356,7 @@ mod tests {
     /// disk reads none of.
     #[test]
     fn a_print_is_refused_by_name_on_every_lane_but_rust() {
-        let statechart = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let statechart = std::path::Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_print.scxml");
         let mut model = crate::parser::SCXMLParser::new()
             .parse_file(statechart.to_str().expect("a UTF-8 path"))
@@ -394,7 +394,7 @@ mod tests {
     /// it, which a parse of text with no place on disk reads none of.
     #[test]
     fn a_lift_by_a_codec_is_refused_by_name_on_every_lane_but_rust() {
-        let statechart = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let statechart = std::path::Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_lift_version.scxml");
         let mut model = crate::parser::SCXMLParser::new()
             .parse_file(statechart.to_str().expect("a UTF-8 path"))

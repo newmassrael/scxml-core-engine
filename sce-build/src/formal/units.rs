@@ -980,7 +980,7 @@ mod tests {
     const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
     fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+        Path::new(crate::PACKAGE_DIR).join("tests/fixtures")
     }
 
     /// The list of the units of the manifest at `manifest`, every unit
@@ -1318,7 +1318,7 @@ mod tests {
     #[test]
     fn every_unit_of_the_seams_of_this_repository_validates_against_the_wire_schema() {
         let (_, validator) = list_schema();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let manifest = root.join("docs/formal/seams.json");
         let units = crate::formal::seams::units(WRITER, &manifest, &root, &[]).expect("a list");
         for line in &units {

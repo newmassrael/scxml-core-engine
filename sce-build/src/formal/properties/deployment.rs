@@ -5085,7 +5085,7 @@ mod tests {
 
     /// A document of the fixture the properties judge is run on.
     fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/formal_properties")
             .join(name)
     }

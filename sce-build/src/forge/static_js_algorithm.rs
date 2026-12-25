@@ -128,7 +128,7 @@ const ENRICHMENT_LANGUAGE: crate::generator::Language = crate::generator::Langua
 
 /// The name the lowered document calls `document_name` by: its own name, with
 /// anything an identifier cannot hold made `_`.
-pub(crate) fn symbol(document_name: &str) -> String {
+pub fn symbol(document_name: &str) -> String {
     document_name
         .chars()
         .map(|c| {
@@ -272,7 +272,7 @@ fn check_name(algorithm: &str, name: &str) -> Result<(), GenerateError> {
 }
 
 /// The documents an algorithm imports, read for what its body is typed against.
-pub(crate) struct Imports {
+pub struct Imports {
     contexts: Vec<ImportContext>,
 }
 
@@ -283,7 +283,7 @@ impl Imports {
     /// A callable algorithm is called here as the library installs it:
     /// `$SceStatic.algorithms.<symbol>`. A call of it that fails is a throw, so
     /// nothing wraps it ([`crate::forge::expr`]).
-    pub(crate) fn resolve(
+    pub fn resolve(
         algorithm: &str,
         imports: &[ForgeImport],
         base_dir: &Path,
@@ -331,7 +331,7 @@ impl Imports {
 
     /// Each document the algorithm imports, read as every backend reads it:
     /// what its body is typed against.
-    pub(crate) fn contexts(&self) -> &[ImportContext] {
+    pub fn contexts(&self) -> &[ImportContext] {
         &self.contexts
     }
 
@@ -1585,7 +1585,7 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
 /// declare `may-fail`, a number where an enum value is declared, and an
 /// optional record of another schema are each refused with the judge's own
 /// diagnostic, in the document. The lowering reads the body as they admitted it.
-pub(crate) fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
+pub fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
     // A call of a codec is judged as every route judges it, and refused by name
     // here, since the ECMAScript lowering calls no codec yet (docs/adr/0205, D7).
     crate::forge::codec_call::reject_in_interpreter(m, &imports.contexts)?;
@@ -2200,8 +2200,7 @@ mod tests {
     /// and lowered from beside the documents it imports.
     #[test]
     fn a_map_keyed_by_a_record_is_read_and_written_at_the_record_named_whole() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/static_datamodel");
+        let dir = std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/static_datamodel");
         let text = std::fs::read_to_string(dir.join("algorithm_take_generation.scxml"))
             .expect("read the algorithm");
         let parsed = crate::forge::parser::parse_forge_with_imports(
@@ -2233,8 +2232,7 @@ mod tests {
     /// The function the fixture algorithm `file` lowers to, judged and lowered
     /// from beside the documents it imports.
     fn lowered_fixture(file: &str) -> String {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/static_datamodel");
+        let dir = std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/static_datamodel");
         let text = std::fs::read_to_string(dir.join(file)).expect("read the algorithm");
         let stem = file.trim_end_matches(".scxml");
         let parsed = crate::forge::parser::parse_forge_with_imports(

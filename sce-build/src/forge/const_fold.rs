@@ -141,7 +141,7 @@ impl ConstFoldKind {
 /// [`evaluate_scalar_init`] call so error lifting can name the offending
 /// declaration without re-parsing the message text.
 #[derive(Clone, Copy)]
-pub(crate) struct ConstSite<'a> {
+pub struct ConstSite<'a> {
     pub algorithm: &'a str,
     pub const_name: &'a str,
 }
@@ -249,7 +249,7 @@ impl ConstValue {
 /// `algorithm/const-not-foldable`,
 /// `algorithm/const-fold-budget-exceeded`, and
 /// `algorithm/const-yield-type-mismatch`.
-pub(crate) fn evaluate_fold(
+pub fn evaluate_fold(
     fold: &FoldBody,
     budget: &mut Budget,
     site: ConstSite<'_>,
@@ -286,7 +286,7 @@ fn evaluate_fold_inner(
 /// of the declared type. Used by the algorithm renderer to emit
 /// `const NAME: T = lit;` style declarations alongside the fold-form
 /// arrays. Re-uses the same expression evaluator with an empty scope.
-pub(crate) fn evaluate_scalar_init(
+pub fn evaluate_scalar_init(
     init_expr: &str,
     declared: &SceType,
     site: ConstSite<'_>,

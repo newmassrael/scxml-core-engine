@@ -2147,7 +2147,7 @@ pub(crate) fn listed_record(ty: InferredType) -> bool {
 /// an index, `xs[i]`: the one shape a record local is copied from
 /// ([`judge_record_element_copy`]), told apart from a call before the
 /// expression is typed. `false` for a text that does not parse.
-pub(crate) fn reads_an_element_whole(written: &str) -> bool {
+pub fn reads_an_element_whole(written: &str) -> bool {
     parse_to_ast(written.trim()).is_ok_and(|ast| matches!(ast.kind, ExprKind::Index { .. }))
 }
 
@@ -2231,7 +2231,7 @@ pub(crate) fn transpile_record_element_copy(
 /// and every other expression is typed and refused as [`resolve`] does. For a
 /// reader that judges the copy apart from its lowering: the integer analysis,
 /// which judges its index, and the formal model.
-pub(crate) fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
+pub fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
     let written = written.trim();
     if written.is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
@@ -2247,10 +2247,7 @@ pub(crate) fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<T
 /// element of a list of records read at an index among them. For a reader that
 /// judges the copy apart from its lowering: the formal model. The caller judged
 /// the write ([`crate::forge::generator::judge_text_write`]).
-pub(crate) fn resolve_lent_record_text(
-    written: &str,
-    ctx: &TypeCtx<'_>,
-) -> Result<TypedExpr, Refusal> {
+pub fn resolve_lent_record_text(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
     let written = written.trim();
     if written.is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
@@ -2830,7 +2827,7 @@ pub(crate) fn judge_list_argument_written(
 /// it, a list local the body builds among them, so it is typed as the place it
 /// is and never judged as a value standing alone. Every lane that lends one
 /// and the model of the body read the argument through this one judgment.
-pub(crate) fn lent_list_argument(
+pub fn lent_list_argument(
     written: &str,
     callee: &str,
     param: &crate::forge::types::ListParam,
@@ -4146,7 +4143,7 @@ fn reject_buffers_as_values(
 
 /// The member that reads the value an optional value holds, where the build has
 /// proven it present: `x.value` (docs/adr/0055).
-pub(crate) const OPTIONAL_VALUE: &str = "value";
+pub const OPTIONAL_VALUE: &str = "value";
 
 /// The C++ view a list or a byte string is borrowed through: the forge
 /// runtime's `sce/forge/span.h`, one type at C++17 and at C++20, never
@@ -5417,7 +5414,7 @@ fn normal_form_of(callee: &TypedExpr) -> Option<NormalForm> {
 
 /// The name the vocabulary makes a regular expression of a text by (docs/adr/0149, D3):
 /// `regexp(t)`, the vocabulary's whatever the document declares, as `matches` is.
-pub(crate) const REGEXP_MADE: &str = "regexp";
+pub const REGEXP_MADE: &str = "regexp";
 
 /// The parameter of `regexp(t)` (docs/adr/0149, D3): the text.
 const REGEXP_MADE_PARAMS: [InferredType; 1] = [InferredType::Str];
@@ -5559,7 +5556,7 @@ fn tests_a_literal(args: &[TypedExpr]) -> bool {
 
 /// The text of the regular expression `regexp` a test is handed, where the build knows it: a
 /// string literal's, or that of the literal `regexp(t)` is of.
-pub(crate) fn tested_literal(regexp: &TypedExpr) -> Option<&str> {
+pub fn tested_literal(regexp: &TypedExpr) -> Option<&str> {
     match &regexp.kind {
         ExprKind::StringLit { value } => Some(value),
         ExprKind::Call { callee, args, .. } if is_regexp_made(callee) => match args.as_slice() {
@@ -5767,7 +5764,7 @@ fn string_for_a_bytes_parameter<'a>(
 /// on its own, so `sce:addr="ecuAdr"` beside `ecuAddr` was refused as an
 /// address "of no type this document establishes" — no mention of the
 /// name, and no near miss offered (measured 2026-09-23).
-pub(crate) fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
+pub fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
     let expr = expr.trim();
     if expr.is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
@@ -5802,11 +5799,7 @@ pub(crate) fn judge_into(
 /// as the emitters lower it — an operation of literals at the type its
 /// context gives it ([`land_integers`]) — for an analysis that has to judge
 /// each operation at the width it is emitted at.
-pub(crate) fn judged(
-    expr: &str,
-    ctx: &TypeCtx<'_>,
-    expected: Expected,
-) -> Result<TypedExpr, Refusal> {
+pub fn judged(expr: &str, ctx: &TypeCtx<'_>, expected: Expected) -> Result<TypedExpr, Refusal> {
     let expr = expr.trim();
     let mut ast = resolve(expr, ctx)?;
     judge_value(&mut ast, expected, expr)?;
@@ -6078,7 +6071,7 @@ pub fn transpile_lvalue(
 /// against typed `ConstValue` storage. The inference layer is
 /// irrelevant there because the evaluator carries `SceType`
 /// annotations on every storage site (Var/Assign/yield) instead.
-pub(crate) fn parse_to_ast(expr: &str) -> Result<TypedExpr, Refusal> {
+pub fn parse_to_ast(expr: &str) -> Result<TypedExpr, Refusal> {
     if expr.trim().is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
     }
@@ -6328,7 +6321,7 @@ fn shape_name(kind: &ExprKind) -> &'static str {
 /// over several rows is one row. A range of it is put back where the
 /// author wrote it by [`crate::attribute_spelling::AttributeSpelling`].
 #[derive(Debug, Clone)]
-pub(crate) struct TypedExpr {
+pub struct TypedExpr {
     pub kind: ExprKind,
     pub ty: InferredType,
     pub span: Option<std::ops::Range<usize>>,
@@ -6422,7 +6415,7 @@ impl PartialEq for TypedExpr {
 /// The structural content of an expression node. Does not carry type
 /// information on its own — that lives in the enclosing [`TypedExpr`].
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ExprKind {
+pub enum ExprKind {
     NumberLit(String),
     /// A string literal, carrying the text it denotes: its escapes were read
     /// by the lexer ([`decode_string_literal`]), so `value` is characters and
@@ -6586,7 +6579,7 @@ pub(crate) enum ExprKind {
 /// The integer operations [`ExprKind::Checked`] carries — exactly those the
 /// integer arithmetic contract names (SCE_FORGE.md §3.4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CheckedOp {
+pub enum CheckedOp {
     Add,
     Sub,
     Mul,
@@ -6700,7 +6693,7 @@ impl CheckedOp {
 /// When the integer arithmetic contract (SCE_FORGE.md §3.4.1) is discharged
 /// for an [`ExprKind::Checked`] operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Discharge {
+pub enum Discharge {
     /// When the operation runs, in an algorithm that declares `may-fail`: a
     /// failure is handed to the caller in place of a value.
     AtRun,
@@ -7441,7 +7434,7 @@ pub(crate) fn reject_ill_typed_total_operations(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BinOp {
+pub enum BinOp {
     Add,
     Sub,
     Mul,
@@ -7470,7 +7463,7 @@ pub(crate) enum BinOp {
 impl BinOp {
     /// The operator as the expression language spells it — what a refusal
     /// quotes, not any backend's spelling of it.
-    pub(crate) fn token(self) -> &'static str {
+    pub fn token(self) -> &'static str {
         match self {
             Self::Coalesce => "??",
             Self::Add => "+",
@@ -7528,7 +7521,7 @@ impl BinOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnaryOp {
+pub enum UnaryOp {
     Neg,
     Pos,
     Not,
@@ -9143,7 +9136,7 @@ impl<'a> Parser<'a> {
 /// The names of a chain of member reads over an identifier, joined by dots —
 /// `_event.data` or `_event.data.layout` — or `None` when the node is anything
 /// else (a call, an index, a literal).
-pub(crate) fn dotted_path(node: &TypedExpr) -> Option<String> {
+pub fn dotted_path(node: &TypedExpr) -> Option<String> {
     match &node.kind {
         ExprKind::Ident(name) => Some(name.clone()),
         ExprKind::Member { object, property } => {
@@ -9874,7 +9867,7 @@ fn bytes_as_hex_list(bytes: &[u8]) -> String {
 /// instead of each re-deriving it from its operands. Constant folding and
 /// integer range analysis already stand aside for a non-numeric operand or a
 /// non-numeric result, so a `Str` sum is never read as a number.
-pub(crate) fn is_string_concatenation(op: BinOp, left: InferredType, right: InferredType) -> bool {
+pub fn is_string_concatenation(op: BinOp, left: InferredType, right: InferredType) -> bool {
     matches!(op, BinOp::Add)
         && (matches!(left, InferredType::Str) || matches!(right, InferredType::Str))
 }
@@ -9890,7 +9883,7 @@ pub(crate) fn is_string_concatenation(op: BinOp, left: InferredType, right: Infe
 /// includes a type the generator could not infer (`Unknown`): passing it on
 /// is how the bug this classification exists for was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConcatOperand {
+pub enum ConcatOperand {
     /// Already a string.
     Text,
     /// An integer: its string form is its decimal digits, with a leading `-`
@@ -9902,7 +9895,7 @@ pub(crate) enum ConcatOperand {
 
 /// How an operand of the type `ty` reaches the text a concatenation makes: the one
 /// reading every lane joins by, and the model of a document too (`crate::formal`).
-pub(crate) fn concat_operand(ty: InferredType) -> ConcatOperand {
+pub fn concat_operand(ty: InferredType) -> ConcatOperand {
     match ty {
         InferredType::Str => ConcatOperand::Text,
         InferredType::UntypedInt | InferredType::Int { .. } => ConcatOperand::Decimal,
@@ -10065,7 +10058,7 @@ fn coalesced(value: InferredType, fallback: InferredType) -> InferredType {
     }
 }
 
-pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     expr.ty = match &mut expr.kind {
         ExprKind::NumberLit(n) => {
             if is_float_literal_text(n) {
@@ -13242,7 +13235,7 @@ fn wrap_in_call(node: &mut TypedExpr, callee: &str, ty: InferredType) {
 /// The operands of the string concatenation `expr` is, left to right
 /// ([`concat_spine`]), or `None` where it is no concatenation: what a reader
 /// of a join outside this module takes it apart by, as the lowerings here do.
-pub(crate) fn concatenation_operands(expr: &TypedExpr) -> Option<Vec<&TypedExpr>> {
+pub fn concatenation_operands(expr: &TypedExpr) -> Option<Vec<&TypedExpr>> {
     match &expr.kind {
         ExprKind::Binary { op, left, right } if is_string_concatenation(*op, left.ty, right.ty) => {
             let mut spine = Vec::new();
@@ -13256,7 +13249,7 @@ pub(crate) fn concatenation_operands(expr: &TypedExpr) -> Option<Vec<&TypedExpr>
 /// What an operand of type `ty` is where a concatenation does not carry it
 /// ([`concat_operand`]), the words every lowering refuses it by, or `None`
 /// where one does.
-pub(crate) fn concatenation_refuses(ty: InferredType) -> Option<&'static str> {
+pub fn concatenation_refuses(ty: InferredType) -> Option<&'static str> {
     match concat_operand(ty) {
         ConcatOperand::Refused(what) => Some(what),
         ConcatOperand::Text | ConcatOperand::Decimal => None,

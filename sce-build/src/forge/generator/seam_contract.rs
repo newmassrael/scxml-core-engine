@@ -597,7 +597,7 @@ fn c_wide(value: i128, c: C) -> Option<String> {
 
 /// A name a contract reads: its Rust identifier and its shape.
 #[derive(Debug, Clone)]
-pub(super) struct Named {
+pub struct Named {
     ident: String,
     shape: Shape,
 }

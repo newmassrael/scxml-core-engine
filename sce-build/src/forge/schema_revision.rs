@@ -3090,7 +3090,7 @@ mod tests {
     // while those cases pass.
 
     fn fixtures() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel")
+        std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/static_datamodel")
     }
 
     /// The defaults of `schema_revised.scxml` as every backend's string
@@ -3894,7 +3894,7 @@ mod tests {
 
     #[test]
     fn a_union_document_is_read_for_the_revision_rule_from_its_imports() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/union");
+        let dir = std::path::PathBuf::from(crate::PACKAGE_DIR).join("tests/fixtures/union");
         let text =
             std::fs::read_to_string(dir.join("union_shape_minimal.scxml")).expect("the fixture");
         let parsed = crate::forge::parser::parse_forge_with_imports(

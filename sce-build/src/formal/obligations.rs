@@ -2023,8 +2023,7 @@ mod tests {
     /// The graph of every operator of the first set the numerical harness
     /// holds to its oracle (docs/adr/0177, order step 6).
     fn mlp_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/forge/resources/tensor_graph_mlp.scxml")
+        Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources/tensor_graph_mlp.scxml")
     }
 
     /// The manifest of the graph at `path`.
@@ -2215,7 +2214,7 @@ mod tests {
 
     /// A document of the fixture the properties judge is run on.
     fn guard(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/formal_properties")
             .join(name)
     }

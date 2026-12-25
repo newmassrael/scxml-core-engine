@@ -245,12 +245,12 @@ use semantics::{NEVER_EDITED, SEMANTICS_MARK, WRITTEN_BY_MODEL};
 /// process number, the moment and a count) is unique among the runs of one
 /// host, but not between two containers whose processes may have one number
 /// and share a temporary directory; created so, no two runs ever share one.
-pub(crate) struct WorkDir {
+pub struct WorkDir {
     dir: ending::Dir,
 }
 
 impl WorkDir {
-    pub(crate) fn new(purpose: &str) -> Result<Self, FormalError> {
+    pub fn new(purpose: &str) -> Result<Self, FormalError> {
         static SWEPT: std::sync::Once = std::sync::Once::new();
         let temporary = std::env::temp_dir();
         SWEPT.call_once(|| ending::sweep(&temporary));
@@ -293,7 +293,7 @@ impl WorkDir {
         }
     }
 
-    pub(crate) fn path(&self) -> &std::path::Path {
+    pub fn path(&self) -> &std::path::Path {
         self.dir.path()
     }
 }
@@ -584,7 +584,7 @@ pub(crate) fn run_guarded(
 /// The root of the Git work tree that holds `manifest`, which the paths of a
 /// manifest are read from; `read_as` names the manifest in the refusal of one
 /// that is in no work tree.
-pub(crate) fn work_tree_root(
+pub fn work_tree_root(
     manifest: &std::path::Path,
     read_as: &str,
 ) -> Result<std::path::PathBuf, FormalError> {

@@ -33635,7 +33635,7 @@ pub(crate) fn refuse_event_origin(
 }
 
 /// The path a `sce-static` expression reads the invokeid of the event being processed by.
-pub(crate) const EVENT_INVOKEID: &str = "_event.invokeid";
+pub const EVENT_INVOKEID: &str = "_event.invokeid";
 
 /// Refuse, on a target whose machine holds no invokeid ([`StaticTarget::event_invokeid`]), a
 /// `sce-static` document that reads `_event.invokeid`, as [`refuse_event_origin`] refuses one

@@ -1275,7 +1275,7 @@ pub fn scope(arguments: &Arguments) -> Scope {
 /// open on the thread ([`crate::query::Read::RootArguments`]), so a fact
 /// computed from them is given again only while they are the same. The one way
 /// the root's arguments are read.
-pub(crate) fn root_arguments() -> Arguments {
+pub fn root_arguments() -> Arguments {
     let arguments = ROOT.with(|root| root.borrow().clone());
     crate::query::record_with(|| crate::query::Read::RootArguments {
         arguments: arguments_text(&arguments),

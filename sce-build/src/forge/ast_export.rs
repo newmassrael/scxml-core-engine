@@ -237,7 +237,7 @@ mod schema_drift {
     use std::path::PathBuf;
 
     fn schema_path() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(crate::PACKAGE_DIR)
             .parent()
             .expect("sce-build's parent is the repo root")
             .join("apis/forge-ast.v1.schema.json")

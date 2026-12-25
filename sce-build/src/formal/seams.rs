@@ -864,7 +864,7 @@ fn texts_of(entry: &BTreeMap<String, Value>, key: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
+pub fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
     manifest
         .implementations
         .iter()
@@ -1041,7 +1041,7 @@ fn manifest_at(manifest_path: &Path) -> Result<(String, Manifest), FormalError> 
 }
 
 /// The manifest at `manifest_path`, read.
-pub(crate) fn read_manifest(manifest_path: &Path) -> Result<Manifest, FormalError> {
+pub fn read_manifest(manifest_path: &Path) -> Result<Manifest, FormalError> {
     manifest_at(manifest_path).map(|(_, manifest)| manifest)
 }
 
@@ -1415,10 +1415,7 @@ fn seam_of<R>(implementation: &Implementation, read: SeamOf<R>) -> Result<R, Str
 /// The seam of `implementation` as a body of it is read, under the limits the
 /// implementation is built with: the names of its Rust unit, whether it is
 /// pure, and the documents it is a function of; or why it cannot be read.
-pub(crate) fn reading(
-    root: &Path,
-    implementation: &Implementation,
-) -> Result<crate::SeamReading, String> {
+pub fn reading(root: &Path, implementation: &Implementation) -> Result<crate::SeamReading, String> {
     let _limits = crate::limits::scope(&implementation.limits);
     seam_of(
         implementation,
@@ -4589,8 +4586,8 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
 
     /// This repository's root and its seams manifest.
     fn repository() -> (PathBuf, PathBuf) {
-        let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-            .expect("the repository");
+        let root =
+            dunce::canonicalize(Path::new(crate::PACKAGE_DIR).join("..")).expect("the repository");
         let manifest = root.join("docs/formal/seams.json");
         (root, manifest)
     }

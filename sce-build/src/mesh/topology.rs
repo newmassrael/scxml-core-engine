@@ -4317,7 +4317,7 @@ fn render_yaml_value(v: &serde_yaml_ng::Value) -> String {
 /// ([`build_resolved_targets`]); a reader that takes a document for a machine
 /// of the deployment without making its transport asks here too
 /// (`crate::formal::document_model::read_document`).
-pub(crate) fn find_machine_bindings<'a>(
+pub fn find_machine_bindings<'a>(
     deploy: &'a DeployConfig,
     machine_name: &str,
 ) -> Result<&'a std::collections::HashMap<TargetId, BindingConfig>, TopologyError> {
@@ -9803,8 +9803,7 @@ topology:
     /// one.
     #[test]
     fn the_entries_of_an_observed_stream_are_of_no_machine() {
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formal_properties");
+        let fixtures = Path::new(crate::PACKAGE_DIR).join("tests/fixtures/formal_properties");
         let deploy = parse_deploy_str(
             r#"
 version: "1.0"

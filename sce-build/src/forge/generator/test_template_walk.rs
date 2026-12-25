@@ -1409,7 +1409,7 @@ pub fn unit_name(stem: &str) -> String {
 /// A case of a union in the canonical form: the variant it is for, by its
 /// declared name, and, where the case holds a record, the name the record is
 /// bound to and its written form.
-pub(crate) type CanonicalCase = (String, Option<(String, String)>);
+pub type CanonicalCase = (String, Option<(String, String)>);
 
 /// How a backend spells the canonical form of a value in the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5) with the writers of its runtime: one
@@ -1541,7 +1541,7 @@ pub(super) fn canonical_value<S: CanonicalSpelling>(
 /// width, a text's, a byte string's and a list's bounds, and the record a set
 /// of fields builds, since a value that does not belong to its type is refused
 /// where it is read.
-pub(crate) trait CanonicalForm {
+pub trait CanonicalForm {
     /// The backend's spelling of the value the walk stands at.
     type At;
 
@@ -1684,7 +1684,7 @@ impl<S: CanonicalSpelling> CanonicalForm for Writing<'_, S> {
 /// it is absent, and in a list, which writes `null` in its place
 /// ([`CanonicalForm::optional_element`]). Refused, naming why: a number that
 /// is no integer, and an optional value anywhere else.
-pub(crate) fn canonical_form<S: CanonicalForm>(
+pub fn canonical_form<S: CanonicalForm>(
     spelling: &S,
     ty: &ValueType,
     at: &S::At,
@@ -1816,21 +1816,21 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
 
 /// Why the type `<kind>:<alias>` has no form where it is read: the scope it is
 /// read in names no such type, as no document imports it under that alias.
-pub(crate) fn unimported(kind: &str, alias: &str) -> String {
+pub fn unimported(kind: &str, alias: &str) -> String {
     format!("`{kind}:{alias}` names no {kind} the document imports")
 }
 
 /// Why a value of the scalar `ty` has no form in the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5): it is no integer, no `bool` and no value
 /// of an enum.
-pub(crate) fn formless(ty: &ValueType) -> String {
+pub fn formless(ty: &ValueType) -> String {
     format!("a value of {ty} has no form in the test log")
 }
 
 /// Why a value of `ty`, which may be absent, has no form where it stands: the
 /// form writes an absent value only as a record omits a field or as a list
 /// writes `null` for an element.
-pub(crate) fn optional_out_of_place(ty: &ValueType) -> String {
+pub fn optional_out_of_place(ty: &ValueType) -> String {
     format!(
         "a value of {ty} has a form in the test log only as a field of a record, which omits \
          it where it is absent, or as an element of a list, which is null where it is absent"

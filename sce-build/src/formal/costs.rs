@@ -390,7 +390,7 @@ mod tests {
     const PAIRS_CALL: u128 = 7 * 4096 * 4096 + 3 * 4096 + 6;
 
     fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/cost_budget")
             .join(format!("{name}.scxml"))
     }

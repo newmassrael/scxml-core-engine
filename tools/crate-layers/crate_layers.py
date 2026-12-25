@@ -216,8 +216,9 @@ def cut(crate, layers, out_of, out):
     held_in = {path: source for source in crate.sources for path in source.modules}
     members = defaultdict(list)
     for source in crate.sources:
-        for module, name, member, at, public in source.members:
-            members[member].append((part(module), module, name, at, public))
+        for module, name, member, at, seen, method in source.members:
+            if seen is not None:
+                members[member].append((part(module), module, name, at, seen, method))
 
     def opens(above, module, said, at, below):
         source = held_in[module]
@@ -236,23 +237,35 @@ def cut(crate, layers, out_of, out):
             sites.append(Site(source, reference, target, shown(below), shown(above)))
             continue
         module, item = target
-        held = crate.modules[module]
-        if item in held.items and item not in held.public:
-            opens(above, module, item, held.at[item], below)
         ways = [(module[:n], module[n]) for n in range(len(module))] + ([(module, item)] if item else [])
         if any(name in crate.modules[path].tests for path, name in ways):
             tests[(shown(above), spelled(module, item))].add(shown(below))
+            continue
+        held = crate.modules[module]
+        if item in held.items and item not in held.public:
+            opens(above, module, item, held.at[item], below)
+        through = []
+        after = crate.followed(reference.module, reference.path, through=through)[1] if reference.path else []
+        for _, of, name, at, _, _ in members.get(after[0], ()) if after else ():
+            if (of, name) == target:
+                opens(above, module, f"{name}.{after[0]}", at, below)
+        for by, name in through:
+            if name not in crate.modules[by].given and part(by) == above:
+                opens(above, by, f"{name} (a `use`)", crate.modules[by].bound[name], below)
         for length in range(len(module)):
             parent, child = crate.modules[module[:length]], module[length]
             if child not in parent.open and part(module[:length]) == above:
                 opens(above, module[:length], f"{child} (a module)", parent.at[child], below)
-    # A member is asked for by its name alone, which many types share: it is listed where the crate that reaches a
-    # member of that name names the type too.
+    # A member written after its type is known by the path; one reached through a value is asked for by its name alone,
+    # which many types share: it is listed where the crate that reaches a member of that name, by a call where it is a
+    # method, names the type too and sees the member today.
     for source in crate.sources:
         for member, uses in source.reached.items():
-            for below in {part(module) for module, _ in uses}:
-                for above, module, name, at, public in members.get(member, ()):
-                    if not public and step(above) < step(below) and (module, name) in named[below]:
+            for within, _, called, _ in uses:
+                below = part(within)
+                for above, module, name, at, seen, method in members.get(member, ()):
+                    if (step(above) < step(below) and (module, name) in named[below] and called == method
+                            and within[:len(seen)] == seen):
                         opens(above, module, f"{name}.{member}", at, below)
     for name in sorted(moves, key=step):
         print(f"{name}: {len(moves[name])} files", file=out)
@@ -261,8 +274,8 @@ def cut(crate, layers, out_of, out):
     print(f"\nback references: {sum(not s.test for s in sites)}, and {sum(s.test for s in sites)} in tests", file=out)
     for site in sites:
         print(f"    {site}", file=out)
-    print(f"\nnames only a test build of the crate below has: {len(tests)}. A test above that uses one needs it handed "
-          "out behind a feature the test build turns on, or moved beside it", file=out)
+    print(f"\nnames only a test build of the crate below has: {len(tests)}. A test above has none of them: its crate "
+          "says the same at its own root, or the test asks for what is public", file=out)
     for (above, name), below in sorted(tests.items()):
         print(f"    {name} ({above}), for {', '.join(sorted(below))}", file=out)
     print(f"\nnames to make public: {len(opened)}. A member of a type the crate never names, and a field only a literal "
@@ -293,15 +306,17 @@ CASES = {
         const TEXT: &str = "crate::high::Quoted";
         const RAW: &str = r#"crate::high::Raw"#;
         const LIFE: &'static str = "";
-        pub struct Kept { pub(crate) shut: u8, pub open: u8 }
+        pub struct Kept { pub(crate) shut: u8, pub open: u8, own: u8, pub(crate) told: u8 }
         pub(crate) struct Shut;
         pub struct Free;
-        impl Kept { pub(crate) fn hidden(&self) {} pub fn shown(&self) {} }
+        impl Kept { pub(crate) fn hidden(&self) {} pub fn shown(&self) {} pub(super) fn near(&self) {} }
+        impl Kept { pub(crate) fn made() -> Kept { todo() } }
         pub(crate) mod inner { pub struct Deep; }
+        pub(crate) use inner::Deep as Lent; pub use inner::Deep as Given;
         #[cfg(test)]
         impl Kept { fn only_tested(&self) {} }
         #[cfg(test)]
-        pub fn probe() {}
+        pub(crate) fn probe() {}
         fn by_path() { crate::high::by_path(); }
         fn by_super() { super::high::deep::by_super(); }
         fn by_import() { use crate::high::{deep::{self, Grouped}, Renamed as R}; deep::through(); R::new(); }
@@ -322,6 +337,8 @@ CASES = {
         impl From<Door> for crate::low::Free { fn from(_: Door) -> Self { crate::low::Free } }
         fn allowed(kept: &crate::low::Kept) -> u8 { kept.hidden(); kept.shown(); kept.shut }
         fn deeper() -> crate::low::inner::Deep { crate::low::inner::Deep }
+        fn members(door: Door) { crate::low::Kept::made().near(); door.own.told(); }
+        fn renamed(_: crate::low::Lent, _: crate::low::Given) {}
         fn links() { sce_far::called_from_above(); }
         #[cfg(test)]
         mod tests { fn uses() { crate::low::probe(); } }
@@ -400,16 +417,19 @@ def self_test():
         # An item placed apart from its module goes where its own entry says.
         apart = Layers(CASE_LAYERS.replace('modules = ["high"]', 'modules = ["high", "low::Shut"]'))
         assert apart.of(("low",), "Shut") == "high" and apart.of(("low",), "Kept") == "low"
-        # What a cut has to open: an item, a method, a field and a module that are not public, and no public one; and
-        # what only a test build of the crate below has.
+        # What a cut has to open: an item, a method, a field, a function of a type, an import and a module that are not
+        # public, and no public one; no member the crate above does not see today, and none it asks for as what it is
+        # not; and what only a test build of the crate below has.
         with open(os.path.join(at, "cut"), "w+", encoding="utf-8") as out:
             cut(crate, layers, {"high"}, out)
             out.seek(0)
             said = out.read()
-        for name in ("low::Shut", "low::Kept.hidden", "low::Kept.shut", "low::inner (a module)", "low::probe"):
+        for name in ("low::Shut", "low::Kept.hidden", "low::Kept.shut", "low::Kept.near", "low::Kept.made",
+                     "low::Lent (a `use`)", "low::inner (a module)", "low::probe"):
             assert f"crate::{name} (the rest), for high" in said, said
         said = said[said.index("names to make public"):]
-        for name in ("Kept.shown", "Kept.open", "inner::Deep", "low::Kept (the rest)", "probe"):
+        for name in ("Kept.shown", "Kept.open", "Kept.own", "Kept.told", "Given", "inner::Deep", "low::Kept (the rest)",
+                     "probe"):
             assert name not in said, said
     print("crate_layers: the reader's cases and the rules' hold")
 

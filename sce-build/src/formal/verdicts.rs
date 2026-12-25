@@ -3781,7 +3781,7 @@ mod tests {
     /// The turnstile's properties `properties` read with its exploration.
     fn turnstile_documents(properties: &str) -> Documents {
         let fixture = |name: &str| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
+            Path::new(crate::PACKAGE_DIR)
                 .join("tests/fixtures/formal_properties")
                 .join(name)
         };
@@ -4932,7 +4932,7 @@ mod tests {
             memory: tlc::Memory::of_total(4096),
         };
         let fixture = |name: &str| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
+            Path::new(crate::PACKAGE_DIR)
                 .join("tests/fixtures/formal_properties")
                 .join(name)
         };

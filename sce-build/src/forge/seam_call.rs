@@ -130,7 +130,7 @@ pub struct ImportedSeam {
     /// The records the operations of the seam answer, by the alias of their
     /// import (docs/adr/0170, the amendment in order step 5): what a call of
     /// one carries field by field (the amendment of 2026-12-07).
-    pub(crate) records: BTreeMap<String, crate::forge::seam::ResultRecord>,
+    pub records: BTreeMap<String, crate::forge::seam::ResultRecord>,
 }
 
 /// An enumeration a seam imports, as a call of the seam carries a value of it
@@ -680,7 +680,7 @@ fn imported_seam(
 /// reads it (docs/adr/0170, the amendment of 2026-12-09;
 /// [`crate::forge::standard_host::StandardSeam`]), which no document imports.
 /// `diag_label` names the document whose invocation asks for it.
-pub(crate) fn read_standard(
+pub fn read_standard(
     src: &str,
     alias: &str,
     diag_label: &str,

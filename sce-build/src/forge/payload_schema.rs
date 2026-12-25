@@ -348,7 +348,7 @@ mod tests {
     }
 
     fn manifest_dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(crate::PACKAGE_DIR)
     }
 
     /// The payload schema of the event-schema document at `path`, as

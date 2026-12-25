@@ -4571,7 +4571,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             labelled_over, parse, possible_config, possible_module, staged_variables, Carrying,
             Over,
         };
-        let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/formal");
+        let formal = Path::new(crate::PACKAGE_DIR).join("../docs/formal");
         let manifest = parse(
             &std::fs::read_to_string(formal.join("models.json")).expect("the models manifest"),
         )

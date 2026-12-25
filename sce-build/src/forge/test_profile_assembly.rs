@@ -1199,7 +1199,7 @@ fn type_key(ty: &ValueType, site: &Site<'_>) -> String {
 
 /// The records, unions and enums a value reaches, each by what tells it from
 /// every other ([`declaration_key`]), with the name it is written by.
-pub(crate) type TypeNames = BTreeMap<String, String>;
+pub type TypeNames = BTreeMap<String, String>;
 
 /// One `<sce:codec-binding>` of a suite, read: the binding, the `src` of the
 /// codec it binds, and its closure, every record, union and enum the codec's
@@ -1469,7 +1469,7 @@ fn root_key(ty: &ValueType, scope: &TypeScope) -> Option<String> {
 /// its own among them, into `into`: a record's fields in the record's scope,
 /// a union's tag enum and its cases' records in the union's. A type already in
 /// `into` is not walked again.
-pub(crate) fn reach_types(ty: &ValueType, scope: &TypeScope, into: &mut TypeNames) {
+pub fn reach_types(ty: &ValueType, scope: &TypeScope, into: &mut TypeNames) {
     match ty {
         TypeOf::Record { alias } => {
             let Some(record) = scope.records.get(alias) else {

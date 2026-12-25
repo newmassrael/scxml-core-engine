@@ -11942,7 +11942,7 @@ mod tests {
     fn a_document_is_read_with_the_surfaces_every_build_declares() {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/door.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let model = read_document(&path, Reading::default()).expect("the fixture is read");
         assert!(
@@ -12099,7 +12099,7 @@ topology:
     fn seam_caller() -> SCXMLModel {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/door.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
             .parse_file(&path)
@@ -12199,7 +12199,7 @@ topology:
     fn seam_waiter() -> SCXMLModel {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/waiter.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
             .parse_file(&path)
@@ -12262,7 +12262,7 @@ topology:
     fn seam_puller() -> SCXMLModel {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/puller.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
             .parse_file(&path)
@@ -13965,14 +13965,14 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// whole, or an argument-less call is refused.
     #[test]
     fn an_argument_with_no_translation_is_refused_by_its_expression() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/event_schema/statechart_native_action.scxml"
+        let path = format!(
+            "{}/tests/fixtures/event_schema/statechart_native_action.scxml",
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
-            .parse_file(path)
+            .parse_file(&path)
             .expect("the fixture is valid as a file is");
-        crate::analyzer::analyze(&mut model, path);
+        crate::analyzer::analyze(&mut model, &path);
         let found = match write(&model, "statechart_native_action.scxml", Options::default()) {
             Err(FormalError::NoTranslation { refusals, .. }) => refusals,
             other => panic!("expected the arguments refused, got {other:?}"),
@@ -15087,7 +15087,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     fn static_file(name: &str) -> SCXMLModel {
         let path = format!(
             "{}/tests/fixtures/static_datamodel/{name}",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
             .parse_file(&path)
@@ -17448,7 +17448,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     fn fixture_path(dir: &str) -> String {
         format!(
             "{}/tests/fixtures/{dir}/formal_model.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         )
     }
 
@@ -18476,7 +18476,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     fn static_text(name: &str) -> String {
         let path = format!(
             "{}/tests/fixtures/static_datamodel/{name}",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
     }
@@ -20976,7 +20976,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// of a delay are the table every lane's reader is held to.
     #[test]
     fn the_duration_laws_read_every_case_of_the_shared_table() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let root = format!("{}/..", crate::PACKAGE_DIR);
         let table: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(format!("{root}/tests/durations/css2_time.json"))
                 .expect("the shared duration table"),

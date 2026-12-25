@@ -127,7 +127,7 @@ fn refuse_at(span: Option<std::ops::Range<usize>>, what: &str) -> Refusal {
 /// item 5), the contract module and the generated units alike read by this one
 /// walk. A seam's frame is no reading of its conditions: it is the list its
 /// `<sce:modifies>` state (`SeamFrame`, the amendment that states the frame).
-pub(crate) fn fields_in(
+pub fn fields_in(
     node: &TypedExpr,
     fields: &BTreeSet<&str>,
     params: &BTreeSet<&str>,
@@ -163,7 +163,7 @@ pub(crate) fn fields_in(
 
 /// Whether the world field at `path` is one of the paths `named` holds, or
 /// below one: whether a frame lists it (`SeamFrame::world`).
-pub(crate) fn path_named(named: &BTreeSet<String>, path: &str) -> bool {
+pub fn path_named(named: &BTreeSet<String>, path: &str) -> bool {
     let mut prefix = path;
     loop {
         if named.contains(prefix) {

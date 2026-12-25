@@ -214,7 +214,7 @@ mod tests {
     use crate::DocumentLabel;
 
     fn kind(name: &str) -> crate::forge::model::ForgeDocument {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join("kind-examples")
             .join(format!("{name}.scxml"));
         let text = std::fs::read_to_string(&path).expect("reads");

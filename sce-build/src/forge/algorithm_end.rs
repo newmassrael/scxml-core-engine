@@ -128,7 +128,7 @@ pub(crate) fn check_algorithm(
 /// parser, and the judge proved its end unreached ([`check_algorithm`]) before
 /// any target was asked; any other body ends in a `<sce:return>`. One rule for
 /// every generated backend, the Interpreter's lowering and the formal model.
-pub(crate) fn ends_unreached(m: &AlgorithmModel) -> bool {
+pub fn ends_unreached(m: &AlgorithmModel) -> bool {
     m.signature.return_type.is_some() && !always_returns(&m.body)
 }
 

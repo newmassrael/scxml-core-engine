@@ -1722,7 +1722,7 @@ mod tests {
     /// The algorithms the fixture `name` under `tests/fixtures/{set}`
     /// imports and calls, written as `sce-codegen model` writes them.
     fn translated_in(set: &str, name: &str) -> Translated {
-        let dir = format!("{}/tests/fixtures/{set}", env!("CARGO_MANIFEST_DIR"));
+        let dir = format!("{}/tests/fixtures/{set}", crate::PACKAGE_DIR);
         translated_at(Path::new(&dir), name)
     }
 
@@ -2039,10 +2039,7 @@ mod tests {
     #[test]
     fn a_field_of_an_element_read_at_an_index_is_the_field_of_the_element() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let fixtures = format!(
-            "{}/tests/fixtures/static_datamodel",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let fixtures = format!("{}/tests/fixtures/static_datamodel", crate::PACKAGE_DIR);
         let schema = std::fs::read_to_string(format!("{fixtures}/schema_entry.scxml"))
             .expect("the schema fixture is read");
         std::fs::write(dir.path().join("schema_entry.scxml"), schema).expect("write the schema");
@@ -2384,10 +2381,7 @@ mod tests {
     #[test]
     fn a_record_local_copied_from_an_element_holds_the_element() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let fixtures = format!(
-            "{}/tests/fixtures/static_datamodel",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let fixtures = format!("{}/tests/fixtures/static_datamodel", crate::PACKAGE_DIR);
         let schema = std::fs::read_to_string(format!("{fixtures}/schema_entry.scxml"))
             .expect("the schema fixture is read");
         std::fs::write(dir.path().join("schema_entry.scxml"), schema).expect("write the schema");
@@ -2510,7 +2504,7 @@ mod tests {
     /// returned.
     #[test]
     fn a_body_that_ends_unreached_answers_no_value_past_its_end() {
-        let fixtures = format!("{}/tests/fixtures/union", env!("CARGO_MANIFEST_DIR"));
+        let fixtures = format!("{}/tests/fixtures/union", crate::PACKAGE_DIR);
         let read = |name: &str| {
             std::fs::read_to_string(format!("{fixtures}/{name}")).expect("a union fixture")
         };

@@ -3040,15 +3040,15 @@ fn lowered_algorithms(
 /// imports it makes are resolved from, and the label a refusal of the document
 /// itself is located in, the path it was read from. The model of a document
 /// reads an algorithm it calls the same way (`crate::formal`).
-pub(crate) struct ReadAlgorithm {
-    pub(crate) parsed: ParsedForge,
-    pub(crate) dir: PathBuf,
+pub struct ReadAlgorithm {
+    pub parsed: ParsedForge,
+    pub dir: PathBuf,
     pub(crate) label: String,
 }
 
 /// The document `import` names, read from `base_dir`. `None` for one that
 /// cannot be read, which the caller words in its own name for the document.
-pub(crate) fn read_algorithm(base_dir: &Path, import: &ForgeImport) -> Option<ReadAlgorithm> {
+pub fn read_algorithm(base_dir: &Path, import: &ForgeImport) -> Option<ReadAlgorithm> {
     let crate::forge::import_source::Imported { source, parsed } =
         crate::forge::import_source::imported(base_dir, import).ok()?;
     let parsed = parsed?;
@@ -4999,12 +4999,12 @@ mod tests {
     /// branch.
     #[test]
     fn a_receive_branch_opens_the_door_of_the_message_its_template_names() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/static_datamodel/static_composed_payload.scxml"
+        let path = format!(
+            "{}/tests/fixtures/static_datamodel/static_composed_payload.scxml",
+            crate::PACKAGE_DIR
         );
         let mut model = crate::parser::SCXMLParser::new()
-            .parse_file(path)
+            .parse_file(&path)
             .expect("the fixture parses");
         let target = JsTarget::new(BTreeMap::new()).reading_composed_payloads(&model);
         assert!(
@@ -5066,11 +5066,11 @@ mod tests {
     /// `kept`, which holds its count, once.
     #[test]
     fn a_send_of_a_list_held_to_a_count_names_its_event_through_sent_whole() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/static_datamodel/static_composed_send.scxml"
+        let path = format!(
+            "{}/tests/fixtures/static_datamodel/static_composed_send.scxml",
+            crate::PACKAGE_DIR
         );
-        let out = lower_file(path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
+        let out = lower_file(&path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
         let document = roxmltree::Document::parse(&out).expect("well-formed");
         let sends: Vec<roxmltree::Node<'_, '_>> = document
             .descendants()
@@ -5116,11 +5116,11 @@ mod tests {
     /// can overflow. Red when the Interpreter sends the message without the pair.
     #[test]
     fn a_send_whose_param_can_fail_names_its_event_through_sent_computed() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/static_datamodel/static_send_params.scxml"
+        let path = format!(
+            "{}/tests/fixtures/static_datamodel/static_send_params.scxml",
+            crate::PACKAGE_DIR
         );
-        let out = lower_file(path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
+        let out = lower_file(&path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
         let document = roxmltree::Document::parse(&out).expect("well-formed");
         let partial: Vec<roxmltree::Node<'_, '_>> = document
             .descendants()

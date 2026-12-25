@@ -378,7 +378,7 @@ mod tests {
     use crate::DocumentLabel;
 
     fn examples() -> Vec<(String, ParsedForge)> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kind-examples");
+        let dir = std::path::Path::new(crate::PACKAGE_DIR).join("kind-examples");
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&dir).expect("kind-examples") {
             let path = entry.expect("entry").path();
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn five_hundred_bytes_in_a_codec_vector_are_one_page() {
         let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(crate::PACKAGE_DIR)
                 .parent()
                 .unwrap()
                 .join("tests/forge/resources/codec_length_ref_uint16_be.scxml"),

@@ -4395,7 +4395,7 @@ mod tests {
 
     /// The codec of the conformance resource `name`.
     fn codec(name: &str) -> CodecModel {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/resources")
             .join(format!("{name}.scxml"));
         let loaded = crate::load_forge_source(&path, &[])

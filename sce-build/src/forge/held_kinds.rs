@@ -22,7 +22,7 @@ use crate::forge::value_type::{Bound, BoundSlot, MapOrder, TypeOf, TypeScope, Va
 use crate::model::SCXMLModel;
 
 /// The words TLA+ keeps, which no name of a module or a field may be.
-pub(crate) const TLA_WORDS: [&str; 59] = [
+pub const TLA_WORDS: [&str; 59] = [
     "ACTION",
     "ACTIONS",
     "ASSUME",
@@ -86,7 +86,7 @@ pub(crate) const TLA_WORDS: [&str; 59] = [
 
 /// Whether `name` is a TLA+ identifier no word of TLA+ takes: letters, digits
 /// and underscores, at least one letter, and not the prefix of a fairness.
-pub(crate) fn is_tla_identifier(name: &str) -> bool {
+pub fn is_tla_identifier(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && name.bytes().any(|b| b.is_ascii_alphabetic())

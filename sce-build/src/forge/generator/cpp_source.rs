@@ -6423,7 +6423,7 @@ mod tests {
     use crate::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
     fn resources() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+        Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources")
     }
 
     /// Every file the C++ backend generates for the resource `stem`, in one

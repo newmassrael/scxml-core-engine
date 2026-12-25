@@ -568,7 +568,7 @@ mod tests {
     }
 
     fn example() -> CodecModel {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(crate::PACKAGE_DIR)
             .join("kind-examples")
             .join("codec.scxml");
         let text = std::fs::read_to_string(&path).expect("reads");
@@ -844,7 +844,7 @@ mod tests {
     /// layout holds is named on the sheet.
     #[test]
     fn every_codec_fixture_is_drawn_or_left_to_its_table() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = std::path::Path::new(crate::PACKAGE_DIR)
             .parent()
             .unwrap()
             .join("tests/forge/resources");

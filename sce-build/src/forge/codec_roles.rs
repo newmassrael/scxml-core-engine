@@ -2721,7 +2721,7 @@ mod tests {
     /// the encode is printed by.
     #[test]
     fn a_codec_s_roles_are_one_whether_read_from_imports_or_from_documents() {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = Path::new(crate::PACKAGE_DIR);
         let mut paths = Vec::new();
         for root in [
             "../tests/forge/resources",
@@ -2772,7 +2772,7 @@ mod tests {
     /// told so: the import is a line of `unresolved`, by its alias.
     #[test]
     fn an_import_no_context_is_given_for_is_named_unresolved() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/resources/codec_source_parent_tag.scxml");
         let (model, imports) = read_document(&path);
         let flag = ElementId::Flag {
@@ -2800,7 +2800,7 @@ mod tests {
     /// a field the encoding derives from nothing is the value's in every value.
     #[test]
     fn a_length_of_gated_content_is_determined_while_the_content_is_there() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/resources/codec_length_stated.scxml");
         let (model, imports) = read_document(&path);
         let dir = path.parent().expect("a directory");

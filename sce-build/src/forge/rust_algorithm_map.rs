@@ -1302,8 +1302,7 @@ mod tests {
     /// The algorithm of the fixture `file` of the static data model's
     /// directory, as the parser reads it.
     fn fixture(file: &str) -> AlgorithmModel {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/static_datamodel");
+        let dir = std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/static_datamodel");
         let text = std::fs::read_to_string(dir.join(file)).expect("read the algorithm");
         let stem = file.trim_end_matches(".scxml");
         let parsed = crate::forge::parser::parse_forge_with_imports(

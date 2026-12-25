@@ -1760,9 +1760,9 @@ topology:
     /// count moves alone.
     #[test]
     fn the_cursor_counted_is_the_record_the_standard_document_declares() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../stdlib/mesh/value_subscribe.scxml"
+        let path = format!(
+            "{}/../stdlib/mesh/value_subscribe.scxml",
+            crate::PACKAGE_DIR
         );
         let text = std::fs::read_to_string(path).expect("the standard document");
         let label = crate::DocumentLabel {

@@ -695,7 +695,7 @@ mod tests {
         }
         let scenario = std::fs::read_to_string(format!(
             "{}/tests/fixtures/static_datamodel/scenarios/static_lift.json",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         ))
         .expect("the scenario every lane replays");
         for (code, text) in refused_texts() {
@@ -944,8 +944,15 @@ mod tests {
     /// value with no text does not say why.
     #[test]
     fn the_text_a_grammar_prints_is_kept_only_where_it_reads_back_as_the_value() {
-        let codec = crate::forge::grammar_walk::fixture::Codec::fixture("codec_semver_text.scxml");
-        let walker = codec.walker();
+        let machine = crate::parser::SCXMLParser::new()
+            .parse_file(&format!(
+                "{}/tests/fixtures/static_datamodel/static_lift_version.scxml",
+                crate::PACKAGE_DIR
+            ))
+            .expect("the statechart parses");
+        let codec = &machine.imported_text_codecs["VersionText"];
+        let walker = Walker::new(&codec.plan, &codec.value_type, &codec.scope)
+            .expect("the plan fits its type");
         let whole = json(
             r#"{"major": "1", "minor": "4", "patch": "0",
                 "pre": [{"kind": "alphanumeric", "text": "beta"}, {"kind": "numeric", "number": "2"}],

@@ -126,6 +126,8 @@ class Module:
         self.at = {}        # an item or a child module -> where its declaration starts
         self.tests = set()  # the items and child modules only a test build has
         self.imports = {}   # name -> the path it is bound to
+        self.given = set()  # the imports declared `pub`, and so names of the module to any other crate
+        self.bound = {}     # an import's name -> where it is written
         self.globs = []     # the paths imported by glob
         self.code = 0       # bytes of its items outside tests, without comments and white space
 
@@ -156,8 +158,10 @@ class Source:
         self.references = []
         self.inherent = []    # (module, type path, at, test): an `impl` block of no trait
         self.traits = []      # (module, type path, at, test, paths): an `impl` block of a trait, and the paths it writes
-        self.members = []     # (module, type, member, at, public): a field or an associated item
-        self.reached = {}     # member -> [(module, at)]: what is reached through a value, outside tests
+        # (module, type, member, at, seen, method): a field or an associated item, and the module it is seen below,
+        # None where it is `pub`
+        self.members = []
+        self.reached = {}     # member -> [(module, at, called, test)]: what is reached through a value
         self.test = test
         self._items(0, len(self.words), module)
 
@@ -181,13 +185,17 @@ class Source:
             i = end + 1
         return i, test, placed
 
-    def _visibility(self, i):
-        """(the index after the visibility at i, whether it is a plain `pub`)."""
+    def _visibility(self, i, module):
+        """(the index after the visibility at i, the module it lets what follows be seen below, None for `pub`)."""
         if self.words[i] != "pub":
-            return i, False
-        if self.words[i + 1] == "(":
-            return self.closes[i + 1] + 1, False
-        return i + 1, True
+            return i, module
+        if self.words[i + 1] != "(":
+            return i + 1, None
+        end = self.closes[i + 1]
+        within, seen = [w for w in self.words[i + 2:end] if w not in ("in", "::")], module
+        for word in within:
+            seen = {"crate": (), "self": seen, "super": seen[:-1]}.get(word, seen + (word,))
+        return end + 1, seen
 
     def _declared(self, k):
         """The index of the word that says what an item is, past the qualifiers at k."""
@@ -259,7 +267,8 @@ class Source:
             if i >= end:
                 break
             outer, self.test = self.test, self.test or test
-            k, public = self._visibility(i)
+            k, seen = self._visibility(i, path)
+            public = seen is None
             k = self._declared(k)
             word, name = words[k], None
             if word == "use":
@@ -271,6 +280,9 @@ class Source:
                         module.globs.append(target)
                     elif bound != "_":
                         module.imports[bound] = target
+                        module.bound[bound] = at
+                        if public:
+                            module.given.add(bound)
                     self._refer(path, None, "use", target, at)
             elif word == "mod":
                 name = words[k + 1]
@@ -329,9 +341,9 @@ class Source:
         k = stop if open_at is None else open_at + 1
         while k < stop - 1:
             k, _, _ = self._attributes(k)
-            k, public = self._visibility(k)
+            k, seen = self._visibility(k, module)
             if self.words[k + 1:k + 2] == [":"]:
-                self.members.append((module, name, self.words[k], self.starts[k], public))
+                self.members.append((module, name, self.words[k], self.starts[k], seen, False))
             while k < stop - 1 and self.words[k] != ",":
                 if self.words[k] in CLOSED_BY:
                     k = self.closes[k]
@@ -377,10 +389,11 @@ class Source:
                 k, _, _ = self._attributes(k)
                 if k >= stop - 1:
                     break
-                after, public = self._visibility(k)
+                after, seen = self._visibility(k, path)
                 declares = self._declared(after)
                 if words[declares] in ("fn", "const", "type"):
-                    self.members.append((path, of[-1], words[declares + 1], self.starts[declares], public))
+                    self.members.append((path, of[-1], words[declares + 1], self.starts[declares], seen,
+                                         words[declares] == "fn"))
                 k = max(self._end(declares, stop - 1, words[declares] == "fn"), k + 1)
         return of[-1]
 
@@ -434,8 +447,8 @@ class Source:
                     self._refer(module, item, "use", path, at)
                 i = stop
             elif word == "." and i + 1 < end and is_ident(words[i + 1]):
-                if not self.test:
-                    self.reached.setdefault(words[i + 1], []).append((module, self.starts[i + 1]))
+                called = words[i + 2:i + 3] in (["("], ["::"])
+                self.reached.setdefault(words[i + 1], []).append((module, self.starts[i + 1], called, self.test))
                 i += 2
             elif word == "::" and is_ident(words[i + 1]) and self._begins(i):
                 path, k = [word, words[i + 1]], i + 2
@@ -516,9 +529,15 @@ class Crate:
 
     def resolve(self, module, path, seen=frozenset()):
         """(module, item or None) a path written in the module means, or None for a name of another crate."""
+        return self.followed(module, path, seen)[0]
+
+    def followed(self, module, path, seen=frozenset(), through=None):
+        """What a path means, as resolve answers, and the names it writes after the item it comes to.
+
+        The imports of other modules it goes through are added to the list `through`, each (module, name)."""
         key = (module, tuple(path))
         if not path or path[0] == "::" or key in seen:
-            return None
+            return None, []
         seen = seen | {key}
         at, i = module, 0
         if path[0] in ("crate", "$crate"):
@@ -530,13 +549,17 @@ class Crate:
         rooted = i > 0
         while i < len(path):
             found = self._lookup(at, path[i], seen)
+            held = self.modules.get(at)
+            if (through is not None and rooted and at != module and held is not None
+                    and path[i] in held.imports and path[i] not in held.children and path[i] not in held.items):
+                through.append((at, path[i]))
             if found is None:
                 # A name the build makes (`include!` of a generated file) is one of the module that includes it.
-                return (at, path[i]) if rooted else None
+                return ((at, path[i]) if rooted else None), []
             if found[1] is not None:
-                return found
+                return found, path[i + 1:]
             at, i, rooted = found[0], i + 1, True
-        return at, None
+        return (at, None), []
 
     def _lookup(self, module, name, seen):
         held = self.modules.get(module)

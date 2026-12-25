@@ -8647,8 +8647,8 @@ mod tests {
     #[test]
     fn each_constructor_has_the_size_the_table_states() {
         let env = union_table();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/value_type_sizes.json");
+        let path =
+            std::path::Path::new(crate::PACKAGE_DIR).join("tests/fixtures/value_type_sizes.json");
         let table: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let sizes = table["sizes"].as_array().expect("the rows");

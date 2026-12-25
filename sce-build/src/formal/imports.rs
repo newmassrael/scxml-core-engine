@@ -774,7 +774,6 @@ fn with_digest(text: &str, at: usize, named: &str, digest: &str) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::confine::Root;
     use crate::formal::WorkDir;
     use serde_json::json;
 
@@ -956,24 +955,6 @@ mod tests {
         let failure = tree.resolved(&manifest).0.expect_err("refused");
         let found = findings(failure);
         assert!(found[0].ends_with("a path is relative to the manifest that names it"));
-    }
-
-    /// Turns red if a manifest outside the folder a caller confines the
-    /// judge to is read (D5).
-    #[test]
-    fn an_import_outside_the_confined_folder_is_not_there() {
-        let tree = Tree::new();
-        tree.service();
-        let manifest = tree.consumer(import_of(&["Svc"]));
-        let inside = std::fs::canonicalize(tree.path("consumer")).expect("a folder");
-        let (resolved, _) =
-            crate::confine::within_for_test(Root::Within(inside), || tree.resolved(&manifest));
-        let failure = resolved.expect_err("refused");
-        assert!(
-            matches!(failure, FormalError::ImportUnresolved { .. }),
-            "{failure}"
-        );
-        assert!(findings(failure)[0].contains("not read"));
     }
 
     /// Turns red if a module the imported manifest does not declare is

@@ -26,7 +26,7 @@ use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::presence_condition::PresenceExpr;
 
 /// The refusal of the document `kind` `name`, at `at`, for `why`.
-pub(crate) fn refused(
+pub fn refused(
     kind: ForgeKind,
     name: &str,
     at: Option<&crate::forge::error::SourceLocation>,
@@ -154,11 +154,11 @@ pub(super) fn configuration_rows<'a>(
 /// A record a recorded input trace may carry on a system port
 /// (docs/SCE_TTCN3_LANE.md §10.2): its type, `record:<alias>` read in the
 /// scope of the port type that names it, and the record.
-pub(crate) struct TraceInputRow<'a> {
+pub struct TraceInputRow<'a> {
     /// The type of the record, as the port type's scope reads it.
-    pub(crate) record_type: ValueType,
+    pub record_type: ValueType,
     /// The scope the port type's imports name the record in.
-    pub(crate) scope: &'a TypeScope,
+    pub scope: &'a TypeScope,
     /// The record.
     pub(crate) record: &'a ScopedRecord,
 }
@@ -274,55 +274,55 @@ fn system_port_rows<'a>(
 /// A record a recorded input trace may carry, as the unit of a configuration
 /// reads it: the name of its type in the test log ([`log_type_name`]), which
 /// names the unit's reader and writer of it, and its row.
-pub(crate) struct TraceRecord<'a> {
-    pub(crate) type_name: String,
-    pub(crate) row: TraceInputRow<'a>,
+pub struct TraceRecord<'a> {
+    pub type_name: String,
+    pub row: TraceInputRow<'a>,
 }
 
 /// One arm of the `input` of a configuration's unit: a system port, the name
 /// of a record its type's `in` list names, and the record.
-pub(crate) struct TraceArm<'a> {
-    pub(crate) port: &'a str,
-    pub(crate) type_name: String,
+pub struct TraceArm<'a> {
+    pub port: &'a str,
+    pub type_name: String,
     pub(crate) record: &'a ScopedRecord,
 }
 
 /// One arm of the `input` of a configuration's unit for a system port whose
 /// type lists the octets message type on its `in` list (docs/adr/0102,
 /// amendment of 2026-12-23): the port, the type's name and its bound.
-pub(crate) struct TraceOctetsArm<'a> {
-    pub(crate) port: &'a str,
-    pub(crate) type_name: String,
-    pub(crate) max: u32,
+pub struct TraceOctetsArm<'a> {
+    pub port: &'a str,
+    pub type_name: String,
+    pub max: u32,
 }
 
 /// A system port and the name of a record its type's `out` list names: an
 /// output a recorder may write of it (docs/adr/0102, section 2.6); or the name
 /// of the octets message type on that list, whose output is its octets
 /// (`octets`; amendment of 2026-12-23).
-pub(crate) struct TraceOutputArm<'a> {
-    pub(crate) port: &'a str,
-    pub(crate) type_name: String,
-    pub(crate) octets: bool,
+pub struct TraceOutputArm<'a> {
+    pub port: &'a str,
+    pub type_name: String,
+    pub octets: bool,
 }
 
 /// What the unit of a configuration writes of the inputs a recorded trace may
 /// carry ([`trace_records`]), and the outputs it may hold.
-pub(crate) struct TraceRecords<'a> {
+pub struct TraceRecords<'a> {
     /// Each system port's id, in document order.
-    pub(crate) system_ports: Vec<&'a str>,
+    pub system_ports: Vec<&'a str>,
     /// An arm of `input` per system port and record its type's `in` list
     /// names, in document order.
-    pub(crate) arms: Vec<TraceArm<'a>>,
+    pub arms: Vec<TraceArm<'a>>,
     /// An arm of `input` per system port whose type lists the octets message
     /// type on its `in` list, in document order.
-    pub(crate) octets: Vec<TraceOctetsArm<'a>>,
+    pub octets: Vec<TraceOctetsArm<'a>>,
     /// An output per system port and record its type's `out` list names, in
     /// document order, which no unit writes and the check of a trace reads.
-    pub(crate) outputs: Vec<TraceOutputArm<'a>>,
+    pub outputs: Vec<TraceOutputArm<'a>>,
     /// Each record once, in the order the arms first name it: the unit
     /// declares its reader and its writer once.
-    pub(crate) records: Vec<TraceRecord<'a>>,
+    pub records: Vec<TraceRecord<'a>>,
 }
 
 /// The inputs a recorded trace may carry on the system ports of the test
@@ -380,7 +380,7 @@ pub(super) fn trace_records<'a>(
 /// Two records of one name are refused by name, as the types module of the
 /// export would hold them under one name, and so is a record of the name of
 /// an octets message type the system ports carry.
-pub(crate) fn trace_records_of<'a>(
+pub fn trace_records_of<'a>(
     m: &'a TestConfigurationModel,
     port_type_of: impl Fn(&str) -> Option<&'a TestPortTypeImport>,
 ) -> Result<TraceRecords<'a>, ForgeError> {

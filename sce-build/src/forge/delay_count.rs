@@ -147,10 +147,7 @@ mod tests {
     /// unit the table gives it, or as none.
     #[test]
     fn a_literal_is_read_as_the_unit_the_shared_table_gives_it() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/durations/count_unit.json"
-        );
+        let path = format!("{}/../tests/durations/count_unit.json", crate::PACKAGE_DIR);
         let table: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(path).expect("the shared count-unit table"),
         )

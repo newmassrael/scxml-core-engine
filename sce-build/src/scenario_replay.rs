@@ -3093,7 +3093,7 @@ mod tests {
     /// records, so a `null` inside it stands at no declared place.
     #[test]
     fn a_list_of_records_of_another_document_holds_each_optional_field() {
-        let document = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let document = std::path::Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_composed_payload.scxml");
         let model = crate::parser::SCXMLParser::new()
             .parse_file(document.to_str().expect("a UTF-8 path"))
@@ -3268,7 +3268,7 @@ mod tests {
     /// `deployment` given a machine that declares no value is.
     #[test]
     fn a_deployment_gives_each_value_the_machine_declares_and_no_other() {
-        let document = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let document = std::path::Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_deployment.scxml");
         let model = crate::parser::SCXMLParser::new()
             .parse_file(document.to_str().expect("a UTF-8 path"))

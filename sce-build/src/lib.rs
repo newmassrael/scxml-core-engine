@@ -500,6 +500,15 @@ pub mod test_component;
 #[cfg(test)]
 #[path = "../tests/common/executable.rs"]
 mod test_executable;
+/// The directory of the package `sce-build`, which holds the fixtures a unit
+/// test reads and stands at the root of the checkout. A test names it here
+/// and not by `env!("CARGO_MANIFEST_DIR")`, which is the directory of the
+/// manifest its own crate is built by: each crate cut out of this one
+/// (docs/adr/0245, D7) says at its root where this directory is from there,
+/// and no test changes. Only a test build has it, so no build that ships
+/// holds the path of a checkout.
+#[cfg(test)]
+pub(crate) const PACKAGE_DIR: &str = env!("CARGO_MANIFEST_DIR");
 // Where a generation's time goes, by phase and by document
 // (`sce-codegen generate --timings`).
 pub mod timings;
@@ -775,7 +784,7 @@ fn compile_model(
 /// two are put together, so the document a run is handed, a member of a set,
 /// a variant of a product line and the document of another machine of a
 /// deployment ([`DocumentReading`]) are read alike.
-fn statechart_parser(
+pub fn statechart_parser(
     include_dirs: &[PathBuf],
     selection: Option<&[String]>,
 ) -> parser::SCXMLParser {
@@ -7767,7 +7776,7 @@ impl<'a> DeployScope<'a> {
 /// document whose machine it refused, the one member of the set it names. A
 /// judge that reads one document as its deployment places it
 /// (`formal::document_model::read_document`) places a refusal the same.
-fn set_machine_refusal(
+pub fn set_machine_refusal(
     err: mesh::error::MeshError,
     deployment_file: &str,
     document: &str,
@@ -16496,7 +16505,7 @@ mod tests {
     /// looked.
     #[test]
     fn the_template_search_names_where_it_looked() {
-        let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let checkout = PathBuf::from(crate::PACKAGE_DIR)
             .parent()
             .expect("the crate's checkout")
             .to_path_buf();
@@ -16525,7 +16534,7 @@ mod tests {
     #[test]
     fn a_run_that_reads_the_compiled_in_templates_searches_no_tree() {
         let compiled_in = run_time_files::RunTimeFiles::CompiledIn;
-        let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let checkout = PathBuf::from(crate::PACKAGE_DIR);
         assert_eq!(
             search_template_base(compiled_in, None, std::slice::from_ref(&checkout)),
             Ok(PathBuf::from(generator_witness::RUN_TIME_TREE))
@@ -20899,7 +20908,7 @@ int main(void) {
         // `<sce/sample.h>` from `backends/c/runtime/include/`, so the host
         // gcc compile must see that include path alongside the temp
         // dir holding the generated header.
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
         let status = std::process::Command::new("gcc")
             .arg("-std=c11")
@@ -21231,7 +21240,7 @@ int main(void) {
         // `<sce/sample.h>` from `backends/c/runtime/include/`, so the host
         // gcc compile must see that include path alongside the temp
         // dir holding the generated header.
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
         let status = std::process::Command::new("gcc")
             .arg("-std=c11")
@@ -21527,7 +21536,7 @@ int main(void) {
         // (`sce/mem.h`) and not the text routines (`sce/text.h`), whose
         // `static inline` bodies the pool has no use for (docs/adr/0110, D1).
         let runtime_include =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/c/runtime/include");
+            std::path::Path::new(crate::PACKAGE_DIR).join("../backends/c/runtime/include");
         let mut reached: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut pending: Vec<String> = vec![header.to_string()];
         while let Some(text) = pending.pop() {
@@ -21566,7 +21575,7 @@ int main(void) {
     /// header, which a program that lends includes beside the pool's.
     #[test]
     fn a_c11_pools_two_headers_compile_included_in_either_order() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
         for (name, sharing) in [("tx_pool_shared", "shared"), ("tx_pool_owner", "owner")] {
             let scxml = format!(
@@ -21895,7 +21904,7 @@ void _start(void) {
         )
         .expect("write driver.c");
 
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
         let obj = tmp.join("driver.o");
         let compile = std::process::Command::new(&cc)
@@ -22169,7 +22178,7 @@ SECTIONS {{
             return;
         };
 
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
 
         // Each entry: (case-name, driver source, must_be_rejected).
@@ -22362,7 +22371,7 @@ int main(void) { (void)0; return 0; }
         )
         .expect("write driver.c");
 
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let runtime_include = crate_dir.join("../backends/c/runtime/include");
         let out = std::process::Command::new("gcc")
             .arg("-std=c11")
@@ -22412,7 +22421,7 @@ int main(void) { (void)0; return 0; }
     /// which exercises the diagnostic wire format.
     #[test]
     fn buffer_pool_template_pulls_in_sce_sample_h() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let template_path =
             crate_dir.join("../tools/codegen/templates/forge/c/buffer_pool.h.jinja2");
         let body = std::fs::read_to_string(&template_path).unwrap_or_else(|e| {
@@ -23357,7 +23366,7 @@ int main(void) { (void)0; return 0; }
     /// sessions later.
     #[test]
     fn sce_c_runtime_sample_h_compiles_under_gcc_c11() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let include_dir = crate_dir.join("../backends/c/runtime/include");
         assert!(
             include_dir.join("sce/sample.h").exists(),
@@ -23461,7 +23470,7 @@ int main(void) {
     /// actually does not.
     #[test]
     fn sample_h_ownership_boundary_behaves_under_gcc() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let include_dir = crate_dir.join("../backends/c/runtime/include");
 
         // The driver is the deployment: it defines the seam the header
@@ -23654,7 +23663,7 @@ static inline sce_sample_t borrow_over(uint8_t *buf, size_t len, sce_slot_state_
     /// what keeps "it died" from being satisfied by an unrelated crash.
     #[test]
     fn the_hosted_ownership_seam_reports_the_violation_and_aborts() {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let include_dir = crate_dir.join("../backends/c/runtime/include");
         let hosted_seam = crate_dir.join("../backends/c/runtime/posix/ownership.c");
 
@@ -23836,7 +23845,7 @@ static inline sce_sample_t borrow_over(uint8_t *buf, size_t len, sce_slot_state_
             return;
         };
 
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let include_dir = crate_dir.join("../backends/c/runtime/include");
 
         // `_start` stands in for the reset vector: `-nostdlib` drops the
@@ -23955,7 +23964,7 @@ void _start(void) {
     fn sample_h_analyzer_annotations_match_the_ownership_contract() {
         use crate::forge::ownership_contract::RUNTIME_CONTRACTS;
 
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = std::path::Path::new(crate::PACKAGE_DIR);
         let header_path = crate_dir.join("../backends/c/runtime/include/sce/sample.h");
         let header = std::fs::read_to_string(&header_path)
             .unwrap_or_else(|e| panic!("read {}: {e}", header_path.display()));
@@ -24054,7 +24063,7 @@ void _start(void) {
     /// GCC 15 rejects. The enumerator the tracker raises must be declared.
     #[test]
     fn a_root_partition_declares_the_done_state_event_its_tracker_raises() {
-        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_dir = Path::new(crate::PACKAGE_DIR);
         let mesh_dir = crate_dir.join("../tests/mesh");
         let scxml = mesh_dir.join("brake_region_liveness.scxml");
         let scxml = scxml.to_str().expect("utf-8 fixture path");

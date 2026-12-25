@@ -289,7 +289,7 @@ mod tests {
     /// The model of the fixture `name` of `tests/fixtures/formal_properties`,
     /// read with its imports, its events from outside `events`.
     fn modelled(name: &str, events: &[&str]) -> Result<DocumentModel, FormalError> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/formal_properties")
             .join(name);
         let shown = path.to_string_lossy().into_owned();

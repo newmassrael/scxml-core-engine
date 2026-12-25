@@ -34,7 +34,7 @@
 /// exists. Division is not one — `a / 0` has none — so it has no wrapping or
 /// saturating form (docs/adr/0063, section 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RingOp {
+pub enum RingOp {
     Add,
     Sub,
     Mul,
@@ -65,7 +65,7 @@ impl RingOp {
 /// How an operation's exact result is brought into its type when the author
 /// names the rule: the two total reductions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OverflowRule {
+pub enum OverflowRule {
     Wrapping,
     Saturating,
 }
@@ -86,7 +86,7 @@ impl OverflowRule {
 /// every pair and its value is one of its operands: it never leaves the type
 /// and is brought into it by no rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LatticeOp {
+pub enum LatticeOp {
     Max,
     Min,
 }
@@ -121,7 +121,7 @@ impl LatticeOp {
 /// An operation of the expression vocabulary that never fails: a ring
 /// operation under the rule the author names, or a lattice operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TotalOp {
+pub enum TotalOp {
     Ring(RingOp, OverflowRule),
     Lattice(LatticeOp),
 }

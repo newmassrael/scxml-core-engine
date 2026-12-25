@@ -1196,7 +1196,7 @@ mod tests {
     /// name.
     #[test]
     fn a_catalog_names_the_document_of_each_fixture() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("the checkout")
             .to_path_buf();
@@ -1264,7 +1264,7 @@ mod tests {
     /// arguments, and of nothing else.
     #[test]
     fn a_catalog_instance_set_keeps_only_the_fixtures_given_arguments() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("the checkout")
             .to_path_buf();
@@ -1330,7 +1330,7 @@ mod tests {
     /// the generic (docs/adr/0166, D6).
     #[test]
     fn a_catalog_instance_is_generated_with_its_arguments() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("the checkout")
             .to_path_buf();

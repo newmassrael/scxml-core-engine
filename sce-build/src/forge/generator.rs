@@ -31,7 +31,7 @@ pub(crate) use c11_admission::{
     entries_fn as c11_chain_entries_fn, entry_type as c11_chain_entry_type, kept_fn as c11_kept_fn,
     set_fn as c11_admission_set_fn, shows_fn as c11_chain_shows_fn,
 };
-mod c11_scenario_table;
+pub mod c11_scenario_table;
 mod c11_source;
 mod c11_test_tables;
 mod c11_test_template;
@@ -95,16 +95,16 @@ mod rust_view;
 // which no wasm build holds.
 mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
-mod seam_harness;
+pub mod seam_harness;
 #[cfg(not(target_arch = "wasm32"))]
-mod seam_harness_c11;
-mod seam_interface;
+pub mod seam_harness_c11;
+pub mod seam_interface;
 // A seam's simulated world (docs/adr/0178, D6), which a native host that runs
 // on `std` builds, and the reading of a world call it shares with the harness.
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_sim_world;
 #[cfg(not(target_arch = "wasm32"))]
-mod seam_verus;
+pub mod seam_verus;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_world;
 pub(crate) use seam_interface::{
@@ -119,8 +119,8 @@ mod swift_test_template;
 // The two the TTCN-3 export's check of a recorded input trace reads too
 // (`ttcn3_export::trace_check`): the inputs a configuration's system ports take,
 // and the walk that decides which types have a canonical form.
-pub(crate) mod test_tables;
-pub(crate) mod test_template_walk;
+pub mod test_tables;
+pub mod test_template_walk;
 
 /// What a reader in another document knows of a codec a backend prints from
 /// its plan (docs/adr/0081 step 4), one shape for the C++ and the Go printers:
@@ -268,7 +268,7 @@ pub(crate) fn source_parts_vacant(
 /// that a world enables a feature, a conjunction is `and` and a disjunction
 /// `or`, each join inside another in parentheses. It is the one spelling of a
 /// selection every backend's suite writes ([`test_tables::selection_body_in`]).
-pub(crate) fn ttcn3_selection(
+pub fn ttcn3_selection(
     expr: &crate::presence_condition::PresenceExpr,
     enabled: &dyn Fn(&str) -> String,
 ) -> String {
@@ -5622,7 +5622,7 @@ fn c11_found_reading(name: &str, value: &str, params: &str, about: &str, body: &
 /// records its own aliases name. Each enum is read from its document
 /// ([`ImportContext::enum_type`]); an import whose document was not read
 /// carries none, and is left out: a type that names it has no size.
-pub(crate) fn import_type_scope(imports: &[ImportContext]) -> crate::forge::value_type::TypeScope {
+pub fn import_type_scope(imports: &[ImportContext]) -> crate::forge::value_type::TypeScope {
     let mut scope = crate::forge::value_type::TypeScope::default();
     for import in imports {
         if let Some(enumeration) = &import.enum_type {
@@ -54275,7 +54275,7 @@ fn record_copied_into_optional_record(
 
 /// What the value written to a record's `string` field is, once the validator
 /// has read it ([`judge_text_write`]).
-pub(crate) enum TextSource<'r> {
+pub enum TextSource<'r> {
     /// A string literal, as the author wrote it between its quotes.
     Literal,
     /// The string field of the record named `record`.
@@ -54306,12 +54306,12 @@ pub(crate) enum TextSource<'r> {
 /// What a refusal of a write to a record's text field says v1 writes one from
 /// ([`judge_text_write`]): every route that lowers the write names the same
 /// sources.
-pub(crate) const TEXT_WRITE_SOURCES: &str = "v1 writes a record's text from a string literal, \
+pub const TEXT_WRITE_SOURCES: &str = "v1 writes a record's text from a string literal, \
      from the string field of a record, or from the present value of a record's \
      optional<string> field where a test proves it present";
 
 /// Why a value cannot be written to a record's `string` field.
-pub(crate) enum TextRefusal {
+pub enum TextRefusal {
     /// The expression does not parse.
     Unreadable(crate::forge::expr::Refusal),
     /// It is neither a string literal nor the text field of a record.
@@ -54364,7 +54364,7 @@ pub(crate) enum TextRefusal {
 /// parameter, local and foreach item of the body, and the element `xs[]` of
 /// each list of records the body reads at an index (SCE_FORGE.md §4.12), whose
 /// string field `xs[i].f` is the string field of a record as `r.f` is.
-pub(crate) fn judge_text_write<'r>(
+pub fn judge_text_write<'r>(
     rhs: &str,
     dest: &RecordField,
     record_of: &dyn Fn(&str) -> Option<&'r RecordImport>,
@@ -61155,20 +61155,17 @@ fn algorithm_call_target<'a>(
 /// value of an `<sce:assign>` to a list local
 /// (`<sce:assign target="xs" expr="Tail(given)"/>`): the callee, the list it
 /// returns, and each argument as written.
-pub(crate) struct WholeListCall<'i> {
-    pub(crate) imp: &'i ImportContext,
+pub struct WholeListCall<'i> {
+    pub imp: &'i ImportContext,
     pub(crate) returned: &'i crate::forge::types::ListParam,
-    pub(crate) args: Vec<String>,
+    pub args: Vec<String>,
 }
 
 /// The call the expression `expr` is, when it is, whole, a call of an imported
 /// algorithm that returns a list, on a backend that hands one from one
 /// algorithm to another ([`CalleeSlot::List`]); `None` for any other
 /// expression, which the assignment lowers as it lowers any value.
-pub(crate) fn whole_list_call<'i>(
-    expr: &str,
-    imports: &'i [ImportContext],
-) -> Option<WholeListCall<'i>> {
+pub fn whole_list_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<WholeListCall<'i>> {
     let written = expr.trim();
     let ast = expr::parse_to_ast(written).ok()?;
     let expr::ExprKind::Call { callee, args, .. } = &ast.kind else {
@@ -61211,7 +61208,7 @@ pub(crate) fn whole_list_call<'i>(
 /// and its bound at most the local's, so the list cannot pass the local's
 /// bound where it lands. A list of any other shape is refused where it is
 /// written.
-pub(crate) fn judge_whole_list_call(
+pub fn judge_whole_list_call(
     call: &WholeListCall<'_>,
     local: (&str, &AlgorithmValueType),
     type_ctx: &crate::forge::types::TypeCtx<'_>,
@@ -63485,7 +63482,7 @@ struct IndexedList<'a> {
 /// cannot type a name differently. Nothing here depends on the language:
 /// what a backend spells differently (a record member's identifier) is
 /// derived from [`AlgorithmTypes::records`] where it is rendered.
-pub(crate) struct AlgorithmTypes<'a> {
+pub struct AlgorithmTypes<'a> {
     /// Parameters, locals and byte foreach items, each a scalar.
     env: Vec<(String, SceType)>,
     /// Every parameter and local of `optional<T>` (docs/adr/0055), with the
@@ -63538,7 +63535,7 @@ pub(crate) struct AlgorithmTypes<'a> {
     element_items: Vec<(&'a str, &'a str)>,
     /// Every `record:<alias>` parameter and local — its name, the alias, and
     /// the event-schema import that types it (SCE_FORGE.md §4.12).
-    pub(crate) records: Vec<(&'a str, &'a str, &'a RecordImport)>,
+    pub records: Vec<(&'a str, &'a str, &'a RecordImport)>,
     /// Every `optional<record:<alias>>` parameter and local — its name, the
     /// alias, and the event-schema import that types it (docs/adr/0055, step 9).
     /// The fields of its present value are read as `<name>.value.<field>`, and
@@ -63803,7 +63800,7 @@ impl<'a> AlgorithmTypes<'a> {
     /// fault. This renderer used to refuse a duplicate parameter itself, as
     /// `generate/invalid-config` — a rendering-stage code, so `check` filed
     /// it as six backend gaps and exited 0 (measured 2026-09-21).
-    pub(crate) fn collect(
+    pub fn collect(
         m: &'a AlgorithmModel,
         imports: &'a [ImportContext],
     ) -> Result<Self, ForgeError> {
@@ -64647,7 +64644,7 @@ impl<'a> AlgorithmTypes<'a> {
     }
 
     /// The type context an expression of `m`'s body is lowered and judged in.
-    pub(crate) fn type_ctx(
+    pub fn type_ctx(
         &'a self,
         m: &'a AlgorithmModel,
         imports: &'a [ImportContext],

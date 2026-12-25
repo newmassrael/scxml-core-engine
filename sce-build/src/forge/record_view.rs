@@ -1598,12 +1598,12 @@ mod tests {
 
     /// The directory of the fixture a message type of each shape is read from.
     fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/codec_message")
+        Path::new(crate::PACKAGE_DIR).join("tests/fixtures/test_profile/codec_message")
     }
 
     /// The codecs of the forge conformance fixtures.
     fn resources() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+        Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources")
     }
 
     /// The record view of the codec `src` of `dir`, imported as `alias`.

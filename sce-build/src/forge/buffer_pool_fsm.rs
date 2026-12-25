@@ -1101,7 +1101,7 @@ mod tests {
     /// content, so an edit anywhere else in the spec does not move it.
     fn spec_transition_rows() -> Vec<(String, String, String)> {
         const OPENS: &str = "Transitions (allowed; everything else is a violation):";
-        let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let spec = std::path::Path::new(crate::PACKAGE_DIR)
             .join("../docs/spec/synth/rfc-sce-protocol-synthesis.md");
         let body = std::fs::read_to_string(&spec)
             .unwrap_or_else(|e| panic!("spec must be readable at {}: {e}", spec.display()));

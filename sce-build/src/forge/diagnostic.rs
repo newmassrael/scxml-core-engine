@@ -33348,7 +33348,7 @@ mod anchor_contract_tests {
     const CATALOG_END: &str = "<!-- END GENERATED: code catalog -->";
 
     fn error_contract_path() -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        std::path::PathBuf::from(crate::PACKAGE_DIR)
             .parent()
             .expect("sce-build's parent is the repo root")
             .join("SCE_ERROR_CONTRACT.md")

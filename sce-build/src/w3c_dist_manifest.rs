@@ -190,9 +190,9 @@ mod tests {
     use std::path::PathBuf;
 
     fn repo_root() -> PathBuf {
-        // CARGO_MANIFEST_DIR is sce-build/; the workspace root (where
+        // PACKAGE_DIR is sce-build/; the workspace root (where
         // tests/w3c_distributed_manifest.yaml lives) is its parent.
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(crate::PACKAGE_DIR)
             .parent()
             .expect("sce-build parent")
             .to_path_buf()

@@ -1072,7 +1072,7 @@ pub(crate) mod fixture {
 
         /// A codec of the fixtures every lane reads a text by.
         pub(crate) fn fixture(name: &str) -> Codec {
-            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel");
+            let dir = Path::new(crate::PACKAGE_DIR).join("tests/fixtures/static_datamodel");
             Codec::of(&dir, name)
         }
 
@@ -1169,7 +1169,7 @@ mod tests {
         let walker = codec.walker();
         let path = format!(
             "{}/tests/fixtures/static_datamodel/scenarios/static_lift_version.json",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let scenario: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}")),

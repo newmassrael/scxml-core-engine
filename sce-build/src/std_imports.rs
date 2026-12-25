@@ -512,8 +512,8 @@ mod tests {
             "transform",
             "validator",
         ];
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tools/codegen/templates/forge/go");
+        let dir =
+            std::path::Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates/forge/go");
         let mut reading = Vec::new();
         for entry in std::fs::read_dir(&dir).expect("read the Go forge templates") {
             let path = entry.expect("read a directory entry").path();

@@ -3801,7 +3801,7 @@ mod tests {
     fn every_stage_of_a_flat_module_is_an_operator() {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/door.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut seam = SCXMLParser::new()
             .parse_file(&path)
@@ -3871,7 +3871,7 @@ mod tests {
     fn a_state_that_calls_a_seam_is_called_once_its_macrostep_is_done() {
         let path = format!(
             "{}/tests/fixtures/formal_seam_call/door.scxml",
-            env!("CARGO_MANIFEST_DIR")
+            crate::PACKAGE_DIR
         );
         let mut model = SCXMLParser::new()
             .parse_file(&path)

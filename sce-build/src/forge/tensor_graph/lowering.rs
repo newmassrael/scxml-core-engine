@@ -2816,7 +2816,7 @@ mod tests {
     /// The graph `name` of the numerical harness, and the constants its check
     /// built.
     fn graph(name: &str) -> (TensorGraphModel, Constants) {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let text = std::fs::read_to_string(dir.join(format!("{name}.scxml"))).expect("reads");
         graph_of(name, &text)
     }
@@ -2824,7 +2824,7 @@ mod tests {
     /// The graph `name` the document `text` writes, and the constants its
     /// check built.
     fn graph_of(name: &str, text: &str) -> (TensorGraphModel, Constants) {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let label = format!("{name}.scxml");
         let parsed = crate::forge::parser::parse_forge_with_imports(
             text,

@@ -511,11 +511,11 @@ mod tests {
     /// The main test component of the test profile's fixtures: a statechart
     /// read through the statechart's pipeline.
     fn job_tester() -> SCXMLModel {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/test_profile/job_tester.scxml"
+        let path = format!(
+            "{}/tests/fixtures/test_profile/job_tester.scxml",
+            crate::PACKAGE_DIR
         );
-        SCXMLParser::new().parse_file(path).expect("parses")
+        SCXMLParser::new().parse_file(&path).expect("parses")
     }
 
     fn drawn(model: &SCXMLModel) -> DiagramDocument {

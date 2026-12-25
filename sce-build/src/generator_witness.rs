@@ -429,7 +429,7 @@ pub(crate) fn hash_btreemap(entries: &BTreeMap<PathBuf, [u8; 32]>) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-pub(crate) fn hex_encode(bytes: &[u8; 32]) -> String {
+pub fn hex_encode(bytes: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for &b in bytes {
@@ -749,7 +749,7 @@ mod tests {
     /// never runs.
     #[test]
     fn this_repository_yields_a_digest() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
         let digest = digest_hex(&root).expect("the workspace this crate lives in is the witness");
         assert_eq!(digest.len(), 64, "digest is not a sha256 hex string");
         assert_ne!(digest, DIGEST_UNAVAILABLE);

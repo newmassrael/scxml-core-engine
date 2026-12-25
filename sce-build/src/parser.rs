@@ -11024,7 +11024,7 @@ fn serialize_node_inner(node: &roxmltree::Node, inherited: &[Binding<'_>], c14n:
 /// Character data as canonical XML writes it: `&`, `<` and `>` escaped, and
 /// a carriage return as a reference, since a literal one does not survive
 /// being read back.
-pub(crate) fn escape_xml_text(text: &str) -> String {
+pub fn escape_xml_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -11041,7 +11041,7 @@ pub(crate) fn escape_xml_text(text: &str) -> String {
 /// An attribute value as canonical XML writes it between double quotes:
 /// `&`, `<` and `"` escaped, and the whitespace a reader would otherwise
 /// normalise to a space written as references.
-pub(crate) fn escape_xml_attribute(value: &str) -> String {
+pub fn escape_xml_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
@@ -12042,10 +12042,7 @@ mod tests {
     /// channels that schedule from `delay_us`, so it is held to them too.
     #[test]
     fn a_static_delay_is_read_as_the_one_css2_time() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/durations/css2_time.json"
-        );
+        let path = format!("{}/../tests/durations/css2_time.json", crate::PACKAGE_DIR);
         let table: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(path).expect("the shared duration table"),
         )

@@ -30,7 +30,7 @@ fn document_scope(model: &SCXMLModel) -> Arc<DocumentScope> {
 }
 
 /// Create a minijinja Environment with Python Jinja2 compatibility enabled.
-pub(crate) fn new_env<'a>() -> Environment<'a> {
+pub fn new_env<'a>() -> Environment<'a> {
     let mut env = shared_env();
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
@@ -5693,7 +5693,7 @@ fn cpp_namespace_segment(prefix: Option<&str>) -> String {
 /// of what it declares and not by its path, so the same header written into two
 /// output directories is one definition where both are included
 /// (docs/adr/0236, D1).
-pub(crate) fn cpp_include_guard(namespace: &str, part: &str) -> String {
+pub fn cpp_include_guard(namespace: &str, part: &str) -> String {
     let stem: Vec<String> = namespace
         .split("::")
         .filter(|segment| !segment.is_empty())
@@ -12203,7 +12203,7 @@ mod tests {
                 .partition_parallel_roles
                 .insert("root".to_string(), role);
         }
-        let template_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let template_dir = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("workspace root")
             .join("tools")
@@ -12256,7 +12256,7 @@ mod tests {
                 .partition_barrier_timeouts
                 .insert("root".to_string(), ms);
         }
-        let template_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let template_dir = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("workspace root")
             .join("tools")
@@ -12487,7 +12487,7 @@ mod tests {
         model
             .partition_barrier_timeouts
             .insert("root".to_string(), 1000);
-        let template_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let template_dir = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("workspace root")
             .join("tools")
@@ -12546,7 +12546,7 @@ mod tests {
                     .insert("root".to_string(), crate::model::PartitionRole::Root);
             }
             model.machine_liveliness_opt_in = true;
-            let template_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            let template_dir = Path::new(crate::PACKAGE_DIR)
                 .parent()
                 .expect("workspace root")
                 .join("tools")
@@ -12668,7 +12668,7 @@ mod tests {
             "fixture precondition: a static-literal param must not pull in the script \
              engine, or the branch under test is not the one being rendered"
         );
-        let template_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let template_dir = Path::new(crate::PACKAGE_DIR)
             .parent()
             .expect("workspace root")
             .join("tools")

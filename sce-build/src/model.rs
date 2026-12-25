@@ -8053,7 +8053,7 @@ mod model_attribute_names {
     const KNOWN_MISSING: &[&str] = &["scxml_author"];
 
     fn templates_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates")
+        Path::new(crate::PACKAGE_DIR).join("../tools/codegen/templates")
     }
 
     /// Every name a template may legitimately read off a model object.
@@ -8138,7 +8138,7 @@ mod model_attribute_names {
     /// only one a template can read. This is also why `schema_for!` had it right
     /// on its own: schemars follows the same renames.
     fn source_names() -> BTreeSet<String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model.rs");
+        let path = Path::new(crate::PACKAGE_DIR).join("src/model.rs");
         let src = std::fs::read_to_string(&path).expect("this file is readable");
         let mut names = BTreeSet::new();
         let mut pending_rename: Option<String> = None;
@@ -8825,7 +8825,7 @@ mod child_duties {
     /// children: the shared duty fixture and [`QUIET`].
     fn parse(invoke: &str) -> SCXMLModel {
         let dir = tempfile::tempdir().expect("tempdir");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let fixture = Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_host_duty.scxml");
         std::fs::copy(&fixture, dir.path().join("static_host_duty.scxml"))
             .expect("copy the duty fixture");
@@ -8897,7 +8897,7 @@ mod child_duties {
     #[test]
     fn a_child_whose_stem_holds_a_hyphen_is_read_from_the_file_src_names() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let fixture = Path::new(crate::PACKAGE_DIR)
             .join("tests/fixtures/static_datamodel/static_host_duty.scxml");
         std::fs::copy(&fixture, dir.path().join("host-duty.scxml"))
             .expect("copy the duty fixture under a hyphenated stem");

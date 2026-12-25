@@ -939,7 +939,7 @@ mod tests {
     /// reading a line, so this asserts it walked a plausible tree
     /// rather than trusting that it did.
     fn crate_sources() -> Vec<PathBuf> {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = PathBuf::from(crate::PACKAGE_DIR);
         let mut out = Vec::new();
         let mut stack = vec![root.join("src"), root.join("tests")];
         while let Some(dir) = stack.pop() {

@@ -224,7 +224,7 @@ mod tests {
     /// keys only a codec whose read reaches a chain.
     #[test]
     fn the_arms_of_the_declaration_are_grouped_by_what_they_read() {
-        let declare = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let declare = std::path::Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/resources/codec_zenoh_declare.scxml");
         let sites = crate::forge::body_reads::BodyReadSites::of_documents(
             &[declare.display().to_string()],

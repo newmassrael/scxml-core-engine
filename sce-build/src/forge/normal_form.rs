@@ -18,7 +18,7 @@ use crate::forge::expr::rust_tree::{RustExpr, RustStmt};
 
 /// A normal form of a text, or a test of one, a document calls by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum NormalForm {
+pub enum NormalForm {
     /// `nfc(t)`: the NFC of `t`, a text.
     Nfc,
     /// `is_nfc(t)`: whether `t` is in NFC.
@@ -42,13 +42,13 @@ impl NormalForm {
     ];
 
     /// The one a document calls `name`.
-    pub(crate) fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|form| form.name() == name)
     }
 
     /// The name a document calls it by, which is also the function of `sce-rust-regexp` that
     /// computes it.
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             NormalForm::Nfc => "nfc",
             NormalForm::IsNfc => "is_nfc",
@@ -71,7 +71,7 @@ impl NormalForm {
     }
 
     /// Whether it answers a text, as a normal form does, and not a `bool`, as a test does.
-    pub(crate) fn answers_text(self) -> bool {
+    pub fn answers_text(self) -> bool {
         self.growth().is_some()
     }
 
@@ -79,7 +79,7 @@ impl NormalForm {
     /// calls ([`rust_call`]) over the same pinned Unicode data: the one computation of it the build
     /// knows, which the model of a document reads as a table of the texts it is applied to
     /// (docs/adr/0156, D17, amended 2026-12-09).
-    pub(crate) fn of(self, text: &str) -> Formed {
+    pub fn of(self, text: &str) -> Formed {
         match self {
             NormalForm::Nfc => written(text, sce_rust_regexp::nfc::<String>),
             NormalForm::Nfkc => written(text, sce_rust_regexp::nfkc::<String>),
@@ -119,7 +119,7 @@ fn written(text: &str, write: impl FnOnce(&str, &mut String) -> std::fmt::Result
 
 /// What a normal form or a test answers of one text ([`NormalForm::of`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Formed {
+pub enum Formed {
     /// The text a normal form answers.
     Text(String),
     /// What a test answers.

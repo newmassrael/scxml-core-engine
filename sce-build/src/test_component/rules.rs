@@ -2119,7 +2119,7 @@ mod tests {
     /// if `redirected` reads a union in a scope other than its record's.
     #[test]
     fn a_redirect_through_a_list_of_unions_reaches_the_part_the_template_proves() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ttcn3_export");
+        let dir = Path::new(crate::PACKAGE_DIR).join("tests/fixtures/ttcn3_export");
         let import = crate::forge::parser::parse_imports_only(
             "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
              xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\">\

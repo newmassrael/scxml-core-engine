@@ -822,7 +822,7 @@ mod tests {
     #[test]
     fn all_real_fixtures_validate() {
         let schema = schema();
-        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let resources = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
         let mut failures = Vec::new();
         for entry in std::fs::read_dir(&resources).expect("resources dir") {
             let entry = entry.unwrap();
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn all_statechart_fixtures_validate() {
         let schema = schema();
-        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources");
+        let resources = Path::new(crate::PACKAGE_DIR).join("../resources");
         assert!(
             resources.exists(),
             "statechart resources dir missing: {}",
