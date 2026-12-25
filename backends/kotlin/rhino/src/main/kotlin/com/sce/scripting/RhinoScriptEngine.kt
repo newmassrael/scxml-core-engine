@@ -14,7 +14,9 @@ import com.sce.runtime.ScriptEngineException
 import com.sce.runtime.ScxmlScriptEngine
 import com.sce.runtime.SetCurrentEventArgs
 import com.sce.runtime.strictEcmascriptAssignment
+import org.mozilla.javascript.Callable
 import org.mozilla.javascript.Context
+import org.mozilla.javascript.LambdaFunction
 import org.mozilla.javascript.RhinoException
 import org.mozilla.javascript.ScriptRuntime
 import org.mozilla.javascript.ScriptableObject
@@ -29,6 +31,12 @@ import org.w3c.dom.Node
  * Each session gets its own Rhino scope (variable isolation).
  * Thread safety: one session is accessed from one coroutine (microstep loop),
  * but Rhino Context is thread-local, so we enter/exit per call.
+ *
+ * A script that spends its thread's stack is an evaluation that failed, wherever
+ * one is evaluated here: the JVM's `StackOverflowError` is a
+ * [ScriptEngineException], which a machine answers with `error.execution`. No
+ * other `Error` is: an `OutOfMemoryError` is the process's and not the script's,
+ * and any other a defect no document should answer for (docs/adr/0246, D4).
  *
  * Used for W3C SCXML conformance tests on JVM.
  * For AOSP/AAOS production, replace with QuickJS via JNI/NDK.
@@ -55,10 +63,37 @@ class RhinoScriptEngine : ScxmlScriptEngine {
             cx.optimizationLevel = -1  // Interpreted mode (safe for Android compatibility)
             val scope = SessionScope()
             cx.initStandardObjects(scope)
+            boundJsonParse(scope)
             sessions[sessionId] = Session(scope)
         } finally {
             Context.exit()
         }
+    }
+
+    /**
+     * Put a `JSON.parse` that reads to [Json.MAX_DEPTH] in place of Rhino's in
+     * [scope], before any script of a document sees it (docs/adr/0246, D1).
+     *
+     * Rhino's own reader calls itself once per container and asks nothing of the
+     * stack. A text past the bound is JSON, so it is refused with a `RangeError`
+     * and not the `SyntaxError` of a text that is none; every other text, and
+     * the reviver, go to Rhino's.
+     */
+    private fun boundJsonParse(scope: ScriptableObject) {
+        val json = ScriptableObject.getProperty(scope, "JSON") as ScriptableObject
+        val parse = ScriptableObject.getProperty(json, "parse") as Callable
+        val bounded = LambdaFunction(scope, "parse", 2) { cx, callScope, thisObj, args ->
+            // Once, since `ToString` of an object runs a script of the author's.
+            val text = ScriptRuntime.toString(args, 0)
+            if (Json.nestsTooDeep(text)) {
+                throw ScriptRuntime.rangeError(
+                    "JSON.parse: the text is nested deeper than the ${Json.MAX_DEPTH} levels a JSON text is read to"
+                )
+            }
+            parse.call(cx, callScope, thisObj, arrayOf(text, args.getOrElse(1) { Undefined.instance }))
+        }
+        // The attributes ECMA-262 gives a property of `JSON`.
+        json.defineProperty("parse", bounded, ScriptableObject.DONTENUM)
     }
 
     override fun destroySession(sessionId: String) {
@@ -119,6 +154,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
             return toBoolean(result)
         } catch (e: Exception) {
             throw ScriptEngineException("Guard evaluation failed: '$expr'", e)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
+            throw ScriptEngineException("Guard evaluation failed: '$expr'", e)
         } finally {
             Context.exit()
         }
@@ -135,6 +173,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
             return unwrap(result)
         } catch (e: Exception) {
             throw ScriptEngineException("Expression evaluation failed: '$expr'", e)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
+            throw ScriptEngineException("Expression evaluation failed: '$expr'", e)
         } finally {
             Context.exit()
         }
@@ -150,6 +191,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
             cx.evaluateString(session.scope, script, "script", 1, null)
         } catch (e: Exception) {
             throw ScriptEngineException("Script execution failed", e)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
+            throw ScriptEngineException("Script execution failed", e)
         } finally {
             Context.exit()
         }
@@ -164,6 +208,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
         } catch (e: RhinoException) {
             // The name is the document's (`<data id>`), so it may be a system
             // variable's, which the scope refuses (§scxml-5.10).
+            throw ScriptEngineException("Cannot set '$name'", e)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
             throw ScriptEngineException("Cannot set '$name'", e)
         } finally {
             Context.exit()
@@ -199,6 +246,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
         try {
             val result = ScriptableObject.getProperty(session.scope, name)
             return unwrap(result)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
+            throw ScriptEngineException("Cannot read '$name'", e)
         } finally {
             Context.exit()
         }
@@ -238,6 +288,9 @@ class RhinoScriptEngine : ScxmlScriptEngine {
         } catch (e: ScriptEngineException) {
             throw e
         } catch (e: Exception) {
+            throw ScriptEngineException("Assignment failed: $location = $expr", e)
+        } catch (e: StackOverflowError) {
+            // The script's own depth (docs/adr/0246, D4), and no other `Error`.
             throw ScriptEngineException("Assignment failed: $location = $expr", e)
         } finally {
             Context.exit()
@@ -328,30 +381,28 @@ class RhinoScriptEngine : ScxmlScriptEngine {
             cx.optimizationLevel = -1
 
             // Evaluate array expression
-            val arrayResult = cx.evaluateString(session.scope, array, "foreach-array", 1, null)
+            val (arrayObj, length) = foreachStep(array) {
+                val arrayResult = cx.evaluateString(session.scope, array, "foreach-array", 1, null)
 
-            // W3C SCXML 4.6: array must be iterable (NativeArray or have length)
-            val length: Int
-            val arrayObj: Scriptable
-            if (arrayResult is Scriptable) {
-                arrayObj = arrayResult
-                val lenProp = ScriptableObject.getProperty(arrayObj, "length")
-                length = when (lenProp) {
-                    is Number -> lenProp.toInt()
-                    else -> throw ScriptEngineException("Foreach array has no length: $array")
+                // W3C SCXML 4.6: array must be iterable (NativeArray or have length)
+                if (arrayResult !is Scriptable) {
+                    throw ScriptEngineException("Foreach expression is not an array: $array")
                 }
-            } else {
-                throw ScriptEngineException("Foreach expression is not an array: $array")
+                val count = ScriptableObject.getProperty(arrayResult, "length") as? Number
+                    ?: throw ScriptEngineException("Foreach array has no length: $array")
+                Pair<Scriptable, Int>(arrayResult, count.toInt())
             }
 
             for (i in 0 until length) {
-                // Set item variable
-                val element = ScriptableObject.getProperty(arrayObj, i)
-                ScriptableObject.putProperty(session.scope, item, element)
+                foreachStep(array) {
+                    // Set item variable
+                    val element = ScriptableObject.getProperty(arrayObj, i)
+                    ScriptableObject.putProperty(session.scope, item, element)
 
-                // Set index variable (if specified)
-                if (index.isNotEmpty()) {
-                    ScriptableObject.putProperty(session.scope, index, i)
+                    // Set index variable (if specified)
+                    if (index.isNotEmpty()) {
+                        ScriptableObject.putProperty(session.scope, index, i)
+                    }
                 }
 
                 // Execute body actions
@@ -368,6 +419,17 @@ class RhinoScriptEngine : ScxmlScriptEngine {
         } finally {
             Context.exit()
         }
+    }
+
+    /**
+     * What the engine does itself of a `<foreach>` over [array], a stack overflow
+     * the failure of it. Its body is not: that is the machine's code, whose
+     * stack overflow is no evaluation of the array (docs/adr/0246, D4).
+     */
+    private inline fun <T> foreachStep(array: String, step: () -> T): T = try {
+        step()
+    } catch (e: StackOverflowError) {
+        throw ScriptEngineException("Foreach execution failed for array: $array", e)
     }
 
     /**
@@ -445,6 +507,10 @@ class RhinoScriptEngine : ScxmlScriptEngine {
         } catch (_: Exception) {
             ScriptableObject.deleteProperty(scope, "__sce_tmp_data__")
             // Not valid JSON — fall through
+        } catch (_: StackOverflowError) {
+            // A `JSON.parse` the document put in place of the session's spent
+            // the stack, and answered nothing: read as text, like one that throws.
+            ScriptableObject.deleteProperty(scope, "__sce_tmp_data__")
         }
 
         // Step 3: Space normalization (C++ parseEventData fallback)

@@ -14,6 +14,7 @@
 
 package com.sce.runtime
 
+import com.sce.scripting.RhinoScriptEngine
 import com.sce.scripting.quickjs.QuickJSScriptEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,6 +25,9 @@ class AValueLeavesItsEngineToABoundTest {
 
     @Test
     fun `a value leaves QuickJS to the bound`() = leavesToTheBound(QuickJSScriptEngine())
+
+    @Test
+    fun `a value leaves Rhino to the bound`() = leavesToTheBound(RhinoScriptEngine())
 
     /** Values a script nests to the bound and past it, by arrays and by objects, and one that holds itself. */
     private fun leavesToTheBound(engine: ScxmlScriptEngine) {

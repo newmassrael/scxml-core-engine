@@ -7,18 +7,21 @@
 // Every reader of JSON of every runtime stops at 64 containers. An engine that
 // runs the author's ECMAScript brings a `JSON.parse` of its own, which stopped at
 // none: a text of nothing but brackets, which a document hands it with one
-// `<script>`, ended the JVM. The expectations are the shared table's
+// `<script>`, ended the JVM on QuickJS and was a `StackOverflowError` on Rhino,
+// which no `catch (e: Exception)` of a machine holds. The expectations are the shared table's
 // (tests/ecmascript/json_text_depth.json), which the C++ engine reads too.
 
 package com.sce.ecmascript
 
 import com.sce.runtime.ScriptEngineException
 import com.sce.runtime.ScxmlScriptEngine
+import com.sce.scripting.RhinoScriptEngine
 import com.sce.scripting.quickjs.QuickJSScriptEngine
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -40,6 +43,9 @@ class AScriptReadsJsonToTheBoundTest {
 
     @Test
     fun quickJsReadsJsonToTheBound() = measure("QuickJS", QuickJSScriptEngine())
+
+    @Test
+    fun rhinoReadsJsonToTheBound() = measure("Rhino", RhinoScriptEngine())
 
     /**
      * QuickJS counts the stack a call spends and refuses the call past an
@@ -68,6 +74,70 @@ class AScriptReadsJsonToTheBoundTest {
             assertEquals(42L, engine.evaluateExpr("recursion", "40 + 2"), "the session goes on")
         } finally {
             engine.destroySession("recursion")
+        }
+    }
+
+    /**
+     * Rhino spends the thread's stack where a script calls itself through a
+     * function of the library, and the JVM says so with an `Error`. Wherever the
+     * engine evaluates or converts, that is an evaluation that failed; red where
+     * one of them lets the `StackOverflowError` out, through a machine in the
+     * middle of its macrostep.
+     */
+    @Test
+    fun aRecursionPastTheStackOfItsThreadIsAFailedEvaluationOnRhino() {
+        val engine = RhinoScriptEngine()
+        val sid = "recursion"
+        engine.createSession(sid)
+        try {
+            engine.executeScript(
+                sid,
+                "function deeper() { return [1].map(deeper); } var held = 1;" +
+                    "Object.defineProperty(this, 'read', { get: deeper });" +
+                    "var walked = { get length() { return deeper(); } };",
+            )
+            var deep: Any = listOf<Any>()
+            repeat(200_000) { deep = listOf(deep) }
+            val evaluations = mapOf<String, () -> Any?>(
+                "a condition" to { engine.evaluateCondition(sid, "deeper()") },
+                "an expression" to { engine.evaluateExpr(sid, "deeper()") },
+                "a script" to { engine.executeScript(sid, "deeper();") },
+                "an assignment" to { engine.assign(sid, "held", "deeper()") },
+                "a variable read" to { engine.getVariable(sid, "read") },
+                "a variable written" to { engine.setVariable(sid, "held", deep) },
+                "the array of a <foreach>" to { engine.executeForeach(sid, "deeper()", "item", "") {} },
+                "its length" to { engine.executeForeach(sid, "walked", "item", "") {} },
+            )
+            for ((what, evaluate) in evaluations) {
+                assertFailsWith<ScriptEngineException>(what) { evaluate() }
+            }
+            assertEquals(1.0, (engine.evaluateExpr(sid, "held") as Number).toDouble(), "the session goes on")
+        } finally {
+            engine.destroySession(sid)
+        }
+    }
+
+    /**
+     * What is not the script's is not answered as a failure of it: an
+     * `OutOfMemoryError` is the process's, and the body of a `<foreach>` is the
+     * machine's own code. Red if the engine catches every `Error`, or the stack
+     * overflow of the whole loop.
+     */
+    @Test
+    fun anErrorThatIsNotTheScriptsIsLetThroughByRhino() {
+        val engine = RhinoScriptEngine()
+        val sid = "not_the_scripts"
+        engine.createSession(sid)
+        try {
+            engine.setStateQueryCallback(sid) { throw OutOfMemoryError("as the JVM raises it") }
+            assertFailsWith<OutOfMemoryError> { engine.evaluateCondition(sid, "In('s')") }
+            assertFailsWith<OutOfMemoryError> { engine.evaluateExpr(sid, "In('s')") }
+            assertFailsWith<OutOfMemoryError> { engine.executeScript(sid, "In('s');") }
+            assertFailsWith<StackOverflowError> {
+                engine.executeForeach(sid, "[1]", "item", "") { throw StackOverflowError("the machine's") }
+            }
+        } finally {
+            engine.destroySession(sid)
         }
     }
 
