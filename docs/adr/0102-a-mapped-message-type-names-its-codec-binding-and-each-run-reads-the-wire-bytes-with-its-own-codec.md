@@ -1026,6 +1026,11 @@ that says the flag is refused, whether or not the two agree, and so is one that 
 the flag: either would give one frame two values, and a template that matches one would not match the other. The refusal
 is the door's, a codec failure (§2.3), and its message names the rule in the types that have such a flag alone.
 
+**The words of a refusal.** A template, a value redirect, and an expression of a branch's content that name an element
+the encoding derives are refused as ones that name no field are, by the codes they had (`test-profile/record-fields`,
+`test-profile/message-read`, `expression/unknown-member`). The message now says what the element is derived from, or
+that the codec's holder writes it. A template written before this amendment that names such a flag drops the line.
+
 **What this leaves.** A length or a count that is a field of its own, not gated, whose content is gated is stated by the
 value where the content is absent (docs/adr/0058 §1), and the view holds no field for it, so a frame that states one
 other than zero beside no content is not told from one that states zero. The rule above is the one that decides it; it is

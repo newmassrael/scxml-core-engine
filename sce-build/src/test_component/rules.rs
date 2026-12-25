@@ -1585,11 +1585,20 @@ fn redirected(
                 let record = scope.records.get(alias).ok_or_else(|| {
                     format!("{at} is of a record no import of the template reads")
                 })?;
-                let (_, field) = record
-                    .fields
-                    .iter()
-                    .find(|(id, _)| id == name)
-                    .ok_or_else(|| format!("{at}, a {}, has no field '{name}'", record.name))?;
+                let (_, field) =
+                    record
+                        .fields
+                        .iter()
+                        .find(|(id, _)| id == name)
+                        .ok_or_else(|| {
+                            format!(
+                                "{at}, a {}, has no field '{name}'{}",
+                                record.name,
+                                crate::forge::record_view::left_out(record, name)
+                                    .map(|why| format!(", since {why}"))
+                                    .unwrap_or_default()
+                            )
+                        })?;
                 matcher = matcher.and_then(|m| match &m.form {
                     TestMatcherForm::RecordMatch { fields } => fields
                         .iter()

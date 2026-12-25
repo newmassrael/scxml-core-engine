@@ -617,19 +617,13 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
     }
 }
 
-/// The fields of the record the place `at` holds, by id; `None` for a value
-/// that is no record, or whose record the scope does not resolve.
-pub fn record_fields(base: Option<&TypeScope>, at: &Place) -> Option<Vec<String>> {
+/// The record the place `at` holds; `None` for a value that is no record, or
+/// whose record the scope does not resolve.
+pub fn record_of<'s>(base: Option<&'s TypeScope>, at: &Place) -> Option<&'s ScopedRecord> {
     let ValueType::Record { alias } = &at.ty else {
         return None;
     };
-    Some(
-        record_at(base, at, alias)?
-            .fields
-            .iter()
-            .map(|(id, _)| id.clone())
-            .collect(),
-    )
+    record_at(base, at, alias)
 }
 
 /// Whether a field of the record the place `at` holds holds a text
@@ -648,10 +642,7 @@ pub fn record_holds_text(base: Option<&TypeScope>, at: &Place) -> bool {
 /// ([`ScopedRecord::identity`]); `None` for a value that is no record, or
 /// whose record the scope does not resolve.
 pub fn record_identity<'s>(base: Option<&'s TypeScope>, at: &Place) -> Option<&'s str> {
-    let ValueType::Record { alias } = &at.ty else {
-        return None;
-    };
-    Some(record_at(base, at, alias)?.identity.as_str())
+    Some(record_of(base, at)?.identity.as_str())
 }
 
 /// The scope a `sce-static` statechart's types are read in: each record and

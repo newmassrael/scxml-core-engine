@@ -9480,11 +9480,12 @@ codec reads or writes does.
   `<sce:variant-dispatch flag="<carrier>.<flag>"/>` whose flag is outside the tag of the codec's own variant. Its record
   view loses the field `<carrier>_<flag>`, since the arm the body holds says it. **A template, a value redirect or
   an expression that names the field drops it.** A document that keeps it is refused as one that names no field is
-  (`test-profile/record-fields`, `test-profile/message-read`, `expression/unknown-member`). The octets on the wire
-  do not change: the encode wrote the arm's bits before, whatever the field said, so a template whose two statements
-  agreed sends the frame it sent. One whose two statements disagreed sent the arm's bits, and now says so. A codec whose
-  carrier is a variable-length integer had no record view before the section "A flag names a bit a frame holds, and a
-  variable-length carrier is held by its flags", and has this one from the start.
+  (`test-profile/record-fields`, `test-profile/message-read`, `expression/unknown-member`), and the message says that
+  the encoding derives it and from what. The octets on the wire do not change: the encode wrote the arm's bits before,
+  whatever the field said, so a template whose two statements agreed sends the frame it sent. One whose two statements
+  disagreed sent the arm's bits, and now says so. A codec whose carrier is a variable-length integer had no record view
+  before the section "A flag names a bit a frame holds, and a variable-length carrier is held by its flags", and has
+  this one from the start.
 - **A codec with a flag that only gated content, or only some of its arms, derive.** Its record view holds the field
   `<carrier>_<flag>` as an optional one: `Option` in the Rust record, `optional` in the types module. It is present where
   the value holds nothing that says the flag, and absent everywhere else. A template of such a value names it with a
@@ -9505,3 +9506,5 @@ codec reads or writes does.
 - **A Rust caller of `codec_roles::classify_with`** no longer passes a list of import contexts: the dispatch of an
   import is read through `InputImports::declared`, which an implementation of the trait answers with the flag binds the
   trait's `flag_binds` answered before.
+- **A Rust caller that takes `ExprError::UnknownMember` apart** finds a field `left_out` in it, the reason the message
+  gives; its code, its candidates and its id are what they were.

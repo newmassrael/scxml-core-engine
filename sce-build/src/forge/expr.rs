@@ -1134,6 +1134,7 @@ fn lower_build_limits(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
                     record: format!("{}.{}", BUILD_LIMITS.0, BUILD_LIMITS.1),
                     member: name,
                     declared,
+                    left_out: None,
                 }
                 .at(expr.span.clone()))
             }
@@ -3049,6 +3050,7 @@ fn reject_unproven_union_reads(
                         record: place_path(object).unwrap_or_default(),
                         member: property.clone(),
                         declared,
+                        left_out: None,
                     }
                     .at(expr.span.clone()));
                 }
@@ -12190,14 +12192,18 @@ fn reject_undeclared_member(
                 Ok(())
             }
             crate::forge::value_type::ValueType::Record { .. } => {
-                match crate::forge::value_path::record_fields(ctx.value_scope, &place) {
-                    Some(fields) if fields.iter().any(|field| field == member) => Ok(()),
-                    Some(mut declared) => {
+                match crate::forge::value_path::record_of(ctx.value_scope, &place) {
+                    Some(record) if record.fields.iter().any(|(id, _)| id == member) => Ok(()),
+                    Some(record) => {
+                        let mut declared: Vec<String> =
+                            record.fields.iter().map(|(id, _)| id.clone()).collect();
                         declared.sort_unstable();
                         Err(ExprError::UnknownMember {
                             record: base,
                             member: member.to_string(),
                             declared,
+                            left_out: crate::forge::record_view::left_out(record, member)
+                                .map(String::into_boxed_str),
                         })
                     }
                     // A record whose schema the build did not read: nothing
@@ -12220,6 +12226,7 @@ fn reject_undeclared_member(
                                 record: base,
                                 member: member.to_string(),
                                 declared,
+                                left_out: None,
                             })
                         }
                     }
@@ -12265,6 +12272,7 @@ fn reject_undeclared_member(
             record: base,
             member: member.to_string(),
             declared: declared.into_iter().map(str::to_string).collect(),
+            left_out: None,
         });
     }
     Err(ExprError::MemberOfNonRecord {
@@ -25035,7 +25043,7 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                ExprError::UnknownMember { record, member, declared }
+                ExprError::UnknownMember { record, member, declared, .. }
                     if record == "frame" && member == "msg_idd" && declared == &["encode", "msg_id"]
             ),
             "{err:?}"
@@ -25058,7 +25066,7 @@ mod tests {
         assert!(
             matches!(
                 &refusal.error,
-                ExprError::UnknownMember { record, member, declared }
+                ExprError::UnknownMember { record, member, declared, .. }
                     if record == "frame" && member == "msg_idd" && declared == &["encode", "msg_id"]
             ),
             "{:?}",

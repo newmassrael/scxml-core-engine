@@ -994,6 +994,116 @@ fn a_value_redirect_stores_a_part_of_the_record_view_of_a_codec() {
     assert_eq!(err.location.line, Some(5), "{err:?}");
 }
 
+/// docs/adr/0102, amendment of 2026-12-25: a template, a value redirect, and an
+/// expression of a branch's content that name an element the encoding derives
+/// are refused as ones that name no field are, by the code each rule has, and
+/// the message says what the element is derived from; one that names no element
+/// of the codec is refused without a reason.
+#[test]
+fn a_refusal_of_a_derived_element_s_name_says_what_derives_it() {
+    let whole = r#"<sce:any-value field="header_ext_id"/><sce:any-value field="header_m"/>
+    <sce:any-value field="header_z"/><sce:any-value field="body"/>"#;
+    let from_the_arm = "the encoding derives the flag 'header.enc' of the codec \
+                        'codec_message_tagged' from the dispatch of 'body' (<sce:variant-dispatch>)";
+    if let Err(err) = template_over(
+        "tagged",
+        "Tagged",
+        &format!("<sce:record-match>{whole}</sce:record-match>"),
+    ) {
+        panic!("the template over the tagged value is refused: {err:?}");
+    }
+    for (codec, alias, name, why) in [
+        ("tagged", "Tagged", "header_enc", Some(from_the_arm)),
+        (
+            "frame",
+            "Frame",
+            "kind",
+            Some(
+                "the encoding derives the field 'kind' of the codec 'codec_message_frame' from \
+                 the tag of the codec's variant",
+            ),
+        ),
+        ("tagged", "Tagged", "header_missing", None),
+    ] {
+        let err = template_over(
+            codec,
+            alias,
+            &format!(r#"<sce:record-match><sce:any-value field="{name}"/></sce:record-match>"#),
+        )
+        .expect_err("no field of the view");
+        let diagnostic = &err.error.to_diagnostics()[0];
+        assert_eq!(diagnostic.code, DiagnosticCode::TestProfileRecordFields);
+        let said = format!(
+            "does not declare{} (declared: ",
+            match why {
+                Some(why) => format!(", since {why}"),
+                None => String::new(),
+            }
+        );
+        assert!(diagnostic.message.contains(&said), "{}", diagnostic.message);
+    }
+
+    // An extension of a call is an entry of a chain that writes its flag Z.
+    let err = template_over(
+        "call",
+        "Call",
+        r#"<sce:record-match>
+    <sce:any-value field="serial"/><sce:any-value field="key"/>
+    <sce:list-match field="exts"><sce:record-match>
+      <sce:any-value field="header_z"/>
+    </sce:record-match></sce:list-match>
+  </sce:record-match>"#,
+    )
+    .expect_err("the chain writes Z");
+    let message = &err.error.to_diagnostics()[0].message;
+    assert!(
+        message.contains(
+            "since the codec that holds a 'codec_message_ext' writes its flag 'header.Z'"
+        ),
+        "{message}"
+    );
+
+    let dir = beside_the_fixtures();
+    for (redirect, content, code) in [
+        (
+            "ext := header_enc",
+            "",
+            DiagnosticCode::TestProfileMessageRead,
+        ),
+        (
+            "",
+            r#"<assign location="ext" expr="_event.data.header_enc"/>"#,
+            DiagnosticCode::ExpressionUnknownMember,
+        ),
+        (
+            "",
+            r#"<if cond="_event.data.header_enc === 1"><sce:setverdict value="fail"/></if>"#,
+            DiagnosticCode::ExpressionUnknownMember,
+        ),
+    ] {
+        let err = tester_over(
+            dir.path(),
+            (
+                "codec_message_tagged_port",
+                "codec_message_tagged_bare",
+                "codec_message_tagged",
+            ),
+            redirect,
+            content,
+        )
+        .expect_err("no part of the view is the encoding");
+        let diagnostic = &err.error.to_diagnostics()[0];
+        assert_eq!(diagnostic.code, code, "{}", diagnostic.message);
+        assert!(
+            diagnostic
+                .message
+                .contains(&format!(", since {from_the_arm}")),
+            "{}",
+            diagnostic.message
+        );
+    }
+}
+
 /// docs/adr/0102, sections 1.1 and 2.2: a backend that generates a codec
 /// message type (`CODEC_MESSAGE_BACKENDS`, Rust) writes a template of one,
 /// and a configuration whose system port carries one declares the codec door

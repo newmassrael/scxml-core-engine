@@ -8366,7 +8366,8 @@ pub enum ExprError {
     /// field of an import in a procedure, or of a bounded-collection item,
     /// reached the generated code (measured 2026-09-21).
     #[error(
-        "{record}.{member} is not a member of {record} (declared: {}){}",
+        "{record}.{member} is not a member of {record}{} (declared: {}){}",
+        .left_out.as_ref().map(|why| format!(", since {why}")).unwrap_or_default(),
         crate::forge::error::joined_or_none(.declared),
         crate::forge::error::did_you_mean(&crate::near_miss::near_misses(
             .member,
@@ -8377,6 +8378,12 @@ pub enum ExprError {
         record: String,
         member: String,
         declared: Vec<String>,
+        /// Why the record has no such member, where it is the record view of a
+        /// codec whose encoding derives the member's value
+        /// ([`crate::forge::record_view::left_out`]). Prose alone: the
+        /// candidates and the id are those of any other unknown member. A boxed
+        /// text, so the error stays of a size a `Result` carries.
+        left_out: Option<Box<str>>,
     },
 
     /// `<name>.<member>` where `<name>` is a declared value rather than a

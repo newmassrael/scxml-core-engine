@@ -15757,6 +15757,8 @@ fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             record,
             member,
             declared,
+            // Said in the message.
+            left_out: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::ExpressionUnknownMember,
             stage: Stage::Expression,
@@ -21557,6 +21559,7 @@ mod tests {
                     record: "frame".into(),
                     member: "msgIdd".into(),
                     declared: vec!["encode".into(), "length".into(), "msgId".into()],
+                    left_out: None,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:2783fd0d88a9c8dc","code":"expression/unknown-member","stage":"expression","spec":"SCE Accepted Subset §2.2","message":"frame.msgIdd is not a member of frame (declared: encode, length, msgId). Did you mean: msgId?","actual":"frame.msgIdd","fix":{"kind":"replace_one_of","candidates":["frame.encode","frame.length","frame.msgId"]}}"#,
@@ -21571,6 +21574,7 @@ mod tests {
                     record: "tick".into(),
                     member: "elapsed".into(),
                     declared: Vec::new(),
+                    left_out: None,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:af87c4390c0e7308","code":"expression/unknown-member","stage":"expression","spec":"SCE Accepted Subset §2.2","message":"tick.elapsed is not a member of tick (declared: <none>)","actual":"tick.elapsed"}"#,

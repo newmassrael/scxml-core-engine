@@ -52,6 +52,7 @@ fn unknown_member(
             record,
             member,
             declared,
+            ..
         })) => (record, member, declared),
         Err(other) => panic!("{name}: expected UnknownMember, got {other:?}"),
     }

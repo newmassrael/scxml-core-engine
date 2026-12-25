@@ -1303,6 +1303,80 @@ fn part_id(carrier: &str, flag: &str) -> String {
     crate::filters::to_snake_case(format!("{carrier}_{flag}"))
 }
 
+/// Why the record `record` holds no field `field`, where it is the record view
+/// of a codec, or the record of its catch-all arm, and the codec has an element
+/// that would be the field were its value not known without it: the element,
+/// and what it is derived from (docs/adr/0102, amendment of 2026-12-25). `None`
+/// for every other name and every other record. The codec is read again by the
+/// identity of the record, so this is for the words of a refusal.
+pub fn left_out(record: &ScopedRecord, field: &str) -> Option<String> {
+    let (document, made) = record.identity.split_once('#')?;
+    let import = ForgeImport::written(ForgeKind::Codec, document, &record.name);
+    let codec = read_import(Path::new(""), &import)?;
+    if made == OTHER_ARM_RECORD {
+        let variant = codec.model.variant.as_ref()?;
+        let arm = &variant.default_arm.as_ref()?.body_alias;
+        let body = read_codec(&codec.dir, &codec.imports, arm)?;
+        let written = peek_written(variant, &body, &codec.model.name, arm).ok()?;
+        return element_left_out(&body, &written, field);
+    }
+    let written: Vec<ElementId> = made
+        .strip_prefix(MESSAGE_VIEW)?
+        .split('-')
+        .filter_map(|flag| flag.split_once('.'))
+        .map(|(field, flag)| ElementId::Flag {
+            field: field.to_string(),
+            flag: flag.to_string(),
+        })
+        .collect();
+    element_left_out(&codec, &written, field)
+}
+
+/// [`left_out`] of the codec `codec`, whose holder writes the flags `written`
+/// of it.
+fn element_left_out(codec: &ReadCodec, written: &[ElementId], field: &str) -> Option<String> {
+    let roles = crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
+    let derived_from = |id: &ElementId| match roles.role_of(id) {
+        Some(Role::Derived(by)) => Some(
+            by.iter()
+                .map(|derivation| derivation.declared_by())
+                .collect::<Vec<_>>()
+                .join(" and "),
+        ),
+        Some(Role::Presented) | None => None,
+    };
+    let name = &codec.model.name;
+    codec.model.fields.iter().find_map(|held| {
+        let whole = ElementId::Field(held.id.clone());
+        if held.id == field {
+            if let Some(from) = derived_from(&whole) {
+                return Some(format!(
+                    "the encoding derives the field '{field}' of the codec '{name}' from {from}"
+                ));
+            }
+        }
+        held.flags
+            .iter()
+            .filter(|flag| part_id(&held.id, &flag.name) == field)
+            .find_map(|flag| {
+                let id = ElementId::Flag {
+                    field: held.id.clone(),
+                    flag: flag.name.clone(),
+                };
+                if written.contains(&id) {
+                    return Some(format!(
+                        "the codec that holds a '{name}' writes its flag '{id}'"
+                    ));
+                }
+                derived_from(&id).map(|from| {
+                    format!(
+                        "the encoding derives the flag '{id}' of the codec '{name}' from {from}"
+                    )
+                })
+            })
+    })
+}
+
 /// The flag of `entry`, the codec the chain `field` holds its entries by,
 /// that the chain writes: the flag that ends it (`terminate-on="entry-flag"`),
 /// set on every entry but the last, so a view of an entry holds none of it.

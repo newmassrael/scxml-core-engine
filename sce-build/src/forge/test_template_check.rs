@@ -611,8 +611,11 @@ impl Checker<'_> {
                         actual: name.to_string(),
                         detail: format!(
                             "<sce:{}> names the field '{name}', which the record {alias} does \
-                             not declare (declared: {}): {rule}",
+                             not declare{} (declared: {}): {rule}",
                             field.form.element(),
+                            crate::forge::record_view::left_out(record, name)
+                                .map(|why| format!(", since {why}"))
+                                .unwrap_or_default(),
                             declared.join(", ")
                         ),
                     },

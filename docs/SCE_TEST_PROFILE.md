@@ -1071,7 +1071,8 @@ number whose upper bound is its own parameter `limit`.
   used in a send or a receive has the type `record:<alias>` of a message. `<alias>` names an imported `event-schema`
   or an imported `codec`, whose record is its record view (§6.3): a matcher reads the view's fields, so a template
   matches the value a codec's octets say and none of what its encoding derives (a tag, a length, a count, a flag the
-  arm of a body says; ADR 0102 §1.1).
+  arm of a body says; ADR 0102 §1.1). A template that names such an element is refused, and the message says what the
+  element is derived from.
 - The root holds exactly one matcher, of the template's type.
 - **Formal parameters** are `<data sce:direction="in">` declarations with no `expr`. They are value parameters
   (-1 §5.4.1.1). A template parameter (-1 §5.4.1.2) is not in the profile (§8.1).
