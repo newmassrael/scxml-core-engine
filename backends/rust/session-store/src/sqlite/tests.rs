@@ -94,6 +94,35 @@ fn a_write_waits_once_however_many_wait_before_it() {
     );
 }
 
+/// A transaction of renewals that fails renews none of its leases, the ones it had come to before the
+/// failure included (docs/adr/0248, D3), so a holder that was told so is right about each: another
+/// process may take every key when it could have. Red if the renewals made before the failure are
+/// kept.
+#[test]
+fn a_transaction_of_renewals_that_fails_moves_none() {
+    let scratch = Scratch::new("renewals-of-one-transaction");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), LONG).expect("the store");
+    let held = ["a", "b"].map(|key| HeldLease {
+        key,
+        fence: store.acquire(key, "one", 100, 0).expect("a lease").fence,
+    });
+    let medium = Connection::open(scratch.database()).expect("another connection");
+    medium
+        .execute_batch(
+            "CREATE TRIGGER fails BEFORE UPDATE ON leases WHEN NEW.session = 'b' \
+             BEGIN SELECT RAISE(ABORT, 'the medium failed'); END",
+        )
+        .expect("a medium that fails at the second lease");
+    store
+        .renew_many(&held, 100, 50)
+        .expect_err("a transaction that failed at its second lease");
+    for key in ["a", "b"] {
+        store
+            .acquire(key, "another", 100, 100)
+            .expect("a lease that runs out when it would have");
+    }
+}
+
 /// A read is of one commit however many statements it makes: one made in between, by another
 /// connection as well as by this process's, is not seen by its later statements. Red if a read is
 /// no transaction.

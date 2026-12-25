@@ -51,6 +51,8 @@
 //! * [`a_batch_sees_its_earlier_items_and_is_seen_whole_on_return`] (ADR 0109, D15): each item
 //!   is judged against what the items before it left, and once the batch answered every handle
 //!   sees all it kept.
+//! * [`many_leases_are_renewed_lease_by_lease`] (ADR 0248, D3): leases renewed together are
+//!   renewed or refused each as it would be alone, and one refused leaves the others renewed.
 //! * [`a_session_is_its_machine_and_its_key`] (ADR 0114, D2): through handles of two machines on
 //!   one store, an equal key names two sessions, each with its own state, lease, due and listing.
 //!
@@ -66,8 +68,8 @@ use std::thread;
 use crate::batch::{Batched, Committed, Decided};
 use crate::outbox::{Write, Written};
 use crate::{
-    AcquireError, Conflict, Due, Held, Lease, LeaseError, Lost, SessionStore, Stored, WriteError,
-    LATEST_MOMENT,
+    AcquireError, Conflict, Due, Held, HeldLease, Lease, LeaseError, Lost, SessionStore, Stored,
+    WriteError, LATEST_MOMENT,
 };
 
 /// What gives the functions of this module their store.
@@ -864,6 +866,99 @@ pub fn a_batch_sees_its_earlier_items_and_is_seen_whole_on_return(harness: &impl
 }
 
 /// What a kept write of a batch answered.
+/// ADR 0248, D3: leases renewed together are each judged as a renewal judges one alone, and
+/// answered in the order given: one still held is renewed, to one moment and under the fence it
+/// has; one taken over, one that ran out and one given up are each refused for that reason and
+/// changed in nothing; and the ones refused leave the others renewed. A lease given twice is
+/// renewed twice, and none given is none answered.
+pub fn many_leases_are_renewed_lease_by_lease(harness: &impl Harness) {
+    let store = harness.handle();
+    let first = granted(store.acquire("first", "a", 100, 0));
+    let taken = granted(store.acquire("taken", "a", 50, 0));
+    let ended = granted(store.acquire("ended", "a", 50, 0));
+    let given_up = granted(store.acquire("given-up", "a", 100, 0));
+    let last = granted(store.acquire("last", "a", 100, 0));
+    released(store.release("given-up", given_up.fence));
+    let taker = granted(store.acquire("taken", "b", 100, 50));
+
+    let held = [
+        ("first", first),
+        ("taken", taken),
+        ("ended", ended),
+        ("given-up", given_up),
+        ("last", last),
+        ("first", first),
+    ]
+    .map(|(key, lease)| HeldLease {
+        key,
+        fence: lease.fence,
+    });
+    let decided: Vec<Result<Lease, Lost>> = store
+        .renew_many(&held, 100, 60)
+        .expect("renewals the store could make")
+        .into_iter()
+        .map(|decided| {
+            decided.map_err(|refused| match refused {
+                LeaseError::Lost(lost) => lost,
+                LeaseError::Failed(failure) => panic!("a renewal failed alone: {failure}"),
+            })
+        })
+        .collect();
+    let renewed = |lease: Lease| {
+        Ok(Lease {
+            fence: lease.fence,
+            expires_ms: 160,
+        })
+    };
+    assert_eq!(
+        decided,
+        vec![
+            renewed(first),
+            Err(Lost::Superseded {
+                current: Some(taker.fence)
+            }),
+            Err(Lost::Expired { expires_ms: 50 }),
+            Err(Lost::Superseded { current: None }),
+            renewed(last),
+            renewed(first),
+        ]
+    );
+
+    // Another handle finds each lease as it was answered.
+    let again = harness.handle();
+    for key in ["first", "last"] {
+        assert_eq!(
+            held_by(&again, key, 159),
+            ("a".to_string(), 160),
+            "the lease on '{key}' was not renewed"
+        );
+    }
+    assert_eq!(
+        held_by(&again, "taken", 60),
+        ("b".to_string(), 150),
+        "a refused renewal moved the lease of who took the key over"
+    );
+    granted(again.acquire("ended", "c", 100, 60));
+    granted(again.acquire("given-up", "c", 100, 60));
+    again
+        .put("first", b"kept", None, 0, first.fence)
+        .expect("a write under the fence a renewal kept");
+
+    assert!(
+        store
+            .renew_many(&[], 100, 60)
+            .expect("renewals of nothing")
+            .is_empty(),
+        "renewals of nothing are answered with nothing"
+    );
+}
+
+/// Whose lease keeps a third owner from `key` at `now_ms`, and until when.
+fn held_by(store: &impl SessionStore, key: &str, now_ms: u64) -> (String, u64) {
+    let refused = held(store.acquire(key, "another", 1, now_ms));
+    (refused.owner, refused.expires_ms)
+}
+
 /// A session is its machine and its key (ADR 0114, D2): through `rooms` and `view`, two handles
 /// on one store, each of a machine of its own ([`SessionStore::machine`]), an equal key names two
 /// sessions, each with its own state, version, lease and due, each handle lists only its own

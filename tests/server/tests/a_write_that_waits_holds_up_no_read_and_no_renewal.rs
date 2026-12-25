@@ -217,13 +217,17 @@ fn a_write_that_waits_holds_up_no_read_and_no_renewal() {
     assert_eq!(read.expect("a read waits for no writer"), Some(kept));
     assert!(health.store_reachable, "{health:?}");
     assert!(lost.is_empty(), "no other process holds {lost:?}");
-    let errors = pool.take_errors();
-    assert!(
-        errors
-            .iter()
-            .all(|error| matches!(error, PoolError::Store { key: Some(of), .. } if *of == key)),
-        "{errors:?}"
-    );
+    // The save was of the session, the renewal of every lease that was due.
+    let mut failed: Vec<Option<String>> = pool
+        .take_errors()
+        .into_iter()
+        .map(|error| match error {
+            PoolError::Store { key, .. } => key,
+            other => panic!("an error that no waiting store explains: {other:?}"),
+        })
+        .collect();
+    failed.sort();
+    assert_eq!(failed, [None, Some(key.clone())]);
     let late: Vec<String> = [
         ("a read", read_in, READ_WITHIN),
         ("the readiness probe", probed_in, READ_WITHIN),

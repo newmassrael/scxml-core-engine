@@ -49,7 +49,8 @@ use crate::values::{
     ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 use crate::{
-    moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
+    moment, AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, Stored,
+    WriteError,
 };
 
 mod turns;
@@ -850,6 +851,24 @@ fn holding(connection: &Connection, machine: &str, key: &str) -> rusqlite::Resul
         .optional()
 }
 
+/// What [`SessionStore::renew`] does to the lease on the session of `machine` that `key` names, in
+/// the transaction `connection` holds: one refused writes nothing.
+fn renew_in(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    fence: u64,
+    ttl_ms: u64,
+    now_ms: u64,
+) -> Result<Lease, LeaseError> {
+    rules::admit_renew(holding(connection, machine, key)?.as_ref(), fence, now_ms)?;
+    let expires_ms = rules::expiry(now_ms, ttl_ms);
+    connection
+        .prepare_cached("UPDATE leases SET expires_ms = ?3 WHERE machine = ?1 AND session = ?2")?
+        .execute((machine, key, expires_ms))?;
+    Ok(Lease { fence, expires_ms })
+}
+
 /// The version of the session of `machine` that `key` names, `0` when there is none.
 fn version_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<u64> {
     let version = connection
@@ -1016,19 +1035,37 @@ impl SessionStore for SqliteStore {
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError> {
         let mut connection = self.renewing()?;
         let transaction = begin(&mut connection)?;
-        rules::admit_renew(
-            holding(&transaction, &self.machine, key)?.as_ref(),
-            fence,
-            now_ms,
-        )?;
-        let expires_ms = rules::expiry(now_ms, ttl_ms);
-        transaction
-            .prepare_cached(
-                "UPDATE leases SET expires_ms = ?3 WHERE machine = ?1 AND session = ?2",
-            )?
-            .execute((self.machine.as_str(), key, expires_ms))?;
+        let renewed = renew_in(&transaction, &self.machine, key, fence, ttl_ms, now_ms)?;
         transaction.commit()?;
-        Ok(Lease { fence, expires_ms })
+        Ok(renewed)
+    }
+
+    fn renew_many(
+        &self,
+        held: &[HeldLease<'_>],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+        let mut connection = self.renewing()?;
+        let transaction = begin(&mut connection)?;
+        let mut decided = Vec::with_capacity(held.len());
+        for lease in held {
+            match renew_in(
+                &transaction,
+                &self.machine,
+                lease.key,
+                lease.fence,
+                ttl_ms,
+                now_ms,
+            ) {
+                // A renewal writes a number over a number, so a statement that fails is the
+                // medium's failure and no lease's own: none is renewed.
+                Err(LeaseError::Failed(failure)) => return Err(failure),
+                one => decided.push(one),
+            }
+        }
+        transaction.commit()?;
+        Ok(decided)
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {

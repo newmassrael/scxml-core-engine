@@ -604,6 +604,10 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
+- **Many leases, one transaction** (ADR 0248, D3). `Pool::renew_leases` renews the leases that are due a thousand at a
+  time (`SessionStore::renew_many`), the ones that run out first before the others: one `IMMEDIATE` transaction and one
+  sync for each thousand. A lease refused as lost leaves the others of its transaction renewed. A transaction that
+  fails renews none of them, is told once (`PoolError::Store` with no key) and ends the pass; the next call asks again.
 - **Its layout.** The database's `user_version` names the layout, `22` today. A file of layout `1` to `21` is brought to
   `22` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
@@ -1007,7 +1011,9 @@ Open question 2). The deployment this supports is one active process with a stan
   longest pause the process survives without losing its keys. `renew_every_ms` must be below it (section 1); a period
   of a third of the lease leaves room for two renewals that fail or come late before the lease runs out. They are kept
   only by a thread that waits for nothing else (section 1): one that also saves idle sessions renews late by what the
-  store takes for them. A lease's
+  store takes for them. The number of sessions hardly bears on the choice: a hundred thousand are renewed in a hundred
+  transactions (section 3). A renewal that failed counts for nothing, and the lease still runs out `lease_ttl_ms` after
+  the last one kept. A lease's
   expiry is read by the wall clock of the process that gives the moment, so processes that share a store keep their
   clocks synchronised; the fence, not the clock, decides whose writes land.
 

@@ -227,8 +227,8 @@ use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
-    Journal, JournalStore, LeaseError, MembershipStore, Observed, Published, PublishingStore,
-    QueueStore, Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
+    HeldLease, Journal, JournalStore, LeaseError, MembershipStore, Observed, Published,
+    PublishingStore, QueueStore, Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -262,6 +262,11 @@ pub use queue::{QUEUE_PAGE, QUEUE_WINDOW};
 /// The most saved sessions one call of [`Pool::due`] loads, and one call of
 /// [`Pool::next_wake_ms`] reads, from the store's index of what comes due.
 const WAKE_BATCH: usize = 256;
+
+/// How many leases [`Pool::renew_leases`] renews in one transaction at most (docs/adr/0248, D3).
+/// While one is made, no checkpoint is, of this process or of another that keeps its sessions in
+/// the store.
+const RENEWED_TOGETHER: usize = 1_000;
 
 /// One session's machine, as the host built it from its generated machine.
 ///
@@ -1159,6 +1164,8 @@ where
     stopped: sync::AtomicBool,
     /// The serial of the last slot the pool made (`Pool::new_slot`).
     slots_made: AtomicU64,
+    /// Held by the one pass over the leases there is ([`Pool::renew_leases`]).
+    renewing: sync::Mutex<()>,
     /// The store the journals the machine follows are read from
     /// ([`Pool::follow_from`], docs/adr/0114, D4), and what its reader holds.
     journal: Option<Arc<dyn JournalStore>>,
@@ -1445,6 +1452,7 @@ where
             stopping: sync::AtomicBool::new(false),
             stopped: sync::AtomicBool::new(false),
             slots_made: AtomicU64::new(0),
+            renewing: sync::Mutex::new(()),
             journal: None,
             reader: sync::Mutex::new(reader::Reader::new()),
             read_mark: sync::AtomicU64::new(0),
@@ -2101,37 +2109,76 @@ where
         keys
     }
 
-    /// Renew every lease whose renewal is due. The keys answered are those
-    /// whose lease was lost: the host runs each, which drops its session and
-    /// answers what waits for it.
+    /// Renew every lease whose renewal is due, the ones that run out first
+    /// before the others, a thousand at most in one transaction
+    /// (docs/adr/0248, D3). The keys answered are those whose lease was
+    /// lost: the host runs each, which drops its session and answers what waits
+    /// for it.
+    ///
+    /// The pass ends at the first transaction the store failed, told once and
+    /// for no session: the next would wait for the store as long again. What
+    /// was not renewed is still due, and the next call asks for it: a renewal
+    /// made before the lease runs out keeps it, and one that comes too late is
+    /// refused as lost.
     pub fn renew_leases(&self) -> Vec<String> {
+        // One pass at a time: two could renew one lease at two moments, and leave
+        // its clock at another one than the store took in last.
+        let _pass = hold(&self.renewing);
         let now = self.wall_now();
-        let mut lost = Vec::new();
+        // Each lease due, with the moment it came due and the fence it is held
+        // by. No lease is locked while the store works, so a session's run reads
+        // its fence without waiting for the renewal.
+        let mut due = Vec::new();
         for slot in self.slots() {
-            let mut lease = hold(&slot.lease);
-            let Some(fence) = lease.renewal_due(now, self.config.renew_every_ms) else {
-                continue;
-            };
-            match self
-                .store
-                .renew(&slot.key, fence, self.config.lease_ttl_ms, now)
-            {
-                Ok(_) => lease.renewed(now),
-                Err(LeaseError::Lost(why)) => {
-                    lease.lose();
-                    self.metrics().count(Counter::LeaseRenewalsRefused, 1);
-                    self.error(PoolError::LeaseLost {
-                        key: slot.key.clone(),
-                        reason: why.to_string(),
-                    });
-                    lost.push(slot.key.clone());
+            let lease = *hold(&slot.lease);
+            if let Some(fence) = lease.renewal_due(now, self.config.renew_every_ms) {
+                due.push((
+                    lease.next_renewal_ms(self.config.renew_every_ms),
+                    fence,
+                    slot,
+                ));
+            }
+        }
+        due.sort_by_key(|(since, ..)| *since);
+        let mut lost = Vec::new();
+        for together in due.chunks(RENEWED_TOGETHER) {
+            let held: Vec<HeldLease<'_>> = together
+                .iter()
+                .map(|(_, fence, slot)| HeldLease {
+                    key: &slot.key,
+                    fence: *fence,
+                })
+                .collect();
+            // Read before the store is asked: a lease counts from here, however
+            // long the store then takes.
+            let now = self.wall_now();
+            let decided = match self.store.renew_many(&held, self.config.lease_ttl_ms, now) {
+                Ok(decided) => decided,
+                Err(failure) => {
+                    self.error(PoolError::Store { key: None, failure });
+                    break;
                 }
-                // Kept: a renewal tried again before the lease runs out keeps
-                // it, and one that comes too late is refused as lost.
-                Err(LeaseError::Failed(failure)) => self.error(PoolError::Store {
-                    key: Some(slot.key.clone()),
-                    failure,
-                }),
+            };
+            for ((_, fence, slot), decided) in together.iter().zip(decided) {
+                match decided {
+                    Ok(_) => hold(&slot.lease).renewed(*fence, now),
+                    Err(LeaseError::Lost(why)) => {
+                        // Given up while the store worked: refused, and nobody's loss.
+                        if !hold(&slot.lease).refused(*fence) {
+                            continue;
+                        }
+                        self.metrics().count(Counter::LeaseRenewalsRefused, 1);
+                        self.error(PoolError::LeaseLost {
+                            key: slot.key.clone(),
+                            reason: why.to_string(),
+                        });
+                        lost.push(slot.key.clone());
+                    }
+                    Err(LeaseError::Failed(failure)) => self.error(PoolError::Store {
+                        key: Some(slot.key.clone()),
+                        failure,
+                    }),
+                }
             }
         }
         lost
@@ -4439,6 +4486,7 @@ mod tests {
     mod pulling;
     mod queuing;
     mod reading;
+    mod renewing;
     mod taking;
     mod unsaved;
 
@@ -8467,6 +8515,9 @@ mod tests {
     /// And a request that waits for the journals' reader racing the reader's mark passing it
     /// (docs/adr/0116, D5), over the mark and the requests noted as waiting, which are of `sync`
     /// too: it is taken once, and nothing waits once both sides ran.
+    /// And a renewal of a lease, which the pool asks the store for with the lease unlocked, racing
+    /// the release of that lease and the grant of the next (docs/adr/0248, D3): what the store
+    /// answers is about the lease that was asked for, and moves no other.
     ///
     /// Bounded at three preemptions, as the bounded inbox ring's models are
     /// (`backends/rust/runtime/src/inbox/ring.rs`). Built only as the crate's tests under
@@ -8849,6 +8900,172 @@ mod tests {
                     "the request was not decided once"
                 );
                 assert!(pool.take_errors().is_empty());
+            });
+        }
+
+        /// A store in memory that a renewal and a release each reach as a step of its own, so that
+        /// what another thread does between a lease read and the store asked is explored. The other
+        /// calls are none: the committer asks for a write with a lock held that is not loom's.
+        struct Stepped {
+            inner: MemoryStore,
+            step: loom::sync::Mutex<()>,
+        }
+
+        impl Stepped {
+            fn new() -> Arc<Self> {
+                Arc::new(Self {
+                    inner: MemoryStore::new(),
+                    step: loom::sync::Mutex::new(()),
+                })
+            }
+
+            fn step(&self) {
+                drop(self.step.lock());
+            }
+        }
+
+        impl SessionStore for Stepped {
+            fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
+                SessionStore::get(&self.inner, key)
+            }
+
+            fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+                self.inner.write(key, write)
+            }
+
+            fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
+                self.inner.due_before(ms, limit)
+            }
+
+            fn indexed_after(
+                &self,
+                after: Option<&str>,
+                limit: usize,
+            ) -> Result<Vec<String>, Failure> {
+                self.inner.indexed_after(after, limit)
+            }
+
+            fn acquire(
+                &self,
+                key: &str,
+                owner: &str,
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Lease, AcquireError> {
+                self.inner.acquire(key, owner, ttl_ms, now_ms)
+            }
+
+            fn renew(
+                &self,
+                key: &str,
+                fence: u64,
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Lease, LeaseError> {
+                self.step();
+                self.inner.renew(key, fence, ttl_ms, now_ms)
+            }
+
+            fn renew_many(
+                &self,
+                held: &[HeldLease<'_>],
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+                self.step();
+                self.inner.renew_many(held, ttl_ms, now_ms)
+            }
+
+            fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
+                self.step();
+                self.inner.release(key, fence)
+            }
+        }
+
+        /// How long after it was granted a lease comes due for renewal, as `pool_over` gives it.
+        const RENEW_EVERY_MS: u64 = 3_000;
+
+        /// The pool of the process p1 over `store`, holding r1, whose lease has just come due for
+        /// renewal.
+        fn r1_due(store: &Arc<Stepped>, clock: &Clock) -> Pool<Rooms, Wire, Clock> {
+            let (pool, _wire) = pool_over(
+                "p1",
+                Arc::clone(store) as Arc<dyn SessionStore>,
+                clock,
+                &Arc::new(Probe::default()),
+            );
+            deliver(&pool, join("r1", 1));
+            clock.advance(RENEW_EVERY_MS);
+            pool
+        }
+
+        /// The renewal of r1's lease races the eviction of r1, which gives the lease up. Renewed
+        /// before the store took it back or refused after, it is no loss of the key: none is told,
+        /// and another process takes the key at once. Fails if a refused renewal is told as a loss
+        /// whatever the session holds by then.
+        #[test]
+        fn a_renewal_racing_an_eviction_loses_no_key() {
+            model(|| {
+                let (store, clock) = (Stepped::new(), Clock::new());
+                let pool = loom::sync::Arc::new(r1_due(&store, &clock));
+                let renewer = {
+                    let pool = loom::sync::Arc::clone(&pool);
+                    thread::spawn(move || pool.renew_leases())
+                };
+                assert_eq!(pool.evict_idle(), ["r1"]);
+                let lost = renewer.join().expect("the renewer");
+                assert!(lost.is_empty(), "{lost:?} was told as lost");
+                let errors = pool.take_errors();
+                assert!(errors.is_empty(), "{errors:?}");
+                store
+                    .inner
+                    .acquire("r1", "p2", LEASE_TTL_MS, clock.at())
+                    .expect("a lease given up is another's to take at once");
+            });
+        }
+
+        /// The renewal of r1's lease races a run in which r1's machine finishes, which gives the
+        /// lease up, and is started again for the join behind the end, under a new lease and in the
+        /// same slot. Whichever lease the renewal was asked for, and whatever the store said of it,
+        /// the session holds the new one from the moment it was granted, and renews it when it
+        /// comes due from then. Fails if an answer is given to whatever lease the session holds by
+        /// then: the refusal of the first loses the second, and its renewal counts the second from
+        /// a moment before its grant.
+        #[test]
+        fn a_renewal_racing_the_next_grant_leaves_it_as_it_was_granted() {
+            model(|| {
+                let (store, clock) = (Stepped::new(), Clock::new());
+                let pool = loom::sync::Arc::new(r1_due(&store, &clock));
+                for input in [
+                    from_client("close", r#"{"room":"r1"}"#, 2, false),
+                    join("r1", 3),
+                ] {
+                    assert_eq!(pool.receive("client", input), Some("r1".to_string()));
+                }
+                let renewer = {
+                    let pool = loom::sync::Arc::clone(&pool);
+                    thread::spawn(move || pool.renew_leases())
+                };
+                // The clock moves once the renewer may have read it.
+                assert!(pool.is_live("r1"));
+                clock.advance(100);
+                pool.run("r1");
+                let lost = renewer.join().expect("the renewer");
+                assert!(lost.is_empty(), "{lost:?} was told as lost");
+
+                let slots = pool.slots();
+                let [r1] = slots.as_slice() else {
+                    panic!("{} sessions, where r1 alone is held", slots.len());
+                };
+                assert_eq!(
+                    hold(&r1.lease).next_renewal_ms(RENEW_EVERY_MS),
+                    Some(T0 + RENEW_EVERY_MS + 100 + RENEW_EVERY_MS),
+                    "the new lease does not count from its grant"
+                );
+                clock.advance(RENEW_EVERY_MS);
+                assert!(pool.renew_leases().is_empty(), "the new lease was lost");
+                let errors = pool.take_errors();
+                assert!(errors.is_empty(), "{errors:?}");
             });
         }
     }

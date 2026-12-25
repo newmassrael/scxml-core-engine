@@ -101,6 +101,11 @@ fn in_memory_a_batch_is_decided_item_by_item() {
 }
 
 #[test]
+fn in_memory_many_leases_are_renewed_lease_by_lease() {
+    conformance::many_leases_are_renewed_lease_by_lease(&in_memory());
+}
+
+#[test]
 fn in_memory_a_batch_sees_its_earlier_items_and_is_seen_whole_on_return() {
     conformance::a_batch_sees_its_earlier_items_and_is_seen_whole_on_return(&in_memory());
 }
@@ -228,6 +233,11 @@ mod on_sqlite {
     #[test]
     fn a_batch_is_decided_item_by_item() {
         conformance::a_batch_is_decided_item_by_item(&on_sqlite("batch-items"));
+    }
+
+    #[test]
+    fn many_leases_are_renewed_lease_by_lease() {
+        conformance::many_leases_are_renewed_lease_by_lease(&on_sqlite("many-renewals"));
     }
 
     #[test]

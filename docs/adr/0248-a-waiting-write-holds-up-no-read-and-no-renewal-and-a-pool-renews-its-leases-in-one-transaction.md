@@ -1,8 +1,7 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1 and D2 are built; D3 is not. Each is built with the tests that were red without it.
-  It is accepted once those have been seen red for the reasons given below, D1 to D3 are built, and the number of D3 is
-  measured.
+- Status: Proposed (2026-12-25). D1, D2 and D3 are built, each with the tests that were red without it. It is accepted
+  once those have been seen red for the reasons given below and the number of D3 is measured.
 - Date: 2026-12-25
 - Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3); ADR 0109 D16 (what
   the readiness check reads is held to a time, and the liveness check asks no part, D1); `docs/SCE_SERVER_DEPLOY.md`
@@ -178,8 +177,13 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
 - **The clock is read for each transaction**, not once for the pass, and the leases that run out first go first.
 - **The pool lets go of the leases' locks while the store works.** It takes the fences due, asks the store, and gives
   each answer back to the session that still holds the fence it was asked for. A session whose lease was released or
-  granted again in between keeps what it has now: the answer was about a lease it no longer holds.
-- **A failure is told once** for the transaction, not once for each session.
+  granted again in between keeps what it has now: the answer was about a lease it no longer holds, and a refusal of one
+  it gave up is told as no loss.
+- **One pass at a time.** The lock of a lease kept two calls of `renew_leases` from renewing it at two moments and
+  taking the answers in the other order, which would leave its clock ahead of the store's or behind it. With the locks
+  let go, a second call waits for the first and then finds nothing due.
+- **A failure is told once** for the transaction, not once for each session, and ends the pass: the transaction after it
+  would wait for the store as long again. What was not renewed is still due, and the next pass asks for it.
 
 ## What the fence still guarantees when a transaction of renewals fails as a whole
 
@@ -203,8 +207,8 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
 | `EventJournal.tla` | Nothing. A renewal is no step of it, and D1 makes a page of the journal one read of one commit, which its reader's step already is. |
 | Verus, `rules/lease.rs` | Nothing: `renewal` judges each item, and its contract stands. |
 | Verus, `pool/slot.rs` | `KeyLease::renewed` takes the fence the answer is about and changes nothing under another. Its contract gains that case, and `docs/formal/proofs.json` a change that breaks it. |
-| Loom, `pool::tests::loom_models` | To add: a renewal racing the release of its session, and racing a loss and a new grant. The lock held across the store's call rules both out today. |
-| The kit, `conformance` | To add: many renewals decided item by item, one refused among others kept, and a failure that moves none. |
+| Loom, `pool::tests::loom_models` | Added: a renewal racing the eviction of its session, and racing a run that gives the lease up and is granted the next one in the same slot. The lock held across the store's call ruled both out. A lease lost to another process is dropped with its slot, and the next one is another slot's, so no answer about the first can reach it. |
+| The kit, `conformance` | Added: many renewals decided lease by lease, the refused among others renewed. A failure that moves none is the SQLite store's own test, since no kit can make a store's medium fail. |
 
 D1 moves no model, and neither does the bound of D2: each is about when a call of the store begins, and the models take
 a call as one step at any time.
@@ -217,9 +221,9 @@ a call as one step at any time.
   The read and the health answer within 1 s, all a Kubernetes probe is given by default; the renewal says it failed
   within its own wait of 3 s and a second for the machine.
 - `every_lease_is_renewed_before_the_first_runs_out` (`backends/rust/mesh/src/pool/tests/renewing.rs`) is D3's. The
-  store moves the pool's clock by 100 ms for each transaction, so nothing waits and no disk is asked. 200 sessions are
-  20 s of commits, and 7 s are left of each lease: by the arithmetic 69 are renewed in time, and a second process may
-  take all 200 once the pass is over.
+  store moves the pool's clock by 100 ms for each transaction, so nothing waits and no disk is asked. With a transaction
+  for each, 200 sessions are 20 s of commits, and 7 s are left of each lease: by the arithmetic 69 are renewed in time,
+  and a second process may take all 200 once the pass is over.
 
 Beside them, in the crates themselves:
 
@@ -246,6 +250,14 @@ Beside them, in the crates themselves:
   one bound (`a_write_waits_once_however_many_wait_before_it`); and beside the turns themselves, in `sqlite/turns.rs`,
   a renewal goes before the writes that wait and not twice in a row, a call that gives up leaves the line, and what a
   call waited for its turn is off its bound.
+- D3, `renewing.rs`: one lease more than a transaction takes is two transactions, the first with the lease that runs out
+  first, and each counted from its own moment
+  (`the_leases_that_run_out_first_are_renewed_first_each_from_its_own_transaction`); a store that fails is told once,
+  asked again at the next pass and moves no clock, so what a holder does past its lease is answered to nobody
+  (`a_renewal_that_failed_moves_no_clock`, the fifth point above); and a lease given up while its renewal is asked for is
+  no key lost (`a_lease_given_up_while_its_renewal_is_asked_for_is_not_lost`).
+- D3, the stores: `many_leases_are_renewed_lease_by_lease` of the kit, and in `sqlite/tests.rs` a transaction that fails
+  at its second lease and has renewed neither (`a_transaction_of_renewals_that_fails_moves_none`).
 
 ## What is measured before this is accepted
 

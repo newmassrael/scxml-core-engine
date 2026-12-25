@@ -378,21 +378,42 @@ impl KeyLease {
         }
     }
 
-    /// The store renewed the lease held at `now_ms`: it keeps its fence, and comes due again
-    /// from then. A lease not held stays as it is: a renewal revives no lease that was lost.
+    /// Whether the lease held is the one of fence `fence`.
+    pub(crate) fn holds(&self, fence: u64) -> bool {
+        match self.state {
+            Tenure::Held { fence: held, .. } => held == fence,
+            Tenure::Unheld | Tenure::Lost => false,
+        }
+    }
+
+    /// The store renewed the lease of `fence` at `now_ms`: the lease held keeps its fence, and comes
+    /// due again from then. The answer is about that lease alone, which may have been given up or
+    /// lost while the store worked: any other the process holds by now stays as it is, and a renewal
+    /// revives no lease that was lost.
     #[cfg_attr(verus_only, verus_spec(
         ensures
             old(self).state matches Tenure::Held { fence, .. }
                 ==> final(self).state == (Tenure::Held { fence, renewed_ms: now_ms }),
             !(old(self).state is Held) ==> *final(self) == *old(self),
     ))]
-    pub(crate) fn renewed(&mut self, now_ms: u64) {
-        if let Tenure::Held { fence, .. } = self.state {
+    pub(crate) fn renewed(&mut self, fence: u64, now_ms: u64) {
+        if self.holds(fence) {
             self.state = Tenure::Held {
                 fence,
                 renewed_ms: now_ms,
             };
         }
+    }
+
+    /// The store refused to renew the lease of `fence` as lost. Whether that lost the lease held:
+    /// one given up while the store worked is refused as well, and any other the process holds by
+    /// now stays as it is.
+    pub(crate) fn refused(&mut self, fence: u64) -> bool {
+        let held = self.holds(fence);
+        if held {
+            self.lose();
+        }
+        held
     }
 
     /// The store refused a renewal as lost, or a write as fenced out: another process holds the
@@ -755,10 +776,35 @@ mod tests {
         assert_eq!(lease.next_renewal_ms(50), Some(150));
         assert_eq!(lease.renewal_due(149, 50), None);
         assert_eq!(lease.renewal_due(150, 50), Some(7));
-        lease.renewed(150);
+        lease.renewed(7, 150);
         assert_eq!(lease.fence(), Some(7), "a renewal moved the fence");
         assert_eq!(lease.renewal_due(150, 50), None);
         assert_eq!(lease.next_renewal_ms(50), Some(200));
+    }
+
+    #[test]
+    fn an_answer_about_another_lease_moves_nothing_of_the_one_held() {
+        let mut lease = KeyLease::unheld();
+        lease.granted(7, 100);
+        // Given up and granted again while the store was asked to renew the one of fence 7.
+        assert_eq!(lease.give_up(), Some(7));
+        assert!(!lease.refused(7), "a lease given up was read as lost");
+        assert!(!lease.is_lost());
+        lease.granted(9, 120);
+        lease.renewed(7, 500);
+        assert_eq!(
+            lease.next_renewal_ms(50),
+            Some(170),
+            "a renewal of another lease moved the clock of the one held"
+        );
+        assert!(
+            !lease.refused(7),
+            "a refusal of another lease lost the one held"
+        );
+        assert_eq!(lease.fence(), Some(9));
+        assert!(lease.refused(9));
+        assert!(lease.is_lost());
+        assert!(!lease.refused(9), "a lease lost is lost once");
     }
 
     #[test]
@@ -767,7 +813,7 @@ mod tests {
         lease.granted(7, 100);
         lease.lose();
         assert!(lease.is_lost());
-        lease.renewed(500);
+        lease.renewed(7, 500);
         assert!(lease.is_lost(), "a renewal revived a lost lease");
         assert_eq!(lease.fence(), None);
         assert_eq!(lease.renewal_due(u64::MAX, 1), None);

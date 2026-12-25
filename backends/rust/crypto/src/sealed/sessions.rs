@@ -15,8 +15,8 @@
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, Journal, Lease, LeaseError, NoValues, Note, Observed, Outbox, SessionStore,
-    Stored, Under, Write, WriteError, Written,
+    Fact, Failure, HeldLease, Journal, Lease, LeaseError, NoValues, Note, Observed, Outbox,
+    SessionStore, Stored, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -523,6 +523,24 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError> {
         self.inner
             .renew(&self.digest_of(key), fence, ttl_ms, now_ms)
+    }
+
+    fn renew_many(
+        &self,
+        held: &[HeldLease<'_>],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+        let named: Vec<String> = held.iter().map(|lease| self.digest_of(lease.key)).collect();
+        let held: Vec<HeldLease<'_>> = held
+            .iter()
+            .zip(&named)
+            .map(|(lease, key)| HeldLease {
+                key,
+                fence: lease.fence,
+            })
+            .collect();
+        self.inner.renew_many(&held, ttl_ms, now_ms)
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {

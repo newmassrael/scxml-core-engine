@@ -28,10 +28,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sce_rust_session_store::{
     AcquireError, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched, Change,
-    Committed, Conflict, Decided, Delegation, Due, Ended, Expiry, Fact, Failure, Joining,
-    JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note, Observation,
-    Offered, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation,
-    SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
+    Committed, Conflict, Decided, Delegation, Due, Ended, Expiry, Fact, Failure, HeldLease,
+    Joining, JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note,
+    Observation, Offered, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
+    Revocation, SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -285,11 +285,7 @@ impl Command {
 enum Call {
     /// It keeps a checkpoint.
     Write,
-    /// The leases that are due are about to be renewed: after a pause, once no write waits.
-    Renewals,
-    /// It renews one lease of those the server set out to renew. It is not held by a pause that
-    /// began since: its session's lease is held while it is renewed, so a write of the session
-    /// would wait behind it and not for the pause.
+    /// It renews leases: after a pause, once no write waits.
     Renewal,
     Other,
 }
@@ -310,8 +306,7 @@ impl Passage {
         self.halted
             || match call {
                 Call::Write | Call::Other => self.paused,
-                Call::Renewals => self.paused || self.writes > 0,
-                Call::Renewal => false,
+                Call::Renewal => self.paused || self.writes > 0,
             }
     }
 }
@@ -433,11 +428,6 @@ impl Failpoints {
         }
         self.pass(Call::Write).writes -= 1;
         self.changed.notify_all();
-    }
-
-    /// The server is about to renew the leases that are due.
-    pub(crate) fn before_renewals(&self) {
-        drop(self.pass(Call::Renewals));
     }
 
     /// Stop here if this is the halt: nothing passes any more, the test is told, and this thread
@@ -664,6 +654,16 @@ impl SessionStore for Watched {
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError> {
         drop(self.points.pass(Call::Renewal));
         self.store.renew(key, fence, ttl_ms, now_ms)
+    }
+
+    fn renew_many(
+        &self,
+        held: &[HeldLease<'_>],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+        drop(self.points.pass(Call::Renewal));
+        self.store.renew_many(held, ttl_ms, now_ms)
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
@@ -1051,8 +1051,6 @@ mod tests {
         let (store, points, reports) = watched(None);
         let held = store.acquire("a", "p", 100, NOW).expect("a lease");
         points.obey(Command::Pause);
-        let renewed = store.renew("a", held.fence, 100, NOW + 50);
-        assert!(renewed.is_ok(), "one set out for before the pause ends");
         let writing = Arc::clone(&store);
         let written = std::thread::spawn(move || put(&*writing, "a", 0, held.fence));
         assert_eq!(
@@ -1078,14 +1076,18 @@ mod tests {
     /// is for.
     #[test]
     fn a_lease_is_renewed_only_once_no_write_waits() {
-        let (_store, points, _reports) = watched(None);
+        let (store, points, _reports) = watched(None);
+        let held = store.acquire("a", "p", 100, NOW).expect("a lease");
         points.obey(Command::Pause);
         points.passage().writes = 1;
-        let (set_out, renewals) = mpsc::channel();
-        let renewing = Arc::clone(&points);
+        let (renewed, renewals) = mpsc::channel();
         std::thread::spawn(move || {
-            renewing.before_renewals();
-            set_out.send(())
+            let lease = HeldLease {
+                key: "a",
+                fence: held.fence,
+            };
+            let decided = store.renew_many(&[lease], 100, NOW + 50);
+            renewed.send(decided.is_ok_and(|decided| matches!(decided.as_slice(), [Ok(_)])))
         });
         points.obey(Command::Resume);
         assert!(
@@ -1094,7 +1096,7 @@ mod tests {
         );
         points.passage().writes = 0;
         points.changed.notify_all();
-        assert_eq!(renewals.recv_timeout(PATIENCE), Ok(()));
+        assert_eq!(renewals.recv_timeout(PATIENCE), Ok(true));
     }
 
     /// The report of a checkpoint a later lease fenced out, by which the suite tells that a stale

@@ -484,6 +484,7 @@ mod sessions_in_memory {
             every_session_is_listed_by_its_entry_and_named_by_its_key,
             a_batch_is_decided_item_by_item,
             a_batch_sees_its_earlier_items_and_is_seen_whole_on_return,
+            many_leases_are_renewed_lease_by_lease,
         ]
     );
 }
@@ -505,6 +506,7 @@ mod sessions_on_sqlite {
             every_session_is_listed_by_its_entry_and_named_by_its_key,
             a_batch_is_decided_item_by_item,
             a_batch_sees_its_earlier_items_and_is_seen_whole_on_return,
+            many_leases_are_renewed_lease_by_lease,
         ]
     );
 }

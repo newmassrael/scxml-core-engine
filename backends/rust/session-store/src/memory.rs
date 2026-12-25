@@ -42,7 +42,8 @@ use crate::values::{
     ValueRow, ValueStore, ValueWrite,
 };
 use crate::{
-    moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
+    moment, AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, Stored,
+    WriteError,
 };
 
 /// Every position there is: none is `0`.
@@ -241,6 +242,24 @@ impl Records {
     fn next_number(&mut self) -> u64 {
         self.last += 1;
         self.last
+    }
+
+    /// Move the end of the lease of `fence` on `session` to `ttl_ms` past `now_ms`, unless it is no
+    /// longer the one held or it ran out.
+    fn renew(
+        &mut self,
+        session: &Session,
+        fence: u64,
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Lease, LeaseError> {
+        let held = self.leases.get_mut(session);
+        rules::admit_renew(held.as_deref(), fence, now_ms)?;
+        let expires_ms = rules::expiry(now_ms, ttl_ms);
+        if let Some(held) = held {
+            held.expires_ms = expires_ms;
+        }
+        Ok(Lease { fence, expires_ms })
     }
 
     fn version_of(&self, session: &Session) -> u64 {
@@ -1123,14 +1142,21 @@ impl SessionStore for MemoryStore {
     }
 
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError> {
-        let named = self.session(key);
+        self.records()
+            .renew(&self.session(key), fence, ttl_ms, now_ms)
+    }
+
+    fn renew_many(
+        &self,
+        held: &[HeldLease<'_>],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
         let mut records = self.records();
-        rules::admit_renew(records.leases.get(&named), fence, now_ms)?;
-        let expires_ms = rules::expiry(now_ms, ttl_ms);
-        if let Some(held) = records.leases.get_mut(&named) {
-            held.expires_ms = expires_ms;
-        }
-        Ok(Lease { fence, expires_ms })
+        Ok(held
+            .iter()
+            .map(|lease| records.renew(&self.session(lease.key), lease.fence, ttl_ms, now_ms))
+            .collect())
     }
 
     fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {

@@ -431,6 +431,36 @@ pub trait SessionStore: Send + Sync {
     /// session again, since another process may have written in between.
     fn renew(&self, key: &str, fence: u64, ttl_ms: u64, now_ms: u64) -> Result<Lease, LeaseError>;
 
+    /// Renew every lease of `held` for `ttl_ms` from `now_ms` in one transaction, durable as a
+    /// whole when this returns, and decided lease by lease (ADR 0248, D3): each is judged as
+    /// [`SessionStore::renew`] would judge it alone, and one that is refused as lost leaves the
+    /// others renewed. Answers each lease's decision, in the order given.
+    ///
+    /// Refused as a whole, renewing none, when the transaction cannot be made or made durable
+    /// ([`Failure`]). One that failed as it was being made durable may have been kept, as any
+    /// write's may ([`Failure`]): a lease then lasts longer than its holder was told, which gives
+    /// nobody a key early.
+    ///
+    /// A caller gives the leases it holds a bounded number at a time: the store writes nothing else
+    /// while it renews them.
+    ///
+    /// As it stands, each lease is renewed in a transaction of its own: correct, and no cheaper than
+    /// renewing them one by one, and a lease whose own transaction failed answers so
+    /// ([`LeaseError::Failed`]) beside others that were renewed. A store that can share one
+    /// transaction among them implements this, as both stores of this crate do, held to
+    /// [`conformance::many_leases_are_renewed_lease_by_lease`].
+    fn renew_many(
+        &self,
+        held: &[HeldLease<'_>],
+        ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+        Ok(held
+            .iter()
+            .map(|lease| self.renew(lease.key, lease.fence, ttl_ms, now_ms))
+            .collect())
+    }
+
     /// Give up the lease of fence `fence` on `key`, so that another owner may take it at once.
     /// Refused with [`Lost::Superseded`] when it is no longer the lease held on `key`. A released
     /// lease's fence writes nothing more.
@@ -568,6 +598,15 @@ pub struct Lease {
     pub fence: u64,
     /// When it runs out, in milliseconds since the Unix epoch by the clock the holder gave.
     pub expires_ms: u64,
+}
+
+/// A lease its holder asks a store to renew with others ([`SessionStore::renew_many`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldLease<'a> {
+    /// The key it is on.
+    pub key: &'a str,
+    /// The fence it was granted with.
+    pub fence: u64,
 }
 
 /// Why a store refused [`SessionStore::acquire`]: another owner holds the key.

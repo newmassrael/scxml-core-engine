@@ -242,10 +242,6 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
     }
 
     fn renew_leases(&self) {
-        #[cfg(feature = "failpoints")]
-        if let Some(watched) = &self.watched {
-            watched.before_renewals();
-        }
         self.runs.hand(self.pool.renew_leases());
         self.report();
     }
@@ -325,8 +321,9 @@ pub(crate) struct Timing {
     pub(crate) renew_every: Duration,
 }
 
-/// What a machine's time is kept for, each on a thread of its own: each writes to the store for
-/// session after session, and what one waits for there holds up none of the others.
+/// What a machine's time is kept for, each on a thread of its own: each waits for the store, for
+/// session after session or for many at once, and what one waits for there holds up none of the
+/// others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Keeper {
     /// What came due, what expired, and the journals and the queues the machine reads.
