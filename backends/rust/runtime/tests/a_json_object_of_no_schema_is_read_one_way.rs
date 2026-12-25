@@ -242,6 +242,69 @@ fn a_value_in_an_element_is_held_where_the_element_holds_it() {
     );
 }
 
+/// Two cases of a union hold a field of one name at two depths, and a third holds a list there:
+/// the tag says which, wherever it is written and however it is spelled, and a member of that name
+/// inside the value is no tag of the union.
+#[test]
+fn a_value_in_a_case_is_held_to_the_depth_of_that_case() {
+    let places = &[
+        JsonPlace {
+            way: &[
+                Way::Member("fact"),
+                Way::Case {
+                    tag: "kind",
+                    variant: "narrow",
+                },
+                Way::Member("extra"),
+            ],
+            depth: 2,
+        },
+        JsonPlace {
+            way: &[
+                Way::Member("fact"),
+                Way::Case {
+                    tag: "kind",
+                    variant: "wide",
+                },
+                Way::Member("extra"),
+            ],
+            depth: 4,
+        },
+    ];
+    for (fact, refused) in [
+        (r#"{"kind":"narrow","extra":{"a":[]}}"#, None),
+        (
+            r#"{"extra":{"a":[[]]},"kind":"narrow"}"#,
+            Some(("/fact/extra/a/0", 2)),
+        ),
+        (r#"{"extra":{"a":[[]]},"kind":"wide"}"#, None),
+        (
+            r#"{"extra":{"a":[[[[]]]]},"\u006bind":"\u0077ide"}"#,
+            Some(("/fact/extra/a/0/0/0", 4)),
+        ),
+        (r#"{"kind":"list","extra":[[[]]]}"#, None),
+        (
+            r#"{"extra":{"kind":"wide","a":[[]]},"kind":"narrow"}"#,
+            Some(("/fact/extra/a/0", 2)),
+        ),
+    ] {
+        let data = format!(r#"{{"fact":{fact}}}"#);
+        let delivered = held_to_depths(&data, places);
+        let lifted = lift_value_holding(&data, "Entry", 5, places, PATH_BOUND, |_| Ok(()));
+        for held in [delivered, lifted] {
+            let held = held.map_err(|refused| {
+                assert_eq!(refused.code(), RefusalCode::TooDeep, "{fact}");
+                (refused.pointer().to_string(), refused.bound())
+            });
+            assert_eq!(
+                held,
+                refused.map_or(Ok(()), |(at, bound)| Err((at.to_string(), Some(bound)))),
+                "{fact}"
+            );
+        }
+    }
+}
+
 /// The sentence of a refusal names the field and its bound.
 #[test]
 fn a_refusal_says_which_bound_the_value_is_past() {
