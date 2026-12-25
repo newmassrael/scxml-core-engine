@@ -171,7 +171,10 @@ from trigger_globs import (  # noqa: E402
 # ("Tests marked #[ignore]", below). `nothing_to_judge_without` maps a variable
 # that names what the gate judges to the words saying so, and a run given none
 # leaves the gate out ("A gate with nothing to judge", below); `caller_env` names
-# the variables of its caller a unit of the gate is given.
+# the variables of its caller a unit of the gate is given. `at_submission` says of
+# a cheap gate that reads text alone that the push that submits an item asks it,
+# and `not_at_submission` why one that could be asked is not ("The gates asked as
+# an item is submitted", below).
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -3612,6 +3615,22 @@ def transitive_deps(slug: str, table=None) -> set[str]:
     return gate_table.transitive_deps(slug, GATES if table is None else table)
 
 
+def compiled_triggers(triggers) -> tuple[set[str], dict[str, list]]:
+    """`(always, compiled)` of `triggers` (`gate_triggers`): the gates whose
+    trigger is the catch-all, which every change reaches and which classify no
+    path, and every other gate's globs as patterns, for `reaching`."""
+    always = {slug for slug, globs in triggers.items() if "**" in globs}
+    return always, {slug: [glob_to_regex(g) for g in globs]
+                    for slug, globs in triggers.items() if slug not in always}
+
+
+def reaching(compiled, path: str) -> set[str]:
+    """The gates of `compiled` (`compiled_triggers`) one of whose own globs
+    matches `path`."""
+    return {slug for slug, patterns in compiled.items()
+            if any(p.match(path) for p in patterns)}
+
+
 def triggered(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
     """Every gate the change set reaches by the gate's own triggers, and why.
 
@@ -3621,24 +3640,18 @@ def triggered(repo_root: Path, changed: list[str]) -> tuple[set[str], str]:
     if not changed:
         return (set(), "no changed paths — nothing to verify")
 
-    triggers = gate_triggers(repo_root)
     # Rule 3. Held out of `compiled` so they cannot classify a path, and
     # seeded into `selected` so they still run. `workflow_paths` also
     # returns the catch-all for a workflow it cannot find, which lands here
     # as "run it, learn nothing" — the safe reading of a missing file.
-    always_on = {k for k, globs in triggers.items() if "**" in globs}
-    compiled = {k: [glob_to_regex(g) for g in v]
-                for k, v in triggers.items() if k not in always_on}
+    always_on, compiled = compiled_triggers(gate_triggers(repo_root))
     inert = [glob_to_regex(g) for g in INERT]
 
     selected: set[str] = set(always_on)
     for path in changed:
-        hit = False
-        for slug, pats in compiled.items():
-            if any(p.match(path) for p in pats):
-                selected.add(slug)
-                hit = True
+        hit = reaching(compiled, path)
         if hit:
+            selected |= hit
             continue
         if any(p.match(path) for p in inert):
             continue
@@ -4246,8 +4259,11 @@ def shell_commands(text: str) -> list[dict]:
     `guards` it is reached through: `(conditions, held)` pairs, where
     `conditions` are lists of words and `held` is whether they held, or None
     for the word of a `case`. An `a && b || c` before a command is read by its
-    last operator alone, for each of its parts. Text whose blocks do not close
-    raises `UnreadShell`."""
+    last operator alone, for each of its parts. The words of a `for`, the
+    patterns of a `case` and the parts of a `[[ ]]` are listed too, and
+    `runs` is False for them: they start nothing but what a substitution in
+    them holds. An array's elements are part of the word that assigns it. Text
+    whose blocks do not close raises `UnreadShell`."""
     commands: list[dict] = []
     frames: list[dict] = []
     parts: list[tuple[list[str], str]] = []
@@ -4265,6 +4281,9 @@ def shell_commands(text: str) -> list[dict]:
             commands.append({
                 "line": at, "words": words, "then": operator,
                 "first": not parts,
+                "runs": not (in_test or words[-1] == "]]" or (
+                    frames and (frames[-1]["pattern"] or frames[-1]["asking"]
+                                and frames[-1]["kind"] == "for"))),
                 "asked": any(f["asking"] for f in frames),
                 "apart": (any(f["kind"] == "(" for f in frames)
                           or operator in ("|", "|&", "&")
@@ -4282,7 +4301,8 @@ def shell_commands(text: str) -> list[dict]:
     def open_frame(kind: str, asking: bool = False) -> None:
         nonlocal words
         frames.append({"kind": kind, "asking": asking, "asked_of": [],
-                       "guards": before(), "parts": list(parts)})
+                       "guards": before(), "parts": list(parts),
+                       "pattern": False})
         parts.clear()
         words = []
 
@@ -4298,11 +4318,12 @@ def shell_commands(text: str) -> list[dict]:
         after, last = last, text_ if text_ != "\n" else last
         if in_array:
             in_array = text_ != ")"
+            if in_array and text_ != "\n":
+                words[-1] += text_
             continue
         if in_test:
             if text_ in ("&&", "||"):
-                parts.append((words, text_))
-                words = []
+                end_command(text_)
             elif text_ != "\n":
                 words.append(text_)
                 in_test = text_ != "]]"
@@ -4314,6 +4335,8 @@ def shell_commands(text: str) -> list[dict]:
                 end_statement()
         elif text_ in (";", ";;", ";&", ";;&"):
             end_statement()
+            if text_ != ";" and frames:
+                frames[-1]["pattern"] = True
         elif text_ == "&":
             end_command(text_)
             end_statement()
@@ -4333,10 +4356,12 @@ def shell_commands(text: str) -> list[dict]:
                 # The end of a `case` pattern, or of a function's `name()`.
                 parts.clear()
                 words = []
+                if frames:
+                    frames[-1]["pattern"] = False
         elif not fresh:
             if text_ == "in" and top["kind"] == "case" and top["asking"]:
                 top["guards"].append(([words], None))
-                top["asking"] = False
+                top["asking"], top["pattern"] = False, True
                 words = []
             else:
                 words.append(text_)
@@ -4459,6 +4484,371 @@ def scripts_with_gate_ends(repo_root: Path) -> list[str]:
             if path != library
             and (path.startswith("scripts/gates/") or SOURCES_GATE_LIBRARY.search(
                 (repo_root / path).read_text(encoding="utf-8")))]
+
+
+# ── The gates asked as an item is submitted: `at_submission` ─────────
+#
+# The push that submits an item to the landing queue asks the gates of its
+# change that are cheap and read text alone, in the checkout it is made from
+# (submission_gates.py beside this file, which `pre-push` runs), and is refused
+# where one is red. The queue judges the same gates on the candidate, so this
+# decides nothing about main: it spares a round. On 2026-12-26 item 1032 was
+# submitted with one file that `http-endpoint-ssot` refuses, a search of a
+# fifth of a second, and held the queue for 76 minutes before that came back.
+#
+# Membership is the gate's own to say. The entry of a member carries
+# `at_submission`:
+#   * `warm_s`, the seconds it takes in the warm checkout a session submits
+#     from. It is not `cost_s`, which is what the gate's unit takes in the copy
+#     of the tree a build machine is sent ("The push budget" above): the 0.2 s
+#     of `http-endpoint-ssot` read 8 there;
+#   * `why` it is worth asking before the queue does;
+#   * `derived`, where it reads what the queue's derive writes: why a tree the
+#     derive has not written yet is judged as the candidate will be. A branch
+#     leaves those files to the queue (docs/adr/0097), so a gate that compares
+#     one with what it is written from is red as an item is submitted and right
+#     once the queue has written it, and is no member.
+# `submission_failures` holds each member to what the stage takes for granted:
+#   * a gate every landing its change reaches judges, whose script is one
+#     process and stands alone (`SUBMISSION_APART` names what an entry says of a
+#     gate that does not): nothing is built, given, pulled or told for it, and
+#     it reads the tree and no commit;
+#   * its script, and what that sources and runs, starts the programs of
+#     `SUBMISSION_TOOLS` and `SUBMISSION_UTILITIES` and no other, asks git for
+#     the tree alone (`SUBMISSION_GIT`: neither history nor a remote), and what
+#     it runs in Python opens no connection. A shape the readers cannot follow
+#     is refused. What an awk or a sed program starts is not read, and neither is
+#     the gate library, which runs around every gate;
+#   * it takes at most `SUBMISSION_GATE_S`, and all of them `SUBMISSION_STAGE_S`,
+#     which is also what the stage may take of one push.
+# A gate whose entry says none of `SUBMISSION_APART` could be a member, and one
+# that is not says why in `not_at_submission`. Silence is refused, so a new gate
+# is asked when it is written. `a-gate-asked-at-submission-is-cheap-and-reads-text`
+# in the self-test holds it.
+#
+# Which members a push asks is what the change reaches by their own triggers
+# (`submission_selection`), the matching every selection here uses. A path no gate
+# classifies buys a landing every gate and buys nothing here: telling such a
+# path takes the triggers of every gate, about ten seconds in a process that has
+# derived none, and a member whose trigger it is not in reads nothing of it.
+SUBMISSION_GATE_S = 5
+SUBMISSION_STAGE_S = 20
+SUBMISSION_APART = ("ci_only", "deps", "uses", "builds", "container", "needs",
+                    "packages", "platform", "commits", "shard_env",
+                    "nothing_to_judge_without")
+SUBMISSION_TOOLS = frozenset({"bash", "git", "awk", "sed", "grep", "python3"})
+# What POSIX gives beside the shell itself, as far as a gate that reads text
+# needs it.
+SUBMISSION_UTILITIES = frozenset({
+    "basename", "cat", "cut", "dirname", "find", "head", "mktemp", "rm", "sort",
+    "tail", "tr", "uniq", "wc"})
+# The git commands that read the checkout and its index.
+SUBMISSION_GIT = frozenset({"grep", "ls-files", "rev-parse"})
+# The words of bash that start no program. `eval` and `trap` are not among
+# them: they run a text no reader here is given.
+SUBMISSION_BUILTINS = frozenset({
+    ":", "[", "break", "cd", "continue", "declare", "echo", "exit", "export",
+    "false", "local", "mapfile", "printf", "pwd", "read", "readonly", "return",
+    "set", "shift", "shopt", "source", "test", "true", "unset"})
+# The functions of the gate library that say how a gate goes and start nothing
+# for it. The others run what they are handed.
+SUBMISSION_LIBRARY = frozenset({
+    "sce_gate_cannot_run", "sce_gate_error", "sce_gate_fail", "sce_gate_judged",
+    "sce_gate_skip", "sce_gate_step"})
+# The modules of Python's library that open a connection, or start a program or
+# another module in a way `python_starts` does not read.
+SUBMISSION_PYTHON_APART = frozenset({
+    "asyncio", "ctypes", "ftplib", "http", "imaplib", "importlib",
+    "multiprocessing", "poplib", "pty", "runpy", "smtplib", "socket",
+    "socketserver", "ssl", "urllib", "webbrowser", "xmlrpc"})
+_ARITHMETIC_COMMAND = re.compile(r"(?<![$\w(])\(\((?:[^()]|\([^()]*\))*\)\)")
+_SHELL_FUNCTION = re.compile(r"^\s*([A-Za-z_]\w*)\s*\(\)", re.M)
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
+# A path below the root as a gate's script writes one, which runs there: without
+# quotes, since `shell_tokens` leaves out what a quote holds literally.
+_PATH_FROM_ROOT = re.compile(r"[\w.-]+(?:/[\w.-]+)+")
+_PYTHON_STARTS = re.compile(r"(?:system|popen|exec|spawn|posix_spawn|fork)")
+
+
+def substitutions_in(word: str) -> list[str]:
+    """The shell text of each command and process substitution of `word`, a
+    word `shell_tokens` gave: the outermost ones, and those inside an
+    arithmetic expansion, which itself is none."""
+    found, i = [], 0
+    while i < len(word):
+        if word[i:i + 2] not in ("$(", "<(", ">("):
+            i += 1
+            continue
+        start = i = i + 2
+        depth = 1
+        while i < len(word) and depth:
+            depth += {"(": 1, ")": -1}.get(word[i], 0)
+            i += 1
+        body = word[start:i - 1]
+        found.extend(substitutions_in(body) if word[start - 2] == "$"
+                     and body.startswith("(") else [body])
+    return found
+
+
+def shell_starts(text: str) -> list[tuple[int, list[str]]]:
+    """What the shell text `text` starts, by the line each stands on: the words
+    of every command (`shell_commands`), those inside substitutions among them,
+    without the assignments and the `!` before its name."""
+    found: list[tuple[int, list[str]]] = []
+    for command in shell_commands(_ARITHMETIC_COMMAND.sub(":", text)):
+        words = list(command["words"])
+        for word in words:
+            for body in substitutions_in(word):
+                found.extend((command["line"], inner)
+                             for _, inner in shell_starts(body))
+        while words and (words[0] == "!" or _ASSIGNMENT.match(words[0])):
+            words = words[1:]
+        if command["runs"] and words and words[0] != "()":
+            found.append((command["line"], words))
+    return found
+
+
+def git_asked(words: list) -> str:
+    """The command a git started with `words` is asked for, past the directory
+    it is asked in; words that name none, for a message."""
+    asked = words[3:4] if words[1:2] == ["-C"] else words[1:2]
+    return asked[0] if asked and asked[0] else "what its text does not name"
+
+
+def python_starts(where: str, text: str) -> tuple[list[str], list[str]]:
+    """`(modules, wrong)` of the Python program `where`, whose text is `text`:
+    the modules it imports that are not Python's own, and what it does that no
+    gate asked at submission may. It imports no module of
+    `SUBMISSION_PYTHON_APART`, and the first word of what it starts is written
+    where it starts it: a tool of `SUBMISSION_TOOLS` that is no interpreter, and
+    git for the tree alone (`SUBMISSION_GIT`)."""
+    import ast
+
+    try:
+        tree = ast.parse(text, filename=where)
+    except SyntaxError as unread:
+        return [], [f"{where} cannot be read: {unread}"]
+    modules: list[str] = []
+    wrong: list[str] = []
+    for node in ast.walk(tree):
+        said = f"{where}:{getattr(node, 'lineno', 0)}"
+        # Each module named, and the name it or a part of it is given here: one
+        # of the two that start programs is read by its own name alone.
+        named = []
+        if isinstance(node, ast.Import):
+            named = [(alias.name, alias.asname) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            named = [(node.module or ".", part.name) for part in node.names]
+        for module, given in named:
+            name = module.split(".")[0]
+            if name in SUBMISSION_PYTHON_APART:
+                wrong.append(f"{said} imports {name}")
+            elif name not in sys.stdlib_module_names:
+                modules.append(name)
+            elif given and (name == "subprocess" or module == "os" and (
+                    isinstance(node, ast.Import) or _PYTHON_STARTS.match(given))):
+                wrong.append(f"{said} gives {module} the name {given}, by which "
+                             f"what it starts is not read")
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) \
+                or not isinstance(node.func.value, ast.Name):
+            continue
+        owner, called = node.func.value.id, node.func.attr
+        if owner == "os" and _PYTHON_STARTS.match(called):
+            wrong.append(f"{said} starts a program with os.{called}")
+        elif owner == "subprocess" and called in (
+                "run", "Popen", "call", "check_call", "check_output", "getoutput",
+                "getstatusoutput"):
+            words = node.args[0] if node.args else None
+            listed = [word.value if isinstance(word, ast.Constant) else None
+                      for word in words.elts] \
+                if isinstance(words, (ast.List, ast.Tuple)) else []
+            if not listed or listed[0] is None:
+                wrong.append(f"{said} starts a program its text does not name")
+            elif listed[0] not in SUBMISSION_TOOLS - {"bash", "python3"}:
+                wrong.append(f"{said} starts {listed[0]}")
+            elif listed[0] == "git" and git_asked(listed) not in SUBMISSION_GIT:
+                wrong.append(f"{said} asks git {git_asked(listed)}, which is not "
+                             f"the tree")
+    return modules, wrong
+
+
+def shell_start_refused(words: list[str], functions) -> tuple[str, str]:
+    """`(what is wrong, the file it runs)` of one command a gate's script
+    starts, `words` (`shell_starts`), each "" where there is none.
+    `functions` are those the script and what it sources define."""
+    name = words[0]
+    if name in ("command", "exec") and len(words) > 1:
+        return shell_start_refused(words[1:], functions)
+    if name in SUBMISSION_BUILTINS or name in SUBMISSION_LIBRARY or name in functions:
+        return "", ""
+    if _PATH_FROM_ROOT.fullmatch(name):
+        return "", posixpath.normpath(name)
+    if name in ("bash", "python3"):
+        rest = [word for word in words[1:] if word not in ("-I", "-B")]
+        program = rest[0] if rest else ""
+        if not (_PATH_FROM_ROOT.fullmatch(program)
+                and program.endswith((".sh", ".py"))):
+            return (f"runs {name} on what is not written as the path of a .sh or .py "
+                    f"file from the root, without quotes"), ""
+        return "", posixpath.normpath(program)
+    if name == "git":
+        asked = git_asked(words)
+        return ("" if asked in SUBMISSION_GIT else
+                f"asks git {asked}, which is not the tree"), ""
+    if name == "find":
+        started = [word for word in words if re.fullmatch(r"-(?:exec|ok)(?:dir)?", word)]
+        return (f"starts a program with find {started[0]}" if started else ""), ""
+    if name in SUBMISSION_TOOLS or name in SUBMISSION_UTILITIES:
+        return "", ""
+    return (f"starts {name}" if re.fullmatch(r"[\w.+-]+", name) else
+            f"starts `{name}`, which its text does not name"), ""
+
+
+def submission_script_failures(repo_root: Path, slug: str) -> list[str]:
+    """What the script of the gate `slug`, and what it sources and runs, does
+    that no gate asked at submission may, each a sentence with its line."""
+    shells, programs = [f"scripts/gates/{slug}.sh"], []
+    wrong: list[str] = []
+    functions: set[str] = set()
+    read: dict[str, list[tuple[int, list[str]]]] = {}
+    while shells or programs:
+        shell = bool(shells)
+        path = (shells or programs).pop()
+        if path in read:
+            continue
+        read[path] = []
+        try:
+            text = (repo_root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            wrong.append(f"{path} cannot be read")
+            continue
+        if not shell:
+            modules, found = python_starts(path, text)
+            wrong.extend(found)
+            for name in modules:
+                beside = [rel for rel in (f"{posixpath.dirname(path)}/{name}.py",
+                                          f"scripts/lib/{name}.py")
+                          if (repo_root / rel).is_file()]
+                programs.extend(beside)
+                if not beside:
+                    wrong.append(f"{path} imports {name}, which is neither Python's "
+                                 f"nor beside it")
+            continue
+        try:
+            read[path] = shell_starts(text)
+        except UnreadShell as unread:
+            wrong.append(f"{path}: {unread}")
+            continue
+        functions.update(_SHELL_FUNCTION.findall(text))
+        code = script_code(repo_root / path)
+        sourced = SOURCED_LIBRARY.findall(code)
+        of_gates = [found.group(1) for found in
+                    map(SOURCED_GATE_SCRIPT.match, code.splitlines()) if found]
+        shells.extend(sourced)
+        shells.extend(f"scripts/gates/{name}.sh" for name in of_gates if name != "lib")
+        if sum(words[0] in ("source", ".") for _, words in read[path]) \
+                != len(sourced) + len(of_gates):
+            wrong.append(f"{path} sources a file its text does not name")
+        for _, words in read[path]:
+            _, ran = shell_start_refused(words, functions)
+            if ran:
+                (programs if ran.endswith(".py") else shells).append(ran)
+    for path, started in read.items():
+        for line, words in started:
+            refused, _ = shell_start_refused(words, functions)
+            if refused:
+                wrong.append(f"{path}:{line} {refused}")
+    return wrong
+
+
+def derive_writes(repo_root: Path) -> list[str]:
+    """The tracked paths the queue's derive writes on a candidate: the outputs
+    of the actions `[land] derive` of bx.toml names."""
+    actions = bx_action_tables(repo_root)
+    outputs = [glob_to_regex(glob) for name in bx_land_derive(repo_root)
+               for glob in actions.get(name, {}).get("outputs", [])]
+    return [path for path in tracked_paths(repo_root)
+            if any(output.match(path) for output in outputs)]
+
+
+def submission_failures(repo_root: Path, derived, table=None) -> list[str]:
+    """What the entries of `table` (every gate's unless given) get wrong of
+    `at_submission` and `not_at_submission` ("The gates asked as an item is
+    submitted"), each failure one sentence. `derived` are the paths the
+    queue's derive writes (`derive_writes`)."""
+    table = GATES if table is None else table
+    failures = []
+    said_s = 0.0
+    for slug, spec in sorted(table.items()):
+        member, left_out = spec.get("at_submission"), spec.get("not_at_submission")
+        apart = [key for key in SUBMISSION_APART if spec.get(key)]
+        if spec.get("parallelism") != gate_table.PARALLELISM_SCRIPT:
+            apart.append("parallelism")
+        if apart:
+            if member is not None or left_out is not None:
+                failures.append(f"{slug} says whether a submission asks it, and its "
+                                f"entry already says why none does ({', '.join(apart)})")
+            continue
+        if (member is None) == (left_out is None):
+            failures.append(
+                f"{slug} is one process that stands alone and says "
+                + ("nothing" if member is None else "both that it is and that it is not")
+                + " of whether the push that submits an item asks it: its entry "
+                  "carries at_submission, or not_at_submission with the reason")
+            continue
+        why = left_out if member is None else (
+            member.get("why") if isinstance(member, dict) else None)
+        if not isinstance(why, str) or len(why.strip()) < 30:
+            failures.append(f"{slug} gives no reason a reader can weigh for whether "
+                            f"a submission asks it: {why!r}")
+        if not isinstance(member, dict):
+            continue
+        unknown = sorted(set(member) - {"warm_s", "why", "derived"})
+        if unknown:
+            failures.append(f"{slug} says {unknown} of itself at submission, which "
+                            f"nothing reads")
+        warm = member.get("warm_s")
+        if not isinstance(warm, (int, float)) or not 0 < warm <= SUBMISSION_GATE_S:
+            failures.append(f"{slug} is asked at submission and takes {warm!r} s in a "
+                            f"warm checkout, where a gate may take "
+                            f"{SUBMISSION_GATE_S}")
+        else:
+            said_s += warm
+        inputs = gate_table.gate_inputs(
+            slug, {slug: spec}, {slug: trigger_globs.triggers_of(repo_root, spec)},
+            {slug: trigger_globs.reads_of(repo_root, spec)})
+        written = next((path for path in derived if inputs is None
+                        or any(pattern_gives(glob, path) for glob in inputs)), None)
+        if (written is None) != (not member.get("derived")):
+            failures.append(
+                f"{slug} says `derived` and reads nothing the queue's derive writes"
+                if written is None else
+                f"{slug} reads {written}, which the queue's derive writes on the "
+                f"candidate (bx.toml, [land]): `derived` says why a tree it has not "
+                f"written yet is judged as the candidate will be, or the gate is no "
+                f"member")
+        failures.extend(f"{slug} is asked at submission and {wrong}" for wrong in
+                        submission_script_failures(repo_root, slug))
+    if said_s > SUBMISSION_STAGE_S:
+        failures.append(f"the gates asked at submission take {said_s:g} s together, "
+                        f"where the push may take {SUBMISSION_STAGE_S}")
+    return failures
+
+
+def submission_selection(repo_root: Path, changed: list[str], table=None) -> list[str]:
+    """The gates the push that submits an item asks of the change `changed`: each
+    member (`at_submission`) of `table`, every gate's unless given, whose own
+    trigger reaches it, the cheapest in a warm checkout first."""
+    table = GATES if table is None else table
+    members = {slug: spec for slug, spec in table.items() if spec.get("at_submission")}
+    if not changed:
+        return []
+    always, compiled = compiled_triggers(
+        {slug: trigger_globs.triggers_of(repo_root, spec)
+         for slug, spec in members.items()})
+    reached = always.union(*(reaching(compiled, path) for path in changed))
+    return sorted(reached,
+                  key=lambda slug: (members[slug]["at_submission"]["warm_s"], slug))
 
 
 def container_placement(order, table=None) -> list[tuple[str, str, str]]:
@@ -17631,6 +18021,197 @@ def self_test(repo_root: Path) -> int:
                     f"{compared}: {gate_rel}, for {label}, left "
                     f"{sorted(p.name for p in left.iterdir())} and the checkouts "
                     f"{still.split()}")
+
+    # a-gate-asked-at-submission-is-cheap-and-reads-text ("The gates asked as an
+    # item is submitted" above). Over the tree first: every member is held to
+    # what the stage takes for granted, and every gate that could be one says why
+    # it is not. Then over an entry of its own, where each way to be no member,
+    # each reason left out and each silence is refused for that alone; over
+    # scripts of its own, where each thing a gate may not start is refused and
+    # what one may start is not; and over the selection.
+    cases += 1
+    submitted = "a-gate-asked-at-submission-is-cheap-and-reads-text"
+    written = derive_writes(repo_root)
+    if not written:
+        failures.append(f"{submitted}: no action of [land] derive in bx.toml writes a "
+                        f"tracked file, so no gate is held to say why it may read one")
+    failures.extend(f"{submitted}: {wrong}"
+                    for wrong in submission_failures(repo_root, written))
+    weighed = "a reason that says enough for a reader to weigh it"
+    stated = {key: value for key, value in GATES["web-vendor-licenses"].items()
+              if key != "at_submission"}
+    asked_of = {"warm_s": 1, "why": weighed}
+    searches = {key: value for key, value in GATES["http-endpoint-ssot"].items()
+                if key != "at_submission"}
+    no_member = {
+        "ci_only": weighed, "deps": ["codegen-build"], "uses": ["product"],
+        "builds": ["cmake"], "container": "c11", "needs": ["cmake"],
+        "packages": ["cmake"], "platform": "linux", "commits": ["HEAD"],
+        "shard_env": "SHARD", "nothing_to_judge_without": {"NAMED": "nothing named"},
+        "parallelism": gate_table.PARALLELISM_COMPILE}
+    if set(no_member) != {*SUBMISSION_APART, "parallelism"}:
+        failures.append(f"{submitted}: the cases ask {sorted(no_member)}, not every "
+                        f"key of SUBMISSION_APART")
+    for label, slug, entry, wanted in (
+            ("a member", "web-vendor-licenses", {**stated, "at_submission": asked_of},
+             None),
+            ("no member, with the reason", "web-vendor-licenses",
+             {**stated, "not_at_submission": weighed}, None),
+            ("silence", "web-vendor-licenses", stated, "says nothing"),
+            ("both", "web-vendor-licenses",
+             {**stated, "at_submission": asked_of, "not_at_submission": weighed},
+             "both that it is"),
+            ("no reason", "web-vendor-licenses",
+             {**stated, "at_submission": {"warm_s": 1}}, "gives no reason"),
+            ("a reason too short to weigh", "web-vendor-licenses",
+             {**stated, "not_at_submission": "slow"}, "gives no reason"),
+            ("a key nothing reads", "web-vendor-licenses",
+             {**stated, "at_submission": {**asked_of, "warm": 1}}, "nothing reads"),
+            ("no seconds", "web-vendor-licenses",
+             {**stated, "at_submission": {"why": weighed}}, "takes None s"),
+            ("too many seconds", "web-vendor-licenses",
+             {**stated, "at_submission": {
+                 **asked_of, "warm_s": SUBMISSION_GATE_S + 1}},
+             f"takes {SUBMISSION_GATE_S + 1} s"),
+            ("a tree the queue writes, unsaid", "http-endpoint-ssot",
+             {**searches, "at_submission": asked_of}, "which the queue's derive writes"),
+            ("a tree the queue writes, said", "http-endpoint-ssot",
+             {**searches, "at_submission": {**asked_of, "derived": weighed}}, None),
+            ("a tree the queue does not write, said", "web-vendor-licenses",
+             {**stated, "at_submission": {**asked_of, "derived": weighed}},
+             "reads nothing the queue's derive writes"),
+            *((f"an entry that says {key}", "web-vendor-licenses",
+               {**stated, "at_submission": asked_of, key: says}, f"({key})")
+              for key, says in no_member.items())):
+        found = submission_failures(repo_root, written, {slug: entry})
+        if (wanted is None) != (not found) or len(found) > 1 \
+                or wanted and wanted not in found[0]:
+            failures.append(f"{submitted}: {label} gave {found}, not "
+                            f"{'nothing' if wanted is None else repr(wanted)}")
+    crowd = {"warm_s": SUBMISSION_GATE_S, "why": weighed}
+    many = SUBMISSION_STAGE_S // SUBMISSION_GATE_S + 1
+    # A crowd has no scripts, which is refused too: what is asked is the sum.
+    found = [wrong for wrong in submission_failures(
+        repo_root, written, {f"crowd-{n}": {**stated, "at_submission": crowd}
+                             for n in range(many)}) if "together" in wrong]
+    if len(found) != 1 or f"{many * SUBMISSION_GATE_S} s together" not in found[0]:
+        failures.append(f"{submitted}: {many} gates of {SUBMISSION_GATE_S} s each "
+                        f"gave {found}, not one refusal of their sum")
+    with tempfile.TemporaryDirectory() as scratch:
+        held = Path(scratch)
+        library = 'source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n'
+        for label, files, wanted in (
+                ("what a gate that reads text starts", {
+                    "scripts/gates/probe.sh": library + (
+                        'names=(curl wget)\n'
+                        'found="$(git -C . grep -l needle -- "*.rs" | sort)"\n'
+                        'count=$((1 + 2)); (( count > 2 )) || sce_gate_fail "none"\n'
+                        'look() { grep -q x "$1"; }\n'
+                        'for name in curl "${names[@]}"; do look "$name"; done\n'
+                        'case "$found" in curl | wget) : ;; *) sed -n 1p a ;; esac\n'
+                        'if [[ -n "$found" && -f curl ]]; then awk 1 a; fi\n'
+                        'LC_ALL=C python3 scripts/probe.py < <(find . -name a)\n'),
+                    "scripts/probe.py": "import re, subprocess\nimport beside\n"
+                                        "subprocess.run(['git', 'ls-files'])\n",
+                    "scripts/beside.py": "import json\n"}, None),
+                ("a program that is no tool", {
+                    "scripts/gates/probe.sh": library + "cmake -P a.cmake\n"},
+                 "scripts/gates/probe.sh:2 starts cmake"),
+                ("one in a substitution", {
+                    "scripts/gates/probe.sh": library + 'a="b$(curl c)"\n'},
+                 "starts curl"),
+                ("one in a process substitution", {
+                    "scripts/gates/probe.sh": library + "cat < <(curl c)\n"},
+                 "starts curl"),
+                ("one behind exec", {
+                    "scripts/gates/probe.sh": library + "exec curl c\n"},
+                 "starts curl"),
+                ("one find starts", {
+                    "scripts/gates/probe.sh": library + "find . -exec curl {} +\n"},
+                 "with find -exec"),
+                ("one in a function", {
+                    "scripts/gates/probe.sh": library + "look() { curl c; }\nlook\n"},
+                 "starts curl"),
+                ("a function of the library that runs what it is handed", {
+                    "scripts/gates/probe.sh": library + "sce_gate_run curl c\n"},
+                 "starts sce_gate_run"),
+                ("a name only a run knows", {
+                    "scripts/gates/probe.sh": library + '"$tool" a\n'},
+                 "which its text does not name"),
+                ("a text it evaluates", {
+                    "scripts/gates/probe.sh": library + 'eval "$a"\n'}, "starts eval"),
+                ("history", {
+                    "scripts/gates/probe.sh": library + "git log -1\n"},
+                 "asks git log"),
+                ("Python in the script's own text", {
+                    "scripts/gates/probe.sh": library + "python3 -c 'import socket'\n"},
+                 "runs python3 on what is not"),
+                ("one a sourced file starts", {
+                    "scripts/gates/probe.sh":
+                        library + 'source "$SCE_REPO_ROOT/scripts/lib/other.sh"\n',
+                    "scripts/lib/other.sh": "curl c\n"},
+                 "scripts/lib/other.sh:1 starts curl"),
+                ("a script it runs by a path a quote holds", {
+                    "scripts/gates/probe.sh": library + 'bash "scripts/other.sh"\n'},
+                 "runs bash on what is not"),
+                ("one a script it runs starts", {
+                    "scripts/gates/probe.sh": library + "bash scripts/other.sh a\n",
+                    "scripts/other.sh": "curl c\n"},
+                 "scripts/other.sh:1 starts curl"),
+                ("a file it sources by a name only a run knows", {
+                    "scripts/gates/probe.sh": library + 'source "$a"\n'},
+                 "sources a file its text does not name"),
+                ("text the reader cannot follow", {
+                    "scripts/gates/probe.sh": library + "if true; then\n"},
+                 "the text ends inside"),
+                ("a program that is not there", {
+                    "scripts/gates/probe.sh": library + "python3 scripts/none.py\n"},
+                 "scripts/none.py cannot be read"),
+                *((f"Python with {text!r}", {
+                    "scripts/gates/probe.sh": library + "python3 scripts/probe.py\n",
+                    "scripts/probe.py": text + "\n"}, wanted) for text, wanted in (
+                        ("import urllib.request", "imports urllib"),
+                        ("from http import client", "imports http"),
+                        ("import nowhere", "imports nowhere"),
+                        ("from subprocess import run", "gives subprocess the name run"),
+                        ("import subprocess as s", "gives subprocess the name s"),
+                        ("from os import system", "gives os the name system"),
+                        ("import os\nos.execvp('a', ['a'])", "with os.execvp"),
+                        ("import subprocess\nsubprocess.run(a)",
+                         "starts a program its text does not name"),
+                        ("import subprocess\nsubprocess.run(['cmake'])",
+                         "starts cmake"),
+                        ("import subprocess\nsubprocess.run(['python3', '-c', 'a'])",
+                         "starts python3"),
+                        ("import subprocess\nsubprocess.run(['git', '-C', a, 'log'])",
+                         "asks git log"),
+                        ("import (", "cannot be read")))):
+            for rel, text in files.items():
+                (held / rel).parent.mkdir(parents=True, exist_ok=True)
+                (held / rel).write_text(text, encoding="utf-8")
+            found = submission_script_failures(held, "probe")
+            if (wanted is None) != (not found) or len(found) > 1 \
+                    or wanted and wanted not in found[0]:
+                failures.append(f"{submitted}: a script that shows {label} gave "
+                                f"{found}, not "
+                                f"{'nothing' if wanted is None else repr(wanted)}")
+            for rel in files:
+                (held / rel).unlink()
+    # What a push asks: the members the change reaches by their own triggers,
+    # the cheapest first, and never a gate that is no member.
+    chosen = {
+        "slow": {"local": ["a/**"], "at_submission": {"warm_s": 3}},
+        "quick": {"local": ["a/b/**"], "at_submission": {"warm_s": 1}},
+        "every": {"local": ["**"], "at_submission": {"warm_s": 2}},
+        "other": {"local": ["c/**"], "at_submission": {"warm_s": 1}},
+        "left": {"local": ["a/**"], "not_at_submission": weighed}}
+    for changed, wanted in ((["a/b/x"], ["quick", "every", "slow"]),
+                            (["a/x", "z"], ["every", "slow"]),
+                            (["unclassified"], ["every"]), ([], [])):
+        found = submission_selection(repo_root, changed, chosen)
+        if found != wanted:
+            failures.append(f"{submitted}: a change of {changed} asks {found}, not "
+                            f"{wanted}")
 
     if failures:
         return print_self_test_failures(failures)

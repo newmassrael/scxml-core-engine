@@ -48,4 +48,9 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    "not_at_submission":
+        "it compares the public headers with a manifest the queue writes on the "
+        "candidate (regen-embed-manifest in bx.toml, [land] derive), so it would "
+        "refuse every branch that commits a header and leaves the manifest to "
+        "the queue, as it should",
 }

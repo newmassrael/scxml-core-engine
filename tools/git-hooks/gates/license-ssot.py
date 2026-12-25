@@ -40,4 +40,8 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    "not_at_submission":
+        "it asks cmake where the tree of each dependency is, and cmake fetches "
+        "a tree the store does not hold yet, so a push would wait for the "
+        "network and fail where there is none",
 }

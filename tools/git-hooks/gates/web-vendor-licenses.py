@@ -50,4 +50,12 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    # Asked as an item is submitted ("The gates asked as an item is submitted"
+    # in gate_registry.py). `warm_s` is the next whole second above the 0 a
+    # clock of whole seconds read; the push prints what it takes.
+    "at_submission": {
+        "warm_s": 1,
+        "why": "it compares a few texts with the libraries beside them, and a "
+               "library vendored without its licence is in the commit already",
+    },
 }

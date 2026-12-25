@@ -65,4 +65,7 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    "not_at_submission":
+        "it takes 13 s in a warm checkout, where a gate asked at submission may "
+        "take 5",
 }

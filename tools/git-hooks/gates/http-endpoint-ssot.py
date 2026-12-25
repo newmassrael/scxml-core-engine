@@ -58,4 +58,13 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    # Asked as an item is submitted ("The gates asked as an item is submitted"
+    # in gate_registry.py). `warm_s` is the worst of the six warm runs above.
+    "at_submission": {
+        "warm_s": 0.2,
+        "why": "a search of the tree in a fifth of a second; the queue came to "
+               "the same answer 76 minutes after one item was submitted",
+        "derived": "a tree the derive has not written yet is the one the target "
+                   "holds, and no tree of the target names the number",
+    },
 }
