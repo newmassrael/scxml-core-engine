@@ -11406,9 +11406,10 @@ fn parse_present_if_predicate(
 /// child decls. Reuses [`parse_codec_field_from_node`] for the carrier
 /// field (same byte-layout attrs as a plain `<sce:field>`), then walks
 /// `<sce:flag>` children. Validates: carrier type is unsigned-int (so
-/// shift / mask have well-defined wire semantics), each `bit=` lies
-/// within the carrier's bit width, and flag names are unique within
-/// the container.
+/// shift / mask have well-defined wire semantics), its size is a number,
+/// each flag lies within the bits a frame holds of that number
+/// ([`BitSize::number_bits`]), and flag names are unique within the
+/// container.
 fn parse_codec_flags_from_node(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -11468,7 +11469,32 @@ fn parse_codec_flags_from_node(
         ));
     }
 
-    let bit_width = field.sce_type.int_bit_width().expect("unsigned ⇒ Some");
+    // The bits a flag may name: the ones a frame holds of the carrier's number,
+    // which are its type's but for a fixed size narrower than the type and a
+    // 64-bit `quic-varint`, whose encoding carries sixty-two (docs/adr/0198
+    // D5). A flag past them is one no encode writes and no decode sets. A size
+    // that is no number has no bits to name.
+    let type_width = field.sce_type.int_bit_width().expect("unsigned ⇒ Some");
+    let Some(number_width) = field.bit_size.number_bits() else {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:flags id='{}'>", field.id),
+                attr: "sce:bit-size".into(),
+                value: field.bit_size.as_attr(),
+                rule: "the flags of a carrier name the bits of one number: its size is a bit \
+                       count, vle or quic-varint"
+                    .into(),
+            },
+        ));
+    };
+    let bit_width = number_width.min(type_width);
+    let carrier = if bit_width == type_width {
+        format!("carrier is {bit_width}-bit")
+    } else {
+        format!("a frame holds {bit_width} bits of the {type_width}-bit carrier")
+    };
 
     let mut seen_names: std::collections::BTreeSet<String> = Default::default();
     // Track which bits within the carrier are already claimed so
@@ -11537,8 +11563,8 @@ fn parse_codec_flags_from_node(
         })?;
         // RFC §synth-5-B multi-bit accessor: optional `width="W"`
         // attribute (defaults to 1 for single-bit back-compat).
-        // `bit + width <= carrier_int_bit_width` so the named range
-        // stays within the carrier's natural width.
+        // `bit + width <= bit_width` so the named range stays within the
+        // bits a frame holds of the carrier.
         let width = match child.attribute("width") {
             None => 1u32,
             Some(s) => parse_int(s).ok_or_else(|| {
@@ -11562,7 +11588,7 @@ fn parse_codec_flags_from_node(
                     element: format!("<sce:flag name='{name}'>"),
                     attr: "width".into(),
                     value: width.to_string(),
-                    rule: format!("1..={bit_width} (carrier is {bit_width}-bit)"),
+                    rule: format!("1..={bit_width} ({carrier})"),
                 },
             ));
         }
@@ -11574,7 +11600,7 @@ fn parse_codec_flags_from_node(
                     element: format!("<sce:flag name='{name}'>"),
                     attr: "bit".into(),
                     value: bit.to_string(),
-                    rule: format!("0..{bit_width} (carrier is {bit_width}-bit)"),
+                    rule: format!("0..{bit_width} ({carrier})"),
                 },
             ));
         }
@@ -11586,7 +11612,7 @@ fn parse_codec_flags_from_node(
                     element: format!("<sce:flag name='{name}'>"),
                     attr: "width".into(),
                     value: width.to_string(),
-                    rule: format!("bit({bit}) + width <= {bit_width} (carrier is {bit_width}-bit)"),
+                    rule: format!("bit({bit}) + width <= {bit_width} ({carrier})"),
                 },
             ));
         }
@@ -25531,7 +25557,7 @@ mod quic_varint_tests {
     /// The codec whose data model is `body`, or the validation error it is
     /// refused with, boxed as the parser hands it over (the error is past
     /// `clippy::result_large_err`).
-    fn codec(imports: &str, body: &str) -> Result<CodecModel, Box<ValidationError>> {
+    pub(super) fn codec(imports: &str, body: &str) -> Result<CodecModel, Box<ValidationError>> {
         let xml = format!(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                        sce:kind="codec" name="t">{imports}<datamodel>{body}</datamodel></scxml>"#
@@ -25619,6 +25645,94 @@ mod quic_varint_tests {
             Err(ValidationError::AttributeRuleViolated { attr, value, .. }) => {
                 assert_eq!(attr, "value");
                 assert_eq!(value, "0x4000000000000000");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The bits the flags of a carrier may name, by the form of its size
+/// ([`BitSize::number_bits`]).
+#[cfg(test)]
+mod flag_carrier_tests {
+    use super::quic_varint_tests::codec;
+    use crate::forge::error::ValidationError;
+    use crate::forge::model::CodecModel;
+
+    /// A codec of one carrier, of the type and the size `carrier` states, that
+    /// names the one flag `f` at `flag`.
+    fn carrying(carrier: &str, flag: &str) -> Result<CodecModel, Box<ValidationError>> {
+        codec(
+            "",
+            &format!(
+                r#"<sce:flags id="head" {carrier} sce:byte="0"><sce:flag name="f" {flag}/></sce:flags>"#
+            ),
+        )
+    }
+
+    /// Each form of a size that is a number has the bits a frame holds of it:
+    /// a fixed size its own, a `vle` those of its type, and a `quic-varint`
+    /// those of its type and sixty-two at most (docs/adr/0198 D5). A flag may
+    /// name the last of them, and one past it is refused, by the bit it starts
+    /// at or by the width that crosses the end.
+    #[test]
+    fn a_flag_names_a_bit_a_frame_holds_of_its_carrier() {
+        for (ty, size, bits) in [
+            ("uint8", "8", 8),
+            ("uint32", "24", 24),
+            ("uint16", "vle", 16),
+            ("uint32", "vle", 32),
+            ("uint64", "vle", 64),
+            ("uint8", "quic-varint", 8),
+            ("uint32", "quic-varint", 32),
+            ("uint64", "quic-varint", 62),
+        ] {
+            let carrier = format!(r#"sce:type="{ty}" sce:bit-size="{size}""#);
+            let last = bits - 1;
+            let m = carrying(&carrier, &format!(r#"bit="{last}""#))
+                .unwrap_or_else(|e| panic!("{carrier}: bit {last}: {e:?}"));
+            assert_eq!(m.fields[0].bit_size.number_bits(), Some(bits), "{carrier}");
+
+            for (flag, attr, value) in [
+                (format!(r#"bit="{bits}""#), "bit", bits.to_string()),
+                (
+                    format!(r#"bit="{last}" width="2""#),
+                    "width",
+                    "2".to_string(),
+                ),
+            ] {
+                let refused = carrying(&carrier, &flag)
+                    .expect_err("a flag past the bits a frame holds is refused");
+                match *refused {
+                    ValidationError::AttributeRuleViolated {
+                        attr: at,
+                        value: written,
+                        rule,
+                        ..
+                    } => {
+                        assert_eq!((at.as_str(), written), (attr, value), "{carrier} {flag}");
+                        assert!(rule.contains(&bits.to_string()), "{carrier} {flag}: {rule}");
+                    }
+                    other => panic!("{carrier} {flag}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// Octets to the end of a frame are no number, so a carrier of that size has
+    /// no bit a flag could name and is refused by its size. Octets counted by a
+    /// field reach no carrier: the schema gives `<sce:flags>` no
+    /// `sce:length-field`.
+    #[test]
+    fn a_size_that_is_no_number_carries_no_flags() {
+        let refused = carrying(r#"sce:type="uint8" sce:bit-size="tail""#, r#"bit="0""#)
+            .expect_err("a size that is no number is refused");
+        match *refused {
+            ValidationError::AttributeRuleViolated {
+                attr, value, rule, ..
+            } => {
+                assert_eq!((attr.as_str(), value.as_str()), ("sce:bit-size", "tail"));
+                assert!(rule.contains("the bits of one number"), "{rule}");
             }
             other => panic!("{other:?}"),
         }

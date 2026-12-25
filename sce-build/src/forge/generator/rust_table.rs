@@ -459,7 +459,10 @@ fn lower_with(
         let Some(counted) = counted else { continue };
         let carrier = index(&counted.field).unwrap_or_default();
         let range = if counted.whole {
-            field_width(&m.fields[carrier]).map(|width| (0, width))
+            m.fields[carrier]
+                .bit_size
+                .number_bits()
+                .map(|width| (0, width))
         } else {
             Some((counted.shift, counted.width))
         };
@@ -1520,7 +1523,7 @@ fn variant_of(
                         field,
                         shift: 0,
                         mask: partition.mask,
-                        width: field_width(&m.fields[field]).unwrap_or(64),
+                        width: m.fields[field].bit_size.number_bits().unwrap_or(64),
                     }
                 }
                 Some(flag) => {
@@ -1855,7 +1858,7 @@ fn derivations(
         match element {
             ElementId::Field(id) => {
                 let at = row(id)?;
-                Some((at, 0, field_width(&m.fields[at])?))
+                Some((at, 0, m.fields[at].bit_size.number_bits()?))
             }
             ElementId::Flag { field, flag } => {
                 let at = row(field)?;
@@ -1959,19 +1962,6 @@ fn derivations(
         }
     }
     Ok(out)
-}
-
-/// How many bits the number the field `f` holds is on the wire: its fixed
-/// width, a ZInt's, or what a QUIC integer carries, sixty-two bits of a 64-bit
-/// one (docs/adr/0198), so a number the encode derives into it is held to them
-/// where it is derived; `None` for a field that holds no number.
-fn field_width(f: &CodecField) -> Option<u32> {
-    match f.bit_size {
-        BitSize::Fixed { bits } => Some(bits),
-        BitSize::Vle { width_bits } => Some(width_bits),
-        BitSize::QuicVarint { width_bits } => Some(quic_varint_value_bits(width_bits)),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

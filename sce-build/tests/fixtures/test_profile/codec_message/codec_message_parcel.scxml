@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A tally behind its length, then one octet (docs/adr/0102, amendment of
+  2026-12-25). The length is the encoding's, the octets the tally takes once
+  the flags its encode derives are set, each of which can lengthen the number
+  it is a bit of:
+
+    tally: record:codec_message_tally
+    trailer: uint8
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_message_parcel">
+  <sce:import src="codec_message_tally.scxml" kind="codec" as="parcel_tally"/>
+  <datamodel>
+    <sce:field id="tally_len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="tally" type="parcel_tally" sce:byte="1" sce:length-from="tally_len"/>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

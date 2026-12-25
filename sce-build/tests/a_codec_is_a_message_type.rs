@@ -449,6 +449,108 @@ fn a_carrier_of_derived_flags_is_held_by_the_flags_it_leaves() {
     assert_eq!(made(&bundle, "codec_message_blob"), ["octets: bytes[8]"]);
 }
 
+/// docs/adr/0102, amendment of 2026-12-25: a carrier that is a variable-length
+/// integer is held by the flags the encoding leaves as one of a fixed size is,
+/// where its flags name every bit a frame holds of it: every bit of the type of
+/// a `vle`, whether what follows it derives a flag of it or the chain that
+/// holds it does, and the sixty-two bits a 64-bit `quic-varint` carries.
+#[test]
+fn a_carrier_of_a_variable_length_integer_is_held_by_the_flags_it_leaves() {
+    let packed = view_of(&fixtures(), "codec_message_packed.scxml").expect("a view");
+    assert_eq!(
+        shape(&packed.record),
+        ["packed_id_id: uint32", "schema: optional<string[16]>"]
+    );
+
+    let parcel = view_of(&fixtures(), "codec_message_parcel.scxml").expect("a view");
+    assert_eq!(
+        shape(&parcel.record),
+        ["tally: record:codec_message_tally", "trailer: uint8"]
+    );
+    assert_eq!(
+        made(&parcel, "codec_message_tally"),
+        [
+            "header_serial: uint64",
+            "marks: optional<list<record:codec_message_mark>[4]>"
+        ]
+    );
+    assert_eq!(
+        made(&parcel, "codec_message_mark"),
+        ["header_code: uint8", "header_rank: uint8"]
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: a carrier of a flag the encoding
+/// derives is held by its flags where they name every bit a frame holds of it,
+/// and refused by name where one is left with no name, by the form of its size:
+/// the bits of a fixed size, those of the type of a `vle`, and the sixty-two of
+/// a 64-bit `quic-varint`, whose two others no frame holds.
+#[test]
+fn a_carrier_with_a_bit_no_flag_names_is_refused_whatever_its_size() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    // A carrier whose last bit is Z, which gates the field after it and is so
+    // derived, beside an identifier of `width` bits from bit 0.
+    let view = |ty: &str, size: &str, after: u32, bits: u32, width: u32| {
+        let last = bits - 1;
+        let name = format!("carrier_{}_{bits}_{width}", size.replace('-', "_"));
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <datamodel>
+    <sce:flags id="head" sce:type="{ty}" sce:byte="0" sce:bit-size="{size}">
+      <sce:flag name="id" bit="0" width="{width}"/>
+      <sce:flag name="Z" bit="{last}"/>
+    </sce:flags>
+    <sce:field id="rest" sce:type="uint8" sce:byte="{after}" sce:bit-size="8"
+               sce:present-if="head.Z"/>
+  </datamodel>
+</scxml>"#
+        );
+        let src = format!("{name}.scxml");
+        std::fs::write(dir.path().join(&src), text).expect("write the carrier");
+        view_of(dir.path(), &src)
+    };
+    for (ty, size, after, bits) in [
+        ("uint8", "8", 1, 8),
+        ("uint32", "24", 3, 24),
+        ("uint32", "vle", 1, 32),
+        ("uint64", "vle", 1, 64),
+        ("uint32", "quic-varint", 1, 32),
+        ("uint64", "quic-varint", 1, 62),
+    ] {
+        let named = view(ty, size, after, bits, bits - 1)
+            .unwrap_or_else(|e| panic!("{ty} {size}: every bit is named: {e:?}"));
+        assert_eq!(
+            shape(&named.record),
+            [
+                format!("head_id: {ty}"),
+                "rest: optional<uint8>".to_string()
+            ],
+            "{ty} {size}"
+        );
+        let unnamed = view(ty, size, after, bits, bits - 2)
+            .expect_err("a bit no flag names is held by no field of the view");
+        let (_, text) = refusal(&unnamed);
+        assert!(
+            text.contains("the field 'head' of the codec")
+                && text.contains("carries a flag the encoding derives beside bits no flag names"),
+            "{ty} {size}: {text}"
+        );
+    }
+
+    // A codec of the resources whose carrier names its first bit alone.
+    let unnamed = view_of(&resources(), "codec_zenoh_encoding.scxml")
+        .expect_err("thirty-one bits of the carrier have no name");
+    let (_, text) = refusal(&unnamed);
+    assert!(
+        text.contains(
+            "the field 'packed_id' of the codec 'codec_zenoh_encoding' carries a flag the \
+             encoding derives beside bits no flag names"
+        ),
+        "{text}"
+    );
+}
+
 /// docs/adr/0102, section 1.1: a codec whose value is not read from octets
 /// alone is no message type, refused by name where a port type names it.
 #[test]

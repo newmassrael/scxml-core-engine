@@ -1203,7 +1203,9 @@ pub(crate) fn bits_mask(width: u32) -> u64 {
 /// printed by, the inputs of the codecs it holds read from their documents,
 /// so a flag bound to an input a body says is derived here as it is there.
 /// Refused by name where such a carrier holds a bit no flag names, which no
-/// field of the view would hold.
+/// field of the view would hold: a bit of the number a frame holds in it
+/// ([`BitSize::number_bits`]), the bits of a fixed size, of a `vle` those of
+/// its type and of a `quic-varint` those of its type and sixty-two at most.
 pub(crate) fn held_fields<'a>(
     codec: &'a ReadCodec,
     written: &[ElementId],
@@ -1228,9 +1230,16 @@ pub(crate) fn held_fields<'a>(
         let named = field.flags.iter().fold(0u64, |bits, flag| {
             bits | bits_mask(flag.width).checked_shl(flag.bit).unwrap_or(0)
         });
-        let whole = match field.bit_size {
-            BitSize::Fixed { bits } => bits_mask(bits),
-            _ => 0,
+        // The bits a frame holds of the carrier's number, by the form of its
+        // size: the validator admits flags on a number alone.
+        let Some(whole) = field.bit_size.number_bits().map(bits_mask) else {
+            return Err(Refused::Unsupported(format!(
+                "the field '{}' of the codec '{}' carries flags in a size that is no number \
+                 ({})",
+                field.id,
+                codec.model.name,
+                field.bit_size.as_attr()
+            )));
         };
         if named != whole {
             return Err(Refused::Unsupported(format!(

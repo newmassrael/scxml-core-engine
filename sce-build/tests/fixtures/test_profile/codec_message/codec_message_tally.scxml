@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The body of a parcel (docs/adr/0102, amendment of 2026-12-25): a 64-bit
+  QUIC variable-length integer that holds a serial of sixty-one bits and Z,
+  the gate of its chain of marks, which the encoding derives. The two name
+  the sixty-two bits such an integer carries (docs/adr/0198), which is every
+  bit a frame holds of it. Z is the highest, so a tally with a mark writes its
+  first number in eight octets whatever its serial:
+
+    header_serial: uint64
+    marks: optional<list<record:codec_message_mark>[4]>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_message_tally">
+  <sce:import src="codec_message_mark.scxml" kind="codec" as="mark"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint">
+      <sce:flag name="serial" bit="0" width="61"/>
+      <sce:flag name="Z" bit="61"/>
+    </sce:flags>
+    <sce:tlv-chain id="marks" type="mark" sce:byte="1" max-depth="4"
+                   sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

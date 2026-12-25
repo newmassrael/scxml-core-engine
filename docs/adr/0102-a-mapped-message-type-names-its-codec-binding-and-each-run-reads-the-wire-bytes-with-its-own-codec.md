@@ -805,7 +805,7 @@ optional one, as a gated field of any codec is, and a gated list is `optional<li
 writes every derived bit back: the door writes a carrier from its parts with the derived bits clear, and a part of more
 than one bit past its bits is a value the codec cannot carry, which the door refuses as a codec failure (§2.3). A
 carrier of a derived flag that holds a bit no flag names stays refused by name, since no field of the view would hold
-that bit.
+that bit. Which bits a carrier holds, by the form of its size, is the amendment of 2026-12-25.
 
 **A chain ended by a flag of its entries** is a `list` of the entry's view, bounded by its `max-depth`, each entry
 holding none of the flag: the chain sets it on every entry but the last, from its place in the list.
@@ -927,3 +927,33 @@ runs the suite and holds the octets each system port was sent, the `message-sent
 decode, the verdict of a frame that matches, of one that does not and of one past the bound, and the replay of a
 record; `a_trace_is_checked_against_its_suite.rs` holds the inputs `check-trace` accepts and the one it refuses;
 `a_ttcn3_export_is_validated_apart_from_the_exporter.rs` holds the suite's export to the validator; the refusals are rows of `a_test_profile_document_is_held_to_what_it_states.rs`.
+
+## Amendment, 2026-12-25: the bits a carrier of flags holds, by the form of its size
+
+The amendment of 2026-12-22 holds a carrier of a derived flag by its other flags where the flags name every bit of it,
+and the width of the carrier was read from a fixed size alone. A carrier that is a variable-length integer was so
+refused whatever its flags named, with a refusal that said a bit had no name. A protocol that packs an identifier above
+the flag that announces what follows it, in one variable-length integer, had no message type for that reason.
+
+**The bits of each size.** `BitSize::number_bits` states them once, for each form a size has, and the validator, the
+record view and the value domain of `sce:range` read it there:
+
+- a fixed size holds its own bits, which may be fewer than its type's;
+- a `vle` holds the bits of its type. Its encoding has no width of its own, and every backend's decode refuses a value
+  past the type (`VleWidthOverflow`), so no frame holds a bit past it;
+- a `quic-varint` holds the bits of its type, and sixty-two where the type is `uint64`: the encoding carries no more
+  (RFC 9000 §16, docs/adr/0198 D5). No decode sets the two bits above them, and an encode refuses a value that has
+  either;
+- octets to the end of the frame or as many as a length says, a list, a chain and an embedded codec are no number.
+
+**A flag is a bit a frame holds.** The validator held a flag to the type of its carrier. It holds it to the bits above
+now, so a flag at bit 62 or 63 of a `quic-varint`, or past a fixed size narrower than its type, is refused at its
+`bit` or its `width`: no encode writes it and no decode sets it, as no frame holds an arm's tag past 2^62 - 1, which is
+refused at the arm. A carrier whose size is no number is refused at its `sce:bit-size`. The refusals are
+`validation/attribute-rule-violated`. The view therefore meets a carrier of every bit named, of whichever size, or
+one with a bit left unnamed, which it refuses as before.
+
+**What is measured, and when.** The door writes a carrier with its derived bits clear and measures nothing. A
+variable-length integer is as long as its value makes it, so a derived bit can lengthen it: the encode folds every
+derived bit, and the bit a chain sets on its entries, into the carrier first, and holds its checks, finds the length a
+parent states of it and writes it from that one value.

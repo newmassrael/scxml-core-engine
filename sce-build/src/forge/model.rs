@@ -3079,6 +3079,28 @@ impl BitSize {
             Self::Embed => "<sce:embed>".into(),
         }
     }
+
+    /// The bits of the number a frame holds in a field of this size, the whole
+    /// of it, or `None` for a size that is of no number: a fixed size its bits;
+    /// a `vle` those of its type, since every backend's decode refuses a larger
+    /// value (`VleWidthOverflow`); a `quic-varint` those of its type and
+    /// sixty-two at most, the two highest bits of its first byte being its
+    /// length ([`QUIC_VARINT_MAX`], docs/adr/0198). What a carrier's flags may
+    /// name, what a record view holds a carrier's flags to, and the domain of
+    /// an integer field are read from it. Matched with no catch-all, so a new
+    /// size states whether it is a number and of how many bits.
+    pub(crate) fn number_bits(&self) -> Option<u32> {
+        match self {
+            Self::Fixed { bits } => Some(*bits),
+            Self::Vle { width_bits } => Some(*width_bits),
+            Self::QuicVarint { width_bits } => Some(quic_varint_value_bits(*width_bits)),
+            Self::Tail
+            | Self::LengthRef { .. }
+            | Self::Repeat { .. }
+            | Self::TlvChain { .. }
+            | Self::Embed => None,
+        }
+    }
 }
 
 /// Canonical Zenoh ZInt byte cap for a `width_bits`-wide VLE field: the
@@ -3187,12 +3209,12 @@ pub fn frame_bytes_fit_every_target(bytes: u64) -> bool {
 }
 
 /// A single named bit-range on a `<sce:flags>` carrier field — RFC §synth-5-B
-/// flags primitive. `bit` is the LSB position within the carrier's natural
-/// integer width (0 = LSB), validated at parse time against the
-/// carrier's [`SceType::int_bit_width`]. `width` is the contiguous
+/// flags primitive. `bit` is the LSB position within the carrier's number
+/// (0 = LSB), validated at parse time against the bits a frame holds of it
+/// ([`BitSize::number_bits`]). `width` is the contiguous
 /// bit-range size (defaults to 1 for the single-bit shape; >1 for
 /// multi-bit accessors like Zenoh's `_z_n_qos_t._val.priority:3`).
-/// `bit + width <= carrier_int_bit_width` is parser-enforced; per-flag
+/// `bit + width` within those bits is parser-enforced; per-flag
 /// bit-ranges within the same carrier may not overlap.
 ///
 /// `value` is the optional wire-constant baked into the carrier's
@@ -3909,12 +3931,10 @@ pub fn value_domain_of(sce_type: &SceType, bit_size: &BitSize) -> Option<(i128, 
     if !sce_type.is_unsigned() {
         return Some((least, most));
     }
-    let bits = match bit_size {
-        BitSize::Fixed { bits } | BitSize::Vle { width_bits: bits } => (*bits).min(64),
-        BitSize::QuicVarint { .. } => 62,
-        _ => return Some((least, most)),
+    let Some(bits) = bit_size.number_bits() else {
+        return Some((least, most));
     };
-    Some((least, most.min((1i128 << bits) - 1)))
+    Some((least, most.min((1i128 << bits.min(64)) - 1)))
 }
 
 /// The range as `sce:range` writes it, in decimal, an end left out written
@@ -4486,7 +4506,7 @@ impl LateLimit {
 
 /// The field that carries a length or a count on the wire, as far as its
 /// bound goes: how many bits it has. A sibling integer field has the bits of
-/// its `sce:bit-size` (a VLE the width of its value type), and a dotted
+/// its `sce:bit-size` ([`BitSize::number_bits`]), and a dotted
 /// `<carrier>.<flag>` reference the width of the flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LengthCarrier {
@@ -4509,14 +4529,11 @@ impl LengthCarrier {
                     .find(|d| d.name == flag.trim())?
                     .width
             }
-            None => match fields.iter().find(|f| f.id == name)?.bit_size {
-                BitSize::Fixed { bits } => bits,
-                BitSize::Vle { width_bits } => width_bits,
-                // A 64-bit one carries 62 bits, the most its encoding holds
-                // (docs/adr/0198).
-                BitSize::QuicVarint { width_bits } => quic_varint_value_bits(width_bits),
-                _ => return None,
-            },
+            None => fields
+                .iter()
+                .find(|f| f.id == name)?
+                .bit_size
+                .number_bits()?,
         };
         (1..=64).contains(&bits).then_some(Self { bits })
     }

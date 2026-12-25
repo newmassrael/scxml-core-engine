@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A mark of a tally (docs/adr/0102, amendment of 2026-12-25): one
+  variable-length integer that holds a seven-bit code, Z, which the chain
+  writes, and an eight-bit rank, every bit of a uint16. Z is the eighth bit,
+  so a mark of the rank 0 takes one octet where Z is clear and two where the
+  chain sets it:
+
+    header_code: uint8
+    header_rank: uint8
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_mark">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint16" sce:byte="0" sce:bit-size="vle">
+      <sce:flag name="code" bit="0" width="7"/>
+      <sce:flag name="Z" bit="7"/>
+      <sce:flag name="rank" bit="8" width="8"/>
+    </sce:flags>
+  </datamodel>
+</scxml>

@@ -2784,8 +2784,12 @@
        0 = LSB, `bit + width - 1 = MSB`. `width` defaults to 1 (the
        single-bit shape — getter/setter use bool); multi-bit
        (width >= 2) returns the smallest unsigned int type that fits.
-       Bit-range overlap and `bit + width > carrier_bit_width` are
-       rejected at parse time by sce-build.
+       Bit-range overlap and `bit + width` past the bits a frame holds of
+       the carrier are rejected at parse time by sce-build. Those are the
+       bits of a fixed `sce:bit-size`; of a `vle`, the ones of its
+       `sce:type`; and of a `quic-varint`, the ones of its `sce:type` and
+       62 at most (RFC 9000 §16). A carrier of another size is no number
+       and is rejected too.
 
        Attributes are unqualified on `<sce:flag>` (matches the
        `<sce:entry key/value>` and `<sce:arm value/type>` convention for
@@ -2796,14 +2800,16 @@
     <xs:complexType>
       <xs:attribute name="name" type="xs:NCName" use="required"/>
       <!-- Bit position within the carrier (0 = LSB). Range bounded by
-           the carrier's bit width: 0..7 for uint8, 0..15 for uint16,
-           0..31 for uint32, 0..63 for uint64. Enforced by sce-build. -->
+           the bits a frame holds of the carrier: 0..7 for a whole uint8,
+           0..15 for a uint16, 0..31 for a uint32, 0..63 for a uint64 and
+           0..61 for a uint64 of `quic-varint`. Enforced by sce-build. -->
       <xs:attribute name="bit" type="xs:nonNegativeInteger" use="required"/>
       <!-- Multi-bit accessor: contiguous bit-range size. Defaults
            to 1 (the single-bit shape — bool getter/setter). When > 1
            the accessor returns the smallest unsigned integer type that
-           fits the range. `bit + width <= carrier_bit_width` and no
-           overlap with sibling flags — both enforced by sce-build. -->
+           fits the range. `bit + width` within the bits a frame holds
+           of the carrier and no overlap with sibling flags — both
+           enforced by sce-build. -->
       <xs:attribute name="width" type="xs:positiveInteger" use="optional"/>
       <!-- RFC variant-default-uniformity: optional
            wire-constant baked into the carrier's Default::default().
