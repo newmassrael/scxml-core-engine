@@ -5,7 +5,7 @@
 //!
 //! Observability through a port: a component reports named counters, gauges and histograms to an
 //! interface its host implements, and the exposition format and the collector are the host's. The
-//! `https` server, the keyed pool, the store's committer, the reference host of the standard host
+//! `https` server, the door of `http_api`, the keyed pool, the store's committer, the reference host of the standard host
 //! features and the `https` client report to [`Metrics`]; a program gives them the adapter it
 //! chooses, and one that gives none gets [`NoMetrics`], which reports nothing.
 //!
@@ -135,6 +135,17 @@ pub static SERVER_EXCHANGES: Family = Family {
     buckets: &[],
 };
 
+/// `sce_server_requests`: [`Counter::ServerRequests`].
+pub static SERVER_REQUESTS: Family = Family {
+    name: "sce_server_requests",
+    kind: Kind::Counter,
+    unit: "",
+    help: "Requests of a client that is no machine the http_api door answered, by who gave the \
+           answer and its status.",
+    labels: &["answered_by", "status"],
+    buckets: &[],
+};
+
 /// `sce_server_held_exchanges`: [`Gauge::HeldExchanges`].
 pub static SERVER_HELD_EXCHANGES: Family = Family {
     name: "sce_server_held_exchanges",
@@ -150,8 +161,8 @@ pub static SERVER_SHEDS: Family = Family {
     name: "sce_server_sheds",
     kind: Kind::Counter,
     unit: "",
-    help: "Exchanges the https server answered 429 or 503 as load shed, and connections it \
-           closed at accept, by why.",
+    help: "Exchanges the https server and requests the http_api door answered 429 or 503 as load \
+           shed, and connections either closed at accept, by why.",
     labels: &["reason"],
     buckets: &[],
 };
@@ -161,7 +172,8 @@ pub static SERVER_AUTHENTICATION_FAILURES: Family = Family {
     name: "sce_server_authentication_failures",
     kind: Kind::Counter,
     unit: "",
-    help: "Exchanges the https server answered 401, by the authenticator that refused them.",
+    help: "Exchanges the https server and requests the http_api door answered 401, by the \
+           authenticator that refused them.",
     labels: &["authenticator"],
     buckets: &[],
 };
@@ -344,9 +356,10 @@ pub static CLIENT_EXCHANGES: Family = Family {
 };
 
 /// Every family of the registry, in the order an exposition renders them.
-pub static FAMILIES: [&Family; 22] = [
+pub static FAMILIES: [&Family; 23] = [
     &METRICS_INFO,
     &SERVER_EXCHANGES,
+    &SERVER_REQUESTS,
     &SERVER_HELD_EXCHANGES,
     &SERVER_SHEDS,
     &SERVER_AUTHENTICATION_FAILURES,
@@ -447,6 +460,92 @@ impl ResponseStatus {
 }
 
 label_set! {
+    /// Who gave the answer to a request of the `http_api` door: the server, which refuses what no
+    /// document can judge, or the machine, whose protocol it is.
+    AnsweredBy {
+        Server => "server",
+        Machine => "machine",
+    }
+}
+
+label_set! {
+    /// The status the `http_api` door answered a request with. A machine's protocol is its
+    /// document's, so its statuses are any: each code registered with IANA (RFC 9110 section
+    /// 16.2.1) is one value, and any other, which a document may answer too, is `other`.
+    RequestStatus {
+        Ok => "200",
+        Created => "201",
+        Accepted => "202",
+        NonAuthoritativeInformation => "203",
+        NoContent => "204",
+        ResetContent => "205",
+        PartialContent => "206",
+        MultiStatus => "207",
+        AlreadyReported => "208",
+        ImUsed => "226",
+        MultipleChoices => "300",
+        MovedPermanently => "301",
+        Found => "302",
+        SeeOther => "303",
+        NotModified => "304",
+        UseProxy => "305",
+        TemporaryRedirect => "307",
+        PermanentRedirect => "308",
+        BadRequest => "400",
+        Unauthorized => "401",
+        PaymentRequired => "402",
+        Forbidden => "403",
+        NotFound => "404",
+        MethodNotAllowed => "405",
+        NotAcceptable => "406",
+        ProxyAuthenticationRequired => "407",
+        RequestTimeout => "408",
+        Conflict => "409",
+        Gone => "410",
+        LengthRequired => "411",
+        PreconditionFailed => "412",
+        ContentTooLarge => "413",
+        UriTooLong => "414",
+        UnsupportedMediaType => "415",
+        RangeNotSatisfiable => "416",
+        ExpectationFailed => "417",
+        MisdirectedRequest => "421",
+        UnprocessableContent => "422",
+        Locked => "423",
+        FailedDependency => "424",
+        TooEarly => "425",
+        UpgradeRequired => "426",
+        PreconditionRequired => "428",
+        TooManyRequests => "429",
+        RequestHeaderFieldsTooLarge => "431",
+        UnavailableForLegalReasons => "451",
+        InternalServerError => "500",
+        NotImplemented => "501",
+        BadGateway => "502",
+        ServiceUnavailable => "503",
+        GatewayTimeout => "504",
+        HttpVersionNotSupported => "505",
+        VariantAlsoNegotiates => "506",
+        InsufficientStorage => "507",
+        LoopDetected => "508",
+        NetworkAuthenticationRequired => "511",
+        Other => "other",
+    }
+}
+
+impl RequestStatus {
+    /// The status `code` is: `other` for one that is not registered.
+    pub fn of(code: u16) -> Self {
+        let spelled = code.to_string();
+        RequestStatus::ALL
+            .iter()
+            .copied()
+            .find(|status| status.value() == spelled)
+            .unwrap_or(RequestStatus::Other)
+    }
+}
+
+label_set! {
     /// What an exchange a client made came to: the status its server answered, `other` for a
     /// status no SCE server answers (an intermediary's), and `none` when no response came.
     ExchangeOutcome {
@@ -492,7 +591,8 @@ impl From<ResponseStatus> for ExchangeOutcome {
 }
 
 label_set! {
-    /// Why the `https` server shed an exchange or closed a connection at accept.
+    /// Why the `https` server shed an exchange, or the `http_api` door a request, or either closed
+    /// a connection at accept.
     ServerShed {
         /// A limiter of the edge refused it (`rate:`): `429`.
         Rate => "rate",
@@ -508,12 +608,15 @@ label_set! {
         /// The envelopes it carried were not made durable, or not within the longest hold:
         /// `503`.
         Durability => "durability",
+        /// The machine answered the request nothing within the binding's `answer_ms`: `503`.
+        Unanswered => "unanswered",
         /// A store the exchange reads could not be read or written (a pin store, a durable
         /// client's outbox): `503`.
         Store => "store",
         /// The server is stopping: `503`.
         Stopping => "stopping",
-        /// No incarnation could be drawn from the operating system's random source: `503`.
+        /// No incarnation, or no id of a request, could be drawn from the operating system's
+        /// random source: `503`.
         RandomSource => "random_source",
         /// Its instance's offer stands while as many members of its open machine stand as
         /// `max_instances` allows, none of whom is put out for it (docs/adr/0113, D6): `503`.
@@ -697,9 +800,15 @@ impl Labels {
 pub enum Counter {
     /// An exchange the `https` server answered, by the status of the answer.
     ServerExchanges { status: ResponseStatus },
-    /// An exchange the `https` server shed, or a connection it closed at accept.
+    /// A request the `http_api` door answered, by who gave the answer and its status.
+    ServerRequests {
+        answered_by: AnsweredBy,
+        status: RequestStatus,
+    },
+    /// An exchange the `https` server shed, a request the `http_api` door did, or a connection
+    /// either closed at accept.
     ServerSheds { reason: ServerShed },
-    /// An exchange the `https` server answered `401`.
+    /// An exchange the `https` server, or a request the `http_api` door, answered `401`.
     AuthenticationFailures { authenticator: AuthenticatorKind },
     /// A session the keyed pool brought into memory, started or restored.
     Loads,
@@ -731,6 +840,7 @@ impl Counter {
     pub fn family(&self) -> &'static Family {
         match self {
             Counter::ServerExchanges { .. } => &SERVER_EXCHANGES,
+            Counter::ServerRequests { .. } => &SERVER_REQUESTS,
             Counter::ServerSheds { .. } => &SERVER_SHEDS,
             Counter::AuthenticationFailures { .. } => &SERVER_AUTHENTICATION_FAILURES,
             Counter::Loads => &POOL_LOADS,
@@ -750,6 +860,13 @@ impl Counter {
     pub fn labels(&self) -> Labels {
         match *self {
             Counter::ServerExchanges { status } => Labels::one("status", status.value()),
+            Counter::ServerRequests {
+                answered_by,
+                status,
+            } => Labels::two(
+                ("answered_by", answered_by.value()),
+                ("status", status.value()),
+            ),
             Counter::ClientExchanges { status } => Labels::one("status", status.value()),
             Counter::ServerSheds { reason } => Labels::one("reason", reason.value()),
             Counter::AuthenticationFailures { authenticator } => {
@@ -868,6 +985,14 @@ mod tests {
         let mut all = Vec::new();
         for status in ResponseStatus::ALL {
             all.push(Counter::ServerExchanges { status: *status });
+        }
+        for answered_by in AnsweredBy::ALL {
+            for status in RequestStatus::ALL {
+                all.push(Counter::ServerRequests {
+                    answered_by: *answered_by,
+                    status: *status,
+                });
+            }
         }
         for status in ExchangeOutcome::ALL {
             all.push(Counter::ClientExchanges { status: *status });
@@ -1035,5 +1160,10 @@ mod tests {
             assert_eq!(HostFailure::of(failure.value()), *failure);
         }
         assert_eq!(HostFailure::of("a client's name"), HostFailure::Other);
+        for status in RequestStatus::ALL {
+            let code = status.value().parse::<u16>();
+            assert_eq!(code.is_err(), *status == RequestStatus::Other);
+            assert_eq!(RequestStatus::of(code.unwrap_or(599)), *status);
+        }
     }
 }

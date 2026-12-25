@@ -509,7 +509,9 @@ documents that it sends.
      without a valid token (`401` with `WWW-Authenticate`), a body past `max_body_bytes` (`413`) or too slow (`408`), a
      rate passed (`429`), and a server that is stopping or whose store does not answer (`503`), the last two with
      `Retry-After`. A request line or a header past the bound its field has in the record below is refused so too
-     (`414`, `431`, `501` for a method); a body past its own is told to the machine (item 3).
+     (`414`, `431`, `501` for a method), and one that is no text or no value of its header (`400`): a precondition
+     nobody can read is not left out, since a request without it is another request. A body past its own bound is told
+     to the machine (item 3).
    - Every other request is one request of the machine, `service.request.http`, whose record is
      `sce:std/http/http_request.scxml`: the method as sent, the segments of the path below `path` and the parameters of
      the query, both percent-decoded, the entity tags of `If-Match` and `If-None-Match`, the media type, the moment the
@@ -524,8 +526,9 @@ documents that it sends.
      answered nothing within `answer_ms` are `503`. After such a `503` the client does not know whether its request was
      carried out: a run may still be written after the door gave up waiting. It does not have to know, since a request
      that comes again meets item 8. A run that changed nothing is answered without a write (item 18).
-   - It draws the request's id, 128 bits of the operating system's random source in hexadecimal, which correlates the
-     answer as any request's does (`_event.invokeid`).
+   - It draws the request's id, which correlates the answer as any request's does (`_event.invokeid`): a UUID of
+     version 4, 122 bits of the operating system's random source. The id of the envelope that carries the request is one
+     of version 7, since what orders the requests a session holds open is that id.
 3. **A JSON body crosses the door as the list of its nodes, and not as a record of a schema.** D4 said the resources are
    records of a schema document read by the generated reader. Reading RFC 7643 and RFC 7644 against what a schema can
    say shows three things it cannot: a member's name may be no identifier (`$ref`, an extension's URN, `name.givenName`
@@ -662,12 +665,13 @@ documents that it sends.
     state without the tables the deployment names, and the write carries the entries put and removed since the last one
     the store is known to have kept (ADR 0248, D2: a save that failed may have been made), in the same transaction,
     under the same fence and version; a restore reads the rows back in their order. Then a patch of one member writes
-    the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever the directory's size; a `GET` of a group without its members reads the group's row in memory, touches no membership
-    and writes nothing (item 18). A query for a `userName` is a lookup; one for another attribute reads every account in
-    memory. The rows are a facet of the store, with its layout, its sealed form, its kit and its model, so they have a
-    record of their own. That record has a second use beside this one: a session that follows a journal and holds what
-    it folds of it in tables, the accounts and the memberships of this stream among them, writes its whole state for
-    each entry it takes in, by reading and not measured.
+    the group's row, the membership's, one fact and a checkpoint of a few kilobytes, whatever the directory's size; a
+    `GET` of a group without its members reads the group's row in memory, touches no membership and writes nothing (item
+    18). A query for a `userName` is a lookup; one for another attribute reads every account in memory. The rows are a
+    facet of the store, with its layout, its sealed form, its kit and its model, so they have a record of their own.
+    That record has a second use beside this one: a session that follows a journal and holds what it folds of it in
+    tables, the accounts and the memberships of this stream among them, writes its whole state for each entry it takes
+    in, by reading and not measured.
 16. **Four landings, each whole by itself.**
     - **8a, the door.** `http_api`, the request, the answer and the nodes, `inbound:`, an observation said by a
       document, and `source: sce:std/...`. *Accepted when*: a protocol written by the fixture deployment as a document

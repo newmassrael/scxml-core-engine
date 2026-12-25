@@ -1256,7 +1256,8 @@ adapter works as before.
 
 | Part | Given the adapter by | Reports |
 |---|---|---|
-| The `https` server | `HttpsServer::observed(settings, authenticator, is_bound, host, metrics)` | `sce_server_*` |
+| The `https` server | `HttpsServer::observed(settings, authenticator, is_bound, host, metrics)` | `sce_server_*`, but for `sce_server_requests` |
+| The door of `http_api` | `Door::observed(settings, tokens, host, metrics)` | `sce_server_requests`, `sce_server_sheds`, `sce_server_authentication_failures` |
 | The keyed pool, its committer and its durable clients' outboxes | `Pool::observed(machine, config, factory, store, transport, environment, metrics)` | `sce_pool_*`, `sce_store_*` |
 | The Rust reference host | `ReferenceHost::set_metrics(metrics)` | `sce_host_*` |
 | The C++ reference host and its audit feature | `ReferenceHost::setMetrics(metrics)`, `AuditFeature::setMetrics(metrics)` | `sce_host_*` |
@@ -1266,11 +1267,13 @@ adapter works as before.
 ### 10.1 The registry of names
 
 Every series is a family of the table below with a value for each of its labels. The names are fixed, and every
-label value is a variant of a closed enum of the port (`ResponseStatus`, `ExchangeOutcome`, `ServerShed`, `PoolShed`,
-`AuthenticatorKind`, `RestoredFrom`, `Eviction`, `HostOperation`, `HostFailure` in Rust, and their counterparts in
-C++), so no series carries a client's name, a session's key or any other text a client chose: a caller has no way to
-hand a label a text of its own. Each enum holds only the values its family's events produce: the server builds every
-response from a `ResponseStatus`, and a client's `ExchangeOutcome` adds the two outcomes only a client meets. The registry is a wire surface, `sce-metrics-1` (SCE_WIRE_CONTRACTS.md, "Server
+label value is a variant of a closed enum of the port (`ResponseStatus`, `ExchangeOutcome`, `AnsweredBy`,
+`RequestStatus`, `ServerShed`, `PoolShed`, `AuthenticatorKind`, `RestoredFrom`, `Eviction`, `HostOperation`,
+`HostFailure` in Rust, and their counterparts in C++), so no series carries a client's name, a session's key or any
+other text a client chose: a caller has no way to hand a label a text of its own. Each enum holds only the values its
+family's events produce: the `https` server builds every response from a `ResponseStatus`, and a client's
+`ExchangeOutcome` adds the two outcomes only a client meets. A machine asked over `http_api` answers whatever status
+its document says, so a `RequestStatus` is each status registered with IANA, and `other`. The registry is a wire surface, `sce-metrics-1` (SCE_WIRE_CONTRACTS.md, "Server
 metrics"), `pre-release`: a dashboard or an alert written against it reads the registry's name from
 `sce_metrics_info`, and a change that renames or removes a family, a label or a value names a new registry. In Rust
 the registry is `sce_rust_metrics::FAMILIES`; `host/Metrics.h` holds the families the C++ side reports, value for
@@ -1280,8 +1283,9 @@ value.
 |---|---|---|---|
 | `sce_metrics_info` | info | `registry`: `sce-metrics-1` | always 1, rendered by the reference adapter |
 | `sce_server_exchanges_total` | counter | `status`: `200`, `400`, `401`, `404`, `405`, `408`, `412`, `413`, `415`, `429`, `503` | each exchange the server answered, by the status of its answer |
+| `sce_server_requests_total` | counter | `answered_by`: `server`, `machine`; `status`: each status registered with IANA from `200` on, and `other` | each request the door of `http_api` answered, by whether the answer is the machine's or the server's own (SCE_MESH.md section 23.4), and its status |
 | `sce_server_held_exchanges` | gauge | none | an exchange held open while its client's mailbox is empty, from its first wait until it is answered or its connection drops |
-| `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` the server answered, and each connection it closed at accept, by why (below) |
+| `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `unanswered`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` a server answered of its own, and each connection it closed at accept, by why (below) |
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
 | `sce_pool_live_sessions` | gauge | none | a session brought into memory, and one dropped from it (finished, evicted, lost, stopped) |
 | `sce_pool_loads_total` | counter | none | each session brought into memory, started or restored |
@@ -1304,23 +1308,27 @@ value.
 Why a server sheds, each a value of `reason`:
 
 - `rate`: a limiter of the edge refused the exchange (`rate:`, section 2.1), `429`;
-- `concurrency`: `max_exchanges` in flight (`503`), or `max_exchanges_per_client` for the client (`429`);
+- `concurrency`: `max_exchanges` in flight, or `max_requests` of `http_api` (`503`), or `max_exchanges_per_client` for
+  the client (`429`);
 - `max_clients`, `max_connections`, `max_connections_per_address`: the bounds of ADR 0109 D1 (`503`, or the connection
   closed at accept);
 - `durability`: the envelopes the exchange carried were not made durable, or not within `max_hold` (`503`). An envelope
   the pool shed at one of its own bounds is counted in `sce_pool_sheds_total` where the pool shed it, and its exchange
   here, since the pool told the binding it is not durable. So is the exchange of a request whose key another process
-  holds, which the pool told the program of (`PoolError::LeaseHeld`, `PoolError::Dropped`);
+  holds, which the pool told the program of (`PoolError::LeaseHeld`, `PoolError::Dropped`), and so is a request of
+  `http_api` whose run was not kept;
+- `unanswered`: the machine asked over `http_api` said nothing within `answer_ms` (`503`);
 - `store`: a store the exchange reads could not be read or written: the pin store of `install` or `key`, or a durable
   client's outbox (`503`);
 - `stopping`: the server is stopping (`503`, section 4.1);
-- `random_source`: no incarnation could be drawn for a mailbox (`503`);
+- `random_source`: no incarnation could be drawn for a mailbox, or no id for a request (`503`);
 - `identity_provider`: the port of proofs of a person could not judge the proof an exchange carried to confirm its
   instance's offer, since the identity provider it asks did not answer (`503`, ADR 0116 D8). Nothing was written, and
   the offer stands until `login_ms`; a proof the port judged and refused is a `401`, not a shed.
 
-So each `429` and each `503` the server answers is one shed, and the sum of `sce_server_sheds_total` less its
-connection reasons is the sum of `sce_server_exchanges_total` over `429` and `503`.
+So each `429` and each `503` a server answers of its own is one shed, and the sum of `sce_server_sheds_total` less its
+connection reasons is the sum of `sce_server_exchanges_total` and of `sce_server_requests_total` with `answered_by`
+`server`, each over `429` and `503`. A `503` a machine answers is its document's, and no shed.
 
 ### 10.2 The reference adapter and its route
 
