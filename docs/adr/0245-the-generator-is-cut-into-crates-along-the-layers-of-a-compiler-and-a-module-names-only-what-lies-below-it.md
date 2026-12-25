@@ -1,0 +1,439 @@
+# ADR 0245 — The generator is cut into crates along the layers of a compiler, and a module names only what lies below it
+
+- Status: Accepted (2026-12-25)
+- Date: 2026-12-25
+- Scope: `sce-build` (its manifests, build script, sources and tests), the crates cut out of it under
+  `sce-build/crates/`, `tools/crate-layers/` (new: the map of modules to crates and the program that holds the sources
+  to it), the gate `crate-layers` (new), and whatever names a path under `sce-build/src`
+- Related: ADR 0237 (the Bazel build graph, whose steps (b) and (d) wait on this order), ADR 0097 (the digest that
+  names a generator), ADR 0163 (whose JSON value type is being written while this order runs)
+
+How the numbers below were obtained. A number is *measured* where it was read off a build, *counted* where
+`tools/crate-layers/crate_layers.py` or a script over the same reader read it off the sources of f1d9125a4c, and
+*modelled* where it was computed from the two. No crate has been cut yet, so every number about a cut is modelled, and
+the landing that makes the cut measures it (D6).
+
+## Context
+
+### What the one crate costs
+
+`sce-build` is one crate of 584 files and 44.8 MB of Rust: 14.0 MB of code outside tests, comments and white space,
+10.4 MB of unit tests, and the rest comments. Building `sce-codegen` from nothing takes (measured, 8 cores) 278 s and
+881 CPU s with a peak of 10.0 GB, of which the crate itself is 250 s; its front end is 71 s of one thread, and its
+code generation holds the peak. A second profile read 418 s and 958 CPU s. `cargo check --lib --bins` takes 65 s and
+4.7 GB.
+
+Every one of those is paid again for any change, because a crate is the smallest thing cargo, a compile cache and Bazel
+rebuild. Over the last 60 landings, 45 changed something this crate is compiled from; over the last 400 commits, 174
+did, 62 of them without touching its sources (a template, a runtime crate it links, a standard document).
+
+### What is in the way
+
+rustc takes a reference in either direction inside one crate, and the sources use that freedom: 258 of its 302 modules
+stand in one strongly connected component (counted). It reads as one knot and is not one. Taken by item instead of by
+module, the largest component is 1.9 MB, 14 per cent of the code. The modules mix layers; the code mostly does not. A
+type the whole crate speaks of is declared in the module that first needed it, which happens to be a printer.
+
+### An earlier count, corrected
+
+The count this decision was asked with differs in these places, and the figures here replace it.
+
+| Said | Counted |
+|---|---|
+| 45 MB of code | 44.8 MB of source, 14.0 MB of code |
+| 201 of 304 modules in the component, so 40 of 45 MB is one knot | 258 of 302 modules by module, 1.9 of 14.0 MB by item |
+| `forge::diagnostic` names the mesh 49 times | 1 site of code; the rest are in its tests (267) and in documentation |
+| about 120 references into the upper modules | 35 to take `formal`, the command line, `diagram` and `ttcn3_export` out (D5); 55 more for `mesh`, beside the part of `lib.rs` that drives it |
+| 41 of the last 60 landings recompile the crate | 45, with the templates and the linked crates counted |
+| 174 of 400 commits did not touch the crate | 174 of 400 did |
+
+## Decision
+
+### D1. The layers
+
+A compiler is a line of passes: text, diagnostics, model, reading, checking, lowering, printing, driving. Each pass
+names the passes before it and none after. The generator is cut along that line. `tools/crate-layers/layers.toml` is
+the one statement of which module goes to which crate; this table is a summary of it.
+
+| Crate | Step | Code KB | What it holds |
+|---|---|---|---|
+| `text` | 1 | 356 | names, literals, grammars of a document and of a generated file; the target languages |
+| `diagnostic` | 2 | 606 | the codes, the record, the error types of every pass up to the printers |
+| `model` | 3 | 749 | the statechart's and Forge's models, the types, what a model answers of itself |
+| `read` | 4 | 1,249 | the parsers, imports, XInclude, templates of documents, the schema validator |
+| `check` | 5 | 1,890 | the judges of a document: the static data model, links, seams, reachability |
+| `lower` | 6 | 1,998 | expressions, codecs, views, bodies, each turned to what a printer prints |
+| `print` | 7 | 111 | what the printers of every lane share, the template environment |
+| `print-rust`, `-cpp`, `-c11`, `-go`, `-kotlin`, `-python`, `-swift` | 8 | 402, 259, 244, 131, 177, 146, 156 | one lane each |
+| `mesh` | 8 | 572 | deployments, topology, the mesh's transports |
+| `records` | 9 | 348 | what a run writes beside code: tables, reports, manifests, overlays |
+| `diagram` | 10 | 148 | the printed diagram |
+| `ttcn3` | 10 | 131 | the TTCN-3 export |
+| `emit` | 10 | 1,931 | the renderers of a whole machine and the library's entry points, which call the lanes |
+| `conformance` | 11 | 119 | the conformance harnesses |
+| `formal` | 11 | 1,866 | the judges of ADR 0115 and the models they judge |
+| `build` | 12 | 448 | the command line, the actions, the C interface: `sce-build` itself |
+
+**Direction.** A module names its own crate and crates of a lower step, never one of its own step or above. So a lane
+names no other lane, which 179 places do today (each reaches into the Rust lane for a helper that belongs to `print`).
+
+**Where the sources already follow it.** Nothing below names `diagram` or, outside one test, `conformance`. What stands
+below `formal` and `ttcn3` names one function and four constants of the first and one function of the second, the
+digest of D5 aside. Within `forge`, the order
+of parser, checks, lowering and printers is the order the code runs in, and a refusal already implements
+`SingleDiagnostic` in its own family's module.
+
+**Surface.** A crate offers what the crates above name, and no more: 314 names of `text`, 61 of `diagnostic`, 714 of
+`model`, 109 of `read`, 564 of `check`, 439 of `lower`, 110 of `print`, 19 to 34 of a lane (102 of Rust, while others
+reach into it), 108 of `mesh`, 136 of `emit`, 138 of `formal` (counted). A name opened for a sibling crate becomes
+plain `pub`. What a consumer may rely on is what `sce-build` documents and not what the compiler lets through, as it is
+today for the `pub` items nothing documents.
+
+### D2. The lanes can be cut apart, and what they share is small
+
+`forge::generator` is 7.3 MB of source and 3.1 MB of code. Cut by language it gives the seven crates above, because
+its language files already hold one language each. They name 115 items of the trunk, whose closure is 199 items and 141
+KB; 34 more items (13 KB) lie in `rust_source` and are of no language. Those are `print`. Ten references go from that
+shared part back into a lane (the admission plan asks each lane how it spells a set), and become a function the lane
+hands in. The trunk calls the lanes from 88 items and stays above them, in `emit`. Some 0.6 MB of the trunk is code of a
+single language that has not moved to its lane yet; it follows when a change of that lane touches it.
+
+Seven crates buy little time over one: a mean share recompiled of 0.62 against 0.64 over the last 400 commits, since a
+commit that touches one lane and nothing below it is rare (12 of 174). They are cut because the compiler then holds that
+no lane names another, a lane's unit tests are compiled without the other six, and a lane is the unit a landing is
+judged by.
+
+### D3. The back references, by kind
+
+5,813 places in code name a layer above their own, and they name 799 things; 1,567 more are in unit tests (counted).
+
+| Kind | Places | Names | The fix |
+|---|---|---|---|
+| A type declared above its first user | 3,897 | 209 | The declaration moves down with its own methods. `generator::Language` alone is 1,812 places in 117 modules; the expression tree of `forge::expr` about 950 |
+| A function in a layer above its use | 1,636 | 504 | Moves down. 537 places are the naming and escaping functions of `filters`, which are `text` |
+| A constant likewise | 151 | 73 | Moves down |
+| An import of a module | 96 | 7 | Follows what it is used for |
+| The identity of the program | 20 | 1 | `GENERATOR_SOURCE_DIGEST` is handed in by the writer of the record (D5) |
+| A diagnostic variant naming an upper type | 6 | 1 | `ForgeError::Mesh` (D4) |
+| The registry of the embedded templates | 4 | 1 | The registry stands with the printers' environment, handed to what reads a template |
+| Methods away from their type | 3 | 3 | A trait of the upper crate, or the methods move |
+
+Moving the misplaced items, 1,578 of them and 792 KB, leaves 231 pairs of items that are real inversions. They are of
+three sorts: a reader that calls a judge while it reads (the parser asks the static data model, the link rows, the
+native actions), where the driver runs the check after the reading; a check that prints (`native_action`, `seam_call`,
+`host_invoker_interface`, `view::rust`, `link_coupling`, `saved_migration`), whose printing half goes to `lower` or a
+lane; and a module of `text` that raises a `ForgeError`, which belongs a layer up.
+
+No registry of kinds was found that names every member from below: `codegen_matrix` names kinds and languages, which
+are data, and the kind catalog names no printer.
+
+### D4. One list of codes, whoever raises them
+
+`DiagnosticCode` stays one closed enum in one crate, `diagnostic`, with `ALL_DIAGNOSTIC_CODES` beside it, the appendix
+of `docs/SCE_ACCEPTED_SUBSET.md` and the schema. SCE_ERROR_CONTRACT.md asks for one closed list a consumer can
+enumerate; it asks nothing about who raises a code. A crate above raises a code by naming its variant, so a new code is
+an edit of `diagnostic` and recompiles everything, which is right: every consumer of the list has changed. The tests
+that hold the list to the appendix and to the schema (`acceptance_doc_covers_every_code` and its neighbours) read only
+the enum and the documents, and stay in that crate.
+
+What crosses is the family's error, not the code. The families above already implement `SingleDiagnostic` in their own
+modules. The one exception is `ForgeError::Mesh(Box<MeshError>)`: it becomes a boxed `SingleDiagnostic` (an error, sent
+and shared between threads), its two `From` go to `mesh`, and the places that match on the variant (eight in tests, one
+in the command line) ask for the family by a downcast. `ForgeError` is public, so the landing that does it carries a
+section of `docs/SCE_CODEC_CONSUMER_MIGRATION.md`. The golden tables that hold a sample of every family's records (297
+places in the tests of `forge::diagnostic`) move to a test of `sce-build`, where every family is in reach, and a family
+with no sample there is a failure as it is now.
+
+### D5. The witness digest is the first obstacle
+
+`SCE_GENERATOR_SOURCE_DIGEST` covers every source of the generator, and sixteen files below the top write it into what
+they print. The crate that holds it is recompiled by a change anywhere, with all that is above it. So while a lower
+crate holds it, no cut buys anything. It moves to the topmost crate, which stamps it: a record says what was found, and
+the program that writes the record says which program it is. The run-time digest covers the templates and schemas
+embedded in the binary and stays with them.
+
+The same holds for the crates the generator links. The part of the crate below `formal` and `ttcn3` needs
+`sce-rust-runtime`, and through it four more crates of the runtime, for one call: `document_tables` asks the runtime
+whether an event matches a descriptor, a question `event_descriptor` of the same crate answers. Of the 174 commits, 53
+touch those five crates and 26 of them touch nothing else the core is compiled from. That one line is why they would go
+on recompiling the core: with it the first cut's share over the 400 commits is 0.89, without it 0.76.
+
+### D6. The order
+
+A back reference is taken away before a crate is cut, in landings of their own that move no file, and the gate holds
+what they won. The cut itself then rewrites manifests and paths and no logic.
+
+| Landing | Crates after | Back references taken away | Names opened |
+|---|---|---|---|
+| 1. The top, `formal`, `diagram`, `ttcn3` leave | 5 | 35, and 37 in tests | 280 |
+| 2. `print`, the lanes, `mesh`, `records`, `emit`, `conformance` leave | 17 | 3,664, and 1,162 in tests | 1,004 |
+| 3. `read`, `check`, `lower` leave; `text`, `diagnostic`, `model` are what remains | 20 | 1,718, and 158 in tests | 184 |
+
+What each buys, modelled: the mean share of the code recompiled by a landing or a commit that recompiles any, the wall
+time of a build from nothing on 8 cores, and the largest crate, which is what one compiler process holds.
+
+| After | Last 60 landings | Last 200 | Last 400 commits | Last 1,000 | Cold build | Largest crate |
+|---|---|---|---|---|---|---|
+| today | 1.00 | 1.00 | 1.00 | 1.00 | 250 s | 14.0 MB |
+| 1 | 0.94 | 0.90 | 0.76 | 0.73 | 205 s | 11.5 MB |
+| 2 | 0.84 | 0.84 | 0.62 | 0.59 | 140 s | 7.1 MB |
+| 3 | 0.74 | 0.78 | 0.55 | 0.51 | 110 s | 1.9 MB |
+
+- **A landing** gains least. It stacks many changes, and most stacks touch a low layer: half the landings still
+  recompile three quarters or more after the third cut. Landing 1 takes 6 per cent off what a mean landing recompiles:
+  about 45 of the crate's 770 CPU s, because 42 of the 45 landings change something the core is compiled from and
+  rebuild it as today. Landing 2 takes 16 per cent and landing 3 takes 26, about 200 CPU s. That is no cure of the
+  landing queue: a landing runs the gates it ran before, and none is left out for the cut (see Gates below).
+- **A single commit** gains more. Of the 451 that recompile the crate among the last 1,000, 142 recompile a third of
+  the code or less after landing 1 and 238 after landing 2; landing 3 leaves that count and makes the rest cheaper.
+- **Memory.** The peak of one compiler falls with the largest crate, about 0.7 GB per MB on today's figures: 8 GB after
+  landing 1, 5 GB after 2, under 2 GB after 3. The peak of a machine building everything falls far less, because the
+  crates of one step compile at once: 13.8, 12.7 and 9.8 MB of code live at a time against 14.0. A machine that cannot
+  hold today's build can hold landing 3's by running fewer jobs, which it cannot do with one crate.
+- **CPU.** The seconds of a cold build do not fall. The same code is compiled, and each crate adds its own overhead.
+
+What one touched file recompiles, in MB of the 14.0:
+
+| Touched | today | 1 | 2 | 3 |
+|---|---|---|---|---|
+| the command line, an action | 14.0 | 0.4 | 0.4 | 0.4 |
+| `formal` | 14.0 | 2.3 | 2.3 | 2.3 |
+| `diagram`, `ttcn3` | 14.0 | 0.6 | 0.6 | 0.6 |
+| `emit` | 14.0 | 14.0 | 4.2 | 4.2 |
+| a lane | 14.0 | 14.0 | 4.3 to 4.5 | 4.3 to 4.5 |
+| `mesh`, `records` | 14.0 | 14.0 | 4.7 | 4.7 |
+| `print` | 14.0 | 14.0 | 5.9 | 5.9 |
+| `lower`, `check`, `read` | 14.0 | 14.0 | 14.0 | 8.9, 10.7, 12.1 |
+| `text`, `diagnostic`, `model` | 14.0 | 14.0 | 14.0 | 14.0 |
+
+Splitting `text`, `diagnostic` and `model` from each other moves the shares by one hundredth. It is not a landing of
+this order; the map keeps the three apart so that the checker holds their direction, and they are one crate.
+
+**Acceptance.** Each cut's landing records in this file, by a run on a machine with the cores of the measurement above:
+`cargo build --timings` of `sce-codegen` from nothing (CPU seconds, wall, peak memory, and the largest unit), and the
+units a build redoes after one line is changed in one file of each crate. A cut whose touched crate rebuilds a crate
+below it has failed. The modelled figures above are replaced by the measured ones, and an order whose first cut misses
+its model by a quarter is looked at again before the second.
+
+**Gates.** No gate's inputs narrow by the cuts alone, and none is promised. A gate that runs the generator is keyed on
+the program, the program is every crate, and its digest covers every source, comments included. What narrows is the
+compilation inside a gate, which a compile cache keeps per crate, and the unit tests, which run per crate. A gate that
+judges a lane could stop at the unchanged output of the generator, and that needs Bazel's early cutoff (D8).
+
+### D7. The first landing
+
+Taken first because it moves the most for the fewest references: 2.6 of 14.0 MB for 35 places, and the two repairs of
+D5 without which every later cut is worthless. `mesh` is not in it: 55 places below name it, and `lib.rs` drives it.
+
+**Where things go.** The rest of the crate does not move. It becomes the package `sce-gen-core`, whose manifest is
+`sce-build/src/Cargo.toml` and whose root is the `lib.rs` that stands there. `sce-build/Cargo.toml` stays the package
+`sce-build`, with its features, its program and its 902 integration tests, and its library is a new
+`sce-build/facade/lib.rs`. So each file moves once, on the day its own crate is cut, and never with the remainder;
+246 of the 273 mutation casefiles that name a source of the generator name only files that stay.
+
+| Package | Directory | Files moved there |
+|---|---|---|
+| `sce-gen-core` | `sce-build/src` | none; it keeps 443 files |
+| `sce-gen-formal` | `sce-build/crates/formal/src/formal/` | `src/formal/**` but `allowlist.rs` |
+| `sce-gen-diagram` | `sce-build/crates/diagram/src/diagram/` | `src/diagram/**` |
+| `sce-gen-ttcn3` | `sce-build/crates/ttcn3/src/ttcn3_export/` | `src/ttcn3_export/**` |
+| `sce-build` | `sce-build/facade/` | `src/cli/**`, `src/action/**`, `src/bin/**`, `src/ffi.rs`, `src/formal/allowlist.rs` |
+
+148 files move. Each keeps its module's name and its `crate::` paths: the root of a cut crate declares the module it
+holds and imports the crates below by glob, so `crate::forge::x` in a file of `formal` reads as before. The facade
+re-exports: `pub use sce_gen_core::*`, `pub use sce_gen_formal::formal`, and so on; a path `sce_build::a::b` of today
+stays one.
+
+**The back references, each with its fix.** `crate_layers.py --cut formal build diagram ttcn3` prints every one with
+its line.
+
+| What | Places | Fix |
+|---|---|---|
+| `GENERATOR_SOURCE_DIGEST` in the core: `forge/diagnostic.rs` 138 and 6071, `forge/xsd_validator.rs` 114 | 3 | `Diagnostic` loses its field `generator` and its `Serialize`. `Diagnostic::written_by(generator)` gives the record a writer serialises, the stamp third as now. There are two writers: the command line's `emit_ndjson` and `sce-build-wasm` |
+| the same: `annotation_overlay.rs` 360, `transition_table.rs` 597, `source_hash.rs` 88, `forge/kind_catalog.rs` 1475, `forge/ast_export.rs` 134, and `diagram/json.rs` 296 | 6 | The constructor takes `generator: &'static str`. Its callers are the command line (one each, two for `SourceHashLine::of`, none for `ForgeAstEnvelope::new`), `sce-build-wasm` (the overlay), the unit tests beside each, and the tests `forge_ast_export`, `broadcast_log_kind` and `a_diagram_is_told_the_closure_not_the_id_set` |
+| the same in `formal`: `verdicts.rs` 223 and 864, `units.rs` 576, `seams.rs` 1245, `run_store.rs` 87, `obligations.rs` 628, 964 and 975, `discharge.rs` 279, `costs.rs` 164, `attestation.rs` 187 | 11 | A judge takes the identity it judges as, a value the command line makes once and hands to each command of `formal` |
+| `env!("SCE_GENERATOR_SOURCE_DIGEST")` inside `Diagnostic::TERMINAL_FALLBACK_NDJSON` (`forge/diagnostic.rs` 6120), which the checker does not see and the compiler refuses | 1 | The constant moves to `cli/mod.rs`, its only user, with its two tests |
+| `formal::document_model::events_with_data`, asked by the seven renderers, `link_coupling` and `forge::generator` (twice) | 10 | A new module of the core holds the kinds of value a model holds: `Held`, `Unheld`, `held` and what they need, with `StaticData` up to its payloads, 41 items and 21 KB out of `formal/document_model.rs` and `formal/static_terms.rs`. `formal` imports them back; the methods `formal/ending.rs` gives `Held` become a trait there |
+| four `DEFAULT_*` bounds of `formal::seam_model`, read by `forge/generator/seam_sim_world.rs` | 4 | They move to `forge::seam`, whose world they bound |
+| `ttcn3_export::names::unit_name`, one line over `filters::to_snake_case` | 1 | Moves to `forge::generator::test_template_walk`, its user below; `names` re-exports it |
+| `sce_rust_runtime` in `document_tables.rs` 489 | 1 | `event_descriptor::attribute_matches`, which reduces a descriptor by the same rule. The runtime's matcher was called so that the table is decided by the function the engine decides by; the test `a_transitions_enabling_events_are_the_rows_its_event_enum_numbers` already holds the table to that function, and a second one holds the two functions equal over the descriptors of the suite |
+| `seam_contract_module_file` of `lib.rs`, which returns a type of `formal` (the map already places it there) | 1 function | The function moves to `formal`; the facade re-exports it at its old path |
+| Tests: 30 places of `formal_golden_entries` in `forge/diagnostic.rs`; 7 that compare a stamp | 37 | The table moves to a test of `sce-build` (D4); the seven stamp a text of their own |
+
+Three helpers only a test build has are used across the cut (`confine::within_for_test`, `grammar_walk::fixture`,
+`test_executable::install_executable`). They stand behind a feature `test-support` of the core, which the cut crates ask
+for as a development dependency.
+
+**Visibility.** 280 names become `pub`: 264 of the core in 66 files, most in `forge/generator.rs` (28), `forge/expr.rs`
+(24) and `forge/seam.rs` (23), and 16 of `formal` for the command line. Each is one word on one line. The list is a
+lower bound: a member of a type the upper crate never names is found by the compiler.
+
+**Paths.** `env!("CARGO_MANIFEST_DIR")` in 165 lines of the core, all but one in unit tests, means `sce-build`, and the
+core's manifest is one directory lower. Each becomes `env!("SCE_BUILD_DIR")`, which the build script sets to what the
+other says today and the core's own script to the directory above it. 12 relative `include_str!` of moved files gain two
+steps.
+
+**The build script** divides with what it does. `sce-build/build.rs` keeps the witness digest. The core's copies the
+files the core compiles in and embeds the templates, the schemas and the standard library with the run-time digest;
+`formal`'s copies the modules of `docs/formal` it stages, so an edit of one recompiles `formal` and the top. All three
+read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/crates` and the new manifests.
+
+**Commits**, each building and passing alone:
+
+1. The digest is stamped by the writer (20 places and the constant). Consumer-visible: a section of the migration
+   document says that a library user writes `record.written_by(sce_build::GENERATOR_SOURCE_DIGEST)`. The wire does not
+   change by a byte.
+2. The kinds a model holds, the seam bounds and `unit_name` move below their users.
+3. `document_tables` asks the crate's own matcher.
+4. The golden table of `formal` moves to a test of `sce-build`. `layers.toml` closes `build`, `formal` and `ttcn3`.
+5. The 280 names are opened, the three helpers put behind `test-support`, and `SCE_BUILD_DIR` introduced.
+6. The cut: four manifests, the roots of three crates, the facade, the build scripts, a `BUILD.bazel` beside each
+   manifest, the 148 files, and what names them: 27 casefiles, 8 workflows, 12 gate entries, 37 lines of `bx.toml`, 7
+   tests, the links of `tools/bazel/seam_tools.bzl`, the documents, and the ledgers' bindings through Mnemosyne's
+   primitives. The cut crates leave `layers.toml`, since cargo refuses a back reference between packages by itself.
+
+1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2. 6 is one commit because no part of it
+builds alone.
+
+**Acceptance**, against the model: a cold build of about 205 s in place of 250 on the same cores; no crate above 11.5 MB
+of code and no compiler above about 8 GB; one line changed in `formal` rebuilds two crates and in `cli`, one; one line
+changed in `backends/rust/runtime/src` rebuilds `formal`, `ttcn3` and `sce-build` and not the core. The peak of the
+whole build is not expected to fall.
+
+### D8. How it meets ADR 0237
+
+Bazel and the cut answer two questions. Bazel decides whether an action runs; the cut decides how large the compile
+action is. Bazel over one crate runs one action of 250 s for every change, as cargo does, and the cut without Bazel
+still re-runs every gate that uses the program.
+
+- **Step (b)**, the remaining generated trees, gains little from the cut: any change of a source changes the program,
+  since the digest is in it, and each generation runs again; its unchanged output then stops what follows. What it needs
+  is a settled shape of the packages, because each cut rewrites `sce-build/BUILD.bazel` and the test that holds the
+  Bazel crates to cargo's. **It is worth resuming after landing 1**, when that shape is set (one `BUILD.bazel` beside
+  each manifest, one target per crate) and a later cut adds a file and changes a list.
+- **Step (d)**, the Rust workspace with its tests and lints, gains from every cut: a clippy or test action is keyed on
+  the crates it reads. **It is worth starting after landing 2.** After landing 1, 125 of the 174 commits, and 42 of the
+  45 landings, still recompile the core and so re-run nearly every action the step would define; after landing 2, 89 and
+  35 do. Its first use is the unit tests of the crates. The 902 integration tests link the facade, 355 of them run the
+  program, and they re-run on every change until a test is moved to the crate it tests, which is that step's work.
+- **The cuts come first** because they need nothing of Bazel's, and each file of step (d) written before a cut is
+  written again after it. Nothing in this order waits for Bazel.
+
+### D9. A gate holds the direction
+
+`tools/crate-layers/crate_layers.py` reads the sources with a reader of its own (584 files in 8 to 11 s, no build),
+resolves every path, import and `impl` to the item it names, and holds them to `layers.toml`:
+
+- a crate marked `closed` is named by nothing below it, in code or in a unit test. `diagram` is closed today;
+- a module belongs to a crate, and an entry names a module that exists, so a new module is placed when it is written;
+- the back references into crates not yet closed are counted and refuse nothing, so a branch in flight is held to what
+  is done and not to what is planned.
+
+It is a gate (`crate-layers`, with its workflow) and not a test of `sce-build`: a test would have to compile the crate,
+15 CPU minutes and 10 GB, to ask a question of its text, and it would belong to one crate where this order makes many.
+It runs in landings and in hosted CI when a source of `sce-build/src`, the map or the reader changes. When a crate is
+cut its entries leave the map, and cargo holds the direction from then on. After the third landing the map holds the
+three layers of the remainder.
+
+## What must not change, and what holds it
+
+| What | Who names it | What holds it today, and after |
+|---|---|---|
+| The package `sce-build` and `sce_build::...` | 688 test files, 10 packages of the repository, `sce-build-wasm`, consumers by path or by revision | They compile. The facade re-exports every public path; the two changes a consumer sees (the stamp in landing 1, `ForgeError::Mesh` in landing 2) carry a migration section |
+| The features `xsd`, `swift-reader`, `cli`, `remote-cache`, `ffi` | consumers, `cmake/SCEBuildLowering.cmake`, the clippy sweep | The facade declares them and forwards each to the crate that uses it: `xsd` and `swift-reader` to the core, `cli` to `formal` for what unpacks an archive. `ffi` stays with the facade |
+| The witness digest and `verify-generator` | every generated record, the fleet's caches | `generator_source_witness.rs`, whose test `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the compiler's own list of the program's sources, which names every local crate |
+| The files compiled in, by copy in the build directory | `checkout_file!`, the embedded trees | The same test, and the compiler, which refuses a copy that is not there. The macro is exported by the core and reads the build directory of the crate that writes it |
+| `sce-build-wasm` | the visualizer | Its gate `visualizer-wasm`. It builds without default features, so no crate may need `cli` to compile |
+| The Bazel crates | `sce-build/BUILD.bazel` and twelve more | `the_bazel_crates_are_the_crates_cargo_builds.rs`, `the_bazel_trial_declares_what_the_generator_writes.rs`, the gate `bazel-trees`. A package of the core's own stops the globs of `sce-build`, so its witness list is a target of its own |
+| Mutation casefiles | 273 of 626 name a source of the generator | The pre-commit hook and the gate `mutation-cases`, which refuse an anchor that no longer applies |
+| Gate triggers and workflow filters | 33 workflows, 27 gate entries, 8 actions of `bx.toml` | `gate_registry.py --self-test` and `workflow_trigger_coverage.rs`. New crates stand under `sce-build/`, so a filter of `sce-build/**` covers them and one of `sce-build/src/**` does not: each of the latter is widened in the landing that moves a file out of its reach |
+| Tests that read sources by path | 138 test files; `a_backend_is_decided_at_every_site_and_listed_once.rs` parses all of `sce-build/src` | Their floors on the number of files read. A walk of `sce-build/src` becomes a walk of the crates' roots in the first landing that moves a file it has to see |
+| The bindings of claims to source files | 344 references in the SCXML ledger, 741 in the synthesis ledger, three more ledgers enrol `sce-build/src` | The gate `ledger-citations`. Bindings move by Mnemosyne's primitives and never by hand; the enrolled paths widen with them. Landing 1 moves 55 |
+| `docs/formal` and the judges' toolchain files | the flat modules cite `sce-build/src/document_tables.rs`, which stays; `bx.toml` and two Bazel labels name `sce-build/src/formal/toolchain.json` and `install_tool.sh` | The formal gates, and the first landing rewrites the labels |
+
+## The branches in flight
+
+Moving a whole file does not conflict: git follows it, and a line changed on a branch lands in the moved file. Rewriting
+lines does. This was tried, not argued: landing 1 was made mechanically on a copy (the 148 moves, the 280 visibility
+edits, the 165 path lines, the include paths and the lines of the back references) and merged with the ten branches in
+flight, with git's default rename settings. None conflicted, and none of them conflicted with today's main either.
+Merging says nothing of meaning: a branch that adds a use of `GENERATOR_SOURCE_DIGEST` below the top, or a `pub(crate)`
+name of the core used from `formal`, merges and does not compile.
+
+**The JSON value type** (ADR 0163) is written while landing 1 is, and touches the type grammar, the checks, the Rust
+lowering and the Rust printer. The files where the decimal type is named show where it will go; 15 of them are edited
+by landing 1 as well:
+
+| File | What landing 1 does there |
+|---|---|
+| `forge/expr.rs`, `forge/generator.rs`, `forge/types.rs`, `forge/type_ctx.rs`, `forge/static_datamodel.rs`, `forge/static_js.rs`, `forge/static_js_algorithm.rs`, `forge/static_lowering.rs`, `forge/value_type.rs`, `forge/model.rs` | opens names, one word each. `generator.rs` also asks the traced events elsewhere (2 lines), and `static_js.rs`, `static_js_algorithm.rs` and `value_type.rs` have path lines in their tests (6) |
+| `forge/payload_schema.rs`, `forge/rust_algorithm_map.rs`, `forge/schema_revision.rs`, `scenario_replay.rs` | path lines of tests |
+| `lib.rs` | opens 5 names, has 16 path lines in its tests, and one function leaves |
+
+One place is more than a word. A new kind of type needs an arm in `held` of `formal/static_terms.rs`, whose matches
+name every kind, and commit 2 moves that function to the core. The order that hurts least is therefore: commits 1 to 5
+land first, being small and touching no logic of the type; the branch takes main and writes its arm where `held` then
+stands; the cut (commit 6) lands whenever it is ready, before or after, since it moves no file the branch edits but
+`ttcn3_export/reach.rs` and `cli/mod.rs`, which git follows. If the arm is written first, commit 2 moves it with the
+rest and is redone, not merged. A new module of the branch (`forge/json_depth.rs`) needs its line in `layers.toml`.
+
+**Landing 2** rewrites lines of `forge/generator.rs` and `generator.rs`, which most branches touch. Its moves of names
+go in small landings, one family at a time (`Language`, the naming and escaping functions, the expression tree, the
+options), each merged within a day, and after the branches that rewrite the printers have landed: the one that shares
+the walkers of the lanes, the one that carries flags through them, and the JSON value type.
+
+## Alternatives rejected
+
+- **More codegen units.** They divide the code generation of one crate over threads, which it already uses. The front
+  end stays one thread of 62 to 106 s in the builds measured, nothing is recompiled less, and the peak is the same
+  crate's.
+- **A faster linker.** The crate is 250 s of the 278; linking is within the rest.
+- **Incremental compilation in landings.** Its state belongs to one target directory and one history of edits. A landing
+  judges a candidate in a clean tree, the compile cache keeps no incremental unit and the workflows that use it turn
+  incremental off. It would also leave the memory and the cold build as they are. It stays what a developer's own
+  directory uses.
+- **Building the generator unoptimised.** Measured: 230 CPU s in place of 958, a peak of 7.5 GB in place of 10.1. The
+  same three test files then take 2,998 CPU s in place of 688. The generator is run hundreds of times by the gates, so
+  the seconds come back.
+- **Doing nothing until Bazel.** Step (d) keys actions on crates and would find one. It would also cost a second
+  writing of its build files.
+- **One crate per module tree, as the directories stand** (`forge`, `mesh`, `formal`). `forge` is 8.8 of the 14.0 MB,
+  holds every layer, and is named by the rest and names it.
+- **A lower core that keeps the name `sce-build`.** The program would then depend on crates that depend on its own
+  package, which cargo refuses. The package with the program, the features and the tests is the top one.
+- **Moving the remainder too, to `sce-build/crates/core`.** It merges as well as the chosen layout, but every file of
+  the later layers would move twice, and with it 246 more casefiles, over a thousand ledger references and the filters
+  of 33 workflows, for a crate that ends empty.
+- **A test of `sce-build` in place of the gate.** D9.
+
+A smaller option stands beside this order and needs none of it: building the generator without debug information takes
+706 CPU s in place of 881 and 8.8 GB in place of 10.0 (measured). Whether a backtrace of the generator in a gate is
+worth that fifth is a question of its own.
+
+## Risks
+
+- The reader is not a compiler. A name made by a macro, or a member reached through a value whose type is not named, is
+  not seen. The lists it prints are lower bounds, and the first build of a cut finds the rest.
+- The wall times and shares come from a schedule model calibrated on one measured build. The order rests on their
+  ranking, not on their digits, and D6 replaces them.
+- 17 and 20 crates are 17 and 20 manifests, build files and lint runs. A crate that turns out to be recompiled with its
+  neighbour every time is merged back.
+- Names opened for a sibling are open to consumers as well. The facade could list what it re-exports instead of
+  passing it all through; it does not, because today's public paths are too many to list by hand without losing one.
+
+## Decided questions (2026-12-25)
+
+1. **Seven lane crates**, for the direction between lanes the compiler then holds (D2). One would be six build files
+   fewer and lose two hundredths of the share.
+2. **The internal crates carry no published version.** `sce-build` already depends by path on crates that are not
+   published, so it is taken by path or by revision, and so are they.
+3. **The two changes a library user sees are made**: `Diagnostic` loses its field `generator` and its `Serialize` in
+   landing 1, and `ForgeError::Mesh` becomes a boxed `SingleDiagnostic` in landing 2. Each carries its section of
+   `docs/SCE_CODEC_CONSUMER_MIGRATION.md`, and the wire does not change by a byte, which a test holds that compares the
+   bytes.
+
+## Open question
+
+**Is `formal` a default feature of `sce-build`, so that a consumer who only generates code does not compile it?** It is
+1.9 of the 14.0 MB, and with it the cryptography and the archives. It changes what a consumer with
+`default-features = false` gets, so it waits until landing 1 is measured.
