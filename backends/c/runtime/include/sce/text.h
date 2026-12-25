@@ -45,6 +45,21 @@ extern "C" {
  * this size holds the text of every integer type the core holds. */
 #define SCE_TEXT_DECIMAL_CAP 21u
 
+/* The most containers a JSON text nests that any runtime reads: an object or an
+ * array that would stand in this many others is refused as it opens. RFC 8259
+ * (section 9) lets a reader set the limit.
+ *
+ * One number on every runtime, since a state one saves another reads and a
+ * delivery one refuses every other refuses (`sce_rust_runtime::json::MAX_DEPTH`,
+ * which the generator reads; docs/adr/0087, "Amendment (2026-12-25)"), and this
+ * one because the writer of a saved state keeps one bit of a `uint64_t` for each
+ * container it stands in (`sce/saved_json.h`). It is here, beside what a
+ * machine's core reads text by, because the core refuses a delivery past it and
+ * the hosted reader of a saved state holds the same. The shared cases at the
+ * bound and one past it (tests/json_text/payload_refusal.json) hold this runtime
+ * to it. */
+#define SCE_JSON_MAX_DEPTH 64u
+
 /* The length of `text`, which ends at its first NUL. */
 static inline size_t sce_text_length(const char *text) {
     size_t n = 0u;

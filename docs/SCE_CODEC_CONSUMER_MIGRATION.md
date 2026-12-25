@@ -9342,7 +9342,7 @@ Landing: the commits that hold this section's change, one for each runtime.
   errors without a default arm gains a case. The bound is named `json::MAX_DEPTH` (Rust), `Json.MAX_DEPTH` (Kotlin),
   `jsonMaxDepth` (Swift), `JSONMaxDepth` (Go), `JSON_MAX_DEPTH` (Python and the Interpreter's library),
   `JsonText::MAX_DEPTH` (C++) and `SCE_JSON_MAX_DEPTH` (C11, as it was). A checkpoint is read one level deeper and a
-  trace three, the levels they put around what they hold.
+  trace three, the levels they put around what they hold; a C11 trace is read to 64 in all, so it holds a value of 61.
 - **A save refuses a state no restore would read.** A variable stands two levels inside a saved state, and each running
   child session nests its state three levels deeper: a machine whose saved text would nest past 64 refuses the save
   with the runtime's state refusal, and runs on. A host that saves on a schedule reports it as it reports any other

@@ -69,7 +69,8 @@ extern "C" {
    `*len` is the length of the text, not counting its terminator, whether or not it fit: called
    with `buf` NULL, this measures the text, and a host sizes its buffer by it. False, with the
    reason in `err`, for a machine that is not running, one whose last macrostep stopped at the
-   microstep ceiling, and a buffer too small. */
+   microstep ceiling, a buffer too small, and a tree of running sessions nested past what a
+   JSON text is read to (`SCE_JSON_MAX_DEPTH`), which no restore would read. */
 bool {{ _t }}_save(const {{ _t }}_t *sm, int64_t wall_now_ms, char *buf, size_t cap, size_t *len,
                    sce_saved_error_t *err);
 

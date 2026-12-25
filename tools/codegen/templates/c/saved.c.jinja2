@@ -2085,17 +2085,7 @@ bool {{ _t }}_save(const {{ _t }}_t *sm, int64_t wall_now_ms, char *buf, size_t 
         return false;
     }
     sce_jw_end_object(&w);
-    if (len != NULL) {
-        *len = w.len;
-    }
-    if (buf == NULL) {
-        return !w.too_deep;
-    }
-    if (!sce_jw_finish(&w)) {
-        return sce_saved_refuse(err, "the buffer holds %lu bytes, and the saved state needs %lu", (unsigned long)cap,
-                                (unsigned long)(w.len + 1u));
-    }
-    return true;
+    return sce_saved_finish(&w, len, err);
 }
 
 {# ── Judging and restoring ──────────────────────────────────────────────── #}

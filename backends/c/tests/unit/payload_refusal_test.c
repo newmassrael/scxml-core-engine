@@ -28,7 +28,9 @@
 
 enum {
     FIELD_CAP = 256,
-    POINTER_CAP = 64,
+    /* The room of the standard refusal record's `path` and its terminator, which a pointer
+       to a container 64 levels deep takes. */
+    POINTER_CAP = 257,
     NAME_CAP = 64,
     MIN_CASES = 40,
     LIST_CAP = 16,
@@ -301,7 +303,15 @@ static int check_case(const char *object, int index) {
         refusal = refuse_at(sce_payload_lift(data, depth, NULL, &fields, lifted_at, cap), lifted_at, &at);
         at.bound = depth;
     } else {
-        refusal = refuse_at(sce_payload_decode(data, &fields), "", &at);
+        /* A delivery past the depth a JSON text is read to is refused at the container
+           (docs/adr/0087, "Amendment (2026-12-25)"), any other whole text at "". */
+        char opened_at[STANDARD_PATH_BOUND + 1] = "";
+        refusal = sce_payload_decode(data, &fields);
+        if (refusal == sce_payload_refuse_data_too_deep) {
+            (void)sce_payload_lift_too_deep(data, SCE_JSON_MAX_DEPTH, opened_at, sizeof(opened_at));
+            at.bound = SCE_JSON_MAX_DEPTH;
+        }
+        refusal = refuse_at(refusal, opened_at, &at);
     }
     const char *value = NULL;
     if (refusal == NULL) {
@@ -470,6 +480,87 @@ static int check_lift_depth(void) {
     return failures;
 }
 
+/* `count` times `opened`, then `0` and `count` times `closed` where `closed` is not NULL. */
+static char *brackets(const char *opened, const char *closed, size_t count) {
+    const size_t open_len = strlen(opened);
+    const size_t close_len = (closed != NULL) ? strlen(closed) : 0u;
+    char *text = malloc(count * (open_len + close_len) + 2u);
+    if (text == NULL) {
+        return NULL;
+    }
+    char *at = text;
+    for (size_t i = 0u; i < count; ++i) {
+        memcpy(at, opened, open_len);
+        at += open_len;
+    }
+    if (closed != NULL) {
+        *at++ = '0';
+        for (size_t i = 0u; i < count; ++i) {
+            memcpy(at, closed, close_len);
+            at += close_len;
+        }
+    }
+    *at = '\0';
+    return text;
+}
+
+/* A text of nothing but opening brackets, closed or not, is refused as data through a
+   delivery, its defaults and a lift handed a depth past the reader's, and a text at the
+   bound is read: red if `sce_payload_decode` asks nothing of the brackets, when an unclosed
+   text is `notJson` and one that closes every bracket is walked once for each of them, or if
+   it refuses a text at the bound. */
+static int check_brackets(void) {
+    const struct {
+        const char *opened;
+        const char *closed;
+        const char *token;
+    } shapes[] = {{"[", "]", "/0"}, {"{\"a\":", "}", "/a"}};
+
+    int failures = 0;
+    for (size_t shape = 0u; shape < sizeof(shapes) / sizeof(shapes[0]); ++shape) {
+        char want[STANDARD_PATH_BOUND + 1] = "";
+        for (unsigned level = 0u; level < SCE_JSON_MAX_DEPTH; ++level) {
+            strcat(want, shapes[shape].token);
+        }
+        for (int closes = 0; closes < 2; ++closes) {
+            char *text = brackets(shapes[shape].opened, closes ? shapes[shape].closed : NULL, 200000u);
+            if (text == NULL) {
+                fprintf(stderr, "FAIL: no room for a text of brackets\n");
+                return failures + 1;
+            }
+            sce_payload_fields_t fields;
+            char pointer[STANDARD_PATH_BOUND + 1];
+            const char *const refusals[] = {
+                sce_payload_decode(text, &fields),
+                sce_payload_decode_with_defaults(text, "{\"w\":7}", &fields),
+                sce_payload_lift(text, 1000000u, NULL, &fields, pointer, sizeof(pointer)),
+            };
+            (void)sce_payload_lift_too_deep(text, SCE_JSON_MAX_DEPTH, pointer, sizeof(pointer));
+            for (size_t i = 0u; i < sizeof(refusals) / sizeof(refusals[0]); ++i) {
+                if (refusals[i] != sce_payload_refuse_data_too_deep ||
+                    sce_payload_refusal_code(refusals[i]) != SCE_PAYLOAD_CODE_TOO_DEEP || fields.object != NULL) {
+                    fprintf(stderr, "FAIL: 200000 of %s: refused as '%s'\n", shapes[shape].opened,
+                            refusals[i] != NULL ? refusals[i] : "nothing");
+                    failures++;
+                }
+            }
+            if (strcmp(pointer, want) != 0) {
+                fprintf(stderr, "FAIL: 200000 of %s: refused at '%s'\n", shapes[shape].opened, pointer);
+                failures++;
+            }
+            free(text);
+        }
+    }
+    char *deepest = brackets("{\"a\":", "}", SCE_JSON_MAX_DEPTH);
+    sce_payload_fields_t fields;
+    if (deepest == NULL || sce_payload_decode(deepest, &fields) != NULL) {
+        fprintf(stderr, "FAIL: a text at the bound is not read\n");
+        failures++;
+    }
+    free(deepest);
+    return failures;
+}
+
 /* A lift's record reads what a delivery's would, a field it lacks out of the schema's
    defaults, and refuses defaults that are no object and a text that is empty. */
 static int check_lift_defaults(void) {
@@ -535,6 +626,7 @@ int main(void) {
     failures += check_codes();
     failures += check_pointers();
     failures += check_lift_depth();
+    failures += check_brackets();
     failures += check_lift_defaults();
     failures += check_variants();
     if (failures != 0) {

@@ -206,6 +206,31 @@ static void the_trace_whose_value_holds_a_number_past_a_double_is_refused(void) 
     }
 }
 
+// The writer of this runtime counts SCE_JSON_MAX_DEPTH containers in all, so a trace
+// holds a value of three fewer, the trace's own object, its inputs and the input, and
+// one that nests deeper is refused by name (docs/adr/0087, "Amendment (2026-12-25)").
+// Red if `sce_json_value_` lets one more container open, when the text is refused as
+// one that is not canonical.
+static void the_trace_holds_a_value_to_the_depth_its_writer_counts(void) {
+    enum { DEEPEST = SCE_JSON_MAX_DEPTH - 3 };
+
+    for (unsigned depth = DEEPEST; depth <= DEEPEST + 1u; ++depth) {
+        char value[2u * SCE_JSON_MAX_DEPTH + 1u];
+        memset(value, '[', depth);
+        memset(value + depth, ']', depth);
+        value[2u * depth] = '\0';
+        const char *text = changed("{\"code\":\"0\",\"job\":\"7\"}", value);
+        sce_saved_error_t err;
+        err.message[0] = '\0';
+        if (depth == DEEPEST) {
+            CHECK(sce_test_input_trace_parse(&the_trace, text, strlen(text), &err), "read: %s", err.message);
+        } else if (parse_refused(text, &err)) {
+            CHECK(strcmp(err.message, "the trace is nested deeper than the 64 levels a JSON text is read to") == 0,
+                  "%s", err.message);
+        }
+    }
+}
+
 // An input on a port the configuration does not have, or of a type its port
 // does not take, is refused, naming which.
 static void the_trace_an_input_the_configuration_does_not_take_is_refused_by_name(void) {
@@ -554,6 +579,7 @@ int main(void) {
     the_trace_is_read_from_its_canonical_text_and_written_back();
     the_trace_that_is_not_of_its_shape_is_refused_by_name();
     the_trace_whose_value_holds_a_number_past_a_double_is_refused();
+    the_trace_holds_a_value_to_the_depth_its_writer_counts();
     the_trace_an_input_the_configuration_does_not_take_is_refused_by_name();
     the_trace_is_played_at_the_instants_it_holds();
     the_canonical_readers_read_an_integer_from_the_text_of_its_digits_alone();

@@ -183,6 +183,76 @@ static void a_text_that_is_not_one_json_value_is_refused(void) {
     }
 }
 
+// `depth` arrays, one inside another, in `out`, closed or not.
+static void nested(char *out, size_t depth, bool closed) {
+    memset(out, '[', depth);
+    memset(out + depth, ']', closed ? depth : 0u);
+    out[closed ? 2u * depth : depth] = '\0';
+}
+
+// docs/adr/0087, "Amendment (2026-12-25)": a text is read to 64 containers, one inside another,
+// and refused as the next one opens, in the words every backend uses. Red if `sce_json_value_`
+// lets one more open.
+static void a_text_is_read_to_the_bound_and_refused_one_container_past_it(void) {
+    static char text[2u * 100000u + 1u];
+
+    static const struct {
+        size_t depth;
+        bool closed;
+    } past[] = {{SCE_JSON_MAX_DEPTH + 1u, true}, {SCE_JSON_MAX_DEPTH + 1u, false}, {100000u, true}, {200000u, false}};
+
+    char out[256];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    nested(text, SCE_JSON_MAX_DEPTH, true);
+    CHECK(rewritten(text, strlen(text), out, sizeof(out), &len, &err), "%s", err.message);
+    CHECK(strcmp(out, text) == 0, "wrote %s", out);
+    for (size_t i = 0u; i < sizeof(past) / sizeof(past[0]); ++i) {
+        sce_jv_t value;
+        err.message[0] = '\0';
+        nested(text, past[i].depth, past[i].closed);
+        CHECK(!sce_json_parse(text, strlen(text), &value, &err), "%lu levels were read", (unsigned long)past[i].depth);
+        CHECK(strcmp(err.message, "nested deeper than the 64 levels a JSON text is read to") == 0, "refused as '%s'",
+              err.message);
+    }
+}
+
+// A saved state's text is refused as it is saved, measured or written, where no reader would restore
+// it, and a buffer too small is another refusal. Red if `sce_saved_finish` leaves the depth out, when
+// a state past the bound is measured as one that is saved.
+static void a_state_no_restore_would_read_is_not_saved(void) {
+    char out[256];
+    for (unsigned depth = SCE_JSON_MAX_DEPTH; depth <= SCE_JSON_MAX_DEPTH + 1u; ++depth) {
+        for (int measured = 0; measured < 2; ++measured) {
+            sce_jw_t w;
+            size_t len = 0u;
+            sce_saved_error_t err;
+            err.message[0] = '\0';
+            sce_jw_init(&w, measured ? NULL : out, measured ? 0u : sizeof(out));
+            for (unsigned at = 0u; at < depth; ++at) {
+                sce_jw_begin_array(&w);
+            }
+            for (unsigned at = 0u; at < depth; ++at) {
+                sce_jw_end_array(&w);
+            }
+            if (depth == SCE_JSON_MAX_DEPTH) {
+                CHECK(sce_saved_finish(&w, &len, &err), "%s", err.message);
+                CHECK(len == 2u * depth, "%lu bytes", (unsigned long)len);
+            } else {
+                CHECK(!sce_saved_finish(&w, &len, &err), "a state %u deep is saved", depth);
+                CHECK(strstr(err.message, "no restore would read it") != NULL, "refused as '%s'", err.message);
+            }
+        }
+    }
+    sce_jw_t w;
+    sce_saved_error_t err;
+    sce_jw_init(&w, out, 2u);
+    sce_jw_string(&w, "ab");
+    CHECK(!sce_saved_finish(&w, NULL, &err), "four bytes fit in two");
+    CHECK(strcmp(err.message, "the buffer holds 2 bytes, and the saved state needs 5") == 0, "refused as '%s'",
+          err.message);
+}
+
 static void a_lone_surrogate_reads_as_the_replacement_character(void) {
     const char *text = "\"\\ud800x\\udc00\"";
     sce_jv_t value;
@@ -695,6 +765,8 @@ int main(void) {
     a_number_keeps_the_spelling_it_was_written_in();
     an_object_keeps_the_order_its_members_were_written_in();
     a_text_that_is_not_one_json_value_is_refused();
+    a_text_is_read_to_the_bound_and_refused_one_container_past_it();
+    a_state_no_restore_would_read_is_not_saved();
     a_lone_surrogate_reads_as_the_replacement_character();
     every_value_type_is_written_as_its_saved_form_and_read_back_as_it_was();
     a_value_of_another_kind_or_another_width_is_refused_not_converted();

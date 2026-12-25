@@ -15,8 +15,9 @@
  * counts what it did not have room for, so a call with no buffer measures the
  * text and a call with one writes it; the reader walks the text in place, a
  * value being a span of it, and decodes a string into a buffer the caller owns.
- * Nesting is bounded by SCE_JSON_MAX_DEPTH, which a tree of sessions stays
- * inside to a depth of about fourteen sessions. Over the same writer, `sce_jcs_t`
+ * Nesting is bounded by SCE_JSON_MAX_DEPTH (`sce/text.h`): a tree of sessions
+ * nests three containers for each session running inside another, so about
+ * twenty of them, and a save past it is refused. Over the same writer, `sce_jcs_t`
  * writes a value in the JSON Canonicalization Scheme (RFC 8785), each object's
  * members sorted in the buffer it writes into: the text of the test log
  * (docs/SCE_TEST_PROFILE.md §12.5).
@@ -30,6 +31,8 @@
 #ifndef SCE_SAVED_JSON_H
 #define SCE_SAVED_JSON_H
 
+#include "sce/portability.h"
+#include "sce/text.h"
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -41,8 +44,8 @@
 extern "C" {
 #endif
 
-/* How deep a JSON value may nest. */
-#define SCE_JSON_MAX_DEPTH 64u
+/* The writer below keeps one bit for each container it stands in. */
+SCE_STATIC_ASSERT(SCE_JSON_MAX_DEPTH <= 64u, "a JSON text nests past the bits of the writer's uint64_t");
 
 /* The room a refusal's words have. A longer one is cut, not lost: the start of
  * it names what the refusal is about. */
@@ -113,6 +116,30 @@ static inline bool sce_jw_finish(sce_jw_t *w) {
         w->buf[w->cap - 1u] = '\0';
     }
     return false;
+}
+
+/* The end of a saved state's text: `*len`, where `len` is not NULL, is the length
+ * of the text, not counting its terminator, whether or not it fit, and the text is
+ * terminated where there is a buffer. False, with the reason in `err`, for a buffer
+ * too small, and for a state that nests past SCE_JSON_MAX_DEPTH, which no reader of
+ * any backend restores: it is refused as it is saved, measured or written, while
+ * the machine still runs. */
+static inline bool sce_saved_finish(sce_jw_t *w, size_t *len, sce_saved_error_t *err) {
+    if (w->too_deep) {
+        return sce_saved_refuse(err,
+                                "the saved state would be nested deeper than the %u levels a JSON text is read to, "
+                                "so no restore would read it: each session running inside another nests its state 3 "
+                                "levels deeper",
+                                (unsigned)SCE_JSON_MAX_DEPTH);
+    }
+    if (len != NULL) {
+        *len = w->len;
+    }
+    if (w->buf == NULL || sce_jw_finish(w)) {
+        return true;
+    }
+    return sce_saved_refuse(err, "the buffer holds %lu bytes, and the saved state needs %lu", (unsigned long)w->cap,
+                            (unsigned long)(w->len + 1u));
 }
 
 /* A string's bytes as a JSON string writes them: the one set of escapes every
@@ -768,7 +795,8 @@ static inline bool sce_json_value_(const char **pp, const char *end, unsigned de
     const char c = *p;
     if (c == '{' || c == '[') {
         if (depth >= SCE_JSON_MAX_DEPTH) {
-            return sce_json_malformed_(err, "it nests too deep");
+            return sce_saved_refuse(err, "nested deeper than the %u levels a JSON text is read to",
+                                    (unsigned)SCE_JSON_MAX_DEPTH);
         }
         const char close = c == '{' ? '}' : ']';
         ++p;
