@@ -26,7 +26,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::journal::{Journal, Observation, Observed};
-use crate::membership::Under;
+use crate::membership::{PersonKey, Under};
 use crate::queue::{Enqueue, Queued};
 use crate::values::ValueWrite;
 
@@ -180,6 +180,14 @@ pub struct Write<'a> {
     /// the order given, its sending session the one this write keeps or removes. A store that keeps
     /// no queue refuses a write that appends to one, as [`NoQueue`](crate::NoQueue).
     pub queue: &'a [Enqueue<'a>],
+    /// The persons whose delegations the write ends (ADR 0116, D6; ADR 0238, step 8): each
+    /// incarnation the store holds that acts for one of them stands no more from this write on,
+    /// as one whose delegation ran out does, so nothing said under it is kept, and
+    /// [`MembershipStore::end_expired`](crate::MembershipStore::end_expired) removes it and tells
+    /// what a host held for it. The write itself is judged by [`Self::under`] before it ends any.
+    /// A store that keeps no members refuses a write that names one, as
+    /// [`NoMembership`](crate::NoMembership).
+    pub revoked: &'a [PersonKey<'a>],
 }
 
 impl<'a> Write<'a> {
@@ -207,6 +215,7 @@ impl<'a> Write<'a> {
             under: &[],
             values: &[],
             queue: &[],
+            revoked: &[],
         }
     }
 
@@ -226,11 +235,13 @@ impl<'a> Write<'a> {
             under: &[],
             values: &[],
             queue: &[],
+            revoked: &[],
         }
     }
 
     /// Whether the write keeps the session's state and nothing beside it: no append, no change of a
-    /// value, no entry left and no incarnation the store is to judge. A write that is one, of the
+    /// value, no entry left, no incarnation the store is to judge and no person it ends the
+    /// delegations of. A write that is one, of the
     /// state the store holds already, would make nothing durable that was not (ADR 0238, step 8),
     /// so its writer may leave it out. The notes it takes are the writer's to know: it names the
     /// last one told, and not whether an earlier write took it.
@@ -250,6 +261,7 @@ impl<'a> Write<'a> {
             under,
             values,
             queue,
+            revoked,
         } = self;
         matches!(change, Change::Keep { .. })
             && outbox.is_empty()
@@ -260,6 +272,7 @@ impl<'a> Write<'a> {
             && under.is_empty()
             && values.is_empty()
             && queue.is_empty()
+            && revoked.is_empty()
     }
 }
 
@@ -354,6 +367,10 @@ mod tests {
             key: "r1",
             envelope: FactData::Bytes(b"e"),
         }];
+        let revoked = [PersonKey {
+            issuer: "https://login.example",
+            subject: "ada",
+        }];
         for (said, write) in [
             ("a removal", Write::delete(3, 1)),
             (
@@ -412,6 +429,13 @@ mod tests {
                 "an envelope queued",
                 Write {
                     queue: &queue,
+                    ..alone
+                },
+            ),
+            (
+                "a person revoked",
+                Write {
+                    revoked: &revoked,
                     ..alone
                 },
             ),

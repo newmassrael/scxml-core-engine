@@ -271,7 +271,9 @@ pub trait SessionStore: Send + Sync {
     /// [`Write::under`] is the one its member stands under at [`Write::now_ms`]
     /// ([`Conflict::Incarnation`], ADR 0113 D5). A write that is kept makes each of those members
     /// kept, leased from [`Write::now_ms`] for its lease (module [`membership`]); a store that
-    /// keeps no members fails a write that names one with [`NoMembership`], writing nothing. The
+    /// keeps no members fails a write that names one with [`NoMembership`], writing nothing, as it
+    /// fails one that revokes a person: each incarnation that acts for a person of
+    /// [`Write::revoked`] stands no more from this write on (ADR 0238, step 8). The
     /// lease's expiry is not checked: while a lease that ran out is not taken over, no one else
     /// can write the key and its holder still may; the moment another process takes it, the new
     /// fence refuses the old holder's writes. Removing a session the store holds none of, from version `0`, removes nothing and

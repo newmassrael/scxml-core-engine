@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
-    Failure, FailureKind, Generation, Journal, Markers, Observed, Published, Read, Row,
+    Failure, FailureKind, Generation, Journal, Markers, Observed, PersonKey, Published, Read, Row,
     SessionStore, Under, ValueWrite, Write, WriteError, Written,
 };
 
@@ -123,6 +123,9 @@ pub(crate) struct HeldWrite {
     values: Vec<HeldValue>,
     /// The envelopes it queues over store bindings (docs/adr/0182, D2).
     queue: Vec<HeldEnqueue>,
+    /// The persons whose delegations it ends (docs/adr/0238, step 8), each by its issuer and its
+    /// subject.
+    revoked: Vec<(String, String)>,
 }
 
 /// An [`Enqueue`] as the committer holds it.
@@ -321,8 +324,8 @@ impl HeldObserved {
 
 /// What a [`HeldWrite`] gives the store in place of what it holds, each made by it
 /// ([`HeldWrite::appends`], [`HeldWrite::facts`], [`HeldWrite::observed`], [`HeldWrite::ended`],
-/// [`HeldWrite::unders`], [`HeldWrite::values`] and [`HeldWrite::enqueued`]) and held while the
-/// store is given it.
+/// [`HeldWrite::unders`], [`HeldWrite::values`], [`HeldWrite::enqueued`] and
+/// [`HeldWrite::revoked`]) and held while the store is given it.
 #[derive(Clone, Copy)]
 struct Given<'a> {
     appends: &'a [Append<'a>],
@@ -332,6 +335,7 @@ struct Given<'a> {
     under: &'a [Under<'a>],
     values: &'a [ValueWrite<'a>],
     queue: &'a [Enqueue<'a>],
+    revoked: &'a [PersonKey<'a>],
 }
 
 /// An [`Append`] as the committer holds it.
@@ -387,6 +391,11 @@ impl HeldWrite {
                 .iter()
                 .map(HeldEnqueue::of)
                 .collect::<Result<Vec<HeldEnqueue>, Failure>>()?,
+            revoked: write
+                .revoked
+                .iter()
+                .map(|person| (person.issuer.to_string(), person.subject.to_string()))
+                .collect(),
         })
     }
 
@@ -442,6 +451,14 @@ impl HeldWrite {
                 member: member.as_str(),
                 incarnation: *incarnation,
             })
+            .collect()
+    }
+
+    /// The persons whose delegations it ends, as a [`Write`] names them.
+    fn revoked(&self) -> Vec<PersonKey<'_>> {
+        self.revoked
+            .iter()
+            .map(|(issuer, subject)| PersonKey { issuer, subject })
             .collect()
     }
 
@@ -525,6 +542,7 @@ impl HeldWrite {
             under: given.under,
             values: given.values,
             queue: given.queue,
+            revoked: given.revoked,
         }
     }
 }
@@ -794,6 +812,13 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let revoked: Vec<Vec<PersonKey<'_>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.revoked(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
             .enumerate()
@@ -808,6 +833,7 @@ impl Committer {
                         under: &unders[at],
                         values: &values[at],
                         queue: &queues[at],
+                        revoked: &revoked[at],
                     }),
                 },
                 Item::Acknowledge {
@@ -1395,6 +1421,65 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(Some("tx-1"), &b"v1"[..], &b"seen"[..], Some(50))],
             "the committer dropped an observation or its version"
+        );
+    }
+
+    /// docs/adr/0238, step 8: the persons a write says stand no more end with it, through the batch
+    /// that commits it. Red if the committer drops them: a session's write is always handed to it,
+    /// so none would ever be ended.
+    #[test]
+    fn a_write_handed_to_the_committer_ends_whom_it_revokes() {
+        use sce_rust_session_store::{Admission, Delegation, MembershipStore, Person, Terms};
+
+        const TERMS: Terms = Terms {
+            lease_ms: 60_000,
+            provisional_ms: 60_000,
+            max_members: 2,
+        };
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let offered = store
+            .offer("phone/a1", "n1", TERMS.provisional_ms, 1_000)
+            .expect("a join is answered");
+        let alice = Delegation {
+            person: Person {
+                issuer: "https://id.example".to_string(),
+                subject: "alice".to_string(),
+                proved_ms: 1_000,
+                method: "pwd".to_string(),
+            },
+            until_ms: 50_000,
+            sealed: Vec::new(),
+        };
+        store
+            .admit_as(
+                "phone/a1",
+                offered.incarnation,
+                1,
+                Some(&alice),
+                TERMS,
+                1_000,
+            )
+            .expect("an offer is judged");
+        let revoked = [alice.person.key()];
+        committer
+            .write(
+                "k",
+                &Write {
+                    revoked: &revoked,
+                    now_ms: 1_000,
+                    ..Write::put(b"k", None, 0, k.fence)
+                },
+            )
+            .expect("a write that revokes");
+        assert_eq!(
+            store
+                .admit("phone/a1", offered.incarnation, 1, TERMS, 1_000)
+                .expect("an exchange is judged"),
+            Admission::Fenced { current: None }
         );
     }
 

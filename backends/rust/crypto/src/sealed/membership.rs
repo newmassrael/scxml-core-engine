@@ -78,10 +78,18 @@ fn delegation_entry(entry: &str, incarnation: u64) -> String {
     format!("{entry}:{incarnation}")
 }
 
+/// The person whose entry is `entry` ([`Sealed::person_entry`]), as the wrapped store finds them.
+pub(super) fn person_named(entry: &str) -> PersonKey<'_> {
+    PersonKey {
+        issuer: "",
+        subject: entry,
+    }
+}
+
 impl<S> Sealed<S> {
     /// The entry the person of `key` is found by: the entry of the issuer's length in bytes in
     /// decimal, a colon, the issuer and the subject, which the length keeps apart.
-    fn person_entry(&self, key: PersonKey<'_>) -> String {
+    pub(super) fn person_entry(&self, key: PersonKey<'_>) -> String {
         self.digest_of(&format!(
             "{}:{}{}",
             key.issuer.len(),
@@ -248,10 +256,8 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
         match revocation {
             Revocation::Person(person) => {
                 let entry = self.person_entry(person);
-                self.inner.end_revoked(Revocation::Person(PersonKey {
-                    issuer: "",
-                    subject: &entry,
-                }))
+                self.inner
+                    .end_revoked(Revocation::Person(person_named(&entry)))
             }
             Revocation::Instance(member) => self
                 .inner
@@ -278,10 +284,7 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
         self.inner.renew_delegation(
             &self.digest_of(member),
             incarnation,
-            PersonKey {
-                issuer: "",
-                subject: &entry,
-            },
+            person_named(&entry),
             until_ms,
             now_ms,
         )

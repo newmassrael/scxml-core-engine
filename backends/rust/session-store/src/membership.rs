@@ -32,7 +32,10 @@
 //!   `until` the member stands no more, as past its lease, so no write made under it keeps
 //!   anything. A renewal moves `until` alone, and only for the same person
 //!   ([`MembershipStore::renew_delegation`]); a revocation ends, in one write, every incarnation it
-//!   names ([`MembershipStore::end_revoked`]).
+//!   names ([`MembershipStore::end_revoked`]). A session's own write may revoke a person
+//!   ([`Write::revoked`], ADR 0238, step 8): the delegations of theirs that stand end before any
+//!   moment, with the state that says so, and [`MembershipStore::end_expired`] removes their
+//!   members and tells the host, as it does of every one that ran out.
 //! * **The low-water mark** of a member is the lowest number of its incarnation whose answer it
 //!   has not: it only rises, and a session drops the completion records below the one the store
 //!   holds, never below one a process saw and a crash may take back.
@@ -42,6 +45,7 @@
 //! counter, so it names one member alone.
 //!
 //! [`Write::under`]: crate::Write::under
+//! [`Write::revoked`]: crate::Write::revoked
 
 use std::error::Error;
 use std::fmt;
@@ -577,6 +581,20 @@ pub(crate) mod judge {
         }
     }
 
+    /// `member` once a write revoked the person it acts for: its delegation ended before any moment,
+    /// so it stands at none, whatever a clock is set to, and the sweep of what ran out finds it
+    /// first. Its lease is not moved, and no renewal moves its `until` again, since one asks a
+    /// member that stands.
+    pub(crate) fn revoked(member: &Member) -> Member {
+        Member {
+            delegation: member.delegation.as_ref().map(|delegation| Delegation {
+                until_ms: 0,
+                ..delegation.clone()
+            }),
+            ..member.clone()
+        }
+    }
+
     /// What a renewal of the delegation of `incarnation` for `person` until `until_ms`, at
     /// `now_ms`, makes of the member `held`: how it is answered, and the member to write when it
     /// renews.
@@ -630,7 +648,9 @@ pub(crate) mod judge {
 
 #[cfg(test)]
 mod tests {
-    use super::judge::{admit, admit_under, kept, offers_again, renew, revokes, Exchange, Judged};
+    use super::judge::{
+        admit, admit_under, kept, offers_again, renew, revoked, revokes, Exchange, Judged,
+    };
     use super::*;
     use crate::Conflict;
 
@@ -891,6 +911,38 @@ mod tests {
             kept(&held, 449).ends_ms(),
             450,
             "a kept run extends the lease and not the delegation"
+        );
+    }
+
+    /// ADR 0116, D6; ADR 0238, step 8: a member a write revoked stands at no moment, the first one
+    /// a clock could read among them, and no renewal of its person makes it stand again. Red if its
+    /// end is the moment of the write, which a clock set back would undo.
+    #[test]
+    fn a_revoked_member_stands_at_no_moment() {
+        let held = Member {
+            delegation: Some(delegation("alice", 5_000)),
+            ..member(7, 500)
+        };
+        let ended = revoked(&held);
+        assert_eq!(ended.ends_ms(), 0);
+        assert_eq!(
+            admit_under(Some(&ended), 7, 0),
+            Err(Conflict::Incarnation {
+                presented: 7,
+                current: None
+            })
+        );
+        let alice = delegation("alice", 0).person;
+        let (renewal, written) = renew(Some(&ended), 7, alice.key(), 9_000, 0);
+        assert_eq!(renewal, Renewal::Fenced { current: None });
+        assert_eq!(written, None);
+        assert_eq!(
+            Member {
+                delegation: held.delegation.clone(),
+                ..ended
+            },
+            held,
+            "nothing else of the member is moved"
         );
     }
 

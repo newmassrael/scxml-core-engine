@@ -27,6 +27,7 @@ macro_rules! kit {
                 a_confirmation_binds_its_person_to_its_incarnation_alone,
                 a_delegation_ends_its_incarnation_at_until,
                 a_revocation_ends_what_it_names_in_one_write,
+                a_write_that_revokes_a_person_ends_whom_it_names_with_its_state,
                 a_renewal_moves_until_alone_and_only_for_its_person,
                 a_delegations_bytes_are_replaced_only_from_what_they_hold,
             ]

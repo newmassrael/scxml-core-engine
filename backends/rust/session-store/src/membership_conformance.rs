@@ -52,6 +52,9 @@
 //! * [`a_revocation_ends_what_it_names_in_one_write`] (`without_durable_end`): a person's, an
 //!   instance's or an incarnation's revocation ends what it names and nothing else, for every
 //!   handle, and a write made under what it ended keeps nothing.
+//! * [`a_write_that_revokes_a_person_ends_whom_it_names_with_its_state`] (ADR 0238, step 8): a
+//!   session's write that revokes a person ends every delegation of theirs for every handle, which
+//!   the sweep then tells, and one the store refuses ends none.
 //! * [`a_renewal_moves_until_alone_and_only_for_its_person`]: a renewal moves `until`, never
 //!   back, and never the moment or method of the proof; one of another person is refused.
 //! * [`a_delegations_bytes_are_replaced_only_from_what_they_hold`]: the members that act for a
@@ -908,6 +911,109 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
         held(&store, OTHER).offer.map(|offer| offer.incarnation),
         Some(waiting.incarnation),
         "an offer is no incarnation yet, and stays"
+    );
+}
+
+/// ADR 0238, step 8 (ADR 0116, D6): a session's write that revokes persons ends every delegation of
+/// theirs with the state it keeps: for every handle and from any moment, one a clock set back would
+/// read among them, an exchange under such an incarnation is fenced and a write made under it keeps
+/// nothing, and the next sweep removes its member and tells it. A person nobody acts for ends
+/// nothing, another person's incarnation stands, and a write the store refuses ends none. An
+/// instance acts for the person again by a join of its own. Red if the state and the end are two
+/// writes, if a batch leaves the persons out, or if the end is a moment a clock is compared with.
+pub fn a_write_that_revokes_a_person_ends_whom_it_names_with_its_state(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let lease = granted(store.acquire("directory", "a", 60_000, 0));
+    let alices = joined_as(&store, PHONE, "n1", &delegation("alice", 50_000), 100);
+    let bobs = joined_as(&store, OTHER, "n1", &delegation("bob", 50_000), 100);
+    let revoked = [person("carol"), person("alice")];
+    let revoking = |expected_version| Write {
+        now_ms: 200,
+        revoked: &revoked,
+        ..Write::put(b"alice is out", None, expected_version, lease.fence)
+    };
+    assert!(
+        matches!(
+            conflict(store.write("directory", &revoking(7))),
+            Conflict::Version { .. }
+        ),
+        "the write of another version is refused"
+    );
+    assert_eq!(
+        admit(&store, PHONE, alices, 1, 200),
+        Admission::Current { mark: 1 },
+        "a write that is refused ends nothing"
+    );
+
+    let kept = store
+        .write("directory", &revoking(0))
+        .expect("a write that revokes");
+    let another = harness.handle();
+    for now_ms in [0, 200, 40_000] {
+        assert_eq!(
+            admit(&another, PHONE, alices, 1, now_ms),
+            Admission::Fenced { current: None },
+            "at {now_ms}"
+        );
+    }
+    let under = [Under {
+        member: PHONE,
+        incarnation: alices,
+    }];
+    let room = granted(store.acquire("room", "a", 60_000, 0));
+    assert_eq!(
+        conflict(store.write(
+            "room",
+            &Write {
+                now_ms: 200,
+                under: &under,
+                ..Write::put(b"late", None, 0, room.fence)
+            },
+        )),
+        Conflict::Incarnation {
+            presented: alices,
+            current: None
+        },
+        "a run made under it keeps nothing"
+    );
+    assert_eq!(
+        admit(&another, OTHER, bobs, 1, 200),
+        Admission::Current { mark: 1 },
+        "another person's incarnation stands"
+    );
+    assert_eq!(
+        store.end_expired(200, 10).expect("sweeping"),
+        vec![Ended {
+            member: store.member_entry(PHONE),
+            incarnation: alices
+        }],
+        "the sweep tells what the write ended"
+    );
+    let anew = joined_as(&store, PHONE, "n2", &delegation("alice", 50_000), 300);
+    assert_eq!(
+        admit(&another, PHONE, anew, 1, 300),
+        Admission::Current { mark: 1 },
+        "an instance acts for the person again by a join of its own"
+    );
+
+    let bob = [person("bob")];
+    let decided = store
+        .write_many(&[Batched::Write {
+            key: "directory",
+            write: Write {
+                now_ms: 400,
+                revoked: &bob,
+                ..Write::put(b"bob is out", None, kept.version, lease.fence)
+            },
+        }])
+        .expect("a batch");
+    assert!(matches!(decided.as_slice(), [Ok(_)]), "{decided:?}");
+    assert_eq!(
+        admit(&another, OTHER, bobs, 1, 400),
+        Admission::Fenced { current: None },
+        "a batch's write ends whom it names"
     );
 }
 
