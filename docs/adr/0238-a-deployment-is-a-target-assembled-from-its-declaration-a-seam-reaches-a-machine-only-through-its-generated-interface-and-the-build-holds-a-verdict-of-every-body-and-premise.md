@@ -488,7 +488,6 @@ documents that it sends.
              issuer: "https://login.example/tenant"
              subject: external_id
              group_key: external_id
-           limits: { scim_accounts: 16384, scim_groups: 4096, scim_group_members: 16384, scim_memberships: 262144 }
            bindings:
              "#requester":
                { transport: http_api, listen: "0.0.0.0:8443", path: /scim/v2, authenticator: bearer }
@@ -499,7 +498,8 @@ documents that it sends.
    ```
 
    `streams.<name>.inbound` stands where `pull` does (ADR 0243, D2) and says the same thing of the other direction: the
-   one machine whose sessions write the stream. A stream has one of the two or neither.
+   one machine whose sessions write the stream. A stream has one of the two or neither. The bounds of item 12 are the
+   build's: they stand in its limits file and not in `deploy.yaml`.
 2. **The door is a transport of its own, `http_api`: HTTP as another system's client speaks it.** The `https` binding
    carries envelopes between two ends that are both SCE's, named by the path, numbered and kept in mailboxes. A client
    that is not SCE's has none of these, so the two share the listener, the TLS, the connection's bounds, the rates of
@@ -552,7 +552,10 @@ documents that it sends.
    case, and whether a client may write it. An account is held as the rows (path, element, kind, text) the client gave,
    beside its `active`. Create, replace, both forms of a patch, a filter, the attributes asked for and the discovery
    endpoint `/Schemas` are then each one walk over that table, and an attribute is a row of it and never a branch. The
-   path of an attribute is read by a grammar codec, without regard to case (RFC 7643 section 2.1).
+   path of an attribute is read by a grammar codec, without regard to case (RFC 7643 section 2.1). Case is that of the
+   26 letters of ASCII, here and wherever a text is compared without regard to it: a name of an attribute has no other
+   letter, and folding every script of Unicode would make the uniqueness of a `userName` depend on the version of a
+   table.
    - A member of a group is no row of the group but an entry of a table of its own under it, since a group may hold
      thousands and a request usually names one.
    - An attribute no schema of the table has is left out of a create or a replace, and the answer, which is the whole
@@ -587,8 +590,10 @@ documents that it sends.
    - `issuer` is a constant of the deployment. `subject` and `group_key` name the attribute each is read from, of an
      enumeration of the attributes that hold one text, so a name that is none is refused when the machine is generated.
      **Where the attribute is absent the field is absent**: `subject` and `key` are optional in the schemas, and no fact
-     holds an empty text for one. An attribute chosen so is unique in the deployment, as `userName` and a group's
-     `displayName` are, since two accounts of one subject would be one person.
+     holds an empty text for one. An attribute chosen so is unique in the deployment, as `userName` is, since two
+     accounts of one subject would be one person. A group's `displayName` is unique where it is the `group_key` and
+     nowhere else: RFC 7643 section 4.2 asks no more of it. The choice is made once: a stream does not say again what it
+     said under another, so a deployment that chooses anew starts an endpoint and a stream anew.
    - A department or a manager is a field added at a schema's later revision (ADR 0044); nothing else moves.
    - A change of an attribute no fact holds is a new version and no fact. The removal of an account is said with the end
      of each of its memberships, each at the new version of its group, and that of a group with the end of each of its
@@ -623,12 +628,13 @@ documents that it sends.
    an object whose names are paths, dotted or prefixed by a schema's URN. Operations, attribute names and `op` are read
    without regard to case.
    - A boolean attribute takes `true` and `false`, and the texts `"True"` and `"False"` in any case, since a client that
-     disables an account sends a text. Any other value of the wrong kind is `invalidValue`.
+     disables an account sends a text. Any other value of the wrong kind is `invalidValue`. An account whose `active` is
+     not given is as it was, and one that is new is active: a replace that leaves it out disables nobody.
    - **A `remove` on `members` with a value removes the members it names, and no other.** RFC 7644 section 3.5.2.2 gives
      `remove` no value, and by its letter `{"op": "Remove", "path": "members", "value": [{"value": "x"}]}` empties the
      group. That is how the client removes one member, so the letter would end every membership of a group for one that
-     left. A value given to a `remove` of any attribute that holds several names the elements that go; without one, all
-     of them go. A scenario holds both.
+     left. A value given to a `remove` of any attribute that holds several names the elements that go, each by its
+     `value`; without one, all of them go. A scenario holds both.
    - `add` of what is there already, and `remove` of what is not, succeed and change nothing. A `replace` whose path
      names an attribute the resource has not is an `add` of it (RFC 7644 section 3.5.2.3); a `replace` whose path has a
      filter that matches no element is `noTarget`, by the same section. An `add` whose filter matches none makes the
@@ -636,18 +642,23 @@ documents that it sends.
    - A member is an account of this server: a value that names none is `invalidValue`. A group in a group is refused so
      too.
 10. **What is not served is said.** `ServiceProviderConfig` says `supported: true` of `patch`, `filter` and `etag`, and
-    `false` of `bulk`, `sort` and `changePassword`; `/Bulk`, `/Me` and `/.search` are `501`. A filter is one or more
-    comparisons `<attribute> eq <value>` joined by `and`, a complex attribute compared by its `value`; any other is
-    `400` `invalidFilter`, one with an escape in its text among them. `attributes` and `excludedAttributes` are served,
-    not both at once. A list is paged by `startIndex` and `count`, and one that finds nothing is `200` with
-    `totalResults` 0. A parameter the protocol does not have is ignored.
+    `false` of `bulk`, `sort` and `changePassword`; `/Bulk`, `/Me` and `/.search` are `501`, and so is a method that a
+    resource does not take. A filter is one or more comparisons `<attribute> eq <value>` joined by `and`, a complex
+    attribute compared by its `value`, a text written as JSON writes one, its escapes among it; any other is `400`
+    `invalidFilter`. `attributes` and `excludedAttributes` are served, not both at once. A list is paged by
+    `startIndex` and `count`, and one that finds nothing is `200` with `totalResults` 0. A parameter the protocol does
+    not have is ignored.
 11. **Every refusal of the protocol is its own answer**, an `Error` of RFC 7644 section 3.12 with the `scimType` of its
     table: `400` (`invalidSyntax`, `invalidFilter`, `invalidPath`, `invalidValue`, `noTarget`, `mutability`), `404`,
     `409`, `412`, `413` for a body past `http_body_nodes`, `415`, `501` and `507`.
 12. **The bounds are the deployment's, and one that is passed is told.** `scim_accounts`, `scim_groups`,
-    `scim_group_members` and `scim_memberships` are named bounds (`limits:`). A request that would pass one changes
-    nothing and is answered `507` (RFC 4918 section 11.5), its detail naming the bound; the server writes a line saying
-    so to its standard error, without the request's content, and counts the answer by its status. Nothing is dropped.
+    `scim_group_members`, `scim_memberships` and `scim_values`, the values one resource has, are named bounds, and so
+    are the page of a list and the nodes of an answer. A variable has the size its machine was generated with, so the
+    build moves them, in its limits file (`sce-codegen --limits`, ADR 0050): the `limits:` of a machine's entry gives a
+    size to a collection that asks the deployment for one (`source="deploy"`) and to no named bound. A request that
+    would pass one changes nothing and is answered `507` (RFC 4918 section 11.5), its detail naming the bound; the
+    server writes a line saying so to its standard error, without the request's content, and counts the answer by its
+    status. Nothing is dropped.
 13. **The token is a secret of the configuration, and there may be two.** `listeners.<listen>.tokens` is a list of
     `{"file"}` or `{"variable"}`, at least one; a request is taken with any of them, compared by digest in constant
     time, so an old and a new one stand together while the client is changed over. `deploy.yaml` holds none. The bearer
