@@ -244,6 +244,9 @@ fn kotlin_bound_check(ty: &ValueType, path: &str, value: &str, depth: usize) -> 
         // Nor a tree of a member of an inductive document, refused by name
         // where the payload is lowered (docs/adr/0164, D13).
         ValueType::Inductive { .. } => None,
+        // Nor a JSON object of no schema (docs/adr/0163, "Amendment
+        // (2026-12-25)", A5).
+        ValueType::JsonObject(_) => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -318,6 +321,14 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Kotlin serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Kotlin,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
@@ -422,6 +433,14 @@ impl KotlinSavedReader<'_, '_> {
             }
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
+            // docs/adr/0163, "Amendment (2026-12-25)", A5: Kotlin serves no
+            // JSON object of no schema.
+            ValueType::JsonObject(_) => {
+                return Err(crate::forge::value_type::json_object_unserved_on(
+                    &ty.to_string(),
+                    crate::generator::Language::Kotlin,
+                ))
             }
             // docs/adr/0164, D13: no lowering holds a value of a member of an
             // inductive document yet.

@@ -586,6 +586,9 @@ fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
         Unheld::Inductive => {
             "a value of a recursive type, whose form no translation writes yet".to_string()
         }
+        Unheld::JsonObject => {
+            "a JSON object of no schema, whose text no translation writes".to_string()
+        }
         Unheld::Kind(reason) => reason.to_string(),
     })?;
     match held.collection() {

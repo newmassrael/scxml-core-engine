@@ -821,6 +821,7 @@ pub(crate) fn record_field_place(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     };
     holds_a_record.then_some((path, place))
@@ -1120,7 +1121,10 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
         | InferredType::UntypedFloat => true,
         InferredType::Optional(elem) => !matches!(
             elem,
-            OptionalElem::Bytes | OptionalElem::Record | OptionalElem::List(_)
+            OptionalElem::Bytes
+                | OptionalElem::Record
+                | OptionalElem::List(_)
+                | OptionalElem::JsonObject
         ),
         InferredType::Unknown => enum_value,
         InferredType::Bytes
@@ -1128,6 +1132,7 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
         | InferredType::TextBuffer
         | InferredType::List(_)
         | InferredType::ListBuffer(_)
+        | InferredType::JsonObject
         | InferredType::Record(_)
         | InferredType::Null
         | InferredType::Quantity { .. } => false,
@@ -1200,6 +1205,7 @@ pub(crate) fn holds_whole_union(ty: &crate::forge::value_type::ValueType) -> boo
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -1220,6 +1226,7 @@ fn holds_a_collection(ty: &crate::forge::value_type::ValueType) -> bool {
         | ValueType::Union { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
     }
 }
@@ -1436,6 +1443,7 @@ fn enum_field_aliases(
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
             | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::JsonObject(_)
             | crate::forge::value_type::ValueType::Inductive { .. } => None,
         }
     }
@@ -1460,6 +1468,7 @@ fn enum_field_aliases(
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => enum_alias(ty).map(|alias| (field.id.clone(), alias)),
         })
 }
@@ -3234,6 +3243,7 @@ impl<'a> Judge<'a> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => {
                 let slot = other
                     .scalar()
@@ -3703,6 +3713,7 @@ impl<'a> Judge<'a> {
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
                     | ValueType::Param { .. }
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. }) => {
                         let slot = other
                             .scalar()
@@ -3910,6 +3921,7 @@ impl<'a> Judge<'a> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => {
                 let slot = other
                     .scalar()
@@ -4134,6 +4146,7 @@ impl<'a> Judge<'a> {
                     | crate::forge::model::AlgorithmValueType::Set { .. }
                     | crate::forge::model::AlgorithmValueType::Decimal(_)
                     | crate::forge::model::AlgorithmValueType::Param { .. }
+                    | crate::forge::model::AlgorithmValueType::JsonObject(_)
                     | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
                 }
             };
@@ -4991,6 +5004,7 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::List { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
             | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::JsonObject(_)
             | crate::forge::model::AlgorithmValueType::Inductive { .. } => {
                 return Err(unread(crate::forge::value_type::map_unlowered(
                     &keyed.to_string(),
@@ -5530,6 +5544,7 @@ impl<'a> Judge<'a> {
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
                 | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::JsonObject(_)
                 | crate::forge::model::AlgorithmValueType::Inductive { .. } => return None,
             },
             crate::forge::model::AlgorithmValueType::Scalar(_)
@@ -5542,6 +5557,7 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Set { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
             | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::JsonObject(_)
             | crate::forge::model::AlgorithmValueType::Inductive { .. } => return None,
         };
         let at_expr = action.spellings.get("expr");
@@ -5597,6 +5613,7 @@ impl<'a> Judge<'a> {
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
                     | ValueType::Param { .. }
+                    | ValueType::JsonObject(_)
                     | ValueType::Inductive { .. } => return false,
                 },
                 _ => return false,
@@ -5792,6 +5809,7 @@ impl<'a> Judge<'a> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }) => (present, false),
         };
         let record = crate::forge::value_path::Place {
@@ -9122,6 +9140,7 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Set { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
             | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::JsonObject(_)
             | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
         });
         let (held, part, at) = match map_value {

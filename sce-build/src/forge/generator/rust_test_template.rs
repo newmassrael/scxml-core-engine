@@ -678,6 +678,7 @@ fn passed_by_value(ty: &ValueType) -> bool {
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. } => false,
@@ -768,6 +769,7 @@ impl JoinSpelling for RustSpelling<'_> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{} {operator} {rhs}", at.at.place),
         }
     }
@@ -794,6 +796,7 @@ impl JoinSpelling for RustSpelling<'_> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{base}.len()"),
         };
         format!("{counted} {operator} {n}")
@@ -992,6 +995,7 @@ impl TemplateSpelling for RustSpelling<'_> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

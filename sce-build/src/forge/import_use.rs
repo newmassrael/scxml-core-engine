@@ -235,6 +235,7 @@ impl Names<'_> {
             | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Param { .. } => {}
             AlgorithmValueType::Record { alias } => self.name(alias),
             // A union names its union import (docs/adr/0092, section 1.1).

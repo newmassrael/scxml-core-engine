@@ -1078,7 +1078,10 @@ impl Holds {
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Regexp { .. }
-            | ValueType::Decimal(_) => Self::Present,
+            | ValueType::Decimal(_)
+            // docs/adr/0163, "Amendment (2026-12-25)", A6: the object itself,
+            // whose members no type names, so nothing under it is judged.
+            | ValueType::JsonObject(_) => Self::Present,
             ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Optional { elem } => Self::Optional(Box::new(Self::of_type(elem, scope)?)),
             ValueType::List { elem, .. } => Self::List(Box::new(Self::of_type(elem, scope)?)),
@@ -1192,7 +1195,8 @@ impl Holds {
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
                 | AlgorithmValueType::Regexp { .. }
-                | AlgorithmValueType::Decimal(_),
+                | AlgorithmValueType::Decimal(_)
+                | AlgorithmValueType::JsonObject(_),
             ) => Self::Present,
             Some(AlgorithmValueType::Bytes { .. }) => Self::Bytes,
             Some(AlgorithmValueType::List { elem, .. }) => match elem.record_alias() {
@@ -1227,6 +1231,7 @@ impl Holds {
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
                     | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::JsonObject(_)
                     | AlgorithmValueType::Inductive { .. }) => match other.record_alias() {
                         Some(alias) => record(alias)?,
                         None => Self::Present,

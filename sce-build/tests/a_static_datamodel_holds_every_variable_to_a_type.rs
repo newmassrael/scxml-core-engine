@@ -23,7 +23,7 @@ use std::process::Command;
 use sce_build::forge::codegen_matrix::{emitting, emitting_in_part};
 use sce_build::forge::model::{ForgeKind, SceType};
 use sce_build::forge::value_type::{
-    TypeOf, WrittenType, DECIMAL_LANDING, INDUCTIVE_LANDING, MAP_LANDING,
+    TypeOf, WrittenType, DECIMAL_LANDING, INDUCTIVE_LANDING, JSON_OBJECT_LANDING, MAP_LANDING,
 };
 use sce_build::generator::Language;
 use tempfile::tempdir;
@@ -6965,6 +6965,7 @@ fn standing(ty: &WrittenType) -> (&'static str, Standing) {
         // is ever handed one.
         TypeOf::Param { .. } => ("parameter", Standing::NotYet("docs/adr/0166, D5")),
         TypeOf::Inductive { .. } => ("inductive", Standing::NotYet(INDUCTIVE_LANDING)),
+        TypeOf::JsonObject(_) => ("json_object", Standing::NotYet(JSON_OBJECT_LANDING)),
     }
 }
 
@@ -6985,6 +6986,7 @@ const ONE_OF_EACH: &[&str] = &[
     "decimal(9, 2)",
     "$T",
     "record:Tree[3]",
+    "json_object[8, depth 1, members 1]",
 ];
 
 /// The constructors of a written type at every depth, as [`standing`] names
@@ -7006,6 +7008,7 @@ fn constructors_of_type(ty: &WrittenType, found: &mut BTreeSet<&'static str>) {
         | TypeOf::Union { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => {}
     }
 }

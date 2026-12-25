@@ -13812,6 +13812,31 @@
             "union"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "json_object": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "members": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "depth",
+            "json_object",
+            "members"
+          ],
+          "type": "object"
         }
       ],
       "description": "A type of the one type grammar (docs/adr/0086, section 1): a scalar's bare name, or an object keyed by its constructor, its bound beside it."
@@ -15168,6 +15193,31 @@
           "required": [
             "nodes",
             "union"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "json_object": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "members": {
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "depth",
+            "json_object",
+            "members"
           ],
           "type": "object"
         }

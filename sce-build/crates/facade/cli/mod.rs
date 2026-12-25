@@ -17581,6 +17581,14 @@ fn cmd_payload_schema(
     if let Err(e) = crate::forge::record_map::check(&parsed, base_dir, doc_label.diagnostic_label) {
         error_format.emit_forge_and_exit(&positions.authored(e));
     }
+    // A union whose case holds a record that holds a JSON object of no schema is
+    // refused where the case is written (docs/adr/0163, "Amendment
+    // (2026-12-25)", A1).
+    if let Err(e) =
+        crate::forge::json_object_positions::check(&parsed, base_dir, doc_label.diagnostic_label)
+    {
+        error_format.emit_forge_and_exit(&positions.authored(e));
+    }
     // A record that nests past what a runtime reads has no payload to describe
     // (docs/adr/0087, "Amendment (2026-12-25)").
     if let Err(e) = crate::forge::json_depth::check(&parsed, base_dir, doc_label.diagnostic_label) {

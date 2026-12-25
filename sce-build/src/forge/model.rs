@@ -1626,6 +1626,12 @@ impl FieldStart {
             // docs/adr/0162, D6: a decimal a later revision adds starts at the
             // default its revision states, which is read with its text.
             ValueType::Decimal(_) => FieldStart::Unstarted("a decimal".to_string()),
+            // docs/adr/0163, "Amendment (2026-12-25)", A1: a value comes from a
+            // text or from another value, so none starts a field; one a later
+            // revision adds is optional.
+            ValueType::JsonObject(_) => {
+                FieldStart::Unstarted("a JSON object of no schema".to_string())
+            }
             // A tree of a member of an inductive document is built where it is
             // declared only by a lowering that holds one (docs/adr/0164, D6).
             ValueType::Inductive { .. } => {
@@ -5207,6 +5213,7 @@ impl CborEntry {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }

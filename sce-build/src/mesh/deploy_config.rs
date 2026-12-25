@@ -407,6 +407,9 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         ValueType::Inductive { .. } => Err(fault(crate::forge::value_type::inductive_unlowered(
             &ty.to_string(),
         ))),
+        ValueType::JsonObject(_) => Err(fault(crate::forge::value_type::json_object_unlowered(
+            &ty.to_string(),
+        ))),
         ValueType::Param { .. } => Err(fault(
             crate::forge::value_type::GENERIC_GENERATES_NOTHING.to_string(),
         )),

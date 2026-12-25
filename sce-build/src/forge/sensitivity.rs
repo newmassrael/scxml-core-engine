@@ -285,6 +285,7 @@ fn field_mark(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
     }
 }
@@ -372,6 +373,9 @@ fn marked_fields(
                     walk(base, &case, &inner, marks, prefix, seen, out);
                 }
             }
+            // A JSON object of no schema declares no name a mark stands at: the
+            // mark of the field that holds it covers the whole value.
+            ValueType::JsonObject(_) => {}
             // A member of an inductive document is held by no lowering yet
             // (docs/adr/0164, D13), and no log of one is written.
             ValueType::Inductive { .. } => {}

@@ -507,6 +507,12 @@ pub(super) fn type_expr(
             &ty.to_string(),
             "the TTCN-3 export",
         ))),
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: nor a JSON object of no
+        // schema, refused by name with the lanes that serve one.
+        TypeOf::JsonObject(_) => Err(site.refuse(crate::forge::value_type::json_object_unserved(
+            &ty.to_string(),
+            "the TTCN-3 export",
+        ))),
         // docs/adr/0164, D13: the export writes no recursive type, and refuses
         // a value of a member of an inductive document by name.
         TypeOf::Inductive { .. } => Err(site.refuse(format!(
@@ -848,6 +854,7 @@ impl Held {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => {}
         }
     }
@@ -942,6 +949,7 @@ fn fields_of<'f>(
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. }) => (type_expr(other, scope, &site)?, false),
         };
         written_fields.push(Field {

@@ -382,6 +382,7 @@ fn equal_present(left: &str, right: &str, ty: &ValueType) -> String {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => format!("{left} == {right}"),
     }
 }
@@ -451,6 +452,7 @@ impl JoinSpelling for CSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{place}.len {operator} {n}u"),
         }
     }
@@ -698,6 +700,7 @@ impl TemplateSpelling for CSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

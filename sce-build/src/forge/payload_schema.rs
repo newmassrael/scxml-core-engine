@@ -645,7 +645,7 @@ mod tests {
     /// The keywords a payload schema is written in, in the one order every
     /// schema object writes them in (docs/adr/0087, section 1.1, item 4;
     /// `const` and `oneOf`, docs/adr/0092, section 3.1, item 2).
-    const KEYWORD_ORDER: [&str; 22] = [
+    const KEYWORD_ORDER: [&str; 24] = [
         "$schema",
         "$id",
         "x-sce-source-hash",
@@ -660,6 +660,8 @@ mod tests {
         "maximum",
         "maxLength",
         "x-sce-max-bytes",
+        "x-sce-max-depth",
+        "x-sce-max-members",
         "pattern",
         "items",
         "minItems",
@@ -738,6 +740,51 @@ mod tests {
                 .collect();
             assert_eq!(keys, named, "{at}: properties in the order of required");
         }
+    }
+
+    /// A JSON object of no schema is any object beside its three bounds, each of
+    /// which the wire schema asks for and no validator enforces, and has no GBNF
+    /// grammar (docs/adr/0163, "Amendment (2026-12-25)", A5).
+    #[test]
+    fn a_json_object_of_no_schema_is_any_object_beside_its_bounds() {
+        let object = "json_object[16, depth 2, members 3]";
+        let fields = [
+            ("id".to_string(), ty("uint8")),
+            ("extra".to_string(), ty(&format!("optional<{object}>"))),
+        ];
+        let scope = TypeScope::default();
+        let text = json_schema("item", 1, &fields, &scope, None).expect("a JSON Schema");
+        let extra = r#""extra":{"anyOf":[{"type":"object","x-sce-max-bytes":16,"x-sce-max-depth":2,"x-sce-max-members":3},{"type":"null"}]}"#;
+        assert!(text.contains(extra), "{text}");
+        keywords_in_order(&parse(&text).expect("JSON"), "item");
+        let valid: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(wire_violations(&valid), Vec::<String>::new());
+        for bound in ["x-sce-max-bytes", "x-sce-max-depth", "x-sce-max-members"] {
+            let mut lacking = valid.clone();
+            lacking["properties"]["extra"]["anyOf"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(bound);
+            assert!(!wire_violations(&lacking).is_empty(), "{bound}");
+        }
+        let schema = compiled(&text);
+        for (value, admitted) in [
+            (r#"{"id":1,"extra":{}}"#, true),
+            (r#"{"id":1,"extra":{"a":{"b":[[[1]]]}}}"#, true),
+            (r#"{"id":1,"extra":null}"#, true),
+            (r#"{"id":1,"extra":[]}"#, false),
+            (r#"{"id":1,"extra":"{}"}"#, false),
+            (r#"{"id":1}"#, false),
+        ] {
+            assert_eq!(json_admits(&schema, value), admitted, "{value}");
+        }
+        let refused = gbnf(&fields, &scope).expect_err("no grammar counts a nested value");
+        assert_eq!(
+            refused,
+            GrammarError::JsonObjectUncounted {
+                place: object.to_string()
+            }
+        );
     }
 
     #[test]
@@ -1284,6 +1331,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
             ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -1299,6 +1347,11 @@ mod tests {
     /// Why the walks of a value below meet no member of an inductive document:
     /// no fixture schema holds one (docs/adr/0164, D2).
     const NO_MEMBER_PAYLOAD: &str = "no fixture schema holds a member of an inductive document";
+
+    /// Why the walks of a value below meet no JSON object of no schema: they
+    /// hold a grammar to its values, and a type that holds one has no exact
+    /// grammar (docs/adr/0163, "Amendment (2026-12-25)", A5).
+    const NO_OPEN_OBJECT_GRAMMAR: &str = "a JSON object of no schema has no exact grammar";
 
     /// The value of `ty` that holds least: a list as many of its element's
     /// smallest as its lower count needs (docs/adr/0086, section 15).
@@ -1343,6 +1396,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
             ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -1427,6 +1481,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
             ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

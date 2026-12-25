@@ -538,6 +538,8 @@ pub enum Unheld {
     Decimal,
     /// A value of a recursive type (`Construct::Inductive`).
     Inductive,
+    /// A JSON object of no schema (`Construct::JsonObject`).
+    JsonObject,
     /// A kind whose form no translation writes: what the reason says.
     Kind(&'static str),
 }
@@ -596,6 +598,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
+        TypeOf::JsonObject(_) => Err(Unheld::JsonObject),
         TypeOf::Text { max } | TypeOf::Regexp { max } => held_text(max.stated()),
         TypeOf::Bytes { max } => held_bytes(max.stated()),
         // docs/adr/0055: absent, or present with a value of the element,

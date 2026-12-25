@@ -763,6 +763,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => at.clone(),
         }
     }
@@ -867,6 +868,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. }) => Err(self.refused(format!(
                 "a <sce:list-match> stands where a value of {other} is matched"
             ))),
@@ -1078,6 +1080,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                     | TypeOf::Set { .. }
                     | TypeOf::Decimal(_)
                     | TypeOf::Param { .. }
+                    | TypeOf::JsonObject(_)
                     | TypeOf::Inductive { .. } => None,
                 };
                 let (least, most) =
@@ -1159,6 +1162,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. }) => {
                 return Err(self.refused(format!("a length restriction on {other}")))
             }
@@ -1727,6 +1731,7 @@ pub fn canonical_form<S: CanonicalForm>(
                 | TypeOf::Set { .. }
                 | TypeOf::Decimal(_)
                 | TypeOf::Param { .. }
+                | TypeOf::JsonObject(_)
                 | TypeOf::Inductive { .. }) => canonical_form(spelling, other, &element, scope)?,
             };
             spelling.list(at, max, &binding, written)
@@ -1759,6 +1764,7 @@ pub fn canonical_form<S: CanonicalForm>(
                         | TypeOf::Set { .. }
                         | TypeOf::Decimal(_)
                         | TypeOf::Param { .. }
+                        | TypeOf::JsonObject(_)
                         | TypeOf::Inductive { .. }) => spelling.held_field(canonical_form(
                             spelling,
                             other,
@@ -1808,6 +1814,9 @@ pub fn canonical_form<S: CanonicalForm>(
         // No test's type holds a value of a member of an inductive document
         // yet (docs/adr/0164, D13), refused where it is read.
         TypeOf::Inductive { .. } => return Err(formless(ty)),
+        // Nor a JSON object of no schema (docs/adr/0163, "Amendment
+        // (2026-12-25)", A1), refused there too.
+        TypeOf::JsonObject(_) => return Err(formless(ty)),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }

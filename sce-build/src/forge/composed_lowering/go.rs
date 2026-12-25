@@ -278,6 +278,14 @@ fn go_saved_writer(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Go serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Go,
+            ))
+        }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
         ValueType::Inductive { .. } => {
@@ -354,6 +362,14 @@ fn go_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Go serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Go,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
@@ -523,6 +539,14 @@ fn go_bound_check(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0163, "Amendment (2026-12-25)", A5: Go serves no
+        // JSON object of no schema.
+        ValueType::JsonObject(_) => {
+            return Err(crate::forge::value_type::json_object_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Go,
+            ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
         // inductive document yet.
@@ -952,6 +976,7 @@ impl ComposedSpelling for GoComposed<'_> {
             ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }

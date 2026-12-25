@@ -435,6 +435,9 @@ pub enum Construct {
     Real,
     /// A decimal (docs/adr/0162), which its own step translates.
     Decimal,
+    /// A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)",
+    /// A5): the model holds no text to compare or to read a member of.
+    JsonObject,
     /// A variable that holds the value of a view with no viewer
     /// (docs/adr/0151, D9), a field every expression reads.
     View(String),
@@ -611,6 +614,10 @@ impl fmt::Display for Construct {
             ),
             Construct::Decimal => f.write_str(
                 "a decimal, which no translation writes before docs/adr/0162's own step",
+            ),
+            Construct::JsonObject => f.write_str(
+                "a JSON object of no schema, held as its canonical text, which no translation \
+                 writes (docs/adr/0163, \"Amendment (2026-12-25)\", A5)",
             ),
             Construct::View(id) => write!(
                 f,
@@ -5888,6 +5895,7 @@ impl<'m> Writer<'m> {
                     }
                     Some(Err(Unheld::Real)) => Some(Construct::Real),
                     Some(Err(Unheld::Decimal)) => Some(Construct::Decimal),
+                    Some(Err(Unheld::JsonObject)) => Some(Construct::JsonObject),
                     Some(Err(Unheld::Inductive)) => Some(Construct::Inductive(variable.id.clone())),
                     Some(Err(Unheld::Kind(why))) => Some(Construct::Data(why)),
                 }
@@ -6079,6 +6087,7 @@ impl<'m> Writer<'m> {
             Some(Ok(held)) => held,
             Some(Err(Unheld::Real)) => return Err(Construct::Real),
             Some(Err(Unheld::Decimal)) => return Err(Construct::Decimal),
+            Some(Err(Unheld::JsonObject)) => return Err(Construct::JsonObject),
             Some(Err(Unheld::Inductive)) => return Err(Construct::Inductive(variable.id.clone())),
             Some(Err(Unheld::Kind(why))) => return Err(Construct::Data(why)),
         };
@@ -11772,6 +11781,11 @@ mod tests {
             (
                 Construct::Decimal,
                 "a decimal, which no translation writes before docs/adr/0162's own step",
+            ),
+            (
+                Construct::JsonObject,
+                "a JSON object of no schema, held as its canonical text, which no translation \
+                 writes (docs/adr/0163, \"Amendment (2026-12-25)\", A5)",
             ),
             (
                 Construct::View("v".to_string()),

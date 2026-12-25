@@ -464,6 +464,7 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -512,6 +513,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

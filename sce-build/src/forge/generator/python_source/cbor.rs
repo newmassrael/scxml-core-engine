@@ -255,6 +255,7 @@ fn record(plan: &CborPlan<'_>, imports: &[ImportContext], item: &CborItem<'_>) -
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => bound,
         };
         RecordField {

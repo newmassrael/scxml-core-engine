@@ -822,6 +822,13 @@ impl Table<'_> {
                     crate::generator::Language::C11
                 )
             )),
+            TypeOf::JsonObject(object) => Err(format!(
+                "{place}: {}",
+                crate::forge::value_type::json_object_unserved_on(
+                    &object.to_string(),
+                    crate::generator::Language::C11
+                )
+            )),
             // No machine holds a tree of a member of an inductive document yet
             // (docs/adr/0164, D13): a document that declares one is refused by
             // name before a scenario is tabled.

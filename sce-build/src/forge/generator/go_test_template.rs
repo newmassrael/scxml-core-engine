@@ -475,6 +475,7 @@ impl<'s> GoReading<'s> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         });
         let none = format!(
@@ -528,6 +529,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         };
         let (ty, field_scope) = declared.unwrap_or_else(|| {
@@ -582,6 +584,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         };
         let union_scope = union_scope.unwrap_or_else(|| {
@@ -615,6 +618,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         });
         GoReadingAt {
@@ -640,6 +644,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         });
         GoReadingAt { ty, ..bound }
@@ -1127,6 +1132,7 @@ impl JoinSpelling for GoSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("len({place}) {operator} {n}"),
         }
     }
@@ -1329,6 +1335,7 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }
@@ -1394,6 +1401,7 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. }) => {
                 self.refuse(format!(
                     "an <sce:omit> stands where a value of {other} is sent"
@@ -1421,6 +1429,7 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => value,
         }
     }

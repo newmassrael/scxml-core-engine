@@ -329,6 +329,7 @@ pub(crate) fn rust_argument(key_type: &AlgorithmValueType, key: &str) -> Option<
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::JsonObject(_)
         | AlgorithmValueType::Inductive { .. } => None,
     }
 }

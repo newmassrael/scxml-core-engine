@@ -1869,6 +1869,7 @@ fn port_direction(
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
     };
     let ports_scope = port_type.scope();

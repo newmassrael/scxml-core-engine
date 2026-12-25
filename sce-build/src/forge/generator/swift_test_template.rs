@@ -846,6 +846,10 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             &ty.to_string(),
             crate::generator::Language::Swift,
         )),
+        TypeOf::JsonObject(_) => Some(crate::forge::value_type::json_object_unserved_on(
+            &ty.to_string(),
+            crate::generator::Language::Swift,
+        )),
         TypeOf::Inductive { .. } => Some(crate::forge::value_type::inductive_unlowered(
             &ty.to_string(),
         )),
@@ -948,6 +952,7 @@ impl JoinSpelling for SwiftSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{place}.count {operator} {n}"),
         }
     }
@@ -1139,6 +1144,7 @@ impl TemplateSpelling for SwiftSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

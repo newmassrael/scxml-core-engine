@@ -35,7 +35,9 @@ use crate::forge::error::SourceLocation;
 use crate::forge::instance::CanonicalArgument;
 use crate::forge::model::{EnumRef, ForgeDocument, SceType};
 use crate::forge::provenance::forge_doc_source_location;
-use crate::forge::value_type::{Bound, DecimalType, MapOrder, MemberSort, TypeOf, WrittenType};
+use crate::forge::value_type::{
+    Bound, DecimalType, JsonObjectType, MapOrder, MemberSort, TypeOf, WrittenType,
+};
 use crate::model::{Action, SCXMLModel, State, Transition};
 use sha2::Digest as _;
 use std::collections::BTreeMap;
@@ -816,6 +818,12 @@ fn push_type(out: &mut String, ty: &WrittenType) {
             push_number(out, u32::from(decimal.precision()));
             push_number(out, u32::from(decimal.scale()));
         }
+        TypeOf::JsonObject(object) => {
+            out.push('j');
+            push_bound(out, &object.bytes);
+            push_bound(out, &object.depth);
+            push_bound(out, &object.members);
+        }
         TypeOf::Param { name } => {
             out.push('p');
             push_segment(out, name);
@@ -998,6 +1006,11 @@ impl Reader<'_> {
                 let scale = u8::try_from(self.number()?).ok()?;
                 TypeOf::Decimal(DecimalType::new(precision, scale)?)
             }
+            b'j' => TypeOf::JsonObject(Box::new(JsonObjectType {
+                bytes: self.bound()?,
+                depth: self.bound()?,
+                members: self.bound()?,
+            })),
             b'p' => TypeOf::Param {
                 name: self.segment()?,
             },
@@ -1243,6 +1256,14 @@ mod tests {
             vec![CanonicalArgument::Type {
                 name: "D".to_string(),
                 ty: TypeOf::Decimal(DecimalType::new(10, 2).expect("decimal(10, 2)")),
+            }],
+            vec![CanonicalArgument::Type {
+                name: "J".to_string(),
+                ty: TypeOf::JsonObject(Box::new(JsonObjectType {
+                    bytes: Bound::named("extra_text", 16384),
+                    depth: bound(0, 4),
+                    members: bound(0, 64),
+                })),
             }],
             vec![CanonicalArgument::Type {
                 name: "Tree".to_string(),

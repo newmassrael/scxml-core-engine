@@ -482,6 +482,8 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             order: order_at(order, at),
         },
         TypeOf::Decimal(decimal) => TypeOf::Decimal(*decimal),
+        // Its three bounds are numbers of its own text, never a parameter.
+        TypeOf::JsonObject(object) => TypeOf::JsonObject(object.clone()),
         TypeOf::Param { name } => (at.param)(name).unwrap_or_else(|| ty.clone()),
         TypeOf::Inductive {
             sort,

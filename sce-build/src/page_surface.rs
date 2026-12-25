@@ -38,7 +38,10 @@
 //!   byte, an absent value as `null`.
 //!
 //! A value with no wire form (a map or a set, docs/adr/0108, D7; a value of an
-//! open enum) is refused by name, as `sce-codegen payload-schema` refuses it.
+//! open enum) is refused by name, as `sce-codegen payload-schema` refuses it. So
+//! is a JSON object of no schema, which has one: a page holds every number as a
+//! double, so an object it read and wrote back would be another value
+//! (docs/adr/0163, "Amendment (2026-12-25)", A5).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +51,10 @@ use serde_json::{Map, Value};
 
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::error::GenerateError;
-use crate::forge::value_type::{json_schema_object, Keyword, SchemaDefs, ScopedRecord, ValueType};
+use crate::forge::value_type::{
+    json_object_unserved, json_schema_object, misplaced_json_object, JsonObjectStands, Keyword,
+    SchemaDefs, ScopedRecord, TypeEnv, ValueType,
+};
 use crate::model::{Datamodel, SCXMLModel};
 use crate::template_lexing::Syntax;
 
@@ -184,6 +190,26 @@ struct ModuleEvent {
     schema: String,
 }
 
+/// Refuse a value a page would read or raise that holds a JSON object of no
+/// schema at any depth of `ty`, the type of the field or the variable `place`,
+/// whose names `env` holds.
+fn refuse_json_object(place: &str, ty: &ValueType, env: &dyn TypeEnv) -> Result<(), GenerateError> {
+    let Some(held) = misplaced_json_object(ty, JsonObjectStands::Nowhere, env) else {
+        return Ok(());
+    };
+    let within = held
+        .field
+        .map(|field| format!(" (its field '{field}')"))
+        .unwrap_or_default();
+    let why = json_object_unserved(
+        &held.ty.to_string(),
+        "the surface a page is written against, whose every number is a double,",
+    );
+    Err(GenerateError::unsupported(format!(
+        "{place}{within}: {why}"
+    )))
+}
+
 /// The events the machine takes from outside, each with its payload schema.
 fn taken_events(model: &SCXMLModel) -> Result<Vec<TakenEvent>, GenerateError> {
     let descriptors: Vec<&str> = model
@@ -222,6 +248,12 @@ fn taken_events(model: &SCXMLModel) -> Result<Vec<TakenEvent>, GenerateError> {
     names
         .into_iter()
         .map(|name| -> Result<TakenEvent, GenerateError> {
+            if let Some(record) = schemas.get(name) {
+                for (field, ty) in &record.fields {
+                    let place = format!("the field '{field}' of the payload of `{name}`");
+                    refuse_json_object(&place, ty, &record.scope)?;
+                }
+            }
             // A schema of no field says the event carries nothing
             // (`<datamodel sce:payload="none"/>`), as an event of no schema does.
             let schema = match schemas.get(name) {
@@ -312,6 +344,8 @@ fn published_schema(model: &SCXMLModel) -> Result<Value, GenerateError> {
                     why.rule()
                 ))
             })?;
+        let place = format!("the published variable `{}`", variable.id);
+        refuse_json_object(&place, &ty, &model.imported_type_scope)?;
         fields.push((variable.id.clone(), ty));
     }
     let mut defs = SchemaDefs::default();

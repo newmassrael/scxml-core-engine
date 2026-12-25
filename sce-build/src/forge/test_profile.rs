@@ -150,6 +150,7 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -203,6 +204,7 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
         | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -225,6 +227,7 @@ pub fn holds_float(ty: &ValueType) -> bool {
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
         | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => false,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -280,6 +283,11 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
             ty.constructor()
         )),
         TypeOf::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        // Nor a JSON object of no schema, of which a test's literal has no form
+        // (docs/adr/0163, "Amendment (2026-12-25)", A1).
+        TypeOf::JsonObject(_) => Err(crate::forge::value_type::json_object_unlowered(
+            &ty.to_string(),
+        )),
         // Nor a tree of a member of an inductive document (docs/adr/0164, D13).
         TypeOf::Inductive { .. } => Err(crate::forge::value_type::inductive_unlowered(
             &ty.to_string(),
@@ -377,6 +385,7 @@ pub fn present(ty: &ValueType) -> &ValueType {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. }) => other,
     }
 }
@@ -399,6 +408,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Optional { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. }
             | TypeOf::Decimal(_) => false,
             TypeOf::Param { .. } => {
@@ -488,6 +498,7 @@ pub fn list_element(ty: &ValueType) -> Option<&ValueType> {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => None,
     }
 }

@@ -5385,6 +5385,14 @@ pub fn compile_forge_with_deploy(
             label.diagnostic_label,
         ));
     }
+    // So does one that serves no JSON object of no schema (docs/adr/0163,
+    // "Amendment (2026-12-25)", A5).
+    if let Some(refused) = forge::json_object_lanes::refusal(&doc, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
     // A backend that opens no machine with an open value (docs/adr/0206, D7)
     // refuses a statechart that declares one by name, as
     // [`compile_forge_from_parsed`] does.
@@ -6650,6 +6658,18 @@ pub fn compile_forge_from_parsed(
     // A backend that serves no decimal (docs/adr/0162, D12) refuses a document
     // that declares one by name, before it reads the document's imports.
     if let Some(refused) = forge::decimal_lanes::refusal(&parsed.document, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
+    // A JSON object of no schema in a place that holds none is refused in one
+    // sentence on every backend: the place is judged before a backend that serves
+    // no such type refuses it by name, as one that serves no decimal does, and
+    // before a view is planned over the types of its places (docs/adr/0163,
+    // "Amendment (2026-12-25)", A1 and A5).
+    forge::json_object_positions::check(parsed, base_dir, label.diagnostic_label)?;
+    if let Some(refused) = forge::json_object_lanes::refusal(&parsed.document, language) {
         return Err(Located::in_file(
             forge::error::ForgeError::from(refused),
             label.diagnostic_label,
@@ -10354,6 +10374,13 @@ fn validate_and_enrich_imports(
                 source.path.parent().unwrap_or(base_dir),
                 &src_label,
             )?;
+            // So is one that holds a JSON object of no schema, or a record that
+            // does (docs/adr/0163, "Amendment (2026-12-25)", A1).
+            forge::json_object_positions::check(
+                &parsed,
+                source.path.parent().unwrap_or(base_dir),
+                &src_label,
+            )?;
             // So is an event schema it imports, whose record a runtime has to
             // read back (docs/adr/0087, "Amendment (2026-12-25)").
             forge::json_depth::check(
@@ -13250,6 +13277,7 @@ fn algorithm_record_slots(
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => None,
             // docs/adr/0166, D5: a generic is called as its instances, whose
             // slots are of concrete types; a parameter holds no slot here.
@@ -13593,6 +13621,7 @@ pub(crate) fn discover_stateless_signature(
                             | forge::model::AlgorithmValueType::Set { .. }
                             | forge::model::AlgorithmValueType::Decimal(_)
                             | forge::model::AlgorithmValueType::Param { .. }
+                            | forge::model::AlgorithmValueType::JsonObject(_)
                             | forge::model::AlgorithmValueType::Inductive { .. } => return None,
                         };
                         Some(ListReturn {

@@ -1698,6 +1698,7 @@ pub fn reach_types(ty: &ValueType, scope: &TypeScope, into: &mut TypeNames) {
         | TypeOf::Regexp { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Param { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => {}
     }
 }

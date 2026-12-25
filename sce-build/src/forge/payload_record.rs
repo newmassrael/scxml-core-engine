@@ -258,6 +258,7 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => None,
         })
 }
@@ -279,6 +280,7 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
 /// | `union:U` | `{"union":{"tag":<key>,"cases":[[<variant>,<fields or null>],...]}}` |
 /// | `list<T>[M..B]` | `{"list":{"min":M,"max":B,"of":<type>}}` |
 /// | `optional<T>` as a list's element | `{"nullable":<type>}` |
+/// | `json_object[B, depth D, members K]` | `{"json_object":{"bytes":B,"depth":D,"members":K}}`, on Rust alone (docs/adr/0163, "Amendment (2026-12-25)", A6) |
 ///
 /// A field's `<default>` is the rule of a record whose schema grew
 /// (docs/adr/0044; SCE_FORGE.md section 4.6.1, "A record whose schema grew"):
@@ -364,6 +366,10 @@ fn describe_value(
         }
         TypeOf::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
+        }
+        TypeOf::JsonObject(object) => {
+            let (bytes, depth, members) = object.numbers();
+            json!({ "json_object": { "bytes": bytes, "depth": depth, "members": members } })
         }
         TypeOf::Map { .. } | TypeOf::Set { .. } => {
             return Err(format!(
@@ -729,6 +735,7 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         | TypeOf::Union { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
+        | TypeOf::JsonObject(_)
         | TypeOf::Inductive { .. } => serde_json::Value::Null,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

@@ -849,6 +849,7 @@ impl JoinSpelling for PythonSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("len({place}) {operator} {n}"),
         }
     }
@@ -1034,6 +1035,7 @@ impl TemplateSpelling for PythonSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

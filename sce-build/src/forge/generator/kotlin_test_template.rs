@@ -755,6 +755,7 @@ impl JoinSpelling for KotlinSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => false,
         };
         match (&at.ty, op) {
@@ -785,6 +786,7 @@ impl JoinSpelling for KotlinSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => format!("{place}.size {operator} {n}"),
         }
     }
@@ -972,6 +974,7 @@ impl TemplateSpelling for KotlinSpelling {
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
             | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
             | TypeOf::Inductive { .. } => Err(refused()),
         }
     }

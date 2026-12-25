@@ -54,8 +54,11 @@ impl Place {
     }
 
     /// Whether the value is composed: a list, a map, a set, a record, a union,
-    /// or an optional value of one. Such a value is read through its fields,
-    /// its elements or entries and its length, and is never an operand.
+    /// a JSON object of no schema, or an optional value of one. Such a value is
+    /// read through its fields, its elements or entries and its length, crosses
+    /// whole, and is never an operand, but for a JSON object of no schema, of
+    /// which `===` and `!==` compare two (docs/adr/0163, "Amendment
+    /// (2026-12-25)", A6).
     pub fn is_composed(&self) -> bool {
         match &self.ty {
             ValueType::List { .. }
@@ -63,6 +66,7 @@ impl Place {
             | ValueType::Set { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => true,
             ValueType::Optional { elem } => matches!(
                 **elem,
@@ -71,6 +75,7 @@ impl Place {
                     | ValueType::Set { .. }
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
+                    | ValueType::JsonObject(_)
             ),
             // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
@@ -98,6 +103,7 @@ impl Place {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -121,6 +127,7 @@ impl Place {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -155,6 +162,7 @@ impl Place {
             | ValueType::List { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -179,6 +187,7 @@ impl Place {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => None,
         }
     }
@@ -588,6 +597,7 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Set { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
+            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. }
             | ValueType::Regexp { .. } => true,
             ValueType::Optional { elem } => composed(elem),
@@ -613,6 +623,7 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. }) => composed(other),
     }
 }
@@ -930,6 +941,8 @@ mod tests {
             ("record:Batch", true),
             ("optional<record:Batch>", true),
             ("optional<list<uint8>[2]>", true),
+            ("json_object[8, depth 2, members 2]", true),
+            ("optional<json_object[8, depth 2, members 2]>", true),
             ("optional<int64>", false),
             ("string[4]", false),
             ("uint8", false),
