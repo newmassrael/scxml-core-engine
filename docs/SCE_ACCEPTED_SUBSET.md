@@ -13593,6 +13593,16 @@ A session that runs inside another is saved inside it, three containers deeper f
 to a depth no document says. A save whose text would nest past 64 is refused with the
 runtime's state refusal and the machine runs on, since no restore would read it.
 
+The same 64 holds for a text a script reads and for a value that leaves its script engine
+(docs/adr/0246). An author's `JSON.parse` of a deeper text throws a `RangeError` on the
+engines that run the author's ECMAScript, and answers nothing on the Lua engines, as for
+any text they do not read (`tests/ecmascript/json_text_depth.json`). A `<param>`, a
+`namelist` name, a `<content expr>` or an expression of a `<donedata>` whose value nests
+deeper, or holds itself, is one that failed to evaluate: `error.execution`, on every
+engine. A variable, an `<assign>` and what a script reckons with keep any depth. The
+object that names the `<param>`s of a message is one container of it, so a value a
+receiver is to read nests at most 63.
+
 #### An event schema that grows — `sce:revision`, `sce:since`, `sce:default`
 
 The lift refuses a delivery that lacks a field of its schema (above). That is

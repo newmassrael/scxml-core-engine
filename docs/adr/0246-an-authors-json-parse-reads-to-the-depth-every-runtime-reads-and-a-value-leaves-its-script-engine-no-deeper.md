@@ -4,9 +4,10 @@
 - Date: 2026-12-25
 - Scope: the script engines this repository links or ships a library for: QuickJS (`sce/src/scripting/JSEngine.cpp`,
   `JSEngineImpl.cpp`, `PlatformExecutionHelper.cpp`; `backends/kotlin/quickjs`), Rhino (`backends/kotlin/rhino`) and the
-  Lua engines (`sce/src/scripting/LuaEngine.cpp`, `backends/{kotlin,rust,go,python}`), and the Kotlin runtime and
-  templates where a value leaves an engine
-- Amends: ADR 0087, "Amendment (2026-12-25)", "What is not bounded"
+  Lua engines (`sce/src/scripting/LuaEngine.cpp`, `backends/{kotlin,rust,go,python}`), the Kotlin runtime and
+  templates where a value leaves an engine, and the C11 and Swift templates, whose values leave as text
+  `sce/include/scripting/json_builtins.lua` wrote inside the engine
+- Amends: ADR 0087, "Amendment (2026-12-25)", "What is not bounded here"
 - Related: ADR 0096 (a session's library loads whole or the session is not created), ADR 0098 (a value handed to a child
   is copied out of its parent's session), ADR 0176 (third-party sources are pinned releases, not patched trees), ADR
   0213 (a document's variable may take any name of the language)
@@ -99,8 +100,9 @@ it would for an expression that throws. A value that holds itself fails the same
 for the cycle. The number is ADR 0087's again: a value leaves to become JSON text or a child's data, and past the bound
 nobody reads it.
 
-What stays in the engine keeps any depth: a variable, an `<assign>` (which the engine runs itself on every lane), a
-condition, a `<foreach>`. The bound is on a crossing and not on what a script may hold.
+What stays in the engine keeps any depth: a variable, an `<assign>` (which the engine runs itself on every lane), what
+one script leaves for the next. The bound is on a crossing and not on what a script may hold. Whether the value of a
+`<data expr>` or the collection of a `<foreach>` crosses is each lane's own ("Consequences").
 
 - **The completion value of a `<script>`** is nobody's: no attribute reads it. The C++ engine converts it for a host
   that asks through `IScriptEngine::executeScript`, and one that cannot be copied is now answered as `undefined`, with
@@ -110,8 +112,12 @@ condition, a `<foreach>`. The bound is on a crossing and not on what a script ma
   `<invoke>`). It kept the engine's handle and wrote the JSON later, outside every `try`, so a refusal there would have
   left the macrostep half done. A value whose engine will not write it as JSON, one that holds itself, is refused too:
   it was the text `null`, sent as if the author had written it.
+- **C11 and Swift** copy no value: the `JSON.stringify` of the shared library writes it inside Lua and the text leaves.
+  A generated chunk asks the library's `JSON._carried_out` around each expression whose value it writes, in the
+  evaluation that gives the value and before it is put beside others, so a refusal is that one expression's. The walk
+  stops at the bound, and a value within it is walked twice.
 - **The arguments of a function a host registered** are copied under the same bound, and a refusal is thrown into the
-  script that made the call, as a `RangeError`.
+  script that made the call: as a `RangeError` on QuickJS, as an error of the call on Lua.
 
 The bound is on depth and not on size: a value of 40 levels that holds each level twice is 2^40 values to a copy that
 writes a tree, as it is to `JSON.stringify`.
@@ -189,6 +195,10 @@ the engine's own check refuses once it is honest.
   out and back: one deeper than 64 is a `<data>` that could not be initialised. Kotlin on QuickJS and on Rhino, C11 and
   Swift keep it in the engine. The difference is not new (a function or an object's identity is lost on the same lanes);
   it is closed by initialising `<data>` as `<assign>` writes, which is its own change.
+- On the C++ lanes, Rust, Go and Python the collection of a `<foreach>` is copied out whole, so one that nests past 64
+  is an array that could not be read, and the `<foreach>` is `error.execution`. Kotlin on its three engines, C11 and
+  Swift walk it in the engine. Kotlin on Lua copied each item out and back; its item is now the array's own element, as
+  on QuickJS and Rhino, so an `<assign>` to a member of it writes the object the array holds.
 
 ## What is left
 
@@ -199,3 +209,10 @@ the engine's own check refuses once it is honest.
   measurement of what one frame takes.
 - **C11 hands a child's values to a depth of 16** (`SCE_MAX_HANDED_VALUE_DEPTH`), a number of its arena, where every
   other lane now hands 64.
+- **A value of 64 levels under the name of a `<param>`** leaves, and the object that names it makes the event's data
+  65: its receiver refuses it (`tooDeep`) or reads it as a text. The sender is told nothing. A crossing that knew what
+  its value is for would count the object around it; `evaluateExpression` does not know, on any lane.
+- **What a host puts into a session** (`setVariable` with a value of its own) is pushed by recursion and not counted. A
+  value read from a text is within the bound; one a host builds in its own language is as deep as it was built.
+- **On C++ with Lua, a function a host registered is called with `undefined` for a table**, where QuickJS hands it the
+  object. The bound is not the cause and does not change it.

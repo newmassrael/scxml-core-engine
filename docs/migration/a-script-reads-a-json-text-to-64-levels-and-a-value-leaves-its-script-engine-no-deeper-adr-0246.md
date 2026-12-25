@@ -10,10 +10,12 @@ One for each script engine.
   author's own ECMAScript. Before, it read such a text to whatever the thread's stack held and then ended the process.
   A document that parses a text somebody sent catches it, or meets `error.execution`. A text that is no JSON is the
   `SyntaxError` it was.
-- **A value that nests past 64, or holds itself, is not copied out of the engine**: the `<param>`, `<content expr>`,
-  `namelist` name or `<data expr>` that would have carried it is an expression that failed, which is
-  `error.execution`. Before, a value too deep for the stack, or one that holds itself, ended the process, and one
+- **A value that nests past 64, or holds itself, is not copied out of the engine**: the `<param>`, `<content expr>` or
+  `namelist` name that would have carried it is an expression that failed, which is `error.execution`. Before, a value
+  too deep for the stack, or one that holds itself, ended the process on the engines the rows below name, and one
   between the two left. A variable, an `<assign>` or a `JSON.stringify` inside the engine keeps any depth.
+- **A `<data expr>` and the collection of a `<foreach>`** are copied out on C++, Rust, Go and Python, so they are held
+  to it there too; on Kotlin with Lua the `<data expr>` is. The other lanes keep both in the engine.
 - **C++, QuickJS**: `IScriptEngine::evaluateExpression` and `getVariable` answer such a value with an error whose
   message is `JsonText::valueNestsTooDeep()`. `executeScript` answers a script that ran with a success whose value is
   undefined where its completion value cannot be copied: `<script>a.self = a</script>` is a script and not the end of

@@ -967,6 +967,24 @@ brackets (`lift_too_deep` and its siblings) comes first. The cases are in
 `tests/json_text/payload_refusal.json` for a delivery an event schema types and in
 `tests/ecmascript/event_data_readings.json` for one a script engine binds.
 
+Two more crossings hold the number (docs/adr/0246), each in the one place every
+value passes:
+
+| Engine | An author's `JSON.parse` | A value that leaves the engine |
+|--------|--------------------------|--------------------------------|
+| QuickJS, C++ | `JSEngine` puts a scanning `parse` in each new session: `RangeError` | `JSEngine::quickJSToJSValue` |
+| QuickJS, Kotlin | the JNI bridge, the same | `StateMachineEngine.carriedOut` |
+| Rhino | `RhinoScriptEngine`, the same | `StateMachineEngine.carriedOut` |
+| Lua, C++ | `JSON._parse_document` | `LuaEngine::luaToScriptValue` |
+| Lua, Kotlin | `JSON._parse_document` | `LuaScriptEngine.luaToKotlin` |
+| Lua, Rust / Go / Python | `JSON._parse_document` | `copied_out` / `luaToGo` / `_lua_to_script_value` |
+| Lua, C11 and Swift | `JSON._parse_document` | `JSON._carried_out`, which the generated chunk asks before `JSON.stringify` writes the value |
+
+A value past it fails the evaluation that gave it, which the document meets as
+`error.execution`. Do NOT add a second way for a value to leave an engine: a new
+element that reads one takes the crossing its engine has above.
+`integration_resources/send_param_payload` (`depthPhase`) asks it of every channel.
+
 ### JSON Number Text (Single Source of Truth)
 
 Amended by: ADR 0163 (D9 and D13; step 3 of its order of work): every Rust writer delegates to the one crate `sce-json-text`, which writes a `float32` from its own shortest digits (`write_f32`), as C11's `sce_number_text_float32` does; `tests/json_text/float32_text.json` holds the cases, and the payload writers move onto them in step 4.

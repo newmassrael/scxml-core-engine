@@ -49,6 +49,8 @@
   another, so a delivery applies a depth bound as a lift does (`tooDeep`, bound 64), a state no restore could read back
   is not saved, and a type whose values nest past it is refused when it is generated. Sections 2.1 (items 4 and 5), 2.3
   and 2.5 and the fifth consequence are to be read with it.
+- Amended by: ADR 0246 (2026-12-25, proposed): the amendment's "What is not bounded here" is bounded at the same 64, an
+  author's `JSON.parse` (D1) and a value that leaves its script engine (D2).
 - Amends:
   - ADR 0086 section 4.2: a refused delivery keeps its sentence, whose path that section calls a JSON Pointer; it is
     RFC 6901's reference tokens joined by `/` without the leading `/` the RFC requires. The sentence keeps that
@@ -1431,14 +1433,15 @@ trace to its canonical text has the 64 bits above: a value of 61 is its deepest,
 - **A diagnostic code of its own for rule 6.** The rule is one an attribute's value breaks, with the count beside it, as
   every other rule on what a `sce:type` may be.
 
-### What is not bounded
+### What is not bounded here
+
+Two ways into the same recursion do not pass a reader of a delivery. This amendment left them, and ADR 0246 bounds both
+at the same 64.
 
 - **An author's own `JSON.parse` on QuickJS and Rhino** is the script library's, one call per container with no question
-  to the stack: a document that parses a text it was sent parses it at that library's risk. On QuickJS a text past the
-  stack ends the process, at the counts of the table above on a thread of 8 MiB and at 13107 in a release build on the
-  1 MiB a thread of the JVM has. On Rhino it is a `StackOverflowError`, which is no `Exception`, so neither the engine
-  nor the generated code takes it for a failed expression: it leaves the machine in the middle of its macrostep and no
-  `error.execution` is raised. The Lua engines' `JSON.parse` is this repository's and stops at 64. Bounding the others
-  changes what a standard function answers to every ECMAScript document, on three engines, so it is left to a record of
-  its own.
-- **A value a script builds** is copied out of the script engine as deep as it is.
+  to the stack: a text past the stack ended the process on QuickJS, at the counts of the table above on a thread of
+  8 MiB and at 13107 in a release build on the 1 MiB a thread of the JVM has, and on Rhino left the machine in the
+  middle of its macrostep. The Lua engines' `JSON.parse` is this repository's and stops at 64. ADR 0246, D1, bounds the
+  others with a `RangeError`.
+- **A value a script builds** needs no text, and was copied out of the script engine as deep as it is. ADR 0246, D2,
+  refuses the copy past 64 where the value leaves.
