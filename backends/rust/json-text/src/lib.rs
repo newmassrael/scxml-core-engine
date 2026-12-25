@@ -16,6 +16,12 @@
 //!   written from its own binary32 digits and not from a binary64's ([`write_f32`],
 //!   docs/adr/0163, D9; `tests/json_text/float32_text.json`): `0.1` is `0.1`, where the binary64
 //!   that holds the same value is `0.10000000149011612`.
+//! - A number of a JSON text of unknown shape is written by the digits of its exact decimal value,
+//!   all of them, never through a double (docs/adr/0163, "Amendment (2026-12-25)", A2), in the
+//!   float's placement. It is written where such a text is read, by [`object`], the one reader of a
+//!   JSON object no schema declares: it writes the object's canonical text, which is one text for
+//!   one value, and refuses a text past the bounds of its type.
+//!   `tests/json_text/json_object.json` holds the cases.
 //!
 //! # Depth
 //!
@@ -44,8 +50,12 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+mod body;
+mod exact;
 mod number;
+pub mod object;
 mod sink;
+mod steps;
 mod text;
 
 pub use number::{write_f32, write_f64};

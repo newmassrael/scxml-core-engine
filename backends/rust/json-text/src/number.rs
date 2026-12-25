@@ -12,7 +12,7 @@
 //! conversion is an assumption the tests hold: every case of the shared tables, and a sample of
 //! the binary32 patterns with every power of two (docs/adr/0163, D14). The placement is
 //! ECMAScript's Number::toString, from the count `k` of the digits and the exponent `n` of the
-//! point.
+//! point, and is one for a float and for an exact decimal ([`Digits::place`]).
 
 use core::fmt::{LowerExp, Write as _};
 use core::num::FpCategory;
@@ -63,7 +63,7 @@ fn write_float<S: Sink + ?Sized, F: LowerExp>(
             if negative {
                 sink.put("-")?;
             }
-            Shortest::of(magnitude).place(sink)
+            Shortest::of(magnitude).digits().place(sink)
         }
     }
 }
@@ -122,41 +122,67 @@ impl Shortest {
         shortest
     }
 
-    /// The digits, as text.
-    fn text(&self) -> &str {
-        // Every byte held is an ASCII digit, so the bytes are UTF-8 and the default is never
-        // taken.
-        core::str::from_utf8(&self.digits[..self.len]).unwrap_or_default()
+    /// The digits and their point.
+    fn digits(&self) -> Digits<'_> {
+        Digits {
+            // Every byte held is an ASCII digit, so the bytes are UTF-8 and the default is never
+            // taken.
+            head: core::str::from_utf8(&self.digits[..self.len]).unwrap_or_default(),
+            tail: "",
+            point: self.point,
+        }
+    }
+}
+
+/// The digits of a nonzero magnitude and where its point stands: the value
+/// `0.d1 d2 ... dk * 10^point`, `d1` not zero and `dk` not zero. The digits are `head` and then
+/// `tail`, since a text that was read holds them on both sides of its own point.
+pub(crate) struct Digits<'t> {
+    pub(crate) head: &'t str,
+    pub(crate) tail: &'t str,
+    pub(crate) point: i32,
+}
+
+impl Digits<'_> {
+    /// Write the digits `from..to`, counted from the first.
+    fn put<S: Sink + ?Sized>(&self, sink: &mut S, from: usize, to: usize) -> Result<(), S::Error> {
+        let cut = self.head.len();
+        if from < cut {
+            sink.put(&self.head[from..to.min(cut)])?;
+        }
+        if to > cut {
+            sink.put(&self.tail[from.max(cut) - cut..to - cut])?;
+        }
+        Ok(())
     }
 
     /// Write the digits placed by ECMAScript's Number::toString (ECMA-262, Number::toString, step
     /// 6 onwards), from `k`, the count of the digits, and `n`, the point.
-    fn place<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), S::Error> {
-        let digits = self.text();
+    pub(crate) fn place<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), S::Error> {
+        let count = self.head.len() + self.tail.len();
         let n = self.point;
-        let k = self.len as i32;
+        // A count past every point compares as the greatest one does.
+        let k = i32::try_from(count).unwrap_or(i32::MAX);
         if k <= n && n <= 21 {
             // A whole number: the digits, then zeros up to the point.
-            sink.put(digits)?;
+            self.put(sink, 0, count)?;
             sink.put(&ZEROS[..(n - k) as usize])
         } else if 0 < n && n <= 21 {
             // The point among the digits.
-            let (whole, fraction) = digits.split_at(n as usize);
-            sink.put(whole)?;
+            self.put(sink, 0, n as usize)?;
             sink.put(".")?;
-            sink.put(fraction)
+            self.put(sink, n as usize, count)
         } else if -6 < n && n <= 0 {
             // A small number: zeros between the point and the digits.
             sink.put("0.")?;
             sink.put(&ZEROS[..(-n) as usize])?;
-            sink.put(digits)
+            self.put(sink, 0, count)
         } else {
             // The exponent form, the first digit before the point.
-            let (first, rest) = digits.split_at(1);
-            sink.put(first)?;
-            if !rest.is_empty() {
+            self.put(sink, 0, 1)?;
+            if count > 1 {
                 sink.put(".")?;
-                sink.put(rest)?;
+                self.put(sink, 1, count)?;
             }
             let power = n - 1;
             sink.put(if power < 0 { "e-" } else { "e+" })?;
@@ -165,15 +191,18 @@ impl Shortest {
     }
 }
 
-/// Write `power`, at most 324, in decimal.
+/// Write `power` in decimal.
 fn write_power<S: Sink + ?Sized>(sink: &mut S, power: u32) -> Result<(), S::Error> {
-    if power >= 100 {
-        sink.put(DIGIT[(power / 100 % 10) as usize])?;
+    // The greatest power of ten a `u32` holds, then down to the first digit's.
+    let mut unit = 1_000_000_000;
+    while unit > power && unit > 1 {
+        unit /= 10;
     }
-    if power >= 10 {
-        sink.put(DIGIT[(power / 10 % 10) as usize])?;
+    while unit > 0 {
+        sink.put(DIGIT[(power / unit % 10) as usize])?;
+        unit /= 10;
     }
-    sink.put(DIGIT[(power % 10) as usize])
+    Ok(())
 }
 
 /// The bytes of a float's shortest form, held while its digits are read out.
