@@ -1941,8 +1941,10 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
   then accepted or refused whatever its sender's spacing. So a longer text with spaces may fit, and `1e20` counts 21
   bytes. How long a delivery may be before it is read stays the host's bound, as today.
 - **The place a refusal names** is the field, since no name below it is one the schema declares and `path` is bounded.
-  The exception is `tooDeep`, which names the container, cut at a whole token, as it does everywhere (ADR 0087 section
-  2.4).
+  There are two exceptions. `tooDeep` names the container, cut at a whole token, as it does everywhere (ADR 0087 section
+  2.4). `notJson` on a delivery or a lift names the whole text, the pointer `""`, as that section's table has it: the
+  text is held to JSON as a whole before any field is read, so no field is the one that is not JSON. The reader alone,
+  handed one value and no field, answers a class and a bound and names no place.
 - **When each is judged.** The depth comes first, over the brackets alone, before the text is parsed. On a delivery the
   scan is of the field's part; on a lift it is the scan of the whole record a lift makes already (ADR 0087 section 2.1
   item 4), which holds a container in the field's part to `D` and every other to the record's own depth. The scan is not
@@ -1964,7 +1966,9 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
   them, so a payload past the stack is refused when the machine is generated, and every bound moves by `--limit`.
 - **One text, one refusal.** The reader alone, handed only the field's text, answers the first rule the text breaks in
   the text's order, and for one name or value that breaks two, what it holds before what it adds to a count; a delivery
-  or a lift puts the depth and then JSON as a whole first. A text that breaks two rules may so be refused under two
+  or a lift puts the depth and then JSON as a whole first. A name given twice in one object is said before any count,
+  `tooMany` and `tooLong` alike, as a delivery says it, which reads the whole text as JSON before it counts. Of the two
+  counts one name can pass, the members are said before the bytes. A text that breaks two rules may so be refused under two
   codes on the two ways in, until Rust's lift reads through D8's binder and both take the least offset (D13). It is
   refused on both.
 
