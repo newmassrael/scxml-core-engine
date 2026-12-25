@@ -19,11 +19,14 @@ it (`by`) where not every one may: a crate is compiled again when one it links c
     crate_layers.py --into CRATE...     every back reference into the crates named, with its file and line
     crate_layers.py --cut CRATE...      what taking those crates out of the rest needs: the files that move, the back
                                         references, and the names that have to be made public
+    crate_layers.py --moves CRATE...    where each of those files goes and what each path that names one becomes
+                    [--apply TREE]      the same, made in another copy of this tree
     crate_layers.py --self-test         the cases of the reader and of the rules
 """
 
 import argparse
 import os
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -32,6 +35,7 @@ from collections import Counter, defaultdict
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import cut_moves  # noqa: E402
 from rust_modules import Crate, Unreadable  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -52,6 +56,7 @@ class Layers:
         declared = tomllib.loads(text)
         self.root = declared["root"]
         self.step, self.closed, self.place, self.links = {}, set(), {}, {}
+        self.placed, self.files = {}, {}
         for crate in declared["crate"]:
             name = crate["name"]
             if name in self.step:
@@ -64,6 +69,12 @@ class Layers:
                 if path in self.place:
                     raise ValueError(f"`{entry}` is placed in `{self.place[path]}` and in `{name}`")
                 self.place[path] = name
+            # Where the crate goes when it is cut: its package, the directory of its manifest, and the one of its
+            # sources in it. `files` are the crate's that no module is written in.
+            if "package" in crate:
+                self.placed[name] = (crate["package"], crate["at"], crate["sources"])
+            for entry in crate.get("files", []):
+                self.files[entry] = name
         for linked in declared.get("linked", []):
             name, by = linked["name"], linked.get("by")
             if name in self.links:
@@ -284,6 +295,31 @@ def cut(crate, layers, out_of, out):
         print(f"    {where}: {name} ({above}), for {', '.join(sorted(below))}", file=out)
 
 
+def tracked():
+    listed = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout
+    return [path for path in listed.decode("utf-8").split("\0") if path]
+
+
+def read_text(path):
+    """The text of a file of the tree, or None for one that holds none and for a link."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as file:
+        held = file.read()
+    try:
+        return held.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def dependencies(manifest):
+    """The names a manifest gives the crates it links, a test's among them."""
+    with open(manifest, "rb") as file:
+        declared = tomllib.load(file)
+    tables = [declared, *declared.get("target", {}).values()]
+    return {name for table in tables for kind in ("dependencies", "dev-dependencies") for name in table.get(kind, {})}
+
+
 def crates_named(layers, names):
     unknown = [n for n in names if n not in layers.step]
     if unknown:
@@ -431,7 +467,8 @@ def self_test():
         for name in ("Kept.shown", "Kept.open", "Kept.own", "Kept.told", "Given", "inner::Deep", "low::Kept (the rest)",
                      "probe"):
             assert name not in said, said
-    print("crate_layers: the reader's cases and the rules' hold")
+    cut_moves.self_test(Crate, Layers)
+    print("crate_layers: the reader's cases, the rules' and the moves' hold")
 
 
 def main():
@@ -439,6 +476,8 @@ def main():
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--into", nargs="+", metavar="CRATE")
     parser.add_argument("--cut", nargs="+", metavar="CRATE")
+    parser.add_argument("--moves", nargs="+", metavar="CRATE")
+    parser.add_argument("--apply", metavar="TREE")
     parser.add_argument("--self-test", action="store_true")
     asked = parser.parse_args()
     if asked.self_test:
@@ -457,6 +496,16 @@ def main():
         return None
     if asked.cut:
         return cut(crate, layers, crates_named(layers, asked.cut), sys.stdout)
+    if asked.moves:
+        moves = cut_moves.Moves(crate, layers, crates_named(layers, asked.moves), tracked(), read_text)
+        if asked.apply is None:
+            package = os.path.dirname(os.path.dirname(layers.root))
+            return cut_moves.show(moves, dependencies(os.path.join(package, "Cargo.toml")), sys.stdout)
+        if os.path.realpath(asked.apply) == os.path.realpath(REPO):
+            sys.exit("the moves are made in another copy of the tree they are read from, never in it")
+        moved, changed = cut_moves.apply(moves, asked.apply)
+        print(f"{moved} files moved and {changed} texts rewritten in {asked.apply}")
+        return None
     faults, remain = check(crate, layers)
     if faults:
         sys.exit("\n".join(faults))

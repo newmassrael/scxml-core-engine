@@ -238,16 +238,18 @@ D5 without which every later cut is worthless. `mesh` is not in it: 55 places be
 **Where things go.** The rest of the crate does not move. It becomes the package `sce-gen-core`, whose manifest is
 `sce-build/src/Cargo.toml` and whose root is the `lib.rs` that stands there. `sce-build/Cargo.toml` stays the package
 `sce-build`, with its features, its program and its 902 integration tests, and its library is a new
-`sce-build/facade/lib.rs`. So each file moves once, on the day its own crate is cut, and never with the remainder;
-246 of the 273 mutation casefiles that name a source of the generator name only files that stay.
+`sce-build/crates/facade/lib.rs`. So each file moves once, on the day its own crate is cut, and never with the
+remainder; 246 of the 273 mutation casefiles that name a source of the generator name only files that stay. What moves
+stands under the one directory `sce-build/crates`, the facade too, so each filter, glob and walk of `sce-build/src`
+gains one line beside it, in the first commit of the cut, and none in the later ones.
 
 | Package | Directory | Files moved there |
 |---|---|---|
-| `sce-gen-core` | `sce-build/src` | none; it keeps 443 files |
+| `sce-gen-core` | `sce-build/src` | none; it keeps 445 files |
 | `sce-gen-formal` | `sce-build/crates/formal/src/formal/` | `src/formal/**` but `allowlist.rs` |
 | `sce-gen-diagram` | `sce-build/crates/diagram/src/diagram/` | `src/diagram/**` |
 | `sce-gen-ttcn3` | `sce-build/crates/ttcn3/src/ttcn3_export/` | `src/ttcn3_export/**` |
-| `sce-build` | `sce-build/facade/` | `src/cli/**`, `src/action/**`, `src/bin/**`, `src/ffi.rs`, `src/formal/allowlist.rs` |
+| `sce-build` | `sce-build/crates/facade/` | `src/cli/**`, `src/action/**`, `src/bin/**`, `src/ffi.rs`, `src/formal/allowlist.rs` |
 
 148 files move. Each keeps its module's name and its `crate::` paths: the root of a cut crate declares the module it
 holds and imports the crates below by glob, so `crate::forge::x` in a file of `formal` reads as before. The facade
@@ -292,12 +294,12 @@ leaves gives it the value seen from its own manifest, the command line's too, wh
 is not open: its value would be the path of a checkout, and the script may hand the compiler only what the tree
 determines, so that the same sources make the same binary wherever they stand
 (`the_build_script_hands_the_compiler_only_what_the_tree_determines`).
-12 relative `include_str!` of moved files gain two steps.
+28 relative includes of moved files gain the steps their file goes down: two in a cut crate, one in the facade.
 
 **The build script** divides with what it does. `sce-build/build.rs` keeps the witness digest. The core's copies the
 files the core compiles in and embeds the templates, the schemas and the standard library with the run-time digest;
 `formal`'s copies the modules of `docs/formal` it stages, so an edit of one recompiles `formal` and the top. All three
-read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/crates` and the new manifests.
+read `generator_witness.rs`, whose lists gain `sce-build/crates` and the new manifests.
 
 **Commits**, each building and passing alone:
 
@@ -310,13 +312,53 @@ read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/cra
 4. The golden table of `formal` moves beside its error. `layers.toml` closes `build`, `formal` and `ttcn3`.
 5. The 179 names are opened, the tests of `formal` ask for what is public in place of two helpers, and the unit tests
    name the package's directory by one constant.
-6. The cut: four manifests, the roots of three crates, the facade, the build scripts, a `BUILD.bazel` beside each
-   manifest, the 148 files, and what names them: 27 casefiles, 8 workflows, 12 gate entries, 37 lines of `bx.toml`, 7
-   tests, the links of `tools/bazel/seam_tools.bzl`, the documents, and the ledgers' bindings through Mnemosyne's
-   primitives. The cut crates leave `layers.toml`, since cargo refuses a back reference between packages by itself.
+6. The cut, in four commits, the command line first:
 
-1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2. 6 is one commit because no part of it
-builds alone.
+| Commit | Files moved | Lines the script rewrites | Left to a person | Ledger bindings |
+|---|---|---|---|---|
+| 6a. `sce-gen-core` beside the command line | 16 | 166 in 47 files | 148 lines, 7 joins | 50 |
+| 6b. `sce-gen-ttcn3` | 14 | 14 in 7 files | none | 0 |
+| 6c. `sce-gen-diagram` | 26 | 14 in 7 files | none | 5 |
+| 6d. `sce-gen-formal` | 92 | 329 in 86 files | none | 0 |
+
+1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2.
+
+**Why four, and why each builds alone.** The change of the package's name is the one step that cannot be divided, and it
+comes first. `cli` names `formal` 299 times, `diagram` 37 and `ttcn3_export` 6, so while it stands in the package of the
+core, a crate cut from the core would be linked by the core and link it, which cargo refuses. In 6a the name `sce-build`
+goes to the package of the command line and the rest becomes the core: `--cut build` names no reference left in the core
+to the command line, the action store, the C ABI or the digest, and the three other crates stay modules of the core for
+as long as they are not cut. After it only the facade names each of the three, and none of them names another. The tree
+6a leaves was made on a copy: there `--cut` finds no back reference for `ttcn3`, for `diagram` or for `formal`, each
+asked alone, and manifests drafted for each of the four resolve offline with no package from outside that the lock did
+not hold. So 6b, 6c and 6d go in any order, and one that is not ready holds up none of the others. What this does not
+show is that the compiler agrees; the first check of each does.
+
+What a person writes in each commit:
+
+- **6a**: `sce-build/src/Cargo.toml` and `build.rs`, the facade's `lib.rs`, the split of the package's own manifest and
+  build script, a `BUILD.bazel` for the core, the two packages' tables of features, the profile table of the core, the
+  witness's lists, and `sce-build/crates/**` beside each filter, glob and walk of `sce-build/src`: 57 lines of 30
+  workflows, 25 of 22 gate entries, 7 build files, the scripts, the enrolled paths of the ledgers and 11 tests. Seven
+  more places walk the sources through a `join("src")`, which no search for the path finds: one in the unit tests of
+  `toolchain.rs`, and six in the tests `option_serde_convention`, `document_files_pass_through_confine`,
+  `workflow_trigger_coverage`, `the_conformance_cmake_route_declares_what_the_generator_plans` and
+  `a_backend_is_decided_at_every_site_and_listed_once` (twice). A walk that is missed passes and reads less, so the
+  tests take the roots from one function of `tests/common`. The integration tests link by their own package's manifest,
+  so `minijinja`, `quote`, `regex`, `roxmltree`, `sce-rust-regexp` and `serde_yaml_ng` become development dependencies
+  of `sce-build`.
+- **6b, 6c, 6d**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, the line of the core's
+  `lib.rs` that leaves and the `pub use` in the facade that takes its place. 6d has `formal`'s build script,
+  `seam_contract_module_file`, the feature `cli` that leaves the core, and the macro `checkout_file`, which the core
+  exports and hides from its documentation.
+- The bindings, through Mnemosyne's primitives. The crate that is cut leaves `layers.toml`, since cargo refuses a back
+  reference between packages by itself. Both lock files of the repository gain the package.
+
+**Redone, not kept.** Main moves under a cut, so no list of its moves is kept: `layers.toml` says where each of the four
+crates goes, and `crate_layers.py --moves CRATE` reads the tree at hand and prints every file with its new place, every
+path it rewrites with its line, the lines left to a person, the module lines and items that leave their file, the
+bindings, and what each side asks of its manifest and its build script. `--apply TREE` makes the moves and the rewrites
+in another copy of the tree. A decision record keeps the paths of its day: 146 names in 39 records are left.
 
 **Acceptance**, against the model: a cold build of about 205 s in place of 250 on the same cores; no crate above 11.5 MB
 of code and no compiler above about 8 GB; one line changed in `formal` rebuilds two crates and in `cli`, one; one line
@@ -360,7 +402,8 @@ It is a gate (`crate-layers`, with its workflow) and not a test of `sce-build`: 
 15 CPU minutes and 10 GB, to ask a question of its text, and it would belong to one crate where this order makes many.
 It runs in landings and in hosted CI when a source of `sce-build/src`, the map or the reader changes. When a crate is
 cut its entries leave the map, and cargo holds the direction from then on. After the third landing the map holds the
-three layers of the remainder.
+three layers of the remainder. The same map and reader plan each cut (`--cut`, `--moves`), and the gate runs the cases
+of both.
 
 ## What must not change, and what holds it
 
@@ -373,7 +416,7 @@ three layers of the remainder.
 | `sce-build-wasm` | the visualizer | Its gate `visualizer-wasm`. It builds without default features, so no crate may need `cli` to compile |
 | The Bazel crates | `sce-build/BUILD.bazel` and twelve more | `the_bazel_crates_are_the_crates_cargo_builds.rs`, `the_bazel_trial_declares_what_the_generator_writes.rs`, the gate `bazel-trees`. A package of the core's own stops the globs of `sce-build`, so its witness list is a target of its own |
 | Mutation casefiles | 273 of 626 name a source of the generator | The pre-commit hook and the gate `mutation-cases`, which refuse an anchor that no longer applies |
-| Gate triggers and workflow filters | 33 workflows, 27 gate entries, 8 actions of `bx.toml` | `gate_registry.py --self-test` and `workflow_trigger_coverage.rs`. New crates stand under `sce-build/`, so a filter of `sce-build/**` covers them and one of `sce-build/src/**` does not: each of the latter is widened in the landing that moves a file out of its reach |
+| Gate triggers and workflow filters | 33 workflows, 27 gate entries, 8 actions of `bx.toml` | `gate_registry.py --self-test` and `workflow_trigger_coverage.rs`. New crates stand under `sce-build/crates`, so a filter of `sce-build/**` covers them and one of `sce-build/src/**` does not: each of the latter gains `sce-build/crates/**` in commit 6a, and none is touched again |
 | Tests that read sources by path | 138 test files; `a_backend_is_decided_at_every_site_and_listed_once.rs` parses all of `sce-build/src` | Their floors on the number of files read. A walk of `sce-build/src` becomes a walk of the crates' roots in the first landing that moves a file it has to see |
 | The bindings of claims to source files | 344 references in the SCXML ledger, 741 in the synthesis ledger, three more ledgers enrol `sce-build/src` | The gate `ledger-citations`. Bindings move by Mnemosyne's primitives and never by hand; the enrolled paths widen with them. Landing 1 moves 55 |
 | `docs/formal` and the judges' toolchain files | the flat modules cite `sce-build/src/document_tables.rs`, which stays; `bx.toml` and two Bazel labels name `sce-build/src/formal/toolchain.json` and `install_tool.sh` | The formal gates, and the first landing rewrites the labels |
@@ -401,9 +444,9 @@ by landing 1 as well:
 One place is more than a word. A new kind of type needs an arm in `held` of `formal/static_terms.rs`, whose matches
 name every kind, and commit 2 moves that function to the core. The order that hurts least is therefore: commits 1 to 5
 land first, being small and touching no logic of the type; the branch takes main and writes its arm where `held` then
-stands; the cut (commit 6) lands whenever it is ready, before or after, since it moves no file the branch edits but
-`ttcn3_export/reach.rs` and `cli/mod.rs`, which git follows. If the arm is written first, commit 2 moves it with the
-rest and is redone, not merged. A new module of the branch needs its line in `layers.toml`.
+stands; the cut (commits 6a to 6d) lands whenever it is ready, before or after, since it moves no file the branch edits
+but `ttcn3_export/reach.rs` and `cli/mod.rs`, which git follows. If the arm is written first, commit 2 moves it with
+the rest and is redone, not merged. A new module of the branch needs its line in `layers.toml`.
 
 **Landing 2** rewrites lines of `forge/generator.rs` and `generator.rs`, which most branches touch. Its moves of names
 go in small landings, one family at a time (`Language`, the naming and escaping functions, the expression tree, the

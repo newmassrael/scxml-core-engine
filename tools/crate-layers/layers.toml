@@ -458,6 +458,9 @@ modules = [
 name = "diagram"
 step = 10
 closed = true
+package = "sce-gen-diagram"
+at = "sce-build/crates/diagram"
+sources = "src"
 modules = [
     "diagram",
 ]
@@ -467,6 +470,9 @@ modules = [
 name = "ttcn3"
 step = 10
 closed = true
+package = "sce-gen-ttcn3"
+at = "sce-build/crates/ttcn3"
+sources = "src"
 modules = [
     "ttcn3_export",
 ]
@@ -497,6 +503,9 @@ modules = [
 name = "formal"
 step = 11
 closed = true
+package = "sce-gen-formal"
+at = "sce-build/crates/formal"
+sources = "src"
 modules = [
     "formal",
     "seam_contract_module_file",
@@ -507,6 +516,10 @@ modules = [
 name = "build"
 step = 12
 closed = true
+package = "sce-build"
+at = "sce-build"
+sources = "crates/facade"
+files = ["bin"]
 modules = [
     "GENERATOR_SOURCE_DIGEST",
     "action",
