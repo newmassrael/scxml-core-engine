@@ -303,6 +303,106 @@ fn every_standard_document_generates_on_every_backend_of_its_kind() {
     }
 }
 
+/// The facts of a directory (docs/adr/0238, "Decided while building step 8", item 6) are six
+/// schemas, named for a directory and for no protocol: each is the event `directory.<name>`, each
+/// states the moment it holds from as its valid time, and what a person or a group may not have,
+/// its subject or its key, is absent where there is none and never an empty text.
+#[test]
+fn the_facts_of_a_directory_are_six_schemas_of_one_valid_time() {
+    const SCE: &str = "http://sce.dev/ext";
+    let facts: BTreeMap<String, Vec<(String, String)>> = sce_build::forge::stdlib::documents()
+        .filter_map(|(name, content)| {
+            let stem = name
+                .strip_prefix("sce:std/directory/")?
+                .strip_suffix(".scxml")?
+                .to_string();
+            let document = roxmltree::Document::parse(content).expect("a standard document parses");
+            let root = document.root_element();
+            assert_eq!(
+                root.attribute((SCE, "event-name")),
+                Some(format!("directory.{stem}").as_str()),
+                "{name} is named by its file"
+            );
+            let fields: Vec<_> = root
+                .descendants()
+                .filter(|node| node.has_tag_name(("http://www.w3.org/2005/07/scxml", "data")))
+                .collect();
+            let valid: Vec<_> = fields
+                .iter()
+                .filter(|field| field.attribute((SCE, "valid-time")) == Some("from"))
+                .filter_map(|field| field.attribute("id"))
+                .collect();
+            assert_eq!(valid, ["at"], "{name} holds from the moment `at`");
+            let fields = fields
+                .iter()
+                .map(|field| {
+                    let id = field.attribute("id").expect("a field has a name");
+                    let ty = field.attribute((SCE, "type")).expect("a field has a type");
+                    (id.to_string(), ty.to_string())
+                })
+                .collect();
+            Some((stem, fields))
+        })
+        .collect();
+    let id = "string[directory_id=128]";
+    let subject = "optional<string[directory_subject=256]>";
+    let key = "optional<string[directory_key=256]>";
+    let issuer = "string[directory_issuer=1024]";
+    let expected = [
+        (
+            "group_changed",
+            vec![
+                ("group", id),
+                ("key", key),
+                ("name", "string[directory_name=1024]"),
+                ("at", "int64"),
+            ],
+        ),
+        (
+            "group_removed",
+            vec![("group", id), ("key", key), ("at", "int64")],
+        ),
+        (
+            "member_added",
+            vec![("group", id), ("account", id), ("at", "int64")],
+        ),
+        (
+            "member_removed",
+            vec![("group", id), ("account", id), ("at", "int64")],
+        ),
+        (
+            "person_changed",
+            vec![
+                ("account", id),
+                ("issuer", issuer),
+                ("subject", subject),
+                ("active", "bool"),
+                ("at", "int64"),
+            ],
+        ),
+        (
+            "person_removed",
+            vec![
+                ("account", id),
+                ("issuer", issuer),
+                ("subject", subject),
+                ("at", "int64"),
+            ],
+        ),
+    ];
+    let expected: BTreeMap<String, Vec<(String, String)>> = expected
+        .into_iter()
+        .map(|(name, fields)| {
+            let fields = fields
+                .into_iter()
+                .map(|(id, ty)| (id.to_string(), ty.to_string()))
+                .collect();
+            (name.to_string(), fields)
+        })
+        .collect();
+    assert_eq!(facts, expected);
+}
+
 /// Every standard statechart generates on every backend by its library name,
 /// the name a parent invokes it by (`sce:std/shared/record_list.scxml`), with
 /// the standard documents it imports read from the library and nothing on disk.

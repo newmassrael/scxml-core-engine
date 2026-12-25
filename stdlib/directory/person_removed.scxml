@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/directory/person_removed.scxml: an account a directory removed.
+
+  `issuer` and `subject` are the pair the account had
+  (sce:std/directory/person_changed.scxml), so a reader that knows people by it
+  needs no table of accounts to say whose account ended. The memberships the
+  account had ended before it, each said by its own
+  sce:std/directory/member_removed.scxml. `at` is when it was removed.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="person_removed"
+       sce:event-name="directory.person_removed">
+  <datamodel>
+    <data id="account" sce:type="string[directory_id=128]" sce:direction="in"/>
+    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:direction="in"/>
+    <data id="subject" sce:type="optional&lt;string[directory_subject=256]&gt;" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
