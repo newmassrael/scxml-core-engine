@@ -25280,7 +25280,7 @@ pub(crate) fn identity_arm(
             Some(flag) => (flag.bit, flag.width),
             None => return IdentityArm::Unstated,
         },
-        None => (0, carrier.sce_type.int_bit_width().unwrap_or(64)),
+        None => (0, carrier.held_bits().unwrap_or(64)),
     };
     let tag_bits = crate::forge::codec_constraints::flag_bits(bit, width);
     let whole = spans.id_mask.checked_shl(spans.id_shift).unwrap_or(0);
@@ -25340,7 +25340,7 @@ pub(crate) fn kept_in_fields<'m>(
     // The value the chain's `entry-id` reads off a carrier holding `header`.
     let carrier_name = identifier.carrier.as_deref().unwrap_or(&identifier.name);
     let carrier = entry_fields.iter().find(|f| f.id == carrier_name)?;
-    let width = carrier.sce_type.int_bit_width().unwrap_or(64);
+    let width = carrier.held_bits().unwrap_or(64);
     let read = match &identifier.carrier {
         Some(_) => {
             let flag = carrier.flags.iter().find(|f| f.name == identifier.name)?;
@@ -25671,7 +25671,7 @@ pub(crate) fn resolve_chain_admission(
                 .collect(),
         });
     };
-    let width = carrier.sce_type.int_bit_width().unwrap_or(64);
+    let width = carrier.held_bits().unwrap_or(64);
     let whole = crate::forge::codec_constraints::flag_bits(0, width);
     // The identity's bits in the carrier, and the bit they are read down from.
     let (shift, in_carrier) = match &identifier.carrier {
@@ -26014,7 +26014,7 @@ fn resolve_chain_entry_identifier(
                     candidates.join(", ")
                 )));
             };
-            let Some(width) = entry_field.sce_type.int_bit_width() else {
+            let Some(width) = entry_field.held_bits() else {
                 return Err(Identifier(format!(
                     "the field '{}' of the entry codec '{entry_name}' is not an \
                      unsigned integer, so it cannot identify a kind of entry",

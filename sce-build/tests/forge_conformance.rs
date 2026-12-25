@@ -7140,6 +7140,40 @@ fn an_entry_flag_bind_that_cannot_hold_is_refused_with_its_reason() {
     }
 }
 
+/// An identifier of a chain's entry read off a whole field has the bits a frame
+/// holds of it, which may be fewer than its type's: a predicate that looks for
+/// one past them is false for every message and refused.
+#[test]
+fn an_entry_identifier_is_of_the_bits_a_frame_holds_of_its_field() {
+    let read = |name: &str| {
+        let path = resource_dir().join(format!("{name}.scxml"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+    };
+    let entry = read("codec_chain_has_tagged_entry").replace(
+        r#"id="entry_type" sce:type="uint8""#,
+        r#"id="entry_type" sce:type="uint16""#,
+    );
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::write(dir.path().join("codec_chain_has_tagged_entry.scxml"), entry)
+        .expect("write the entry codec");
+    let generated = |looked_for: &str| {
+        let parent = read("codec_chain_has_tagged")
+            .replace("entries.has(7)", &format!("entries.has({looked_for})"));
+        sce_build::compile_forge_with_imports(
+            &parent,
+            sce_build::DocumentLabel::symmetric("codec_chain_has_tagged"),
+            sce_build::generator::Language::Rust,
+            dir.path(),
+            &sce_build::ForgeCompileOptions::default(),
+        )
+        .map(|_| ())
+        .map_err(|e| e.error.to_string())
+    };
+    assert_eq!(generated("0xff"), Ok(()));
+    let refused = generated("0x100").expect_err("no entry's identifier is 0x100");
+    assert!(refused.contains("holds 8 bits"), "{refused}");
+}
+
 #[test]
 fn forge_codec_chain_flag_entry_cpp() {
     assert_standalone_forge("codec_chain_flag_entry", "codec_chain_flag_entry.h");

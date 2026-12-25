@@ -316,6 +316,12 @@ peek-byte flag, the caller's.
   codec dispatches on, checked there). `feature` is an arm's feature name (ADR 0072, `[a-z][a-z0-9-]*`).
 - A refusal covers the tags `t` with `t & M == V`. A refusal that covers no tag outside the arms is
   `codec/variant-refuse-unreachable`; a `V` with a bit outside `M` covers none.
+- Amendment of 2026-12-25: an arm's `value` lies inside the tag's domain as `M` and `V` do, and the domain is of the
+  bits a frame holds of what the tag is read from (`CodecField::held_bits`): a fixed size's own, where it is narrower
+  than the type, those of a `vle`'s type, and sixty-two at most of a `quic-varint` (ADR 0198 D5). The arms of a `uint16`
+  of eight bits cover 256 tags, a default arm holds one of eight bits, and an arm of the value 0x101 is refused at its
+  `value` (`validation/attribute-rule-violated`): its encode would write the tag 0x01, which is another arm's. The
+  identity a chain reads off a whole field (`entry-id`) is a number of the same bits.
 
 #### 2.2 Decode
 

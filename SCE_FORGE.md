@@ -1163,7 +1163,10 @@ in a frame laid out by byte and in one read field by field. A value outside what
 unsigned, `-2^(N-1)` to `2^(N-1) - 1` signed) is no value of the field, a width being its bound (docs/adr/0077):
 Python refuses it where the value is made (`BoundedInt`); the other backends hold the field in its type and write
 the low `N` bits of such a value, which reads back as another. A number the encode derives, a length or a count, is
-held to the `N` bits by every backend and refused past them (`LengthOutOfRange`, docs/adr/0065 §5).
+held to the `N` bits by every backend and refused past them (`LengthOutOfRange`, docs/adr/0065 §5). What is read off
+the whole of the field is a number of the `N` bits too: a variant's tag, whose arms and refusals lie in them and cover
+them, and an `entry-id`, for which a `<sce:known>`, a `has` or a `previous-entry-id` names one of them
+(docs/adr/0100 §2.1).
 
 The parser refuses as `validation/attribute-rule-violated`, on the field:
 

@@ -9788,6 +9788,8 @@ fn parse_codec_variant(
     };
 
     let mut arms: Vec<VariantArm> = Vec::new();
+    // Where each arm stands, for the refusal of one past its tag's bits.
+    let mut arm_nodes = Vec::new();
     let mut default_arm: Option<VariantArm> = None;
     // docs/adr/0100 §2.1: the refusals, in document order, which is the order
     // their ordinals count.
@@ -9924,6 +9926,7 @@ fn parse_codec_variant(
                     crosses,
                     line: Some(row_of(&child)),
                 });
+                arm_nodes.push(child);
             }
             "default" => {
                 // RFC parent-tag dispatch: `<sce:default>` catch-all on the
@@ -10074,33 +10077,6 @@ fn parse_codec_variant(
         ));
     }
 
-    // docs/adr/0198: a tag a 64-bit `quic-varint` field carries whole holds
-    // at most 62 bits, so an arm of a tag past them names a frame no encode
-    // writes and no decode reads.
-    if let (Some(tag_field_name), None) = (&tag_field, &tag_flag) {
-        let narrow = fields
-            .iter()
-            .any(|f| &f.id == tag_field_name && f.varint_narrower_than_type());
-        if let Some(arm) = arms
-            .iter()
-            .find(|a| narrow && a.value > crate::forge::model::QUIC_VARINT_MAX)
-        {
-            return Err(located(
-                &variant_node,
-                label.diagnostic_label,
-                ValidationError::AttributeRuleViolated {
-                    element: format!("<sce:arm value=\"{}\">", arm.value_text),
-                    attr: "value".into(),
-                    value: arm.value_text.clone(),
-                    rule: format!(
-                        "the tag field '{tag_field_name}' is a 64-bit quic-varint, which \
-                         carries at most 2^62 - 1"
-                    ),
-                },
-            ));
-        }
-    }
-
     // docs/adr/0100 §1.1: the partition of a tag that leaves flags out. The
     // excepted bits are resolved by the function that resolves a chain's
     // `entry-id-except`, and refused as it refuses them; an arm's tag, the
@@ -10199,25 +10175,22 @@ fn parse_codec_variant(
         _ => None,
     };
 
-    // docs/adr/0100 §2.1: each refusal's mask and value lie inside the tag's
-    // domain, the bits the tag is read from with the flags `tag-except` leaves
-    // out cleared; a caller's tag is a byte here and is held to the width of
-    // the flag its importer dispatches on there. Its ordinal is a byte.
-    let tag_bits_mask: u64 = match (&tag_field, tag_flag_width, &partition) {
-        (None, _, _) => flag_bits(0, 8),
-        (Some(_), Some(width), _) => flag_bits(0, width),
-        (Some(_), None, Some(partition)) => flag_bits(0, partition.width),
-        (Some(field_name), None, None) => {
-            let carrier = fields.iter().find(|f| &f.id == field_name);
-            let whole = flag_bits(0, tag_type.int_bit_width().unwrap_or(64));
-            match carrier {
-                Some(carrier) if carrier.varint_narrower_than_type() => {
-                    whole & crate::forge::model::QUIC_VARINT_MAX
-                }
-                _ => whole,
-            }
-        }
+    // docs/adr/0100 §2.1: an arm's value and each refusal's mask and value lie
+    // inside the tag's domain, the bits the tag is read from with the flags
+    // `tag-except` leaves out cleared: those of its flag, or those a frame holds
+    // of its field, which may be fewer than the field's type has. A caller's tag
+    // is a byte here and is held to the width of the flag its importer
+    // dispatches on there. A refusal's ordinal is a byte.
+    let tag_bits = match (&tag_field, tag_flag_width) {
+        (None, _) => 8,
+        (Some(_), Some(width)) => width,
+        (Some(field_name), None) => fields
+            .iter()
+            .find(|f| &f.id == field_name)
+            .and_then(CodecField::held_bits)
+            .unwrap_or(64),
     };
+    let tag_bits_mask = flag_bits(0, tag_bits);
     let excepted_bits = partition.as_ref().map_or(0, |p| p.excepted_bits());
     let domain_mask = tag_bits_mask & !excepted_bits;
     let display_tag = match (&tag_field, &tag_flag) {
@@ -10225,6 +10198,25 @@ fn parse_codec_variant(
         (Some(field_name), None) => field_name.clone(),
         (None, _) => "the caller's tag".to_string(),
     };
+    // No frame reaches an arm past those bits, and the encode of its body
+    // would leave them out and write the tag of another.
+    for (arm, node) in arms.iter().zip(&arm_nodes) {
+        if arm.value & !tag_bits_mask != 0 {
+            return Err(located(
+                node,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:arm value=\"{}\">", arm.value_text),
+                    attr: "value".into(),
+                    value: arm.value_text.clone(),
+                    rule: format!(
+                        "a value inside the {tag_bits} bits of the tag '{display_tag}', at most \
+                         {tag_bits_mask:#x}"
+                    ),
+                },
+            ));
+        }
+    }
     if let (Some(extra), Some(node)) = (refusals.get(MAX_REFUSALS), refusal_nodes.get(MAX_REFUSALS))
     {
         return Err(located(
@@ -10255,8 +10247,8 @@ fn parse_codec_variant(
         ] {
             let rule = if bits & !tag_bits_mask != 0 {
                 Some(format!(
-                    "a {attr} inside the {} bits of the tag '{display_tag}', at most {tag_bits_mask:#x}",
-                    tag_bits_mask.count_ones()
+                    "a {attr} inside the {tag_bits} bits of the tag '{display_tag}', at most \
+                     {tag_bits_mask:#x}"
                 ))
             } else if bits & excepted_bits != 0 {
                 let set = partition
@@ -10346,17 +10338,10 @@ fn parse_codec_variant(
                 // exhaustiveness expectation when the actual domain is
                 // 1<<width). The diagnostic's `tag_type` field stays the
                 // carrier type for back-compat with the unreachable test.
-                let domain_size: Option<u64> = match (tag_flag_width, &partition) {
-                    (Some(width), _) => 1u64.checked_shl(width),
-                    (None, Some(partition)) if partition.is_masked() => match tag_type {
-                        SceType::Uint8 | SceType::Uint16 => partition.domain_size(),
-                        _ => None,
-                    },
-                    (None, _) => match tag_type {
-                        SceType::Uint8 => Some(256),
-                        SceType::Uint16 => Some(65_536),
-                        _ => None,
-                    },
+                let domain_size: Option<u64> = match tag_flag_width {
+                    Some(width) => 1u64.checked_shl(width),
+                    // The size of a field of more bits says no more than its type.
+                    None => (tag_bits <= 16).then(|| 1u64 << domain_mask.count_ones()),
                 };
                 let world = refusals
                     .iter()
@@ -11408,7 +11393,7 @@ fn parse_present_if_predicate(
 /// `<sce:flag>` children. Validates: carrier type is unsigned-int (so
 /// shift / mask have well-defined wire semantics), its size is a number,
 /// each flag lies within the bits a frame holds of that number
-/// ([`BitSize::number_bits`]), and flag names are unique within the
+/// ([`CodecField::held_bits`]), and flag names are unique within the
 /// container.
 fn parse_codec_flags_from_node(
     node: &roxmltree::Node,
@@ -11475,7 +11460,7 @@ fn parse_codec_flags_from_node(
     // D5). A flag past them is one no encode writes and no decode sets. A size
     // that is no number has no bits to name.
     let type_width = field.sce_type.int_bit_width().expect("unsigned ⇒ Some");
-    let Some(number_width) = field.bit_size.number_bits() else {
+    let Some(bit_width) = field.held_bits() else {
         return Err(located(
             node,
             doc_name,
@@ -11489,7 +11474,6 @@ fn parse_codec_flags_from_node(
             },
         ));
     };
-    let bit_width = number_width.min(type_width);
     let carrier = if bit_width == type_width {
         format!("carrier is {bit_width}-bit")
     } else {
@@ -25641,6 +25625,105 @@ mod quic_varint_tests {
             Err(ValidationError::AttributeRuleViolated { attr, value, .. }) => {
                 assert_eq!(attr, "value");
                 assert_eq!(value, "0x4000000000000000");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The bits a variant's tag is read from, which its arms lie in and cover
+/// ([`CodecField::held_bits`], docs/adr/0100 §2).
+#[cfg(test)]
+mod tag_bits_tests {
+    use super::quic_varint_tests::codec;
+    use crate::forge::error::ValidationError;
+    use crate::forge::model::CodecModel;
+
+    /// The variant `arms` on the tag `tag` states, behind the field or carrier
+    /// `tagged`.
+    fn dispatched(tagged: &str, tag: &str, arms: &str) -> Result<CodecModel, Box<ValidationError>> {
+        codec(
+            r#"<sce:import src="a.scxml" kind="codec" as="a"/>"#,
+            &format!("{tagged}<sce:variant {tag}>{arms}</sce:variant>"),
+        )
+    }
+
+    /// An arm's value is one of the bits its tag is read from, whatever they
+    /// are the bits of: a field of fewer than its type, a field of a
+    /// variable length, a flag of a carrier or of the peeked byte, or the byte a
+    /// caller hands. The encode of an arm past them would write the tag of
+    /// another.
+    #[test]
+    fn an_arm_past_the_bits_of_its_tag_is_refused() {
+        let flags = r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+                         <sce:flag name="kind" bit="0" width="2"/></sce:flags>"#;
+        let peek = r#"<sce:peek-byte id="next" sce:type="uint8">
+                        <sce:flag name="kind" bit="3" width="4"/></sce:peek-byte>"#;
+        for (tagged, tag, before, bits) in [
+            (
+                r#"<sce:field id="kind" sce:type="uint16" sce:byte="0" sce:bit-size="8"/>"#,
+                r#"tag="kind""#,
+                "",
+                8,
+            ),
+            (
+                r#"<sce:field id="kind" sce:type="uint16" sce:byte="0" sce:bit-size="vle"/>"#,
+                r#"tag="kind""#,
+                "",
+                16,
+            ),
+            (flags, r#"tag="head.kind""#, "", 2),
+            ("", r#"tag="next.kind""#, peek, 4),
+            ("", "", "", 8),
+        ] {
+            let arms = |value: u64| {
+                format!(
+                    r#"{before}<sce:arm value="{value}" type="a" default="true"/>
+                       <sce:default type="a"/>"#
+                )
+            };
+            let last = (1u64 << bits) - 1;
+            if let Err(refused) = dispatched(tagged, tag, &arms(last)) {
+                panic!("{last} is a tag of {bits} bits: {refused:?}");
+            }
+            match dispatched(tagged, tag, &arms(last + 1)).map_err(|refused| *refused) {
+                Err(ValidationError::AttributeRuleViolated {
+                    attr, value, rule, ..
+                }) => {
+                    assert_eq!(attr, "value", "{bits} bits");
+                    assert_eq!(value, (last + 1).to_string(), "{bits} bits");
+                    assert!(rule.contains(&format!("{bits} bits")), "{rule}");
+                }
+                other => panic!("{bits} bits: {other:?}"),
+            }
+        }
+    }
+
+    /// The arms of a tag read off a field of fewer bits than its type cover it
+    /// where they are every value of those bits: no `<sce:default>` is asked for,
+    /// and one that would hold no tag is refused.
+    #[test]
+    fn the_arms_cover_the_bits_a_frame_holds_of_their_tag() {
+        let kind = r#"<sce:field id="kind" sce:type="uint16" sce:byte="0" sce:bit-size="8"/>"#;
+        let arms = |count: u32| -> String {
+            (0..count)
+                .map(|value| format!(r#"<sce:arm value="{value}" type="a"/>"#))
+                .collect()
+        };
+        let tag = r#"tag="kind""#;
+        if let Err(refused) = dispatched(kind, tag, &arms(256)) {
+            panic!("256 arms are every tag of eight bits: {refused:?}");
+        }
+        match dispatched(kind, tag, &arms(255)).map_err(|refused| *refused) {
+            Err(ValidationError::CodecVariantArmUnreachable { domain_size, .. }) => {
+                assert_eq!(domain_size, Some(256));
+            }
+            other => panic!("{other:?}"),
+        }
+        let covered = format!(r#"{}<sce:default type="a"/>"#, arms(256));
+        match dispatched(kind, tag, &covered).map_err(|refused| *refused) {
+            Err(ValidationError::CodecVariantDefaultUnreachable { tag, .. }) => {
+                assert_eq!(tag, "kind");
             }
             other => panic!("{other:?}"),
         }

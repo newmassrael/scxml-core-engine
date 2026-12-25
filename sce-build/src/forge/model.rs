@@ -4203,6 +4203,17 @@ impl CodecField {
         self.is_vle() || self.is_quic_varint()
     }
 
+    /// How many bits a frame holds of this integer field, the sign of a signed
+    /// one among them: those of its size ([`BitSize::number_bits`]), which may
+    /// be fewer than its type's (SCE_FORGE.md, "Where a fixed field's bits
+    /// lie"; docs/adr/0198 D5). What the encode derives into the field is held
+    /// to them, and so is what is read off the whole of it, a variant's tag or
+    /// an identifier of a chain's entry. `None` for a field of another type.
+    pub(crate) fn held_bits(&self) -> Option<u32> {
+        let of_type = self.sce_type.int_bit_width()?;
+        Some(self.bit_size.number_bits()?.min(of_type))
+    }
+
     /// Whether the encode of this field can be handed a value it has no
     /// encoding for: a 64-bit `quic-varint`, whose encoding holds 62 bits
     /// (docs/adr/0198).

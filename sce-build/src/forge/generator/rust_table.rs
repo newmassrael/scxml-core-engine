@@ -1516,7 +1516,7 @@ fn variant_of(
                         field,
                         shift: 0,
                         mask: partition.mask,
-                        width: m.fields[field].bit_size.number_bits().unwrap_or(64),
+                        width: partition.width,
                     }
                 }
                 Some(flag) => {

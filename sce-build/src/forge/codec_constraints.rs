@@ -191,8 +191,9 @@ pub fn resolve_excepted(
 /// The tag of a variant on a whole own field (`<sce:variant tag="header">`),
 /// with the flags `tag-except` names cleared (docs/adr/0100 §1.1), and how the
 /// arms partition it: the discriminant is `header & mask`, its domain the
-/// values of the carrier's width with no excepted bit set, the named arms one
-/// tag each, and the default arm every tag of the domain no arm names.
+/// values a frame holds in the carrier with no excepted bit set, the named
+/// arms one tag each, and the default arm every tag of the domain no arm
+/// names.
 ///
 /// A variant on a flag of a carrier, on a peek byte, or on its caller's tag has
 /// no partition here: its tag is not a carrier of its own codec read whole.
@@ -200,7 +201,7 @@ pub fn resolve_excepted(
 pub struct TagPartition {
     /// The carrier field the tag is read from.
     pub field: String,
-    /// The carrier's width in bits.
+    /// How many bits a frame holds of the carrier (`CodecField::held_bits`).
     pub width: u32,
     /// The flags `tag-except` leaves out, in the order listed; empty for a
     /// variant that dispatches on its whole field.
@@ -250,7 +251,7 @@ impl TagPartition {
         refused: &[(u64, u64)],
         catch_all: bool,
     ) -> Result<Self, ExceptRefusal> {
-        let width = carrier.sce_type.int_bit_width().unwrap_or(64);
+        let width = carrier.held_bits().unwrap_or(64);
         let (excepted, mask) = if tag_except.is_empty() {
             (Vec::new(), flag_bits(0, width))
         } else {
@@ -469,11 +470,11 @@ pub fn unclaimed_tag(
 }
 
 /// The tags a variant of `model` reads, as the mask of the bits a tag may set:
-/// the bits of the flag a variant on a flag or a peek byte reads, or of its
-/// whole field less the flags `tag-except` leaves out, the sixty-two of a
-/// 64-bit `quic-varint` among them (docs/adr/0198 D5). `None` for a codec with
-/// no variant and for a variant whose tag its caller supplies, whose width the
-/// codec that imports it states.
+/// the bits of the flag a variant on a flag or a peek byte reads, or those a
+/// frame holds of its whole field less the flags `tag-except` leaves out, which
+/// may be fewer than the field's type has. `None` for a codec with no variant
+/// and for a variant whose tag its caller supplies, whose width the codec that
+/// imports it states.
 pub fn tag_domain(model: &CodecModel) -> Option<u64> {
     let variant = model.variant.as_ref()?;
     let field_id = variant.tag_field.as_ref()?;
@@ -489,15 +490,10 @@ pub fn tag_domain(model: &CodecModel) -> Option<u64> {
         let flag = carrier.flags.iter().find(|f| &f.name == flag_name)?;
         return Some(flag_bits(0, flag.width.max(1)));
     }
-    let whole = TagPartition::of(model).map_or_else(
-        || flag_bits(0, carrier.sce_type.int_bit_width().unwrap_or(64)),
+    Some(TagPartition::of(model).map_or_else(
+        || flag_bits(0, carrier.held_bits().unwrap_or(64)),
         |partition| partition.mask,
-    );
-    Some(if carrier.varint_narrower_than_type() {
-        whole & crate::forge::model::QUIC_VARINT_MAX
-    } else {
-        whole
-    })
+    ))
 }
 
 /// A tag of `domain` that `variant`'s arms do not name and its refusals do
@@ -1111,6 +1107,19 @@ mod tests {
         assert!(partition.in_domain(0x7f));
         assert!(!partition.in_domain(0xa1));
         assert_eq!(partition.excepted_in(0xa1), vec!["header.Z".to_string()]);
+    }
+
+    /// The domain is of the bits a frame holds of the carrier, and not of those
+    /// its type has beside them.
+    #[test]
+    fn a_carrier_narrower_than_its_type_has_a_tag_of_its_own_bits() {
+        let model = codec(&ENTRY.replace(r#"sce:type="uint8""#, r#"sce:type="uint16""#));
+        let partition = TagPartition::of(&model).expect("the entry's tag is its whole header");
+        assert_eq!(partition.width, 8);
+        assert_eq!(partition.mask, 0x7f);
+        assert_eq!(partition.excepted_bits(), 0x80);
+        assert!(!partition.default_admits(0x100));
+        assert_eq!(tag_domain(&model), Some(0x7f));
     }
 
     #[test]

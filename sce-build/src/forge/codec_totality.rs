@@ -544,12 +544,10 @@ fn unsigned_bits(ty: &SceType) -> Option<u32> {
 
 /// How many bits of a number that is never negative, a length or a count, the
 /// integer field `field` carries: the bits a frame holds of it
-/// (`BitSize::number_bits`), which may be fewer than its type's
-/// (SCE_FORGE.md, "Where a fixed field's bits lie"; docs/adr/0198 D5), less
-/// the sign of a signed one. `None` for a field of another type.
+/// (`CodecField::held_bits`), less the sign of a signed one. `None` for a
+/// field of another type.
 pub(crate) fn magnitude_bits(field: &CodecField) -> Option<u32> {
-    let of_type = field.sce_type.int_bit_width()?;
-    let held = field.bit_size.number_bits()?.min(of_type);
+    let held = field.held_bits()?;
     Some(held.saturating_sub(u32::from(field.sce_type.is_signed())))
 }
 
@@ -697,17 +695,14 @@ pub fn unknown_tag(m: &CodecModel) -> Option<UnknownTag> {
     let ty = tag_type(m);
     let bits = match tag_flag(m) {
         Some(def) => def.width.max(1),
-        // A tag read whole from a 64-bit `quic-varint` holds the sixty-two
-        // bits its encoding carries (docs/adr/0198 D5).
+        // A tag read whole off its field is a number of the bits a frame holds
+        // of it, and one its caller supplies is a byte.
         None => variant
             .tag_field
             .as_ref()
             .and_then(|id| m.fields.iter().find(|f| &f.id == id))
-            .filter(|carrier| carrier.varint_narrower_than_type())
-            .map_or_else(
-                || unsigned_bits(&ty).unwrap_or(64),
-                |_| QUIC_VARINT_MAX.count_ones(),
-            ),
+            .and_then(CodecField::held_bits)
+            .unwrap_or_else(|| unsigned_bits(&ty).unwrap_or(64)),
     };
     Some(UnknownTag {
         ty,
@@ -1948,6 +1943,31 @@ mod tests {
         assert!(unknown.admits(QUIC_VARINT_MAX));
         assert!(!unknown.admits(QUIC_VARINT_MAX + 1));
         assert!(analyse(&m, &mut NoImports).is_total(), "{:?}", kinds(&m));
+    }
+
+    /// A default arm of a tag read off a fixed field of fewer bits than its
+    /// type holds a tag of those bits: one past them would be written as the
+    /// tag its low bits are, another arm's among them.
+    #[test]
+    fn a_default_arm_of_a_tag_narrower_than_its_type_holds_its_bits() {
+        let m = model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t">
+                 <sce:import src="a.scxml" kind="codec" as="a"/>
+                 <datamodel>
+                 <sce:field id="kind" sce:type="uint16" sce:byte="0" sce:bit-size="8"/>
+                 <sce:variant tag="kind">
+                   <sce:arm value="1" type="a"/>
+                   <sce:default type="a"/>
+                 </sce:variant>
+               </datamodel></scxml>"#,
+        );
+        let unknown = unknown_tag(&m).expect("the variant has a default arm");
+        assert_eq!(unknown.ty, SceType::Uint16);
+        assert_eq!(unknown.bits, 8);
+        assert_eq!(unknown.max_below_type(), Some(0xff));
+        assert!(unknown.admits(0xff));
+        assert!(!unknown.admits(0x101));
     }
 
     #[test]
