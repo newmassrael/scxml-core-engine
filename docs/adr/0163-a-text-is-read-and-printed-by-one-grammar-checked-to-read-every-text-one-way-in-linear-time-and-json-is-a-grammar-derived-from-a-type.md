@@ -23,9 +23,9 @@
 - Amended by: ADR 0208 (2026-12-08, accepted, built on Rust): "Decided while building step 6", items 6 and 7. The
   binder of a text codec's type is printed once, in the codec's unit, with the entry point `read` a host calls; a
   lift's statement calls that `read` in a workspace the unit sizes, and the machine declares no binder.
-- Amended (2026-12-25, confirmed by the consumer who asked for it and approved for building by the owner after ADR 0238
-  and before ADR 0162's remaining steps; nothing of it is built): "Amendment (2026-12-25)", before "Sources". Beside
-  D11's raw place, a type for a JSON value of unknown shape that a document compares and reads one member of.
+- Amended (2026-12-25, confirmed by the consumer who asked for it, approved for building by the owner after ADR 0238 and
+  before ADR 0162's remaining steps, and built on Rust): "Amendment (2026-12-25)", before "Sources". Beside D11's raw
+  place, a type for a JSON value of unknown shape that a document compares and reads one member of.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A
@@ -1779,8 +1779,9 @@ only where the read succeeds, and of no heap, and what item 7 states of each sit
 ## Amendment (2026-12-25): a JSON value of unknown shape is a value of a type of its own, held as canonical text
 
 - Status: confirmed on every point by the consumer who asked for it, and approved for building by the owner on
-  2026-12-25, after ADR 0238 and before ADR 0162's remaining steps. Nothing of it is built, and no test or proof of it
-  has been run. What was confirmed is listed at its end.
+  2026-12-25, after ADR 0238 and before ADR 0162's remaining steps. Built on Rust, by the changes that end with this
+  line: "Where it is built, and what holds it" names each part and its test. Every other lane refuses the type by name
+  (A5), and no proof or model of it has been written or run. What was confirmed is listed at its end.
 - What was asked for: a field of an event whose value is a JSON object of a shape the document does not know, held
   within bounds the field states (in the case at hand 16384 bytes, a depth of 4 and 64 members); two values equal when
   they say the same thing, a number by its exact decimal value and an object without regard to the order of its members;
@@ -2153,6 +2154,26 @@ Where the sections above are silent, the change that builds the type decides, an
    proof harness of a seam: a lane other than Rust and C11 generates no seam, C11 and C++ make no call that waits, the
    model of a pull says that its completion does not carry the page, and the harness lends an empty one. The record's
    own type is refused there by name as any schema's is.
+
+### Where it is built, and what holds it
+
+| Part | Where | Held by |
+|---|---|---|
+| A1, the type, its bounds, its places | `sce-build/src/forge/value_type/json_object.rs`, `json_object_positions.rs`; the page of a pull in `forge/seam.rs` | `a_json_object_type_is_read_with_its_three_bounds.rs`, `a_pulled_change_holds_a_json_object.rs` |
+| A1, assigning | `forge/static_datamodel/json_object.rs` | `a_statechart_holds_a_json_object_of_no_schema.rs` |
+| A2, the text; A4, the reader | `sce_json_text::object`, held as `sce_forge_runtime::json_object::JsonObject`, whose one constructor from outside is `sce_rust_runtime::json_object::read` | the table `tests/json_text/json_object.json`, in the reader alone, with a heap and without (`a_json_object_is_held_as_its_one_canonical_text.rs`), and on every way in (`a_json_object_of_no_schema_is_read_one_way.rs`) |
+| A3, `member` | `forge/expr/json_object.rs` | its unit tests, and `static_json_object.json` |
+| A4, the depth of a field's own part | `event_payload/json_object.rs` of the Rust runtime | `a_value_too_deep_has_one_answer_on_a_delivery_and_on_a_lift`, `the_depth_of_a_value_is_that_of_its_own_part` |
+| A5, the lanes and readers that refuse | `forge/json_object_lanes.rs`, from the table `JSON_OBJECT_BACKENDS` | `every_lane_outside_the_table_refuses_a_json_object_by_name`, and one test for each reader |
+| A6, equality, the wire, a saved state | `forge/composed_lowering/rust.rs`, `saved_state/json_object.rs` | the scenarios `static_json_object.json` and `static_json_object_union.json`, `a_host_hands_a_machine_the_json_object_it_read.rs` |
+| A6, the journal and a pulled change | `record_cbor` of the Rust runtime | `a_json_object_of_a_journal_is_the_value_that_went_in.rs`, `an_object_spelled_another_way_is_the_version_the_stream_holds`, `a_page_holds_three_json_objects_of_sixteen_kibibytes` |
+| A8, the generated test | `sce-json-text` | 3000 values, each from a seed of its own, against exact fractions: `two_texts_are_one_canonical_text_exactly_when_they_say_one_value.rs` |
+
+The cost of A4 is counted and not timed. A read and the write of its text take at most 4 steps for each byte of the two
+together, a step being a byte looked at, compared or written, whatever the shape of the value; putting 4096 members of
+one object in order takes a sort's comparisons beside it, `K log K` of them. It does not recurse: what a level needs is
+in the workspace `D` sizes, and a value 100000 levels deep is read on a thread whose stack is 64 KiB. The size of the
+code on a device without a heap has not been measured.
 
 ### What was confirmed
 

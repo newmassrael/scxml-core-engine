@@ -20,7 +20,11 @@ that writes neither the type nor such a callable is read and generated as before
 - A Rust host meets a value as `sce_forge_runtime::json_object::JsonObject<B, D, K, S>` in a payload it raises or is
   handed, in the snapshot of a published variable and in a `<donedata>`. `as_str()` is its canonical text and
   `member(name)` one member's; `sce_rust_runtime::json_object::read` makes one of any text, or answers why not. Two are
-  equal when they say the same thing, whatever the bounds of each.
+  equal when they say the same thing, whatever the bounds of each. A method of the host (`<sce:action>`) is given none,
+  only the text of a member.
+- A saved state holds a variable of the type as the JSON object it is, and its shape names the three bounds by their
+  numbers, so a build that moves one has another shape, as for a text's bound. A `<sce:migration>` from the old shape to
+  the new needs no element for a bound that was raised, and is refused for one that was lowered.
 - A tool that reads the AST of a forge document meets an arm more of its two type definitions,
   `{"json_object": …, "depth": …, "members": …}` (`apis/forge-ast.v1.schema.json`), and one that reads a payload
   schema the keywords `x-sce-max-depth` and `x-sce-max-members` beside `{"type":"object"}`
