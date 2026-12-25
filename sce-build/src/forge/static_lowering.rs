@@ -17587,10 +17587,9 @@ fn saved_shape(model: &SCXMLModel, scope: &StaticScope) -> Option<SavedShape> {
         // whether a saved `null` may stand in it is the restoring build's to
         // judge, value by value.
         let shaped = var.value_type.as_ref().map(shape_type);
-        let ty = shaped.as_ref().map_or_else(
-            String::new,
-            crate::forge::model::AlgorithmValueType::as_attr,
-        );
+        let ty = shaped
+            .as_ref()
+            .map_or_else(String::new, json_object::shape_spelling);
         let bound = var
             .capacity()
             .map_or_else(|| "-".to_string(), |c| c.to_string());

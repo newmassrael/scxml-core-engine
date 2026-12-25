@@ -2908,5 +2908,13 @@ name = "a_statechart_holds_a_json_object_of_no_schema"
 path = "tests/a_statechart_holds_a_json_object_of_no_schema.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l rust` over a statechart whose journal holds a JSON
+# object of no schema (docs/adr/0163, "Amendment (2026-12-25)", A6), so it carries the
+# `cli` gate.
+[[test]]
+name = "a_json_object_of_a_journal_is_the_value_that_went_in"
+path = "tests/a_json_object_of_a_journal_is_the_value_that_went_in.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
