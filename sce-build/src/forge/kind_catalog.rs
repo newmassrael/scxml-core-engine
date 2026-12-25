@@ -965,7 +965,9 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 ),
             ],
             notes: &[
-                "the root's sce:configuration names an imported test configuration",
+                "the root's sce:configuration names an imported test configuration, and its \
+                 sce:description says in one sentence, to the person who picks the test \
+                 case, what it is to show",
                 "every backend generates it: a unit whose testCase() (Rust and Python: \
                  test_case(), Go: TestCase(), C11: <name>_test_case(), Swift: a member of an \
                  enum named by the document) is the entry the suite's runner reads",
@@ -1000,6 +1002,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "one <sce:execute test-case guard requires> per test case, in run order; \
                  guard is a delay in whole microseconds, requires a condition over the \
                  imported feature model",
+                "the root's sce:suite-version is the author's version of the suite, a text; \
+                 it may be left out",
                 "one <sce:module-parameter id type value> per module parameter: a scalar, \
                  string[N] or bytes[N] type and a literal default",
                 "every backend generates it: a unit whose suite() (Go: Suite(), C11: \

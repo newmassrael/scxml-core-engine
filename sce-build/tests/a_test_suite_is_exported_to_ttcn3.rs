@@ -2977,6 +2977,52 @@ fn a_guard_and_a_selection_are_written_as_the_suite_writes_them() {
     assert!(!export.behaviour_module.contains("modulepar"));
 }
 
+/// What a test case is to show and the version of a suite are words to a
+/// person (docs/adr/0247, D12): each is a comment of the export, on one line
+/// however its document wraps it, where a person who reads the test case or the
+/// module finds it.
+#[test]
+fn what_the_documents_say_to_a_person_is_a_comment_of_the_export() {
+    let dir = scratch();
+    write_report(dir.path());
+    let suite = write_suite(dir.path(), "report", false);
+    let said = |stem: &str, attribute: &str| {
+        let path = dir.path().join(format!("{stem}.scxml"));
+        let text = std::fs::read_to_string(&path).expect("the document");
+        let said = text.replacen(
+            &format!("name=\"{stem}\""),
+            &format!("name=\"{stem}\"{attribute}"),
+            1,
+        );
+        assert_ne!(said, text, "{stem} says its name");
+        write(dir.path(), stem, &said);
+    };
+    said(
+        "probe_case",
+        " sce:description=\"The device reports\n    the time it took.\"",
+    );
+    said("probe_suite", " sce:suite-version=\"1.4.0\"");
+    let export = exported(&suite);
+    assert_eq!(
+        definition(&export.test_cases, "probe_case"),
+        "testcase probe_case() runs on probe_tester system probe_configuration {
+  // The device reports the time it took.
+  map(mtc:sut, system:sut);
+  f_probe_tester();
+}"
+    );
+    assert!(
+        export.behaviour_module.starts_with(
+            "// The behaviour of the test suite probe_suite, version 1.4.0, exported from its
+// documents (docs/SCE_TEST_PROFILE.md, section 9.5).
+module probe_suite {
+"
+        ),
+        "{}",
+        export.behaviour_module
+    );
+}
+
 /// A feature's module parameter is a name the export makes in the module's
 /// scope: a module parameter the suite declares under that name is one
 /// identifier with it, and is refused where the suite writes it.

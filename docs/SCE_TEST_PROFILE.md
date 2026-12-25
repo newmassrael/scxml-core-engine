@@ -871,7 +871,9 @@ named by its unit name: it runs on the component type of its configuration's MTC
 configuration's system component type (-1 §26.1), its body applies each `<sce:map>` of the configuration whose
 component is `mtc`, in document order, and then calls the MTC's function, `f_<mtc>_in_<configuration>` where the
 MTC invokes a PTC and `f_<mtc>` otherwise. A map or a connect that names a PTC is not applied here: its creator
-applies it as it creates the PTC (E11).
+applies it as it creates the PTC (E11). What the test case is to show (§11.7) is a comment, the first line of its
+body, and the version of the suite (§11.8) stands in the comment at the module's head; neither is written where its
+document does not say it.
 
 **The control part (E15).** Each feature of the suite's feature model is `modulepar boolean PICS_<NAME>;` with no
 default (-1 §8.2.1), `<NAME>` the feature's name upper-cased with each hyphen an underscore, the spelling ADR 0057
@@ -1327,6 +1329,10 @@ not, since `JobCompleted` is on its `out` list and not on its `in` list.
 - A test case names its configuration. Its body is the MTC's statechart, and it `runs on` the MTC type with the
   configuration's system ports as its `system` (-1 §26.1).
 - Its name is the test case's name in the suite, in the test log and in the export.
+- `sce:description` says in one sentence what the test case is to show, its test purpose, to the person who picks it
+  (docs/adr/0247, D12). It may be left out, and one that says nothing is refused (`validation/empty-value`). It is
+  read with each run of white space as one space, so a description wrapped over lines is one sentence. No verdict and
+  no test log depends on it.
 
 ### 11.8 `test-suite`
 
@@ -1347,6 +1353,8 @@ The suite runs `completes_in_time` under a guard of ten seconds, in a world that
 `job_features.scxml`. It declares three module parameters, one of each form a module parameter's type takes (below):
 a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes[N]`.
 
+- `sce:suite-version` on the root is the author's version of the suite, a text a test manager shows and keeps with a
+  run (docs/adr/0247, D12). It may be left out, and one that says nothing is refused (`validation/empty-value`).
 - `<sce:execute>` lists one test case, in run order (P11). `guard` is its time limit (answer 4). `requires` is its
   selection, a feature condition over the imported `feature-model` in ADR 0057's grammar; an `<sce:execute>` is an
   `sce:` element, so the attribute is `requires` (ADR 0057 §3). The selection is the suite's, as TTCN-3 writes it in

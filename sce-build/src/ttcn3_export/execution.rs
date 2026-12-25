@@ -66,6 +66,9 @@ pub struct TestCaseView {
     pub maps: Vec<ConnectionView>,
     /// The MTC's function in the configuration, which it calls.
     pub function: String,
+    /// What the test case is to show, the document's words to a person, where
+    /// it has some.
+    pub description: Option<String>,
     pub source: Source,
 }
 
@@ -207,6 +210,7 @@ pub(super) fn execution(
             system: configuration.name.clone(),
             maps,
             function: function_name(configuration.mtc, configuration),
+            description: description_of(e.case),
             source: e.case.source("E14"),
         });
     }
@@ -282,6 +286,14 @@ pub(super) fn executed_case<'r>(
                 execute.test_case
             ))
         })
+}
+
+/// What the test case `case` is to show, as its document says it to a person.
+fn description_of(case: &Reached) -> Option<String> {
+    match &case.parsed.document {
+        ForgeDocument::TestCase(model) => model.description.clone(),
+        _ => None,
+    }
 }
 
 /// The configuration the test case `case` runs in, among `configurations`.

@@ -12907,6 +12907,11 @@ pub struct TestCaseModel {
     /// The root's `sce:configuration`: the alias of the imported
     /// `test-configuration`.
     pub configuration: String,
+    /// The root's `sce:description`: the test purpose, one sentence on what
+    /// the test case is to show, for the person who picks it
+    /// (docs/adr/0247, D12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Post-preprocessor source position of the root element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
@@ -12918,6 +12923,10 @@ pub struct TestCaseModel {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestSuiteModel {
     pub name: String,
+    /// The root's `sce:suite-version`: the author's version of the suite
+    /// (docs/adr/0247, D12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The alias of the one imported `feature-model` the selections are
     /// over, when the suite imports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

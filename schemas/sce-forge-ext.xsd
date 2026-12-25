@@ -609,16 +609,20 @@
   <!-- docs/SCE_TEST_PROFILE.md §11 — the test profile's attributes on W3C
        elements. Each is read only where its document is of the kind that
        takes it, and refused as unread anywhere else
-       (`validation/sce-attribute-unread`): `sce:configuration` on the root
-       of a `test-case`; `sce:receive`, `sce:timeout`, `sce:test-template`
-       and `sce:template-args` on a `<transition>` of a `test-component`, the
-       last two on its `<send>` too; `sce:value-redirect` on a receive
-       `<transition>` of a `test-component` (`v := path, ...`, TTCN-3's
-       `-> value`); `sce:module-parameter` on a `<data>` of a
-       `test-component`. Names are strings here: which import, port, timer,
-       variable or field each names is the parser's and the import check's
-       rule. -->
+       (`validation/sce-attribute-unread`): `sce:configuration` and
+       `sce:description`, what the test case is to show, on the root of a
+       `test-case`; `sce:suite-version`, its author's version of it, on the
+       root of a `test-suite` (docs/adr/0247, D12); `sce:receive`,
+       `sce:timeout`, `sce:test-template` and `sce:template-args` on a
+       `<transition>` of a `test-component`, the last two on its `<send>` too;
+       `sce:value-redirect` on a receive `<transition>` of a `test-component`
+       (`v := path, ...`, TTCN-3's `-> value`); `sce:module-parameter` on a
+       `<data>` of a `test-component`. Names are strings here: which import,
+       port, timer, variable or field each names is the parser's and the
+       import check's rule. -->
   <xs:attribute name="configuration" type="xs:string"/>
+  <xs:attribute name="description" type="xs:string"/>
+  <xs:attribute name="suite-version" type="xs:string"/>
   <xs:attribute name="receive" type="xs:string"/>
   <xs:attribute name="timeout" type="xs:string"/>
   <xs:attribute name="test-template" type="xs:string"/>

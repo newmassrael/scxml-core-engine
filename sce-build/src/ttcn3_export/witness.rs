@@ -701,6 +701,7 @@ mod tests {
                 system: "sys".to_string(),
                 maps: Vec::new(),
                 function: "f_c".to_string(),
+                description: None,
                 source: source("E14", "/s/t1.scxml", "scxml", Some(1)),
             }],
             control: ControlView {

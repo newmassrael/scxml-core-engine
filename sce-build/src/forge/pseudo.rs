@@ -3671,7 +3671,7 @@ fn render_test_configuration(m: &TestConfigurationModel) -> Vec<Node> {
     out.nodes
 }
 
-/// A test case (§11.7): its configuration.
+/// A test case (§11.7): its configuration, and what it is to show.
 fn render_test_case(m: &TestCaseModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3682,12 +3682,16 @@ fn render_test_case(m: &TestCaseModel) -> Vec<Node> {
             text(&m.configuration)
         )),
     ]);
+    if let Some(description) = &m.description {
+        out.nested(|out| out.line(&format!("description {}", text(description))));
+    }
     out.nodes
 }
 
-/// A test suite (§11.8): its feature model, its module parameters, its test
-/// cases in run order, each with its guard and its selection, and each codec
-/// message type it binds to a consumer's module (docs/adr/0102, section 1.3).
+/// A test suite (§11.8): its version, its feature model, its module parameters,
+/// its test cases in run order, each with its guard and its selection, and
+/// each codec message type it binds to a consumer's module (docs/adr/0102,
+/// section 1.3).
 fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -3695,6 +3699,9 @@ fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
         Part::Text(text(&m.name).into_owned()),
     ]);
     out.nested(|out| {
+        if let Some(version) = &m.version {
+            out.line(&format!("suite-version {}", text(version)));
+        }
         if let Some(features) = &m.features {
             out.line(&format!("features {}", text(features)));
         }

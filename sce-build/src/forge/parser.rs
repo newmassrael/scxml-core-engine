@@ -2447,6 +2447,35 @@ fn required_name(
     Ok(value)
 }
 
+/// The text a document says to a person in the optional attribute `attr` of
+/// `element`, `written` as the document writes it: each run of white space one
+/// space, so an attribute wrapped over lines says one sentence. None where it
+/// is not written, and refused where it is blank: a document with nothing to
+/// say leaves the attribute out (docs/adr/0247, D12).
+fn text_for_a_person(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    written: Option<String>,
+) -> Result<Option<String>, Located<ForgeError>> {
+    let Some(written) = written else {
+        return Ok(None);
+    };
+    let text = written.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::EmptyValue {
+                element: element.to_string(),
+                attr: attr.to_string(),
+            },
+        ));
+    }
+    Ok(Some(text))
+}
+
 /// A type the test profile reads in the type grammar of an event schema's
 /// fields (docs/SCE_TEST_PROFILE.md §11.4), every bound in it stated. A map
 /// or a set is refused at any depth, as a wire position refuses one: a test's
@@ -3497,7 +3526,8 @@ fn parse_test_configuration(
 }
 
 /// Read a `sce:kind="test-case"` document (docs/SCE_TEST_PROFILE.md §11.7):
-/// the root's `sce:configuration`, an imported test configuration.
+/// the root's `sce:configuration`, an imported test configuration, and its
+/// `sce:description`, what the test case is to show.
 fn parse_test_case(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -3532,15 +3562,24 @@ fn parse_test_case(
             },
         ));
     }
+    let description = text_for_a_person(
+        root,
+        doc,
+        root_element,
+        "sce:description",
+        sce_attr(root, "description"),
+    )?;
     Ok(TestCaseModel {
         name: label.identifier.to_string(),
         configuration,
+        description,
         source_location: forge_source_location_of(root, doc),
     })
 }
 
 /// Read a `sce:kind="test-suite"` document (docs/SCE_TEST_PROFILE.md §11.8):
-/// its module parameters and its `<sce:execute>` children in run order.
+/// its version, its module parameters and its `<sce:execute>` children in run
+/// order.
 ///
 /// Held here: at most one imported feature model; each module parameter
 /// declared once, of a scalar, `string[N]` or `bytes[N]` type, its default a
@@ -3557,6 +3596,13 @@ fn parse_test_suite(
     let kind = ForgeKind::TestSuite;
     let doc = label.diagnostic_label;
     refuse_profile_datamodel(root, label, kind)?;
+    let version = text_for_a_person(
+        root,
+        doc,
+        "<scxml sce:kind=\"test-suite\">",
+        "sce:suite-version",
+        sce_attr(root, "suite-version"),
+    )?;
 
     // At most one feature model (§11.8). Read without the ledger: the
     // imports were taken by `parse_imports`.
@@ -3733,6 +3779,7 @@ fn parse_test_suite(
 
     Ok(TestSuiteModel {
         name: label.identifier.to_string(),
+        version,
         features,
         module_parameters,
         executes,
@@ -23941,6 +23988,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     // see `forge::model::ForgeField::default_covers`.
     "default-covers",
     "default-endian",
+    // What a `test-case` is to show, on its root, in one sentence for the
+    // person who picks it (docs/adr/0247, D12; `parse_test_case`).
+    "description",
     "direction",
     "dma-burst-align",
     // A tensor graph's input or output: its TOSA data type, and its static shape
@@ -24060,6 +24110,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "source",
     "strict-variants",
     "subfunc",
+    // The author's version of a `test-suite`, on its root (docs/adr/0247, D12;
+    // `parse_test_suite`).
+    "suite-version",
     // The text a content-line codec writes and reads for an enum variant
     // (docs/adr/0015).
     "text",

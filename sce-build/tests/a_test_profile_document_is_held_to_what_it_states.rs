@@ -288,6 +288,59 @@ fn a_test_case_and_a_suite_read_as_what_they_name() {
     );
 }
 
+/// docs/adr/0247, D12: a test case says in one sentence what it is to show and a
+/// suite says its author's version of it, each a text for a person: read with
+/// its runs of white space as one space each, and none where it is not written.
+#[test]
+fn a_test_case_and_a_suite_read_what_they_say_to_a_person() {
+    let case = |attributes: &str| {
+        let text = read(&fixture("completes_in_time.scxml")).replace(
+            "sce:configuration=\"TesterAndHelper\"",
+            &format!("sce:configuration=\"TesterAndHelper\"{attributes}"),
+        );
+        let parsed = parse_forge_with_imports(&text, label("completes_in_time.scxml"))
+            .expect("the test case parses")
+            .expect("a forge document");
+        let page = sce_build::forge::pseudo::render(&parsed.document).expect("the page renders");
+        let ForgeDocument::TestCase(case) = parsed.document else {
+            panic!("a test case");
+        };
+        (case.description, page)
+    };
+    let (description, page) = case(
+        "\n       sce:description=\"A job is reported complete\n                        within \
+         the limit.\"",
+    );
+    assert_eq!(
+        description.as_deref(),
+        Some("A job is reported complete within the limit.")
+    );
+    assert!(
+        page.contains("\n  description A job is reported complete within the limit.\n"),
+        "{page}"
+    );
+    assert_eq!(case("").0, None);
+
+    let suite = |attributes: &str| {
+        let text = read(&fixture("job_suite.scxml")).replace(
+            "name=\"job_suite\"",
+            &format!("name=\"job_suite\"{attributes}"),
+        );
+        let parsed = parse_forge_with_imports(&text, label("job_suite.scxml"))
+            .expect("the suite parses")
+            .expect("a forge document");
+        let page = sce_build::forge::pseudo::render(&parsed.document).expect("the page renders");
+        let ForgeDocument::TestSuite(suite) = parsed.document else {
+            panic!("a suite");
+        };
+        (suite.version, page)
+    };
+    let (version, page) = suite(" sce:suite-version=\"1.4.0\"");
+    assert_eq!(version.as_deref(), Some("1.4.0"));
+    assert!(page.contains("\n  suite-version 1.4.0\n"), "{page}");
+    assert_eq!(suite("").0, None);
+}
+
 /// Every refusal of what one document of the profile states alone, by the
 /// fixture that breaks it: its code, and the value the record names as
 /// `actual` where the rule names one. A refusal of how many children an
@@ -547,7 +600,17 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         DiagnosticCode::ValidationInvalidAttribute,
         Some("TesterAlone"),
     ),
+    (
+        "refused_case_description_empty.scxml",
+        DiagnosticCode::ValidationEmptyValue,
+        None,
+    ),
     // §11.8: the suite.
+    (
+        "refused_suite_version_empty.scxml",
+        DiagnosticCode::ValidationEmptyValue,
+        None,
+    ),
     (
         "refused_suite_guard_no_unit.scxml",
         DiagnosticCode::TestProfileDuration,

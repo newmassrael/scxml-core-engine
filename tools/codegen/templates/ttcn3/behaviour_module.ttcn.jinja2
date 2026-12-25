@@ -1,13 +1,14 @@
 {#- The behaviour module of a test suite (docs/SCE_TEST_PROFILE.md §9.2 E2
-    to E16, §9.5): it imports the types module whole, and each consumer
-    module the suite binds a codec message type to once, in the order of
-    their names (E16, docs/adr/0102, section 1.4), then holds the port
-    types, the templates, the module parameters (the suite's, then its
+    to E16, §9.5): its head names the suite and its author's version of it,
+    where the suite says one; it imports the types module whole, and each
+    consumer module the suite binds a codec message type to once, in the
+    order of their names (E16, docs/adr/0102, section 1.4), then holds the
+    port types, the templates, the module parameters (the suite's, then its
     features'), the component types (the test components', then the system
     component types), the functions, the test cases and the control part, in
     that order, each definition the text its own template wrote. `module` is
     the view `ttcn3_export` renders it from. -#}
-// The behaviour of the test suite {{ module.name }}, exported from its
+// The behaviour of the test suite {{ module.name }}{% if module.version %}, version {{ module.version }}{% endif %}, exported from its
 // documents (docs/SCE_TEST_PROFILE.md, section 9.5).
 module {{ module.name }} {
 

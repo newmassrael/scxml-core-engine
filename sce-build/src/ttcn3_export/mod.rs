@@ -160,6 +160,8 @@ pub enum ExportError {
 #[derive(Serialize)]
 struct BehaviourModuleView<'a> {
     name: &'a str,
+    /// The author's version of the suite, where its document says one.
+    version: Option<&'a str>,
     types_module: String,
     /// The consumer modules the suite binds codec message types to, each
     /// imported once after the types module, in the order of their names
@@ -443,6 +445,7 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
         "module",
         &BehaviourModuleView {
             name: &name,
+            version: suite.version.as_deref(),
             types_module: format!("{name}_Types"),
             consumer_modules: &consumer_modules,
             port_types: texts(&port_types).collect(),

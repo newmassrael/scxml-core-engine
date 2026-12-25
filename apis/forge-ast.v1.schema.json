@@ -5585,6 +5585,13 @@
               "description": "The root's `sce:configuration`: the alias of the imported `test-configuration`.",
               "type": "string"
             },
+            "description": {
+              "description": "The root's `sce:description`: the test purpose, one sentence on what the test case is to show, for the person who picks it (docs/adr/0247, D12).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "enum": [
                 "test-case"
@@ -5663,6 +5670,13 @@
                 }
               ],
               "description": "Post-preprocessor source position of the root element."
+            },
+            "version": {
+              "description": "The root's `sce:suite-version`: the author's version of the suite (docs/adr/0247, D12).",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

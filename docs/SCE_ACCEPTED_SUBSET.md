@@ -955,7 +955,9 @@ The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `<data sce:direction="in">` with no `expr`, and exactly one matcher of the §11.4
 table), `test-configuration` (`<sce:mtc>`, `<sce:ptc>`, `<sce:system-port>`,
 `<sce:map>`, `<sce:connect>` of two `<sce:endpoint>`), `test-case` (a root
-`sce:configuration`) and `test-suite` (`<sce:module-parameter id type value>` and
+`sce:configuration`, and `sce:description`, what the test case is to show, where it has
+one) and `test-suite` (a root `sce:suite-version`, the author's version of the suite,
+where it has one, `<sce:module-parameter id type value>` and
 `<sce:execute test-case guard requires>`). `test-component` is a `sce-static`
 statechart, read by the statechart parser, that takes the profile's `<sce:test-port>`,
 `<sce:test-timer>`, `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`,
