@@ -5,6 +5,10 @@
   wraps; designed under the owner's rule: the most long-term correct structure, textbook in its foundations, cost
   ignored
 - Date: 2026-10-29
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A3), built on Rust: the vocabulary gains `member`, its twenty-third
+  name, which section 4's rule reserves as it does the others (`validation/duplicate-id` for an import alias or an
+  `<sce:helper>` spelled so). It reads one member of a JSON object of no schema, a value only a `sce-static`
+  statechart holds, so no other expression has an operand for it.
 - Scope: the forge expression language (`sce-build/src/forge/expr.rs`: a new node, its parse, typing and refusals);
   the interval analysis (`forge::int_ranges`); the build-time fold (`forge::const_fold`); the lowering on the seven
   generated backends and the Interpreter's ECMAScript; a row per backend in each forge runtime

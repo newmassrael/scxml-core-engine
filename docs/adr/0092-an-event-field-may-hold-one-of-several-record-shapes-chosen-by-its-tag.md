@@ -69,6 +69,10 @@
 - Amended by: ADR 0164 (2026-11-29), section 1.1 items 1 and 3: a union may be a member of an inductive document, its
   cases' records members of the same document, and a union that holds itself through them is the recursion that record
   admits; across documents it stays `validation/cross-kind-circular-dependency`.
+- Amended by: ADR 0163 ("Amendment (2026-12-25)", A1 and A5): the census of section 12 item 7 names
+  `json_object[B, depth D, members K]` among the constructors not every lane holds, Rust alone at first, with the
+  decision that lands the others. The record of a union's case may hold one, where the union stands as such a record
+  may; a union that is a member of an inductive document, or that a member's field names, may not.
 - Amended (2026-12-14): a value of any closed enum an algorithm holds is narrowed by its tests as a union's tag is, so
   section 6.1 item 4's end no path reaches is the enum's and not the union's ("Amendment (2026-12-14): an enum value
   is narrowed as a tag is").
