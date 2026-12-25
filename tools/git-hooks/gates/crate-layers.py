@@ -28,4 +28,15 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
+    "not_at_submission":
+        "it reads every Rust source of the generator, 45 MB in 8 to 11 s, where a "
+        "gate asked at submission may take 5",
+    # Its unit reads the sources, and its self-test writes a small crate into a
+    # directory of tempfile's ("The gates that run beside others on a machine" in
+    # gate_registry.py).
+    "beside_others": {
+        "tools/crate-layers/crate_layers.py":
+            "it opens the sources to read them, and the small crate its self-test "
+            "reads is written into a directory of tempfile's, which it alone has",
+    },
 }
