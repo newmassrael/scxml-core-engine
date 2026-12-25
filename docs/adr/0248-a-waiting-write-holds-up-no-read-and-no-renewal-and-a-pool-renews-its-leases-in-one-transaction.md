@@ -179,9 +179,10 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
   each answer back to the session that still holds the fence it was asked for. A session whose lease was released or
   granted again in between keeps what it has now: the answer was about a lease it no longer holds, and a refusal of one
   it gave up is told as no loss.
-- **One pass at a time.** The lock of a lease kept two calls of `renew_leases` from renewing it at two moments and
-  taking the answers in the other order, which would leave its clock ahead of the store's or behind it. With the locks
-  let go, a second call waits for the first and then finds nothing due.
+- **One pass at a time.** The lock of a lease kept two calls of `renew_leases` from having two renewals of it out at
+  once. The store sets a lease's end from the moment it is given, so the earlier of two that comes to it last brings the
+  end back to before what the holder was told. With the locks let go, a second call waits for the first and then finds
+  nothing due.
 - **A failure is told once** for the transaction, not once for each session, and ends the pass: the transaction after it
   would wait for the store as long again. What was not renewed is still due, and the next pass asks for it.
 
@@ -202,7 +203,7 @@ stores of the crate and the sealed wrapper implement it, held to the kit.
 | Check | What moves |
 |---|---|
 | `CheckpointWrite.tla`, `Renew(p, j)` | Nothing for D3 itself: a transaction of renewals is `Renew(p, j)` for each of its keys with no other step between, and one that failed is no step, so each state it leaves is one the model reaches. |
-| `CheckpointWrite.tla`, a renewal kept and not told | To add: a step that moves `until` and leaves the holder's `due`. The model moves both at once, which a commit of unknown outcome does not, for one lease today as for many. `TakenWhenDue` should hold as it stands, since a taker waits for `until`, which is then the later. |
+| `KeyLease.tla`, a renewal between its asking and its answer | Added, a module of its own. `CheckpointWrite` renews in one step, and by the holder it moves no end there: its clocks count two moments and its lease lasts one. Here a renewal waits, is kept and told later, or kept and not told, and the lease may be given up and granted again meanwhile. What a holder counts ends no later than what the store records, for as long as a renewal counts from the moment read before it was asked, one that failed moves nothing, an answer is of the fence asked for, and one is out at a time. A run without each of the four breaks it. It is what an answer without a write rests on as well (ADR 0238, item 18). |
 | `SessionPool.tla` | Added for D2: a run that ends with inputs left in its inbox, after it applied one. `Wait` was the only end of a run with its session in memory, and asks that nothing is left it may take. The model reaches no state it did not reach before. `Settled` and `StopEnds` hold, since each run takes an input first (the part `TakeFirst`); a run that may end before it did breaks both. |
 | `EventJournal.tla` | Nothing. A renewal is no step of it, and D1 makes a page of the journal one read of one commit, which its reader's step already is. |
 | Verus, `rules/lease.rs` | Nothing: `renewal` judges each item, and its contract stands. |

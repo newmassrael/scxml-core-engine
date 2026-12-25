@@ -3428,6 +3428,48 @@
       ]
     },
     {
+      "module": "KeyLease",
+      "decision": "docs/adr/0248",
+      "parts": {
+        "FromAsked": "TRUE",
+        "FailureMovesNothing": "TRUE",
+        "OfTheFenceAsked": "TRUE",
+        "OneAtATime": "TRUE"
+      },
+      "no_progress": "it is of who may count on a lease and until when, which is safety alone: a store may fail every renewal, and the lease ends then, as it should; that a request is served by the process that takes the key next is what CheckpointWrite's Ends says",
+      "runs": [
+        {
+          "config": "KeyLease.cfg",
+          "expect": "holds",
+          "states": 60246
+        },
+        {
+          "config": "KeyLease_without_from_asked.cfg",
+          "expect": "violates",
+          "invariant": "NotLonger",
+          "without": "FromAsked"
+        },
+        {
+          "config": "KeyLease_without_failure_moves_nothing.cfg",
+          "expect": "violates",
+          "property": "TakenWhenDue",
+          "without": "FailureMovesNothing"
+        },
+        {
+          "config": "KeyLease_without_of_the_fence_asked.cfg",
+          "expect": "violates",
+          "property": "LostWhenOver",
+          "without": "OfTheFenceAsked"
+        },
+        {
+          "config": "KeyLease_without_one_at_a_time.cfg",
+          "expect": "violates",
+          "invariant": "NotLonger",
+          "without": "OneAtATime"
+        }
+      ]
+    },
+    {
       "module": "OrderService",
       "decision": "SCE_MESH.md section 10.6",
       "abstract": true,
