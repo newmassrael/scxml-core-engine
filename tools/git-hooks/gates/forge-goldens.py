@@ -52,11 +52,10 @@
                     "suite, rust-workspace-tests.yml, which gate "
                     "`workspace-tests` mirrors; this gate is that test "
                     "alone, which the landing queue judges",
-    # Not measured as a gate. The action's run in the landing queue's derive,
-    # 374 s of every landing that reached the generator (bx.toml `[land]`),
-    # is the same test with `UPDATE_GOLDEN` set; the build of the Kotlin jar
-    # before it is not in the figure. Its first run reads it.
-    "cost_s": 374,
+    # 490.4 s, its unit in the landing of 2026-12-25, in a target directory of
+    # its own: the Kotlin jar, the compile of the generator's library, its
+    # program and the test, and the test.
+    "cost_s": 490,
     "judged_over_ceiling": "the owner has the landing judge the goldens "
                            "(docs/adr/0196, the amendment of 2026-12-23): a "
                            "golden the generator no longer writes lands red "

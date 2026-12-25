@@ -606,6 +606,8 @@ COST_MEASURED: dict[str, str] = {
     # 641s, one run of the gate's unit through bx on eight cores, in a target
     # directory of its own and with its reads followed (see its entry).
     "workspace-compiles": "2026-12-25",
+    # 490.4s, its unit in the landing of that day (see its entry).
+    "forge-goldens": "2026-12-25",
 }
 
 # Exactly how many slugs are absent from COST_MEASURED. Not an upper bound
@@ -712,7 +714,9 @@ COST_MEASURED: dict[str, str] = {
 # and no timing of its script. Its first run reads it.
 # 53 -> 52 on 2026-12-24, the way back: the cost of `formal-parse` was read from
 # the landing queue's own runs of it.
-UNMEASURED_COST_CEILING = 52
+# 52 -> 51 on 2026-12-25, the way back again: the cost of `forge-goldens` was read
+# from the landing queue's own run of it.
+UNMEASURED_COST_CEILING = 51
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
