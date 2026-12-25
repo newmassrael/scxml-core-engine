@@ -8,7 +8,9 @@
 //! transition its template compared the event with the enum members the
 //! analyzer listed for a single literal descriptor, matched the event's name
 //! against any other descriptor at run time, and took an eventless transition
-//! for the null event alone. The rows replace that comparison. For every
+//! for the null event alone. The rows replace that comparison, made with the
+//! generator's own descriptor match and held here to the runtime's, of every
+//! name and every descriptor a document writes. For every
 //! document the generator accepts, as the Rust backend lowers it, every
 //! written transition and every member of its event enum, the null event among
 //! them, the rows say a member enables a transition exactly when that
@@ -159,6 +161,16 @@ fn holds(name: &str, model: &SCXMLModel, tables: &DocumentTables, seen: &mut See
                 transition.event,
                 events.get(member).copied().unwrap_or("the null event")
             );
+            if member < events.len() && !transition.event.is_empty() {
+                assert_eq!(
+                    row_says,
+                    matches_event_descriptor(&names[member], &transition.event),
+                    "{name}: state `{id}`, transition {index_in_source} (event `{}`), event `{}`: \
+                     the rows and the runtime's descriptor match disagree",
+                    transition.event,
+                    names[member]
+                );
+            }
             seen.enabling_pairs += usize::from(row_says);
         }
     }

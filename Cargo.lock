@@ -4037,6 +4037,7 @@ dependencies = [
  "rustix",
  "sce-codegen-build",
  "sce-decimal",
+ "sce-json-text",
  "sce-rust-crypto",
  "sce-rust-lua",
  "sce-rust-regexp",

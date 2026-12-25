@@ -43,23 +43,11 @@ pub enum Value {
     Object(Vec<(String, Value)>),
 }
 
-/// The most containers a JSON text nests that any runtime reads: an object or an
-/// array that would stand in `MAX_DEPTH` others is refused as it opens
-/// ([`JsonError::TooDeep`]). RFC 8259 (section 9) lets a reader set the limit.
-///
-/// It is one number on every runtime, since a state one saves another reads and
-/// a delivery one refuses every other refuses, and 64 because a C11 machine
-/// writes and reads its state with one bit of a `uint64_t` for each container
-/// it stands in (`SCE_JSON_MAX_DEPTH`, `sce/saved_json.h`). The shared cases
-/// at the bound and one past it (tests/json_text/payload_refusal.json) hold
-/// each runtime to it.
-///
-/// The generator reads it by this name: a type a document declares whose value
-/// would stand past it where a machine reads one back, in a delivery or in a
-/// saved state, is refused when the document is read, so no machine is built
-/// whose values this reader refuses for their type
-/// (`sce_build::forge::value_type`).
-pub const MAX_DEPTH: usize = 64;
+/// The most containers a JSON text nests that any runtime reads
+/// ([`sce_json_text::MAX_DEPTH`], which says why it is one number and why this
+/// one): an object or an array that would stand in `MAX_DEPTH` others is
+/// refused as it opens ([`JsonError::TooDeep`]).
+pub const MAX_DEPTH: usize = sce_json_text::MAX_DEPTH;
 
 impl Value {
     /// How many containers the value nests: 0 for a value that is none, 1 for

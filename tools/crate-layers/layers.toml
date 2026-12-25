@@ -510,3 +510,32 @@ modules = [
     "ffi",
     "formal::allowlist",
 ]
+
+# The other crates of this repository the sources name. `by` says which crates may link one: those that need it for what
+# they are for, so that a change of it leaves the rest compiled. One with no `by` is a leaf that any crate may link.
+[[linked]]
+name = "sce_codegen_build"
+by = ["build"]
+
+[[linked]]
+name = "sce_decimal"
+
+[[linked]]
+name = "sce_json_text"
+
+[[linked]]
+name = "sce_rust_crypto"
+by = ["formal"]
+
+[[linked]]
+name = "sce_rust_regexp"
+
+[[linked]]
+name = "sce_rust_runtime"
+by = ["ttcn3", "formal"]
+
+[[linked]]
+name = "sce_tensor_graph_reference"
+
+[[linked]]
+name = "sce_view_reference"

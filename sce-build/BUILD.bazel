@@ -98,6 +98,7 @@ rust_library(
         ":build_script",
         "//backends/rust/crypto:sce_rust_crypto",
         "//backends/rust/decimal:sce_decimal",
+        "//backends/rust/json-text:sce_json_text",
         "//backends/rust/regexp:sce_rust_regexp",
         "//backends/rust/runtime:sce_rust_runtime",
         "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",

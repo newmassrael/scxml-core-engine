@@ -1362,8 +1362,9 @@ for a full buffer.
    is one refusal on every runtime. `tests/json_text/payload_refusal.json` holds each reader to it.
 3. **Untyped data past it is no JSON** to any runtime, and `_event.data` is the text, its white space normalized, as for
    any other text that is no JSON. `tests/ecmascript/event_data_readings.json` holds each script engine to it.
-4. **The number has one name.** `sce_rust_runtime::json::MAX_DEPTH` is it; the generator reads that constant
-   (`forge::json_depth::MAX_DEPTH`) and judges types by it. Every other runtime names its own
+4. **The number has one name.** `sce_json_text::MAX_DEPTH` is it, in the leaf crate both sides link: the Rust
+   runtime's reader refuses by it (`sce_rust_runtime::json::MAX_DEPTH`), and the generator judges types by it
+   (`forge::json_depth::MAX_DEPTH`) without linking a runtime for a number. Every other runtime names its own
    (`Json.MAX_DEPTH`, `jsonMaxDepth`, `JSONMaxDepth`, `JSON_MAX_DEPTH`, `JsonText::MAX_DEPTH`, `SCE_JSON_MAX_DEPTH`,
    `JSON._MAX_DEPTH` of the shared Lua), held to it by the cases at the bound and one past it.
 

@@ -37,6 +37,9 @@ TEST_ONLY = re.compile(r"cfg\((all\()?(\w*[^)]*,)?test[,)]")
 CLOSED_BY = {"(": ")", "[": "]", "{": "}"}
 CLOSES = set(CLOSED_BY.values())
 QUALIFIERS = {"pub", "async", "unsafe", "extern", "default", "const"}
+# The words an expression or a type may stand after. A `::` behind any other word goes on with that word's path.
+BEFORE_A_PATH = {"as", "break", "dyn", "else", "for", "if", "impl", "in", "match", "mut", "ref", "return", "where",
+                 "while", "yield"}
 # What a literal is read as: its text names nothing.
 LITERAL = '""'
 
@@ -434,7 +437,15 @@ class Source:
                 if not self.test:
                     self.reached.setdefault(words[i + 1], []).append((module, self.starts[i + 1]))
                 i += 2
-            elif is_ident(word) and words[i - 1] != "::" and words[i + 1:i + 2] == ["::"]:
+            elif word == "::" and is_ident(words[i + 1]) and self._begins(i):
+                path, k = [word, words[i + 1]], i + 2
+                while words[k] == "::" and is_ident(words[k + 1]):
+                    path.append(words[k + 1])
+                    k += 2
+                self._refer(module, item, "path", path, self.starts[i])
+                i = k
+            elif (is_ident(word) and word not in BEFORE_A_PATH and words[i - 1] != "::"
+                  and words[i + 1:i + 2] == ["::"]):
                 path, k = [word], i + 1
                 while words[k] == "::" and is_ident(words[k + 1]):
                     path.append(words[k + 1])
@@ -444,6 +455,13 @@ class Source:
                 i = k
             else:
                 i += 1
+
+    def _begins(self, i):
+        """Whether the `::` at i begins a path, one that starts at a crate, and does not go on with the one before.
+
+        Behind a `>` it is read as going on, as in `Vec::<u8>::new`."""
+        before = self.words[i - 1]
+        return before in BEFORE_A_PATH or not (is_ident(before) or before == ">")
 
     def _attributed(self, i, end):
         """The index after what an attribute inside a body is on: a statement, a field, an arm or a block."""

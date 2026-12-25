@@ -153,10 +153,14 @@ the program that writes the record says which program it is. The run-time digest
 embedded in the binary and stays with them.
 
 The same holds for the crates the generator links. The part of the crate below `formal` and `ttcn3` needs
-`sce-rust-runtime`, and through it four more crates of the runtime, for one call: `document_tables` asks the runtime
-whether an event matches a descriptor, a question `event_descriptor` of the same crate answers. Of the 174 commits, 53
-touch those five crates and 26 of them touch nothing else the core is compiled from. That one line is why they would go
-on recompiling the core: with it the first cut's share over the 400 commits is 0.89, without it 0.76.
+`sce-rust-runtime`, and through it four more crates of the runtime, for two answers: `document_tables` asks the runtime
+whether an event matches a descriptor, a question `event_descriptor` of the same crate answers, and `json_depth` reads
+the depth to which a JSON text is read, a number. Of the 174 commits, 53 touch those five crates and 26 of them touch
+nothing else the core is compiled from. Those two lines are why they would go on recompiling the core: with them the
+first cut's share over the 400 commits is 0.89, without them 0.76. What the core goes on linking are leaves. One of
+them, the reference evaluator of a view, brings `sce-portable-bytes`, which changes with the collections of the Rust
+runtime: it costs the first cut one hundredth of the share over the last 200 landings and over the last 1,000 commits,
+which the table of D6 counts.
 
 ### D6. The order
 
@@ -175,17 +179,17 @@ time of a build from nothing on 8 cores, and the largest crate, which is what on
 | After | Last 60 landings | Last 200 | Last 400 commits | Last 1,000 | Cold build | Largest crate |
 |---|---|---|---|---|---|---|
 | today | 1.00 | 1.00 | 1.00 | 1.00 | 250 s | 14.0 MB |
-| 1 | 0.94 | 0.90 | 0.76 | 0.73 | 205 s | 11.5 MB |
+| 1 | 0.94 | 0.91 | 0.76 | 0.74 | 205 s | 11.5 MB |
 | 2 | 0.84 | 0.84 | 0.62 | 0.59 | 140 s | 7.1 MB |
-| 3 | 0.74 | 0.78 | 0.55 | 0.51 | 110 s | 1.9 MB |
+| 3 | 0.74 | 0.78 | 0.55 | 0.52 | 110 s | 1.9 MB |
 
 - **A landing** gains least. It stacks many changes, and most stacks touch a low layer: half the landings still
   recompile three quarters or more after the third cut. Landing 1 takes 6 per cent off what a mean landing recompiles:
   about 45 of the crate's 770 CPU s, because 42 of the 45 landings change something the core is compiled from and
   rebuild it as today. Landing 2 takes 16 per cent and landing 3 takes 26, about 200 CPU s. That is no cure of the
   landing queue: a landing runs the gates it ran before, and none is left out for the cut (see Gates below).
-- **A single commit** gains more. Of the 451 that recompile the crate among the last 1,000, 142 recompile a third of
-  the code or less after landing 1 and 238 after landing 2; landing 3 leaves that count and makes the rest cheaper.
+- **A single commit** gains more. Of the 451 that recompile the crate among the last 1,000, 139 recompile a third of
+  the code or less after landing 1 and 235 after landing 2; landing 3 leaves that count and makes the rest cheaper.
 - **Memory.** The peak of one compiler falls with the largest crate, about 0.7 GB per MB on today's figures: 8 GB after
   landing 1, 5 GB after 2, under 2 GB after 3. The peak of a machine building everything falls far less, because the
   crates of one step compile at once: 13.8, 12.7 and 9.8 MB of code live at a time against 14.0. A machine that cannot
@@ -256,7 +260,8 @@ its line.
 | `formal::document_model::events_with_data`, asked by the seven renderers, `link_coupling` and `forge::generator` (twice) | 10 | A new module of the core, `forge::held_kinds`, holds the kinds of value a model holds and which type of a document is of one: `Held`, `Width`, `Unheld`, `held`, the words TLA+ keeps, the payload of each event and `events_with_data`, out of `formal/document_model.rs` and `formal/static_terms.rs`, which import them back at their old paths. How TLA+ writes a value of a kind (its type, its predicate, its first value) stays in `formal`, as the trait `TlaForm` |
 | four `DEFAULT_*` bounds of `formal::seam_model`, read by `forge/generator/seam_sim_world.rs` | 4 | They move to `forge::seam`, whose world they bound |
 | `ttcn3_export::names::unit_name`, one line over `filters::to_snake_case` | 1 | Moves to `forge::generator::test_template_walk`, its user below; `names` re-exports it |
-| `sce_rust_runtime` in `document_tables.rs` 489 | 1 | `event_descriptor::attribute_matches`, which reduces a descriptor by the same rule. The runtime's matcher was called so that the table is decided by the function the engine decides by; the test `a_transitions_enabling_events_are_the_rows_its_event_enum_numbers` already holds the table to that function, and a second one holds the two functions equal over the descriptors of the suite |
+| `sce_rust_runtime` in `document_tables.rs` 489 | 1 | `event_descriptor::attribute_matches`, which reduces a descriptor by the same rule. The runtime's matcher was called so that the table is decided by the function the engine decides by; two tests hold the two functions equal: `a_transitions_enabling_events_are_the_rows_its_event_enum_numbers` over every descriptor and event of the suite's documents, and `a_build_and_a_rust_machine_match_a_descriptor_alike` over every spelling the clause gives |
+| `sce_rust_runtime` in `forge/json_depth.rs` 37, which came with the bound on a JSON text's depth | 1 | `sce_json_text::MAX_DEPTH`: the number moves to the leaf crate that holds the JSON text, which the runtime links already, and both sides read it there. No second number is held to the first by a test |
 | `seam_contract_module_file` of `lib.rs`, which returns a type of `formal` (the map already places it there) | 1 function | The function moves to `formal`; the facade re-exports it at its old path |
 | Tests: 30 places of `formal_golden_entries` in `forge/diagnostic.rs`; 7 that compare a stamp | 37 | The table moves to a test of `sce-build` (D4); the seven stamp a text of their own |
 
@@ -284,7 +289,8 @@ read `generator_witness.rs`, whose lists gain `sce-build/facade`, `sce-build/cra
    document says that a library user writes `record.written_by(sce_build::GENERATOR_SOURCE_DIGEST)`. The wire does not
    change by a byte.
 2. The kinds a model holds, the seam bounds and `unit_name` move below their users.
-3. `document_tables` asks the crate's own matcher.
+3. `document_tables` asks the crate's own matcher and `json_depth` reads its number from `sce-json-text`; `layers.toml`
+   lets `ttcn3` and `formal` alone link the runtime.
 4. The golden table of `formal` moves to a test of `sce-build`. `layers.toml` closes `build`, `formal` and `ttcn3`.
 5. The 280 names are opened, the three helpers put behind `test-support`, and `SCE_BUILD_DIR` introduced.
 6. The cut: four manifests, the roots of three crates, the facade, the build scripts, a `BUILD.bazel` beside each
@@ -326,6 +332,9 @@ resolves every path, import and `impl` to the item it names, and holds them to `
 
 - a crate marked `closed` is named by nothing below it, in code or in a unit test. `diagram` is closed today;
 - a module belongs to a crate, and an entry names a module that exists, so a new module is placed when it is written;
+- a crate of the repository beside `sce-build` that a source names is declared, with the crates that may link it where
+  not every one may: `sce-rust-runtime` is linked by `ttcn3` and `formal`, and a line of the core that names it is
+  refused. A unit test may name any, as a `[dev-dependencies]` line lets it;
 - the back references into crates not yet closed are counted and refuse nothing, so a branch in flight is held to what
   is done and not to what is planned.
 

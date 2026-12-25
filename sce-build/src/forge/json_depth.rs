@@ -32,9 +32,10 @@ use crate::forge::model::{ForgeDocument, ForgeKind, ParsedForge};
 use crate::forge::value_type::{container_depth, saved_depth, TypeScope, ValueType};
 use crate::model::SCXMLModel;
 
-/// The most containers a JSON text nests that a runtime reads: the runtime's own
-/// number, read here by its name and written once.
-pub const MAX_DEPTH: u32 = sce_rust_runtime::json::MAX_DEPTH as u32;
+/// The most containers a JSON text nests that a runtime reads: the number the
+/// Rust runtime's reader refuses by, written once beside the text it bounds
+/// ([`sce_json_text::MAX_DEPTH`]).
+pub const MAX_DEPTH: u32 = sce_json_text::MAX_DEPTH as u32;
 
 /// The containers a variable stands in below the root of a saved state: the
 /// session's object and its `variables`.

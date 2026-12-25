@@ -945,10 +945,10 @@ A JSON text is read to 64 containers, one inside another, by every reader of
 every runtime, and refused as the next one opens (docs/adr/0087, "Amendment
 (2026-12-25)"). The reader holds the bound, so no caller checks for it and no
 value deeper than it exists to be dropped, copied or written by recursion. The
-number is `sce_rust_runtime::json::MAX_DEPTH`, which the generator reads
-(`forge::json_depth`) to refuse a type whose values nest past it; each other
-runtime names its own, and the shared cases at the bound and one past it hold
-them to one:
+number is `sce_json_text::MAX_DEPTH`, which the Rust runtime's reader refuses
+by (`json::MAX_DEPTH`) and the generator reads too (`forge::json_depth`), to
+refuse a type whose values nest past it; each other runtime names its own, and
+the shared cases at the bound and one past it hold them to one:
 
 | Engine | Bound | Reader |
 |--------|-------|--------|

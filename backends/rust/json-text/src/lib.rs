@@ -17,6 +17,10 @@
 //!   docs/adr/0163, D9; `tests/json_text/float32_text.json`): `0.1` is `0.1`, where the binary64
 //!   that holds the same value is `0.10000000149011612`.
 //!
+//! # Depth
+//!
+//! Every reader of JSON text SCE has, on every engine, reads it to one depth ([`MAX_DEPTH`]).
+//!
 //! # Sinks
 //!
 //! A writer hands its text to a [`Sink`] in pieces, each a whole UTF-8 text, and stops at the
@@ -47,3 +51,21 @@ mod text;
 pub use number::{write_f32, write_f64};
 pub use sink::{Full, Measure, Sink, SliceSink};
 pub use text::{write_escaped, write_quoted};
+
+/// The most containers a JSON text nests that any runtime reads: an object or an array that would
+/// stand in `MAX_DEPTH` others is refused as it opens (docs/adr/0087, "Amendment (2026-12-25)").
+/// RFC 8259 (section 9) lets a reader set the limit.
+///
+/// It is one number on every runtime, since a state one saves another reads and a delivery one
+/// refuses every other refuses, and 64 because a C11 machine writes and reads its state with one
+/// bit of a `uint64_t` for each container it stands in (`SCE_JSON_MAX_DEPTH`,
+/// `sce/saved_json.h`). The shared cases at the bound and one past it
+/// (`tests/json_text/payload_refusal.json`) hold each runtime to it.
+///
+/// Written here once for the Rust crates: the runtime's reader refuses by it
+/// (`sce_rust_runtime::json::MAX_DEPTH`), and the generator refuses a type whose value would stand
+/// past it where a machine reads one back, in a delivery or in a saved state, so no machine is
+/// built whose values that reader refuses for their type (`sce_build::forge::json_depth`). The
+/// generator links no runtime for the number, which this crate, beside the text it bounds, gives
+/// both.
+pub const MAX_DEPTH: usize = 64;

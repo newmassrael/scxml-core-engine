@@ -48,6 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
+use crate::event_descriptor;
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::{HistoryInfo, SCXMLModel, State};
 
@@ -446,12 +447,15 @@ impl DocumentTables {
     /// it numbers them, the null event numbered after the last.
     ///
     /// The events a written transition answers are asked of every name in
-    /// `events` with the runtime's own descriptor match
-    /// (`sce_rust_runtime::helpers::event_matching::matches_event_descriptor`),
-    /// the function a machine that matched descriptors at run time called on
-    /// the same names. So the lists are made from the set the machine numbers,
-    /// whatever was added to the model's events after its analysis, and a
-    /// build and a run cannot disagree about a name.
+    /// `events` with the one descriptor match of this crate
+    /// ([`event_descriptor::attribute_matches`]), whatever was added to the
+    /// model's events after its analysis, so the lists are made from the set
+    /// the machine numbers. A build and a run cannot disagree about a name:
+    /// the function a machine matches descriptors with at run time
+    /// (`sce_rust_runtime::helpers::event_matching::matches_event_descriptor`)
+    /// answers as these lists do, of each name and each descriptor the
+    /// documents of this repository write
+    /// (`a_transitions_enabling_events_are_the_rows_its_event_enum_numbers`).
     ///
     /// `model` is the model these tables were built from
     /// ([`DocumentTables::of`]); its written transitions are read by the rows'
@@ -486,9 +490,9 @@ impl DocumentTables {
             } else {
                 (0..null)
                     .filter(|&event| {
-                        sce_rust_runtime::helpers::event_matching::matches_event_descriptor(
-                            events[usize::from(event)],
+                        event_descriptor::attribute_matches(
                             &transition.event,
+                            events[usize::from(event)],
                         )
                     })
                     .collect()

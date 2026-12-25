@@ -11,6 +11,9 @@ A crate marked `closed` is one nothing below may name any more. A back reference
 a unit test of a crate below that names a crate above cannot stay where it is once they are two crates. The crates not
 yet closed are counted and refuse nothing, so a branch in flight is held to what is done and not to what is planned.
 
+A crate of this repository beside sce-build that a source names is declared too (`linked`), with the crates that may link
+it (`by`) where not every one may: a crate is compiled again when one it links changes, and so is all that is above it.
+
     crate_layers.py                     the check
     crate_layers.py --report            the size of each crate and what is left in the way
     crate_layers.py --into CRATE...     every back reference into the crates named, with its file and line
@@ -34,6 +37,10 @@ from rust_modules import Crate, Unreadable  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 
 
+# How the crates of this repository are named in Rust, sce-build's own among them.
+BESIDE = "sce_"
+
+
 def spelled(path, item=None):
     return "::".join(("crate",) + tuple(path) + ((item,) if item else ()))
 
@@ -44,7 +51,7 @@ class Layers:
     def __init__(self, text):
         declared = tomllib.loads(text)
         self.root = declared["root"]
-        self.step, self.closed, self.place = {}, set(), {}
+        self.step, self.closed, self.place, self.links = {}, set(), {}, {}
         for crate in declared["crate"]:
             name = crate["name"]
             if name in self.step:
@@ -57,6 +64,14 @@ class Layers:
                 if path in self.place:
                     raise ValueError(f"`{entry}` is placed in `{self.place[path]}` and in `{name}`")
                 self.place[path] = name
+        for linked in declared.get("linked", []):
+            name, by = linked["name"], linked.get("by")
+            if name in self.links:
+                raise ValueError(f"the linked crate `{name}` is declared twice")
+            unknown = [crate for crate in by or [] if crate not in self.step]
+            if unknown:
+                raise ValueError(f"`{name}` is linked by `{unknown[0]}`, which is no crate of this file")
+            self.links[name] = by
 
     def of(self, module, item=None):
         """The crate of an item, or of the module when no entry names the item, or None when nothing places it.
@@ -115,9 +130,36 @@ def back_references(crate, layers):
         yield Site(source, reference, target, below, above)
 
 
+def link_faults(crate, layers):
+    """What the sources name of the other crates of the repository and the file does not let them, and the reverse.
+
+    A unit test may name any: a `[dev-dependencies]` line links nothing to the crate itself."""
+    named = set()
+    for source in crate.sources:
+        for reference in source.references:
+            path = reference.path[1:] if reference.path[0] == "::" else reference.path
+            if not path or not path[0].startswith(BESIDE) or crate.resolve(reference.module, reference.path) is not None:
+                continue
+            named.add(path[0])
+            below = layers.of(reference.module, reference.item)
+            if reference.test or below is None:
+                continue
+            said = (f"{source.path}:{source.line(reference.at)}: {spelled(reference.module, reference.item)} ({below}) "
+                    f"names {'::'.join(path)}")
+            if path[0] not in layers.links:
+                yield (f"{said}, a crate layers.toml does not declare: add a `[[linked]]` entry that says which crates "
+                       "may link it")
+            elif layers.links[path[0]] is not None and below not in layers.links[path[0]]:
+                yield (f"{said}, which only {' and '.join(f'`{by}`' for by in layers.links[path[0]])} may link: a "
+                       f"change of it would compile `{below}` again, and all that is above. Ask a crate below for what "
+                       "is needed, or let the crate above hand it down")
+    for name in sorted(set(layers.links) - named):
+        yield f"the linked crate `{name}` is named by no source of {layers.root}: take the entry out"
+
+
 def check(crate, layers):
     """(the faults, the back references that remain where the order is not closed)."""
-    faults, open_sites = list(layers.faults(crate)), []
+    faults, open_sites = list(layers.faults(crate)) + list(link_faults(crate, layers)), []
     for site in back_references(crate, layers):
         if site.above in layers.closed:
             faults.append(f"{site}. `{site.above}` is closed: nothing below may name it. Move what is named to the crate "
@@ -265,8 +307,9 @@ CASES = {
         fn by_import() { use crate::high::{deep::{self, Grouped}, Renamed as R}; deep::through(); R::new(); }
         fn by_root() { crate::Way::open(); }
         fn by_macro() { println!("{}", crate::high::IN_MACRO); }
+        fn links() { sce_far::called(Vec::<u8>::new() as ::sce_far::Rooted); }
         #[cfg(test)]
-        mod tests { use crate::high::Tested; }
+        mod tests { use crate::high::Tested; fn uses() { sce_far::tested(); } }
     """,
     "high/mod.rs": """
         pub mod deep;
@@ -279,6 +322,7 @@ CASES = {
         impl From<Door> for crate::low::Free { fn from(_: Door) -> Self { crate::low::Free } }
         fn allowed(kept: &crate::low::Kept) -> u8 { kept.hidden(); kept.shown(); kept.shut }
         fn deeper() -> crate::low::inner::Deep { crate::low::inner::Deep }
+        fn links() { sce_far::called_from_above(); }
         #[cfg(test)]
         mod tests { fn uses() { crate::low::probe(); } }
     """,
@@ -301,6 +345,8 @@ modules = ["high"]
 name = "beside"
 step = 2
 modules = ["beside", "crate"]
+[[linked]]
+name = "sce_far"
 """
 
 
@@ -339,6 +385,15 @@ def self_test():
         assert not remain, [str(s) for s in remain]
         refused, remain = check(crate, Layers(CASE_LAYERS.replace("closed = true", "closed = false")))
         assert not refused and remain, refused
+        # Another crate of the repository is named by the crates its entry lets, by any where it says none, and by a
+        # test of every crate; one no entry declares, and an entry nothing names, are refused.
+        assert not list(link_faults(crate, layers)), list(link_faults(crate, layers))
+        above = Layers(CASE_LAYERS.replace('"sce_far"', '"sce_far"\nby = ["high"]'))
+        said = sorted(f.split(": ", 1)[1].split(", ")[0] for f in link_faults(crate, above))
+        assert said == ["crate::low::links (low) names sce_far::Rooted",
+                        "crate::low::links (low) names sce_far::called"], said
+        said = " ".join(link_faults(crate, Layers(CASE_LAYERS.replace("sce_far", "sce_gone"))))
+        assert said.count("does not declare") == 3 and "`sce_gone` is named by no source" in said, said
         # An entry of a module that is gone, and a module no entry places.
         said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))
         assert "`gone` is placed" in said and "`placed` is placed in no crate" in said, said

@@ -41,6 +41,10 @@ roxmltree = "0.20"
 # processor and the macrostep report are nothing this crate reads. No cycle
 # forms, since the runtime depends on nothing of this crate.
 sce-rust-runtime = { path = "../backends/rust/runtime", default-features = false, features = ["std"] }
+# The JSON text every engine writes and reads (docs/adr/0163, D13): the build reads the depth a
+# runtime reads one to from it (`MAX_DEPTH`, docs/adr/0087) and refuses a type whose value stands
+# past it (`forge::json_depth`). A leaf that depends on nothing, so the number needs no runtime.
+sce-json-text = { path = "../backends/rust/json-text" }
 # The proved arithmetic of decimals (docs/adr/0162, D3, D6, D12): the build computes the
 # type of a decimal operation's result from its operands' extremes with the arithmetic a
 # machine runs (`forge::decimal_result`), so there is no second arithmetic.
