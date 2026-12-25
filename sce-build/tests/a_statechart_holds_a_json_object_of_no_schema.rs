@@ -398,6 +398,44 @@ fn what_crosses_as_text_alone_carries_no_object() {
     }
 }
 
+/// A3: a guard that compares a member's text with a literal no member's text can be is
+/// refused where the document is read, naming the literal that was meant, under `===`
+/// and `!==` alike and on either side; one that compares it with a canonical text is
+/// read. Red if the document is read and the guard never holds.
+#[test]
+fn a_guard_compares_a_member_with_a_canonical_text() {
+    let guarded = |cond: &str| {
+        let act = format!(
+            r#"<if cond="{}"><assign location="count" expr="1"/></if>"#,
+            cond.replace('"', "&quot;")
+        );
+        chart("sce-static", "", &act, "")
+    };
+    for (written, meant) in [
+        ("'1.0'", "'1'"),
+        (r#"'{"b":1,"a":2}'"#, r#"'{"a":2,"b":1}'"#),
+        ("'open'", r#"'"open"'"#),
+        ("''", r#"'""'"#),
+    ] {
+        for cond in [
+            format!("member(_event.data.extra, 'x') === {written}"),
+            format!("{written} !== member(_event.data.extra, 'x')"),
+        ] {
+            refused(
+                &cond,
+                &["check"],
+                &guarded(&cond),
+                &[],
+                "expression/type-mismatch",
+                &[&format!("where the canonical text `{meant}` is expected")],
+            );
+        }
+        let cond = format!("member(_event.data.extra, 'x') === {meant}");
+        let (ok, out) = run(&["check", "-l", "rust"], &guarded(&cond), &[item()], &[]);
+        assert!(ok, "{cond} is read:\n{out}");
+    }
+}
+
 /// A1: a method of the machine's host takes no object, whether the argument reads one
 /// or a variable that may hold none, and each is refused as what it is; it takes the
 /// text of a member. Red if the refusal says the argument has no type, as it does of

@@ -15,11 +15,17 @@
 //! - an optional one is tested against `null`, and its `.value` read where a
 //!   test proves it present.
 //!
+//! The text of a member is compared with a string literal as any optional text is,
+//! and a literal no member's text can be is refused where it is written
+//! ([`reject_texts_of_no_member`]).
+//!
 //! It is taken whole only by the statement that holds the expression, into a
 //! place whose three bounds it fits.
 
 use super::*;
+use crate::filters::ecmascript_string_literal;
 use crate::forge::value_type::ValueType;
+use sce_json_text::object::{member, HeapRoom, Refusal as NotRead};
 
 /// The name the vocabulary reads one member of a JSON object of no schema by
 /// (A3): `member(v, 'name')`, the vocabulary's whatever the document declares,
@@ -85,6 +91,163 @@ pub(super) fn judge_member_read(
         observed,
     }
     .at(name.span.clone()))
+}
+
+/// What a side of a comparison may be: a value one of its `??` or of its
+/// conditionals gives, or the side itself.
+enum Given<'e> {
+    /// The text of a member, or no value.
+    Member,
+    /// The text of a string literal, and where the document writes it.
+    Literal {
+        text: &'e str,
+        at: &'e Option<std::ops::Range<usize>>,
+    },
+    /// No value.
+    Null,
+    /// A value the document does not tell.
+    Untold,
+}
+
+/// Each value `side` may be, in the order written, into `found`.
+fn given_by<'e>(side: &'e TypedExpr, found: &mut Vec<Given<'e>>) {
+    let given = match &side.kind {
+        ExprKind::Binary {
+            op: BinOp::Coalesce,
+            left: first,
+            right: second,
+        }
+        | ExprKind::Conditional {
+            consequent: first,
+            alternate: second,
+            ..
+        } => {
+            given_by(first, found);
+            given_by(second, found);
+            return;
+        }
+        ExprKind::StringLit { value } => Given::Literal {
+            text: value,
+            at: &side.span,
+        },
+        ExprKind::NullLit => Given::Null,
+        ExprKind::Call { callee, .. } if is_member_read(callee) => Given::Member,
+        ExprKind::Call { .. }
+        | ExprKind::NumberLit(_)
+        | ExprKind::BytesLit { .. }
+        | ExprKind::BoolLit(_)
+        | ExprKind::Ident(_)
+        | ExprKind::Raw(_)
+        | ExprKind::Binary { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::Member { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::BytesView { .. }
+        | ExprKind::Checked { .. }
+        | ExprKind::Total { .. } => Given::Untold,
+    };
+    found.push(given);
+}
+
+/// Refuse a string literal that `===` or `!==` compares with the text of a member
+/// and that no member's text can be, since that text is canonical (A3): the
+/// comparison would never hold, as one of `null` with a value that is never absent
+/// would not, and is refused by the same code. The refusal names the literal that
+/// was meant.
+///
+/// It is refused on either side, and where a `??` or a branch of a conditional
+/// gives it. One the other side may be without a member's text, by a default it
+/// writes itself (`(member(v, 'due') ?? 'none') === 'none'`) or by a value the
+/// document does not tell, is left alone, since that comparison can hold.
+pub(super) fn reject_texts_of_no_member(expr: &TypedExpr, source: &str) -> Result<(), Refusal> {
+    if let ExprKind::Binary {
+        op: BinOp::StrictEq | BinOp::StrictNeq,
+        left,
+        right,
+    } = &expr.kind
+    {
+        let (mut on_left, mut on_right) = (Vec::new(), Vec::new());
+        given_by(left, &mut on_left);
+        given_by(right, &mut on_right);
+        for (side, other) in [(&on_left, &on_right), (&on_right, &on_left)] {
+            if !other.iter().any(|given| matches!(given, Given::Member)) {
+                continue;
+            }
+            for given in side {
+                let Given::Literal { text, at } = given else {
+                    continue;
+                };
+                let may_be_it = other.iter().any(|given| match given {
+                    Given::Member | Given::Null => false,
+                    Given::Literal { text: beside, .. } => beside == text,
+                    Given::Untold => true,
+                });
+                if !may_be_it {
+                    judge_text(text, at, source)?;
+                }
+            }
+        }
+    }
+    expr.children()
+        .into_iter()
+        .try_for_each(|child| reject_texts_of_no_member(child, source))
+}
+
+/// Refuse `text`, a string literal the document writes `at`, where it is the
+/// canonical text of no JSON value. The message names the literal of the one it
+/// spells another way, or, where it is no JSON text, of the string it is.
+fn judge_text(
+    text: &str,
+    at: &Option<std::ops::Range<usize>>,
+    source: &str,
+) -> Result<(), Refusal> {
+    let (why, meant) = match canonical(text) {
+        Ok(held) if held == text => return Ok(()),
+        Ok(held) => ("another spelling of a JSON value".to_string(), Some(held)),
+        Err(NotRead::NotJson) => ("no JSON text".to_string(), canonical(&quoted(text)).ok()),
+        Err(refused) => (format!("a JSON text that {refused}"), None),
+    };
+    let written = ecmascript_string_literal(text);
+    Err(ExprError::TypeMismatch {
+        expected: match meant {
+            Some(meant) => format!("the canonical text `{}`", ecmascript_string_literal(&meant)),
+            None => "the canonical text of a JSON value".to_string(),
+        },
+        got: format!("`{written}`, {why} and so the text of no member,"),
+        observed: at
+            .clone()
+            .and_then(|span| source.get(span))
+            .map(str::to_string),
+    }
+    .at(at.clone()))
+}
+
+/// The canonical text of the JSON value `text` says, or why it says none a member
+/// holds: the text a machine reads of a member `text` is the value of, by the one
+/// reader of the type, which every machine reads one by, at bounds no literal of a
+/// document reaches.
+fn canonical(text: &str) -> Result<String, NotRead> {
+    const ANY: usize = usize::MAX;
+    let object = format!("{{\"\":{text}}}");
+    let mut room = HeapRoom::new(&object, ANY, ANY, ANY);
+    let mut held = String::new();
+    room.room()
+        .read(&object)?
+        .write(&mut held)
+        .unwrap_or_else(|never| match never {});
+    match member(&held, "") {
+        // A text that goes on past its value (`1,"b":2`) gives the object more
+        // than the one member.
+        Some(value) if held.len() == value.len() + "{\"\":}".len() => Ok(value.to_string()),
+        Some(_) | None => Err(NotRead::NotJson),
+    }
+}
+
+/// The JSON string of `text`, written as every JSON text of SCE is.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    sce_json_text::write_quoted(&mut out, text).unwrap_or_else(|never| match never {});
+    out
 }
 
 /// Whether `ty` is a JSON object of no schema, or an optional one.
@@ -289,6 +452,117 @@ mod tests {
             computed.contains("with the name `due`, which is no string literal"),
             "{computed}"
         );
+    }
+
+    /// A3: a literal no member's text can be is refused on either side of either
+    /// comparison, and where a default or a branch gives it, naming the literal that
+    /// was meant. Red if a comparison that never holds is read.
+    #[test]
+    fn a_literal_that_is_no_canonical_text_is_refused() {
+        for (text, written, meant) in [
+            // Another spelling of a number, and of a value with white space.
+            ("member(extra, 'n') === '1.0'", "'1.0'", "'1'"),
+            ("member(extra, 'n') !== '1e2'", "'1e2'", "'100'"),
+            ("'1.0' === member(extra, 'n')", "'1.0'", "'1'"),
+            ("'1.0' !== member(extra, 'n')", "'1.0'", "'1'"),
+            ("member(extra, 'n') === ' 1'", "' 1'", "'1'"),
+            // Members in another order.
+            (
+                r#"member(extra, 'at') === '{"b":1,"a":2}'"#,
+                r#"'{"b":1,"a":2}'"#,
+                r#"'{"a":2,"b":1}'"#,
+            ),
+            // An unquoted word, and the empty string.
+            ("member(extra, 'state') === 'open'", "'open'", r#"'"open"'"#),
+            ("member(extra, 'state') === ''", "''", r#"'""'"#),
+            // What starts as a JSON value and goes on past it.
+            (
+                r#"member(extra, 'n') === '1,"b":2'"#,
+                r#"'1,"b":2'"#,
+                r#"'"1,\\"b\\":2"'"#,
+            ),
+            // One a default or a branch gives.
+            (
+                "member(extra, 'state') === (count > 0 ? '\"open\"' : 'closed')",
+                "'closed'",
+                r#"'"closed"'"#,
+            ),
+            (
+                "(member(extra, 'state') ?? '\"closed\"') === 'open'",
+                "'open'",
+                r#"'"open"'"#,
+            ),
+            (
+                "member(extra, 'state') === (member(small, 'state') ?? 'open')",
+                "'open'",
+                r#"'"open"'"#,
+            ),
+            // Inside a larger expression.
+            (
+                "count > 0 && member(extra, 'state') === 'open'",
+                "'open'",
+                r#"'"open"'"#,
+            ),
+        ] {
+            let refused = resolve(text, &scope()).expect_err(text);
+            let ExprError::TypeMismatch {
+                expected, observed, ..
+            } = &refused.error
+            else {
+                panic!("{text}: {refused:?}");
+            };
+            assert_eq!(*expected, format!("the canonical text `{meant}`"), "{text}");
+            assert_eq!(observed.as_deref(), Some(written), "{text}");
+        }
+    }
+
+    /// A3: a JSON text of a value no object holds has no canonical text to name, and
+    /// the refusal says why.
+    #[test]
+    fn a_literal_of_a_value_no_object_holds_says_why() {
+        for (text, why) in [
+            (
+                "member(extra, 'n') === '1e9999999999'",
+                "a JSON text that holds a number whose exponent is past 999999999 either way",
+            ),
+            (
+                r#"member(extra, 's') === '"\\u0000"'"#,
+                "a JSON text that holds a text with U+0000",
+            ),
+        ] {
+            let refused = resolve(text, &scope()).expect_err(text).error.to_string();
+            assert!(refused.contains(why), "{text}: {refused}");
+            assert!(
+                refused.contains("where the canonical text of a JSON value is expected"),
+                "{text}: {refused}"
+            );
+        }
+    }
+
+    /// A3: a canonical literal is compared, and so is one the other side can be
+    /// without a member's text. Red if a comparison that can hold is refused.
+    #[test]
+    fn a_comparison_that_can_hold_is_read() {
+        for text in [
+            "member(extra, 'n') === '1'",
+            "'100' !== member(extra, 'n')",
+            r#"member(extra, 'at') === '{"a":2,"b":1}'"#,
+            r#"member(extra, 'state') === '"open"'"#,
+            r#"member(extra, 'state') === '""'"#,
+            "member(extra, 'state') === 'null'",
+            "member(extra, 'state') === 'true'",
+            // A variable, whose value nobody knows.
+            "member(extra, 'state') === due",
+            "(member(extra, 'state') ?? due) === 'open'",
+            // A default of the document's own.
+            "(member(extra, 'state') ?? 'none') === 'none'",
+            // No member's text.
+            "due === 'open'",
+        ] {
+            if let Err(refused) = resolve(text, &scope()) {
+                panic!("{text}: {refused:?}");
+            }
+        }
     }
 
     /// A6: two objects are compared by their texts, whatever the bounds of each

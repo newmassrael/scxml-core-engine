@@ -17,6 +17,10 @@ that writes neither the type nor such a callable is read and generated as before
 - `member` is a name of the expression vocabulary, its twenty-third (section 3.4.1), so an import alias or an
   `<sce:helper>` named `member` is refused where it is declared as `validation/duplicate-id`: rename it. A value named
   `member`, a variable, a field or a parameter, stays what it was.
+- A member's text is compared with a string literal as the canonical text it is, a string with its quotes: write
+  `member(v, 'state') === '"open"'`, and `=== '1'` for a number, however the source spells it. A literal that is the
+  canonical text of no JSON value (`'open'`, `'1.0'`, `''`, the members of an object in another order) is refused as
+  `expression/type-mismatch`, whose message names the one that was meant.
 - A Rust host meets a value as `sce_forge_runtime::json_object::JsonObject<B, D, K, S>` in a payload it raises or is
   handed, in the snapshot of a published variable and in a `<donedata>`. `as_str()` is its canonical text and
   `member(name)` one member's; `sce_rust_runtime::json_object::read` makes one of any text, or answers why not. Two are

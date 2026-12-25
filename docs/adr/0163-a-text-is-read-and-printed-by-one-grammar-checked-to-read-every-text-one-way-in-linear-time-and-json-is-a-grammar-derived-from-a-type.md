@@ -1898,7 +1898,9 @@ the canonical text of the member of that name at the first level of the value. I
 
 The three stay apart because the text of a JSON string has its quotes: the string "null" reads as `"null"`, six
 characters. Since the text is canonical, comparing it with a literal compares values: `member(v, 'state') === '"done"'`,
-and `member(v, 'count') === '5'` for `5`, `5.0` and `5e0` alike.
+and `member(v, 'count') === '5'` for `5`, `5.0` and `5e0` alike. A literal that is the canonical text of no JSON value
+(`'done'`, `'5.0'`) equals no member's text, so such a comparison would never hold, and the document is refused (item 4
+of "Decided while building it").
 
 ```xml
 <data id="due" sce:type="optional&lt;string[due_text=64]&gt;" expr="null"/>
@@ -2137,8 +2139,14 @@ Where the sections above are silent, the change that builds the type decides, an
    takes the text of a member, assigned to a variable first.
 4. **`member`** (A3) with a name that is no string literal is `expression/unsupported-construct`, and of a value that is
    no object `expression/type-mismatch`, an `optional` one among them, whose `value` is read where it is proven
-   present. A literal that is no canonical text
-   (`member(v, 'n') === '1.0'`) equals no member, and nothing warns of it.
+   present. A comparison by `===` or `!==` with a string literal that is no canonical text never holds, and the likeliest
+   way to write one is the likeliest mistake, `member(v, 'state') === 'open'` where `'"open"'` was meant. It is refused
+   where the document is read, as `expression/type-mismatch`, the code of the other comparison that never holds (`null`
+   with a value that is never absent), on either side, and where a `??` or a branch of a conditional gives the literal.
+   The message names the canonical spelling of a JSON text (`'1'` for `'1.0'`) and the quoted one of any other
+   (`'"open"'` for `'open'`). A comparison the other side can meet without a member's text is left alone: with a
+   variable, whose value nobody knows, and with a default the document writes itself
+   (`(member(v, 'due') ?? 'none') === 'none'`).
 5. **A value stands whole** in an `<assign>`, a `<param>` and a `<content expr>` that names one, and in no branch of a
    conditional or `??`, whose two bounds would need a type of their own. A send holds it as `ScriptValue::Json`, its own
    text, and never as a string.
@@ -2162,7 +2170,7 @@ Where the sections above are silent, the change that builds the type decides, an
 | A1, the type, its bounds, its places | `sce-build/src/forge/value_type/json_object.rs`, `json_object_positions.rs`; the page of a pull in `forge/seam.rs` | `a_json_object_type_is_read_with_its_three_bounds.rs`, `a_pulled_change_holds_a_json_object.rs` |
 | A1, assigning | `forge/static_datamodel/json_object.rs` | `a_statechart_holds_a_json_object_of_no_schema.rs` |
 | A2, the text; A4, the reader | `sce_json_text::object`, held as `sce_forge_runtime::json_object::JsonObject`, whose one constructor from outside is `sce_rust_runtime::json_object::read` | the table `tests/json_text/json_object.json`, in the reader alone, with a heap and without (`a_json_object_is_held_as_its_one_canonical_text.rs`), and on every way in (`a_json_object_of_no_schema_is_read_one_way.rs`) |
-| A3, `member` | `forge/expr/json_object.rs` | its unit tests, and `static_json_object.json` |
+| A3, `member` | `forge/expr/json_object.rs` | its unit tests, `a_guard_compares_a_member_with_a_canonical_text`, and `static_json_object.json` |
 | A4, the depth of a field's own part | `event_payload/json_object.rs` of the Rust runtime | `a_value_too_deep_has_one_answer_on_a_delivery_and_on_a_lift`, `the_depth_of_a_value_is_that_of_its_own_part` |
 | A5, the lanes and readers that refuse | `forge/json_object_lanes.rs`, from the table `JSON_OBJECT_BACKENDS` | `every_lane_outside_the_table_refuses_a_json_object_by_name`, and one test for each reader |
 | A6, equality, the wire, a saved state | `forge/composed_lowering/rust.rs`, `saved_state/json_object.rs` | the scenarios `static_json_object.json` and `static_json_object_union.json`, `a_host_hands_a_machine_the_json_object_it_read.rs` |

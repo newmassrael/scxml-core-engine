@@ -1874,6 +1874,7 @@ fn resolve_names(
     reject_optional_misuse(ast, &ctx.proven, source)?;
     reject_unproven_union_reads(ast, ctx, &ctx.proven, source)?;
     reject_call_argument_mismatches(ast, ctx, source)?;
+    json_object::reject_texts_of_no_member(ast, source)?;
     reject_ill_typed_total_operations(ast, source)?;
     reject_union_arguments(ast, ctx, source)?;
     reject_list_arguments(ast, ctx, source)?;
