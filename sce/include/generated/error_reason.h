@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
+// source-hash: 45e33b4ba8c4d86f3bbdd5008851278047c03ad2425719904549bcea99a0083f
 // source: error_reason.scxml
 // SCE-MAP: error_reason.scxml:71 :: _forge_body
 
@@ -12,7 +12,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x81f734c3724e47c4ULL
+#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x45e33b4ba8c4d86fULL
 
 #include <cstdint>
 #include <optional>
@@ -60,6 +60,7 @@ enum class ErrorReason : uint8_t {
     CausalViewMismatch = 83,
     ResponseUnauthenticated = 84,
     OutcomeUnknown = 85,
+    SendRefused = 86,
     StaleLink = 112,
     PoolExhausted = 113,
     PastLimit = 114,
@@ -156,6 +157,8 @@ constexpr const char *declared_name(ErrorReason value) noexcept {
         return "responseUnauthenticated";
     case ErrorReason::OutcomeUnknown:
         return "outcomeUnknown";
+    case ErrorReason::SendRefused:
+        return "sendRefused";
     case ErrorReason::StaleLink:
         return "staleLink";
     case ErrorReason::PoolExhausted:
@@ -252,6 +255,8 @@ constexpr std::optional<ErrorReason> from_underlying(uint8_t raw) noexcept {
         return ErrorReason::ResponseUnauthenticated;
     case 85:
         return ErrorReason::OutcomeUnknown;
+    case 86:
+        return ErrorReason::SendRefused;
     case 112:
         return ErrorReason::StaleLink;
     case 113:
