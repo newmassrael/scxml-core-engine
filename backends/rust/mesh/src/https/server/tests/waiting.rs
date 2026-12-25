@@ -197,7 +197,7 @@ fn guesses_made_at_once_are_judged_no_further_past_their_rate() {
         })
         .collect();
     let arrived = within_five_seconds(|| {
-        server.shared.exchanges.load(Ordering::Acquire) == PROOFS_AT_ONCE + PAST
+        server.shared.front.in_flight() == PROOFS_AT_ONCE + PAST
             && judged.load(Ordering::SeqCst) >= PROOFS_AT_ONCE
     });
     waits.let_go();
