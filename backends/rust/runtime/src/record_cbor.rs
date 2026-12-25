@@ -24,6 +24,7 @@
 //! | a record | an object of every field, `null` for one absent | a map of the fields present, each keyed by its id |
 //! | a union | an object of its tag beside the case's fields | a map of one entry, the case's name to its record |
 //! | a list | an array | an array |
+//! | a JSON object of no schema | the object itself | a text string of its canonical text (docs/adr/0163, "Amendment (2026-12-25)", A6) |
 //! | an absent element of a list | `null` | `null` (`f6`) |
 //!
 //! The type is the description the build writes of it
@@ -54,6 +55,11 @@
 //! missing, a value outside its type, a variant no enum or union declares, and
 //! bytes after the record. It also refuses what the machine's payload holds no
 //! spelling of: a float that is not finite and a text that carries U+0000.
+//!
+//! A JSON object of no schema is put into its canonical text on the way in and
+//! on the way out by the one reader of the type ([`crate::json_object`]), so
+//! two records whose objects say one thing are the same bytes, whatever
+//! spelling each was handed in.
 
 use core::fmt;
 
@@ -130,6 +136,12 @@ enum Shape {
         of: Box<Shape>,
     },
     Nullable(Box<Shape>),
+    /// A JSON object of no schema, held to the three bounds of its type.
+    JsonObject {
+        bytes: usize,
+        depth: usize,
+        members: usize,
+    },
 }
 
 /// The description `text` (JSON), read as a type.
@@ -241,6 +253,22 @@ fn shape_of(value: &Value) -> Result<Shape, String> {
             }
         }
         "nullable" => Shape::Nullable(Box::new(shape_of(argument)?)),
+        "json_object" => {
+            let bound = |name: &str| {
+                argument
+                    .member(name)
+                    .ok_or_else(|| "a JSON object names its three bounds".to_string())
+                    .and_then(whole)
+                    .and_then(|bound| {
+                        usize::try_from(bound).map_err(|_| format!("{bound} is no size here"))
+                    })
+            };
+            Shape::JsonObject {
+                bytes: bound("bytes")?,
+                depth: bound("depth")?,
+                members: bound("members")?,
+            }
+        }
         other => return Err(format!("`{other}` is no kind of type")),
     })
 }
@@ -519,6 +547,15 @@ fn write_value(
                 write_value(of, value, at, w)?;
             }
         }
+        Shape::JsonObject {
+            bytes,
+            depth,
+            members,
+        } => {
+            let text = crate::json_object::canonical(&json::write(value), *bytes, *depth, *members)
+                .map_err(|why| RecordCborRefusal::at(at, format!("{why}")))?;
+            infallible(cbor::write_text(w, &text));
+        }
     }
     Ok(())
 }
@@ -689,6 +726,17 @@ fn read_value(shape: &Shape, c: &mut SceCursor<'_>, at: &str) -> Result<Value, R
             } else {
                 read_value(of, c, at)?
             }
+        }
+        Shape::JsonObject {
+            bytes,
+            depth,
+            members,
+        } => {
+            // The bound is that of the canonical text, which the reader judges.
+            let text = cbor::read_text(c, None).map_err(refuse)?;
+            let text = crate::json_object::canonical(text, *bytes, *depth, *members)
+                .map_err(|why| RecordCborRefusal::at(at, format!("{why}")))?;
+            json::parse(&text).map_err(|why| RecordCborRefusal::at(at, format!("{why}")))?
         }
     })
 }
@@ -881,6 +929,68 @@ mod tests {
         for bytes in [trailing, cut, wrong, twice, undeclared] {
             assert!(decode(&bytes, NOTE).is_err(), "{bytes:02x?} was read");
         }
+    }
+
+    /// A JSON object of no schema is the text string of its canonical text, so
+    /// two spellings of one value are one record's bytes, and its bounds hold on
+    /// both ways (docs/adr/0163, "Amendment (2026-12-25)", A6).
+    #[test]
+    fn a_json_object_of_no_schema_is_one_text_string_for_one_value() {
+        let item = |bytes: usize| {
+            format!(
+                r#"{{"record":[["id",false,{{"uint":32}},null],["extra",true,{{"json_object":{{"bytes":{bytes},"depth":2,"members":2}}}},null]]}}"#
+            )
+        };
+        let entry = |text: &str| {
+            let mut bytes = vec![0xa2, 0x62, b'i', b'd', 0x01, 0x65];
+            bytes.extend_from_slice(b"extra");
+            bytes.extend_from_slice(&[0x78, text.len() as u8]);
+            bytes.extend_from_slice(text.as_bytes());
+            bytes
+        };
+        let canonical = r#"{"a":[],"n":9007199254740993}"#;
+        assert_eq!(canonical.len(), 29);
+        for spelled in [
+            r#"{"id":1,"extra":{"n":9007199254740993,"a":[]}}"#,
+            r#"{"extra":{ "\u0061" : [ ], "n" : 9007199254740993.0 },"id":1}"#,
+        ] {
+            assert_eq!(
+                encode(spelled, &item(29)),
+                Ok(entry(canonical)),
+                "{spelled}"
+            );
+        }
+        let held = r#"{"id":1,"extra":{"a":[],"n":9007199254740993}}"#;
+        for text in [canonical, r#"{"n":9007199254740993.0, "a":[]}"#] {
+            assert_eq!(
+                decode(&entry(text), &item(29)),
+                Ok(held.to_string()),
+                "{text}"
+            );
+        }
+        let absent = r#"{"id":1,"extra":null}"#;
+        assert_eq!(
+            encode(absent, &item(29)),
+            Ok(vec![0xa1, 0x62, b'i', b'd', 0x01])
+        );
+        assert_eq!(
+            decode(&[0xa1, 0x62, b'i', b'd', 0x01], &item(29)),
+            Ok(absent.to_string())
+        );
+        // One byte past the bound, on the way in and out, and a value that is
+        // no object.
+        let refused = |answer: Result<(), super::RecordCborRefusal>| {
+            answer.expect_err("no value of its type").pointer
+        };
+        assert_eq!(refused(encode(held, &item(28)).map(drop)), "/extra");
+        assert_eq!(
+            refused(decode(&entry(canonical), &item(28)).map(drop)),
+            "/extra"
+        );
+        assert_eq!(
+            refused(encode(r#"{"id":1,"extra":"{}"}"#, &item(29)).map(drop)),
+            "/extra"
+        );
     }
 
     #[test]

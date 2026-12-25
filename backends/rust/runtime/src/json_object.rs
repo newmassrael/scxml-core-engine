@@ -20,3 +20,22 @@ pub fn read<const B: usize, const D: usize, const K: usize, S: sce_portable_byte
     let mut room = sce_json_text::object::HeapRoom::new(text, B, D, K);
     JsonObject::read_in(text, room.room())
 }
+
+/// The canonical text of the value `text` says, or the first rule it breaks, by the same reader,
+/// for a caller that holds the three bounds as numbers and no type of them: the record codec, which
+/// reads a type's description.
+#[cfg(feature = "record-cbor")]
+pub(crate) fn canonical(
+    text: &str,
+    bytes: usize,
+    depth: usize,
+    members: usize,
+) -> Result<String, Refusal> {
+    let mut room = sce_json_text::object::HeapRoom::new(text, bytes, depth, members);
+    let mut held = String::new();
+    let read = room.room().read(text)?;
+    match read.write(&mut held) {
+        Ok(()) => Ok(held),
+        Err(never) => match never {},
+    }
+}
