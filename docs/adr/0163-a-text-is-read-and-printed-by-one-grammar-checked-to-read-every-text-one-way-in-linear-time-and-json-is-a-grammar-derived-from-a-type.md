@@ -1809,10 +1809,17 @@ the one reader of A4 makes, as a value of `regexp[N]` is a text only its check m
   build with no heap sizes each. A bracket that lacks one, a depth of 0, or a `B` below 2 (the bytes of `{}`) is
   `validation/attribute-rule-violated`, judged again after `--limit`.
 - **Where it stands at first:** a field of an event schema, a variable of a statechart, and `optional` of either. A
-  record that holds such a field may itself be a field, a variable, an `optional` or an element of a list. Every other
-  place refuses the type by name until one is asked for: a list's own element, a map's or a set's key or value, a member
-  of an inductive type, a module's parameter, the entry of a CBOR codec, a place of a text codec, a grammar's token, and
-  an algorithm's parameters, locals and return, with every record that holds such a field there.
+  record that holds such a field may itself be a field, a variable, an `optional`, an element of a list, or the record
+  of a case of a union, where the union itself stands where such a record may. Every other place refuses the type by
+  name until one is asked for: a list's own element, a map's or a set's key or value, a member of an inductive type, a
+  module's parameter, the entry of a CBOR codec, a place of a text codec, a grammar's token, and an algorithm's
+  parameters, locals and return, with every record that holds such a field there. A union that is a member of an
+  inductive type, or that a member's field names, is such a place.
+
+  The case of a union was not in the list that was confirmed, and is added by the change that builds the type. A document
+  reads an entry of its journal only as a case of the union its read names (`sce:entries`, ADR 0114 D5), so without it
+  A6's sentence on what a document reads back, the test A8 asks for and point 11 below would hold of nothing. It admits
+  more than was confirmed and refuses nothing that was.
 - **It has no default.** Nothing in a document writes one (A7), so a variable that starts with no value is
   `optional<json_object[...]>` with `expr="null"`, as a variable of a union is (ADR 0092, amendment of 2026-11-07), and
   a field a later revision adds is `optional`, the one kind that needs no `sce:default`.

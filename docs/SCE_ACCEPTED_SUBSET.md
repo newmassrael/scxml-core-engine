@@ -7965,14 +7965,15 @@ value itself the first, and `K` the members of every object it holds together.
   variable (docs/adr/0087, amendment of 2026-12-25).
 - **Where it stands.** A field of an event schema, a variable of a statechart, and an
   `optional` of either. A record that holds such a field may itself be a field, a
-  variable, an `optional` or an element of a list. Every other place refuses the type
-  by name, and every record that holds such a field there, as
-  `generate/unsupported-feature` naming the place and the type: a list's own element, a
-  map's value, a member of an inductive document, the case of a union, a module's
-  parameter, the entry of a CBOR codec, the rule of a text codec, a test template and a
-  test port's message, a seam's types, a view's tables, parameters and result, and an
-  algorithm's parameters, locals and return. A map's or a set's key of the type is
-  `validation/map-key-type`, as every type that is no key is.
+  variable, an `optional`, an element of a list, or the record of a case of a union,
+  which stands where the union does. Every other place refuses the type by name, and
+  every record that holds such a field there, as `generate/unsupported-feature` naming
+  the place and the type: a list's own element, a map's value, a member of an inductive
+  document (a union that is one, and a union a member's field names, among them), a
+  module's parameter, the entry of a CBOR codec, the rule of a text codec, a test
+  template and a test port's message, a seam's types, a view's tables, parameters and
+  result, and an algorithm's parameters, locals and return. A map's or a set's key of
+  the type is `validation/map-key-type`, as every type that is no key is.
 - **It has no literal**, so a field of the type a later revision adds is `optional` and
   reads absent from a delivery that lacks it; one that is not is
   `validation/attribute-rule-violated` at its `sce:since`.

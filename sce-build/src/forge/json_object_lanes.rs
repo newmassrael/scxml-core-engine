@@ -15,17 +15,18 @@
 //! among them, refuses a statechart the same way before it reads a variable
 //! (`crate::forge::static_lowering::lower`).
 //!
-//! A statechart holds one where a variable's type or a record it imports does,
-//! and serves it under the data model `sce-static` alone: every other keeps its
-//! values in a script engine, whose numbers are doubles, so a value would be
-//! another once the machine had read it.
+//! A statechart holds one where a variable's type, a record it imports or the
+//! record of a case of a union it imports does, and serves it under the data
+//! model `sce-static` alone: every other keeps its values in a script engine,
+//! whose numbers are doubles, so a value would be another once the machine had
+//! read it.
 
 use crate::forge::codegen_matrix::JSON_OBJECT_BACKENDS;
 use crate::forge::error::{GenerateError, SourceLocation};
 use crate::forge::model::ForgeDocument;
 use crate::forge::value_type::{
     json_object_unserved, json_object_unserved_on, record_held_json_object, JsonObjectType,
-    ValueType,
+    ScopedUnion, ValueType,
 };
 use crate::generator::Language;
 use crate::model::{Datamodel, SCXMLModel};
@@ -97,8 +98,9 @@ pub fn first_in(doc: &ForgeDocument) -> Option<JsonObjectSite> {
 }
 
 /// The first JSON object of no schema a statechart holds: one a variable of the
-/// document's, or then of a state's, writes, and then one a record it imports
-/// holds at any depth, in the order of the records' aliases.
+/// document's, or then of a state's, writes, then one a record it imports holds
+/// at any depth, in the order of the records' aliases, and then one the record of
+/// a case of a union it imports holds, in the order of the unions'.
 pub fn first_in_statechart(model: &SCXMLModel) -> Option<JsonObjectSite> {
     let variables = model.variables.iter().chain(
         model
@@ -126,16 +128,41 @@ pub fn first_in_statechart(model: &SCXMLModel) -> Option<JsonObjectSite> {
             .iter()
             .any(|field| field.sce_type.entry().is_err())
     });
-    if !composed {
+    if !composed && model.imported_type_scope.unions.is_empty() {
         return None;
     }
     let scope = crate::forge::value_path::statechart_scope(model);
-    model.imported_records.keys().find_map(|alias| {
+    let in_a_record = model.imported_records.keys().find_map(|alias| {
         let held = record_held_json_object(alias, &scope)?;
         Some(JsonObjectSite {
             place: format!(
                 "the field '{}' of record:{alias}",
                 held.field.unwrap_or_default()
+            ),
+            ty: held.ty,
+            at: None,
+        })
+    });
+    in_a_record.or_else(|| {
+        scope
+            .unions
+            .iter()
+            .find_map(|(alias, union)| first_in_a_case(alias, union))
+    })
+}
+
+/// The first JSON object of no schema the record of a case of `union` holds,
+/// which a statechart imports as `alias`: the field that holds it, so a refusal
+/// is of the type where it is written and not of the union.
+fn first_in_a_case(alias: &str, union: &ScopedUnion) -> Option<JsonObjectSite> {
+    union.cases.iter().find_map(|case| {
+        let record = case.record.as_deref()?;
+        let held = record_held_json_object(record, &union.scope)?;
+        Some(JsonObjectSite {
+            place: format!(
+                "the field '{}' of record:{record}, the case '{}' of union:{alias}",
+                held.field.unwrap_or_default(),
+                case.variant.name
             ),
             ty: held.ty,
             at: None,
@@ -204,12 +231,52 @@ mod tests {
     use super::*;
     use crate::forge::codegen_matrix::language_wire_name;
     use crate::forge::model::{AlgorithmValueType, EventSchemaModel};
-    use crate::forge::value_type::{WrittenType, JSON_OBJECT};
+    use crate::forge::value_type::{
+        ScopedCase, ScopedRecord, ScopedVariant, WrittenType, JSON_OBJECT,
+    };
 
     const OBJECT: &str = "json_object[16, depth 2, members 3]";
 
     fn written(text: &str) -> AlgorithmValueType {
         WrittenType::read(text).expect(text)
+    }
+
+    /// A statechart that imports the union `Fact`, whose one case holds a record
+    /// with one field of `field`, and no record.
+    fn of_a_union(field: &str) -> ForgeDocument {
+        let mut model = SCXMLModel {
+            name: "Reader".to_string(),
+            datamodel: Datamodel::SceStatic,
+            ..Default::default()
+        };
+        let mut union = ScopedUnion {
+            identity: "fact".to_string(),
+            name: "fact".to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "Kind".to_string(),
+            cases: vec![ScopedCase {
+                variant: ScopedVariant {
+                    name: "changed".to_string(),
+                    value: 0,
+                },
+                record: Some("Item".to_string()),
+            }],
+            ..Default::default()
+        };
+        union.scope.records.insert(
+            "Item".to_string(),
+            ScopedRecord {
+                identity: "item".to_string(),
+                name: "item".to_string(),
+                fields: vec![("extra".to_string(), written(field).bounded().expect(field))],
+                ..Default::default()
+            },
+        );
+        model
+            .imported_type_scope
+            .unions
+            .insert("Fact".to_string(), union);
+        ForgeDocument::Statechart(Box::new(model))
     }
 
     /// A statechart whose one variable is of `variable` and whose one imported
@@ -244,8 +311,9 @@ mod tests {
     }
 
     /// Every backend outside the table refuses a statechart that holds one in a
-    /// variable or in a record it imports, by the place, the type and the lanes
-    /// that serve it, and one that holds none is refused by none.
+    /// variable, in a record it imports or in the record of a case of a union it
+    /// imports, by the place, the type and the lanes that serve it, and one that
+    /// holds none is refused by none.
     #[test]
     fn every_lane_outside_the_table_refuses_a_json_object_by_name() {
         let plain = statechart("uint8", "string[8]", Datamodel::SceStatic);
@@ -262,9 +330,14 @@ mod tests {
                 statechart("uint8", OBJECT, Datamodel::SceStatic),
                 "the field 'extra' of record:Item",
             ),
+            (
+                of_a_union(&format!("optional<{OBJECT}>")),
+                "the field 'extra' of record:Item, the case 'changed' of union:Fact",
+            ),
         ];
         for lang in Language::ALL {
             assert!(refusal(&plain, *lang).is_none(), "{lang:?}");
+            assert!(refusal(&of_a_union("uint8"), *lang).is_none(), "{lang:?}");
             for (document, place) in &held {
                 let refused = refusal(document, *lang);
                 if JSON_OBJECT_BACKENDS.contains(lang) {

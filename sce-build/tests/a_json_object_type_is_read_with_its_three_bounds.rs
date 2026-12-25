@@ -4,10 +4,11 @@
 //! A JSON object of no schema, `json_object[B, depth D, members K]`, is a type of
 //! the one type grammar (docs/adr/0163, "Amendment (2026-12-25)"): read with its
 //! three bounds, each a number or one a build moves by its name (A1), held by a
-//! field of an event schema, a variable of a statechart, an optional of either
-//! and a record that is a list's element, and refused by name in every other
-//! place (A1), by every lane, reader and place that does not serve one (A5, A6)
-//! and by a lowering of its schema into a grammar (A5).
+//! field of an event schema, a variable of a statechart, an optional of either,
+//! a record that is a list's element or the case of a union that stands there,
+//! and refused by name in every other place (A1), by every lane, reader and place
+//! that does not serve one (A5, A6) and by a lowering of its schema into a grammar
+//! (A5).
 //!
 //! What it holds is not here: its reader and its canonical text are the
 //! runtime's (`tests/json_text/json_object.json`).
@@ -99,6 +100,44 @@ fn item() -> (&'static str, String) {
         "item.scxml",
         schema("item", &[], &[("id", "uint32", ""), ("extra", &extra, "")]),
     )
+}
+
+/// An enum named `name` of `variants`, numbered from 0.
+fn kinds(name: &str, variants: &[&str]) -> String {
+    let variants: String = variants
+        .iter()
+        .enumerate()
+        .map(|(value, variant)| {
+            format!("      <sce:variant name=\"{variant}\" value=\"{value}\"/>\n")
+        })
+        .collect();
+    document(
+        &format!("sce:kind=\"enum\" name=\"{name}\" sce:underlying-type=\"uint8\""),
+        &format!(
+            "  <datamodel>\n    <data id=\"variants\">\n{variants}    </data>\n  </datamodel>\n"
+        ),
+    )
+}
+
+/// The import of the union of [`fact`].
+const IMPORT_FACT: &str = "  <sce:import kind=\"union\" src=\"fact.scxml\" as=\"Fact\"/>\n";
+
+/// A union that is nothing or the record of [`item`], and what it imports.
+fn fact() -> [(&'static str, String); 3] {
+    let union = document(
+        "sce:kind=\"union\" name=\"fact\"",
+        &format!(
+            "  <sce:import kind=\"enum\" src=\"kind.scxml\" as=\"Kind\"/>\n{}  <datamodel>\n    \
+             <data id=\"kind\" sce:type=\"enum:Kind\">\n      <sce:case variant=\"none\"/>\n      \
+             <sce:case variant=\"held\" record=\"Item\"/>\n    </data>\n  </datamodel>\n",
+            imports(&[("Item", "item.scxml")])
+        ),
+    );
+    [
+        ("fact.scxml", union),
+        ("kind.scxml", kinds("kind", &["none", "held"])),
+        item(),
+    ]
 }
 
 /// `sce-codegen <args> probe.scxml <more>` over `probe` beside `siblings`, in a
@@ -377,29 +416,103 @@ fn every_other_place_refuses_an_object_and_a_record_that_holds_one() {
         unsupported,
         &["rule 'item'", "holds the field 'extra' of", OBJECT, PLACES],
     );
-    // A case of a union, by the record it holds.
-    let kind = document(
-        "sce:kind=\"enum\" name=\"kind\" sce:underlying-type=\"uint8\"",
-        "  <datamodel>\n    <data id=\"variants\">\n      \
-         <sce:variant name=\"none\" value=\"0\"/>\n      \
-         <sce:variant name=\"held\" value=\"1\"/>\n    </data>\n  </datamodel>\n",
-    );
-    let union = document(
-        "sce:kind=\"union\" name=\"probe\"",
+    // A union a case of which holds such a record, as the value of a map.
+    let through_a_union = document(
+        "sce:kind=\"event-schema\" name=\"probe\" sce:event-name=\"probe.sent\"",
         &format!(
-            "  <sce:import kind=\"enum\" src=\"kind.scxml\" as=\"Kind\"/>\n{}  <datamodel>\n    \
-             <data id=\"kind\" sce:type=\"enum:Kind\">\n      <sce:case variant=\"none\"/>\n      \
-             <sce:case variant=\"held\" record=\"Item\"/>\n    </data>\n  </datamodel>\n",
+            "{IMPORT_FACT}  <datamodel>\n    <data id=\"f\" \
+             sce:type=\"map&lt;uint8, union:Fact&gt;[2]\" sce:direction=\"in\"/>\n  </datamodel>\n"
+        ),
+    );
+    refused(
+        "a union as the value of a map",
+        &through_a_union,
+        &fact(),
+        unsupported,
+        &["field 'f'", "holds the field 'extra' of", OBJECT, PLACES],
+    );
+}
+
+/// A1: a union a case of which holds a record with an object stands where the
+/// record would: a field, a variable, an optional and a list's element, and its
+/// own document is judged alone as any union's is.
+#[test]
+fn a_union_stands_where_the_record_of_its_case_may() {
+    let siblings = fact();
+    let (_, union) = &siblings[0];
+    let (ok, out) = run(&["check"], union, &siblings[1..], &[]);
+    assert!(ok, "a union a case of which holds an object:\n{out}");
+    for ty in [
+        "union:Fact",
+        "optional&lt;union:Fact&gt;",
+        "list&lt;union:Fact&gt;[4]",
+    ] {
+        let probe = document(
+            "sce:kind=\"event-schema\" name=\"probe\" sce:event-name=\"probe.sent\"",
+            &format!(
+                "{IMPORT_FACT}  <datamodel>\n    <data id=\"f\" sce:type=\"{ty}\" \
+                 sce:direction=\"in\"/>\n  </datamodel>\n"
+            ),
+        );
+        let (ok, out) = run(&["check"], &probe, &siblings, &[]);
+        assert!(ok, "{ty} in a field:\n{out}");
+    }
+}
+
+/// A1: a member of an inductive document holds no object through a union either:
+/// one the member's field names, and one that is the member itself.
+#[test]
+fn an_inductive_document_holds_no_object_through_a_union() {
+    let unsupported = "generate/unsupported-feature";
+    let named = document(
+        "sce:kind=\"inductive\" name=\"probe\"",
+        &format!(
+            "{IMPORT_FACT}  <sce:record name=\"Node\">\n    <datamodel>\n      \
+             <data id=\"held\" sce:type=\"union:Fact\" sce:direction=\"in\"/>\n      \
+             <data id=\"children\" sce:type=\"list&lt;record:Node&gt;[4]\" sce:direction=\"in\"/>\n    \
+             </datamodel>\n  </sce:record>\n"
+        ),
+    );
+    refused(
+        "a member's field of a union",
+        &named,
+        &fact(),
+        unsupported,
+        &[
+            "field 'held' of the member 'Node'",
+            "holds the field 'extra' of",
+            OBJECT,
+            PLACES,
+        ],
+    );
+    let itself = document(
+        "sce:kind=\"inductive\" name=\"probe\"",
+        &format!(
+            "  <sce:import kind=\"enum\" src=\"tree_kind.scxml\" as=\"TreeKind\"/>\n{}  \
+             <sce:union name=\"Tree\">\n    <datamodel>\n      \
+             <data id=\"kind\" sce:type=\"enum:TreeKind\">\n        \
+             <sce:case variant=\"none\"/>\n        \
+             <sce:case variant=\"held\" record=\"Item\"/>\n        \
+             <sce:case variant=\"more\" record=\"More\"/>\n      </data>\n    </datamodel>\n  \
+             </sce:union>\n  <sce:record name=\"More\">\n    <datamodel>\n      \
+             <data id=\"trees\" sce:type=\"list&lt;union:Tree&gt;[2]\" sce:direction=\"in\"/>\n    \
+             </datamodel>\n  </sce:record>\n",
             imports(&[("Item", "item.scxml")])
         ),
     );
     refused(
-        "a case of a union",
-        &union,
-        &[("kind.scxml", kind), item()],
+        "a member that is a union",
+        &itself,
+        &[
+            (
+                "tree_kind.scxml",
+                kinds("tree_kind", &["none", "held", "more"]),
+            ),
+            item(),
+        ],
         unsupported,
         &[
-            "variant=\"held\"",
+            "<sce:case variant=\"held\"> of the member 'Tree'",
             "holds the field 'extra' of",
             OBJECT,
             PLACES,

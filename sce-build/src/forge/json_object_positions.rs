@@ -7,14 +7,15 @@
 //!
 //! A field of an event schema and a variable of a statechart hold one, and an
 //! optional of either. A record that holds such a field may itself be a field, a
-//! variable, an optional or an element of a list. Every other place refuses the
-//! type by name (`generate/unsupported-feature`,
+//! variable, an optional, an element of a list, or the record of a case of a
+//! union, which stands where the union does. Every other place refuses the type by
+//! name (`generate/unsupported-feature`,
 //! [`crate::forge::value_type::json_object_unlowered`]), and refuses every record
 //! that holds one, whatever lane reads the document: a list's own element, the key
-//! and the value of a map or a set, the record of a union's case, a member of an
-//! inductive document, the entry of a CBOR codec, a rule of a text codec, a test
-//! profile's type and parameters, a seam's types, a view's tables and result, and
-//! an algorithm's parameters, locals and return.
+//! and the value of a map or a set, a member of an inductive document, with the
+//! record of each case of one that is a union, the entry of a CBOR codec, a rule
+//! of a text codec, a test profile's type and parameters, a seam's types, a view's
+//! tables and result, and an algorithm's parameters, locals and return.
 //!
 //! The rule is read off a type and where it stands
 //! ([`crate::forge::value_type::misplaced_json_object`]); this module says where
@@ -26,7 +27,7 @@ use std::path::Path;
 
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::inductive::typed_positions;
-use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
+use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, MemberBody, ParsedForge};
 use crate::forge::value_type::{
     json_object_unlowered, misplaced_json_object, HeldJsonObject, JsonObjectStands, TypeScope,
     WrittenType,
@@ -96,9 +97,30 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
     };
     match &parsed.document {
         ForgeDocument::EventSchema(_) => typed(JsonObjectStands::Held).collect(),
-        ForgeDocument::Inductive(_) | ForgeDocument::TestTemplate(_) => {
-            typed(JsonObjectStands::Nowhere).collect()
-        }
+        ForgeDocument::TestTemplate(_) => typed(JsonObjectStands::Nowhere).collect(),
+        // A member of an inductive document is a value of a recursive type, a
+        // union among them, and no place of one holds the object. A case names a
+        // member, whose fields are positions of their own, or a record the
+        // document imports.
+        ForgeDocument::Inductive(inductive) => typed(JsonObjectStands::Nowhere)
+            .chain(inductive.members.iter().flat_map(|member| {
+                match &member.body {
+                    MemberBody::Record { .. } => &[][..],
+                    MemberBody::Union(union) => &union.cases[..],
+                }
+                .iter()
+                .filter_map(move |case| {
+                    Some(Position::of_record(
+                        format!(
+                            "<sce:case variant=\"{}\"> of the member '{}'",
+                            case.variant, member.name
+                        ),
+                        case.record.as_deref()?,
+                        case.source_line,
+                    ))
+                })
+            }))
+            .collect(),
         ForgeDocument::Codec(codec) => typed(JsonObjectStands::Nowhere)
             .chain(
                 codec
@@ -113,17 +135,6 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
                         )
                     }),
             )
-            .collect(),
-        ForgeDocument::Union(union) => union
-            .cases
-            .iter()
-            .filter_map(|case| {
-                Some(Position::of_record(
-                    format!("<sce:case variant=\"{}\">", case.variant),
-                    case.record.as_deref()?,
-                    case.source_line,
-                ))
-            })
             .collect(),
         ForgeDocument::TestPortType(port) => port
             .messages
@@ -180,6 +191,9 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
             }))
             .chain(imported(&parsed.imports))
             .collect(),
+        // The record of a union's case stands where the union does, which is
+        // judged at each place a document writes the union's type.
+        ForgeDocument::Union(_) => Vec::new(),
         // Each holds its values in the scalar types of its own fields, or none.
         ForgeDocument::Statechart(_)
         | ForgeDocument::Transform(_)
@@ -280,7 +294,7 @@ pub fn check_statechart(model: &SCXMLModel, document: &str) -> Result<(), Locate
     let written = variables
         .iter()
         .any(|(_, ty)| ty.json_object_inside().is_some());
-    if !composed && !written {
+    if !composed && !written && model.imported_type_scope.unions.is_empty() {
         return Ok(());
     }
     let scope: TypeScope = crate::forge::value_path::statechart_scope(model);
