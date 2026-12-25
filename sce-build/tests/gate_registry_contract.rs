@@ -9,11 +9,14 @@
 // every script is registered, and the derived run order puts dependencies
 // first and cheap gates ahead of expensive ones.
 //
-// The runner already refuses to start when those cases fail, but that only
-// covers a developer who runs a gate. Nothing in CI executed them, so a
-// registry edit that broke the selection could reach main and only show up
-// as gates quietly not running — the same class of silence the registry
-// exists to prevent. This test is the CI-side witness.
+// The runner runs those cases before the registry chooses anything (a push's
+// selection, a plan, a list) and refuses to go on when they fail. A hosted lane
+// names its gate, so its run chooses nothing and does not exercise them
+// (`the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate`
+// below), and a registry edit that broke the selection could otherwise reach
+// main and only show up as gates quietly not running — the same class of
+// silence the registry exists to prevent. This test is the CI-side witness, and
+// the only one.
 //
 // It reads the whole `scripts/gates/` directory and every workflow, so it is
 // registered in `workflow_trigger_coverage`'s tree-wide gate list and runs
@@ -3677,4 +3680,133 @@ fn a_slug_the_registry_does_not_carry_is_not_a_quiet_pass() {
          caller — a hook, a lane, a person — reads the status, so a name with \
          a typo in it is reported as a gate that ran and passed."
     );
+}
+
+/// The registry's self-test is run before the registry chooses, and not for a
+/// gate that was named.
+///
+/// The registry decides which gates a push, a plan or a list holds, and a
+/// table broken in the wrong place answers with fewer of them and no error, so
+/// the runner exercises its cases before it asks. A run of named gates was told
+/// which gates, and asks `gate_table.py` for the entries of those alone:
+/// nothing the cases say bears on it. It paid for them all the same until
+/// 2026-12-26, a minute or more a time and twice for a gate in an image, and
+/// every hosted lane names its gate.
+///
+/// The runner is the tree's own, in a repository whose registry is a stand-in
+/// that writes down what it was asked and fails its self-test: a run that
+/// exercises it ends there, and one that does not leaves no line of it.
+#[test]
+fn the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tree = dir.path();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(tree)
+        .output()
+        .expect("git runs");
+    assert!(init.status.success(), "git init: {init:?}");
+
+    for d in ["scripts/gates", "tools/git-hooks/gates"] {
+        std::fs::create_dir_all(tree.join(d)).unwrap_or_else(|e| panic!("mkdir {d}: {e}"));
+    }
+    // Linked, so that what a library reads beside itself (the pinned releases)
+    // is the checkout's, and a library the runner starts to source is there.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("scripts/lib"), tree.join("scripts/lib"))
+        .expect("link scripts/lib");
+    // Copied: it reads the entries beside the file it really is.
+    std::fs::copy(
+        root.join("tools/git-hooks/gate_table.py"),
+        tree.join("tools/git-hooks/gate_table.py"),
+    )
+    .expect("copy gate_table.py");
+    std::fs::write(
+        tree.join("tools/git-hooks/gates/probe.py"),
+        "{\"summary\": \"a stand-in\", \"cost_s\": 1}\n",
+    )
+    .expect("write the gate's entry");
+    common::executable::install_executable(
+        &tree.join("scripts/gates/probe.sh"),
+        "#!/usr/bin/env bash\nprintf 'ran\\n' >>ran.txt\n",
+    )
+    .expect("install the gate");
+    std::fs::write(
+        tree.join("tools/git-hooks/gate_registry.py"),
+        "import sys\n\
+         with open('asked.txt', 'a') as asked:\n    \
+             asked.write(' '.join(sys.argv[1:]) + '\\n')\n\
+         if '--self-test' in sys.argv:\n    \
+             sys.exit('a case of the stand-in failed')\n",
+    )
+    .expect("write the registry's stand-in");
+    std::fs::write(tree.join("changed.txt"), "README.md\n").expect("write the change set");
+
+    let run = |args: &[&str]| {
+        for record in ["asked.txt", "ran.txt"] {
+            let _ = std::fs::remove_file(tree.join(record));
+        }
+        let mut runner = Command::new(root.join("scripts/gate"));
+        runner
+            .args(args)
+            .current_dir(tree)
+            .env_remove("UPDATE_EXPECT");
+        // What a runner this test may itself run under hands its gates.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("SCE_GATE_") {
+                runner.env_remove(name);
+            }
+        }
+        let out = runner.output().expect("scripts/gate runs");
+        let read = |record: &str| std::fs::read_to_string(tree.join(record)).unwrap_or_default();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            read("asked.txt"),
+            read("ran.txt"),
+        )
+    };
+
+    for named in [&["probe"][..], &["--unit", "probe"]] {
+        let (status, stderr, asked, ran) = run(named);
+        assert_eq!(
+            (status, ran.as_str()),
+            (Some(0), "ran\n"),
+            "`scripts/gate {}` did not run the gate it names:\n{stderr}",
+            named.join(" ")
+        );
+        assert_eq!(
+            asked,
+            "",
+            "`scripts/gate {}` names its gate and asked the registry all the same",
+            named.join(" ")
+        );
+    }
+
+    for choosing in [
+        &["--all"][..],
+        &["--list"],
+        &["--changed-from", "changed.txt"],
+        &["--plan", "--all"],
+        &["--plan", "probe"],
+    ] {
+        let (status, stderr, asked, ran) = run(choosing);
+        let asked: Vec<&str> = asked.lines().collect();
+        assert!(
+            asked.len() == 1 && asked[0].starts_with("--self-test "),
+            "`scripts/gate {}` asked the registry {asked:?}, not its self-test \
+             first and, that having failed, nothing after it:\n{stderr}",
+            choosing.join(" ")
+        );
+        assert!(
+            status == Some(1)
+                && stderr.contains("registry self-test failed")
+                && stderr.contains("a case of the stand-in failed"),
+            "`scripts/gate {}` ended {status:?} over a registry whose own case \
+             failed, or did not show the case:\n{stderr}",
+            choosing.join(" ")
+        );
+        assert_eq!(ran, "", "a gate ran on what a broken registry chose");
+    }
 }

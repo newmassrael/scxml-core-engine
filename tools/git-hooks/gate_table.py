@@ -32,8 +32,8 @@
 # `a-gate-run-reads-its-own-entries` in the registry's self-test traces it
 # doing so. The selection of the gates a change
 # reaches, the plan, the self-test and the measured costs' bookkeeping stay in
-# `gate_registry.py`, which the hooks, the plan and the hosted lanes run,
-# and which loads every entry through `load_table`.
+# `gate_registry.py`, which the hooks and a run that chooses its gates or
+# plans them ask, and which loads every entry through `load_table`.
 #
 # The runner asks (`scripts/gate`):
 #   gate_table.py order <slug>...        the named gates and what they depend

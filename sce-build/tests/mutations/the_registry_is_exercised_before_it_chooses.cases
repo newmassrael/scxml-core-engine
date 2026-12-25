@@ -1,0 +1,36 @@
+# Mutation cases for "the registry's self-test is run before the registry
+# chooses, and not for a gate that was named".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/the_registry_is_exercised_before_it_chooses.cases`.
+#
+# One condition of `scripts/gate` carries both halves, and each half fails
+# without a word. Dropped for a selection or a plan, a table broken in the wrong
+# place answers with fewer gates and the push passes on them. Kept for a named
+# run, nothing is wrong but the time: every hosted lane names its gate, and each
+# of its jobs ran the self-test once, or twice for a gate in an image, 28 to 87
+# seconds a time, to learn nothing the run uses.
+
+mutation_tests -p sce-build --test gate_registry_contract
+mutation_targets sce-build/tests/gate_registry_contract.rs
+# Read at run time, and EXECUTED: the test runs the script over a repository of
+# its own and judges what the script asked.
+mutation_runtime_targets scripts/gate
+
+mutation_case "a run of a named gate exercises the registry all the same" <<'PY'
+edit("scripts/gate",
+     'if { (( PLAN )) || [[ "$MODE" != "named" ]]; } \\\n',
+     'if true \\\n')
+PY
+
+mutation_case "a plan of a named gate rests on a registry nothing exercised" <<'PY'
+edit("scripts/gate",
+     'if { (( PLAN )) || [[ "$MODE" != "named" ]]; } \\\n',
+     'if [[ "$MODE" != "named" ]] \\\n')
+PY
+
+mutation_case "a selection rests on a registry nothing exercised" <<'PY'
+edit("scripts/gate",
+     'if { (( PLAN )) || [[ "$MODE" != "named" ]]; } \\\n',
+     'if (( PLAN )) \\\n')
+PY

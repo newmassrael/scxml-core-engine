@@ -3245,8 +3245,10 @@ def script_code(path: Path) -> str:
     )
 
 
-# The runner runs this file's self-test once, and what a failure shows is what
-# that run said (`the-runner-shows-the-self-test-run-that-failed`).
+# The runner runs this file's self-test once, before this file chooses anything
+# for it and never for a run of named gates ("What the registry's self-test is
+# run before" in scripts/gate), and what a failure shows is what that run said
+# (`the-runner-shows-the-self-test-run-that-failed`).
 SELF_TEST_RUN = re.compile(r"--self-test\b")
 
 
@@ -5820,9 +5822,10 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
         argv = ["bash", "scripts/gate"]
         if rust is not None:
             argv += ["--rust", rust]
-        # A unit runs the gates the plan chose; the plan ran the registry's
-        # self-test over the same tree, so the unit does not run it again
-        # and its reads are the gates' own (see "--unit" in scripts/gate).
+        # A unit names the gate the plan chose, so its run asks this file
+        # nothing, and `--unit` leaves out the one thing a named run would
+        # still ask it, the report on the costs: its reads are the gates' own
+        # (see "--unit" in scripts/gate).
         argv.append("--unit")
         if landing:
             argv.append("--landing")

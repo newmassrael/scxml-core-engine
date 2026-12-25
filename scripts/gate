@@ -23,7 +23,7 @@
 #   scripts/gate --change-set A..B <slug>...
 #                                     run named gates, handing them what A..B
 #                                     changes as the set they read
-#   scripts/gate --unit ...           run as a unit of a plan: no registry self-test
+#   scripts/gate --unit ...           run as a unit of a plan: no cost report
 #   scripts/gate --shard k/N <slug>   run part k of N of a gate that declares
 #                                     `shard_env`, as a plan's shard unit does
 #   UPDATE_EXPECT=1 scripts/gate <slug>...
@@ -83,17 +83,18 @@
 # (`SCE_GATE_CHANGED_FILE`), and the ranges themselves
 # (`SCE_GATE_CHANGE_RANGES`, for a gate whose unit is the commit).
 #
-# `--unit` is how a plan's unit runs (`plan_units` puts it in every argv). The
-# plan ran the registry's self-test over the same tree before it named the
-# unit, and the self-test reads the whole repository (every workflow, hook and
-# gate script), so a unit that ran it again would read the whole tree whatever
-# its gate reads, and no narrowed key could hold it (ADR 0120, D2). For the same
-# reason a unit reads none of the registry: what it asks of its gates (their
-# closure and order, where each runs, a shard's variable) it asks
-# `tools/git-hooks/gate_table.py`, which reads the entries of those gates
-# alone ("One file per gate" there), and it leaves the drift
-# report below to a run that is not a unit, since the budget it checks is a
-# sum over the whole table and bx keeps a unit's timing itself.
+# `--unit` is how a plan's unit runs (`plan_units` puts it in every argv). A
+# unit names its gate. What a run of named gates asks of them (their closure and
+# order, where each runs, a shard's variable) it asks
+# `tools/git-hooks/gate_table.py`, which reads the entries of those gates alone
+# ("One file per gate" there), and it does not run the registry's self-test
+# ("What the registry's self-test is run before" below). The registry reads the
+# whole table and its self-test the whole repository (every workflow, hook and
+# gate script), so a unit that ran either would read the whole tree whatever its
+# gate reads, and no narrowed key could hold it (ADR 0120, D2). For the same
+# reason a unit leaves out the one thing a run of several named gates still asks
+# the registry, the drift report below: the budget it checks is a sum over the
+# whole table, and bx keeps a unit's timing itself.
 #
 # A gate that fails ends the run with the smallest command that reproduces
 # each thing it found, under one heading ("What a red gate ends with" below),
@@ -492,13 +493,33 @@ gate_select_rust() {
     fi
 }
 
+# ── What the registry's self-test is run before ───────────────────────
+#
 # The registry decides what runs and in what order, so a broken registry is
 # a silent coverage loss rather than a loud failure. Exercise its own cases
-# first — it is the only thing standing between a table typo and a gate that
-# quietly stops running. A unit (`--unit`) skips it: its plan ran it.
+# before it decides anything: they are the only thing standing between a table
+# typo and a gate that quietly stops running.
+#
+# Before it DECIDES, and before nothing else. A selection (`--all`,
+# `--changed-in`, `--changed-from`), a list and a plan ask the registry which
+# gates there are. A run of named gates was told, and asks `gate_table.py` for
+# the entries of those alone, so the cases say nothing about what it does.
+#
+# Until 2026-12-26 a named run exercised them too, and a gate in an image did so
+# twice, once out here and once inside. Every hosted lane names its gate, so
+# every job of every lane paid for it. Measured on the selection job of
+# mutation-rounds.yml (runs 50926213926 to 51775087451): 28 to 87 seconds each
+# time, 60 to 170 a job, where declaring all 626 casefiles, which is what the
+# job had to ask, took 4 to 6. The cases are held for a hosted push by
+# `the_gate_registry_passes_its_own_cases`, once, in the unfiltered lane
+# tree-hygiene.yml, and for a landing by the plan that names its units.
+# `the_registry_is_exercised_before_it_chooses_and_not_for_a_named_gate` holds
+# which runs are which.
+#
 # It runs once, and what that run said is what a failure shows: a second run
 # to explain the first can pass where the first failed, and print a pass.
-if (( ! UNIT )) && ! REGISTRY_SELF_TEST="$(python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" 2>&1)"; then
+if { (( PLAN )) || [[ "$MODE" != "named" ]]; } \
+        && ! REGISTRY_SELF_TEST="$(python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" 2>&1)"; then
     printf '%s\n' "$REGISTRY_SELF_TEST" >&2
     printf '\nERROR gate: registry self-test failed — refusing to run.\n' >&2
     exit 1
@@ -1134,8 +1155,8 @@ gate_in_container() {
     mkdir -p "$own_target"
     mounts+=(-v "$own_target:$target")
     inner=(bash scripts/gate --rust "$release")
-    # A unit's run inside reads what the unit's reads outside do: no
-    # self-test, no drift report.
+    # A unit's run inside reads what the unit's reads outside do: no drift
+    # report.
     if (( UNIT )); then
         inner+=(--unit)
     fi
