@@ -22,11 +22,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sce_rust_crypto::bytes_of_hex;
+use sce_rust_mesh::http_api::DoorSettings;
 use sce_rust_mesh::https::server::ServerSettings;
 use sce_rust_mesh::peers::HttpsAuthenticator;
 use sce_rust_runtime::json::{self, Value};
 
-use crate::declaration::{Declaration, KeyPinning, Listener};
+use crate::declaration::{Accepts, Declaration, KeyPinning, Listener};
 
 /// The bytes of a key, of a certificate's thumbprint and of a public key alike.
 pub const KEY_BYTES: usize = 32;
@@ -71,6 +72,9 @@ pub struct ListenerConfiguration {
     /// `registered_keys`: under `key` with `key_pins: registered`, the Ed25519 public key each
     /// client is taken with.
     pub registered_keys: BTreeMap<String, [u8; KEY_BYTES]>,
+    /// `tokens`: under the `http_api` binding, where each token its client may prove itself by is
+    /// kept, at least one; empty under any other.
+    pub tokens: Vec<SecretSource>,
     /// The bounds that size the process, over the server's defaults.
     pub bounds: ListenerBounds,
 }
@@ -88,9 +92,12 @@ pub struct CertificateFiles {
 /// key of deploy.yaml holds them (docs/SCE_SERVER_DEPLOY.md, section 2.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListenerBounds {
+    /// Of an `https` binding alone, as the two after it.
     pub base_path: Option<String>,
     pub max_exchanges: Option<usize>,
     pub max_exchanges_per_client: Option<usize>,
+    /// Of an `http_api` binding alone.
+    pub max_requests: Option<usize>,
     pub max_connections: Option<usize>,
     pub max_connections_per_address: Option<usize>,
     pub retry_after: Option<Duration>,
@@ -100,6 +107,23 @@ pub struct ListenerBounds {
 }
 
 impl ListenerBounds {
+    /// `settings`, a door's of the `http_api` binding, with each bound the configuration states in
+    /// place of its own.
+    pub fn over_door(&self, settings: DoorSettings) -> DoorSettings {
+        DoorSettings {
+            max_requests: self.max_requests.unwrap_or(settings.max_requests),
+            max_connections: self.max_connections.unwrap_or(settings.max_connections),
+            max_connections_per_address: self
+                .max_connections_per_address
+                .unwrap_or(settings.max_connections_per_address),
+            retry_after: self.retry_after.unwrap_or(settings.retry_after),
+            handshake_timeout: self.handshake_timeout.unwrap_or(settings.handshake_timeout),
+            header_timeout: self.header_timeout.unwrap_or(settings.header_timeout),
+            body_timeout: self.body_timeout.unwrap_or(settings.body_timeout),
+            ..settings
+        }
+    }
+
     /// `settings` with each bound the configuration states in place of its own.
     pub fn over(&self, settings: ServerSettings) -> ServerSettings {
         ServerSettings {
@@ -260,6 +284,24 @@ impl<'a> At<'a> {
         self.text().map(|text| directory.join(text))
     }
 
+    /// The items of a list that is not empty.
+    fn items(&self) -> Result<Vec<At<'a>>, ConfigurationError> {
+        let Value::Array(items) = self.value else {
+            return self.refuse("is not a list");
+        };
+        if items.is_empty() {
+            return self.refuse("is empty");
+        }
+        Ok(items
+            .iter()
+            .enumerate()
+            .map(|(place, value)| At {
+                pointer: format!("{}/{place}", self.pointer),
+                value,
+            })
+            .collect())
+    }
+
     fn secret(&self, directory: &Path) -> Result<SecretSource, ConfigurationError> {
         let mut members = self.members()?;
         let source = match (members.take("file"), members.take("variable")) {
@@ -393,6 +435,14 @@ fn listener_of(
             Ok(found)
         })
         .transpose()?;
+    let (authenticator, key_pins) = match declared.accepts {
+        Accepts::Https {
+            authenticator,
+            key_pins,
+        } => (Some(authenticator), key_pins),
+        Accepts::HttpApi => (None, None),
+    };
+    let https = authenticator.is_some();
     let mut keyed = |name: &str| -> Result<BTreeMap<String, [u8; KEY_BYTES]>, ConfigurationError> {
         members
             .require(name)?
@@ -401,13 +451,13 @@ fn listener_of(
             .map(|(client, at)| Ok((client, at.key()?)))
             .collect()
     };
-    let mutual = declared.authenticator == HttpsAuthenticator::Mtls;
+    let mutual = authenticator == Some(HttpsAuthenticator::Mtls);
     let certificates = if mutual {
         keyed("certificates")?
     } else {
         BTreeMap::new()
     };
-    let registered_keys = if declared.key_pins == Some(KeyPinning::Registered) {
+    let registered_keys = if key_pins == Some(KeyPinning::Registered) {
         keyed("registered_keys")?
     } else {
         BTreeMap::new()
@@ -420,12 +470,33 @@ fn listener_of(
             "states no `certificate`, without which no client presents one and `mtls` takes no one",
         );
     }
-    let mut size = |name: &str| members.take(name).map(|at| at.size()).transpose();
-    let (max_exchanges, max_exchanges_per_client, max_connections, max_connections_per_address) = (
-        size("max_exchanges")?,
-        size("max_exchanges_per_client")?,
-        size("max_connections")?,
-        size("max_connections_per_address")?,
+    let tokens = if https {
+        Vec::new()
+    } else {
+        members
+            .require("tokens")?
+            .items()?
+            .iter()
+            .map(|at| at.secret(directory))
+            .collect::<Result<_, _>>()?
+    };
+    // A bound of the other transport is taken by nobody, and so refused as any member is that this
+    // server does not read.
+    let mut size = |asked: bool, name: &str| {
+        asked
+            .then(|| members.take(name))
+            .flatten()
+            .map(|at| at.size())
+            .transpose()
+    };
+    let (max_exchanges, max_exchanges_per_client, max_requests) = (
+        size(https, "max_exchanges")?,
+        size(https, "max_exchanges_per_client")?,
+        size(!https, "max_requests")?,
+    );
+    let (max_connections, max_connections_per_address) = (
+        size(true, "max_connections")?,
+        size(true, "max_connections_per_address")?,
     );
     let mut lasting = |name: &str| members.take(name).map(|at| at.duration()).transpose();
     let (retry_after, handshake_timeout, header_timeout, body_timeout) = (
@@ -434,7 +505,11 @@ fn listener_of(
         lasting("header_timeout_ms")?,
         lasting("body_timeout_ms")?,
     );
-    let base_path = members.take("base_path").map(|at| at.text()).transpose()?;
+    let base_path = https
+        .then(|| members.take("base_path"))
+        .flatten()
+        .map(|at| at.text())
+        .transpose()?;
     members.end()?;
     Ok(ListenerConfiguration {
         address,
@@ -442,10 +517,12 @@ fn listener_of(
         client_authorities,
         certificates,
         registered_keys,
+        tokens,
         bounds: ListenerBounds {
             base_path,
             max_exchanges,
             max_exchanges_per_client,
+            max_requests,
             max_connections,
             max_connections_per_address,
             retry_after,
@@ -513,8 +590,10 @@ mod tests {
         read_every_ms: None,
         listeners: &[Listener {
             listen: "127.0.0.1:8443",
-            authenticator: HttpsAuthenticator::Install,
-            key_pins: None,
+            accepts: Accepts::Https {
+                authenticator: HttpsAuthenticator::Install,
+                key_pins: None,
+            },
         }],
         destinations: None,
         exchanges: None,
@@ -625,8 +704,10 @@ mod tests {
             keys: true,
             listeners: &[Listener {
                 listen: "l",
-                authenticator: HttpsAuthenticator::Key,
-                key_pins: Some(KeyPinning::Registered),
+                accepts: Accepts::Https {
+                    authenticator: HttpsAuthenticator::Key,
+                    key_pins: Some(KeyPinning::Registered),
+                },
             }],
             ..PLAIN
         };
@@ -674,8 +755,10 @@ mod tests {
         let mutual = Declaration {
             listeners: &[Listener {
                 listen: "l",
-                authenticator: HttpsAuthenticator::Mtls,
-                key_pins: None,
+                accepts: Accepts::Https {
+                    authenticator: HttpsAuthenticator::Mtls,
+                    key_pins: None,
+                },
             }],
             ..PLAIN
         };
@@ -698,6 +781,89 @@ mod tests {
             format!(r#"{known}, "client_authorities": "ca.pem""#),
         ] {
             assert_eq!(refused(&text(&part), &mutual).0, "/listeners/l", "{part}");
+        }
+    }
+
+    /// The client of an `http_api` address proves itself by a token kept where the file says, one
+    /// of several while the client is changed over from one to the next. Red if an address may be
+    /// opened to nobody's token, or if a bound of the other transport is passed over.
+    #[test]
+    fn an_api_is_opened_to_the_tokens_the_file_places() {
+        let api = Declaration {
+            listeners: &[Listener {
+                listen: "l",
+                accepts: Accepts::HttpApi,
+            }],
+            ..PLAIN
+        };
+        let text = |listener: &str| {
+            format!(r#"{{"owner": "a", "store": "s", "listeners": {{"l": {{{listener}}}}}}}"#)
+        };
+        let configuration = read(
+            &text(
+                r#""tokens": [{"file": "old.token"}, {"variable": "NEW_TOKEN"}],
+                   "max_requests": 7, "body_timeout_ms": 900"#,
+            ),
+            &api,
+        )
+        .expect("a whole configuration");
+        let listener = &configuration.listeners["l"];
+        assert_eq!(
+            listener.tokens,
+            [
+                SecretSource::File(PathBuf::from("/etc/desk/old.token")),
+                SecretSource::Variable("NEW_TOKEN".to_string()),
+            ]
+        );
+        let room = sce_rust_mesh::peers::HttpRequestBounds {
+            method: 7,
+            segments: 3,
+            segment: 12,
+            parameters: 2,
+            parameter_name: 10,
+            parameter: 24,
+            tags: 2,
+            tag: 8,
+            media_type: 24,
+            body_nodes: 8,
+            body_name: 8,
+            body_text: 16,
+        };
+        let own = DoorSettings::new("requester", "/v2", room);
+        let settings = listener.bounds.over_door(own.clone());
+        assert_eq!(
+            settings,
+            DoorSettings {
+                max_requests: 7,
+                body_timeout: Duration::from_millis(900),
+                ..own
+            }
+        );
+        let one = r#""tokens": [{"variable": "T"}]"#;
+        for (listener, pointer) in [
+            ("".to_string(), "/listeners/l"),
+            (r#""tokens": []"#.to_string(), "/listeners/l/tokens"),
+            (r#""tokens": ["abc"]"#.to_string(), "/listeners/l/tokens/0"),
+            (
+                format!(r#"{one}, "max_exchanges": 7"#),
+                "/listeners/l/max_exchanges",
+            ),
+            (
+                format!(r#"{one}, "base_path": "/x""#),
+                "/listeners/l/base_path",
+            ),
+        ] {
+            assert_eq!(refused(&text(&listener), &api).0, pointer, "{listener}");
+        }
+        let https = r#"{"owner": "a", "store": "s", "listeners": {"127.0.0.1:8443": {MEMBER}}}"#;
+        for (member, pointer) in [
+            (one, "/listeners/127.0.0.1:8443/tokens"),
+            (
+                r#""max_requests": 7"#,
+                "/listeners/127.0.0.1:8443/max_requests",
+            ),
+        ] {
+            assert_eq!(refused(&https.replace("MEMBER", member), &PLAIN).0, pointer);
         }
     }
 

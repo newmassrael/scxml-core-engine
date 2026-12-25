@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use sce_rust_mesh::health::Health;
-use sce_rust_mesh::https::server::{server_tls, HttpsServer};
+use sce_rust_mesh::https::server::server_tls;
 use sce_rust_mesh::tls::{authorities, ServerConfig};
 use sce_rust_tls::default_provider;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 
-use crate::assembly::{Assembly, Door, Standing};
+use crate::assembly::{Assembly, Door, DoorServer, Standing};
 use crate::configuration::{Configuration, ListenerConfiguration, SecretSource};
 use crate::declaration::Declaration;
 use crate::exit::{self, Refusal};
@@ -301,7 +301,7 @@ fn serve_observations(runtime: &Runtime, assembly: &Assembly) -> Result<(), Refu
         .iter()
         .map(|standing| Arc::clone(&standing.machine))
         .collect();
-    let servers: Vec<HttpsServer> = assembly
+    let servers: Vec<DoorServer> = assembly
         .doors
         .iter()
         .map(|door| door.server.clone())
@@ -313,7 +313,7 @@ fn serve_observations(runtime: &Runtime, assembly: &Assembly) -> Result<(), Refu
             store_reachable: true,
         };
         let pools = machines.iter().map(|machine| machine.health());
-        let doors = servers.iter().map(HttpsServer::health);
+        let doors = servers.iter().map(DoorServer::health);
         pools.chain(doors).fold(whole, Health::and)
     };
     runtime.spawn(observe::serve(

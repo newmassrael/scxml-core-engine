@@ -525,7 +525,9 @@ impl Door {
         }
     }
 
-    /// The transport the machine's answers to this door leave by.
+    /// The transport the machine's answers to this door leave by. The client holds no link that
+    /// comes and goes: an answer goes back on the exchange its request came in on, so the host tells
+    /// its pool once, before the door serves, that the peer is ready (`Pool::peer_ready`).
     pub fn transport(&self) -> Answers {
         Answers {
             waiting: Arc::clone(&self.shared.waiting),

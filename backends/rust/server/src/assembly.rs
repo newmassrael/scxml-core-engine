@@ -11,6 +11,7 @@ use std::mem::MaybeUninit;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sce_rust_crypto::ed25519::KeyPair;
 use sce_rust_crypto::keyring::Purpose;
@@ -21,6 +22,8 @@ use sce_rust_host_features::{
     SystemClock, TrustedKey,
 };
 use sce_rust_host_http::{NetworkSettings, NetworkTransport};
+use sce_rust_mesh::health::Health;
+use sce_rust_mesh::http_api::{self, DoorSettings, Tokens};
 use sce_rust_mesh::https::server::{
     Authenticator, HttpsServer, KeyPins, Listening, PinStore, ServerSettings, StoredTokens,
 };
@@ -29,6 +32,7 @@ use sce_rust_mesh::peers::{HttpsAuthenticator, Machine, PeerLink};
 use sce_rust_mesh::pool::{Pool, PoolConfig, PoolConfigError};
 use sce_rust_mesh::queues::Queues;
 use sce_rust_mesh::served::Served;
+use sce_rust_mesh::tls::ServerConfig;
 use sce_rust_metrics::openmetrics::OpenMetrics;
 use sce_rust_metrics::Metrics;
 use sce_rust_runtime::json::Value;
@@ -36,13 +40,14 @@ use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::StatePolicy;
 use sce_rust_tls::default_provider;
 use sha2::{Digest, Sha256};
+use tokio::net::TcpListener;
 
 use crate::clock::ServerClock;
 use crate::configuration::{Configuration, ListenerConfiguration, SecretSource, KEY_BYTES};
-use crate::declaration::{Declaration, Destination, Destinations, KeyPinning, Listener};
+use crate::declaration::{Accepts, Declaration, Destination, Destinations, KeyPinning, Listener};
 use crate::exit::{self, Refusal};
 use crate::pace::Pace;
-use crate::pools::{Edge, Kept, Outgoing, Serving};
+use crate::pools::{ApiEdge, Edge, Kept, Outgoing, Serving, Way};
 use crate::runs::Runs;
 use crate::seam::SeamWorld;
 use crate::secrets;
@@ -70,10 +75,48 @@ pub(crate) struct Standing {
     pub(crate) runs: Arc<Runs>,
 }
 
-/// An address the server takes, and the https server behind it.
+/// An address the server takes, and what serves it.
 pub(crate) struct Door {
     pub(crate) listen: &'static str,
-    pub(crate) server: HttpsServer,
+    pub(crate) server: DoorServer,
+}
+
+/// The server of an address, by the transport of the bindings declared on it.
+#[derive(Clone)]
+pub(crate) enum DoorServer {
+    Https(HttpsServer),
+    HttpApi(http_api::Door),
+}
+
+impl DoorServer {
+    /// Accept on `listener` until it fails or the server is stopped, which answers an error of
+    /// kind `Interrupted`.
+    pub(crate) async fn serve(
+        &self,
+        listener: TcpListener,
+        tls: Option<Arc<ServerConfig>>,
+    ) -> std::io::Error {
+        match self {
+            DoorServer::Https(server) => server.serve(listener, tls).await,
+            DoorServer::HttpApi(door) => door.serve(listener, tls).await,
+        }
+    }
+
+    /// Accept nothing more and wait, at most `within`, for what is in flight. Whether all of it
+    /// was answered.
+    pub(crate) async fn stop(&self, within: Duration) -> bool {
+        match self {
+            DoorServer::Https(server) => server.stop(within).await,
+            DoorServer::HttpApi(door) => door.stop(within).await,
+        }
+    }
+
+    pub(crate) fn health(&self) -> Health {
+        match self {
+            DoorServer::Https(server) => server.health(),
+            DoorServer::HttpApi(door) => door.health(),
+        }
+    }
 }
 
 /// A server program being put together. See the module documentation.
@@ -221,18 +264,44 @@ impl Assembly {
 
         let edge = Edge::default();
         let mut doors = Vec::new();
+        let mut ways = Vec::new();
+        // The peers of the machine's `http_api` bindings.
+        let mut asked_by = Vec::new();
         for listener in self.declared.listeners {
-            if let Some(listening) = Listening::on(&machine, listener.listen) {
-                let listening = Arc::new(listening);
-                let server = self.https_server(listener, &listening, edge.clone())?;
-                doors.push((listener.listen, listening, server));
+            match listener.accepts {
+                Accepts::Https {
+                    authenticator,
+                    key_pins,
+                } => {
+                    let Some(listening) = Listening::on(&machine, listener.listen) else {
+                        continue;
+                    };
+                    let listening = Arc::new(listening);
+                    let proof = (authenticator, key_pins);
+                    let server =
+                        self.https_server(listener.listen, proof, &listening, edge.clone())?;
+                    ways.push(Way::Https(listening, server.transport()));
+                    doors.push((listener.listen, DoorServer::Https(server)));
+                }
+                Accepts::HttpApi => {
+                    let Some(settings) = DoorSettings::on(&machine, listener.listen) else {
+                        continue;
+                    };
+                    let peer = settings.peer.clone();
+                    let host = ApiEdge {
+                        machine: machine.name,
+                        peer: peer.clone(),
+                        edge: edge.clone(),
+                    };
+                    let door = self.http_api_door(listener, settings, host)?;
+                    ways.push(Way::HttpApi(peer.clone(), door.transport()));
+                    doors.push((listener.listen, DoorServer::HttpApi(door)));
+                    asked_by.push(peer);
+                }
             }
         }
         let outgoing = Outgoing {
-            ways: doors
-                .iter()
-                .map(|(_, listening, server)| (Arc::clone(listening), server.transport()))
-                .collect(),
+            ways,
             #[cfg(feature = "failpoints")]
             watched: self.watched.clone(),
         };
@@ -319,15 +388,26 @@ impl Assembly {
             pool
         };
 
-        for (listen, _, server) in doors {
-            if let Some(outboxes) = pool.outboxes() {
-                server.keep_outboxes(Arc::clone(outboxes));
-            }
-            if !machine.open_peers.is_empty() {
-                server.keep_members(kept.clone(), &machine);
-            }
-            if let Some(values) = pool.values() {
-                server.keep_subscriptions(Arc::clone(values), &machine);
+        // A client of the `http_api` binding holds no link: an answer goes back on the exchange its
+        // request came in on, so nothing the machine says to it waits for a client to appear.
+        for peer in &asked_by {
+            pool.peer_ready(peer);
+        }
+        for (listen, server) in doors {
+            match &server {
+                DoorServer::Https(server) => {
+                    if let Some(outboxes) = pool.outboxes() {
+                        server.keep_outboxes(Arc::clone(outboxes));
+                    }
+                    if !machine.open_peers.is_empty() {
+                        server.keep_members(kept.clone(), &machine);
+                    }
+                    if let Some(values) = pool.values() {
+                        server.keep_subscriptions(Arc::clone(values), &machine);
+                    }
+                }
+                // Its client has no mailbox, is no member and subscribes to nothing.
+                DoorServer::HttpApi(_) => {}
             }
             self.doors.push(Door { listen, server });
         }
@@ -356,19 +436,63 @@ impl Assembly {
         Ok(())
     }
 
-    /// The https server of the address `listener` declares, for the bindings `listening` states.
-    fn https_server(
+    /// What the configuration states of the address `listen`.
+    fn configured(&self, listen: &str) -> ListenerConfiguration {
+        self.configuration
+            .listeners
+            .get(listen)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The door of the `http_api` address `listener` declares, opened to the tokens its
+    /// configuration places.
+    fn http_api_door(
         &self,
         listener: &Listener,
+        settings: DoorSettings,
+        host: ApiEdge,
+    ) -> Result<http_api::Door, Refusal> {
+        let configured = self.configured(listener.listen);
+        let held = configured
+            .tokens
+            .iter()
+            .enumerate()
+            .map(|(place, source)| {
+                secrets::token(
+                    source,
+                    &format!("token {place} of `/listeners/{}`", listener.listen),
+                )
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        let tokens = Tokens::new(held.iter().map(|token| token.as_str())).ok_or_else(|| {
+            Refusal::new(
+                exit::CONFIG,
+                format!(
+                    "a token of `/listeners/{}/tokens` is empty, or holds a character no request \
+                     carries in one: printed ASCII without a space",
+                    listener.listen
+                ),
+            )
+        })?;
+        Ok(http_api::Door::observed(
+            configured.bounds.over_door(settings),
+            tokens,
+            host,
+            Arc::clone(&self.metrics),
+        ))
+    }
+
+    /// The https server of the address `listen`, for the bindings `listening` states, whose clients
+    /// prove their names as `proof` says: by an authenticator, and under `key` how it learns a key.
+    fn https_server(
+        &self,
+        listen: &str,
+        proof: (HttpsAuthenticator, Option<KeyPinning>),
         listening: &Arc<Listening>,
         edge: Edge,
     ) -> Result<HttpsServer, Refusal> {
-        let configured = self
-            .configuration
-            .listeners
-            .get(listener.listen)
-            .cloned()
-            .unwrap_or_default();
+        let configured = self.configured(listen);
         let settings = ServerSettings {
             signer: listening.sign.map(|id| self.signer(id)).transpose()?,
             ..configured.bounds.over(listening.settings.clone())
@@ -376,7 +500,7 @@ impl Assembly {
         let admits = Arc::clone(listening);
         HttpsServer::observed(
             settings,
-            self.authenticator(listener, &configured)?,
+            self.authenticator(listen, proof, &configured)?,
             move |name: &str| admits.admits(name),
             edge,
             Arc::clone(&self.metrics),
@@ -384,22 +508,20 @@ impl Assembly {
         .map_err(|error| {
             Refusal::new(
                 exit::SOFTWARE,
-                format!(
-                    "the https server of {} was not made: {error}",
-                    listener.listen
-                ),
+                format!("the https server of {listen} was not made: {error}"),
             )
         })
     }
 
-    /// The check of who may claim a name on the address `listener` declares.
+    /// The check of who may claim a name on the address `listen`.
     fn authenticator(
         &self,
-        listener: &Listener,
+        listen: &str,
+        (authenticator, key_pins): (HttpsAuthenticator, Option<KeyPinning>),
         configured: &ListenerConfiguration,
     ) -> Result<Authenticator, Refusal> {
         let store = self.stores.of("");
-        Ok(match listener.authenticator {
+        Ok(match authenticator {
             HttpsAuthenticator::Bearer => {
                 Authenticator::stored_tokens(StoredTokens::new(store.clone()))
             }
@@ -412,9 +534,9 @@ impl Assembly {
                         .is_some_and(|known| Sha256::digest(certificate)[..] == known[..])
                 }))
             }
-            HttpsAuthenticator::Key => Authenticator::Key(match listener.key_pins {
+            HttpsAuthenticator::Key => Authenticator::Key(match key_pins {
                 Some(KeyPinning::Registered) => {
-                    register(&*store, listener.listen, &configured.registered_keys)?;
+                    register(&*store, listen, &configured.registered_keys)?;
                     KeyPins::registered(store.clone())
                 }
                 Some(KeyPinning::FirstUse) | None => KeyPins::first_use(store.clone()),

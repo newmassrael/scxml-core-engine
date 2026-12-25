@@ -29,7 +29,7 @@ pub struct Declaration {
     /// `read_every_ms`: how long a followed journal or a queue may go unread; `None` for a server
     /// whose machines read neither.
     pub read_every_ms: Option<u64>,
-    /// The addresses the machines accept the https binding on.
+    /// The addresses the machines are reached at.
     pub listeners: &'static [Listener],
     /// `destinations:`: where a machine's requests may go; `None` when no machine makes one.
     pub destinations: Option<Destinations>,
@@ -47,15 +47,29 @@ pub struct Declaration {
     pub seam_threads: Option<usize>,
 }
 
-/// An address the server accepts the https binding on, by its deploy.yaml `listen`.
+/// An address the server takes, by its deploy.yaml `listen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Listener {
     /// The `listen` its bindings declare, by which the configuration names it.
     pub listen: &'static str,
-    /// The authenticator its bindings declare.
-    pub authenticator: HttpsAuthenticator,
-    /// `key_pins`: how the `key` authenticator learns a client's key; `None` under any other.
-    pub key_pins: Option<KeyPinning>,
+    /// What the server accepts there.
+    pub accepts: Accepts,
+}
+
+/// What a server accepts on an address: the transport of the bindings declared on it, and what
+/// they ask of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accepts {
+    /// The `https` binding: SCE's own clients.
+    Https {
+        /// The authenticator its bindings declare.
+        authenticator: HttpsAuthenticator,
+        /// `key_pins`: how the `key` authenticator learns a client's key; `None` under any other.
+        key_pins: Option<KeyPinning>,
+    },
+    /// The `http_api` binding: another system's client, by the machine's own protocol, which
+    /// proves itself by a token the configuration places (docs/adr/0238, step 8).
+    HttpApi,
 }
 
 /// How the `key` authenticator learns the key a name is proved by.

@@ -42,13 +42,19 @@ pub static DECLARED: Declaration = Declaration {
 {%- for listener in listeners %}
         sce_rust_server::declaration::Listener {
             listen: "{{ listener.listen | escape_rust }}",
-            authenticator: sce_rust_server::declaration::HttpsAuthenticator::
+{%- if listener.authenticator is none %}
+            accepts: sce_rust_server::declaration::Accepts::HttpApi,
+{%- else %}
+            accepts: sce_rust_server::declaration::Accepts::Https {
+                authenticator: sce_rust_server::declaration::HttpsAuthenticator::
 {%- if listener.authenticator == "bearer" %}Bearer
 {%- elif listener.authenticator == "install" %}Install
 {%- elif listener.authenticator == "key" %}Key
 {%- else %}Mtls
 {%- endif %},
-            key_pins: {% if listener.key_pins %}Some(sce_rust_server::declaration::KeyPinning::{{ listener.key_pins }}){% else %}None{% endif %},
+                key_pins: {% if listener.key_pins %}Some(sce_rust_server::declaration::KeyPinning::{{ listener.key_pins }}){% else %}None{% endif %},
+            },
+{%- endif %}
         },
 {%- endfor %}
     ],

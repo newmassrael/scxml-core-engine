@@ -50,6 +50,7 @@ use crate::mesh::deploy::{
     BindingConfig, DeployConfig, DeviceConfig, MachineConfig, MAX_MESH_MILLIS,
 };
 use crate::mesh::error::{CodegenError, DeployError, InvalidServerPayload, MeshError};
+use crate::mesh::http_api;
 use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
 use crate::model::{Invoke, SCXMLModel};
 
@@ -283,7 +284,8 @@ fn is_rust_path(path: &str) -> bool {
 
 /// The `listen` of a binding the machine accepts its peer on, if it does.
 fn accepted_on(binding: &BindingConfig) -> Option<&str> {
-    (binding.transport == "https")
+    ["https", http_api::TRANSPORT]
+        .contains(&binding.transport.as_str())
         .then(|| binding.extra.get("listen")?.as_str())
         .flatten()
 }
@@ -296,9 +298,37 @@ fn word<'a>(binding: &'a BindingConfig, key: &str) -> Option<&'a str> {
 #[derive(Debug, Clone, PartialEq)]
 struct Door<'a> {
     machine: &'a str,
-    authenticator: &'a str,
-    sign: Option<&'a str>,
-    fresh: Option<&'a serde_yaml_ng::Value>,
+    accepts: Accepts<'a>,
+}
+
+/// What a server accepts on an address, by the transport of the bindings declared on it.
+#[derive(Debug, Clone, PartialEq)]
+enum Accepts<'a> {
+    Https {
+        authenticator: &'a str,
+        sign: Option<&'a str>,
+        fresh: Option<&'a serde_yaml_ng::Value>,
+    },
+    /// `http_api`, whose client proves itself by a token the configuration places.
+    HttpApi,
+}
+
+impl<'a> Door<'a> {
+    /// How a client of the address proves its name; `None` for one that has no name.
+    fn authenticator(&self) -> Option<&'a str> {
+        match self.accepts {
+            Accepts::Https { authenticator, .. } => Some(authenticator),
+            Accepts::HttpApi => None,
+        }
+    }
+
+    /// The key its answers are signed by.
+    fn sign(&self) -> Option<&'a str> {
+        match self.accepts {
+            Accepts::Https { sign, .. } => sign,
+            Accepts::HttpApi => None,
+        }
+    }
 }
 
 /// A machine's bindings in target order.
@@ -332,12 +362,16 @@ fn doors<'a>(
 }
 
 fn door_of<'a>(machine: &'a str, binding: &'a BindingConfig) -> Door<'a> {
-    Door {
-        machine,
-        authenticator: word(binding, "authenticator").unwrap_or(DEFAULT_AUTHENTICATOR),
-        sign: word(binding, "sign"),
-        fresh: binding.extra.get("fresh_ms"),
-    }
+    let accepts = if binding.transport == http_api::TRANSPORT {
+        Accepts::HttpApi
+    } else {
+        Accepts::Https {
+            authenticator: word(binding, "authenticator").unwrap_or(DEFAULT_AUTHENTICATOR),
+            sign: word(binding, "sign"),
+            fresh: binding.extra.get("fresh_ms"),
+        }
+    };
+    Door { machine, accepts }
 }
 
 /// Refuse what a deployment's `servers:` says that cannot be generated, as the module's
@@ -523,7 +557,7 @@ fn validate_machines<'a>(
             let Some(listen) = accepted_on(binding) else {
                 return Err(refuse(format!(
                     "'{name}' is bound to '{target}' over `{}`{}, and a generated server takes \
-                     `https` bindings it accepts (`listen:`) and `store` bindings",
+                     `https` and `http_api` bindings it accepts (`listen:`) and `store` bindings",
                     binding.transport,
                     if binding.transport == "https" {
                         " as the side that dials"
@@ -533,16 +567,19 @@ fn validate_machines<'a>(
                 )));
             };
             let door = door_of(name, binding);
-            if PINNING_AUTHENTICATORS.contains(&door.authenticator) {
+            if let Some(authenticator) = door
+                .authenticator()
+                .filter(|authenticator| PINNING_AUTHENTICATORS.contains(authenticator))
+            {
                 let (proof, other) = *pinned
                     .entry(target)
-                    .or_insert((door.authenticator, name.as_str()));
-                if proof != door.authenticator {
+                    .or_insert((authenticator, name.as_str()));
+                if proof != authenticator {
                     return Err(refuse(format!(
                         "'{name}' has '{target}' prove its name by `{}` and '{other}' by `{proof}`, \
                          and a server keeps one pin of a name, so the one it took first would refuse \
                          the other",
-                        door.authenticator
+                        authenticator
                     )));
                 }
             }
@@ -599,7 +636,7 @@ fn validate_machines<'a>(
     }
     let keyed = doors
         .iter()
-        .find(|(_, door)| door.authenticator == "key")
+        .find(|(_, door)| door.authenticator() == Some("key"))
         .map(|(listen, _)| format!("`listen: {listen}` is under the `key` authenticator"));
     written_exactly_when(
         at,
@@ -883,7 +920,8 @@ pub fn declared<'a>(cfg: &'a DeployConfig, name: &str) -> Option<Declared<'a>> {
 #[derive(Debug, Serialize)]
 struct ListenerContext<'a> {
     listen: &'a str,
-    authenticator: &'a str,
+    /// Of an `https` address; none for one of `http_api`.
+    authenticator: Option<&'a str>,
     key_pins: Option<&'static str>,
 }
 
@@ -1137,7 +1175,7 @@ impl<'a> Declared<'a> {
                 .iter()
                 .any(|part| operations.iter().any(|operation| part.starts(operation)))
         };
-        let signed = doors.values().any(|door| door.sign.is_some());
+        let signed = doors.values().any(|door| door.sign().is_some());
         let asked = Asked {
             keyring: self.server.store == StoreForm::Sealed || signed || uses(&RINGED),
             keys: signed || uses(&KEYED),
@@ -1146,11 +1184,11 @@ impl<'a> Declared<'a> {
             .iter()
             .map(|(listen, door)| ListenerContext {
                 listen,
-                authenticator: door.authenticator,
+                authenticator: door.authenticator(),
                 key_pins: self
                     .server
                     .key_pins
-                    .filter(|_| door.authenticator == "key")
+                    .filter(|_| door.authenticator() == Some("key"))
                     .map(|pins| match pins {
                         KeyPins::FirstUse => "FirstUse",
                         KeyPins::Registered => "Registered",
@@ -1373,7 +1411,9 @@ fn config_schema(
         let each: serde_json::Map<String, serde_json::Value> = doors
             .iter()
             .map(|(listen, door)| {
-                let pins = server.key_pins.filter(|_| door.authenticator == "key");
+                let pins = server
+                    .key_pins
+                    .filter(|_| door.authenticator() == Some("key"));
                 ((*listen).to_string(), listener_schema(door, pins))
             })
             .collect();
@@ -1447,22 +1487,37 @@ fn listener_schema(door: &Door<'_>, pins: Option<KeyPins>) -> serde_json::Value 
             json!({ "chain": reference("path"), "key": reference("path") }),
             &["chain", "key"],
         ),
-        "base_path": reference("text"),
     });
-    for bound in [
-        "max_exchanges",
-        "max_exchanges_per_client",
+    let mut required = Vec::new();
+    let own: &[&str] = match door.accepts {
+        Accepts::Https { .. } => {
+            properties["base_path"] = reference("text");
+            &["max_exchanges", "max_exchanges_per_client"]
+        }
+        Accepts::HttpApi => {
+            properties["tokens"] = json!({
+                "description": "The tokens a request is taken with: any one of them, so that an \
+                                old one and a new one stand together while the client changes over.",
+                "type": "array",
+                "minItems": 1,
+                "items": reference("secret"),
+            });
+            required.push("tokens");
+            &["max_requests"]
+        }
+    };
+    let shared = [
         "max_connections",
         "max_connections_per_address",
         "retry_after_ms",
         "handshake_timeout_ms",
         "header_timeout_ms",
         "body_timeout_ms",
-    ] {
-        properties[bound] = reference("count");
+    ];
+    for bound in own.iter().chain(&shared) {
+        properties[*bound] = reference("count");
     }
-    let mut required = Vec::new();
-    if door.authenticator == "mtls" {
+    if door.authenticator() == Some("mtls") {
         properties["client_authorities"] = reference("path");
         properties["certificates"] = keyed();
         required.extend(["certificate", "client_authorities", "certificates"]);
@@ -1805,7 +1860,11 @@ topology:
     }
 
     fn generated(server: &str, parts: &[MachinePart]) -> Result<GeneratedOutput, MeshError> {
-        let cfg = parse_deploy_str(&deployment(server)).expect("a deployment");
+        generated_of(&deployment(server), parts)
+    }
+
+    fn generated_of(yaml: &str, parts: &[MachinePart]) -> Result<GeneratedOutput, MeshError> {
+        let cfg = parse_deploy_str(yaml).expect("a deployment");
         let templates = crate::locate_template_base().expect("the templates");
         declared(&cfg, "desk").expect("declared").generate(
             parts,
@@ -1949,6 +2008,43 @@ topology:
             .expect("a server as it is written");
         let root = &output.files[0].1;
         assert!(root.contains("mac_message: 512,"), "{root}");
+    }
+
+    /// An address of `http_api` is one of the server's, and the tokens its client is taken with are
+    /// the configuration's to place. Red if the address is left out of the root, if a configuration
+    /// may leave the tokens out, or if it is asked for a setting of the other transport.
+    #[test]
+    fn an_api_is_an_address_opened_by_tokens() {
+        const CLIENTS: &str = "sessions: { key_from: client, idle_ms: 60000 }\n";
+        const ASKED: &str = "sessions: { key_from: none, idle_ms: 60000 }
+        bindings:
+          \"#requester\": { transport: http_api, listen: \"127.0.0.1:9444\", path: /v2, \
+            authenticator: bearer }\n";
+        let plain = deployment(SERVER);
+        let yaml = plain.replace(CLIENTS, ASKED);
+        assert_ne!(yaml, plain);
+        let output = generated_of(&yaml, &[part("orders", &[]), part("stock", &[])])
+            .expect("a server of both transports");
+        let root = &output.files[0].1;
+        let at = root
+            .find("listen: \"127.0.0.1:9444\"")
+            .unwrap_or_else(|| panic!("{root}"));
+        let stated = root[at..].lines().nth(1).unwrap_or_default().trim();
+        assert_eq!(
+            stated,
+            "accepts: sce_rust_server::declaration::Accepts::HttpApi,"
+        );
+        let schema: serde_json::Value = serde_json::from_str(&output.files[1].1).expect("JSON");
+        let listeners = &schema["properties"]["listeners"];
+        let api = &listeners["properties"]["127.0.0.1:9444"];
+        assert_eq!(api["required"], serde_json::json!(["tokens"]));
+        assert_eq!(api["properties"]["tokens"]["minItems"], 1);
+        assert_eq!(api["properties"]["max_exchanges"], serde_json::Value::Null);
+        assert_eq!(api["properties"]["base_path"], serde_json::Value::Null);
+        assert!(api["properties"]["max_requests"].is_object(), "{api}");
+        let https = &listeners["properties"]["127.0.0.1:9443"];
+        assert_eq!(https["properties"]["tokens"], serde_json::Value::Null);
+        assert!(https["properties"]["max_exchanges"].is_object(), "{https}");
     }
 
     /// The schema asks for what the declaration asks for and is closed to the rest. Red if a
