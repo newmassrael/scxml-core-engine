@@ -141,6 +141,10 @@ public struct Trace: Equatable, Sendable {
         }
     }
 
+    /// The containers a message's value stands in below the trace's root: the trace, its `inputs` and the
+    /// message.
+    private static let messageWithin = 3
+
     /// The trace `text` holds: the JSON Canonicalization Scheme of one trace, which a file may follow
     /// with one line feed, as a text file ends.
     ///
@@ -157,7 +161,7 @@ public struct Trace: Equatable, Sendable {
         let body = String(decoding: bytes, as: UTF8.self)
         let value: JSONValue
         do {
-            value = try parseJSON(body)
+            value = try parseJSON(body, around: messageWithin)
         } catch {
             // The reader's refusal describes itself (`JSONError.description`).
             throw TraceRefusal("the trace is \(error)")

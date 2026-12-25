@@ -15,6 +15,12 @@
 // never passes through a `Double`. An object keeps the order its members were
 // written in, since the text one machine writes is every backend's.
 //
+// A text is read to a stated depth (`jsonMaxDepth`), judged as each container opens,
+// so no caller has to scan a text before it hands it over: the reader descends by
+// recursion, and so do the writing, the comparing and the releasing of the value it
+// answers, and none of them goes deeper than the reader went (docs/adr/0087,
+// "Amendment (2026-12-25)").
+//
 // Why not `JSONSerialization` and `JSONDecoder`: they take a number through a
 // `Double`, sort or lose the order of an object's members, and escape differently
 // from the one form every engine writes (ARCHITECTURE.md, "JSON Text (Single
@@ -65,7 +71,27 @@ public indirect enum JSONValue: Equatable, Sendable {
         }
         return members.first { $0.key.utf8.elementsEqual(name.utf8) }?.value
     }
+
+    /// How many containers the value nests: 0 for a value that is none, 1 for an object or an
+    /// array that holds none, and one more for each inside another.
+    var depth: Int {
+        switch self {
+        case .array(let items): return 1 + (items.map { $0.depth }.max() ?? 0)
+        case .object(let members): return 1 + (members.map { $0.value.depth }.max() ?? 0)
+        case .null, .bool, .number, .text: return 0
+        }
+    }
 }
+
+/// The most containers a JSON text nests that any runtime reads: an object or an array
+/// that would stand in this many others is refused as it opens (`JSONError.tooDeep`).
+/// RFC 8259 (section 9) lets a reader set the limit.
+///
+/// One number on every runtime, since a state one saves another reads and a delivery one
+/// refuses every other refuses: `sce_rust_runtime::json::MAX_DEPTH`, which says why it is
+/// this one. The shared cases at the bound and one past it
+/// (tests/json_text/payload_refusal.json) hold this runtime to it.
+public let jsonMaxDepth = 64
 
 /// Why a text is not one JSON value.
 public enum JSONError: Error, Equatable, CustomStringConvertible {
@@ -75,17 +101,31 @@ public enum JSONError: Error, Equatable, CustomStringConvertible {
     /// One value is followed by more text.
     case trailing
 
+    /// The text opens a container that stands in `bound` others, the most the reader
+    /// descends.
+    case tooDeep(bound: Int)
+
     public var description: String {
         switch self {
         case .malformed(let what): return "not JSON (\(what))"
         case .trailing: return "more than one JSON value"
+        case .tooDeep(let bound): return "nested deeper than the \(bound) levels a JSON text is read to"
         }
     }
 }
 
-/// Reads `text` as exactly one JSON value, surrounding whitespace aside.
+/// Reads `text` as exactly one JSON value, surrounding whitespace aside, of at most
+/// `jsonMaxDepth` containers one inside another.
 public func parseJSON(_ text: String) throws -> JSONValue {
-    var reader = JSONReader(bytes: Array(text.utf8))
+    try parseJSON(text, around: 0)
+}
+
+/// `parseJSON` for a text that holds, `above` containers below its root, a value another
+/// text held at its own root: a trace holds the data of a delivery three below. It is read
+/// to `jsonMaxDepth` and `above` more, so a value read where it stood is read where it was
+/// put.
+public func parseJSON(_ text: String, around above: Int) throws -> JSONValue {
+    var reader = JSONReader(bytes: Array(text.utf8), bound: jsonMaxDepth + above)
     let value = try reader.readValue()
     reader.skipWhitespace()
     if !reader.atEnd {
@@ -220,7 +260,7 @@ private func writeCanonicalJSON(_ value: JSONValue, into out: inout String) thro
 /// around it: the grammar `parseJSON` reads a number by. `Double`'s own reader takes more, a hex
 /// float and `nan` among it, which no JSON text holds.
 private func isJSONNumber(_ spelling: String) -> Bool {
-    var reader = JSONReader(bytes: Array(spelling.utf8))
+    var reader = JSONReader(bytes: Array(spelling.utf8), bound: 0)
     guard let first = reader.bytes.first, first == UInt8(ascii: "-") || (0x30...0x39).contains(first) else {
         return false
     }
@@ -274,8 +314,15 @@ private struct JSONReader {
     let bytes: [UInt8]
     var at = 0
 
-    init(bytes: [UInt8]) {
+    /// The most containers the reader stands in.
+    let bound: Int
+
+    /// The containers the reader stands in, at most `bound`.
+    var level = 0
+
+    init(bytes: [UInt8], bound: Int) {
         self.bytes = bytes
+        self.bound = bound
     }
 
     var atEnd: Bool { at >= bytes.count }
@@ -296,8 +343,16 @@ private struct JSONReader {
         }
         let c = bytes[at]
         switch c {
-        case UInt8(ascii: "{"): return try readObject()
-        case UInt8(ascii: "["): return try readArray()
+        case UInt8(ascii: "{"), UInt8(ascii: "["):
+            // Refused where the container would stand in more than `bound` others,
+            // before anything of it is read.
+            if level >= bound {
+                throw JSONError.tooDeep(bound: bound)
+            }
+            level += 1
+            let container = try c == UInt8(ascii: "{") ? readObject() : readArray()
+            level -= 1
+            return container
         case UInt8(ascii: "\""): return .text(try readString())
         case UInt8(ascii: "t"):
             try readKeyword("true")

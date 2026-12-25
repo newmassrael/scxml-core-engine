@@ -137,6 +137,42 @@ public struct PayloadRefusal: Error, Equatable, CustomStringConvertible {
 /// `pathBound` UTF-8 bytes, the room of the refusal record's `path`. The bound is
 /// `depth`. The scan keeps one entry per open container, at most `depth` of them.
 public func liftTooDeep(_ text: String, depth: Int, pathBound: Int) -> PayloadRefusal? {
+    guard let pointer = scanTooDeep(text, depth: depth, pathBound: pathBound) else {
+        return nil
+    }
+    return PayloadRefusal(
+        "the text opens a container deeper than the \(depth) levels a value of its schema holds",
+        code: .tooDeep,
+        pointer: pointer,
+        bound: depth
+    )
+}
+
+/// The most UTF-8 bytes of the pointer a delivery refused for its nesting names the
+/// container by: the room the standard refusal's `path` has
+/// (`stdlib/lift/refusal.scxml`), since the names on the way are the sender's.
+private let deliveryPathBound = 256
+
+/// The refusal of a delivery that opens a container past the depth any JSON text is read
+/// to (`jsonMaxDepth`), or nil when it opens none: `tooDeep` with that bound, named as a
+/// lift names one (`liftTooDeep`) and decided over the brackets alone as a lift's is, so
+/// a text that breaks the grammar as well is refused for its nesting on every runtime
+/// (docs/adr/0087, "Amendment (2026-12-25)").
+private func deliveryTooDeep(_ data: String) -> PayloadRefusal? {
+    guard let pointer = scanTooDeep(data, depth: jsonMaxDepth, pathBound: deliveryPathBound) else {
+        return nil
+    }
+    return PayloadRefusal(
+        "the event's data opens a container deeper than the \(jsonMaxDepth) levels a JSON text is read to",
+        code: .tooDeep,
+        pointer: pointer,
+        bound: jsonMaxDepth
+    )
+}
+
+/// The pointer to the first container `text` opens past `depth`, held to `pathBound`
+/// bytes, or nil when it opens none: the walk `liftTooDeep` describes.
+private func scanTooDeep(_ text: String, depth: Int, pathBound: Int) -> String? {
     let bytes = Array(text.utf8)
     var open: [LiftScanLevel] = []
     var at = 0
@@ -164,12 +200,7 @@ public func liftTooDeep(_ text: String, depth: Int, pathBound: Int) -> PayloadRe
             open[top].index += 1
         case UInt8(ascii: "{"), UInt8(ascii: "["):
             if open.count >= depth {
-                return PayloadRefusal(
-                    "the text opens a container deeper than the \(depth) levels a value of its schema holds",
-                    code: .tooDeep,
-                    pointer: liftScanPointer(open, pathBound: pathBound),
-                    bound: depth
-                )
+                return liftScanPointer(open, pathBound: pathBound)
             }
             open.append(LiftScanLevel(array: bytes[at] == UInt8(ascii: "[")))
         case UInt8(ascii: "}"), UInt8(ascii: "]"):
@@ -184,7 +215,7 @@ public func liftTooDeep(_ text: String, depth: Int, pathBound: Int) -> PayloadRe
     return nil
 }
 
-/// One container `liftTooDeep` stands in: whether it is an array, the elements it has
+/// One container `scanTooDeep` stands in: whether it is an array, the elements it has
 /// passed, the last text closed in it, and the member a `:` after that text named.
 private struct LiftScanLevel {
     let array: Bool
@@ -197,7 +228,7 @@ private struct LiftScanLevel {
     }
 }
 
-/// The pointer to the place `open` stands at, as `liftTooDeep` writes it.
+/// The pointer to the place `open` stands at, as `scanTooDeep` writes it.
 private func liftScanPointer(_ open: [LiftScanLevel], pathBound: Int) -> String {
     var pointer = ""
     for level in open {
@@ -330,7 +361,25 @@ public struct PayloadFields {
     ///
     /// The JSON read is §scxml-B-2-8-1's second rung, the same one the script engine
     /// takes for the same string, through the runtime's one JSON reader.
+    ///
+    /// A delivery that opens a container past the depth a JSON text is read to is
+    /// refused whole for that before anything else is said of its text (`tooDeep`,
+    /// `jsonMaxDepth`). A text the reader takes opens none, since it reads to the same
+    /// depth, so only one it refuses is scanned for it.
     public static func decode(_ data: String) throws -> PayloadFields {
+        do {
+            return try readObject(data)
+        } catch {
+            if let refused = deliveryTooDeep(data) {
+                throw refused
+            }
+            throw error
+        }
+    }
+
+    /// The fields the one JSON object `data` holds: what `decode` answers of a text that
+    /// nests within the reader's bound.
+    private static func readObject(_ data: String) throws -> PayloadFields {
         let trimmed = trimmingJSONWhitespace(data)
         if trimmed.isEmpty {
             throw PayloadRefusal("the event carries no data", code: .notJson, pointer: "")
@@ -352,6 +401,10 @@ public struct PayloadFields {
         } catch JSONError.trailing {
             throw PayloadRefusal("the event's data carries more than one JSON value", code: .notJson, pointer: "")
         } catch let error as JSONError {
+            if case .tooDeep(let bound) = error {
+                // `decode` says where: the place is the scan's to name.
+                throw PayloadRefusal("the event's data is \(error)", code: .tooDeep, pointer: "", bound: bound)
+            }
             throw PayloadRefusal("the event's data is not JSON (\(error.malformedWhat))", code: .notJson, pointer: "")
         }
         guard case .object(let members) = value else {

@@ -251,9 +251,10 @@ extension Engine where Policy: SavedPolicy {
     /// (`SavedState.toJSON`). A host whose process can be killed saves the machine and gives it back later.
     ///
     /// Refused, by name, for a machine that is not running, one that has ended at a top-level `<final>`, one
-    /// whose internal queue holds events (it is not at a macrostep boundary), and one with a delayed `<send>`
-    /// waiting that the format cannot carry. `wallNowMs` is what time it is on the wall clock, which each
-    /// waiting send is written against.
+    /// whose internal queue holds events (it is not at a macrostep boundary), one with a delayed `<send>`
+    /// waiting that the format cannot carry, and one whose text would nest deeper than a restore reads one
+    /// (`jsonMaxDepth`), as a tree of children running one inside another comes to nest. `wallNowMs` is what time
+    /// it is on the wall clock, which each waiting send is written against.
     public func save(wallNowMs: Int64 = unixWallClockMs()) throws -> SavedState {
         // A machine that has ended is not running either, so the reason that says more is asked first.
         if terminalState != nil {
@@ -289,7 +290,7 @@ extension Engine where Policy: SavedPolicy {
         // revisions.
         let shape = Policy.savedShape
         let revisions = shape.currentRevisions()
-        return SavedState(
+        return try SavedState(
             shape: revisions.isEmpty ? shape.format2First : shape.format2Revised,
             configuration: active.map { policy.getStateName($0) },
             current: policy.getStateName(getCurrentState()), variables: policy.savedVariables(), history: history,
@@ -304,7 +305,8 @@ extension Engine where Policy: SavedPolicy {
                 .sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
                 .map { SavedEntry($0.key, Int64($0.value)) },
             // docs/adr/0150, D6: the root's, which the text holds once, at the root.
-            incarnation: policy.incarnation)
+            incarnation: policy.incarnation
+        ).wouldBeRead()
     }
 
     /// Stands this machine where `saved` left one, in place of `initialize`: no `<onentry>` runs and no `<data>`

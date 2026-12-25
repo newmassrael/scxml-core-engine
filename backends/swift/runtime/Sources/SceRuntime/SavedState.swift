@@ -435,6 +435,47 @@ public struct SavedState: Equatable, Sendable {
     }
 }
 
+// MARK: - Nesting
+
+extension SavedState {
+    /// The containers a child's session stands in below its parent's session: the parent's `invokes`, the child,
+    /// and the session's own object counted there.
+    private static let childLevels = 3
+
+    /// The most containers a session nests besides its variables and its children: the values of one parameter of
+    /// a waiting `<send>`, an array in `params`, in the send, in `pending`, in the session.
+    private static let ownLevels = 5
+
+    /// The most containers the text of the state nests, one inside another: a variable stands in the session's
+    /// object and `variables`, and a child's session in the `invokes` of its parent's, whose own other members nest
+    /// at most `ownLevels`.
+    private var levelsAtMost: Int {
+        var levels = max(Self.ownLevels, variables.map { 2 + $0.value.depth }.max() ?? 0)
+        if case .resumed(let children) = invokes {
+            levels = max(levels, children.map { Self.childLevels + $0.session.levelsAtMost }.max() ?? 0)
+        }
+        return levels
+    }
+
+    /// This state, where a restore reads its text: one that nests past `jsonMaxDepth` is refused by every reader of
+    /// every backend, so it is refused as it is saved, while the machine still runs. The text itself is read back
+    /// only where it could nest so deep.
+    ///
+    /// Cross-language sibling: `sce_rust_runtime::saved_state::save`.
+    func wouldBeRead() throws -> SavedState {
+        if levelsAtMost > jsonMaxDepth {
+            do {
+                _ = try parseJSON(toJSON())
+            } catch {
+                throw StateRefusal(
+                    "the saved state would be \(error), so no restore would read it: each session running inside "
+                        + "another nests its state \(Self.childLevels) levels deeper")
+            }
+        }
+        return self
+    }
+}
+
 // MARK: - Writing
 
 private typealias Members = [(key: String, value: JSONValue)]

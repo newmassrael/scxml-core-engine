@@ -138,6 +138,20 @@ struct TraceTests {
         #expect(bytes(read.canonicalText()) == bytes(decomposed))
     }
 
+    /// A message's value stands three containers inside the trace and nests there as deep as one a delivery
+    /// carries; one container more is refused. Red if `Trace.parse` reads a trace no deeper than a delivery.
+    @Test func aTraceHoldsAValueAsDeepAsADeliveryCarries() throws {
+        let holding = { (depth: Int) in
+            changed(
+                "{\"code\":\"0\",\"job\":\"7\"}",
+                String(repeating: "[", count: depth) + String(repeating: "]", count: depth))
+        }
+        let deepest = holding(jsonMaxDepth)
+        let read = try Trace.parse(deepest)
+        #expect(bytes(read.canonicalText()) == bytes(deepest))
+        #expect(holds(refused(holding(jsonMaxDepth + 1)), "nested deeper than"))
+    }
+
     /// A number past the range of a double has no canonical text, so a trace whose value holds one is
     /// refused as not written in it, not thrown out of the reader.
     @Test func aTraceWhoseValueHoldsANumberPastADoubleIsRefused() {

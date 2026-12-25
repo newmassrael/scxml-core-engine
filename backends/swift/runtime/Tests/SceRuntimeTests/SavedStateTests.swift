@@ -201,6 +201,47 @@ private func leaf(_ id: String) -> SavedState {
         invokes: .resumed([]), sessionID: id)
 }
 
+/// `depth` arrays, one inside another.
+private func nested(_ depth: Int) -> JSONValue {
+    (0..<depth).reduce(.null) { inner, _ in .array([inner]) }
+}
+
+@Test func aStateNoRestoreWouldReadIsNotSaved() throws {
+    // docs/adr/0087, "Amendment (2026-12-25)": a variable stands two containers inside the state, and a text is
+    // read to 64, so a state whose variable nests 62 is saved and one of 63 is refused as it is saved. Red if
+    // `wouldBeRead` asks nothing, or refuses a state a restore does read.
+    func holding(_ depth: Int) -> SavedState {
+        SavedState(
+            shape: String(repeating: "a", count: 64), configuration: ["a"], current: "a",
+            variables: [SavedEntry("held", nested(depth))], invokes: .resumed([]), sessionID: "root")
+    }
+    let deepest = try holding(jsonMaxDepth - 2).wouldBeRead()
+    #expect(try SavedState.fromJSON(deepest.toJSON()) == deepest)
+    do {
+        _ = try holding(jsonMaxDepth - 1).wouldBeRead()
+        Issue.record("a state one container deeper is saved")
+    } catch let refusal as StateRefusal {
+        #expect(refusal.message.contains("no restore would read it"), "\(refusal)")
+    }
+
+    // Each running child nests its session three levels deeper: twenty inside one another are read, and one
+    // more is a text no restore reads, whichever side is asked.
+    func tree(_ running: Int) -> SavedState {
+        (0..<running).reduce(leaf("s")) { child, _ in
+            SavedState(
+                shape: String(repeating: "a", count: 64), configuration: ["a"], current: "a", variables: [],
+                invokes: .resumed([
+                    SavedChild(id: "kid", start: 1, invokeID: "kid", document: "kid", session: child)
+                ]), sessionID: "s", invokeStarts: [SavedEntry("kid", 1)])
+        }
+    }
+    let read = try tree(20).wouldBeRead()
+    #expect(try SavedState.fromJSON(read.toJSON()) == read)
+    #expect(throws: StateRefusal.self) { try tree(21).wouldBeRead() }
+    #expect(
+        refusal(tree(21).toJSON()) == "the saved state is nested deeper than the 64 levels a JSON text is read to")
+}
+
 @Test func aStateIsOfTheFormatItsRunningChildrenAreSavedIn() throws {
     let one = try SavedState.fromJSON(format1())
     #expect(one.formatVersion == 1)

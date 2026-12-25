@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 import Foundation
+import Synchronization
 import Testing
 
 @testable import SceRuntime
@@ -206,6 +207,80 @@ private func bytesOfHex(_ hex: String) -> [UInt8] {
         #expect(refusal?.pointer == pointer, "\(text)")
         #expect(refusal?.bound == UInt32(depth), "\(text)")
     }
+}
+
+/// What `work` answers on a thread of the least stack a Swift thread is given unless it asks for more
+/// (512 KiB, a secondary thread of Apple's platforms); nil, recorded as an issue, when it never returned.
+private func onASmallStack(_ work: @escaping @Sendable () -> [String]) -> [String]? {
+    let answer = Mutex<[String]?>(nil)
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        let wrong = work()
+        answer.withLock { $0 = wrong }
+        done.signal()
+    }
+    thread.stackSize = 512 * 1024
+    thread.start()
+    if done.wait(timeout: .now() + .seconds(120)) == .timedOut {
+        Issue.record("the work on a small stack never returned")
+        return nil
+    }
+    return answer.withLock { $0 }
+}
+
+/// Why `read` does not refuse with `code`, `pointer` and `bound`, or nil where it does.
+private func unlessTooDeep(_ what: String, _ pointer: String, _ read: () throws -> PayloadFields) -> String? {
+    do {
+        _ = try read()
+        return "\(what): read"
+    } catch let refusal as PayloadRefusal {
+        let named =
+            refusal.code == .tooDeep && refusal.pointer == pointer && refusal.bound == UInt32(jsonMaxDepth)
+        return named ? nil : "\(what): \(refusal.code) at '\(refusal.pointer)' (\(refusal.reason))"
+    } catch {
+        return "\(what): \(error)"
+    }
+}
+
+/// A text of nothing but opening brackets is refused as data, through a delivery, its defaults, a lift handed a
+/// depth past the reader's, the reader itself and a saved state, on the least stack a thread has. Red, by the
+/// process ending, if the reader descends without its bound; red by its answer if `decode` leaves the scan out.
+@Test func aDeliveryOfBracketsIsRefusedAsDataAndSpendsNoStack() throws {
+    let answered = onASmallStack {
+        var wrong: [String?] = []
+        for (opened, token) in [("[", "/0"), (#"{"a":"#, "/a")] {
+            let text = String(repeating: opened, count: 200_000)
+            let pointer = String(repeating: token, count: jsonMaxDepth)
+            wrong.append(unlessTooDeep("a delivery", pointer) { try PayloadFields.decode(text) })
+            wrong.append(
+                unlessTooDeep("its defaults", pointer) {
+                    try PayloadFields.decode(text, defaults: #"{"w":7}"#)
+                })
+            wrong.append(
+                unlessTooDeep("a lift", pointer) {
+                    try PayloadFields.lift(text, depth: 1_000_000, pathBound: 256, defaults: nil)
+                })
+            do {
+                _ = try parseJSON(text)
+                wrong.append("the reader: read")
+            } catch {
+                wrong.append(error as? JSONError == .tooDeep(bound: jsonMaxDepth) ? nil : "the reader: \(error)")
+            }
+            do {
+                _ = try SavedState.fromJSON(text)
+                wrong.append("a saved state: read")
+            } catch {
+                let said = "the saved state is nested deeper than the 64 levels a JSON text is read to"
+                wrong.append("\(error)" == said ? nil : "a saved state: \(error)")
+            }
+        }
+        let deepest = String(repeating: "[", count: jsonMaxDepth) + String(repeating: "]", count: jsonMaxDepth)
+        let read = try? parseJSON(deepest)
+        wrong.append(read.map(writeJSON) == deepest ? nil : "the deepest text is not read and written back")
+        return wrong.compactMap { $0 }
+    }
+    let wrong = try #require(answered)
+    #expect(wrong.isEmpty, "\(wrong)")
 }
 
 /// A lift reads its record as a delivery's is read, or answers its refusal as data.
