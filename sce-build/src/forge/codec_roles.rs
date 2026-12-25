@@ -47,7 +47,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::forge::codec_constraints::{fixed_values, TagPartition};
+use crate::forge::codec_constraints::{fixed_values, flag_bits, TagPartition};
 use crate::forge::codec_totality::child_alias;
 use crate::forge::generator::{collect_parent_tag_derivations, ImportContext};
 use crate::forge::model::{
@@ -488,13 +488,7 @@ pub struct EntryShape {
 /// identifier leaves out, names no entry, and a gate on it is refused where the
 /// import is resolved rather than held as a group (docs/adr/0065 §6 R6).
 pub fn named_key_fits(shape: &EntryShape, id: &TlvEntryId, key: u64) -> bool {
-    let ones = |width: u32| {
-        if width >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << width) - 1
-        }
-    };
+    let ones = |width: u32| flag_bits(0, width);
     match &id.carrier {
         Some(carrier) => shape
             .fields
@@ -563,11 +557,7 @@ pub fn named_entry_is_bare(
         return false;
     };
     let width = tag_flag.width;
-    let mask = if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
+    let mask = flag_bits(0, width);
     let tag = key.checked_shr(tag_flag.bit).unwrap_or(0) & mask;
     variant
         .arms

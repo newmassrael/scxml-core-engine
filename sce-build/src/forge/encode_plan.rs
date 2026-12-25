@@ -24,7 +24,7 @@
 //!   every order its maps are written in (docs/adr/0101, section 5.1).
 
 use crate::forge::bit_layout::{self, Piece, Slot};
-use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
+use crate::forge::codec_constraints::{body_uses, flag_bits, DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_end::{self, EndCheck, EndStep};
 use crate::forge::codec_roles::{
     self, BindSite, CodecRoles, Derivation, ElementId, GateGroup, InputValue, Role,
@@ -1435,7 +1435,7 @@ fn parent_tag<'m>(
                 return None;
             };
             let body = model.fields.iter().find(|f| &f.id == field)?;
-            let mask: u64 = (1u64 << d.width) - 1;
+            let mask: u64 = flag_bits(0, d.width);
             Some(TagTerm {
                 body,
                 mask,
@@ -1635,7 +1635,7 @@ fn entry_ids(model: &CodecModel, imports: &[ImportContext]) -> BTreeMap<String, 
                     EntryId::Flag {
                         carrier: carrier.id.clone(),
                         bit: def.bit,
-                        mask: (1u64 << def.width) - 1,
+                        mask: flag_bits(0, def.width),
                     }
                 }
                 None => EntryId::Whole {

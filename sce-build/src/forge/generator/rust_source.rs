@@ -27,7 +27,7 @@
 
 use super::*;
 use crate::forge::codec_constraints::{
-    fixed_flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
+    fixed_flag_bits, flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
 };
 use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{
@@ -265,11 +265,7 @@ pub(super) fn default_pair_item(
     let body_source = format!("{}::{}Form", import.module, import.type_name);
     let body_wire = format!("{}::{}", import.module, wire_name(&import.type_name));
     let flag = dispatch.flag;
-    let mask = if flag.width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << flag.width) - 1
-    };
+    let mask = flag_bits(0, flag.width);
     let named = if flag.bit == 0 {
         format!("tag.get() & 0x{mask:X}")
     } else {
@@ -486,11 +482,7 @@ fn vacant_arm(
     let named = match held_default(encode) {
         Some(dispatch) => {
             let flag = dispatch.flag;
-            let mask = if flag.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << flag.width) - 1
-            };
+            let mask = flag_bits(0, flag.width);
             Some((flag.bit, mask, body.arm_tag?))
         }
         None => None,
@@ -4206,7 +4198,7 @@ impl<'a> Plan<'a> {
                     bit,
                     width,
                 }) => {
-                    let mask = (1u64 << width) - 1;
+                    let mask = flag_bits(0, *width);
                     let read = self.read(carrier, derived);
                     let bits = format!("{} & 0x{mask:X}", shr(&read, *bit));
                     if carrier.fixed_bits().is_some_and(|b| b <= 8) {
@@ -5425,11 +5417,7 @@ impl<'a> Plan<'a> {
                     .iter()
                     .find(|f| variant.tag_flag.as_deref() == Some(f.name.as_str()))
                     .expect("a bare entry's tag is a flag of its carrier");
-                let mask = if flag.width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << flag.width) - 1
-                };
+                let mask = flag_bits(0, flag.width);
                 let tag = key.checked_shr(flag.bit).unwrap_or(0) & mask;
                 let arm = variant
                     .arms
@@ -7089,12 +7077,7 @@ impl<'a> Plan<'a> {
                     .iter()
                     .position(|f| f.id == carrier.id)
                     .expect("a flag's carrier is a field of its codec");
-                let ones = if def.width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << def.width) - 1
-                };
-                let bits = ones.checked_shl(def.bit).unwrap_or(0);
+                let bits = flag_bits(def.bit, def.width);
                 format!(
                     "over.{member}.map(|set| ::sce_forge_runtime::table::SetFlag {{ row: {row}, flag: 0x{bits:X}, set }})",
                     member = self.override_member(carrier, &def.name)
@@ -8819,7 +8802,7 @@ impl<'a> Plan<'a> {
             let masked = if width >= 8 {
                 tag
             } else {
-                format!("{tag} & 0x{:X}", (1u64 << width) - 1)
+                format!("{tag} & 0x{:X}", flag_bits(0, width))
             };
             if ty == "u8" {
                 format!("Some({masked})")
@@ -10118,10 +10101,7 @@ impl Derived {
             // flags at once, which no other derivation reaches
             // (`CodecRoles::fixed_and_derived`).
             let fixed = fixed_flag_bits(carrier);
-            let every_bit = match carrier.sce_type.int_bit_width() {
-                Some(width) if width < 64 => (1u64 << width) - 1,
-                _ => u64::MAX,
-            };
+            let every_bit = flag_bits(0, carrier.sce_type.int_bit_width().unwrap_or(64));
             // A carrier whose every bit the document fixes is that number
             // alone, and nothing of it is read off the source.
             let fixed_whole = fixed.filter(|bits| bits.mask == every_bit);
@@ -10162,11 +10142,7 @@ impl Derived {
                     .iter()
                     .find(|d| d.name == derived.flag)
                     .expect("a derived flag is a flag of its carrier");
-                let width_mask = if def.width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << def.width) - 1
-                };
+                let width_mask = flag_bits(0, def.width);
                 let mask = width_mask << def.bit;
                 let element = format!("{carrier_id}.{}", derived.flag);
                 let bits = match derived.kind {
@@ -10216,12 +10192,15 @@ impl Derived {
                 } else {
                     format!("({bits} << {})", def.bit)
                 };
-                let kept = if compound {
-                    format!("({value})")
+                // A flag that is its whole carrier leaves no bit to keep
+                // (clippy::erasing_op refuses the mask of none).
+                value = if mask == every_bit {
+                    placed
+                } else if compound {
+                    format!("(({value}) & !0x{mask:X}) | {placed}")
                 } else {
-                    value
+                    format!("({value} & !0x{mask:X}) | {placed}")
                 };
-                value = format!("({kept} & !0x{mask:X}) | {placed}");
                 compound = true;
             }
             // The flags a parent sets replace the bits the source presents.
@@ -10239,11 +10218,7 @@ impl Derived {
             };
             lines.push(format!("{binding} {local}: {ty} = {value};"));
             for (derived, def) in optional {
-                let width_mask = if def.width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << def.width) - 1
-                };
+                let width_mask = flag_bits(0, def.width);
                 let element = format!("{carrier_id}.{}", derived.flag);
                 // Within the bit-range, so within the carrier's type; a number
                 // of the carrier's type already is.
@@ -10264,10 +10239,17 @@ impl Derived {
                 } else {
                     String::new()
                 };
+                let mask = width_mask << def.bit;
+                let set = if mask != every_bit {
+                    format!("({local} & !0x{mask:X}) | {placed}")
+                } else if derived.ty == ty {
+                    "_n".to_string()
+                } else {
+                    format!("_n as {ty}")
+                };
                 lines.push(format!(
-                    "if let Some(_n) = {} {{\n{check}    {local} = ({local} & !0x{mask:X}) | {placed};\n}}",
+                    "if let Some(_n) = {} {{\n{check}    {local} = {set};\n}}",
                     derived.value,
-                    mask = width_mask << def.bit,
                 ));
             }
             for def in sets {

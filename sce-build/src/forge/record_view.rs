@@ -59,6 +59,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::forge::codec_constraints::flag_bits;
 use crate::forge::codec_roles::{self, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
@@ -1188,11 +1189,7 @@ pub(crate) fn bits_type(width: u32) -> SceType {
 
 /// `width` bits, all set.
 pub(crate) fn bits_mask(width: u32) -> u64 {
-    if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    }
+    flag_bits(0, width)
 }
 
 /// The fields of `codec` a message type's record view holds, in declaration

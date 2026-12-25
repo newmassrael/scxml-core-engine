@@ -8,6 +8,7 @@
 
 use crate::filters;
 use crate::forge::bit_layout::{BitSpan, Piece, Slot};
+use crate::forge::codec_constraints::flag_bits;
 use crate::forge::codec_roles::CodecRoles;
 use crate::forge::codegen_matrix::no_swift_emitter;
 use crate::forge::error::{ForgeError, GenerateError, RelatedRole};
@@ -22614,7 +22615,7 @@ fn render_codec(
             ) => {
                 let bit = flag.bit;
                 let width = flag.width.max(1);
-                let value_mask: u64 = (1u64 << width) - 1;
+                let value_mask: u64 = flag_bits(0, width);
                 let result_bits: u32 = if width <= 8 {
                     8
                 } else if width <= 16 {
@@ -22645,6 +22646,7 @@ fn render_codec(
                         let expr = rust_bit_extract(
                             &carrier_id,
                             bit,
+                            width,
                             &value_mask_lit,
                             &from_ty,
                             &result_ty,
@@ -25842,7 +25844,7 @@ fn chain_reserved_span(
                 carrier.id,
                 flag.name,
                 flag.width,
-                (1u64 << flag.width) - 1
+                flag_bits(0, flag.width)
             ),
             line,
         });
@@ -27032,11 +27034,7 @@ fn validate_one_arm_inner_mid(
         };
         // mask  = ((1 << width) - 1)
         // slice = (arm_value >> bit) & mask
-        let mask: u64 = if peek_flag.width >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << peek_flag.width) - 1
-        };
+        let mask: u64 = flag_bits(0, peek_flag.width);
         let expected_slice = (arm.value >> peek_flag.bit) & mask;
         if inner_value != expected_slice {
             return Err(ForgeError::Validation(Box::new(
@@ -28437,7 +28435,7 @@ fn embed_flag_bind_thread_args_supplying(
                     Some(fl) => (fl.bit, fl.width.max(1)),
                     None => continue,
                 };
-                let mask: u64 = (1u64 << width) - 1;
+                let mask: u64 = flag_bits(0, width);
                 let (decode_arg, encode_arg) = match lang {
                     // A Swift codec takes its inputs as labelled `UInt8` parameters, named as the
                     // leaf names them; a decode reads the carrier from the local it read it into.
@@ -28462,12 +28460,13 @@ fn embed_flag_bind_thread_args_supplying(
                         // the child encode param is u8, so the extract needs no
                         // narrowing cast — SSOT `rust_bit_extract`.
                         (
-                            format!(", {}", rust_bit_extract(&snake, bit, &mask_lit, "u8", "u8")),
+                            format!(", {}", rust_bit_extract(&snake, bit, width, &mask_lit, "u8", "u8")),
                             format!(
                                 ", {}",
                                 rust_bit_extract(
                                     &format!("self.{snake}"),
                                     bit,
+                                    width,
                                     &mask_lit,
                                     "u8",
                                     "u8"
@@ -28749,7 +28748,7 @@ fn caller_tag_arg_decode(
                 if let Some(flag_def) = carrier_field.flags.iter().find(|f| f.name == flag_name) {
                     let bit = flag_def.bit;
                     let width = flag_def.width.max(1);
-                    let mask: u64 = (1u64 << width) - 1;
+                    let mask: u64 = flag_bits(0, width);
                     return match lang {
                         // The carrier is the local the decode has read it into, and the tag is
                         // the bits of the flag shifted down and masked, in the byte the child
@@ -28765,7 +28764,14 @@ fn caller_tag_arg_decode(
                             let snake = filters::to_snake_case(carrier_name.to_string());
                             format!(
                                 ", {}",
-                                rust_bit_extract(&snake, bit, &format!("0x{mask:X}"), "u8", "u8")
+                                rust_bit_extract(
+                                    &snake,
+                                    bit,
+                                    width,
+                                    &format!("0x{mask:X}"),
+                                    "u8",
+                                    "u8"
+                                )
                             )
                         }
                         Language::Cpp => format!(
@@ -31186,9 +31192,20 @@ fn tlv_chain_streaming_encode_block_gated(
 /// of a carrier byte/word — the flag getter accessor, the variant dispatch
 /// tag, and parent-flag-derived child-encode arguments all emit through here
 /// so they stay clippy-clean and consistent. `mask_lit` is the UNSHIFTED
-/// value mask literal (e.g. `0x07`), which infers the carrier type in place.
-fn rust_bit_extract(carrier: &str, bit: u32, mask_lit: &str, from_ty: &str, to_ty: &str) -> String {
-    let masked = if bit == 0 {
+/// value mask literal (e.g. `0x07`) of the `width` bits, which infers the
+/// carrier type in place. Bits that are the whole carrier are the carrier,
+/// unmasked (clippy::identity_op).
+fn rust_bit_extract(
+    carrier: &str,
+    bit: u32,
+    width: u32,
+    mask_lit: &str,
+    from_ty: &str,
+    to_ty: &str,
+) -> String {
+    let masked = if from_ty == format!("u{width}") {
+        carrier.to_string()
+    } else if bit == 0 {
         format!("{carrier} & {mask_lit}")
     } else {
         format!("({carrier} >> {bit}) & {mask_lit}")
@@ -31290,10 +31307,7 @@ fn fixed_check_stmt(
             let bits = crate::forge::codec_constraints::fixed_flag_bits(field)?;
             // A mask of the carrier's every bit is the carrier itself
             // (clippy::identity_op).
-            let every_bit = match field.sce_type.int_bit_width() {
-                Some(width) if width < 64 => (1u64 << width) - 1,
-                _ => u64::MAX,
-            };
+            let every_bit = flag_bits(0, field.sce_type.int_bit_width().unwrap_or(64));
             if bits.mask == every_bit {
                 format!("{read} != 0x{:X}{suffix}", bits.value)
             } else {
@@ -31462,11 +31476,7 @@ fn c11_bytes_rule_check(field: &CodecField, src: &str, indent: &str) -> String {
 fn flag_default_carrier_value(field: &CodecField) -> u64 {
     field.flags.iter().fold(0u64, |a, fl| match fl.constant() {
         Some(v) => {
-            let mask: u64 = if fl.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << fl.width) - 1
-            };
+            let mask: u64 = flag_bits(0, fl.width);
             a | ((v & mask) << fl.bit)
         }
         None => a,
@@ -31542,7 +31552,7 @@ fn build_flag_ctx(
             let multi_bit = width > 1;
             // Shifted mask in carrier width (full bit-range claimed
             // by this flag, used by setter clear path and bool getter).
-            let shifted_mask: u64 = ((1u64 << width) - 1) << f.bit;
+            let shifted_mask: u64 = flag_bits(f.bit, width);
             let mask_literal = format!("0x{:0width$X}", shifted_mask, width = carrier_hex_digits);
             // Result-type natural width: the smallest unsigned int
             // type that holds `width` bits.
@@ -31558,7 +31568,7 @@ fn build_flag_ctx(
             let value_hex_digits: usize = (result_bits as usize) / 4;
             // Unshifted value mask, sized to result type for compact
             // literals (e.g. width=3 → "0x07", width=10 → "0x03FF").
-            let value_mask_unshifted: u64 = (1u64 << width) - 1;
+            let value_mask_unshifted: u64 = flag_bits(0, width);
             let value_mask_literal = format!(
                 "0x{:0width$X}",
                 value_mask_unshifted,
@@ -31615,6 +31625,7 @@ fn build_flag_ctx(
                 Some(rust_bit_extract(
                     &format!("self.{cased_id}"),
                     f.bit,
+                    width,
                     &value_mask_literal,
                     rust_type(carrier),
                     &result_type,
@@ -31626,6 +31637,13 @@ fn build_flag_ctx(
             obj.insert("bit".into(), f.bit.into());
             obj.insert("width".into(), width.into());
             obj.insert("multi_bit".into(), multi_bit.into());
+            // A flag that is its whole carrier, which Rust sets by
+            // assignment: a mask of no bit left to keep is what
+            // clippy::erasing_op refuses.
+            obj.insert(
+                "whole_carrier".into(),
+                (carrier.int_bit_width() == Some(width)).into(),
+            );
             obj.insert("mask_literal".into(), mask_literal.into());
             obj.insert("value_mask_literal".into(), value_mask_literal.into());
             obj.insert("result_type".into(), result_type.into());
@@ -33748,7 +33766,7 @@ fn dotted_length_resolve(carrier_id: &str, flag_name: &str, fields: &[CodecField
         .iter()
         .find(|f| f.name == flag_name)
         .expect("dotted-path length-field flag validated by parser");
-    let mask: u64 = (1u64 << flag.width) - 1;
+    let mask: u64 = flag_bits(0, flag.width);
     (flag.bit, mask)
 }
 
@@ -37822,7 +37840,7 @@ impl ParentTagDerivation {
 
     /// The bits of the carrier's byte the flag the embed fills holds, in place.
     fn filled(&self) -> u64 {
-        (((1u64 << self.width) - 1) << self.bit) & 0xFF
+        flag_bits(self.bit, self.width) & 0xFF
     }
 }
 
@@ -37985,7 +38003,7 @@ fn parent_tag_match_term_kotlin(
 ) -> String {
     let snake = filters::to_snake_case(d.embed_field().to_string());
     let embed_pascal = parent_tag_embed_pascal(d, imports);
-    let mask: u64 = (1u64 << d.width) - 1;
+    let mask: u64 = flag_bits(0, d.width);
     // The name the catch-all's entry reads the body by: the lambda's `it`
     // for a nullable embed, the `when`'s own binding otherwise.
     let held = if d.present_if.is_some() {
@@ -38065,7 +38083,7 @@ fn parent_tag_switch_block_go(
     imports: &[ImportContext],
 ) -> String {
     let pascal = filters::to_pascal_case(d.embed_field().to_string());
-    let mask: u64 = (1u64 << d.width) - 1;
+    let mask: u64 = flag_bits(0, d.width);
     // A gated embed is read once, where it is present, into a local the arms
     // dispatch on; an ungated one is the struct's own member.
     let gated = d.present_if.is_some();
@@ -38184,7 +38202,7 @@ fn parent_tag_switch_block_c11(
 ) -> String {
     let embed_pascal = parent_tag_embed_pascal(d, imports);
     let snake = filters::to_snake_case(d.embed_field().to_string());
-    let mask: u64 = (1u64 << d.width) - 1;
+    let mask: u64 = flag_bits(0, d.width);
     let mut switch_block = format!("    switch (self->{snake}.body.kind) {{\n");
     for arm in &d.arms {
         // The kind is named as the embedded codec's struct names it.
@@ -38277,7 +38295,7 @@ fn parent_tag_carrier_or_suffix_map(
     let mut out: std::collections::HashMap<String, ParentTagCarrier> =
         std::collections::HashMap::new();
     for d in derivations {
-        let filled = (((1u64 << d.width) - 1) << d.bit) & 0xFF;
+        let filled = flag_bits(d.bit, d.width) & 0xFF;
         if let Some(carrier) = out.get_mut(&d.carrier_field_id) {
             carrier.keep &= !filled;
             continue;

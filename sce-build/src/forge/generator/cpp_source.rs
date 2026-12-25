@@ -16,7 +16,7 @@
 use super::printed_codec::{DerivedNumber, PrintedMade, PrintedPart, PrintedRebuild, Reading};
 use super::*;
 use crate::forge::bit_layout::BitSpan;
-use crate::forge::codec_constraints::{DispatchBits, UseSite};
+use crate::forge::codec_constraints::{flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
 use crate::forge::codec_totality::{largest_held, RefusalKind};
@@ -1017,11 +1017,7 @@ fn handed_off_source(plan: &EncodePlan<'_>, l: &LangCtx, alias: &str) -> String 
                 bit,
                 width,
             }) => {
-                let mask = if *width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let mask = flag_bits(0, *width);
                 let read = l.codec_carrier_expr(
                     &carrier.sce_type,
                     &format!("source::{}(src)", l.codec_field_id(&carrier.id)),
@@ -1520,11 +1516,7 @@ fn named_entry(plan: &EncodePlan<'_>, imports: &[ImportContext], chain: &str, ke
                 .iter()
                 .find(|f| variant.tag_flag.as_deref() == Some(f.name.as_str()))
                 .expect("a bare entry's tag is a flag of its carrier");
-            let mask = if flag.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << flag.width) - 1
-            };
+            let mask = flag_bits(0, flag.width);
             let tag = key.checked_shr(flag.bit).unwrap_or(0) & mask;
             let i = variant
                 .arms
@@ -4429,11 +4421,7 @@ pub(super) fn render(
                             .and_then(|carrier| carrier.flags.iter().find(|d| d.name == *flag))
                             .map(|def| def.width)
                             .expect("a tag is derived into a flag of a carrier of the codec");
-                        let mask = if width >= 64 {
-                            u64::MAX
-                        } else {
-                            (1u64 << width) - 1
-                        };
+                        let mask = flag_bits(0, width);
                         folds.entry(field.as_str()).or_default().push(Fold {
                             flag: flag.clone(),
                             bits: format!("(_t_body & 0x{mask:X}ull)"),
@@ -4611,11 +4599,7 @@ pub(super) fn render(
                 .iter()
                 .find(|d| d.name == fold.flag)
                 .expect("a derived flag is a flag of its carrier");
-            let width_mask = if def.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << def.width) - 1
-            };
+            let width_mask = flag_bits(0, def.width);
             let mask = width_mask << def.bit;
             let placed = if def.bit == 0 {
                 fold.bits.clone()
@@ -4777,11 +4761,7 @@ pub(super) fn render(
                                 width,
                             }),
                         ) => {
-                            let mask = if *width >= 64 {
-                                u64::MAX
-                            } else {
-                                (1u64 << width) - 1
-                            };
+                            let mask = flag_bits(0, *width);
                             format!(
                                 ", static_cast<std::uint8_t>((static_cast<std::uint64_t>({}) >> {bit}) & 0x{mask:X}ull)",
                                 read(carrier)

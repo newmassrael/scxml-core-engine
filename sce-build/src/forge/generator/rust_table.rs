@@ -27,7 +27,7 @@
 //! views and its lists as spans of the frame (docs/adr/0180, D2).
 
 use super::*;
-use crate::forge::codec_constraints::{DispatchBits, TagPartition, UseSite};
+use crate::forge::codec_constraints::{flag_bits, DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::ElementId;
 use crate::forge::codec_totality::{magnitude_bits, RefusalKind};
 use crate::forge::encode_plan::{Absent, Derive, EncodePlan, Measured, NumberInto};
@@ -853,11 +853,7 @@ fn clauses(
 /// The runtime's `Bits` of the `width` bits from `shift` of the number kept
 /// at `slot`, as a literal, so a slice of them is promoted.
 fn bits(slot: usize, shift: u32, width: u32) -> String {
-    let mask = if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
+    let mask = flag_bits(0, width);
     bits_at(&format!("Row({slot})"), shift, mask)
 }
 

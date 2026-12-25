@@ -9375,7 +9375,9 @@ Landing: the commit that adds this section. No codec of the repository changes a
 - **A flag past the bits a frame holds of its carrier is refused** (`validation/attribute-rule-violated`, at the flag's
   `bit` or `width`): bit 62 or 63 of a `uint64` whose `sce:bit-size` is `quic-varint`, which that encoding does not
   carry, and a bit past a fixed `sce:bit-size` narrower than the `sce:type`. Such a flag read clear in every frame, and
-  one a value set was refused by the encode or left out of the frame. Remove the flag, or widen the carrier.
+  one a value set was refused by the encode or left out of the frame. Remove the flag, or widen the carrier. A `width`
+  so large that its end is past 2^32 is refused as any other too wide, and is no longer taken for a narrow one.
+- **A flag of `width="64"` is the whole of its carrier.** The code generated for it read and wrote no bit.
 - **`<sce:flags>` on a `sce:bit-size` of `tail` is refused** the same way, at the `sce:bit-size`: octets are no number,
   and no backend had a carrier to read there.
 - **A codec whose flags name every bit of a `vle` or a `quic-varint` is a message type.** Its record view holds each flag

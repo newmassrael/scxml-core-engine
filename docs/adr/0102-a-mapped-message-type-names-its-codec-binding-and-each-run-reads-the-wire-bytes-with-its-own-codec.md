@@ -949,7 +949,10 @@ record view and the value domain of `sce:range` read it there:
 **A flag is a bit a frame holds.** The validator held a flag to the type of its carrier. It holds it to the bits above
 now, so a flag at bit 62 or 63 of a `quic-varint`, or past a fixed size narrower than its type, is refused at its
 `bit` or its `width`: no encode writes it and no decode sets it, as no frame holds an arm's tag past 2^62 - 1, which is
-refused at the arm. A carrier whose size is no number is refused at its `sce:bit-size`. The refusals are
+refused at the arm. The end of a flag is counted without overflow, so a width no carrier has is refused however large it
+is. A flag may be as wide as its carrier, sixty-four bits among them, and is then the whole of the number: every site
+that masks a flag takes its bits from one function (`codec_constraints::flag_bits`), where some shifted by the width
+and made of sixty-four an empty mask. A carrier whose size is no number is refused at its `sce:bit-size`. The refusals are
 `validation/attribute-rule-violated`. The view therefore meets a carrier of every bit named, of whichever size, or
 one with a bit left unnamed, which it refuses as before.
 

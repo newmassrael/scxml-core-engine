@@ -73,7 +73,7 @@
 
 use super::printed_codec::{DerivedNumber, PrintedMade, PrintedPart, PrintedRebuild, Reading};
 use super::*;
-use crate::forge::codec_constraints::{DispatchBits, UseSite};
+use crate::forge::codec_constraints::{flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_end::{EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource};
 use crate::forge::codec_totality::{largest_held, RefusalKind};
@@ -1612,11 +1612,7 @@ fn body_encode(
                 bit,
                 width,
             }) => {
-                let mask = if *width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let mask = flag_bits(0, *width);
                 format!(", byte(({} >> {bit}) & 0x{mask:X})", carrier(c))
             }
             Some(HandedFrom::Input { name }) => format!(", {}", input_name(name)),
@@ -3521,11 +3517,7 @@ fn flag_def<'m>(plan: &EncodePlan<'m>, field: &str, flag: &str) -> &'m FlagDef {
 
 /// The bits of `def`, unshifted.
 fn flag_width_mask(def: &FlagDef) -> u64 {
-    if def.width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << def.width) - 1
-    }
+    flag_bits(0, def.width)
 }
 
 /// The statement that returns the refusal of `kind` at `at`, the runtime's

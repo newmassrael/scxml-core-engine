@@ -7,6 +7,7 @@
 // Also handles inline kinds on <data> elements within statechart documents.
 
 use crate::attribute_spelling::AttributeSpelling;
+use crate::forge::codec_constraints::flag_bits;
 use crate::forge::error::{
     ForgeError, Located, SourceLocation, TestProfileRule, ValidationError, WorkerSharedStateReason,
     XmlError,
@@ -9380,7 +9381,7 @@ fn parse_peek_byte_from_variant_node(
                 },
             ));
         }
-        if bit + width > bit_width {
+        if bit.checked_add(width).is_none_or(|end| end > bit_width) {
             return Err(located(
                 &child,
                 label.diagnostic_label,
@@ -9392,7 +9393,7 @@ fn parse_peek_byte_from_variant_node(
                 },
             ));
         }
-        let range_mask: u64 = ((1u64 << width) - 1) << bit;
+        let range_mask = flag_bits(bit, width);
         if occupied & range_mask != 0 {
             return Err(located(
                 &child,
@@ -10202,7 +10203,6 @@ fn parse_codec_variant(
     // domain, the bits the tag is read from with the flags `tag-except` leaves
     // out cleared; a caller's tag is a byte here and is held to the width of
     // the flag its importer dispatches on there. Its ordinal is a byte.
-    use crate::forge::codec_constraints::flag_bits;
     let tag_bits_mask: u64 = match (&tag_field, tag_flag_width, &partition) {
         (None, _, _) => flag_bits(0, 8),
         (Some(_), Some(width), _) => flag_bits(0, width),
@@ -10347,7 +10347,7 @@ fn parse_codec_variant(
                 // 1<<width). The diagnostic's `tag_type` field stays the
                 // carrier type for back-compat with the unreachable test.
                 let domain_size: Option<u64> = match (tag_flag_width, &partition) {
-                    (Some(width), _) => Some(1u64 << width),
+                    (Some(width), _) => 1u64.checked_shl(width),
                     (None, Some(partition)) if partition.is_masked() => match tag_type {
                         SceType::Uint8 | SceType::Uint16 => partition.domain_size(),
                         _ => None,
@@ -11604,7 +11604,7 @@ fn parse_codec_flags_from_node(
                 },
             ));
         }
-        if bit + width > bit_width {
+        if bit.checked_add(width).is_none_or(|end| end > bit_width) {
             return Err(located(
                 &child,
                 doc_name,
@@ -11618,7 +11618,7 @@ fn parse_codec_flags_from_node(
         }
         // Build the bit-range mask in the carrier's natural width and
         // reject if any bit overlaps a previously-declared sibling.
-        let range_mask: u64 = ((1u64 << width) - 1) << bit;
+        let range_mask = flag_bits(bit, width);
         if occupied & range_mask != 0 {
             return Err(located(
                 &child,
@@ -11642,11 +11642,7 @@ fn parse_codec_flags_from_node(
         // disappear into adjacent flags' ranges. Stored verbatim
         // as `u64`; codegen masks-and-shifts into the carrier at
         // Default-emit time.
-        let domain_mask: u64 = if width == 64 {
-            u64::MAX
-        } else {
-            (1u64 << width) - 1
-        };
+        let domain_mask = flag_bits(0, width);
         let value: Option<u64> = match child.attribute("value") {
             None => None,
             Some(s) => {
@@ -25656,6 +25652,7 @@ mod quic_varint_tests {
 #[cfg(test)]
 mod flag_carrier_tests {
     use super::quic_varint_tests::codec;
+    use crate::forge::codec_constraints::flag_bits;
     use crate::forge::error::ValidationError;
     use crate::forge::model::CodecModel;
 
@@ -25716,6 +25713,66 @@ mod flag_carrier_tests {
                     other => panic!("{carrier} {flag}: {other:?}"),
                 }
             }
+        }
+    }
+
+    /// A flag may be as wide as its carrier, sixty-four bits among them, and
+    /// its constant any number those bits hold. A width no carrier has is
+    /// refused as one too wide by a bit is, the largest a document can write
+    /// among them, whose end past `bit` no `u32` holds.
+    ///
+    /// Turns red where the end of a flag is added unchecked, or where its mask
+    /// is a shift by its width.
+    #[test]
+    fn a_flag_is_as_wide_as_its_carrier_and_no_wider() {
+        for (ty, size, bits) in [
+            ("uint8", "8", 8),
+            ("uint64", "64", 64),
+            ("uint64", "vle", 64),
+            ("uint64", "quic-varint", 62),
+        ] {
+            let carrier = format!(r#"sce:type="{ty}" sce:bit-size="{size}""#);
+            let most = flag_bits(0, bits);
+            let m = carrying(
+                &carrier,
+                &format!(r#"bit="0" width="{bits}" value="{most:#x}""#),
+            )
+            .unwrap_or_else(|e| panic!("{carrier}: {e:?}"));
+            let flag = &m.fields[0].flags[0];
+            assert_eq!((flag.width, flag.value), (bits, Some(most)), "{carrier}");
+
+            for width in [bits + 1, u32::MAX] {
+                for bit in [0, 1] {
+                    let refused = carrying(&carrier, &format!(r#"bit="{bit}" width="{width}""#))
+                        .expect_err("a flag wider than its carrier is refused");
+                    match *refused {
+                        ValidationError::AttributeRuleViolated { attr, value, .. } => {
+                            assert_eq!((attr.as_str(), value), ("width", width.to_string()));
+                        }
+                        other => panic!("{carrier} {bit} {width}: {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two flags of one bit are refused where one of them is the whole of a
+    /// carrier of sixty-four bits, as they are in a narrower one.
+    #[test]
+    fn a_flag_that_is_its_whole_carrier_leaves_no_bit_to_another() {
+        let refused = codec(
+            "",
+            r#"<sce:flags id="head" sce:type="uint64" sce:byte="0" sce:bit-size="64">
+                 <sce:flag name="every" bit="0" width="64"/>
+                 <sce:flag name="last" bit="63"/>
+               </sce:flags>"#,
+        )
+        .expect_err("a bit two flags name is refused");
+        match *refused {
+            ValidationError::AttributeRuleViolated { attr, value, .. } => {
+                assert_eq!((attr.as_str(), value.as_str()), ("bit", "63..64"));
+            }
+            other => panic!("{other:?}"),
         }
     }
 

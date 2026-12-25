@@ -2085,7 +2085,7 @@ fn encode_source(
                     presence.of.first().expect("a presence flag gates a field");
                 let def = flag_def(plan, field, flag);
                 let bits = CarrierBits::of(&carrier_field(plan, field).sce_type);
-                let mask = bits.literal(((1u64 << def.width) - 1) << def.bit);
+                let mask = bits.literal(flag_bits(def.bit, def.width));
                 let test = if *when_clear { "==" } else { "!=" };
                 let u = format!("_u_{}", l.codec_field_id(field));
                 folds.entry(field.clone()).or_default().push(format!(
@@ -2100,7 +2100,7 @@ fn encode_source(
             (ElementId::Flag { field, flag }, Derive::ArmFlag { group: at, gate }) => {
                 let def = flag_def(plan, field, flag);
                 let bits = CarrierBits::of(&carrier_field(plan, field).sce_type);
-                let mask = bits.literal(((1u64 << def.width) - 1) << def.bit);
+                let mask = bits.literal(flag_bits(def.bit, def.width));
                 let u = format!("_u_{}", l.codec_field_id(field));
                 let holds =
                     group::gate_holds(struct_name, &plan.groups()[*at], *gate, &group_local(*at));
@@ -2407,11 +2407,7 @@ fn encode_source(
                             width,
                         }) => {
                             let bits = CarrierBits::of(&carrier.sce_type);
-                            let mask = if *width >= 64 {
-                                u64::MAX
-                            } else {
-                                (1u64 << width) - 1
-                            };
+                            let mask = flag_bits(0, *width);
                             format!(
                                 ", (({} shr {bit}) and {}).toUByte()",
                                 bits.viewed(&read(carrier)),
@@ -3275,11 +3271,7 @@ fn arm_tag(plan: &EncodePlan<'_>, struct_name: &str, variant: &str) -> String {
 fn fold_bits(plan: &EncodePlan<'_>, l: &LangCtx, carrier: &str, flag: &str, bits: &str) -> String {
     let def = flag_def(plan, carrier, flag);
     let worked = CarrierBits::of(&carrier_field(plan, carrier).sce_type);
-    let width_mask = if def.width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << def.width) - 1
-    };
+    let width_mask = flag_bits(0, def.width);
     let mask = worked.literal(width_mask << def.bit);
     let u = format!("_u_{}", l.codec_field_id(carrier));
     let masked = format!("({bits} and 0x{width_mask:X}uL)");
@@ -3580,11 +3572,7 @@ fn named_entry(l: &LangCtx, import: &ImportContext, key: u64) -> String {
                 .iter()
                 .find(|f| variant.tag_flag.as_deref() == Some(f.name.as_str()))
                 .expect("a bare entry's tag is a flag of its carrier");
-            let mask = if flag.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << flag.width) - 1
-            };
+            let mask = flag_bits(0, flag.width);
             let tag = key.checked_shr(flag.bit).unwrap_or(0) & mask;
             let arm = variant
                 .arms
@@ -3854,11 +3842,7 @@ fn derive_number(
         (ElementId::Flag { field, flag }, NumberInto::Flag) => {
             let def = flag_def(plan, field, flag);
             let bits = CarrierBits::of(&carrier_field(plan, field).sce_type);
-            let width_mask = if def.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << def.width) - 1
-            };
+            let width_mask = flag_bits(0, def.width);
             let mask = bits.literal(width_mask << def.bit);
             let u = format!("_u_{}", l.codec_field_id(field));
             let mut set = String::new();

@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::forge::bit_layout::BitSpan;
+use crate::forge::codec_constraints::flag_bits;
 use crate::forge::codec_size::{SizedCodec, SizedImport};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecVariant, CountRef, Endian, FlagDef, ForgeImport,
@@ -157,11 +158,7 @@ fn takes_its_tag(node: &SizedCodec) -> bool {
 
 /// The mask of `width` bits.
 fn mask(width: u32) -> u64 {
-    if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    }
+    flag_bits(0, width)
 }
 
 /// The codec the alias names among the node's imports.

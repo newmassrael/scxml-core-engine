@@ -1424,11 +1424,7 @@ fn named_entry(
                         .find(|f| f.id == tag_field)
                         .and_then(|f| f.flags.iter().find(|d| &d.name == flag))
                         .expect("a bare entry's tag is a flag of its carrier");
-                    let mask = if def.width >= 64 {
-                        u64::MAX
-                    } else {
-                        (1u64 << def.width) - 1
-                    };
+                    let mask = flag_bits(0, def.width);
                     carried.checked_shr(def.bit).unwrap_or(0) & mask
                 }
             };
@@ -2493,7 +2489,7 @@ fn encode_source(
                     .find(|f| f.id == *field)
                     .and_then(|carrier| carrier.flags.iter().find(|d| d.name == *flag))
                     .expect("the parser found the flag a gate reads");
-                let mask = ((1u64 << def.width) - 1) << def.bit;
+                let mask = flag_bits(def.bit, def.width);
                 let test = if *when_clear {
                     "is None"
                 } else {
@@ -2517,7 +2513,7 @@ fn encode_source(
                     .find(|f| f.id == *field)
                     .and_then(|carrier| carrier.flags.iter().find(|d| d.name == *flag))
                     .expect("the parser found the flag a gate reads");
-                let mask = ((1u64 << def.width) - 1) << def.bit;
+                let mask = flag_bits(def.bit, def.width);
                 let held = format!("_g_{}", super::rust_source::group_accessor(group));
                 let c = format!("_c_{}", l.codec_field_id(field));
                 folds.entry(field.clone()).or_default().push(format!(
@@ -2705,11 +2701,7 @@ fn encode_source(
                             bit,
                             width,
                         }) => {
-                            let mask = if *width >= 64 {
-                                u64::MAX
-                            } else {
-                                (1u64 << width) - 1
-                            };
+                            let mask = flag_bits(0, *width);
                             format!(", ({} >> {bit}) & 0x{mask:X}", read(carrier))
                         }
                         Some(HandedFrom::Input { name }) => format!(", {}", input_name(name)),
@@ -3732,11 +3724,7 @@ fn flag_masks(plan: &EncodePlan<'_>, carrier: &str, flag: &str) -> (u64, u64, u3
         .find(|f| f.id == carrier)
         .and_then(|c| c.flags.iter().find(|d| d.name == flag))
         .expect("a derived flag is a flag of a carrier of the codec");
-    let width_mask = if def.width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << def.width) - 1
-    };
+    let width_mask = flag_bits(0, def.width);
     (width_mask << def.bit, width_mask, def.bit)
 }
 
@@ -3852,11 +3840,7 @@ fn derive_number(
                 .find(|f| f.id == *field)
                 .and_then(|carrier| carrier.flags.iter().find(|d| d.name == *flag))
                 .expect("a number held in a flag is held in a flag of its carrier");
-            let width_mask = if def.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << def.width) - 1
-            };
+            let width_mask = flag_bits(0, def.width);
             let mask = width_mask << def.bit;
             let c = format!("_c_{}", l.codec_field_id(field));
             let mut set = String::new();

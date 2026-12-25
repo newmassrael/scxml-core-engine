@@ -29,7 +29,9 @@
 {% if include_setters %}
 
     pub fn {{ fl.name_set }}(&mut self, v: {{ fl.result_type }}) {
-{% if fl.bit != 0 %}
+{% if fl.whole_carrier %}
+        self.{{ field.id }} = v;
+{% elif fl.bit != 0 %}
         self.{{ field.id }} = (self.{{ field.id }} & !{{ fl.mask_literal }}) | (({% if fl.result_type != field.rs_type %}v as {{ field.rs_type }}{% else %}v{% endif %} & {{ fl.value_mask_literal }}) << {{ fl.bit }});
 {% else %}
         self.{{ field.id }} = (self.{{ field.id }} & !{{ fl.mask_literal }}) | ({% if fl.result_type != field.rs_type %}v as {{ field.rs_type }}{% else %}v{% endif %} & {{ fl.value_mask_literal }});

@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::forge::codec_constraints::ValueRule;
+use crate::forge::codec_constraints::{flag_bits, ValueRule};
 use crate::forge::codec_end::{self, EndImports, Followed};
 use crate::forge::codec_roles::{self, CodecRoles, Derivation, ElementId, InputImports, Role};
 use crate::forge::codec_size::{self, Unbounded};
@@ -585,11 +585,7 @@ pub fn number_fits(largest: Option<u64>, bound: Option<u64>) -> bool {
 
 /// The largest value of `bits` bits.
 fn mask_of(bits: u32) -> u64 {
-    if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    }
+    flag_bits(0, bits)
 }
 
 /// The bit-range a variant's tag is read from, when it is one: a flag of the

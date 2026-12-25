@@ -71,6 +71,7 @@
 //! R4e), and one the parent hands an arm that says it is held to it before the first byte.
 
 use super::*;
+use crate::forge::codec_constraints::flag_bits;
 use crate::forge::codec_end::{EndImports, EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
 use crate::forge::codec_totality::{largest_held, RefusalKind, Resolved};
@@ -197,11 +198,7 @@ fn named_entry(import: &ImportContext, entry: &str, key: u64) -> Option<String> 
             Some(name) => {
                 let flag = carrier.flags.iter().find(|f| f.name == name)?;
                 let width = flag.width.max(1);
-                let mask = if width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let mask = flag_bits(0, width);
                 key.checked_shr(flag.bit).unwrap_or(0) & mask
             }
         };
@@ -2418,11 +2415,7 @@ pub(super) fn context(
                     .find(|def| def.name == *flag)
                     .expect("the parser found the flag a number names");
                 let width = def.width.max(1);
-                let bits = if width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let bits = flag_bits(0, width);
                 if plan.totality.refuses(RefusalKind::LengthOutOfRange, &named) {
                     let past = format!("{size} > 0x{bits:X}");
                     let test = match &present {
@@ -2485,11 +2478,7 @@ pub(super) fn context(
             }
         }
         let width = def.width.max(1);
-        let mask = if width >= 64 {
-            u64::MAX
-        } else {
-            ((1u64 << width) - 1) << def.bit
-        };
+        let mask = flag_bits(def.bit, width);
         let local = fold(carrier, &mut body);
         body.push(format!(
             "{local} = ({local} & ~0x{mask:X}) | ({} ? 0x{mask:X} : 0)",
@@ -2527,11 +2516,7 @@ pub(super) fn context(
             .find(|def| def.name == flag)
             .expect("the parser found the flag a tag fills");
         let width = def.width.max(1);
-        let bits = if width >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << width) - 1
-        };
+        let bits = flag_bits(0, width);
         let carrier_type = &carrier_of(field_of(carrier)).integer;
         format!(
             "{local} = ({local} & ~0x{:X}) | (({carrier_type}(truncatingIfNeeded: {value}) & 0x{bits:X}) << {})",
@@ -2678,11 +2663,7 @@ pub(super) fn context(
                         bit,
                         width,
                     }) => {
-                        let mask = if *width >= 64 {
-                            u64::MAX
-                        } else {
-                            (1u64 << width) - 1
-                        };
+                        let mask = flag_bits(0, *width);
                         format!(
                             "UInt8(truncatingIfNeeded: ({} >> {bit}) & 0x{mask:X})",
                             carrier_read(carrier)

@@ -14,6 +14,7 @@
 //! shrinks as the shapes land, and the codec moves to the shared renderer when nothing is left.
 
 use super::*;
+use crate::forge::codec_constraints::flag_bits;
 use crate::generator::Language;
 
 // The Swift printer of a codec's encode plan (docs/adr/0081 step 5).
@@ -984,7 +985,7 @@ fn variant_context(
             format!(
                 "try (reader.peekInteger(UInt8.self, at: 0, .big) >> {}) & 0x{:X}",
                 flag.bit,
-                (1u64 << width) - 1
+                flag_bits(0, width)
             ),
             smallest_unsigned(width),
         )
@@ -1008,11 +1009,7 @@ fn variant_context(
                     .find(|fl| &fl.name == name)
                     .expect("validation holds the tag to a flag of its carrier");
                 let width = flag.width.max(1);
-                let mask = if width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let mask = flag_bits(0, width);
                 (
                     format!("({} >> {}) & 0x{mask:X}", decoded(tag_field), flag.bit),
                     smallest_unsigned(width),
@@ -1217,7 +1214,7 @@ fn parent_tag_derived(derivations: &[ParentTagDerivation], carrier: &str) -> ser
         if d.carrier_field_id != carrier {
             continue;
         }
-        let mask = (1u64 << d.width) - 1;
+        let mask = flag_bits(0, d.width);
         keep &= !((mask << d.bit) & 0xFF);
         terms.push(parent_tag_local(index));
     }
@@ -1249,7 +1246,7 @@ fn parent_tag_locals(derivations: &[ParentTagDerivation]) -> Vec<String> {
             .filter(|o| o.carrier_field_id == d.carrier_field_id)
             .collect();
         let local = parent_tag_local(index);
-        let mask = (1u64 << d.width) - 1;
+        let mask = flag_bits(0, d.width);
         let embed = d.embed_field();
         lines.push(format!("        let {local}: UInt8"));
         let (held, pad) = if d.present_if.is_some() {
@@ -1312,11 +1309,7 @@ fn parent_tag_locals(derivations: &[ParentTagDerivation]) -> Vec<String> {
 /// smallest that holds its width). A flag of one bit is a `Bool`.
 fn flag_context(flag: &FlagDef) -> serde_json::Value {
     let width = flag.width.max(1);
-    let value_mask = if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
+    let value_mask = flag_bits(0, width);
     let result_type = match width {
         1 => "Bool",
         2..=8 => "UInt8",

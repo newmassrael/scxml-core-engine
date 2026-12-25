@@ -22,7 +22,9 @@
 
 use super::rust_source::{gates_label, group_accessor, held_default, list_laws};
 use super::*;
-use crate::forge::codec_constraints::{value_constraints, DispatchBits, UseSite, ValueRule};
+use crate::forge::codec_constraints::{
+    flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
+};
 use crate::forge::codec_end::{EndCheck, EndRead, EndStep, Followed};
 use crate::forge::codec_roles::GateVar;
 use crate::forge::codec_roles::{ElementId, InputSource, InputValue};
@@ -1817,11 +1819,7 @@ fn named_entry<'i>(
             .flags
             .iter()
             .find(|f| variant.tag_flag.as_deref() == Some(f.name.as_str()))?;
-        let mask = if flag.width >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << flag.width) - 1
-        };
+        let mask = flag_bits(0, flag.width);
         let tag = key.checked_shr(flag.bit).unwrap_or(0) & mask;
         let arm = variant.arms.iter().find(|a| a.value == tag)?;
         kind = Some(arm_kind(
@@ -2702,11 +2700,7 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                 .iter()
                 .find(|d| d.name == fold.flag)
                 .expect("a derived flag is a flag of its carrier");
-            let width_mask = if def.width >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << def.width) - 1
-            };
+            let width_mask = flag_bits(0, def.width);
             let mask = width_mask << def.bit;
             let placed = if def.bit == 0 {
                 fold.bits.clone()
@@ -3244,11 +3238,7 @@ fn handed_args(plan: &EncodePlan<'_>, alias: &str, read: &dyn Fn(&CodecField) ->
                 bit,
                 width,
             }) => {
-                let mask = if *width >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
+                let mask = flag_bits(0, *width);
                 format!(
                     ", (uint8_t)(((uint64_t){} >> {bit}) & 0x{mask:X}ull)",
                     read(carrier)
@@ -3467,11 +3457,7 @@ fn flag_mask(plan: &EncodePlan<'_>, carrier: &str, flag: &str) -> u64 {
         .and_then(|c| c.flags.iter().find(|d| d.name == flag))
         .map(|d| d.width.max(1))
         .expect("a flag the encode derives is a flag of a carrier of the codec");
-    if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    }
+    flag_bits(0, width)
 }
 
 /// The statements that or into `local` the bits the arm of each body of `tag`
