@@ -125,8 +125,10 @@ from trigger_globs import (  # noqa: E402
     loaded_program,
     named_files_in,
     paths_given,
+    paths_given_by,
     pathspec_pattern,
     pattern_gives,
+    read_once,
     reads_left_out,
     schema_imports,
     script_with_sources,
@@ -2993,6 +2995,7 @@ def gate_script(repo_root: Path, slug: str) -> Path:
     return repo_root / "scripts" / "gates" / f"{slug}.sh"
 
 
+@read_once
 def workflow_ignored_paths(repo_root: Path, name: str) -> list[str]:
     """The deduped DENY-side (`paths-ignore:`) globs a workflow declares.
 
@@ -3084,6 +3087,7 @@ CI_ONLY_RUN_ELSEWHERE: dict[str, str] = {
 }
 
 
+@read_once
 def workflow_runs_after_landing(repo_root: Path, name: str) -> list[str]:
     """The events by which the workflow `name` starts on main with nobody
     asking (`events_after_landing`); none for a workflow that is not there."""
@@ -5522,10 +5526,8 @@ def cargo_read_failures(repo_root: Path, table=None, triggers=None,
             closure = {slug} | transitive_deps(slug, table)
             inputs = unit_inputs(closure, table, triggers,
                                  {s: [] for s in closure}) or inputs
-        given = {path for p in inputs if not p.endswith("/")
-                 for path in paths_given(ordered, p)}
-        missing = sorted({path for p in derived
-                          for path in paths_given(ordered, p)} - given)
+        missing = sorted(paths_given_by(ordered, derived) - paths_given_by(
+            ordered, (p for p in inputs if not p.endswith("/"))))
         if missing:
             failures.append(
                 f"{slug} is planned with inputs and a cargo command of {script} "
@@ -7874,14 +7876,12 @@ def generator_product_reads(repo_root: Path, run: str) -> list[str]:
     of its inputs alone, so what they leave out is not looked for there."""
     tracked = tracked_paths(repo_root)
     names = set(tracked)
-    patterns = built_inputs(repo_root, "sce-codegen") + [
-        p for package in trigger_globs.cargo_loaded_packages(repo_root)
-        for p in trigger_globs.cargo_package_load_reads(repo_root, package)
-        if not p.endswith("/")]
-    wide = [glob_to_regex(p) for p in patterns if "*" in p]
-    files = {p for p in tracked if any(r.match(p) for r in wide)}
-    files |= names & {*patterns, "rust-toolchain.toml",
-                      *trigger_globs.cargo_named_targets(repo_root)}
+    files = paths_given_by(sorted(tracked), [
+        *built_inputs(repo_root, "sce-codegen"),
+        *(p for package in trigger_globs.cargo_loaded_packages(repo_root)
+          for p in trigger_globs.cargo_package_load_reads(repo_root, package)
+          if not p.endswith("/")),
+        "rust-toolchain.toml", *trigger_globs.cargo_named_targets(repo_root)])
     pending = named_files_in(run, names)
     while pending:
         script = pending.pop()
@@ -7895,8 +7895,7 @@ def generator_product_reads(repo_root: Path, run: str) -> list[str]:
                 pending.extend(
                     posixpath.join(posixpath.dirname(script), beside)
                     for beside in _SOURCED_BESIDE.findall(line))
-    bootstrap = [glob_to_regex(p) for p in GENERATOR_BOOTSTRAP]
-    return sorted(f for f in files if not any(r.match(f) for r in bootstrap))
+    return sorted(files - paths_given_by(sorted(files), GENERATOR_BOOTSTRAP))
 
 
 def generator_product_input_failures(repo_root: Path, action) -> list[str]:
@@ -7908,9 +7907,8 @@ def generator_product_input_failures(repo_root: Path, action) -> list[str]:
     product another key whenever it moves: a generator a session built is then
     not the landing's, and one that moves with every commit would leave no
     product to find at all."""
-    held = [glob_to_regex(p) for p in action["inputs"]]
     reads = set(generator_product_reads(repo_root, action["run"]))
-    named = {f for f in tracked_paths(repo_root) if any(r.match(f) for r in held)}
+    named = paths_given_by(sorted(tracked_paths(repo_root)), action["inputs"])
     failures = []
     for files, what in (
             (sorted(reads - named), "leave out {} file(s) its build opens"),
@@ -8034,8 +8032,7 @@ def reached_beside(repo_root: Path, globs, by) -> list[str]:
     under each pattern with a wildcard a file that is new there."""
     ordered = sorted(tracked_paths(repo_root))
     theirs = [glob_to_regex(g) for g in by]
-    left = {p for g in globs for p in paths_given(ordered, g)}
-    left -= {p for g in by for p in paths_given(ordered, g)}
+    left = paths_given_by(ordered, globs) - paths_given_by(ordered, by)
     new = {g.replace("**", "new/file").replace("*", "new") for g in globs}
     return sorted(left | {p for p in new if not any(r.match(p) for r in theirs)})
 
@@ -15453,6 +15450,10 @@ def self_test(repo_root: Path) -> int:
                                f'inputs = ["{word}/**"]\noutputs = []\n',
                     ".github/workflows/lane.yml":
                         f'on:\n  push:\n    paths:\n      - "{word}/**"\njobs:\n',
+                    ".github/workflows/rest.yml":
+                        f'on:\n  push:\n    paths-ignore:\n      - "{word}/**"\njobs:\n',
+                    ".github/workflows/when.yml":
+                        f'on:\n  {"release" if word == "second" else "push"}:\njobs:\n',
                     "a/x": "", "a-b": "", "a.c/y": "", "ab/z": ""}.items():
                 (asked_tree / path).parent.mkdir(parents=True, exist_ok=True)
                 (asked_tree / path).write_text(text, encoding="utf-8")
@@ -15462,6 +15463,10 @@ def self_test(repo_root: Path) -> int:
             "every tracked path": lambda: tracked_paths(asked_tree),
             "the paths of a directory": lambda: tracked_paths(asked_tree, "crate/src"),
             "a workflow's paths": lambda: workflow_paths(asked_tree, "lane.yml"),
+            "a workflow's ignored paths":
+                lambda: workflow_ignored_paths(asked_tree, "rest.yml"),
+            "what starts a workflow":
+                lambda: workflow_runs_after_landing(asked_tree, "when.yml"),
             "bx's actions": lambda: bx_action_tables(asked_tree),
             "the workspace's manifests": lambda: cargo_workspace_manifests(asked_tree),
             "the packages cargo loads":
@@ -15606,8 +15611,7 @@ def self_test(repo_root: Path) -> int:
             fixture_git(fixture_root, "init", "-q")
             fixture_git(fixture_root, "add", "-A")
             globs = cargo_answer_globs(fixture_root, compile_script)
-        return globs, {path for pattern in globs
-                       for path in paths_given(sorted(files), pattern)}
+        return globs, paths_given_by(sorted(files), globs)
 
     whole_fixture = {**compile_fixture, **beside_fixture}
     compile_globs, compile_given = compiled_from(whole_fixture)
@@ -15656,17 +15660,15 @@ def self_test(repo_root: Path) -> int:
                 f"name the trees and files it reads by literal paths")
     everything = sorted(tracked_paths(repo_root))
     compile_gate = "workspace-compiles"
-    compile_selects = {p for pattern in triggers_of_inputs[compile_gate]
-                       for p in paths_given(everything, pattern)}
+    compile_selects = paths_given_by(everything, triggers_of_inputs[compile_gate])
     compile_inputs = unit_inputs({compile_gate} | transitive_deps(compile_gate),
                                  None, triggers_of_inputs, reads_of_inputs)
     if compile_inputs is None:
         failures.append(f"workspace-compiles: the unit of {compile_gate} is "
                         f"keyed on the whole tree, and its entry keys it on its "
                         f"triggers")
-    compile_keyed = {p for pattern in compile_inputs or ["**"]
-                     if not pattern.endswith("/")
-                     for p in paths_given(everything, pattern)}
+    compile_keyed = paths_given_by(everything, (
+        pattern for pattern in compile_inputs or ["**"] if not pattern.endswith("/")))
     member_files = [p for member in members
                     for p in [f"{member}/Cargo.toml"]
                     + trigger_globs.crate_sources(repo_root, member)]

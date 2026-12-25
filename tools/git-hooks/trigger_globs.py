@@ -921,6 +921,14 @@ def paths_given(ordered: list[str], pattern: str) -> list[str]:
     return found
 
 
+def paths_given_by(ordered: list[str], patterns) -> set[str]:
+    """The paths of `ordered`, sorted, that one of `patterns` matches
+    (`paths_given`). What asks whether a pattern gives a path, of many paths
+    and many patterns, asks it so: a pattern looks only where its paths are,
+    where every path tried against every pattern is their product."""
+    return {path for pattern in patterns for path in paths_given(ordered, pattern)}
+
+
 _REFERENCES: dict[tuple[str, str], list[str]] = {}
 
 
@@ -959,7 +967,7 @@ def documents_named_by(repo_root: Path, globs, ordered: list[str], tracked) -> l
     """The files the documents `globs` give name, and those name in their turn
     (`document_references`), that `globs` does not give, sorted. `ordered` is
     `tracked`, every tracked path, sorted."""
-    given = {path for glob in globs for path in paths_given(ordered, glob)}
+    given = paths_given_by(ordered, globs)
     pending = [p for p in given if p.endswith(_DOCUMENT_SUFFIXES)]
     seen = set(pending)
     named: set[str] = set()
@@ -1112,7 +1120,7 @@ def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[st
         listed.extend(members)
     globs = list(dict.fromkeys(globs))
     named = documents_named_by(repo_root, globs, ordered, tracked)
-    given = {path for glob in globs for path in paths_given(ordered, glob)}
+    given = paths_given_by(ordered, globs)
     beside = [path for path in library_files_beside(
         repo_root, crate, given.union(named), tracked)
         if path not in given and path not in named]
