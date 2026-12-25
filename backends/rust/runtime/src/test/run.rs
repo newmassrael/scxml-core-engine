@@ -28,6 +28,12 @@
 //! already inside the state, which on one thread can only be a re-entrant call
 //! (a snapshot reader that calls its context, say), and it panics, naming the
 //! component, rather than deadlocking.
+//!
+//! # What a caller may add
+//!
+//! A sink is handed the test log as the run writes it
+//! ([`TestCaseRun::with_record_sink`]). It is no part of the semantics: a run
+//! with a sink writes the log it writes without one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -163,6 +169,15 @@ pub struct TestCaseResult {
     pub records: Vec<TestLogRecord>,
 }
 
+/// What is handed each record of a run's test log as the run writes it
+/// ([`TestCaseRun::with_record_sink`]).
+///
+/// `Send` because the run's state, which holds it, is shared with the
+/// components' host processors (see the module's documentation), as the
+/// [`SystemAdapter`] is. It is called on the thread that drives the run and on
+/// no other, so it need not be `Sync`.
+pub type RecordSink = Box<dyn FnMut(&TestLogRecord) + Send>;
+
 /// The SUT's side of the mapped ports (§12.2).
 ///
 /// Shaped after TRI (ES 201 873-5): `send` is `triSend`, and the inputs it
@@ -253,6 +268,7 @@ struct RunState {
     mtc_terminated: bool,
     error: bool,
     result: TestCaseResult,
+    sink: Option<RecordSink>,
 }
 
 type SharedRun = Arc<Mutex<RunState>>;
@@ -781,12 +797,17 @@ impl RunState {
         });
     }
 
-    /// A record of the test log, at `NOW`.
+    /// A record of the test log, at `NOW`: handed to the run's sink, if it has
+    /// one, and kept. The one place a record is written.
     fn trace(&mut self, event: TestLogEvent) {
-        self.result.records.push(TestLogRecord {
+        let record = TestLogRecord {
             at: self.now,
             event,
-        });
+        };
+        if let Some(sink) = &mut self.sink {
+            sink(&record);
+        }
+        self.result.records.push(record);
     }
 }
 
@@ -1152,6 +1173,7 @@ impl TestCaseRun {
                 mtc_terminated: false,
                 error: false,
                 result: TestCaseResult::default(),
+                sink: None,
             })),
         }
     }
@@ -1162,6 +1184,47 @@ impl TestCaseRun {
     /// [`TestCaseRun::new`] has none, and every message crosses as its value.
     pub fn with_codecs(self, codecs: Codecs) -> Self {
         lock(&self.run, MTC_NAME).codecs = codecs;
+        self
+    }
+
+    /// This run, with `sink` handed each record of its test log as the run
+    /// writes it, in the order of [`TestCaseResult::records`], which holds the
+    /// same records as without it: the sink is given those and no other.
+    ///
+    /// The sink is called on the thread that called [`TestCaseRun::run`], while
+    /// the run's state is held. So it reaches nothing of the run (a call it
+    /// makes into a [`ComponentContext`] panics as a re-entrant one), and it
+    /// should not block: the run waits for it, and on a real clock its timers
+    /// do not. It is never called inside a call of the [`SystemAdapter`], nor
+    /// the adapter inside it, so the two may share a lock.
+    ///
+    /// # A message record and the adapter's call of the same message
+    ///
+    /// - [`TestLogEvent::MessageSent`] on a mapped port comes before
+    ///   [`SystemAdapter::send`] of that message, and nothing is written between
+    ///   the two: the last record the sink was given when `send` is called is
+    ///   the record of that message.
+    /// - [`TestLogEvent::MessageDetected`] comes after
+    ///   [`SystemAdapter::take_inputs_due`] returned the message, and after it
+    ///   returned every other message due then: the records of one answer follow
+    ///   it one by one, in the answer's order.
+    ///
+    /// A record names the component and its port, not the system port. The
+    /// system port is the one [`Configuration::mappings`] maps that port to; a
+    /// message sent on a port with no entry there never reaches the adapter. A
+    /// port of either side takes part in one connection or one mapping (§2.2,
+    /// §11.6), so the n-th `MessageDetected` of a system port is the n-th message
+    /// `take_inputs_due` returned for it, and up to the run's first dynamic error
+    /// the n-th `MessageSent` of a system port is the n-th `send` to it.
+    ///
+    /// A dynamic error, which the log records as a verdict of
+    /// [`Verdict::Error`], is where a count of the sends stops being one: a
+    /// message its codec refuses has its record and is not sent, and the sender
+    /// runs its macrostep to the end all the same. An input that is an error
+    /// itself (octets its codec refuses, a system port no component port maps)
+    /// has no record, and none after it is delivered.
+    pub fn with_record_sink(self, sink: RecordSink) -> Self {
+        lock(&self.run, MTC_NAME).sink = Some(sink);
         self
     }
 
@@ -1176,12 +1239,18 @@ impl TestCaseRun {
         while !ended(&self.run) {
             round(&self.run);
         }
-        let (result, released) = {
+        // The machines and the sink are dropped with the lock let go, since
+        // dropping either is a call into it. The sink is taken out first, so a
+        // machine that writes to the log as it is dropped hands it no record
+        // the result does not hold.
+        let (result, released, sink) = {
             let mut state = lock(&self.run, MTC_NAME);
             let released = state.finish();
-            (std::mem::take(&mut state.result), released)
+            let result = std::mem::take(&mut state.result);
+            (result, released, state.sink.take())
         };
         drop(released);
+        drop(sink);
         result
     }
 }

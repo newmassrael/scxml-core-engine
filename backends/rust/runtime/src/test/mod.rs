@@ -31,6 +31,9 @@
 //! docs/adr/0102, section 2.2). [`run_suite_with_traces`] runs a suite so, and
 //! [`runner`] is the program of a generated suite that does.
 //!
+//! A caller may follow a run (§12.5): a [`RecordSink`] is handed each record of
+//! the test log as the run writes it.
+//!
 //! What crosses the system adapter of a run is recorded by a
 //! [`RecordingAdapter`], which wraps any adapter, as a trace of the test case
 //! with its `outputs` (docs/adr/0102, section 3), which a replay plays again;
@@ -61,7 +64,8 @@ pub use port::{message_value, Duration, Instant, Message, MessageValue, Port, Te
 pub use recorder::{Record, Recorded, RecordingAdapter};
 pub use run::{
     receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
-    MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun, COMPONENT_INCARNATION, MTC_NAME,
+    MachineFactory, RecordSink, SystemAdapter, TestCaseResult, TestCaseRun, COMPONENT_INCARNATION,
+    MTC_NAME,
 };
 pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,

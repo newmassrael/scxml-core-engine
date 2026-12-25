@@ -12,7 +12,8 @@
 // is `test_case_run_test::an_answered_request_...`), with the same scenario,
 // verdict, `NOW` and log. The cases of `the_shared_handle` hold what only the
 // Rust runtime has to: its context is a handle, which is refused re-entrant
-// use, and outlives no component it names. The case of `the_doors` reaches the
+// use, and outlives no component it names. So do the cases of
+// `the_record_sink`: what a caller sees of a run while it runs. The case of `the_doors` reaches the
 // run only through the two host processors a generated component registers on
 // its engine (§12.3), written here with the bounds the engine registers them
 // under.
@@ -28,8 +29,8 @@ use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
     canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
     ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Features, Instant,
-    LogKind, MachineFactory, Message, ModuleParameters, Port, Suite, SystemAdapter, TestCase,
-    TestCaseResult, TestCaseRun, Timer, TimerStatus, Verdict,
+    LogKind, MachineFactory, Message, ModuleParameters, Port, RecordSink, Suite, SystemAdapter,
+    TestCase, TestCaseResult, TestCaseRun, TestLogRecord, Timer, TimerStatus, Verdict, MTC_NAME,
 };
 
 const SECOND: Duration = 1_000_000;
@@ -262,6 +263,26 @@ fn replies_in_time() -> Step {
     })
 }
 
+/// An MTC whose port `p` is mapped to `sut`: it asks there, and waits for the
+/// answer within a second.
+fn asks_the_sut() -> (Configuration, Machines) {
+    let configuration = Configuration {
+        timers_of_type: by_type(&[("Tester", "reply")]),
+        ..mapped("Tester")
+    };
+    let machines = Machines::default().with(
+        "Tester",
+        (
+            step(|context, _| {
+                context.send("p", message("ping"));
+                context.start_timer("reply", SECOND);
+            }),
+            replies_in_time(),
+        ),
+    );
+    (configuration, machines)
+}
+
 fn run(
     configuration: Configuration,
     machines: &Machines,
@@ -284,6 +305,17 @@ fn run_with(
     guard: Option<Duration>,
     parameters: ModuleParameters,
 ) -> TestCaseResult {
+    prepared(configuration, machines, adapter, guard, parameters).run()
+}
+
+/// The run `run_with` runs, not started yet.
+fn prepared(
+    configuration: Configuration,
+    machines: &Machines,
+    adapter: impl SystemAdapter + 'static,
+    guard: Option<Duration>,
+    parameters: ModuleParameters,
+) -> TestCaseRun {
     TestCaseRun::new(
         configuration,
         machines.factory(),
@@ -291,7 +323,23 @@ fn run_with(
         guard,
         parameters,
     )
-    .run()
+}
+
+/// The records a sink was given so far, which a test reads beside the run.
+type Given = Arc<Mutex<Vec<TestLogRecord>>>;
+
+/// A sink that keeps every record it is given.
+fn keeping() -> (RecordSink, Given) {
+    let given = Given::default();
+    let keeps = Arc::clone(&given);
+    let sink: RecordSink =
+        Box::new(move |record: &TestLogRecord| keeps.lock().unwrap().push(record.clone()));
+    (sink, given)
+}
+
+/// The kinds of `records`, as the test log names them.
+fn kinds(records: &[TestLogRecord]) -> Vec<&'static str> {
+    records.iter().map(|record| record.event.kind()).collect()
 }
 
 mod test_verdict {
@@ -438,20 +486,7 @@ mod test_case_run_test {
     /// inputs reach the port at their instants.
     #[test]
     fn a_mapped_port_talks_to_the_system_adapter_on_the_logical_clock() {
-        let configuration = Configuration {
-            timers_of_type: by_type(&[("Tester", "reply")]),
-            ..mapped("Tester")
-        };
-        let machines = Machines::default().with(
-            "Tester",
-            (
-                step(|context, _| {
-                    context.send("p", message("ping"));
-                    context.start_timer("reply", SECOND);
-                }),
-                replies_in_time(),
-            ),
-        );
+        let (configuration, machines) = asks_the_sut();
         let adapter = TraceAdapter::replaying(vec![input(500, "sut", "pong")]);
         let sent = Arc::clone(&adapter.sent);
         let result = run(configuration, &machines, adapter, None);
@@ -1494,4 +1529,251 @@ mod the_test_log {
             )
         );
     }
+}
+
+/// The sink of the test log (docs/SCE_TEST_PROFILE.md §12.5), which a caller
+/// follows a run by.
+mod the_record_sink {
+    use super::*;
+
+    /// The sink is given each record of the result once, in the result's
+    /// order, and the result is the one a run without a sink gives.
+    #[test]
+    fn a_sink_is_given_the_records_of_the_result_in_their_order() {
+        let (configuration, machines) = asks_the_sut();
+        let answers = || TraceAdapter::replaying(vec![input(500, "sut", "pong")]);
+        let (sink, given) = keeping();
+        let result = prepared(
+            configuration.clone(),
+            &machines,
+            answers(),
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run();
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(*given.lock().unwrap(), result.records);
+        assert_eq!(result, run(configuration, &machines, answers(), None));
+    }
+
+    /// The system under test that never answers, and notes what the sink holds
+    /// when the run asks it for its next input.
+    struct Watching {
+        given: Given,
+        held: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl SystemAdapter for Watching {
+        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
+
+        fn next_input(&self) -> Option<Instant> {
+            let held = kinds(&self.given.lock().unwrap());
+            self.held.lock().unwrap().extend(held);
+            None
+        }
+
+        fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
+            Vec::new()
+        }
+    }
+
+    /// The sink is given a record as it is written and not when the run ends:
+    /// while the run waits for an input, it holds what the MTC's start wrote.
+    #[test]
+    fn a_sink_holds_what_was_written_while_the_run_asks_for_its_next_input() {
+        let (configuration, machines) = asks_the_sut();
+        let (sink, given) = keeping();
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let adapter = Watching {
+            given,
+            held: Arc::clone(&held),
+        };
+        let result = prepared(
+            configuration,
+            &machines,
+            adapter,
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run();
+        assert_eq!(result.verdict, Verdict::Fail, "nothing answered in time");
+        assert_eq!(
+            *held.lock().unwrap(),
+            [
+                "test-case-started",
+                "component-created",
+                "message-sent",
+                "timer-started"
+            ]
+        );
+    }
+
+    /// The system under test that plays a trace, and notes each message it is
+    /// sent and each it hands the run in the list the sink notes its records in.
+    struct Noting {
+        plays: TraceAdapter,
+        notes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl SystemAdapter for Noting {
+        fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+            self.notes
+                .lock()
+                .unwrap()
+                .push(format!("sent to {system_port}"));
+            self.plays.send(system_port, crossing, now);
+        }
+
+        fn next_input(&self) -> Option<Instant> {
+            self.plays.next_input()
+        }
+
+        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+            let due = self.plays.take_inputs_due(now);
+            self.notes
+                .lock()
+                .unwrap()
+                .extend(due.iter().map(|(port, _)| format!("taken from {port}")));
+            due
+        }
+    }
+
+    /// Where a message's record stands to the adapter's call of it: the record
+    /// of a send right before the call, and the records of the inputs of one
+    /// answer right after it, one for each in the answer's order. This is what
+    /// lets a caller go from the n-th record of a port to the n-th message.
+    #[test]
+    fn a_message_record_stands_beside_the_adapters_call_of_the_message() {
+        let machines = Machines::default().with(
+            "Asker",
+            (
+                step(|context, _| context.send("p", message("ping"))),
+                step(|context, this| {
+                    if !context.snapshot_present("p") {
+                        return;
+                    }
+                    if context.receive("p").event == "pong" {
+                        context.send("p", message("thanks"));
+                    } else {
+                        this.end();
+                    }
+                }),
+            ),
+        );
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let adapter = Noting {
+            plays: TraceAdapter::replaying(vec![
+                input(500, "sut", "pong"),
+                input(500, "sut", "bye"),
+            ]),
+            notes: Arc::clone(&notes),
+        };
+        let written = Arc::clone(&notes);
+        let sink: RecordSink = Box::new(move |record: &TestLogRecord| {
+            written
+                .lock()
+                .unwrap()
+                .push(record.event.kind().to_string());
+        });
+        prepared(
+            mapped("Asker"),
+            &machines,
+            adapter,
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run();
+        assert_eq!(
+            *notes.lock().unwrap(),
+            [
+                "test-case-started",
+                "component-created",
+                "message-sent",
+                "sent to sut",
+                "taken from sut",
+                "taken from sut",
+                "message-detected",
+                "message-detected",
+                "message-received",
+                "message-sent",
+                "sent to sut",
+                "message-received",
+                "component-done",
+                "test-case-ended",
+            ]
+        );
+    }
+
+    /// The machines are dropped before the run returns, with its state let go,
+    /// and what one writes then is in neither log, and the sink is not given it.
+    #[test]
+    fn a_sink_is_not_given_what_a_machine_writes_as_it_is_dropped() {
+        let (factory, left) = leaving();
+        let (sink, given) = keeping();
+        let result = TestCaseRun::new(
+            mtc_and_echo(),
+            factory,
+            Box::new(TraceAdapter::default()),
+            None,
+            ModuleParameters::default(),
+        )
+        .with_record_sink(sink)
+        .run();
+        assert_eq!(*left.lock().unwrap(), ids(&["echo", "mtc"]));
+        assert_eq!(*given.lock().unwrap(), result.records);
+        assert!(!logged(&result, "mtc", LogKind::Log));
+    }
+}
+
+/// A machine that writes to the log as it is dropped, through the context it
+/// keeps, and says that it was dropped.
+struct Leaving {
+    context: Option<ComponentContext>,
+    ends: bool,
+    left: Arc<Mutex<Vec<String>>>,
+}
+
+impl ComponentMachine for Leaving {
+    fn start(&mut self, context: ComponentContext) {
+        if context.name() == MTC_NAME {
+            context.create("echo");
+        }
+        self.context = Some(context);
+    }
+
+    fn deliver_snapshot(&mut self) {}
+
+    fn terminated(&self) -> bool {
+        self.ends
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        if let Some(context) = &self.context {
+            context.log("dropped");
+            self.left.lock().unwrap().push(context.name().to_string());
+        }
+    }
+}
+
+/// The machines of an MTC and its echo, each a `Leaving`, and the names of
+/// those dropped so far. The MTC creates the echo as it starts, and terminates
+/// there.
+fn leaving() -> (MachineFactory, Arc<Mutex<Vec<String>>>) {
+    let left = Arc::new(Mutex::new(Vec::new()));
+    let leaves = Arc::clone(&left);
+    let factory: MachineFactory = Arc::new(
+        move |component_type: &str| -> Option<Box<dyn ComponentMachine>> {
+            Some(Box::new(Leaving {
+                context: None,
+                ends: component_type == "Tester",
+                left: Arc::clone(&leaves),
+            }))
+        },
+    );
+    (factory, left)
 }

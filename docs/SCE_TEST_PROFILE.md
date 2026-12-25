@@ -2220,6 +2220,23 @@ the points of the semantics this table names:
 The records stand in the order the round scheduler produces them (§12.4): those of one macrostep in the order its
 statements run, and the components of a round in their creation order.
 
+**A sink of the test log.** The caller of a run may follow it while it runs: the run hands each record to a sink as it
+writes it, in the order above, on the thread the run is on (Rust: `TestCaseRun::with_record_sink`, which takes a
+`RecordSink`; no other runtime has one yet). The result holds the records it holds without a sink, and the wire
+surface does not change. The run's state is held while the sink runs, so a sink reaches nothing of the run, and it
+should not block.
+
+A caller that keeps its own account of what crossed the system adapter goes from a record to its message by the places
+the table gives. `message-sent` is written right before the adapter is handed the message, with no record between the
+two. The `message-detected` records of the inputs that one call of the adapter returned are written right after it
+returned, in the order it returned them. A record names a component and its port and no system port: the
+configuration's mapping gives it, and no record of a port with no mapping crossed the adapter. Ports are one-to-one
+(§11.6), so the n-th `message-detected` of a system port is the n-th input the adapter returned for it, and the n-th
+`message-sent` of a system port is the n-th message the adapter was handed for it, up to the run's first dynamic error.
+From there a count of the sends does not hold: a message its codec refuses has its `message-sent` and is not handed
+on, and its sender's macrostep runs to its end. An input that is a dynamic error itself has no record, and no input
+after it is delivered.
+
 A kill is the one removal a document causes, and its record is the `kill` statement of E11 (§9.2) on the TTCN-3 side,
 which E8 writes in a branch's block after the exited state's `<onexit>` and before the transition's content, the order
 the native exit runs in; TCI names the event `tliCKill`. The removals that end a test case are no statement of the
