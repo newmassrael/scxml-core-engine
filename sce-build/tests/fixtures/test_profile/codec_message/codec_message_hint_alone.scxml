@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a hint that holds no body, sent
+     and received. No arm says the encoding of its header, so the template
+     does. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="codec_message_hint_alone"
+       sce:type="record:Hint">
+  <sce:import kind="codec" src="codec_message_hint.scxml" as="Hint"/>
+  <sce:record-match>
+    <sce:specific field="header_id" value="2"/>
+    <sce:specific field="header_enc" value="2"/>
+    <sce:specific field="header_r" value="true"/>
+    <sce:omit field="body"/>
+  </sce:record-match>
+</scxml>

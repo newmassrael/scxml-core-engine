@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A stamp: a hint whose header is a 64-bit QUIC variable-length integer
+  (docs/adr/0102, the two amendments of 2026-12-25). A serial of fifty-nine
+  bits, the encoding of the body in the two above it and B, which announces
+  the body, name the sixty-two bits a frame holds of the header. What the body
+  says is written past the serial, so a stamp of a small serial takes one octet
+  of header without a body and eight with one:
+
+    header_serial: uint64
+    header_enc: optional<uint8>
+    body: optional<record:codec_message_attr_body>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_message_stamp">
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="body_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint">
+      <sce:flag name="serial" bit="0" width="59"/>
+      <sce:flag name="enc" bit="59" width="2"/>
+      <sce:flag name="B" bit="61"/>
+    </sce:flags>
+    <sce:embed id="body" type="body_by_enc" sce:byte="1" sce:present-if="header.B"/>
+  </datamodel>
+</scxml>

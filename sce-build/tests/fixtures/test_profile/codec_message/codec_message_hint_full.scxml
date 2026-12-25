@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a hint that holds a body, sent and
+     received. The arm of the body says the encoding, so the field of the
+     header's encoding is absent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="codec_message_hint_full"
+       sce:type="record:Hint">
+  <sce:import kind="codec" src="codec_message_hint.scxml" as="Hint"/>
+  <sce:record-match>
+    <sce:specific field="header_id" value="1"/>
+    <sce:omit field="header_enc"/>
+    <sce:specific field="header_r" value="false"/>
+    <sce:record-match field="body">
+      <sce:union-match field="arm" variant="number">
+        <sce:record-match>
+          <sce:specific field="amount" value="5"/>
+        </sce:record-match>
+      </sce:union-match>
+    </sce:record-match>
+  </sce:record-match>
+</scxml>

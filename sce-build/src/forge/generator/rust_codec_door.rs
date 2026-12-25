@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::forge::codec_door::{DoorArm, DoorCodec, DoorField, DoorTag, DoorTagValue};
+use crate::forge::codec_roles::Sayer;
 use crate::forge::composed_lowering::rust_case_ident;
 use crate::forge::model::SceType;
 use crate::forge::record_view::{bits_mask, bits_type, FlagPart};
@@ -123,6 +124,31 @@ fn held_codec(field: &DoorField) -> Option<&DoorCodec> {
     }
 }
 
+/// Whether the conversion of a value of the view of `codec` writes a flag the
+/// view holds only where nothing else in the value says it
+/// ([`FlagPart::sayers`]): one of the codec's own, or of the body of its
+/// catch-all arm, which is written in place.
+fn holds_unsaid(codec: &DoorCodec) -> bool {
+    codec.fields.iter().any(|field| match field {
+        DoorField::Flags { parts, .. } => parts.iter().any(|part| !part.sayers.is_empty()),
+        DoorField::Value { .. }
+        | DoorField::Bytes { .. }
+        | DoorField::Text { .. }
+        | DoorField::Record { .. }
+        | DoorField::Records { .. }
+        | DoorField::Optional { .. } => false,
+    }) || codec
+        .arm
+        .as_ref()
+        .and_then(|arm| arm.other.as_ref())
+        .is_some_and(|other| holds_unsaid(&other.body))
+}
+
+/// Whether [`holds_unsaid`] is so of `codec` or of a codec it holds.
+fn reaches_unsaid(codec: &DoorCodec) -> bool {
+    holds_unsaid(codec) || held(codec).into_iter().any(reaches_unsaid)
+}
+
 /// The Rust type of a value of the unsigned integer type `ty`.
 fn uint(ty: &SceType) -> &'static str {
     match ty {
@@ -200,24 +226,91 @@ fn part_read(carrier: &SceType, part: &FlagPart, from: &str) -> String {
     }
 }
 
-/// The fields of the view `field` of the value of a codec at `place` is: the
-/// field of the same id, or each part of a carrier of flags.
-fn view_fields(field: &DoorField, place: &str) -> Vec<String> {
+/// Which of the two values a door converts between `place` holds.
+#[derive(Clone, Copy)]
+enum Place {
+    /// A value of the codec.
+    Codec,
+    /// A value of its record view.
+    View,
+}
+
+/// Whether the value at `place`, of `codec` or of its view as `of` says, holds
+/// a part that says a flag, one of `sayers` ([`FlagPart::sayers`]).
+fn says(
+    codec: &DoorCodec,
+    sayers: &[Sayer],
+    place: &str,
+    of: Place,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    let arm_held = |alias: Option<&str>| match (of, &codec.arm) {
+        (Place::View, Some(arm)) => format!(
+            "matches!({place}.{}, {}::{} {{ .. }})",
+            crate::forge::record_view::ARM_FIELD,
+            rust_union_type(&arm.union, options),
+            rust_case_ident(alias.unwrap_or(crate::forge::record_view::OTHER_ARM)),
+        ),
+        (Place::Codec, Some(_)) => format!(
+            "matches!({place}.body, {}::{} {{ .. }})",
+            variant_enum(codec, options),
+            variant_arm_name(alias)
+        ),
+        (_, None) => unreachable!("an arm says a flag of a codec that has a variant"),
+    };
+    sayers
+        .iter()
+        .map(|sayer| match (sayer, of) {
+            (Sayer::Field(id), Place::View) => format!("{place}.{id}.is_some()"),
+            (Sayer::Field(id), Place::Codec) => format!("{place}.{id}.as_option().is_some()"),
+            (Sayer::Arm(alias), _) => arm_held(Some(alias)),
+            (Sayer::DefaultArm, _) => arm_held(None),
+        })
+        .collect::<Vec<_>>()
+        .join(" || ")
+}
+
+/// The fields of the view `field` of the value of `codec` at `place` is: the
+/// field of the same id, or each part of a carrier of flags, one that parts of
+/// the value may say held where none of them is there.
+fn view_fields(
+    codec: &DoorCodec,
+    field: &DoorField,
+    place: &str,
+    options: &crate::ForgeCompileOptions,
+) -> Vec<String> {
     let id = field.id();
     let from = format!("{place}.{id}");
     match field {
         DoorField::Flags { carrier, parts, .. } => parts
             .iter()
-            .map(|part| format!("{}: {}", part.id, part_read(carrier, part, &from)))
+            .map(|part| {
+                let read = part_read(carrier, part, &from);
+                if part.sayers.is_empty() {
+                    return format!("{}: {read}", part.id);
+                }
+                format!(
+                    "{}: if {} {{ None }} else {{ Some({read}) }}",
+                    part.id,
+                    says(codec, &part.sayers, place, Place::Codec, options)
+                )
+            })
             .collect(),
         _ => vec![format!("{id}: {}", view_value(field, &from, false))],
     }
 }
 
-/// The value of the field `field` of a codec's value, written from the view
+/// The value of the field `field` of a value of `codec`, written from the view
 /// at `place`, its field read from `from`: the field itself, or, `by_ref`,
 /// a reference to the value an optional field holds.
-fn codec_value(field: &DoorField, place: &str, from: &str, by_ref: bool) -> String {
+fn codec_value(
+    codec: &DoorCodec,
+    field: &DoorField,
+    place: &str,
+    from: &str,
+    by_ref: bool,
+    options: &crate::ForgeCompileOptions,
+) -> String {
     let borrowed = if by_ref {
         from.to_string()
     } else {
@@ -231,16 +324,16 @@ fn codec_value(field: &DoorField, place: &str, from: &str, by_ref: bool) -> Stri
         DoorField::Text { .. } => {
             format!("::sce_forge_runtime::codec::Bounded::from_text({from}.as_str()).ok()?")
         }
-        DoorField::Record { codec, .. } => format!("{}({borrowed})?", codec_fn(codec)),
-        DoorField::Records { codec, .. } => format!(
+        DoorField::Record { codec: held, .. } => format!("{}({borrowed})?", codec_fn(held)),
+        DoorField::Records { codec: held, .. } => format!(
             "::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::portable::BoundedList::try_from_iter({from}.as_slice().iter().map({}).collect::<Option<Vec<_>>>()?).ok()?)?",
-            codec_fn(codec)
+            codec_fn(held)
         ),
         DoorField::Optional { held, .. } => match held.as_ref() {
             DoorField::Value { .. } => format!("::sce_forge_runtime::codec::Maybe::from({from})"),
             held => format!(
                 "::sce_forge_runtime::codec::Maybe::from(match &{from} {{ Some(held) => Some({}), None => None }})",
-                codec_value(held, place, "held", true)
+                codec_value(codec, held, place, "held", true, options)
             ),
         },
         DoorField::Flags {
@@ -248,20 +341,23 @@ fn codec_value(field: &DoorField, place: &str, from: &str, by_ref: bool) -> Stri
             parts,
             tag,
             ..
-        } => carrier_write(carrier, parts, tag.as_ref(), place),
+        } => carrier_write(codec, carrier, parts, tag.as_ref(), place, options),
     }
 }
 
-/// A carrier of flags of the unsigned integer type `carrier`, written from
-/// the parts `parts` the view at `place` holds and the tag `tag` the door
-/// writes, the bits the encoding derives left clear for the codec's encode to
-/// write. A part of more than one bit the view holds a value past its bits of
-/// answers `None`, which the door refuses.
+/// A carrier of flags of `codec`, of the unsigned integer type `carrier`,
+/// written from the parts `parts` the view at `place` holds and the tag `tag`
+/// the door writes, the bits the encoding derives left clear for the codec's
+/// encode to write. A part of more than one bit the view holds a value past its
+/// bits of answers `None`, which the door refuses; so does a part held beside
+/// what says it, and one held by neither.
 fn carrier_write(
+    codec: &DoorCodec,
     carrier: &SceType,
     parts: &[FlagPart],
     tag: Option<&DoorTag>,
     place: &str,
+    options: &crate::ForgeCompileOptions,
 ) -> String {
     let ty = uint(carrier);
     let mut checks: Vec<String> = Vec::new();
@@ -274,7 +370,17 @@ fn carrier_write(
         }
     };
     for part in parts {
-        let from = format!("{place}.{}", part.id);
+        let mut from = format!("{place}.{}", part.id);
+        if !part.sayers.is_empty() {
+            checks.push(format!(
+                "let {id} = match ({said}, {from}) {{ (true, None) => {clear}, \
+                 (false, Some(held)) => held, _ => return None }};",
+                id = part.id,
+                said = says(codec, &part.sayers, place, Place::View, options),
+                clear = if part.width == 1 { "false" } else { "0" },
+            ));
+            from = part.id.clone();
+        }
         if part.width > 1 && part.width < uint_bits(&bits_type(part.width)) {
             checks.push(format!(
                 "if {from} > {:#x} {{ return None; }}",
@@ -319,12 +425,18 @@ fn carrier_write(
     }
 }
 
-/// The field `field` of a value of a codec, of the view at `place`.
-fn codec_field(field: &DoorField, place: &str) -> String {
+/// The field `field` of a value of `codec`, of the view at `place`.
+fn codec_field(
+    codec: &DoorCodec,
+    field: &DoorField,
+    place: &str,
+    options: &crate::ForgeCompileOptions,
+) -> String {
     let id = field.id();
+    let from = format!("{place}.{id}");
     format!(
         "{id}: {}",
-        codec_value(field, place, &format!("{place}.{id}"), false)
+        codec_value(codec, field, place, &from, false, options)
     )
 }
 
@@ -338,7 +450,7 @@ fn view_members(
     let mut fields: Vec<String> = codec
         .fields
         .iter()
-        .flat_map(|field| view_fields(field, place))
+        .flat_map(|field| view_fields(codec, field, place, options))
         .collect();
     if let Some(arm) = &codec.arm {
         fields.push(format!(
@@ -419,7 +531,7 @@ fn codec_literal(codec: &DoorCodec, place: &str, options: &crate::ForgeCompileOp
     let mut fields: Vec<String> = codec
         .fields
         .iter()
-        .map(|field| codec_field(field, place))
+        .map(|field| codec_field(codec, field, place, options))
         .collect();
     if let Some(arm) = &codec.arm {
         fields.push(format!("body: {}", codec_arm(codec, arm, place, options)));
@@ -535,8 +647,14 @@ fn codec_items(
         "/// A value of the record view of the codec `{name}` as a value of the codec,\n\
          /// or `None` where it holds a list, a text or a byte string longer than the\n\
          /// codec's bound, or the tag of the catch-all arm of one of the arms.\n\
-         fn {function}(view: &{view}) -> Option<{codec}> {{\n    Some({literal})\n}}",
+         {unsaid}fn {function}(view: &{view}) -> Option<{codec}> {{\n    Some({literal})\n}}",
         name = codec.name,
+        unsaid = if holds_unsaid(codec) {
+            "/// `None` too where it states a flag beside what says it, or states none\n\
+             /// where nothing does (docs/adr/0102, amendment of 2026-12-25).\n"
+        } else {
+            ""
+        },
         function = codec_fn(codec),
         codec = codec_type(codec, options),
         view = rust_record_type(&codec.record, options),
@@ -639,12 +757,17 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>], octets: &[OctetsType]) -> 
              \x20       \"a message of '{type_name}' holds no value of its record view\".to_string()\n\
              \x20   }})?;\n\
              \x20   let value = {codec_fn}(view).ok_or_else(|| {{\n\
-             \x20       \"the value of '{type_name}' holds more than its codec's bounds\".to_string()\n\
+             \x20       \"the value of '{type_name}' holds more than its codec's bounds{unsaid}\".to_string()\n\
              \x20   }})?;\n\
              \x20   {encoded}\n\
              }}",
             view = rust_record_type(&door.door.record, door.options),
             codec_fn = codec_fn(door.door),
+            unsaid = if reaches_unsaid(door.door) {
+                ", or a flag beside what says it, or no flag where nothing does"
+            } else {
+                ""
+            },
         ));
     }
     for held in octets.iter().filter(|held| held.decoded) {

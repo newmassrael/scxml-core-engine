@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a port type whose message types
+     read a body by bits of their own header: a tagged value, whose view holds
+     no field for the bits; and a hint, a choice and a stamp, whose views hold
+     them where nothing else in the value says them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="codec_message_tagged_port">
+  <sce:import kind="codec" src="codec_message_tagged.scxml" as="Tagged"/>
+  <sce:import kind="codec" src="codec_message_hint.scxml" as="Hint"/>
+  <sce:import kind="codec" src="codec_message_choice.scxml" as="Choice"/>
+  <sce:import kind="codec" src="codec_message_stamp.scxml" as="Stamp"/>
+  <sce:message type="Tagged" direction="inout"/>
+  <sce:message type="Hint" direction="inout"/>
+  <sce:message type="Choice" direction="inout"/>
+  <sce:message type="Stamp" direction="inout"/>
+</scxml>

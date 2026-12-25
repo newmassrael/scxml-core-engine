@@ -38,13 +38,17 @@
 //!   leaves out clear, since they are their holder's. The case is a value of
 //!   the enum `<codec>_arm_tag`, each variant numbered by its arm's tag;
 //! - a carrier of flags some of which the encoding derives (a gate's flag, a
-//!   fixed flag, the part of a tag, a flag bound to an input a body says) or
-//!   the codec's holder writes (a chain's continuation flag of its entries,
-//!   the tag a variant reads from its arm's first byte) is held by the flags
-//!   it leaves, each a field `<carrier>_<flag>` of its own, a `bool` of one bit
-//!   and the narrowest unsigned integer of its bits otherwise; the codec's
-//!   encode writes the derived bits back (docs/adr/0102, amendment of
-//!   2026-12-22);
+//!   fixed flag, the part of a tag, a flag bound to an input a body says, the
+//!   flag a body's arm is chosen by) or the codec's holder writes (a chain's
+//!   continuation flag of its entries, the tag a variant reads from its arm's
+//!   first byte) is held by the flags it leaves, each a field
+//!   `<carrier>_<flag>` of its own, a `bool` of one bit and the narrowest
+//!   unsigned integer of its bits otherwise; the codec's encode writes the
+//!   derived bits back (docs/adr/0102, amendment of 2026-12-22);
+//! - a flag the encoding derives in some values only, from a body, a list or an
+//!   arm a value may leave out, is such a field too, optional: present exactly
+//!   where nothing the value holds says the flag (docs/adr/0102, amendment of
+//!   2026-12-25);
 //! - a content-line codec is the table of docs/adr/0102, section 4.1, with a
 //!   line record `<codec>_<entry>_line` for each repeated property that has a
 //!   parameter or a separator;
@@ -60,7 +64,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::forge::codec_constraints::flag_bits;
-use crate::forge::codec_roles::{self, ElementId, Role};
+use crate::forge::codec_roles::{Determined, ElementId, Role, Sayer};
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry, EntryType,
@@ -85,6 +89,9 @@ pub const ARM_FIELD: &str = "arm";
 /// The case of a variant's union that holds a value of its catch-all arm
 /// (`<sce:default>`), which reads every tag no other arm names.
 pub const OTHER_ARM: &str = "other";
+
+/// What follows `#` in the identity of the record of the case [`OTHER_ARM`].
+const OTHER_ARM_RECORD: &str = "other-arm";
 
 /// The alias of the record a link derives for the record view of the codec
 /// named `codec` (docs/adr/0111, D1): `<Codec>View`.
@@ -569,7 +576,8 @@ impl Views {
         let mut scope = TypeScope::default();
         match self.reach {
             Reach::Link => {
-                let roles = codec_roles::classify(&codec.model, &[]);
+                let roles =
+                    crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
                 for field in &codec.model.fields {
                     if matches!(
                         roles.role_of(&ElementId::Field(field.id.clone())),
@@ -827,7 +835,7 @@ impl Views {
             let scoped = self.derive(
                 &alias,
                 alias.clone(),
-                format!("{}#{OTHER_ARM}-arm", codec.identity),
+                format!("{}#{OTHER_ARM_RECORD}", codec.identity),
                 fields,
                 body_scope,
             )?;
@@ -1170,15 +1178,27 @@ pub struct FlagPart {
     pub bit: u32,
     /// The flag's width in bits.
     pub width: u32,
+    /// The parts of the value that say the flag while it holds one of them
+    /// (docs/adr/0102, amendment of 2026-12-25): the view then holds none of
+    /// it, and holds it where the value holds none of them. Empty for a flag
+    /// the view always holds.
+    pub sayers: Vec<Sayer>,
 }
 
 impl FlagPart {
-    /// The type of the field of the view.
+    /// The type of the field of the view: the flag's own, optional where parts
+    /// of the value may say it instead.
     pub fn value_type(&self) -> ValueType {
-        ValueType::Scalar(match self.width {
+        let flag = ValueType::Scalar(match self.width {
             1 => SceType::Bool,
             width => bits_type(width),
-        })
+        });
+        if self.sayers.is_empty() {
+            return flag;
+        }
+        ValueType::Optional {
+            elem: Box::new(flag),
+        }
     }
 }
 
@@ -1196,13 +1216,15 @@ pub(crate) fn bits_mask(width: u32) -> u64 {
 /// order: none the encoding derives whole; a carrier none of whose flags the
 /// encoding derives or the codec's holder writes (`written`) whole; and any
 /// other carrier by the flags left, each a field of its own (docs/adr/0102,
-/// amendment of 2026-12-22). The roles are the ones the codec's encode is
-/// printed by, the inputs of the codecs it holds read from their documents,
-/// so a flag bound to an input a body says is derived here as it is there.
-/// Refused by name where such a carrier holds a bit no flag names, which no
-/// field of the view would hold: a bit of the number a frame holds in it
-/// ([`BitSize::number_bits`]), the bits of a fixed size, of a `vle` those of
-/// its type and of a `quic-varint` those of its type and sixty-two at most.
+/// amendment of 2026-12-22), a flag the encoding derives in some values only
+/// among them ([`FlagPart::sayers`]). The roles are the ones the codec's encode
+/// is printed by, the codecs it holds read from their documents, so a flag
+/// bound to an input a body says, or the flag its arm is chosen by, is derived
+/// here as it is there. Refused by name where such a carrier holds a bit no
+/// flag names, which no field of the view would hold: a bit of the number a
+/// frame holds in it ([`BitSize::number_bits`]), the bits of a fixed size, of a
+/// `vle` those of its type and of a `quic-varint` those of its type and
+/// sixty-two at most.
 pub(crate) fn held_fields<'a>(
     codec: &'a ReadCodec,
     written: &[ElementId],
@@ -1249,11 +1271,22 @@ pub(crate) fn held_fields<'a>(
         let parts = field
             .flags
             .iter()
-            .filter(|flag| !derived(flag_of(&flag.name)))
-            .map(|flag| FlagPart {
-                id: crate::filters::to_snake_case(format!("{}_{}", field.id, flag.name)),
-                bit: flag.bit,
-                width: flag.width,
+            .filter_map(|flag| {
+                let id = flag_of(&flag.name);
+                if written.contains(&id) {
+                    return None;
+                }
+                let sayers = match roles.determined(&codec.model, &id) {
+                    None => Vec::new(),
+                    Some(Determined::Always) => return None,
+                    Some(Determined::WhileHeld(sayers)) => sayers,
+                };
+                Some(FlagPart {
+                    id: part_id(&field.id, &flag.name),
+                    bit: flag.bit,
+                    width: flag.width,
+                    sayers,
+                })
             })
             .collect();
         held.push(Held::Parts {
@@ -1262,6 +1295,12 @@ pub(crate) fn held_fields<'a>(
         });
     }
     Ok(held)
+}
+
+/// The field of a view that holds the flag `flag` of the carrier `carrier`:
+/// `<carrier>_<flag>` in snake case.
+fn part_id(carrier: &str, flag: &str) -> String {
+    crate::filters::to_snake_case(format!("{carrier}_{flag}"))
 }
 
 /// The flag of `entry`, the codec the chain `field` holds its entries by,

@@ -36899,60 +36899,34 @@ fn decode_multibyte_unified(
 /// to discover which (carrier, flag) pairs need encode-time derivation from the
 /// arm the body holds.
 ///
-/// Walks every use of an import ([`crate::forge::codec_constraints::body_uses`]):
-/// the embedded fields, the arms of the codec's own variant and its
-/// `<sce:default>` arm. For each whose import declares a dispatch, resolves the
-/// bit/width from the parent's own flag layout and records one
-/// [`ParentTagDerivation`]. A dispatched flag inside the variant's own tag, at
-/// an arm or the default arm, is the tag's and not derived from the body
-/// ([`crate::forge::codec_constraints::DispatchBits`]), so it records none.
-/// Multiple uses OR-ing onto the same parent carrier are grouped
-/// downstream by `parent_tag_derivation_block` and `parent_tag_carrier_or_suffix_map`
-/// so each carrier emits exactly one local + one OR injection site.
+/// Each is a use of an import the roles read a parent tag of
+/// ([`crate::forge::codec_roles::parent_tags`], the one walk: the embedded
+/// fields, the arms of the codec's own variant and its `<sce:default>` arm), with
+/// what an encode prints it from: the flag's bits, the gate of the embed and the
+/// arms of the body's variant. Multiple uses OR-ing onto the same parent carrier
+/// are grouped downstream by `parent_tag_derivation_block` and
+/// `parent_tag_carrier_or_suffix_map` so each carrier emits exactly one local +
+/// one OR injection site.
 pub(crate) fn collect_parent_tag_derivations(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Vec<ParentTagDerivation> {
-    use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
-    let partition = TagPartition::of(m);
+    use crate::forge::codec_constraints::UseSite;
     // `validate_cross_codec_variant_dispatch` has already enforced carrier
     // existence, flag existence, bit-width fit, no-static-value conflict, and
-    // declaration order, at every use.
-    let uses = body_uses(m, &|alias| {
-        imports
-            .iter()
-            .find(|i| i.alias == alias)
-            .and_then(|i| i.embed_dispatch.as_ref())
-            .map(|d| d.flag_source.clone())
-    });
-    let mut out = Vec::new();
-    for body_use in uses {
-        let Some((carrier_name, flag_name)) = body_use.dispatch else {
-            // No dispatch: either a non-variant import or a caller-tag leaf
-            // with no parent dispatch (the caller picks the arm).
-            continue;
-        };
-        let Some(imp) = imports.iter().find(|i| i.alias == body_use.alias) else {
-            continue;
-        };
-        let Some(carrier_field) = m.fields.iter().find(|cf| cf.id == carrier_name) else {
-            continue;
-        };
-        let Some(flag_def) = carrier_field.flags.iter().find(|fd| fd.name == flag_name) else {
-            continue;
-        };
-        let arms = match imp.codec_variant_arms_for_inversion.as_ref() {
-            Some(a) if !a.is_empty() => a.clone(),
-            _ => continue,
-        };
-        let inside_tag = partition
-            .as_ref()
-            .and_then(|p| p.dispatch_bits(&body_use.site, &carrier_name, flag_def))
-            .is_some_and(|bits| bits != DispatchBits::Derived);
-        if inside_tag {
-            continue;
-        }
-        let present_if = match &body_use.site {
+    // declaration order, at every use. What the walk cannot read of an import is
+    // a line of the codec's roles (`CodecRoles::unresolved`), read from the same
+    // imports.
+    let mut unresolved = Vec::new();
+    crate::forge::codec_roles::parent_tags(
+        m,
+        &mut crate::forge::codec_roles::Contexts(imports),
+        &mut unresolved,
+    )
+    .into_iter()
+    .filter_map(|parent| {
+        let imp = imports.iter().find(|i| i.alias == parent.alias)?;
+        let present_if = match &parent.site {
             UseSite::Embed { field, .. } => m
                 .fields
                 .iter()
@@ -36960,19 +36934,19 @@ pub(crate) fn collect_parent_tag_derivations(
                 .and_then(|f| f.present_if.clone()),
             UseSite::Arm { .. } | UseSite::Default => None,
         };
-        out.push(ParentTagDerivation {
-            site: body_use.site,
-            embed_alias: body_use.alias,
-            carrier_field_id: carrier_name,
-            carrier_flag: flag_name,
-            bit: flag_def.bit,
-            width: flag_def.width.max(1),
+        Some(ParentTagDerivation {
+            site: parent.site,
+            embed_alias: parent.alias,
+            carrier_field_id: parent.carrier,
+            carrier_flag: parent.flag.name,
+            bit: parent.flag.bit,
+            width: parent.flag.width.max(1),
             present_if,
-            arms,
+            arms: imp.codec_variant_arms_for_inversion.clone()?,
             catch_all: imp.codec_variant_has_catch_all,
-        });
-    }
-    out
+        })
+    })
+    .collect()
 }
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch

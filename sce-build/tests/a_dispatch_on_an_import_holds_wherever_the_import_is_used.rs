@@ -10,6 +10,8 @@
 //! print a dispatch at an arm refuses it by name; the others print it.
 
 use sce_build::forge::codec_roles::{CodecRoles, Derivation, ElementId};
+use sce_build::forge::codec_totality::RefusalKind;
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
 use sce_build::generator::Language;
 use std::path::{Path, PathBuf};
@@ -243,6 +245,96 @@ fn a_dispatch_outside_the_tag_is_derived_from_the_arm_and_the_default() {
         }]
     );
     assert!(roles.ambiguous().is_empty(), "{:?}", roles.ambiguous());
+}
+
+/// A codec whose header flag `K` the arm of its body fills, and which another
+/// part of the document reads too: `{root}` on its root, `{import}` beside the
+/// dispatch and `{field}`, a byte or nothing, before the body.
+fn read_beside_a_dispatch(root: &str, body: &str, import: &str, field: &str) -> String {
+    let at = if field.is_empty() { 1 } else { 2 };
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="read_beside_a_dispatch"{root}>
+  <sce:import src="{body}.scxml" kind="codec" as="body">
+    <sce:variant-dispatch flag="hdr.K"/>{import}
+  </sce:import>
+  <datamodel>
+    <sce:flags id="hdr" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="K" bit="0"/>
+      <sce:flag name="W" bit="1"/>
+    </sce:flags>
+    {field}
+    <sce:embed id="held" type="body" sce:byte="{at}"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// docs/adr/0065 §2: the analysis of where an encode refuses reads the flag a
+/// body's arm fills as the encode does. A gate that reads the flag beside
+/// another, and an input of the body bound to it, are held to the arm, so the
+/// encode refuses a value that says otherwise, the document declares it, and
+/// one that does not is refused.
+#[test]
+fn what_reads_a_dispatched_flag_is_held_to_the_arm_that_fills_it() {
+    let docs = Documents::new("held");
+    let arms = r#"<sce:variant>
+      <sce:arm value="0x0" type="unit" default="true"/>
+      <sce:arm value="0x1" type="zint"/>
+    </sce:variant>"#;
+    let body = |name: &str, inputs: &str, field: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="{name}">
+  <sce:import src="unit.scxml" kind="codec" as="unit"/>
+  <sce:import src="zint.scxml" kind="codec" as="zint"/>
+  {inputs}
+  <datamodel>{field}{arms}</datamodel>
+</scxml>"#
+        )
+    };
+    docs.write("two_arms", &body("two_arms", "", ""));
+    docs.write(
+        "says_t",
+        &body(
+            "says_t",
+            r#"<sce:flag-inputs><sce:flag-input name="T" width="1"/></sce:flag-inputs>"#,
+            r#"<sce:field id="extra" sce:type="uint8" sce:byte="0" sce:bit-size="8"
+                 sce:present-if="T"/>"#,
+        ),
+    );
+    let gate = r#"<sce:field id="opt" sce:type="uint8" sce:byte="1" sce:bit-size="8"
+               sce:present-if="hdr.K || hdr.W"/>"#;
+    let bind = r#"<sce:flag-bind input="T" source="hdr.K"/>"#;
+    for (held, import, field, element) in
+        [("two_arms", "", gate, "opt"), ("says_t", bind, "", "held")]
+    {
+        let declared = r#" sce:encode-may-fail="true""#;
+        let text = read_beside_a_dispatch(declared, held, import, field);
+        let path = docs.write("read_beside_a_dispatch", &text);
+        let (_, totality) =
+            sce_build::codec_totality_file(&path, &[], &sce_build::ForgeCompileOptions::default())
+                .unwrap_or_else(|e| panic!("{held} reads: {e:?}"))
+                .expect("the document is a codec");
+        assert!(
+            totality.refuses(RefusalKind::PresentIfMismatch, element),
+            "{held}: {:?}",
+            totality.refusals()
+        );
+        let code = generated(&docs, "read_beside_a_dispatch", &text, Language::Rust);
+        assert!(code.contains("PresentIfMismatch"), "{held}: {code}");
+
+        let text = read_beside_a_dispatch("", held, import, field);
+        let undeclared = compile(&docs, "read_beside_a_dispatch", &text, Language::Rust)
+            .expect_err("a refusal the document does not declare");
+        let diagnostic = &undeclared.to_diagnostics()[0];
+        assert_eq!(
+            diagnostic.code,
+            DiagnosticCode::CodecUndeclaredEncodeRefusal,
+            "{held}: {}",
+            diagnostic.message
+        );
+    }
 }
 
 #[test]

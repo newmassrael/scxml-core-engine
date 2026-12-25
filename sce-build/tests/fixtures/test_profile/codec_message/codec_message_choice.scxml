@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A choice, a variant on the two-bit kind of its header, some arms of which
+  read their body by the encoding of the header and some of which do not
+  (docs/adr/0102, amendment of 2026-12-25). The arm "coded" and the catch-all
+  arm say the encoding by the arm their body holds; a plain number says
+  nothing of it, so a value of that arm holds the two bits, as a field present
+  exactly there:
+
+    header_enc: optional<uint8>
+    header_id: uint8
+    arm: union:codec_message_choice_arm
+      plain -> codec_message_number { amount: uint64 }
+      coded -> codec_message_attr_body { arm: union:codec_message_attr_body_arm }
+      other -> codec_message_choice_other { kind: uint8,
+                                            arm: union:codec_message_attr_body_arm }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_choice">
+  <sce:import src="codec_message_number.scxml" kind="codec" as="plain"/>
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="coded">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="2"/>
+      <sce:flag name="enc" bit="2" width="2"/>
+      <sce:flag name="id" bit="4" width="4"/>
+    </sce:flags>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x0" type="plain" default="true"/>
+      <sce:arm value="0x1" type="coded"/>
+      <sce:default type="coded"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

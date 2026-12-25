@@ -69,6 +69,13 @@ fn codec_message_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml")
 }
 
+/// The suite whose messages read a body by bits of their own header
+/// (docs/adr/0102, amendment of 2026-12-25).
+fn codec_message_tagged_suite() -> PathBuf {
+    manifest_dir()
+        .join("tests/fixtures/test_profile/codec_message/codec_message_tagged_suite.scxml")
+}
+
 fn octets_message_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml")
 }
@@ -82,6 +89,7 @@ fn suites() -> Vec<PathBuf> {
         orders_suite(),
         codecs_suite(),
         codec_message_suite(),
+        codec_message_tagged_suite(),
         cookie_suite(),
         keepalive_suite(),
         octets_message_suite(),
@@ -716,6 +724,67 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
   inout codec_message_packed;
   inout codec_message_parcel;
 }"
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: a type the export names for a codec
+/// holds the fields of its record view, so a template of a tagged value names
+/// the arm of its body and no encoding, and one of a hint gives the encoding
+/// where it leaves the body out.
+#[test]
+fn a_template_of_a_tagged_value_names_no_field_the_arm_of_its_body_says() {
+    let export = exported(&codec_message_tagged_suite());
+    assert_eq!(
+        definition(&export.templates, "codec_message_tagged_number"),
+        "template codec_message_tagged codec_message_tagged_number := {
+  header_ext_id := 2,
+  header_m := false,
+  header_z := true,
+  body := { arm := { number := { amount := 300 } } }
+};"
+    );
+    assert_eq!(
+        definition(&export.templates, "codec_message_hint_alone"),
+        "template codec_message_hint codec_message_hint_alone := {
+  header_id := 2,
+  header_enc := 2,
+  header_r := true,
+  body := omit
+};"
+    );
+    assert_eq!(
+        definition(&export.templates, "codec_message_hint_full"),
+        "template codec_message_hint codec_message_hint_full := {
+  header_id := 1,
+  header_enc := omit,
+  header_r := false,
+  body := { arm := { number := { amount := 5 } } }
+};"
+    );
+    let manifest = manifest_of(&export);
+    let mut bound: Vec<(&str, &str)> = manifest["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .filter_map(|ty| Some((ty["name"].as_str()?, ty["module"].as_str()?)))
+        .collect();
+    bound.sort();
+    assert_eq!(
+        bound,
+        [
+            ("codec_message_attr_body", "tagged_types"),
+            ("codec_message_attr_body_arm", "tagged_types"),
+            ("codec_message_attr_body_arm_tag", "tagged_types"),
+            ("codec_message_blob", "tagged_types"),
+            ("codec_message_choice", "tagged_types"),
+            ("codec_message_choice_arm", "tagged_types"),
+            ("codec_message_choice_arm_tag", "tagged_types"),
+            ("codec_message_choice_other", "tagged_types"),
+            ("codec_message_hint", "tagged_types"),
+            ("codec_message_number", "tagged_types"),
+            ("codec_message_stamp", "tagged_types"),
+            ("codec_message_tagged", "tagged_types"),
+        ]
     );
 }
 

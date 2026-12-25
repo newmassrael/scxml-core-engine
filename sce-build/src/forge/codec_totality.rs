@@ -35,13 +35,15 @@ use std::fmt;
 
 use crate::forge::codec_constraints::{flag_bits, held_values, ValueRule};
 use crate::forge::codec_end::{self, EndImports, Followed};
-use crate::forge::codec_roles::{self, CodecRoles, Derivation, ElementId, InputImports, Role};
+use crate::forge::codec_roles::{
+    self, CodecRoles, Derivation, Determined, ElementId, InputImports, Role,
+};
 use crate::forge::codec_size::{self, Unbounded};
 use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel, FlagBind,
+    BitSize, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel,
     LengthBound, SceType, QUIC_VARINT_MAX,
 };
 use crate::forge::value_type::TypeScope;
@@ -261,8 +263,8 @@ pub trait Imports: InputImports + EndImports {
 pub struct Resolved<'a>(pub &'a [ImportContext]);
 
 impl InputImports for Resolved<'_> {
-    fn flag_binds(&mut self, alias: &str) -> Vec<FlagBind> {
-        codec_roles::Contexts(self.0).flag_binds(alias)
+    fn declared(&mut self, alias: &str) -> Option<codec_roles::ImportDeclares> {
+        codec_roles::Contexts(self.0).declared(alias)
     }
 
     fn says_input(&mut self, alias: &str, input: &str) -> bool {
@@ -781,13 +783,7 @@ pub fn presented(roles: &CodecRoles, field: &CodecField) -> bool {
 /// (docs/adr/0201) is there in every value the build holds, so its length is
 /// derived from it as an ungated field's is.
 pub fn stated_when_absent(m: &CodecModel, roles: &CodecRoles, id: &ElementId) -> bool {
-    let measured = measured(m, roles, id);
-    !measured.is_empty()
-        && measured.iter().all(|f| {
-            f.present_if
-                .as_ref()
-                .is_some_and(|gate| !m.absent_only_unbuilt(gate))
-        })
+    matches!(roles.determined(m, id), Some(Determined::WhileHeld(_)))
 }
 
 /// Whether a source states `field` while its content is absent
@@ -813,9 +809,9 @@ pub fn child_alias(field: &CodecField) -> Option<&str> {
 
 fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>) {
     // A parent-tag derivation fills its bits with the arm's value masked to
-    // them, so it never refuses; the analysis does not need the imports it is
-    // read from. The inputs the held codecs say it does need.
-    let roles = codec_roles::classify_with(m, &[], &mut *imports);
+    // them, so it never refuses. An input or a gate that reads the flag too is
+    // held to it, and that may.
+    let roles = codec_roles::classify_with(m, &mut *imports);
     let push = |out: &mut Vec<Refusal>, kind, element: &str, reason: String| {
         out.push(Refusal {
             kind,
@@ -1420,8 +1416,8 @@ mod tests {
     struct NoImports;
 
     impl InputImports for NoImports {
-        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
-            Vec::new()
+        fn declared(&mut self, _alias: &str) -> Option<codec_roles::ImportDeclares> {
+            None
         }
         fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
             false
@@ -1469,8 +1465,8 @@ mod tests {
     struct Ending;
 
     impl InputImports for Ending {
-        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
-            Vec::new()
+        fn declared(&mut self, _alias: &str) -> Option<codec_roles::ImportDeclares> {
+            None
         }
         fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
             false
@@ -1602,8 +1598,8 @@ mod tests {
     struct Scoped(TypeScope);
 
     impl InputImports for Scoped {
-        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
-            Vec::new()
+        fn declared(&mut self, _alias: &str) -> Option<codec_roles::ImportDeclares> {
+            None
         }
         fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
             false
@@ -2154,8 +2150,8 @@ mod tests {
     fn a_codec_that_holds_a_refusing_codec_refuses() {
         struct Refusing;
         impl InputImports for Refusing {
-            fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
-                Vec::new()
+            fn declared(&mut self, _alias: &str) -> Option<codec_roles::ImportDeclares> {
+                None
             }
             fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
                 false
@@ -2211,8 +2207,8 @@ mod tests {
     struct Held(std::collections::BTreeMap<String, codec_size::SizedCodec>);
 
     impl InputImports for Held {
-        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
-            Vec::new()
+        fn declared(&mut self, _alias: &str) -> Option<codec_roles::ImportDeclares> {
+            None
         }
         fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
             false

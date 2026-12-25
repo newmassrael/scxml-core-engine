@@ -47,13 +47,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::forge::codec_constraints::{fixed_values, flag_bits, TagPartition};
+use crate::forge::codec_constraints::{
+    body_uses, fixed_values, flag_bits, DispatchBits, TagPartition, UseSite,
+};
 use crate::forge::codec_totality::child_alias;
-use crate::forge::generator::{collect_parent_tag_derivations, ImportContext};
+use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, CountRef, FlagBind,
-    FlagBindSource, PresentIfAtom, PresentIfPredicate, PresentIfScope, TlvEntryId,
-    TlvTerminateStrategy,
+    BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, CountRef, EmbedDispatch,
+    FlagBind, FlagBindSource, FlagDef, PresentIfAtom, PresentIfPredicate, PresentIfScope,
+    TlvEntryId, TlvTerminateStrategy,
 };
 
 /// One element of a codec, as the table names it.
@@ -449,10 +451,39 @@ impl fmt::Display for InputValue {
     }
 }
 
-/// What the inputs of a codec depend on in the codecs it imports.
+/// What the import of a codec declares of the parent's flags, apart from what
+/// the codec it names says of itself.
+#[derive(Debug, Clone, Default)]
+pub struct ImportDeclares {
+    /// The flags and inputs it hands the codec (`<sce:flag-bind>`).
+    pub flag_binds: Vec<FlagBind>,
+    /// The flag of the parent, `carrier.flag`, the arm of the codec's variant
+    /// is chosen by and derives (`<sce:variant-dispatch>`).
+    pub dispatch: Option<String>,
+}
+
+impl ImportDeclares {
+    /// What an import element declares: its `<sce:flag-bind>` children and its
+    /// `<sce:variant-dispatch>`.
+    pub fn of(flag_binds: &[FlagBind], dispatch: Option<&EmbedDispatch>) -> Self {
+        Self {
+            flag_binds: flag_binds.to_vec(),
+            dispatch: dispatch.map(|dispatch| dispatch.flag_source.clone()),
+        }
+    }
+}
+
+/// What the roles of a codec's elements depend on in the codecs it imports:
+/// what each import declares, and what the codec it names says.
+///
+/// Every element an import derives is read through this one trait, by a caller
+/// that holds resolved imports ([`Contexts`]) and by one that holds documents
+/// alone, so both read the same roles. An import a reader does not know is a
+/// line of [`CodecRoles::unresolved`] and no silence.
 pub trait InputImports {
-    /// The binds the import `alias` declares (`<sce:flag-bind>`).
-    fn flag_binds(&mut self, alias: &str) -> Vec<FlagBind>;
+    /// What the import `alias` declares, or `None` where the reader knows no
+    /// import of that alias.
+    fn declared(&mut self, alias: &str) -> Option<ImportDeclares>;
     /// Whether the codec imported as `alias` says its input `input` itself
     /// ([`CodecRoles::inputs`]).
     fn says_input(&mut self, alias: &str, input: &str) -> bool;
@@ -615,12 +646,11 @@ fn memberships(model: &CodecModel, inputs: &mut dyn InputImports) -> BTreeMap<(S
 pub struct Contexts<'a>(pub &'a [ImportContext]);
 
 impl InputImports for Contexts<'_> {
-    fn flag_binds(&mut self, alias: &str) -> Vec<FlagBind> {
+    fn declared(&mut self, alias: &str) -> Option<ImportDeclares> {
         self.0
             .iter()
             .find(|i| i.alias == alias)
-            .map(|i| i.flag_binds.clone())
-            .unwrap_or_default()
+            .map(|i| ImportDeclares::of(&i.flag_binds, i.embed_dispatch.as_ref()))
     }
 
     fn says_input(&mut self, alias: &str, input: &str) -> bool {
@@ -669,7 +699,126 @@ pub struct Check {
     pub input: Option<String>,
 }
 
+/// A part of a codec's value that says a derived element while the value holds
+/// it, and that a value may leave out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sayer {
+    /// The field of this id, which a gate leaves out of some values.
+    Field(String),
+    /// The arm of the codec's variant whose body is read by this alias.
+    Arm(String),
+    /// The default arm of the codec's variant.
+    DefaultArm,
+}
+
+/// The values of a codec in which the encoding determines a derived element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Determined {
+    /// Every value.
+    Always,
+    /// The values that hold one of these. In any other the frame still carries
+    /// the element while nothing in the value says it, and the encode writes the
+    /// bits the value presents (docs/adr/0058 §1, docs/adr/0065 §6 R4a): there
+    /// the element is the value's to say.
+    WhileHeld(Vec<Sayer>),
+}
+
 impl Derivation {
+    /// The parts of a value of `model` this derivation reads, where a value may
+    /// hold none of them; `None` where every value holds one.
+    fn sayers(&self, model: &CodecModel) -> Option<Vec<Sayer>> {
+        // The fields a value may leave out, unless one of them is always there.
+        // A field absent only where the value would hold an arm the build leaves
+        // out (docs/adr/0201) is in every value the build holds.
+        let fields = |ids: Vec<&str>| -> Option<Vec<Sayer>> {
+            model
+                .fields
+                .iter()
+                .filter(|field| ids.contains(&field.id.as_str()))
+                .map(|field| {
+                    field
+                        .present_if
+                        .as_ref()
+                        .filter(|gate| !model.absent_only_unbuilt(gate))
+                        .map(|_| Sayer::Field(field.id.clone()))
+                })
+                .collect()
+        };
+        // The arms `says` picks, unless every arm of the variant is one: a value
+        // holds one arm.
+        let arms = |says: &dyn Fn(&UseSite, &str) -> bool| -> Option<Vec<Sayer>> {
+            let mut said = Vec::new();
+            let mut every = model.variant.is_some();
+            for (site, alias, sayer) in model.variant.iter().flat_map(|variant| {
+                variant
+                    .arms
+                    .iter()
+                    .map(|arm| {
+                        (
+                            UseSite::Arm { tag: arm.value },
+                            &arm.body_alias,
+                            Sayer::Arm(arm.body_alias.clone()),
+                        )
+                    })
+                    .chain(
+                        variant
+                            .default_arm
+                            .iter()
+                            .map(|arm| (UseSite::Default, &arm.body_alias, Sayer::DefaultArm)),
+                    )
+            }) {
+                if says(&site, alias.as_str()) {
+                    said.push(sayer);
+                } else {
+                    every = false;
+                }
+            }
+            (!every).then_some(said)
+        };
+        match self {
+            Derivation::LengthOf { contents } => {
+                fields(contents.iter().map(|c| c.field.as_str()).collect())
+            }
+            Derivation::CountOf { lists } => fields(lists.iter().map(String::as_str).collect()),
+            Derivation::EncodedLengthOf { bodies } => {
+                fields(bodies.iter().map(String::as_str).collect())
+            }
+            // A value holds one arm, and its tag is the arm's.
+            Derivation::VariantTag { .. } => None,
+            Derivation::ParentTag { embeds } => {
+                let mut said = fields(embeds.iter().map(String::as_str).collect())?;
+                said.extend(arms(&|site, _| embeds.contains(&site.label()))?);
+                Some(said)
+            }
+            // The chain writes it on each entry it holds.
+            Derivation::ChainContinuation { .. } => None,
+            // A gated field that is absent says the flag as one that is there does.
+            Derivation::PresenceOf { .. } => None,
+            Derivation::BoundInput { binders } => {
+                let mut said = fields(
+                    binders
+                        .iter()
+                        .filter_map(|binder| match &binder.site {
+                            BindSite::Embed { field } | BindSite::List { field } => {
+                                Some(field.as_str())
+                            }
+                            BindSite::Arm => None,
+                        })
+                        .collect(),
+                )?;
+                said.extend(arms(&|_, alias| {
+                    binders
+                        .iter()
+                        .any(|binder| binder.site == BindSite::Arm && binder.alias == alias)
+                })?);
+                Some(said)
+            }
+            // The arm of the group the value holds, the absent one among them.
+            Derivation::ArmOf { .. } => None,
+            Derivation::Fixed { .. } => None,
+        }
+    }
+
     /// How many fields this element is derived from. More than one is a
     /// derivation the sources must agree on.
     pub fn sources(&self) -> usize {
@@ -883,8 +1032,11 @@ pub struct CodecRoles {
     /// The elements one gate decides, which a value presents together
     /// (docs/adr/0065 §6 R4b).
     pub groups: Vec<GateGroup>,
-    /// A derivation that names an element the codec does not have. A codec the
-    /// parser accepted has none; a non-empty list is a defect of the model.
+    /// What the classification could not place: a derivation that names an
+    /// element the codec does not have, and an import the codec holds a body or
+    /// entries by that the reader does not know, or whose document it could not
+    /// read, so that what it derives is missing here. A codec the parser
+    /// accepted, read with its imports, has none.
     pub unresolved: Vec<String>,
 }
 
@@ -942,6 +1094,25 @@ impl CodecRoles {
     /// The role of an element, `None` when the codec has no such element.
     pub fn role_of(&self, id: &ElementId) -> Option<&Role> {
         self.rows.iter().find(|r| &r.id == id).map(|r| &r.role)
+    }
+
+    /// The values of `model`, the codec these roles are of, in which the
+    /// encoding determines the element `id`; `None` for one the value presents.
+    pub fn determined(&self, model: &CodecModel, id: &ElementId) -> Option<Determined> {
+        let Some(Role::Derived(by)) = self.role_of(id) else {
+            return None;
+        };
+        let mut held = Vec::new();
+        for derivation in by {
+            match derivation.sayers(model) {
+                None => return Some(Determined::Always),
+                Some(sayers) => held.extend(sayers),
+            }
+        }
+        if held.is_empty() {
+            return Some(Determined::Always);
+        }
+        Some(Determined::WhileHeld(held))
     }
 
     /// The derived elements, in table order.
@@ -1108,19 +1279,18 @@ fn describe_gate(predicate: &PresentIfPredicate) -> String {
 
 /// Classify the elements of `model`. `imports` is the codec's resolved import
 /// list ([`ImportContext`]), which the parent-tag carriers and the inputs of
-/// held codecs are read from; a codec that imports nothing takes `&[]`.
+/// held codecs are read from; a codec that imports nothing takes `&[]`, and
+/// one that holds a codec the list does not name says so
+/// ([`CodecRoles::unresolved`]).
 pub fn classify(model: &CodecModel, imports: &[ImportContext]) -> CodecRoles {
-    classify_with(model, imports, &mut Contexts(imports))
+    classify_with(model, &mut Contexts(imports))
 }
 
-/// [`classify`], with the inputs of held codecs read from `inputs`: an
-/// analysis that has no resolved imports still knows which inputs the codecs
-/// it holds say.
-pub fn classify_with(
-    model: &CodecModel,
-    imports: &[ImportContext],
-    inputs: &mut dyn InputImports,
-) -> CodecRoles {
+/// [`classify`], with everything the codec's imports declare and the codecs
+/// they name say read from `inputs`: a reader that has no resolved imports
+/// reads them from the documents, and both read the same roles.
+pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> CodecRoles {
+    let mut unresolved: Vec<String> = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
     let mut checks: Vec<Check> = Vec::new();
     let mut derivations: BTreeMap<ElementId, Vec<Derivation>> = BTreeMap::new();
@@ -1334,11 +1504,11 @@ pub fn classify_with(
         derive(id, Derivation::Fixed { value: fixed.value });
     }
 
-    for parent in collect_parent_tag_derivations(model, imports) {
+    for parent in parent_tags(model, inputs, &mut unresolved) {
         derive(
             ElementId::Flag {
-                field: parent.carrier_field_id.clone(),
-                flag: parent.carrier_flag.clone(),
+                field: parent.carrier,
+                flag: parent.flag.name,
             },
             Derivation::ParentTag {
                 embeds: vec![parent.site.label()],
@@ -1353,7 +1523,7 @@ pub fn classify_with(
     // A body that says it in some of its values only is checked instead, as is a
     // chain whose memberships an arm refines: the flag is the value's where it
     // says nothing.
-    let held = held_codecs(model, inputs);
+    let held = held_codecs(model, inputs, &mut unresolved);
     let members = memberships(model, inputs);
     let lawful = |field: &str| !members.keys().any(|(chain, _)| chain == field);
     let mut input_checks: Vec<InputCheck> = Vec::new();
@@ -1453,7 +1623,6 @@ pub fn classify_with(
         });
     }
 
-    let mut unresolved = Vec::new();
     for (id, by) in derivations {
         match rows.iter_mut().find(|row| row.id == id) {
             Some(row) => row.role = Role::Derived(by),
@@ -2155,6 +2324,87 @@ fn gate_var(
     }
 }
 
+/// A flag of a codec that the arm of a body it holds fills (docs/adr/0100
+/// §1.2): one use of an import that declares `<sce:variant-dispatch>`.
+#[derive(Debug, Clone)]
+pub struct ParentTagUse {
+    /// Where the body is held: an embedded field, or an arm or the default arm
+    /// of the codec's own variant.
+    pub site: UseSite,
+    /// The import alias of the body's codec.
+    pub alias: String,
+    /// The field that carries the flag.
+    pub carrier: String,
+    /// The flag the arm's tag fills.
+    pub flag: FlagDef,
+}
+
+/// Every flag of `model` the arm of a body it holds fills, one for each use of
+/// an import that declares a dispatch, in the order of the uses ([`body_uses`]):
+/// the one walk the roles and every backend's encode read them by.
+///
+/// A dispatched flag inside the codec's own variant tag, at an arm or the
+/// default arm, is the tag's and not the body's ([`DispatchBits`]), and is none
+/// of them. Nor is a use whose carrier, flag or arms the validator refuses. An
+/// import that declares a dispatch and whose body `inputs` cannot read is a line
+/// of `unresolved`; one it does not know is [`held_codecs`]' to say.
+pub(crate) fn parent_tags(
+    model: &CodecModel,
+    inputs: &mut dyn InputImports,
+    unresolved: &mut Vec<String>,
+) -> Vec<ParentTagUse> {
+    let dispatches: BTreeMap<String, String> = body_uses(model, &|_| None)
+        .into_iter()
+        .filter_map(|body| {
+            let dispatch = inputs.declared(&body.alias)?.dispatch?;
+            Some((body.alias, dispatch))
+        })
+        .collect();
+    let partition = TagPartition::of(model);
+    let mut found = Vec::new();
+    for body in body_uses(model, &|alias| dispatches.get(alias).cloned()) {
+        let Some((carrier, flag)) = body.dispatch else {
+            // Either a body with no variant or one whose caller picks the arm.
+            continue;
+        };
+        let Some(flag) = model
+            .fields
+            .iter()
+            .find(|field| field.id == carrier)
+            .and_then(|field| field.flags.iter().find(|held| held.name == flag))
+        else {
+            continue;
+        };
+        let inside_tag = partition
+            .as_ref()
+            .and_then(|tag| tag.dispatch_bits(&body.site, &carrier, flag))
+            .is_some_and(|bits| bits != DispatchBits::Derived);
+        if inside_tag {
+            continue;
+        }
+        let Some(shape) = inputs.entry_shape(&body.alias) else {
+            unresolved.push(format!(
+                "`{carrier}.{}` is dispatched on by the import `{}` at `{}`, whose codec could \
+                 not be read",
+                flag.name,
+                body.alias,
+                body.site.label()
+            ));
+            continue;
+        };
+        if shape.variant.is_none_or(|variant| variant.arms.is_empty()) {
+            continue;
+        }
+        found.push(ParentTagUse {
+            site: body.site,
+            alias: body.alias,
+            flag: flag.clone(),
+            carrier,
+        });
+    }
+    found
+}
+
 /// A codec this one holds, with what its binds need.
 struct HeldCodec {
     alias: String,
@@ -2178,8 +2428,14 @@ impl HeldCodec {
     }
 }
 
-/// The codecs `model` holds in a field or an arm, in declaration order.
-fn held_codecs(model: &CodecModel, inputs: &mut dyn InputImports) -> Vec<HeldCodec> {
+/// The codecs `model` holds in a field or an arm, in declaration order. One
+/// whose import `inputs` does not know is a line of `unresolved`: what the
+/// import derives is then in none of the roles.
+fn held_codecs(
+    model: &CodecModel,
+    inputs: &mut dyn InputImports,
+    unresolved: &mut Vec<String>,
+) -> Vec<HeldCodec> {
     let mut held: Vec<HeldCodec> = Vec::new();
     let mut add = |alias: &str, site: BindSite| match held.iter_mut().find(|h| h.alias == alias) {
         Some(h) => {
@@ -2216,7 +2472,15 @@ fn held_codecs(model: &CodecModel, inputs: &mut dyn InputImports) -> Vec<HeldCod
         }
     }
     for h in &mut held {
-        h.binds = inputs.flag_binds(&h.alias);
+        match inputs.declared(&h.alias) {
+            Some(declares) => h.binds = declares.flag_binds,
+            None => unresolved.push(format!(
+                "`{}` holds the codec `{}`, which no known import names: what the import \
+                 derives is not read",
+                h.sites[0].element(&h.alias),
+                h.alias
+            )),
+        }
         let mut asked: Vec<String> = h.binds.iter().map(|b| b.input.clone()).collect();
         for field in &model.fields {
             if let BitSize::TlvChain { entry_binds, .. } = &field.bit_size {
@@ -2418,6 +2682,148 @@ fn flat<'a>(model: &CodecModel, ids: impl Iterator<Item = &'a str>) -> CodecRole
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// Every codec document under `dir`, by path.
+    fn codec_documents_under(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a directory of the repository") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                codec_documents_under(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "scxml")
+                && std::fs::read_to_string(&path)
+                    .is_ok_and(|text| text.contains("sce:kind=\"codec\""))
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The codec at `path` as its document writes it, with its imports.
+    fn read_document(path: &Path) -> (CodecModel, Vec<crate::forge::model::ForgeImport>) {
+        let loaded = crate::load_forge_source(path, &[]).expect("the document loads");
+        let text = path.to_string_lossy();
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            loaded.text(),
+            crate::DocumentLabel::for_input_path(&text),
+        )
+        .expect("the document parses")
+        .expect("a forge document");
+        let crate::forge::model::ForgeDocument::Codec(model) = parsed.document else {
+            panic!("{text} is a codec document");
+        };
+        (model, parsed.imports)
+    }
+
+    /// The roles a generation's resolved imports give and the ones the
+    /// documents alone give are one, for every element, check and group of
+    /// every codec of the fixtures: a caller that holds documents reads what
+    /// the encode is printed by.
+    #[test]
+    fn a_codec_s_roles_are_one_whether_read_from_imports_or_from_documents() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths = Vec::new();
+        for root in [
+            "../tests/forge/resources",
+            "../tests/forge/conformance",
+            "tests/fixtures",
+        ] {
+            codec_documents_under(&manifest.join(root), &mut paths);
+        }
+        paths.sort();
+        let mut compared = 0;
+        let mut dispatched = 0;
+        let mut bound = 0;
+        let mut apart: Vec<String> = Vec::new();
+        for path in &paths {
+            // A document a rule refuses is generated by no caller, so it has no
+            // roles to compare.
+            let Ok(Some(from_imports)) =
+                crate::codec_roles_file(path, &[], &crate::ForgeCompileOptions::default())
+            else {
+                continue;
+            };
+            let (model, imports) = read_document(path);
+            let dir = path.parent().expect("a document stands in a directory");
+            let from_documents = crate::codec_roles_of_document(&model, &imports, dir);
+            compared += 1;
+            let derives = |by: fn(&Derivation) -> bool| {
+                from_imports.derived().any(|(_, from)| from.iter().any(by))
+            };
+            dispatched += usize::from(derives(|d| matches!(d, Derivation::ParentTag { .. })));
+            bound += usize::from(derives(|d| matches!(d, Derivation::BoundInput { .. })));
+            if from_documents != from_imports {
+                apart.push(format!(
+                    "{}\nfrom its imports: {from_imports:#?}\nfrom the documents: {from_documents:#?}",
+                    path.display()
+                ));
+            }
+        }
+        eprintln!("{compared} codecs compared, {dispatched} dispatching, {bound} binding");
+        assert!(apart.is_empty(), "{}", apart.join("\n"));
+        assert!(
+            compared >= 150 && dispatched >= 5 && bound >= 5,
+            "{compared} codecs compared, {dispatched} of a flag a body's arm fills and {bound} \
+             of a flag bound to an input: a root was not read"
+        );
+    }
+
+    /// A caller that hands no import context for a codec that holds a body is
+    /// told so: the import is a line of `unresolved`, by its alias.
+    #[test]
+    fn an_import_no_context_is_given_for_is_named_unresolved() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources/codec_source_parent_tag.scxml");
+        let (model, imports) = read_document(&path);
+        let flag = ElementId::Flag {
+            field: "hdr".to_string(),
+            flag: "kind".to_string(),
+        };
+        let blind = classify(&model, &[]);
+        assert_eq!(blind.role_of(&flag), Some(&Role::Presented));
+        assert!(
+            blind
+                .unresolved
+                .iter()
+                .any(|line| line.contains("codec_source_leaf")),
+            "{:?}",
+            blind.unresolved
+        );
+        let dir = path.parent().expect("a directory");
+        let read = crate::codec_roles_of_document(&model, &imports, dir);
+        assert!(read.unresolved.is_empty(), "{:?}", read.unresolved);
+        assert_eq!(read.determined(&model, &flag), Some(Determined::Always));
+    }
+
+    /// A length of gated content is the value's to state where the content is
+    /// absent, and is said by the content where it is there (docs/adr/0058 §1);
+    /// a field the encoding derives from nothing is the value's in every value.
+    #[test]
+    fn a_length_of_gated_content_is_determined_while_the_content_is_there() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources/codec_length_stated.scxml");
+        let (model, imports) = read_document(&path);
+        let dir = path.parent().expect("a directory");
+        let roles = crate::codec_roles_of_document(&model, &imports, dir);
+        let stated: Vec<(ElementId, Vec<Sayer>)> = roles
+            .rows
+            .iter()
+            .filter_map(|row| match roles.determined(&model, &row.id) {
+                Some(Determined::WhileHeld(sayers)) => Some((row.id.clone(), sayers)),
+                Some(Determined::Always) | None => None,
+            })
+            .collect();
+        assert_eq!(
+            stated,
+            [(
+                ElementId::Field("span_len".to_string()),
+                vec![
+                    Sayer::Field("alpha".to_string()),
+                    Sayer::Field("beta".to_string())
+                ]
+            )]
+        );
+    }
 
     /// The Zenoh extension entry: a header whose identifier is the whole byte
     /// but its continuation flag `Z`, and a variant on the header's `enc` bits

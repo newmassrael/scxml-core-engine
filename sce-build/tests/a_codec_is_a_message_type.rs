@@ -551,6 +551,239 @@ fn a_carrier_with_a_bit_no_flag_names_is_refused_whatever_its_size() {
     );
 }
 
+/// docs/adr/0102, amendment of 2026-12-25: a flag the arm of a body says is no
+/// field of the view of a codec every value of which holds the body; where a
+/// value may hold none, by a gate or in an arm that says nothing of the flag,
+/// the flag is an optional field, since the frame carries it all the same.
+#[test]
+fn a_flag_a_body_s_arm_says_is_a_field_only_where_a_value_may_hold_no_such_arm() {
+    let tagged = view_of(&fixtures(), "codec_message_tagged.scxml").expect("a view");
+    assert_eq!(
+        shape(&tagged.record),
+        [
+            "header_ext_id: uint8",
+            "header_m: bool",
+            "header_z: bool",
+            "body: record:codec_message_attr_body",
+        ]
+    );
+    assert_eq!(
+        made(&tagged, "codec_message_attr_body"),
+        ["arm: union:codec_message_attr_body_arm"]
+    );
+    let hint = view_of(&fixtures(), "codec_message_hint.scxml").expect("a view");
+    assert_eq!(
+        shape(&hint.record),
+        [
+            "header_id: uint8",
+            "header_enc: optional<uint8>",
+            "header_r: bool",
+            "body: optional<record:codec_message_attr_body>",
+        ]
+    );
+    let choice = view_of(&fixtures(), "codec_message_choice.scxml").expect("a view");
+    assert_eq!(
+        shape(&choice.record),
+        [
+            "header_enc: optional<uint8>",
+            "header_id: uint8",
+            "arm: union:codec_message_choice_arm",
+        ]
+    );
+    assert_eq!(
+        made(&choice, "codec_message_choice_other"),
+        ["kind: uint8", "arm: union:codec_message_attr_body_arm"]
+    );
+}
+
+/// A directory of the codec message fixtures, for a test that writes a
+/// document of its own beside them.
+fn beside_the_fixtures() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory reads") {
+        let path = entry.expect("an entry").path();
+        std::fs::copy(&path, dir.path().join(path.file_name().expect("a file")))
+            .expect("the fixture is copied");
+    }
+    dir
+}
+
+/// docs/adr/0102, the two amendments of 2026-12-25 together: a flag the arm of
+/// a body says leaves the view of a carrier of any size by the rule of a byte.
+/// The flags beside it are its fields where they and it name every bit a frame
+/// holds of the carrier, and the carrier is refused by name where one is left
+/// with no name.
+#[test]
+fn a_flag_a_body_s_arm_says_leaves_a_carrier_of_any_size() {
+    let dir = beside_the_fixtures();
+    // A serial of `width` bits from bit 0, then in the last three of the
+    // `bits` a frame holds the encoding of the body and G, which gates the body
+    // where `gated`.
+    let view = |ty: &str, size: &str, bits: u32, width: u32, gated: bool| {
+        let (enc, last) = (bits - 3, bits - 1);
+        let (gate, id) = if gated {
+            (" sce:present-if=\"header.G\"", "gated")
+        } else {
+            ("", "held")
+        };
+        let name = format!("wide_{ty}_{}_{width}_{id}", size.replace('-', "_"));
+        // A carrier of a variable length is one place of the layout.
+        let after = size.parse::<u32>().map_or(1, |fixed| fixed / 8);
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="{ty}" sce:byte="0" sce:bit-size="{size}">
+      <sce:flag name="serial" bit="0" width="{width}"/>
+      <sce:flag name="enc" bit="{enc}" width="2"/>
+      <sce:flag name="G" bit="{last}"/>
+    </sce:flags>
+    <sce:embed id="body" type="by_enc" sce:byte="{after}"{gate}/>
+  </datamodel>
+</scxml>"#
+        );
+        let src = format!("{name}.scxml");
+        std::fs::write(dir.path().join(&src), text).expect("the codec is written");
+        view_of(dir.path(), &src)
+    };
+    for (ty, size, bits, serial) in [
+        ("uint8", "8", 8, "uint8"),
+        ("uint32", "24", 24, "uint32"),
+        ("uint16", "vle", 16, "uint16"),
+        ("uint64", "vle", 64, "uint64"),
+        ("uint64", "quic-varint", 62, "uint64"),
+    ] {
+        for (gated, fields) in [
+            (
+                false,
+                [
+                    format!("header_serial: {serial}"),
+                    "header_g: bool".to_string(),
+                    "body: record:codec_message_attr_body".to_string(),
+                ],
+            ),
+            (
+                true,
+                [
+                    format!("header_serial: {serial}"),
+                    "header_enc: optional<uint8>".to_string(),
+                    "body: optional<record:codec_message_attr_body>".to_string(),
+                ],
+            ),
+        ] {
+            let named = view(ty, size, bits, bits - 3, gated)
+                .unwrap_or_else(|e| panic!("{ty} {size}: every bit is named: {e:?}"));
+            assert_eq!(shape(&named.record), fields, "{ty} {size}");
+            let unnamed = view(ty, size, bits, bits - 4, gated)
+                .expect_err("a bit no flag names is held by no field of the view");
+            let (_, text) = refusal(&unnamed);
+            assert!(
+                text.contains("carries a flag the encoding derives beside bits no flag names"),
+                "{ty} {size}: {text}"
+            );
+        }
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: whether the view holds a derived
+/// flag is asked of everything that derives it. One part that is in every
+/// value leaves no field, whatever else derives the flag beside it; parts a
+/// value may each leave out leave an optional one, a flag bound to an input a
+/// body says and a length held in a flag as a flag a body's arm fills.
+#[test]
+fn a_derived_flag_is_a_field_where_a_value_may_hold_nothing_that_says_it() {
+    const ENC: &str = r#"<sce:import src="codec_message_attr_body.scxml" kind="codec" as="by_enc">
+    <sce:variant-dispatch flag="header.e"/></sce:import>"#;
+    const KEY: &str = r#"<sce:import src="codec_message_key.scxml" kind="codec" as="key">
+    <sce:flag-bind input="A" source="header.a"/><sce:flag-bind input="S" source="header.s"/>
+  </sce:import>"#;
+    const ARMS: &str = r#"<sce:variant tag="header.k">
+      <sce:arm value="0x0" type="by_enc" default="true"/>
+      <sce:default type="by_enc"/>
+    </sce:variant>"#;
+    let embed = |id: &str, body: &str, byte: u32, gate: &str| {
+        let gate = if gate.is_empty() {
+            String::new()
+        } else {
+            format!(" sce:present-if=\"header.{gate}\"")
+        };
+        format!("<sce:embed id=\"{id}\" type=\"{body}\" sce:byte=\"{byte}\"{gate}/>")
+    };
+    // The flags of the header, one letter a bit, `e` and `l` two; what the
+    // codec imports; what follows the header; the fields the view holds.
+    let cases: [(&str, &str, String, &[&str]); 7] = [
+        (
+            "eemnopqr",
+            ENC,
+            embed("one", "by_enc", 1, "") + &embed("two", "by_enc", 2, ""),
+            &["header_m: bool"],
+        ),
+        (
+            "eemnopqr",
+            ENC,
+            embed("one", "by_enc", 1, "") + &embed("two", "by_enc", 2, "n"),
+            &["header_m: bool"],
+        ),
+        (
+            "eemnopqr",
+            ENC,
+            embed("one", "by_enc", 1, "m") + &embed("two", "by_enc", 2, "n"),
+            &["header_e: optional<uint8>", "header_o: bool"],
+        ),
+        ("eekmnopq", ENC, ARMS.to_string(), &["header_m: bool"]),
+        (
+            "asmnopqr",
+            KEY,
+            embed("one", "key", 1, ""),
+            &["header_m: bool"],
+        ),
+        (
+            "asmnopqr",
+            KEY,
+            embed("one", "key", 1, "m"),
+            &["header_a: optional<bool>", "header_s: optional<bool>"],
+        ),
+        (
+            "llmnopqr",
+            "",
+            r#"<sce:field id="one" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="header.l" sce:max-size="3" sce:present-if="header.m"/>"#
+                .to_string(),
+            &["header_l: optional<uint8>", "header_n: bool"],
+        ),
+    ];
+    let dir = beside_the_fixtures();
+    for (index, (bits, imports, body, holds)) in cases.iter().enumerate() {
+        let mut flags = String::new();
+        for (bit, name) in bits.char_indices() {
+            if bits.find(name) != Some(bit) {
+                continue;
+            }
+            let width = bits.matches(name).count();
+            flags += &format!("<sce:flag name=\"{name}\" bit=\"{bit}\" width=\"{width}\"/>");
+        }
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="probe_{index}">
+  {imports}
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">{flags}</sce:flags>
+    {body}
+  </datamodel>
+</scxml>"#
+        );
+        let name = format!("probe_{index}.scxml");
+        std::fs::write(dir.path().join(&name), &text).expect("the probe is written");
+        let view = view_of(dir.path(), &name).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let held = shape(&view.record);
+        let first: Vec<&str> = held.iter().map(String::as_str).take(holds.len()).collect();
+        assert_eq!(first, *holds, "{held:?} of {text}");
+    }
+}
+
 /// docs/adr/0102, section 1.1: a codec whose value is not read from octets
 /// alone is no message type, refused by name where a port type names it.
 #[test]
@@ -575,10 +808,16 @@ fn a_codec_that_takes_a_flag_input_is_refused_where_a_port_type_names_it() {
 /// A template `body` over the frame's record view, held to the rules of its
 /// matchers that the documents it imports decide.
 fn template_over_frame(body: &str) -> Result<(), Located<ForgeError>> {
+    template_over("frame", "Frame", body)
+}
+
+/// A template `body` over the record view of the fixture `codec_message_{codec}`,
+/// imported as `alias`, held to the same rules.
+fn template_over(codec: &str, alias: &str, body: &str) -> Result<(), Located<ForgeError>> {
     let text = format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-template" name="probe_seen" sce:type="record:Frame">
-  <sce:import kind="codec" src="codec_message_frame.scxml" as="Frame"/>
+       version="1.0" sce:kind="test-template" name="probe_seen" sce:type="record:{alias}">
+  <sce:import kind="codec" src="codec_message_{codec}.scxml" as="{alias}"/>
   {body}
 </scxml>"#
     );
@@ -748,6 +987,42 @@ fn configuration_text(
             let (code, text) = refusal(&err.error);
             (code.to_string(), text)
         })
+}
+
+/// docs/adr/0102, amendment of 2026-12-25: the door writes a flag a value may
+/// leave to nobody from the one of the two that says it, and its refusal of a
+/// value names that rule in the types that have such a flag alone: a tagged
+/// value, whose body is always there, has none.
+#[test]
+fn a_door_names_the_flag_nothing_says_only_where_its_codec_has_one() {
+    const RULE: &str = "or a flag beside what says it, or no flag where nothing does";
+    let text = configuration_text(
+        &fixtures(),
+        "codec_message_tagged_configuration.scxml",
+        Language::Rust,
+    )
+    .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    let encode_of = |name: &str| {
+        let start = text
+            .find(&format!("fn encode_{name}("))
+            .unwrap_or_else(|| panic!("the door encodes '{name}':\n{text}"));
+        &text[start..start + text[start..].find("\n}").expect("the end of the function")]
+    };
+    assert!(!encode_of("codec_message_tagged").contains(RULE), "{text}");
+    for name in [
+        "codec_message_hint",
+        "codec_message_choice",
+        "codec_message_stamp",
+    ] {
+        assert!(encode_of(name).contains(RULE), "{name}: {text}");
+    }
+    let frames = configuration_text(
+        &fixtures(),
+        "codec_message_configuration.scxml",
+        Language::Rust,
+    )
+    .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    assert!(!frames.contains(RULE), "{frames}");
 }
 
 /// docs/adr/0102, amendment of 2026-12-23: a configuration whose system port
@@ -1041,6 +1316,10 @@ fn a_suite_that_binds_the_codecs_its_system_port_carries_is_accepted() {
         "codec_message_configuration.scxml",
         "codec_message_case.scxml",
         "codec_message_suite.scxml",
+        "codec_message_tagged_port.scxml",
+        "codec_message_tagged_configuration.scxml",
+        "codec_message_tagged_case.scxml",
+        "codec_message_tagged_suite.scxml",
     ] {
         if let Err(err) = check(name) {
             panic!("{name} is refused: {err:?}");

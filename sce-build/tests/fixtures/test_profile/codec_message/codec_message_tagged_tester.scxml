@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a tester that sends a tagged value
+     of each arm of its body, and a hint without a body and with one, and
+     waits after each for the system under test to send it back. Any other
+     answer fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="codec_message_tagged_tester"
+       datamodel="sce-static" initial="bare_sent">
+  <sce:import kind="test-port-type" src="codec_message_tagged_port.scxml" as="TaggedPort"/>
+  <sce:import kind="test-template" src="codec_message_tagged_bare.scxml" as="Bare"/>
+  <sce:import kind="test-template" src="codec_message_tagged_number.scxml" as="Number"/>
+  <sce:import kind="test-template" src="codec_message_tagged_blob.scxml" as="Blob"/>
+  <sce:import kind="test-template" src="codec_message_tagged_reserved.scxml" as="Reserved"/>
+  <sce:import kind="test-template" src="codec_message_hint_alone.scxml" as="Alone"/>
+  <sce:import kind="test-template" src="codec_message_hint_full.scxml" as="Full"/>
+  <sce:test-port id="sut" type="TaggedPort"/>
+  <state id="bare_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Bare"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Bare" target="number_sent"/>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <state id="number_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Number"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Number" target="blob_sent"/>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <state id="blob_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Blob"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Blob" target="reserved_sent"/>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <state id="reserved_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Reserved"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Reserved" target="alone_sent"/>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <state id="alone_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Alone"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Alone" target="full_sent"/>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <state id="full_sent">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Full"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Full" target="done">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

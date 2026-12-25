@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a suite whose system port carries
+     the tagged value, the hint, the choice and the stamp, each bound to one
+     consumer module. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="codec_message_tagged_suite">
+  <sce:import kind="test-case" src="codec_message_tagged_case.scxml" as="TaggedCase"/>
+  <sce:import kind="codec" src="codec_message_tagged.scxml" as="Tagged"/>
+  <sce:import kind="codec" src="codec_message_hint.scxml" as="Hint"/>
+  <sce:import kind="codec" src="codec_message_choice.scxml" as="Choice"/>
+  <sce:import kind="codec" src="codec_message_stamp.scxml" as="Stamp"/>
+  <sce:codec-binding type="Tagged" ttcn3-module="tagged_types"/>
+  <sce:codec-binding type="Hint" ttcn3-module="tagged_types"/>
+  <sce:codec-binding type="Choice" ttcn3-module="tagged_types"/>
+  <sce:codec-binding type="Stamp" ttcn3-module="tagged_types"/>
+  <sce:execute test-case="TaggedCase"/>
+</scxml>

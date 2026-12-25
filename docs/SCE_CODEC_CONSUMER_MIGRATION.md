@@ -9469,3 +9469,37 @@ with no such field changes only through a codec it holds.
   end past them is refused (`validation/attribute-rule-violated`).
 - **C11, Go, Kotlin and Swift refuse by name such a codec whose encode they do not print from its plan**
   (`generate/unsupported-feature`, naming the field and the form that keeps it from the plan).
+
+## A flag the arm of a body says is no field of a codec's record view (ADR 0102, amendment of 2026-12-25)
+
+Landing: the commit that adds this section. A codec used as a message type of the test profile changes where it is one
+of the two below, or holds one of them. No codec's own unit changes with its record view, on any lane, and nothing a
+codec reads or writes does.
+
+- **A codec that reads a body by a flag of its own header**, an import with
+  `<sce:variant-dispatch flag="<carrier>.<flag>"/>` whose flag is outside the tag of the codec's own variant. Its record
+  view loses the field `<carrier>_<flag>`, since the arm the body holds says it. **A template, a value redirect or
+  an expression that names the field drops it.** A document that keeps it is refused as one that names no field is
+  (`test-profile/record-fields`, `test-profile/message-read`, `expression/unknown-member`). The octets on the wire
+  do not change: the encode wrote the arm's bits before, whatever the field said, so a template whose two statements
+  agreed sends the frame it sent. One whose two statements disagreed sent the arm's bits, and now says so. A codec whose
+  carrier is a variable-length integer had no record view before the section "A flag names a bit a frame holds, and a
+  variable-length carrier is held by its flags", and has this one from the start.
+- **A codec with a flag that only gated content, or only some of its arms, derive.** Its record view holds the field
+  `<carrier>_<flag>` as an optional one: `Option` in the Rust record, `optional` in the types module. It is present where
+  the value holds nothing that says the flag, and absent everywhere else. A template of such a value names it with a
+  value or with `<sce:omit/>`; the door refuses a message that states the field beside what says it, or leaves it out
+  where nothing does. For a flag a body is read by, the field was a plain number before; for a flag bound to an input a
+  gated body says, and for a length or a count held in a flag whose content is gated, there was no field and the encode
+  wrote zero.
+- **The files that move** for such a codec: the unit of its record view (`<codec>_message`), the unit of the record of
+  its catch-all arm (`<codec>_other`) where the flag is the body's, each template and component that names the view, the
+  unit of the test configuration whose door carries it, and, in the TTCN-3 export, the types module, the behaviour
+  module, the manifest and the witness. A test log and a trace that hold a value of the view lose the field too: record a
+  trace again, or drop the field from its values.
+- **A codec whose gate reads such a flag beside another** (`sce:present-if="header.a || header.b"`), or that binds an
+  input of a body to it, is now said to have an encode that can refuse. A document that does not declare
+  `sce:encode-may-fail="true"` is refused with `codec/undeclared-encode-refusal`: declare it.
+- **A Rust caller of `codec_roles::classify_with`** no longer passes a list of import contexts: the dispatch of an
+  import is read through `InputImports::declared`, which an implementation of the trait answers with the flag binds the
+  trait's `flag_binds` answered before.

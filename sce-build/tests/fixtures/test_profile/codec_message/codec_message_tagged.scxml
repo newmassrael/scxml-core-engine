@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A tagged value: a header and a body read by the encoding the header states
+  (docs/adr/0102, amendment of 2026-12-25). The body's variant has no tag of
+  its own, and the header hands it the two bits of the encoding
+  (sce:variant-dispatch on the import). Every value holds the body, whose arm
+  says the encoding, so the encode derives those bits and the view holds no
+  field for them; Z is a flag no chain writes here, a field as M is:
+
+    header_ext_id: uint8
+    header_m: bool
+    header_z: bool
+    body: record:codec_message_attr_body { arm: union:codec_message_attr_body_arm }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_tagged">
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="body_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:embed id="body" type="body_by_enc" sce:byte="1"/>
+  </datamodel>
+</scxml>

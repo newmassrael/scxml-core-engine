@@ -9445,7 +9445,6 @@ fn codec_says_inputs_recursive(
 ) -> Vec<String> {
     forge::codec_roles::classify_with(
         cm,
-        &[],
         &mut UnresolvedImports {
             imports,
             base_dir,
@@ -9467,7 +9466,6 @@ fn codec_says_inputs_by_extent(
 ) -> (Vec<String>, Vec<String>) {
     let (partly, always): (Vec<_>, Vec<_>) = forge::codec_roles::classify_with(
         cm,
-        &[],
         &mut UnresolvedImports {
             imports,
             base_dir,
@@ -9485,9 +9483,9 @@ fn codec_says_inputs_by_extent(
 
 /// The roles of the elements of `cm` (docs/adr/0065 §2), each codec it holds
 /// read from its document as [`codec_says_inputs_recursive`] reads it: the roles
-/// its encode is printed by, so a flag bound to an input a body says is derived
-/// here as it is there. What a record view holds of a codec (docs/adr/0102,
-/// amendment of 2026-12-22).
+/// its encode is printed by, so a flag bound to an input a body says, or the
+/// flag a body's arm is chosen by, is derived here as it is there. What a
+/// record view holds of a codec (docs/adr/0102, amendment of 2026-12-22).
 pub(crate) fn codec_roles_of_document(
     cm: &forge::model::CodecModel,
     imports: &[forge::model::ForgeImport],
@@ -9495,7 +9493,6 @@ pub(crate) fn codec_roles_of_document(
 ) -> forge::codec_roles::CodecRoles {
     forge::codec_roles::classify_with(
         cm,
-        &[],
         &mut UnresolvedImports {
             imports,
             base_dir,
@@ -9518,7 +9515,6 @@ fn codec_says_inputs_by_its_own_elements(
 ) -> Vec<String> {
     let inputs = forge::codec_roles::classify_with(
         cm,
-        &[],
         &mut UnresolvedImports {
             imports,
             base_dir,
@@ -9957,12 +9953,10 @@ struct UnresolvedImports<'a> {
 }
 
 impl forge::codec_roles::InputImports for UnresolvedImports<'_> {
-    fn flag_binds(&mut self, alias: &str) -> Vec<forge::model::FlagBind> {
-        self.imports
-            .iter()
-            .find(|i| i.alias == alias)
-            .map(|i| i.flag_binds.clone())
-            .unwrap_or_default()
+    fn declared(&mut self, alias: &str) -> Option<forge::codec_roles::ImportDeclares> {
+        self.imports.iter().find(|i| i.alias == alias).map(|i| {
+            forge::codec_roles::ImportDeclares::of(&i.flag_binds, i.embed_dispatch.as_ref())
+        })
     }
 
     fn says_input(&mut self, alias: &str, input: &str) -> bool {

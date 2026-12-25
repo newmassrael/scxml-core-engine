@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.6: the tester's port mapped to a system port
+     of the same port type. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="codec_message_tagged_configuration">
+  <sce:import kind="test-component" src="codec_message_tagged_tester.scxml" as="Tester"/>
+  <sce:import kind="test-port-type" src="codec_message_tagged_port.scxml" as="TaggedPort"/>
+  <sce:mtc type="Tester"/>
+  <sce:system-port id="sut" type="TaggedPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut"/>
+</scxml>

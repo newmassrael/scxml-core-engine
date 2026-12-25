@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A hint: a tagged value whose body the flag B announces (docs/adr/0102,
+  amendment of 2026-12-25). A value that holds the body says the encoding by
+  the arm the body holds. One that holds none leaves the two bits to no part
+  of itself, and the frame carries them all the same, so the view holds them
+  as a field present exactly there:
+
+    header_id: uint8
+    header_enc: optional<uint8>
+    header_r: bool
+    body: optional<record:codec_message_attr_body>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_hint">
+  <sce:import src="codec_message_attr_body.scxml" kind="codec" as="body_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="4"/>
+      <sce:flag name="B" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="R" bit="7"/>
+    </sce:flags>
+    <sce:embed id="body" type="body_by_enc" sce:byte="1" sce:present-if="header.B"/>
+  </datamodel>
+</scxml>

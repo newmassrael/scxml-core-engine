@@ -25,7 +25,11 @@
 //! A carrier of flags the view holds by the flags the encoding does not derive
 //! ([`crate::forge::record_view::held_fields`]) is written from those flags,
 //! the derived bits left clear for the encode to write, and read into them
-//! (docs/adr/0102, amendment of 2026-12-22). Where a variant reads its tag
+//! (docs/adr/0102, amendment of 2026-12-22). A flag the view holds only where
+//! nothing else in the value says it ([`FlagPart::sayers`]) is held there and
+//! nowhere else: the door refuses a value that states the flag beside what
+//! says it, and one that says it nowhere, so a frame has one value (docs/adr/0102,
+//! amendment of 2026-12-25). Where a variant reads its tag
 //! from its arm's first byte (`<sce:peek-byte>`), the door writes the arm's
 //! tag into that byte of the body, since the body's encode writes the byte it
 //! holds: a declared arm's tag, or the tag the record of the catch-all arm

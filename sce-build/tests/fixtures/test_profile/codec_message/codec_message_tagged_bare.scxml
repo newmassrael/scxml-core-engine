@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a tagged value whose body holds
+     nothing, sent and received. The template names the arm of the body and not
+     the encoding of the header, which the arm says. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="codec_message_tagged_bare"
+       sce:type="record:Tagged">
+  <sce:import kind="codec" src="codec_message_tagged.scxml" as="Tagged"/>
+  <sce:record-match>
+    <sce:specific field="header_ext_id" value="1"/>
+    <sce:specific field="header_m" value="true"/>
+    <sce:specific field="header_z" value="false"/>
+    <sce:record-match field="body">
+      <sce:union-match field="arm" variant="bare"/>
+    </sce:record-match>
+  </sce:record-match>
+</scxml>

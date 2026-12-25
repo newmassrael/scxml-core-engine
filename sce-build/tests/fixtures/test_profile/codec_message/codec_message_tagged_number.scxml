@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-25: a tagged value whose body holds
+     a number, sent and received. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="codec_message_tagged_number"
+       sce:type="record:Tagged">
+  <sce:import kind="codec" src="codec_message_tagged.scxml" as="Tagged"/>
+  <sce:record-match>
+    <sce:specific field="header_ext_id" value="2"/>
+    <sce:specific field="header_m" value="false"/>
+    <sce:specific field="header_z" value="true"/>
+    <sce:record-match field="body">
+      <sce:union-match field="arm" variant="number">
+        <sce:record-match>
+          <sce:specific field="amount" value="300"/>
+        </sce:record-match>
+      </sce:union-match>
+    </sce:record-match>
+  </sce:record-match>
+</scxml>

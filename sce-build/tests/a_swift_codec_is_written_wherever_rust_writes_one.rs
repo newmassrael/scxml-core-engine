@@ -195,6 +195,11 @@ const REFUSED: &[(&str, &str)] = &[
         "the codec `item` it imports is one the Swift backend refuses",
     ),
     (
+        "tests/fixtures/test_profile/codec_message/codec_message_choice.scxml",
+        "the arm value=0x1, whose import 'coded' carries a <sce:variant-dispatch>, has no Swift \
+         lowering yet",
+    ),
+    (
         "tests/fixtures/test_profile/codec_message/codec_message_item.scxml",
         "the codec `attr` it imports is one the Swift backend refuses",
     ),

@@ -977,3 +977,65 @@ both ways, and the suite binds them. `a_codec_is_a_message_type.rs` holds the vi
 the derived bit clear and set, the length of a tally whose serial alone would be one octet and whose derived bit makes
 it eight, and the refusal of a value past the bits of its flag. The tests of the parser and of the encode plan hold the
 bits a flag may name and the flags a parent may set, for each size.
+
+## Amendment, 2026-12-25: a flag the arm of a body says, and a flag a value may leave to nobody
+
+A codec may read a body it holds by bits of its own header: the body's variant takes its tag from its holder, and the
+import hands it a flag (`<sce:variant-dispatch flag="header.enc"/>`, docs/adr/0100 §1.2). The codec's encode writes the
+flag from the arm the body holds, so by §1.1 the flag is no field of the view. The view held it all the same, as the
+field `header_enc` beside the body, and the encode wrote the arm's bits whatever the field said: a template stated the
+encoding twice, and where its two statements disagreed the frame carried the one and the test log the other.
+
+**Cause.** The amendment of 2026-12-22 says the view reads the roles the codec's encode is printed by. It read them for
+a flag bound to an input a body says and not for a flag a body's arm fills: the first is read through one interface that
+a generation's resolved imports and a document's own imports both answer (`codec_roles::InputImports`), the second was
+read from the resolved imports alone, which a reader of documents has none of and passed as an empty list. The dispatch
+an import declares is now part of what that interface answers, so the classification takes no list a caller can leave
+empty, and an import the reader does not know is a line of `CodecRoles::unresolved`. A test holds the roles read each
+way to be one for every codec of the fixtures. The analysis of where an encode refuses (docs/adr/0065 §2) read the roles
+the same way: a gate over such a flag beside another flag, and an input bound to it, are relations the encode holds a
+value to, and the analysis named neither.
+
+**A flag a value may leave to nobody.** A body a gate leaves out says nothing of the flag, nor does an arm whose body
+reads no tag, and the frame carries the bits all the same. docs/adr/0065 §6 R4a decides what the encode writes there:
+the bits the value presents. So the flag is the value's to say in exactly those values, and the view holds it there:
+
+- a flag some part of every value says is no field: a body that is always there, two bodies on one flag of which one is
+  always there, a variant every arm of which reads its body by the flag;
+- a flag each part of which a value may leave out is the field `<carrier>_<flag>` of the type of the amendment of
+  2026-12-22, optional. It is present exactly where the value holds none of the parts that say the flag: one gated
+  body, two bodies on one flag that are both gated, or the arms of a variant some of which read their body by it.
+
+The rule asks what derives the flag and not which kind of derivation it is, so it holds for each flag of a carrier the
+encoding derives: a flag bound to an input a gated body says, and a length, a count or an encoded length held in a flag
+whose content is gated, as for a flag a body's arm fills. A flag a gate, a tag or a fixed value derives is said by
+every value (`CodecRoles::determined`).
+
+**A carrier of any size.** The carrier is one the amendment above holds by its flags, whichever form its size has: the
+flags the view holds and the ones it leaves out name every bit a frame holds of it, or it is refused by name. In a
+variable-length integer the bits an arm says are part of the number the encode measures, so a body can lengthen the
+header that announces it.
+
+**One frame, one value.** The door writes the flag from the one that says it. A value that states the field beside a part
+that says the flag is refused, whether or not the two agree, and so is one that leaves the field out where nothing says
+the flag: either would give one frame two values, and a template that matches one would not match the other. The refusal
+is the door's, a codec failure (§2.3), and its message names the rule in the types that have such a flag alone.
+
+**What this leaves.** A length or a count that is a field of its own, not gated, whose content is gated is stated by the
+value where the content is absent (docs/adr/0058 §1), and the view holds no field for it, so a frame that states one
+other than zero beside no content is not told from one that states zero. The rule above is the one that decides it; it is
+not applied to a field here, since a length gated with its content is absent with it and has nothing to state, which is a
+second question. Two bodies on one flag that hold different arms are one value of the view and of the codec, and no
+frame says both; the encode does not refuse it.
+
+**Acceptance.** `sce-build/tests/fixtures/test_profile/codec_message/` gains a second suite, whose port carries a tagged
+value (a header of an identifier, two flags and the encoding of a body that is always there), a hint (the same body,
+gated by a flag), a choice (a variant of a plain number and of two arms that read their body by the encoding, the
+catch-all arm among them) and a stamp (a hint whose header is a `uint64` `quic-varint`, the encoding and the gate its
+highest bits). Its tester sends a tagged value of each arm of the body and a hint without a body and with one, and
+matches what comes back; `backends/rust/tests/tests/a_flag_a_body_says_is_left_to_the_encode.rs` runs it, holds the
+octets to ones worked out by hand, round-trips a frame of each shape, a stamp of one octet and of each arm among them,
+and holds the door's refusals. `a_codec_is_a_message_type.rs` holds the views, the flags of each derivation, the view
+of a carrier of each size and the words of the refusals,
+`a_test_suite_is_exported_to_ttcn3.rs` the templates and types the export writes, and
+`a_dispatch_on_an_import_holds_wherever_the_import_is_used.rs` the refusals the analysis names.

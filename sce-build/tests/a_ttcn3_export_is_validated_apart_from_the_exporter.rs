@@ -54,6 +54,8 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/test_profile/boundary/boundary_suite.scxml"),
         codecs_suite(),
         manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml"),
+        manifest_dir()
+            .join("tests/fixtures/test_profile/codec_message/codec_message_tagged_suite.scxml"),
         manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
         keepalive_suite(),
         octets_message_suite(),
