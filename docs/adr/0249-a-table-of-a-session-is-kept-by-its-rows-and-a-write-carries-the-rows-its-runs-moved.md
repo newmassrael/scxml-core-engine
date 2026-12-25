@@ -292,14 +292,20 @@ whole, in the order of its entries too. `CheckpointWrite.tla` and the models und
 value written at once, so what they prove holds of a session kept by rows by that refinement, and none of them changes.
 
 The sealed store is the same protocol with a hand in it, which at any moment puts back a record the medium once held, of
-a row or of the session, or takes a row out. The refinement is then of what is accepted: a session that a restore takes
-is one that was written, whole, and one put back whole is the only one that is not the last. A digest is modelled as the
-bag of the records it was made of, so the model takes the assumption of D7 as given and checks the three rules.
+a row or of the session, takes a row out, moves one to another place, or puts back an earlier version whole. The
+refinement is then of what is accepted: a session that a restore takes is one that was written, whole, and only one put
+back whole is not the last. A digest is modelled as the bag of the records it was made of, so the model takes the
+assumption of D7 as given and checks the three rules.
 
 Each part is taken out by a run that must find what it breaks: the rows in another transaction than the checkpoint; the
 tables settled by a write that failed; removals left out; a key removed and put again at its old place; the checkpoint
-and the rows read in two transactions; and, with the hand, the digest left out, so that a row of an earlier version is
-taken; the item of the value and not of the record; the digest read again at a write; the machine's count not compared.
+and the rows read in two transactions; a write kept whatever version it was made over; and, with the hand, the digest
+left out, so that a row of an earlier version is taken; the item of the value and not of the record; the place left out
+of the item; the digest read again at a write; the machine's count not compared.
+
+Two things it says that this record did not. Where no row moved between two versions, the session's record of the
+earlier one is that version whole, so one act of a hand is enough to put it back. And a write that leaves a removed row
+behind is found by the count alone, sealed or not: the session is refused, and nothing false is given.
 
 The new storage carries the contracts the map's other storages carry (ADR 0169), and one of its own: what it says moved,
 applied to the map as it was last settled, is the map as it is, in its order.
