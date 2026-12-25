@@ -1300,6 +1300,21 @@ fn static_signature(
                     arg.expr
                 ),
             ),
+            ArgumentRefusal::Untyped(crate::forge::types::InferredType::JsonObject)
+            | ArgumentRefusal::Optional(crate::forge::types::InferredType::Optional(
+                crate::forge::types::OptionalElem::JsonObject,
+            )) => one_argument_err(
+                action,
+                arg,
+                diag_label,
+                format!(
+                    "argument '{}' is a JSON object of no schema, and a host method takes none, \
+                     present or absent ({}): pass the text of a member it needs, \
+                     `member(<object>, '<name>')`, or send the object in an event",
+                    arg.expr,
+                    crate::forge::value_type::JSON_OBJECT_LANDING
+                ),
+            ),
             ArgumentRefusal::Untyped(ty) => one_argument_err(
                 action,
                 arg,

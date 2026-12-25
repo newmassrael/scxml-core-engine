@@ -398,6 +398,40 @@ fn what_crosses_as_text_alone_carries_no_object() {
     }
 }
 
+/// A1: a method of the machine's host takes no object, whether the argument reads one
+/// or a variable that may hold none, and each is refused as what it is; it takes the
+/// text of a member. Red if the refusal says the argument has no type, as it does of
+/// a value the document's types tell nothing of.
+#[test]
+fn a_host_method_takes_the_text_of_a_member_and_no_object() {
+    let told = |expr: &str| {
+        let act = format!(
+            r#"<sce:action name="tell" effect="notice"><sce:arg name="extra" expr="{expr}"/></sce:action>"#
+        );
+        chart("sce-static", &kept(OBJECT), &act, "")
+    };
+    for argument in ["_event.data.extra", "kept"] {
+        refused(
+            argument,
+            &["check"],
+            &told(argument),
+            &[],
+            "validation/native-action-argument",
+            &[
+                &format!("argument '{argument}' is a JSON object of no schema"),
+                "a host method takes none",
+            ],
+        );
+    }
+    let (ok, out) = run(
+        &["check", "-l", "rust"],
+        &told("member(_event.data.extra, 'x')"),
+        &[item()],
+        &[],
+    );
+    assert!(ok, "a member's text is an argument:\n{out}");
+}
+
 /// A6: the marks of an entry of an audit log are applied by a reader that holds a
 /// fraction as a double, so its schema holds no value of the type.
 #[test]
