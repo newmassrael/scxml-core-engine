@@ -2,6 +2,8 @@
 
 - Status: Accepted (2026-12-07), under the owner's standing rule: the most long-term correct, textbook structure,
   cost ignored, decided rather than asked.
+- Amended: 2026-12-25 (D4: Rust reads a frame by its dispatch by an admission its caller names as a type,
+  `dispatch_by`; at a downstream consumer's request; section "Amendment, 2026-12-25").
 - Requested by: a downstream consumer, 2026-12-07 (its request SR16): the network message and the transport message
   as variant codecs whose read is the dispatch, so that its hand-written record pull and control read go.
 - Related: ADR 0049 (a view is additive), ADR 0065 section 6 R3 (the tag a catch-all holds), ADR 0072 (a variant arm
@@ -49,7 +51,7 @@ method answers is what the dispatch answers:
 
 | Backend | The visitor | The dispatch |
 |---|---|---|
-| Rust | `trait {Codec}Visitor<'f, H = ()>` with `type Out` | `{Codec}View::dispatch(cursor, visitor)` and `dispatch_with(cursor, hook, visitor)`, `Result<V::Out, CodecError>` |
+| Rust | `trait {Codec}Visitor<'f, H = ()>` with `type Out` | `{Codec}View::dispatch(cursor, visitor)`, `dispatch_with(cursor, hook, visitor)` and `dispatch_by(admission, cursor, hook, visitor)`, `Result<V::Out, CodecError>` |
 | C++ | a class with `Out` and the methods, a template parameter | `static Decoded<typename Visitor::Out> dispatch(SceCursor&, Visitor&)` |
 | C11 | `{codec}_visitor_t`, a table of functions handed a context | `{codec}_dispatch(cursor, visitor, ctx)`, the status a function returns |
 | Go | `{Codec}Visitor[R any]` | `Dispatch{Codec}[R any](cursor, visitor) (R, error)` |
@@ -94,6 +96,39 @@ proves every tag the bits can hold names an arm, and the fallthrough no frame re
 **D7. Nothing of the document changes.** No attribute, no diagnostic code, no schema is added: the dispatch is a read
 of what the document already states. A codec that D1 admits gains the visitor and the dispatch on every backend, and
 every committed tree of generated code that holds one is regenerated.
+
+## Amendment, 2026-12-25: a dispatch names its admission as a type
+
+ADR 0225 (D7, ninth amendment) lets a read of one frame name the admission of its chains as a type
+(`SceCursor::read_frame_by`), so an image whose every read names the document's own set (`ByDocument`) links no
+walker of a set named at run time. The Rust dispatch had no such form. `dispatch_with` reads its arms by the hook its
+caller hands it, so a consumer that names `ByDocument` at every read it writes still linked that walker for every arm of
+its dispatch.
+
+- **`{Codec}View::dispatch_by(admission, cursor, hook, visitor)`** is `dispatch_with` by an admission: the chains of
+  the arm are judged by the set the admission states, whatever set the cursor carries, and walked by the admission's
+  walk. `dispatch_with` and `dispatch` do not change.
+- **One body.** `dispatch_by` is one call of `dispatch_with`, so the arms are printed once. The other way round,
+  `dispatch_with` as a call of `dispatch_by` by the admission its cursor holds, has no type to name. `BySet` holds a
+  set, and an observer's cursor holds none. A read by an admission also walks by that admission and not by a walker
+  the hook names (`ChainHook::walk`), which `dispatch_with` walks by.
+- **The runtime's part** is `SceCursor::judged_by(admission, hook, read)`: the cursor carries the admission's set
+  while `read` runs and its own set again after it, and `read` is handed the hook as a `JudgedBy` of the admission. It
+  is to a read that takes the cursor what `read_frame_by` is to a read that takes a reader. An arm the build crosses
+  (ADR 0072) and a tag the document refuses are read from the same cursor, so they need no case of their own.
+- **The method is handed the `JudgedBy`, not the hook inside it.** D4 hands a method the hook so that what it reads
+  further is read under the same admission. A method handed the caller's own hook would read further by the walker,
+  which is the read this amendment takes out of the image. So the visitor of `dispatch_by` is a
+  `{Codec}Visitor<'f, JudgedBy<'h, S, H>>`: one generic over its hook serves `dispatch_with` and `dispatch_by` alike,
+  and one written for a single hook type is written for the `JudgedBy` of it, whose `hook()` is the hook.
+- **Not measured here.** What an image saves by naming `ByDocument` at its dispatch is the consumer's to measure. The
+  codec frame probe (`scripts/codec_frame_probe.sh`) reads no codec by its dispatch, so it holds nothing of this.
+- **Tests.** `a_frame_dispatched_by_an_admission_is_visited_as_one_dispatched_with_the_hook`, of two files: the
+  generator's (`a_set_prints_an_admission_its_chains_state_alike_once`) compiles a set and dispatches its frames both
+  ways, by the document's set and by one that refuses an entry the document admits, and holds the type of the hook the
+  method is handed; the conformance crate's (`forge_source_round_trip`) dispatches the network message.
+  `the_rust_dispatch_by_an_admission_is_one_call_of_the_dispatch_with_a_hook` holds the generated text, and
+  `a_cursor_judged_by_an_admission_reads_as_a_frame_read_by_it` the runtime's part.
 
 ## Consequences
 

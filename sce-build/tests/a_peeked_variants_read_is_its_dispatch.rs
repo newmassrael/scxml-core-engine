@@ -10,7 +10,8 @@
 //! a method of the build that has it, and where the build leaves it out its
 //! tag is handed to `unbuilt`. What the Rust dispatch does with frames is held
 //! by `forge_source_round_trip`'s `dispatch` module and by
-//! `forge_feature_gated_arm`.
+//! `forge_feature_gated_arm`, and what it answers by an admission its caller
+//! names by `a_set_prints_an_admission_its_chains_state_alike_once`.
 
 use std::path::PathBuf;
 
@@ -204,6 +205,42 @@ fn the_rust_view_of_the_network_envelope_is_read_by_its_dispatch() {
     assert!(
         !code.contains("fn unbuilt("),
         "an ungated visitor has `unbuilt`:\n{code}"
+    );
+}
+
+/// The dispatch by an admission its caller names is one call of the dispatch
+/// with a hook, handed the hook as a `JudgedBy` of the admission, and prints no
+/// arm again: each arm's view is read once in the module's dispatch, the
+/// catch-all's once more than the arm it is read as (docs/adr/0202, amendment
+/// of 2026-12-25).
+///
+/// Turns red where the template prints the arms of `dispatch_by` beside those
+/// of `dispatch_with`, or hands its visitor the caller's hook itself.
+#[test]
+fn the_rust_dispatch_by_an_admission_is_one_call_of_the_dispatch_with_a_hook() {
+    let code = generate_resource("codec_zenoh_network_envelope", Language::Rust, true);
+    assert_lines(
+        &code,
+        &[
+            "pub fn dispatch_by<'f, 'h, S: ::sce_forge_runtime::codec::Admission, H: ?Sized + CodecZenohNetworkEnvelopeHook<'f>, V: CodecZenohNetworkEnvelopeVisitor<'f, ::sce_forge_runtime::codec::JudgedBy<'h, S, H>>>(admission: S, cursor: &mut SceCursor<'f>, hook: &'h mut H, visitor: &mut V) -> Result<V::Out, CodecError> {",
+            "cursor.judged_by(admission, hook, |cursor, hook| Self::dispatch_with(cursor, hook, visitor))",
+        ],
+        "the envelope's Rust view",
+    );
+    let reads = code
+        .lines()
+        .filter(|l| l.trim().starts_with("let view = cursor.read_frame("))
+        .count();
+    assert_eq!(
+        reads,
+        ENVELOPE_ARMS.len() + 1,
+        "the dispatch reads an arm other than once:\n{code}"
+    );
+    // A codec read by its decode alone has neither.
+    let code = generate_resource("codec_variant_dispatch", Language::Rust, true);
+    assert!(
+        !code.contains("fn dispatch_by"),
+        "codec_variant_dispatch has a dispatch by an admission:\n{code}"
     );
 }
 

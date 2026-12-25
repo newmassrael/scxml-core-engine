@@ -856,6 +856,30 @@ impl<'a> SceCursor<'a> {
         self.end_frame(&reader).map(|()| value)
     }
 
+    /// What `read` reads from this cursor with the chains of every frame it
+    /// reads judged by `admission`, a type its caller names: the read of a
+    /// frame by an admission ([`Self::read_frame_by`]) for a read that takes
+    /// the cursor and not a reader, which a codec's dispatch is (docs/adr/0202,
+    /// amendment of 2026-12-25). The cursor carries the set `admission` states
+    /// ([`Admission::set`]) while `read` runs, whatever set it carried, and
+    /// the one it carried again after it; `read` is handed `hook` as a
+    /// [`JudgedBy`] of the admission, whose walk of each chain is the
+    /// admission's. What `read` moved the cursor past, and the entry a frame's
+    /// admission refused ([`Self::refused`]), are the cursor's after it.
+    #[inline]
+    pub fn judged_by<'h, S: Admission, H: ?Sized, T>(
+        &mut self,
+        admission: S,
+        hook: &'h mut H,
+        read: impl FnOnce(&mut Self, &mut JudgedBy<'h, S, H>) -> T,
+    ) -> T {
+        let held = self.set.replace(admission.set());
+        let mut hook = JudgedBy::of(hook);
+        let value = read(self, &mut hook);
+        self.set = held;
+        value
+    }
+
     /// A reader over the bytes from where this cursor stands, by the admission
     /// it carries, with nothing recorded: the start of the frame [`Self::read_frame`] reads. Not generic
     /// over anything a decode reads, so it is one function, out of line, for

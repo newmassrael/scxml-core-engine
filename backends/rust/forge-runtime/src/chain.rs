@@ -3537,11 +3537,12 @@ impl judging::Judging for BySet {
 }
 
 /// The hook `H` of a read whose chains are judged by the admission `S`
-/// ([`Admission`]), as a read by it shows the hook
-/// ([`crate::codec::SceCursor::read_frame_by`]): each entry and each body is
+/// ([`Admission`]), as a read by it shows the hook: each entry and each body is
 /// shown to `H` as `H` is shown it, and each chain is walked by `S`'s walk,
-/// not by one `H` names ([`ChainHook::walk`]). Only that read makes one,
-/// and its reader judges by the set `S` states.
+/// not by one `H` names ([`ChainHook::walk`]). Only a read by an admission
+/// makes one, of one frame ([`crate::codec::SceCursor::read_frame_by`]) or of
+/// what is read from a cursor ([`crate::codec::SceCursor::judged_by`]), and
+/// what it reads is judged by the set `S` states.
 pub struct JudgedBy<'h, S, H: ?Sized> {
     hook: &'h mut H,
     admission: PhantomData<S>,
@@ -7872,6 +7873,61 @@ mod tests {
                     "by the set: {frame:02x?}"
                 );
             }
+        }
+        assert!(differ > 0, "no frame is judged otherwise by the two sets");
+    }
+
+    /// [`framed`], the frame read from the cursor while `admission` judges
+    /// what is read from it ([`SceCursor::judged_by`]), and the set the
+    /// cursor carries after it.
+    fn framed_from<S: Admission>(
+        admission: S,
+        carried: &'static AdmissionSet,
+        frame: &[u8],
+    ) -> (Framed, Option<&'static AdmissionSet>) {
+        let mut hook = below_all();
+        let mut cursor = crate::codec::SceCursor::new(frame).admitting(carried);
+        let rule = rule_of(&FRAME_ANY, plain(&ADMIT));
+        let counted = cursor.judged_by(admission, &mut hook, |cursor, h| {
+            cursor.read_frame(|r| h.walk::<Walk, _, 1>(r, rule, &mut scan()))
+        });
+        (
+            (
+                counted,
+                cursor.refused().map(|(_, refused)| refused.why),
+                hook.seen,
+            ),
+            cursor.admission(),
+        )
+    }
+
+    /// docs/adr/0202, amendment of 2026-12-25: a frame read from a cursor
+    /// while an admission its caller names judges what is read from it
+    /// ([`SceCursor::judged_by`]) answers what the frame read by that
+    /// admission answers ([`SceCursor::read_frame_by`]), its refused entry the
+    /// cursor's, and the cursor then carries the set it carried before, over
+    /// every frame of one byte.
+    ///
+    /// Turns red where `judged_by` leaves the cursor its own set while it is
+    /// read from or the admission's set after it, or shows the hook otherwise.
+    #[test]
+    fn a_cursor_judged_by_an_admission_reads_as_a_frame_read_by_it() {
+        let mut differ = 0u32;
+        for byte in 0..=u8::MAX {
+            let frame = &[byte];
+            let by_document = framed(ByDocument, &READ_PAST, frame);
+            let by_set = framed(BySet(&READ_PAST), &AdmissionSet::DOCUMENT, frame);
+            differ += u32::from(by_document != by_set);
+            assert_eq!(
+                framed_from(ByDocument, &READ_PAST, frame),
+                (by_document, Some(&READ_PAST)),
+                "by the document: {frame:02x?}"
+            );
+            assert_eq!(
+                framed_from(BySet(&READ_PAST), &AdmissionSet::DOCUMENT, frame),
+                (by_set, Some(&AdmissionSet::DOCUMENT)),
+                "by the set: {frame:02x?}"
+            );
         }
         assert!(differ > 0, "no frame is judged otherwise by the two sets");
     }

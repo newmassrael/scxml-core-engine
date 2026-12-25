@@ -1658,7 +1658,9 @@ mod dispatch {
     use super::codecs::codec_zenoh_request::CodecZenohRequestView;
     use super::codecs::codec_zenoh_response::CodecZenohResponseView;
     use super::codecs::codec_zenoh_response_final::CodecZenohResponseFinalView;
-    use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
+    use sce_forge_runtime::codec::{
+        AdmissionSet, ByDocument, BySet, ChainHook, ChainSite, CodecError, EntryRefused, SceCursor,
+    };
 
     /// What the visitor was handed: an OAM frame's id, the tag and id of a
     /// frame no arm names, or the arm of any other frame.
@@ -1846,6 +1848,74 @@ mod dispatch {
         assert_eq!(
             (refusing.shown, cursor.remaining(), visitor.handed),
             (1, 4, 0)
+        );
+    }
+
+    /// What a dispatch of one frame tells: its answer, what the cursor leaves,
+    /// how many entries the hook was shown and how many frames the visitor was
+    /// handed.
+    type Told = (Result<Handed, CodecError>, usize, usize, usize);
+
+    /// `bytes` dispatched by `dispatch` with a hook that refuses the entry
+    /// whose first byte is `refuse`.
+    fn told<'f>(
+        bytes: &'f [u8],
+        refuse: Option<u8>,
+        dispatch: impl FnOnce(
+            &mut SceCursor<'f>,
+            &mut Counted,
+            &mut Named,
+        ) -> Result<Handed, CodecError>,
+    ) -> Told {
+        let mut cursor = SceCursor::new(bytes);
+        let mut hook = Counted { shown: 0, refuse };
+        let mut visitor = Named::default();
+        let answer = dispatch(&mut cursor, &mut hook, &mut visitor);
+        (answer, cursor.remaining(), hook.shown, visitor.handed)
+    }
+
+    /// docs/adr/0202, amendment of 2026-12-25. Turns red where `dispatch_by`
+    /// hands a frame to another method than `dispatch_with`, or shows the hook
+    /// its entries otherwise.
+    #[test]
+    fn a_frame_dispatched_by_an_admission_is_visited_as_one_dispatched_with_the_hook() {
+        // An OAM frame of two entries, cut short at each byte and whole; the
+        // same frame under a MID no arm names; and a response final, its MID
+        // and a request id.
+        let frames: [&[u8]; 7] = [
+            &[],
+            &[0x9f],
+            &[0x9f, 0x05],
+            &[0x9f, 0x05, 0x81],
+            &[0x9f, 0x05, 0x81, 0x02],
+            &[0x81, 0x05, 0x81, 0x02],
+            &[0x1a, 0x05],
+        ];
+        for bytes in frames {
+            for refuse in [None, Some(0x81), Some(0x02)] {
+                let with = told(bytes, refuse, |cursor, hook, visitor| {
+                    Envelope::dispatch_with(cursor, hook, visitor)
+                });
+                let document = told(bytes, refuse, |cursor, hook, visitor| {
+                    Envelope::dispatch_by(ByDocument, cursor, hook, visitor)
+                });
+                let set = told(bytes, refuse, |cursor, hook, visitor| {
+                    Envelope::dispatch_by(BySet(&AdmissionSet::DOCUMENT), cursor, hook, visitor)
+                });
+                assert_eq!(document, with, "{bytes:02x?}, refusing {refuse:02x?}");
+                assert_eq!(set, with, "{bytes:02x?}, refusing {refuse:02x?}");
+            }
+        }
+        // The two frames of entries are told apart by their answers.
+        let answer = |bytes| {
+            told(bytes, None, |cursor, hook, visitor| {
+                Envelope::dispatch_by(ByDocument, cursor, hook, visitor)
+            })
+        };
+        assert_eq!(answer(frames[4]), (Ok(Handed::Oam(5)), 0, 2, 1));
+        assert_eq!(
+            answer(frames[5]),
+            (Ok(Handed::Other { tag: 0x01, id: 5 }), 0, 2, 1)
         );
     }
 }

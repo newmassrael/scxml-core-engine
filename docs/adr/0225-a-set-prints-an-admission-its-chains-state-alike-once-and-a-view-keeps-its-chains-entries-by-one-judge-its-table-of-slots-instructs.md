@@ -858,7 +858,8 @@ for that loop.
   admission (`ChainHook::walk`'s own walk, which is the walker's, its set data). A build chooses by naming the type,
   which a `cfg` of its own may pick. The consumer's build picks `ByDocument` for its participant's reads unless the
   feature that names sets at run time is on, and `BySet` otherwise. Its discovery reads keep the hook's own walk, so
-  they instantiate the walker only for their own codecs, since it is generic over the walk and the hook.
+  they instantiate the walker only for their own codecs, since it is generic over the walk and the hook. A read by a
+  codec's dispatch names the admission by `dispatch_by` (docs/adr/0202, amendment of 2026-12-25).
 - **Why the loop is not printed.** A loop the generator prints for each site would be a second walker, written in
   the templates. Only a test would hold it equal to the runtime's, and every later change to the walk, as the eighth
   amendment made, would be made twice. The compiler's specialization of the one loop over constant inputs is the

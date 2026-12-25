@@ -2204,6 +2204,278 @@ fn main() {
     }
 }
 
+/// The arms of [`DISPATCHED`], each a codec of a header that states its tag and
+/// of a chain: by its name, the tag, and the identities its chain knows. The
+/// second reads the body of its identity by [`BODY`].
+const DISPATCHED_ARMS: [(&str, &str, &str); 2] = [
+    (
+        "codec_dispatched_first",
+        "0x01",
+        r#"<sce:known id="0x1" mandatory="false" keep="ext_one"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
+    ),
+    (
+        "codec_dispatched_second",
+        "0x02",
+        r#"<sce:known id="0x1" mandatory="true" repeat="refuse" body="zint_body"/>"#,
+    ),
+];
+
+/// The codec whose frame is the body of the arm its first byte names and
+/// nothing else, so it is read by its dispatch (docs/adr/0202).
+const DISPATCHED: &str = "codec_dispatched";
+
+/// docs/adr/0202, amendment of 2026-12-25: a frame dispatched by an admission
+/// its caller names (`dispatch_by`) is visited as one dispatched with the hook
+/// from a cursor of the set the admission states (`dispatch_with`): the answer
+/// of the arm's method or the refusal, where the cursor stands, the entry
+/// refused with its chain, what the hook was shown and how many frames the
+/// visitor was handed are one text both ways, whatever set the cursor carries,
+/// which it carries again after the read. One visitor, generic over its hook,
+/// serves both. An entry of an identity its chain does not know, not marked
+/// mandatory, is admitted by the document and refused by the set the cursor
+/// carries (`AdmissionSet::refusing_unknown`): `dispatch_with` refuses its
+/// frame from that cursor, and `dispatch_by` by the document's own set reads
+/// it. The method is handed the hook of the type a read of one frame by the
+/// same admission shows (`read_frame_by`).
+///
+/// The frames are the empty one and, for each value of the two bits of the
+/// tag, every frame of up to two entries over ten heads and three bodies, cut
+/// short where its chain or its trailer would start and whole, each read with a
+/// hook that admits every entry and with one that refuses the value 0x05.
+///
+/// Turns red where the generated `dispatch_by` reads by the cursor's set, where
+/// the runtime's `judged_by` leaves the cursor the admission's set or drops the
+/// entry a frame's admission refused, or where the visitor is handed the
+/// caller's hook itself.
+#[test]
+fn a_frame_dispatched_by_an_admission_is_visited_as_one_dispatched_with_the_hook() {
+    let mut set = documents(&[]);
+    set.push((
+        BODY.to_string(),
+        std::fs::read_to_string(resources().join(format!("{BODY}.scxml")))
+            .expect("the body's codec is a fixture of the tree"),
+    ));
+    for (name, tag, known) in DISPATCHED_ARMS {
+        let imports = if known.contains("zint_body") {
+            format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="zint_body"/>"#)
+        } else {
+            String::new()
+        };
+        set.push((name.to_string(), arm_codec(name, tag, &imports, known)));
+    }
+    let [(first, ..), (second, ..)] = DISPATCHED_ARMS;
+    set.push((
+        DISPATCHED.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{DISPATCHED}">
+  <sce:import src="{first}.scxml" kind="codec" as="{first}"/>
+  <sce:import src="{second}.scxml" kind="codec" as="{second}"/>
+  <datamodel>
+    <sce:variant tag="peek.kind">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="kind" bit="0" width="2"/>
+      </sce:peek-byte>
+      <sce:arm value="0x01" type="{first}" default="true"/>
+      <sce:arm value="0x02" type="{second}"/>
+      <sce:default type="{first}"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+        ),
+    ));
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(dir.path(), &set, true);
+    if !shared_set::rustc_present() {
+        return;
+    }
+    let printed = probe(
+        &dir.path().join("build"),
+        &codes.modules(),
+        r#"
+use ::sce_forge_runtime::codec::{
+    Admission, AdmissionSet, BodyHook, ByDocument, BySet, ChainHook, ChainSite, CodecError,
+    EntryRefused,
+};
+use codec_dispatched::{CodecDispatchedUnknownTag, CodecDispatchedView, CodecDispatchedVisitor};
+use codec_dispatched_first::CodecDispatchedFirstView;
+use codec_dispatched_second::CodecDispatchedSecondView;
+
+type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
+
+/// The document's set, refusing besides every entry of an identity its chain
+/// does not know.
+static CLOSED: AdmissionSet = AdmissionSet::DOCUMENT.refusing_unknown();
+
+/// What a hook is shown, in the order it is shown it, as text. It refuses an
+/// entry whose value, its second byte, is `refuse`.
+struct Shown {
+    items: Vec<String>,
+    refuse: Option<u8>,
+}
+
+impl Shown {
+    fn refusing(refuse: Option<u8>) -> Self {
+        Self { items: Vec::new(), refuse }
+    }
+}
+
+impl<'f> ChainHook<'f, EntryView> for Shown {
+    fn entry(&mut self, site: ChainSite, entry: &EntryView, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.items.push(format!("entry {site:?} {entry:?} {bytes:02x?}"));
+        if self.refuse.is_some_and(|refused| bytes.get(1) == Some(&refused)) {
+            Err(EntryRefused)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Shown {
+    const SHOWS: bool = true;
+
+    fn body(&mut self, site: ChainSite, id: u64, _body: &B, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.items.push(format!("body {site:?} {id:#x} {bytes:02x?}"));
+        Ok(())
+    }
+}
+
+/// A visitor that answers each view it is handed as text, and keeps how many it
+/// was handed and the type of the hook beside the last.
+#[derive(Default)]
+struct Named {
+    handed: u32,
+    hook: &'static str,
+}
+
+impl<'f, H> CodecDispatchedVisitor<'f, H> for Named {
+    type Out = String;
+
+    fn visit_codec_dispatched_first(&mut self, view: CodecDispatchedFirstView<'f>, hook: &mut H) -> String {
+        self.handed += 1;
+        self.hook = type_of(&*hook);
+        format!("first {view:?}")
+    }
+
+    fn visit_codec_dispatched_second(&mut self, view: CodecDispatchedSecondView<'f>, hook: &mut H) -> String {
+        self.handed += 1;
+        self.hook = type_of(&*hook);
+        format!("second {view:?}")
+    }
+
+    fn other(&mut self, tag: CodecDispatchedUnknownTag, view: CodecDispatchedFirstView<'f>, hook: &mut H) -> String {
+        self.handed += 1;
+        self.hook = type_of(&*hook);
+        format!("other {} {view:?}", tag.get())
+    }
+}
+
+fn type_of<T: ?Sized>(_value: &T) -> &'static str {
+    core::any::type_name::<T>()
+}
+
+/// What a dispatch of one frame tells: its answer, what the cursor leaves, the
+/// entry refused, what the hook was shown and how many views the visitor was
+/// handed.
+fn told(answer: Result<String, CodecError>, cursor: &SceCursor<'_>, shown: &Shown, visitor: &Named) -> String {
+    format!(
+        "{answer:?} left {} refused {:?} shown {:?} handed {}",
+        cursor.remaining(),
+        cursor.refused(),
+        shown.items,
+        visitor.handed,
+    )
+}
+
+/// `frame` dispatched with the hook, from a cursor that carries `set`.
+fn with(set: &'static AdmissionSet, frame: &[u8], refuse: Option<u8>) -> String {
+    let (mut shown, mut visitor) = (Shown::refusing(refuse), Named::default());
+    let mut cursor = SceCursor::new(frame).admitting(set);
+    let answer = CodecDispatchedView::dispatch_with(&mut cursor, &mut shown, &mut visitor);
+    told(answer, &cursor, &shown, &visitor)
+}
+
+/// `frame` dispatched by `admission`, from a cursor that carries `carried` and
+/// carries it again after the read.
+fn by<S: Admission>(admission: S, carried: &'static AdmissionSet, frame: &[u8], refuse: Option<u8>) -> String {
+    let (mut shown, mut visitor) = (Shown::refusing(refuse), Named::default());
+    let mut cursor = SceCursor::new(frame).admitting(carried);
+    let answer = CodecDispatchedView::dispatch_by(admission, &mut cursor, &mut shown, &mut visitor);
+    assert_eq!(cursor.admission(), Some(carried), "{frame:02x?}");
+    told(answer, &cursor, &shown, &visitor)
+}
+
+fn frames() -> Vec<Vec<u8>> {
+    let heads = [0x01u8, 0x02, 0x05, 0x11, 0x12, 0x81, 0x82, 0x85, 0x91, 0xFF];
+    let bodies = [0x05u8, 0x2A, 0x80];
+    let mut frames = vec![vec![]];
+    for kind in 0..4u8 {
+        frames.push(vec![kind]);
+        for head in heads {
+            frames.push(vec![kind, head]);
+            for body in bodies {
+                frames.push(vec![kind, head, body]);
+                frames.push(vec![kind, head, body, 0x07]);
+                for next in heads {
+                    for last in bodies {
+                        frames.push(vec![kind, head, body, next, last]);
+                        frames.push(vec![kind, head, body, next, last, 0x07]);
+                    }
+                }
+            }
+        }
+    }
+    frames
+}
+
+fn main() {
+    let (mut read, mut differ, mut told_apart) = (0u32, 0u32, 0u32);
+    let mut arms = [false; 3];
+    for frame in frames() {
+        for refuse in [None, Some(0x05)] {
+            read += 1;
+            let document = with(&AdmissionSet::DOCUMENT, &frame, refuse);
+            let closed = with(&CLOSED, &frame, refuse);
+            differ += u32::from(
+                by(ByDocument, &CLOSED, &frame, refuse) != document
+                    || by(BySet(&AdmissionSet::DOCUMENT), &CLOSED, &frame, refuse) != document
+                    || by(BySet(&CLOSED), &AdmissionSet::DOCUMENT, &frame, refuse) != closed,
+            );
+            told_apart += u32::from(
+                document.starts_with("Ok") && closed.starts_with("Err(ChainEntryRefused)"),
+            );
+            for (seen, arm) in arms.iter_mut().zip(["first", "second", "other"]) {
+                *seen |= document.starts_with(&format!("Ok(\"{arm} "));
+            }
+        }
+    }
+    println!("read {read} differ {differ} arms {arms:?} told apart {}", told_apart > 0);
+    // One frame of the first arm: the type of the hook its method is handed,
+    // and of the hook a read of the same frame by the same admission shows.
+    let frame = [0x01u8, 0x01, 0x05, 0x07];
+    let (mut shown, mut visitor) = (Shown::refusing(None), Named::default());
+    CodecDispatchedView::dispatch_by(ByDocument, &mut SceCursor::new(&frame), &mut shown, &mut visitor)
+        .expect("the frame is whole");
+    let site = SceCursor::new(&frame)
+        .read_frame_by(ByDocument, &mut shown, |reader, hook| {
+            CodecDispatchedFirstView::read_with(reader, hook);
+            type_of(&*hook)
+        })
+        .expect("the frame is whole");
+    println!("one hook type {}", visitor.hook == site && site.contains("JudgedBy"));
+}
+"#,
+    );
+    assert_eq!(
+        printed,
+        [
+            "read 14970 differ 0 arms [true, true, true] told apart true",
+            "one hook type true",
+        ],
+    );
+}
+
 /// Chains over two entry codecs that state one rule name one entry of the
 /// set's tables for it: a rule is bits of a number and a place among an
 /// entry's fields, and no part of it is the codec whose fields they are

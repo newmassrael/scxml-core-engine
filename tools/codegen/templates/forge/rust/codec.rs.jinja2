@@ -1804,8 +1804,10 @@ impl<'f> {{ struct_name }}Records<'f> {
 
 /// What a read of a frame of `{{ struct_name }}` hands the arm its tag names to
 /// (docs/adr/0202): one method per arm, handed the arm's view, read whole, and
-/// the hook each chain entry of it was shown to. What the method answers is
-/// what [`{{ struct_name }}View::dispatch_with`] answers.
+/// the hook each chain entry of it was shown to, which
+/// [`{{ struct_name }}View::dispatch_by`] shows as a `JudgedBy` of the admission
+/// it reads by. What the method answers is what
+/// [`{{ struct_name }}View::dispatch_with`] answers.
 #[allow(dead_code)]
 pub trait {{ struct_name }}Visitor<'f, H = ()> {
     /// What each method answers.
@@ -1925,6 +1927,17 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
             _ => Err(CodecError::UndeclaredEnumValue),
 {% endif %}
         }
+    }
+
+    /// [`Self::dispatch_with`] by `admission`, a type the caller names
+    /// (docs/adr/0202, amendment of 2026-12-25): the chains of the arm are
+    /// judged by the set the admission states, whatever set `cursor` carries,
+    /// and it carries its own again after the read. The arm is read with `hook`
+    /// shown as a `JudgedBy` of the admission, as `SceCursor::read_frame_by`
+    /// shows it, and the arm's method is handed the hook so shown, so what the
+    /// method reads further with it is walked by the same admission.
+    pub fn dispatch_by<'f, 'h, S: ::sce_forge_runtime::codec::Admission, H: ?Sized + {{ struct_name }}Hook<'f>, V: {{ struct_name }}Visitor<'f, ::sce_forge_runtime::codec::JudgedBy<'h, S, H>>>(admission: S, cursor: &mut SceCursor<'f>, hook: &'h mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
+        cursor.judged_by(admission, hook, |cursor, hook| Self::dispatch_with(cursor, hook, visitor))
     }
 }
 {% endif %}
