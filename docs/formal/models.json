@@ -4496,6 +4496,137 @@
           "without": "AnswerInWrite"
         }
       ]
+    },
+    {
+      "module": "WholeSession",
+      "decision": "docs/adr/0249",
+      "abstract": true,
+      "runs": []
+    },
+    {
+      "module": "SessionTables",
+      "decision": "docs/adr/0249",
+      "parts": {
+        "OneTransaction": "TRUE",
+        "SettleKnown": "TRUE",
+        "Removals": "TRUE",
+        "PlaceNew": "TRUE",
+        "OneRead": "TRUE",
+        "Versioned": "TRUE",
+        "Digest": "TRUE",
+        "RecordItem": "TRUE",
+        "PlaceInItem": "TRUE",
+        "DigestHeld": "TRUE",
+        "MachineCounts": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "WholeSession",
+      "no_progress": "a session is written when an input runs it, which nothing owes it, and what a store owes a write is a promise of EventJournal: nothing is owed to happen",
+      "runs": [
+        {
+          "config": "SessionTables.cfg",
+          "expect": "holds",
+          "states": 416751
+        },
+        {
+          "config": "SessionTables_forms.cfg",
+          "expect": "holds",
+          "states": 508273
+        },
+        {
+          "config": "SessionTables_sealed.cfg",
+          "expect": "holds",
+          "states": 122111
+        },
+        {
+          "config": "SessionTables_sealed_values.cfg",
+          "expect": "holds",
+          "states": 955431
+        },
+        {
+          "config": "SessionTables_sealed_takeover.cfg",
+          "expect": "holds",
+          "states": 558039
+        },
+        {
+          "config": "SessionTables_without_one_transaction.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "OneTransaction",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_settle_known.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "SettleKnown",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_removals.cfg",
+          "expect": "violates",
+          "invariant": "OpensUntouched",
+          "without": "Removals",
+          "promise": "kept",
+          "why": "the count of the rows, which the checkpoint holds, finds the row left behind, so the session is refused and nothing false is given; the promise does not say that a restore is answered"
+        },
+        {
+          "config": "SessionTables_without_place_new.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "PlaceNew",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_one_read.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "OneRead",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_versioned.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "Versioned",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_digest.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "Digest",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_record_item.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "RecordItem",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_place_in_item.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "PlaceInItem",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_digest_held.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "DigestHeld",
+          "promise": "broken"
+        },
+        {
+          "config": "SessionTables_without_machine_counts.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "MachineCounts",
+          "promise": "broken"
+        }
+      ]
     }
   ]
 }
