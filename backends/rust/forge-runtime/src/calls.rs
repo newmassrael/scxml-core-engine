@@ -31,10 +31,15 @@ pub(crate) enum Body {
     EntryRead,
     /// `SceReader::since`, the bytes an entry occupies.
     Since,
+    /// `close_by_rule`, the judgement of how a chain ended.
+    ChainClosed,
+    /// The one comparison `ChainAdmit::rank_held` reads a rank by, of a chain
+    /// that states one identity.
+    SoleCompared,
 }
 
 /// How many bodies [`Body`] names.
-const BODIES: usize = 6;
+const BODIES: usize = 8;
 
 std::thread_local! {
     /// The calls of each body on this thread since the last [`take`]: each

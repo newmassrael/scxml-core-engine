@@ -1258,6 +1258,44 @@ impl ChainAdmit {
         }
     }
 
+    /// The identity the chain's document states, whole, where it states one
+    /// and no other, and `None` where it states several or none: what a site
+    /// that holds its walk in place compares an entry's identity with
+    /// ([`Self::rank_held`]).
+    const fn sole(&self) -> Option<u64> {
+        if self.stated() != 1 {
+            return None;
+        }
+        match self.known {
+            Known::Dense { known, .. } => Some(if known[0] != 0 {
+                known[0].trailing_zeros() as u64
+            } else {
+                64 + known[1].trailing_zeros() as u64
+            }),
+            Known::Listed { known, .. } => Some(known[0].0),
+        }
+    }
+
+    /// [`Self::rank_of_identity`] at a site that holds its walk in place
+    /// ([`Straight`]), where this admission is a constant (docs/adr/0173,
+    /// decision 4, amendment of 2026-12-25): of a chain that states one
+    /// identity, the rank is 0 by one comparison with it, a constant too, and
+    /// no bit of the identity is looked for and none below it counted. A walk
+    /// out of line, which reads the admission it is handed, asks
+    /// [`Self::rank_of_identity`]: there the one identity would be found and
+    /// the identities counted at each entry.
+    #[inline(always)]
+    fn rank_held(&self, id: u64) -> Option<u32> {
+        match self.sole() {
+            Some(sole) => {
+                #[cfg(test)]
+                crate::calls::note(crate::calls::Body::SoleCompared);
+                (id == sole).then_some(0)
+            }
+            None => self.rank_of_identity(id),
+        }
+    }
+
     /// The rank of the identity `id` among those the chain's document states,
     /// ascending, and `None` where it states none: the place of the identity in
     /// a view's tables of the slots it keeps entries in and of the kinds its
@@ -1629,7 +1667,9 @@ impl ChainAdmit {
     /// off the admission the site's rule names, a constant where the rule is.
     /// The judgement of the straight read (docs/adr/0225, D7, amendment of
     /// 2026-12-22 and ninth amendment); a refusal is recorded by one function
-    /// out of line, on the path of a frame refused.
+    /// out of line, on the path of a frame refused. Where the walk is `held`
+    /// in place at its site, the rank is read as a constant admission's is
+    /// ([`Self::rank_held`]).
     #[inline(always)]
     fn admit_by_document(
         &self,
@@ -1637,6 +1677,7 @@ impl ChainAdmit {
         site: &'static ChainSite,
         carrier: u64,
         seen: &mut u64,
+        held: bool,
     ) -> EntryAdmitted {
         debug_assert!(
             !reader.failed(),
@@ -1647,7 +1688,11 @@ impl ChainAdmit {
             "the straight read judges for a reader that judges by the document's set"
         );
         let id = self.identity(carrier);
-        let rank = self.rank_of_identity(id);
+        let rank = if held {
+            self.rank_held(id)
+        } else {
+            self.rank_of_identity(id)
+        };
         match self.verdict(&AdmissionSet::DOCUMENT, carrier, (id, rank), seen) {
             Ok(shown) => EntryAdmitted { shown, rank },
             Err(why) => {
@@ -2105,6 +2150,11 @@ mod sealed {
 
     /// The admissions a rule holds.
     pub trait Sealed {
+        /// Whether a straight read of a chain of this admission is held in
+        /// place at its site, so that the admission is a constant of the walk:
+        /// of [`super::Straight`] alone.
+        const HELD: bool = false;
+
         /// The place of the admission in its set's table, [`super::NO_PLACES`]
         /// where it holds none: what a [`super::Rank`] it makes is of.
         fn admission_place(self) -> u16;
@@ -2157,6 +2207,8 @@ mod sealed {
         }
     }
     impl<A: Sealed> Sealed for super::Straight<A> {
+        const HELD: bool = true;
+
         #[inline(always)]
         fn admission_place(self) -> u16 {
             self.0.admission_place()
@@ -2183,12 +2235,7 @@ mod sealed {
             H: ChainHook<'f, W::Entry<'f>>,
             <Self as super::Admits>::Bodies: ChainBodiesShown<'f, H>,
         {
-            super::walk_chain_by::<W, H, <Self as super::Admits>::Walked, super::ByDocument, K>(
-                reader,
-                hook,
-                rule.walked(),
-                keep,
-            )
+            super::walk_chain_by::<W, H, Self, super::ByDocument, K>(reader, hook, rule, keep)
         }
     }
 }
@@ -2946,14 +2993,15 @@ where
 /// The decisions of a view's scan of one chain by its rule as data, made in
 /// the loop that reads its entries ([`walk_chain_with`], docs/adr/0173
 /// decision 4): whether another entry is read, whether the entry just read
-/// declares another, and how the chain ended. What they read of the chain's
-/// [`ChainTable`], how it ends, its depth and the bits of its flag, is read
-/// once, where the scan starts, into the scan's own fields, so no turn of the
-/// loop reads the table. Whether another entry is read is held in place in the
-/// loop, and its tests of how the chain ends are combined without a branch, so
-/// the loop of an instance holds no branch on the rule for the compiler to
-/// copy the loop per value of it; how the chain ended is judged once, out of
-/// line and generic over nothing. What the chain admits is the admission its
+/// declares another, and whether how the chain ended is judged. What they read
+/// of the chain's [`ChainTable`], how it ends, its depth and the bits of its
+/// flag, is read once, where the scan starts, into the scan's own fields, so no
+/// turn of the loop reads the table. Whether another entry is read is held in
+/// place in the loop, and its tests of how the chain ends are combined without
+/// a branch, so the loop of an instance holds no branch on the rule for the
+/// compiler to copy the loop per value of it; how the chain ended is judged
+/// once, out of line and generic over nothing, and only where there is anything
+/// to judge ([`Self::close`]). What the chain admits is the admission its
 /// site's rule holds ([`Admits`]), what it carries is its walk's `advance`,
 /// and its count is the instance's, kept where the entry is judged. The walker
 /// of a table's chain makes the same decisions by the same code
@@ -3021,11 +3069,30 @@ impl RuleScan {
         declared & self.another(reader)
     }
 
-    /// Judge how the chain ended, as [`read_chain_into`] does.
-    #[inline(never)]
-    pub(crate) fn close(&self, reader: &mut SceReader<'_>) {
-        close_chain(reader, self.end, self.depth, self.more);
+    /// Judge how the chain ended, as [`read_chain_into`] does, where there is
+    /// anything to judge ([`close_chain`]): the last entry read declares
+    /// another, or the chain ends with its frame at a depth. A chain whose last
+    /// entry declares none after it ended whole, and so did one that ends with
+    /// its frame and has no depth: they are answered here, with no call.
+    ///
+    /// The judgement is one function out of line that is handed three values
+    /// and not the scan (docs/adr/0173, decision 4, amendment of 2026-12-25), so
+    /// no walk keeps its scan in memory for the call it ends with.
+    #[inline(always)]
+    pub(crate) fn close(self, reader: &mut SceReader<'_>) {
+        if self.more | (self.with_frame & self.depth.is_some()) {
+            close_by_rule(reader, self.end, self.depth, self.more);
+        }
     }
+}
+
+/// [`close_chain`] of a chain whose rule is data, out of line and generic
+/// over nothing: one copy for every walk that scans by a [`RuleScan`].
+#[inline(never)]
+fn close_by_rule(reader: &mut SceReader<'_>, end: ChainEnd, depth: Option<u32>, more: bool) {
+    #[cfg(test)]
+    crate::calls::note(crate::calls::Body::ChainClosed);
+    close_chain(reader, end, depth, more);
 }
 
 /// What one site of a chain states apart from every other chain scanned by its
@@ -3135,7 +3202,8 @@ impl<A: Admits> ChainSiteRule<A> {
 
     /// [`Self::admit`] for a read by the document's own set ([`ByDocument`]),
     /// the judgement held in place ([`ChainAdmit::admit_by_document`]): the
-    /// step of the straight read.
+    /// step of the straight read, told whether that read is held in place at
+    /// the rule's site ([`Straight`]).
     #[inline(always)]
     fn admit_by_document(
         &self,
@@ -3149,7 +3217,8 @@ impl<A: Admits> ChainSiteRule<A> {
                 rank: None,
             };
         };
-        self.ranked(admission.admit_by_document(reader, self.site, carrier, seen))
+        let held = <A as sealed::Sealed>::HELD;
+        self.ranked(admission.admit_by_document(reader, self.site, carrier, seen, held))
     }
 
     /// What the site's admission answered of an entry, `admitted`, its rank
@@ -3161,9 +3230,10 @@ impl<A: Admits> ChainSiteRule<A> {
             // SAFETY: a rank `ChainAdmit::admit` or
             // `ChainAdmit::admit_by_document` answers is the rank of a known
             // identity among those the admission states, the count of the
-            // known identities before it (`ChainAdmit::rank_of_identity`), so
-            // below their count, and the admission is the one at the place
-            // `self.admit` names.
+            // known identities before it (`ChainAdmit::rank_of_identity`), 0
+            // where it states one (`ChainAdmit::rank_held`), so below their
+            // count, and the admission is the one at the place `self.admit`
+            // names.
             rank: admitted
                 .rank
                 .map(|rank| unsafe { Rank::stated_at(self.admit.admission_place(), rank) }),
@@ -4363,6 +4433,10 @@ mod tests {
             RULED.reading(2, 1),
             RULED.reading(4, 1),
             RULED.reading(5, 1),
+            SOLE_ONCE,
+            SOLE_OFF,
+            SOLE_WHOLE,
+            SOLE_LISTED,
         ];
         const PLACES: &'static [u8] =
             &places_of::<12>(&[&KEPT_ONE_TWO, &NOTED_FIVE_TWO, &KEPT_ONE, &KEPT_TWO_FIRST]);
@@ -7518,6 +7592,207 @@ mod tests {
         assert!(
             judged.0 > 0 && judged.1 > 0,
             "no frame was read by the document's set where the walker judged an entry: {judged:?}"
+        );
+    }
+
+    /// The chain that knows identity 1 alone, a second entry of it refused,
+    /// its body read as a target ([`Bodies`]).
+    const SOLE_ONCE: ChainAdmit =
+        ChainAdmit::new(&[(1, Repeat::Refuse)], Span::range(2, 3), Span::range(4, 1))
+            .ruled(RULES)
+            .reading(0, 1);
+
+    /// [`SOLE_ONCE`] in a build that leaves its identity out.
+    const SOLE_OFF: ChainAdmit = SOLE_ONCE.lacking(&[1]);
+
+    /// The chain that knows one identity alone, marked mandatory, which is the
+    /// head whole but for the flag and lies above 64, so it is held in the
+    /// second word of the identities; its body is read as a target.
+    const SOLE_WHOLE: ChainAdmit = ChainAdmit::new(
+        &[(0x55, Repeat::Last)],
+        Span::range(0, 7),
+        Span::range(4, 1),
+    )
+    .ruled(RULES)
+    .reading(0, 1);
+
+    /// [`SOLE_WHOLE`] whose identity is the whole head, the high bit with it,
+    /// so the identities are held listed.
+    const SOLE_LISTED: ChainAdmit = ChainAdmit::new(
+        &[(0x55, Repeat::Last)],
+        Span::range(0, 8),
+        Span::range(4, 1),
+    )
+    .ruled(RULES)
+    .reading(0, 1);
+
+    /// Hold the reads of `bytes` by every chain that states one identity, in
+    /// each form an admission holds its identities in and at each end, its body
+    /// read and kept, read and not kept, and read by none
+    /// ([`held_by_document`]).
+    fn held_by_every_sole_identity(bytes: &[u8], judged: &mut (u32, u32)) {
+        let once = reading::<Bodies>(&SOLE_ONCE);
+        held_by_document(&FLAG_ANY, once, bytes, judged);
+        held_by_document(&FRAME_AT_2, once, bytes, judged);
+        held_by_document(&FLAG_AT_4, reading::<Bodies>(&SOLE_WHOLE), bytes, judged);
+        held_by_document(&FRAME_ANY, reading::<Bodies>(&SOLE_LISTED), bytes, judged);
+        held_by_document(&FLAG_ANY, reading::<Bodies>(&SOLE_OFF), bytes, judged);
+        held_by_document(&FLAG_ANY, plain(&ONLY_THREE), bytes, judged);
+    }
+
+    /// docs/adr/0173, decision 4, amendment of 2026-12-25: a chain that states
+    /// one identity, read by the document's own set at a site held in place,
+    /// answers what the walker answers of every frame: the count, the verdict,
+    /// the refusal and its entry, what is left, the entries the hook is shown
+    /// and the body kept as its view. Every frame of up to two bytes is read,
+    /// which holds every head and a body of every form of a target, whole,
+    /// short and refused; and every frame of three and of four bytes drawn from
+    /// ten: the bodies, the one identity with and without its flag, in a head
+    /// of a body and of none, an unknown entry marked mandatory and one that is
+    /// not, and a reserved value, so an entry is followed by a byte that is no
+    /// entry of it, by a repeat of it and by each other entry.
+    ///
+    /// Turns red where `ChainAdmit::sole` answers another identity than the
+    /// one stated, where `ChainAdmit::rank_held` answers a rank of an entry
+    /// that is not of it, or where `RuleScan::close` leaves a chain unjudged
+    /// that its walker judges.
+    #[test]
+    fn a_chain_of_one_identity_read_in_place_answers_what_the_walker_answers() {
+        let mut judged = (0u32, 0u32);
+        let mut buffer = [0u8; 4];
+        for len in 0..=2usize {
+            for n in 0..1usize << (8 * len) {
+                for (at, byte) in buffer[..len].iter_mut().enumerate() {
+                    *byte = (n >> (8 * at)) as u8;
+                }
+                held_by_every_sole_identity(&buffer[..len], &mut judged);
+            }
+        }
+        const DRAWN: [u8; 10] = [0x00, 0x02, 0x03, 0x04, 0x05, 0x85, 0x1C, 0x55, 0xD5, 0x65];
+        for len in 3..=4u32 {
+            for n in 0..DRAWN.len().pow(len) {
+                let mut rest = n;
+                for byte in &mut buffer[..len as usize] {
+                    *byte = DRAWN[rest % DRAWN.len()];
+                    rest /= DRAWN.len();
+                }
+                held_by_every_sole_identity(&buffer[..len as usize], &mut judged);
+            }
+        }
+        assert!(
+            judged.0 > 0 && judged.1 > 0,
+            "no frame was read by the document's set where the walker judged an entry: {judged:?}"
+        );
+    }
+
+    /// docs/adr/0173, decision 4, amendment of 2026-12-25: the rank a site held
+    /// in place reads is the rank the admission states, of every admission
+    /// here and every identity a head holds, and one past them.
+    ///
+    /// Turns red where `ChainAdmit::sole` reads the identity from the wrong
+    /// word or list, or answers one of several.
+    #[test]
+    fn the_rank_a_site_held_in_place_reads_is_the_rank_the_admission_states() {
+        for admit in Tables::ADMITS {
+            assert_eq!(admit.sole().is_some(), admit.stated() == 1, "{admit:?}");
+            for id in 0..=0x100 {
+                assert_eq!(admit.rank_held(id), admit.rank(id), "{admit:?}, {id:#x}");
+            }
+        }
+    }
+
+    /// docs/adr/0173, decision 4, amendment of 2026-12-25: what a chain of one
+    /// entry of the one identity its document states costs in calls and asks,
+    /// by the walker, by the straight read out of line and by the one held in
+    /// place: the walker calls the judgement of the entry, neither straight
+    /// read does, and the one in place alone reads the rank by one comparison;
+    /// each calls the body step once, asks the entry's bytes once, and closes
+    /// the chain with no call. A count of calls and of asks, not of
+    /// instructions (`crate::calls`).
+    ///
+    /// Turns red where a site held in place walks by the admission every site
+    /// shares and not by its own (`Straight`), or where a straight read out of
+    /// line is taken for one in place.
+    #[test]
+    fn a_chain_of_one_identity_makes_this_many_calls() {
+        use crate::calls::{take, Body};
+        let walked = |in_place: bool, by_document: bool| {
+            let _ = take();
+            let mut target = Maybe::none();
+            let mut hook = below_all();
+            let mut r = SceReader::new(&[0x05, 0x02]).admitting(ByDocument.set());
+            let admit = reading::<Bodies>(&SOLE_ONCE);
+            let count = match (in_place, by_document) {
+                (false, false) => walked_by(&mut hook, &mut r, (&FLAG_ANY, admit), &mut target),
+                (false, true) => walked_by(
+                    &mut JudgedBy::<ByDocument, _>::of(&mut hook),
+                    &mut r,
+                    (&FLAG_ANY, admit),
+                    &mut target,
+                ),
+                (true, false) => walked_by(
+                    &mut hook,
+                    &mut r,
+                    (&FLAG_ANY, Straight::of(admit)),
+                    &mut target,
+                ),
+                (true, true) => walked_by(
+                    &mut JudgedBy::<ByDocument, _>::of(&mut hook),
+                    &mut r,
+                    (&FLAG_ANY, Straight::of(admit)),
+                    &mut target,
+                ),
+            };
+            assert_eq!((count, r.verdict()), (1, Ok(())));
+            let calls = take();
+            [
+                Body::AdmitJudged,
+                Body::SoleCompared,
+                Body::EntryJudged,
+                Body::Since,
+                Body::ChainClosed,
+            ]
+            .map(|body| calls.of(body))
+        };
+        assert_eq!(walked(false, false), [1, 0, 1, 1, 0], "the walker");
+        assert_eq!(walked(true, false), [1, 0, 1, 1, 0], "the walker, in place");
+        assert_eq!(
+            walked(false, true),
+            [0, 0, 1, 1, 0],
+            "straight, out of line"
+        );
+        assert_eq!(walked(true, true), [0, 1, 1, 1, 0], "straight, in place");
+    }
+
+    /// docs/adr/0173, decision 4, amendment of 2026-12-25: how a chain ended is
+    /// judged by a call only where there is anything to judge: the last entry
+    /// read declares another, or the chain ends with its frame at a depth.
+    ///
+    /// Turns red where `RuleScan::close` calls the judgement of a chain that
+    /// ended whole, or answers one with no call that is refused.
+    #[test]
+    fn how_a_chain_ended_is_judged_by_a_call_only_where_it_may_be_refused() {
+        use crate::calls::{take, Body};
+        let closed = |scan_table: &'static ChainScanTable, bytes: &'static [u8]| {
+            let _ = take();
+            let (count, verdict, _) = scan_by(scan_table, bytes, &mut ());
+            (count, verdict, take().of(Body::ChainClosed))
+        };
+        assert_eq!(closed(&FLAG_ANY, &[0x04]), (1, Ok(()), 0));
+        assert_eq!(closed(&FLAG_AT_4, &[0x84, 0x04, 0x04]), (2, Ok(()), 0));
+        assert_eq!(closed(&FRAME_ANY, &[0x04, 0x04]), (2, Ok(()), 0));
+        assert_eq!(closed(&FRAME_AT_2, &[0x04, 0x04]), (2, Ok(()), 1));
+        assert_eq!(
+            closed(&FRAME_AT_2, &[0x04, 0x04, 0x04]),
+            (2, Err(CodecError::TooManyElements), 1)
+        );
+        assert_eq!(
+            closed(&FLAG_ANY, &[0x84]),
+            (1, Err(CodecError::NeedMoreBytes), 1)
+        );
+        assert_eq!(
+            closed(&FLAG_AT_4, &[0x84, 0x84, 0x84, 0x84, 0x04]),
+            (4, Err(CodecError::TooManyElements), 1)
         );
     }
 

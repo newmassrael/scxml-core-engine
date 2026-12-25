@@ -839,7 +839,9 @@ for that loop.
   read at the judgement of an entry. For the document's set, the entry is judged in place by
   `ChainAdmit::admit_by_document`, the steps of `admit_judged` with the set the constant `AdmissionSet::DOCUMENT`. The
   admission is read off the site's rule, so its identities, mark, reserved range and repeats are constants where the
-  rule is, the rank of a known identity a count of the bits of a constant, and no call is made to judge an entry.
+  rule is, the rank of a known identity a count of the bits of a constant, and no call is made to judge an entry. At a
+  site held in place whose chain states one identity, the rank is one comparison (ADR 0173, decision 4, amendment of
+  2026-12-25).
 - **The admission of a read is a type (amended 2026-12-23).** The caller of a read names it:
   `SceCursor::read_frame_by(admission, hook, read)` with `ByDocument`, a unit type that holds no set, or
   `BySet(&set)`, a set named at run time. Both implement the sealed `Admission`. The read sets its reader's set to the

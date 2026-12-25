@@ -177,6 +177,71 @@ K>(reader, rule, hook, scan, judge)` and `walk_chain::<W, C, H, K>(reader, hook,
 Option<&mut dyn Judge<W::Entry<'f>>>`, `None` where nothing is judged. The admission stays a type, for the reason
 above. An instance is one per entry walk, hook and admission.
 
+Amended 2026-12-25, at a consumer's request. Three of its codecs each hold a chain whose document knows one entry, a
+part of the message that may be left out. The consumer counted 525 instructions on x86-64 for one such message, at the
+runtime it was built with: 206 in `walk_chain_with`, 103 in the judgement of the entry, 95 in the step that reads its
+body, 60 in `cold::read_u8` and 61 in `memcpy`. It asked that a first head which is that entry's constant, with the
+flag that says another follows clear, be answered at once, and that every other head go to the walker, with the same
+answers.
+
+- **It is one more use of the straight read, and no second path beside the walker.** At a site its build declares hot,
+  a read by the document's own set holds the loop in place with the chain's rule a constant (ADR 0225, D7, ninth
+  amendment). The case asked for is that loop's first turn, and every other head is its later turns, so the answers are
+  the walker's by one text. A test of the head before the loop would need the entry's first byte apart from the read of
+  the entry, which an entry codec does not state (its identifier is a field at a place, not a byte of the frame), and
+  would be a second text to hold equal to the first.
+- **The property is that the document states one identity**, whatever the codec, the body or the keep. In such a chain
+  an entry after the first is a repeat or one the chain does not know, so the frame of one entry is the ordinary frame,
+  and its rank is known once its identity is. In a chain of several identities the rank says which entry it is, the
+  place of its slot and of its body's codec, so it has to be found. That chain is read in place at a hot site as well
+  and gains nothing further here.
+- **The rank is one comparison.** At a site held in place, `ChainAdmit::rank_held` compares the identity with the one
+  the document states (`ChainAdmit::sole`), both constants of the site, where it shifted and tested a word of bits and
+  counted those below. A chain of several identities reads its rank as before. A walk out of line reads the admission
+  it is handed and asks `rank_of_identity` as before: there the one identity would have to be found at each entry. The
+  site is told by its type (`Straight`), so nothing is chosen at run time.
+- **How a chain ended is judged by a call only where it may be refused.** `RuleScan::close` calls the judgement where
+  the last entry read declares another, or where the chain ends with its frame at a depth, and answers every other
+  chain with no call: those are the cases in which `close_chain` can refuse. The judgement is handed three values and
+  not the scan, so no walk keeps its scan in memory for that call. This is every walk's, one of a table's chain among
+  them, not a site's of one identity alone.
+- **What a consumer states to get it.** Its build names the codec among its hot roots (`InlineDecode::Codecs`), and its
+  read names the document's own set as a type (`ByDocument`). Both exist, and there is no new option. A codec it leaves
+  cold, and a read by `BySet`, by an observer or by a hook that names no admission, is walked by the walker, one
+  instance for its sites as before. A cold site does not get the comparison in place of its walk: every cold unit would
+  hold it, and a cold codec is one its build asked to keep small.
+- **What it costs.** A hot site holds the loop in place, one copy for each chain the hot codecs read, which is the cost
+  of the ninth amendment and not of this one. Neither the bytes of such a site, nor what the close's test adds to each
+  walk, nor the instructions of the read as it is now have been measured. `scripts/codec_frame_probe.sh` reads one chain
+  of one identity three ways, by the walker, by the straight read out of line and by the one in place
+  (`sce_codec_frame_sole_*_decode`), and prints the bytes of each. The figures are recorded here when they are taken,
+  on it and on the consumer's images.
+- **What the other two counts are.** The runtime the consumer counted at lacks ADR 0227's amendment of 2026-12-22, by
+  which a view that keeps an entry is read where its place stands; before it, such a view was built apart and copied
+  whole, as one its set reads by a table or by a body it shares still is. Read from the code, that copy is the
+  `memcpy`, and it is every such view's and not a chain's of one identity.
+  `cold::read_u8` is decision 3's read of a field in a codec off the hot path: naming the codec hot takes it out of that
+  codec's own reads, and not out of its body's codec, which the bodies of the set read as its own build form has it.
+- **What is not decided.** The request is of Rust's read. The write of a chain asks no rank and judges no admission, so
+  the comparison has no place there. The other backends judge each entry by a loop over the identities the chain knows,
+  in one function of their runtimes, and have neither a hot list nor a read whose set is a type, so they have no site
+  this form could stand at. They are left as they are, and whether they carry a like cost has not been counted.
+- **Tests.**
+  - `a_chain_of_one_identity_read_in_place_answers_what_the_walker_answers` (the runtime). It reads every frame of up to
+    two bytes, which is every head with every body of one byte, and every frame of three and four bytes drawn from ten,
+    by chains that state one identity in each form an admission holds it in, at both ends, with a depth and without. By
+    the document's set, in place and out of line, and by four sets named at run time, each read answers the walker's
+    count, verdict, refused entry, bytes left, entries shown and body kept.
+  - `the_rank_a_site_held_in_place_reads_is_the_rank_the_admission_states`,
+    `a_chain_of_one_identity_makes_this_many_calls` and
+    `how_a_chain_ended_is_judged_by_a_call_only_where_it_may_be_refused` (the runtime) hold the comparison to the rank,
+    the read in place to one call of the body step and none of the judgement or the close, and the close to its cases.
+  - `a_chain_of_one_identity_read_straight_answers_what_its_walker_answers` (the generator) generates three codecs of
+    one identity, hot and cold, and reads 21,618 frames by each: the view, the verdict, the refused entry and every call
+    of a hook that is shown each entry and each body are the same by a cursor, by `ByDocument` and by `BySet`.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ### 5. The document says which entries a chain admits, and the walk judges it (SR5)
 
 A `<sce:tlv-chain>` may state its admission: `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`,

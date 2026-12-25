@@ -1986,6 +1986,224 @@ fn main() {
     }
 }
 
+/// The chains of a set each of which states one identity: the first keeps the
+/// body of it, which [`BODY`] reads; the second marks its identity mandatory
+/// (0x11 on the wire), reads the body and refuses a second entry of it; the
+/// third keeps the entry and reads no body. Each by its codec's name and what
+/// it knows, the alias `zint_body` its document's name for [`BODY`].
+const SOLE: [(&str, &str); 3] = [
+    (
+        "codec_sole_keeps_body",
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="kept_one"/>"#,
+    ),
+    (
+        "codec_sole_marked",
+        r#"<sce:known id="0x1" mandatory="true" repeat="refuse" body="zint_body"/>"#,
+    ),
+    (
+        "codec_sole_keeps_entry",
+        r#"<sce:known id="0x1" mandatory="false" keep="ext_one"/>"#,
+    ),
+];
+
+/// docs/adr/0173, decision 4, amendment of 2026-12-25: a chain whose document
+/// states one identity, read by the document's own set, answers what its walker
+/// answers, whether its build declares its codec hot, so the read is held in
+/// place and reads the rank by one comparison, or not. Each of the three
+/// chains of [`SOLE`] is read by a cursor of the document's set, by that set
+/// as a type (`ByDocument`) and by it named at run time (`BySet`), with a hook
+/// that is shown every entry and every body: one view, one verdict, one
+/// refused entry with its chain, and one run of the hook's calls, every way.
+/// The frames are the empty one, the kind byte with nothing after it, with
+/// every head alone, with every head of the identities the chains know and
+/// every byte of a body, with every other head and four bytes of a body, each
+/// of these again with one byte more, a trailer or the head of another entry,
+/// and frames of two entries.
+///
+/// Turns red where the runtime's `ChainAdmit::sole` answers another identity
+/// than the one the document states, where `ChainAdmit::rank_held` answers a
+/// rank of another entry, where `RuleScan::close` leaves a chain unjudged that
+/// its frame cuts short, or where the generator prints `Straight` for a site
+/// no build declares hot or leaves it out of a hot one.
+#[test]
+fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
+    let mut set = documents(&[]);
+    set.push((
+        BODY.to_string(),
+        std::fs::read_to_string(resources().join(format!("{BODY}.scxml")))
+            .expect("the body's codec is a fixture of the tree"),
+    ));
+    for (name, known) in SOLE {
+        let imports = if known.contains("zint_body") {
+            format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="zint_body"/>"#)
+        } else {
+            String::new()
+        };
+        set.push((
+            name.to_string(),
+            chain_codec_importing(name, &imports, known),
+        ));
+    }
+    for hot in [true, false] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let codes = shared_set::generated_with(dir.path(), &set, |sites| {
+            let roots: Vec<&str> = if hot {
+                SOLE.iter().map(|(name, _)| *name).collect()
+            } else {
+                Vec::new()
+            };
+            let lists = sites
+                .hot_codecs(roots)
+                .unwrap_or_else(|e| panic!("the chains are codecs of the set: {e:?}"));
+            ForgeCompileOptions {
+                views: true,
+                inline_decode: InlineDecode::Codecs(lists),
+                body_reads: sites,
+                cold_codecs: ColdCodecs::Printed,
+                ..ForgeCompileOptions::default()
+            }
+        });
+        for (name, _) in SOLE {
+            let code = shared_set::flat(codes.code(name));
+            assert_eq!(
+                code.contains("::sce_forge_runtime::codec::Straight::of("),
+                hot,
+                "hot {hot}: {name}:\n{code}"
+            );
+        }
+        if !shared_set::rustc_present() {
+            continue;
+        }
+        let printed = probe(
+            &dir.path().join("build"),
+            &codes.modules(),
+            r#"
+use ::sce_forge_runtime::codec::{
+    AdmissionSet, BodyHook, ByDocument, BySet, ChainHook, ChainSite, EntryRefused,
+};
+
+type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
+
+/// What a hook is shown, in the order it is shown it: each entry and each
+/// body, with its chain and its bytes, as text.
+struct Shown(Vec<String>);
+
+impl<'f> ChainHook<'f, EntryView> for Shown {
+    fn entry(&mut self, site: ChainSite, entry: &EntryView, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.0.push(format!("entry {site:?} {entry:?} {bytes:02x?}"));
+        Ok(())
+    }
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Shown {
+    const SHOWS: bool = true;
+
+    fn body(&mut self, site: ChainSite, id: u64, _body: &B, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.0.push(format!("body {site:?} {id:#x} {} {bytes:02x?}", core::any::type_name::<B>()));
+        Ok(())
+    }
+}
+
+/// The function `$name` that reads a frame as the view `$view` of the module
+/// `$module`: what a cursor of the document's set answers, what the set as a
+/// type answers and what the set named at run time answers, each the verdict,
+/// the view, the refused entry and what the hook was shown.
+macro_rules! reads {
+    ($name:ident, $module:ident, $view:ident) => {
+        fn $name(frame: &[u8]) -> [String; 3] {
+            let by_cursor = {
+                let (mut view, mut shown) = ($module::$view::new(), Shown(Vec::new()));
+                let mut cursor = SceCursor::new(frame);
+                let read = $module::$view::decode_with(&mut cursor, &mut view, &mut shown);
+                format!("{read:?} {view:?} {:?} {:?}", cursor.refused(), shown.0)
+            };
+            let straight = {
+                let (mut view, mut shown) = ($module::$view::new(), Shown(Vec::new()));
+                let mut cursor = SceCursor::new(frame);
+                let read = cursor.read_frame_by(ByDocument, &mut shown, |reader, hook| {
+                    $module::$view::read_into_with(reader, &mut view, hook)
+                });
+                format!("{read:?} {view:?} {:?} {:?}", cursor.refused(), shown.0)
+            };
+            let walked = {
+                let (mut view, mut shown) = ($module::$view::new(), Shown(Vec::new()));
+                let mut cursor = SceCursor::new(frame);
+                let read = cursor.read_frame_by(BySet(&AdmissionSet::DOCUMENT), &mut shown, |reader, hook| {
+                    $module::$view::read_into_with(reader, &mut view, hook)
+                });
+                format!("{read:?} {view:?} {:?} {:?}", cursor.refused(), shown.0)
+            };
+            [by_cursor, straight, walked]
+        }
+    };
+}
+
+reads!(keeps_body, codec_sole_keeps_body, CodecSoleKeepsBodyView);
+reads!(marked, codec_sole_marked, CodecSoleMarkedView);
+reads!(keeps_entry, codec_sole_keeps_entry, CodecSoleKeepsEntryView);
+
+fn frames() -> Vec<Vec<u8>> {
+    let more = [0x00u8, 0x01, 0x11, 0x81, 0x91, 0x02, 0x12, 0xFF];
+    let mut frames = vec![vec![], vec![0x00u8]];
+    for head in 0..=255u8 {
+        frames.push(vec![0x00, head]);
+        let known = matches!(head & 0x7F, 0x01 | 0x11);
+        for value in 0..=255u8 {
+            if !known && !matches!(value, 0x00 | 0x2A | 0x80 | 0xFF) {
+                continue;
+            }
+            frames.push(vec![0x00, head, value]);
+            for byte in more {
+                frames.push(vec![0x00, head, value, byte]);
+            }
+        }
+        for first in [0x81u8, 0x91, 0x82] {
+            for value in [0x05u8, 0x80] {
+                frames.push(vec![0x00, first, 0x05, head, value]);
+                frames.push(vec![0x00, first, 0x05, head, value, 0x07]);
+            }
+        }
+    }
+    frames
+}
+
+fn main() {
+    let frames = frames();
+    let codecs: [(&str, fn(&[u8]) -> [String; 3]); 3] = [
+        ("keeps_body", keeps_body),
+        ("marked", marked),
+        ("keeps_entry", keeps_entry),
+    ];
+    for (name, reads) in codecs {
+        let (mut differ, mut whole, mut refused, mut shown) = (0u32, 0u32, 0u32, 0u32);
+        for frame in &frames {
+            let [by_cursor, straight, walked] = reads(frame);
+            differ += u32::from(straight != by_cursor || walked != by_cursor);
+            whole += u32::from(by_cursor.starts_with("Ok"));
+            refused += u32::from(by_cursor.starts_with("Err(ChainEntryRefused)"));
+            shown += u32::from(by_cursor.contains("entry ChainSite"));
+        }
+        println!(
+            "{name} frames {} differ {differ} whole {} refused {} shown {}",
+            frames.len(),
+            whole > 0,
+            refused > 0,
+            shown > 0,
+        );
+    }
+}
+"#,
+        );
+        let said =
+            |name: &str| format!("{name} frames 21618 differ 0 whole true refused true shown true");
+        assert_eq!(
+            printed,
+            [said("keeps_body"), said("marked"), said("keeps_entry")],
+            "hot {hot}"
+        );
+    }
+}
+
 /// Chains over two entry codecs that state one rule name one entry of the
 /// set's tables for it: a rule is bits of a number and a place among an
 /// entry's fields, and no part of it is the codec whose fields they are
