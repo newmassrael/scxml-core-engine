@@ -19,6 +19,12 @@ import com.sce.forge.runtime.SceText
  * who reads it chooses its width — a 64-bit value never passes through a
  * `Double`.
  *
+ * A text is read to a stated depth ([MAX_DEPTH]), judged as each container
+ * opens, so no caller has to scan a text before it hands it over: the reader
+ * descends by recursion, and so does the writing of the value it answers, and
+ * neither goes deeper than the reader went (docs/adr/0087, "Amendment
+ * (2026-12-25)").
+ *
  * ⚠ Hand-written rather than a JSON library's: this module has no JSON
  * dependency, and taking one for two small readers would put it on every
  * Android app that links the runtime.
@@ -27,6 +33,18 @@ import com.sce.forge.runtime.SceText
  */
 object Json {
 
+    /**
+     * The most containers a JSON text nests that any runtime reads: an object or
+     * an array that would stand in this many others is refused as it opens
+     * ([Error.TooDeep]). RFC 8259 (section 9) lets a reader set the limit.
+     *
+     * One number on every runtime, since a state one saves another reads and a
+     * delivery one refuses every other refuses: `sce_rust_runtime::json::MAX_DEPTH`,
+     * which says why it is this one. The shared cases at the bound and one past
+     * it (tests/json_text/payload_refusal.json) hold this runtime to it.
+     */
+    const val MAX_DEPTH: Int = 64
+
     /** Why a text is not one JSON value. */
     sealed class Error(message: String) : Exception(message) {
         /** The text breaks the grammar; the sentence says where. */
@@ -34,6 +52,10 @@ object Json {
 
         /** One value is followed by more text. */
         class Trailing : Error("more than one JSON value")
+
+        /** The text opens a container that stands in [bound] others, the most the reader descends. */
+        class TooDeep(val bound: Int) :
+            Error("nested deeper than the $bound levels a JSON text is read to")
     }
 
     /** A number kept in the spelling it was written in, so no width is lost. */
@@ -52,13 +74,54 @@ object Json {
     /** [text] with the whitespace RFC 8259 has trimmed from both ends, and no other. */
     fun trimWhitespace(text: String): String = text.trim { isWhitespace(it) }
 
-    /** Read [text] as exactly one JSON value, surrounding whitespace aside. */
-    fun parse(text: String): Any? {
-        val reader = Reader(text)
+    /**
+     * Read [text] as exactly one JSON value, surrounding whitespace aside, of at
+     * most [MAX_DEPTH] containers one inside another.
+     */
+    fun parse(text: String): Any? = parseAround(text, 0)
+
+    /**
+     * [parse] for a text that holds, [above] containers below its root, a value
+     * another text held at its own root: a trace holds the data of a delivery
+     * three below. It is read to [MAX_DEPTH] and [above] more, so a value read
+     * where it stood is read where it was put.
+     */
+    fun parseAround(text: String, above: Int): Any? = read(text, MAX_DEPTH + above)
+
+    /**
+     * [parse] for the text this machine's own script engine has just written of a
+     * value it holds: read as deep as the engine wrote it. The value stands in
+     * this process already, and no sender chose how deep.
+     */
+    internal fun parseHeld(text: String): Any? = read(text, Int.MAX_VALUE)
+
+    private fun read(text: String, bound: Int): Any? {
+        val reader = Reader(text, bound)
         val value = reader.readValue()
         reader.skipWhitespace()
         if (!reader.atEnd()) throw Error.Trailing()
         return value
+    }
+
+    /**
+     * Whether [text] opens a container past the [MAX_DEPTH] any runtime reads,
+     * decided over its brackets alone: what a script engine asks of a delivery's
+     * data before it hands the text to a JSON reader of its own, which holds no
+     * bound of ours and may hold none at all. A text that does is read by no
+     * runtime as JSON, so an untyped machine takes it as the text it is, the
+     * reading of data that is neither XML nor JSON.
+     */
+    fun nestsTooDeep(text: String): Boolean =
+        text.count { it == '[' || it == '{' } > MAX_DEPTH && EventPayload.scanTooDeep(text, MAX_DEPTH, 0) != null
+
+    /**
+     * How many containers [value] nests: 0 for a value that is none, 1 for an
+     * object or an array that holds none, and one more for each inside another.
+     */
+    internal fun depth(value: Any?): Int = when (value) {
+        is List<*> -> 1 + (value.maxOfOrNull { depth(it) } ?: 0)
+        is Map<*, *> -> 1 + (value.values.maxOfOrNull { depth(it) } ?: 0)
+        else -> 0
     }
 
     /**
@@ -274,8 +337,11 @@ object Json {
      * payload may carry fields a document's schema does not name, and a nested
      * one still has to be walked past to reach the fields that follow.
      */
-    private class Reader(private val text: String) {
+    private class Reader(private val text: String, private val bound: Int) {
         private var at = 0
+
+        /** The containers the reader stands in, at most [bound]. */
+        private var level = 0
 
         fun atEnd(): Boolean = at >= text.length
 
@@ -295,8 +361,8 @@ object Json {
             skipWhitespace()
             if (atEnd()) malformed("it ends where a value was expected")
             return when (val c = text[at]) {
-                '{' -> readObject()
-                '[' -> readArray()
+                '{' -> within { readObject() }
+                '[' -> within { readArray() }
                 '"' -> readString()
                 't' -> readKeyword("true", true)
                 'f' -> readKeyword("false", false)
@@ -304,6 +370,18 @@ object Json {
                 else ->
                     if (c == '-' || c in '0'..'9') readNumber() else malformed("unexpected '$c'")
             }
+        }
+
+        /**
+         * The container the reader stands before, read by [read]: refused where it
+         * would stand in more than [bound] others, before anything of it is read.
+         */
+        private inline fun <T> within(read: () -> T): T {
+            if (level >= bound) throw Error.TooDeep(bound)
+            level++
+            val value = read()
+            level--
+            return value
         }
 
         private fun readObject(): Map<String, Any?> {

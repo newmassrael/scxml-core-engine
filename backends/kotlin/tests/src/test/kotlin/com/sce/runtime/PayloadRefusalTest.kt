@@ -165,6 +165,52 @@ class PayloadRefusalTest {
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
 
+    /**
+     * A text of nothing but opening brackets is refused as data, through a
+     * delivery, its defaults, a lift handed a depth past the reader's, the reader
+     * itself and a saved state, on a quarter of the stack a thread of the JVM has
+     * unless it is told another. Red, by a `StackOverflowError` no caller of a
+     * delivery catches, if the reader descends without its bound; red by its
+     * answer if `decode` leaves the scan out.
+     */
+    @Test
+    fun `a delivery of brackets is refused as data and spends no stack`() {
+        val smallStack = 256L * 1024
+        var failure: Throwable? = null
+        val asked = Thread(null, {
+            try {
+                for ((opened, token) in listOf("[" to "/0", "{\"a\":" to "/a")) {
+                    val text = opened.repeat(200_000)
+                    val expected = Triple(
+                        EventPayload.RefusalCode.TOO_DEEP, token.repeat(Json.MAX_DEPTH), Json.MAX_DEPTH.toLong(),
+                    )
+                    for (ask in listOf(
+                        { EventPayload.decode(text) },
+                        { EventPayload.decode(text, "{\"w\":7}") },
+                        { EventPayload.lift(text, 1_000_000, 256, null) },
+                    )) {
+                        val refusal = assertFailsWith<EventPayload.Refusal> { ask() }
+                        assertEquals(expected, Triple(refusal.code, refusal.pointer, refusal.bound))
+                    }
+                    assertFailsWith<Json.Error.TooDeep> { Json.parse(text) }
+                    assertTrue(Json.nestsTooDeep(text))
+                    assertEquals(
+                        "the saved state is nested deeper than the 64 levels a JSON text is read to",
+                        assertFailsWith<StateRefusal> { SavedState.fromJson(text) }.message,
+                    )
+                }
+                val deepest = "[".repeat(Json.MAX_DEPTH) + "]".repeat(Json.MAX_DEPTH)
+                assertEquals(deepest, Json.write(Json.parse(deepest)))
+                assertEquals(false, Json.nestsTooDeep(deepest))
+            } catch (thrown: Throwable) {
+                failure = thrown
+            }
+        }, "a small stack", smallStack)
+        asked.start()
+        asked.join()
+        failure?.let { throw it }
+    }
+
     /** The codes are the variants `sce:std/lift/refusal_code.scxml` declares, by name and number. */
     @Test
     fun `every code is the variant the standard enum declares`() {

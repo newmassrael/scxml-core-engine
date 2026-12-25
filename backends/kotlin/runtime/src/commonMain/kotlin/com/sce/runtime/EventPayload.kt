@@ -603,8 +603,23 @@ object EventPayload {
      *
      * The JSON read is §scxml-B-2-8-1's second rung, the same one the script
      * engine takes for the same string — through the runtime's one reader.
+     *
+     * A delivery that opens a container past the depth a JSON text is read to is
+     * refused whole for that before anything else is said of its text
+     * (`tooDeep`, [Json.MAX_DEPTH]). A text the reader takes opens none, since it
+     * reads to the same depth, so only one it refuses is scanned for it.
      */
-    fun decode(data: String): Fields {
+    fun decode(data: String): Fields = try {
+        readObject(data)
+    } catch (refused: Refusal) {
+        throw deliveryTooDeep(data) ?: refused
+    }
+
+    /**
+     * The fields the one JSON object [data] holds: what [decode] answers of a
+     * text that nests within the reader's bound.
+     */
+    private fun readObject(data: String): Fields {
         // Only the whitespace RFC 8259 has: any other is a text that is not JSON.
         val trimmed = Json.trimWhitespace(data)
         if (trimmed.isEmpty()) {
@@ -632,6 +647,9 @@ object EventPayload {
             throw Refusal("the event's data carries more than one JSON value", RefusalCode.NOT_JSON, "")
         } catch (e: Json.Error.Malformed) {
             throw Refusal("the event's data is not JSON (${e.what})", RefusalCode.NOT_JSON, "")
+        } catch (e: Json.Error.TooDeep) {
+            // [decode] says where: the place is the scan's to name.
+            throw Refusal("the event's data is ${e.message}", RefusalCode.TOO_DEEP, "", e.bound.toLong())
         }
         @Suppress("UNCHECKED_CAST")
         return Fields(value as Map<String, Any?>)
@@ -701,7 +719,47 @@ object EventPayload {
      * bytes, the room of the refusal record's `path`. The bound is [depth]. The
      * scan keeps one entry per open container, at most [depth] of them.
      */
-    fun liftTooDeep(text: String, depth: Int, pathBound: Int): Refusal? {
+    fun liftTooDeep(text: String, depth: Int, pathBound: Int): Refusal? =
+        scanTooDeep(text, depth, pathBound)?.let { pointer ->
+            Refusal(
+                "the text opens a container deeper than the $depth levels a value of its schema holds",
+                RefusalCode.TOO_DEEP,
+                pointer,
+                depth.toLong(),
+            )
+        }
+
+    /**
+     * The most UTF-8 bytes of the pointer a delivery refused for its nesting
+     * names the container by: the room the standard refusal's `path` has
+     * (`stdlib/lift/refusal.scxml`), since the names on the way are the sender's.
+     */
+    private const val DELIVERY_PATH_BOUND = 256
+
+    /**
+     * The refusal of a delivery that opens a container past the depth any JSON
+     * text is read to ([Json.MAX_DEPTH]), or null when it opens none: `tooDeep`
+     * with that bound, named as a lift names one ([liftTooDeep]) and decided over
+     * the brackets alone as a lift's is, so a text that breaks the grammar as well
+     * is refused for its nesting on every runtime (docs/adr/0087, "Amendment
+     * (2026-12-25)").
+     */
+    private fun deliveryTooDeep(data: String): Refusal? =
+        scanTooDeep(data, Json.MAX_DEPTH, DELIVERY_PATH_BOUND)?.let { pointer ->
+            Refusal(
+                "the event's data opens a container deeper than the ${Json.MAX_DEPTH} levels a JSON text is read to",
+                RefusalCode.TOO_DEEP,
+                pointer,
+                Json.MAX_DEPTH.toLong(),
+            )
+        }
+
+    /**
+     * The pointer to the first container [text] opens past [depth], held to
+     * [pathBound] bytes, or null when it opens none: the walk [liftTooDeep]
+     * describes.
+     */
+    internal fun scanTooDeep(text: String, depth: Int, pathBound: Int): String? {
         val open = ArrayList<LiftScanLevel>()
         var at = 0
         while (at < text.length) {
@@ -726,14 +784,7 @@ object EventPayload {
                     top.index++
                 }
                 '{', '[' -> {
-                    if (open.size >= depth) {
-                        return Refusal(
-                            "the text opens a container deeper than the $depth levels a value of its schema holds",
-                            RefusalCode.TOO_DEEP,
-                            liftScanPointer(open, pathBound),
-                            depth.toLong(),
-                        )
-                    }
+                    if (open.size >= depth) return liftScanPointer(open, pathBound)
                     open.add(LiftScanLevel(array = text[at] == '['))
                 }
                 '}', ']' -> if (top != null) open.removeAt(open.size - 1)
@@ -744,7 +795,7 @@ object EventPayload {
     }
 
     /**
-     * One container [liftTooDeep] stands in: whether it is an array, the
+     * One container [scanTooDeep] stands in: whether it is an array, the
      * elements it has passed, the last text closed in it, and the member a `:`
      * after that text named.
      */
@@ -754,7 +805,7 @@ object EventPayload {
         var member: String? = null
     }
 
-    /** The pointer to the place [open] stands at, as [liftTooDeep] writes it. */
+    /** The pointer to the place [open] stands at, as [scanTooDeep] writes it. */
     private fun liftScanPointer(open: List<LiftScanLevel>, pathBound: Int): String {
         var pointer = ""
         for (level in open) {

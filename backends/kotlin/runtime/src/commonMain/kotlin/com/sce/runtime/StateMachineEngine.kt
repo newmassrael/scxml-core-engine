@@ -3701,7 +3701,10 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * a top-level `<final>`, where there is nothing left to resume — and for
      * one whose last macrostep stopped at the microstep ceiling: its
      * configuration is not a settled one, and a restore would resume it as if
-     * it were.
+     * it were. Refused, too, for a state whose text would nest deeper than a
+     * restore reads one ([Json.MAX_DEPTH]), as a tree of children running one
+     * inside another comes to nest: it is refused here, while the machine runs,
+     * and not where its process is gone.
      */
     protected fun savedState(shape: SavedShape, variables: Map<String, Any?>, wallNowMs: Long): SavedState {
         if (configuration.isEmpty() || isInFinalState) {
@@ -3801,7 +3804,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     hostInvokeToken = queued.metadata.hostInvokeToken,
                 )
             },
-        )
+        ).wouldBeRead()
     }
 
     /**
@@ -6042,7 +6045,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * Anything else (null, a boolean, a number, a function) is handed as it is.
      */
     private fun handedAcrossSessions(value: Any?): Any? = when (value) {
-        is EngineHeldValue -> handedAcrossSessions(Json.parse(value.toJson()))
+        is EngineHeldValue -> handedAcrossSessions(Json.parseHeld(value.toJson()))
         is Json.Number -> value.text.toLongOrNull() ?: value.text.toDouble()
         is CharSequence -> value.toString()
         is Map<*, *> -> value.entries.associate { (key, member) ->
@@ -6483,7 +6486,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
         null -> "null"
         // The engine says what the value is; the order of its members is the
         // runtime's to say, so the text is read back and written again.
-        is EngineHeldValue -> Json.writeCanonical(Json.parse(value.toJson()))
+        is EngineHeldValue -> Json.writeCanonical(Json.parseHeld(value.toJson()))
         is Boolean -> value.toString()
         // A whole-number type is its digits, which no double can carry past
         // 2^53; a float is spelled as ECMAScript spells it, and JSON has no

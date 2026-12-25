@@ -65,6 +65,6 @@ PY
 
 mutation_case "a value an engine keeps is written in the engine's order" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     r'''is EngineHeldValue -> Json.writeCanonical(Json.parse(value.toJson()))''',
+     r'''is EngineHeldValue -> Json.writeCanonical(Json.parseHeld(value.toJson()))''',
      r'''is EngineHeldValue -> value.toJson()''')
 PY

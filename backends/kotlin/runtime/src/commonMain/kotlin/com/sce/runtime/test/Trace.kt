@@ -42,6 +42,12 @@ const val TEST_TRACE_SCHEMA: String = "sce-test-trace.v1"
 const val TEST_TRACE_SCHEMA_STATUS: String = "pre-release"
 
 /**
+ * The containers a message's value stands in below the trace's root: the trace,
+ * its `inputs` and the message.
+ */
+private const val MESSAGE_WITHIN = 3
+
+/**
  * Why a trace, or a value of one, is not read: the caller's input, refused by
  * name before anything of the run happens.
  */
@@ -152,7 +158,7 @@ data class Trace(
         fun parse(text: String): Trace {
             val body = text.removeSuffix("\n")
             val value = try {
-                Json.parse(body)
+                Json.parseAround(body, MESSAGE_WITHIN)
             } catch (refused: Json.Error) {
                 throw TraceRefusal("the trace is ${refused.message}")
             }

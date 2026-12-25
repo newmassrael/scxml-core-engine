@@ -14,6 +14,7 @@ package com.sce.scripting.quickjs
 
 import com.sce.runtime.EngineHeldValue
 import com.sce.runtime.IoProcessorDescriptor
+import com.sce.runtime.Json
 import com.sce.runtime.SYSTEM_VARIABLE_NAMES
 import com.sce.runtime.SceXmlDom
 import com.sce.runtime.PayloadReading
@@ -440,10 +441,13 @@ class QuickJSScriptEngine : ScxmlScriptEngine {
         val result1 = QuickJSNative.evalExpression(handle, data)
         if (result1 != null) return decodeTypedResult(result1, session)
 
-        // Step 3: Try JSON.parse
-        val result2 = QuickJSNative.evalExpression(handle,
-            "JSON.parse(${jsStringLiteral(data)})")
-        if (result2 != null) return decodeTypedResult(result2, session)
+        // Step 3: Try JSON.parse, to the depth every runtime reads a JSON text
+        // to: the library's own reader descends by recursion with no bound.
+        if (!Json.nestsTooDeep(data)) {
+            val result2 = QuickJSNative.evalExpression(handle,
+                "JSON.parse(${jsStringLiteral(data)})")
+            if (result2 != null) return decodeTypedResult(result2, session)
+        }
 
         // Step 4: Space-normalized string (W3C SCXML B.2, test 562)
         return normalizeWhitespace(data)
@@ -538,9 +542,15 @@ class QuickJSScriptEngine : ScxmlScriptEngine {
         // Rhino never had the rung, and this engine's own sender ships
         // `JSON.stringify` output (§scxml-B-2-9), so removing it makes the
         // two engines of this backend answer the same question the same way.
-        val err2 = QuickJSNative.eval(handle,
-            "$slot = JSON.parse(${jsStringLiteral(data)})")
-        if (err2 == null) return PayloadReading.Structured
+        //
+        // A text nested past what any runtime reads as JSON is not handed to
+        // the library, whose reader descends by recursion with no bound: it is
+        // the text it is (docs/adr/0087, "Amendment (2026-12-25)").
+        if (!Json.nestsTooDeep(data)) {
+            val err2 = QuickJSNative.eval(handle,
+                "$slot = JSON.parse(${jsStringLiteral(data)})")
+            if (err2 == null) return PayloadReading.Structured
+        }
 
         // Step 3: Normalized string
         QuickJSNative.eval(handle,

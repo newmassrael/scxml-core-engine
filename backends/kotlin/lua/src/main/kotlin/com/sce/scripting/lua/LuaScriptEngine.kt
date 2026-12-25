@@ -13,6 +13,7 @@
 package com.sce.scripting.lua
 
 import com.sce.runtime.IoProcessorDescriptor
+import com.sce.runtime.Json
 import com.sce.runtime.SceXmlDom
 import com.sce.runtime.PayloadReading
 import com.sce.runtime.ScriptEngineException
@@ -1188,17 +1189,23 @@ class LuaScriptEngine : ScxmlScriptEngine {
         //
         // The sender ships JSON (§scxml-B-2-9), so the two rungs the clause
         // names are the two that are here.
-        LuaNative.pushString(L, data)
-        setGlobal(L, "__sce_tmp")
-        val jsonStatus = LuaNative.loadAndCall(L,
-            "local d = __sce_tmp; __sce_tmp = nil; if d then return _sce_engine.JSON.parse(d) end", 1)
-        if (jsonStatus != 0) {
-            LuaNative.pop(L, 1)
-            LuaNative.pushNil(L); setGlobal(L, "__sce_tmp")
-        } else if (!LuaNative.isNil(L, -1)) {
-            return PayloadReading.Structured
-        } else {
-            LuaNative.pop(L, 1)
+        //
+        // A text nested past what any runtime reads as JSON is not handed to
+        // that reader: it is the text it is (docs/adr/0087, "Amendment
+        // (2026-12-25)").
+        if (!Json.nestsTooDeep(data)) {
+            LuaNative.pushString(L, data)
+            setGlobal(L, "__sce_tmp")
+            val jsonStatus = LuaNative.loadAndCall(L,
+                "local d = __sce_tmp; __sce_tmp = nil; if d then return _sce_engine.JSON.parse(d) end", 1)
+            if (jsonStatus != 0) {
+                LuaNative.pop(L, 1)
+                LuaNative.pushNil(L); setGlobal(L, "__sce_tmp")
+            } else if (!LuaNative.isNil(L, -1)) {
+                return PayloadReading.Structured
+            } else {
+                LuaNative.pop(L, 1)
+            }
         }
 
         // Step 3: Space-normalized string (W3C SCXML B.2, test 562)

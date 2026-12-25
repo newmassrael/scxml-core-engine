@@ -188,6 +188,40 @@ class SavedState(
      */
     fun invokeStart(id: String): Long = invokeStarts[id] ?: 0L
 
+    /**
+     * The most containers the text of the state nests, one inside another: a
+     * variable stands in the session's object and `variables`, and a child's
+     * session in the `invokes` of its parent's, whose own other members nest at
+     * most [OWN_LEVELS].
+     */
+    private fun levelsAtMost(): Int {
+        val held = variables.values.maxOfOrNull { 2 + Json.depth(it) } ?: 0
+        val children = (invokes as? SavedInvokes.Resumed)?.children.orEmpty()
+            .maxOfOrNull { CHILD_LEVELS + it.session.levelsAtMost() } ?: 0
+        return maxOf(OWN_LEVELS, held, children)
+    }
+
+    /**
+     * This state, where a restore reads its text: one that nests past
+     * [Json.MAX_DEPTH] is refused by every reader of every backend, so it is
+     * refused as it is saved, while the machine still runs. The text itself is
+     * read back only where it could nest so deep.
+     *
+     * Cross-language sibling: `sce_rust_runtime::saved_state::save`.
+     */
+    internal fun wouldBeRead(): SavedState {
+        if (levelsAtMost() > Json.MAX_DEPTH) {
+            try {
+                Json.parse(toJson())
+            } catch (why: Json.Error) {
+                throw StateRefusal(
+                    "the saved state would be ${why.message}, so no restore would read it: each session " +
+                        "running inside another nests its state $CHILD_LEVELS levels deeper")
+            }
+        }
+        return this
+    }
+
     /** The state as `sce-saved-state` JSON, in the format it is of: the root of the text, with its `format`. */
     fun toJson(): String {
         val members = linkedMapOf<String, Any?>("format" to Json.Number(format.toString()))
@@ -266,6 +300,20 @@ class SavedState(
     fun hostInvokeStart(id: String): Long = hostInvokeStarts[id] ?: 0L
 
     companion object {
+        /**
+         * The containers a child's session stands in below its parent's session:
+         * the parent's `invokes`, the child, and the session's own object counted
+         * there.
+         */
+        private const val CHILD_LEVELS = 3
+
+        /**
+         * The most containers a session nests besides its variables and its
+         * children: the values of one parameter of a waiting `<send>`, an array in
+         * `params`, in the send, in `pending`, in the session.
+         */
+        private const val OWN_LEVELS = 5
+
         /** Format 1: a state that names its running children by id alone. */
         const val FORMAT_1: Int = 1
 

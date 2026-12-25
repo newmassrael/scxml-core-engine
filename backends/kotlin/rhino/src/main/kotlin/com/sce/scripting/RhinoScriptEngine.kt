@@ -6,6 +6,7 @@
 package com.sce.scripting
 
 import com.sce.runtime.IoProcessorDescriptor
+import com.sce.runtime.Json
 import com.sce.runtime.SYSTEM_VARIABLE_NAMES
 import com.sce.runtime.SceXmlDom
 import com.sce.runtime.PayloadReading
@@ -429,7 +430,11 @@ class RhinoScriptEngine : ScxmlScriptEngine {
 
         // Step 2: Try strict JSON parsing (C++ JS_ParseJSON pattern)
         // Use JSON.parse() via script — Rhino 1.7.15 NativeJSON.parse() NPEs on null reviver
-        try {
+        //
+        // A text nested past what any runtime reads as JSON is not handed to
+        // the library, whose reader descends by recursion with no bound: it is
+        // the text it is (docs/adr/0087, "Amendment (2026-12-25)").
+        if (!Json.nestsTooDeep(data)) try {
             cx.languageVersion = Context.VERSION_ES6
             cx.optimizationLevel = -1
             // Store data in temp variable to avoid escaping issues, then JSON.parse it

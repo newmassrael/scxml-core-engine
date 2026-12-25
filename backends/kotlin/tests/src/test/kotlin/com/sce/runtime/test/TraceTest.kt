@@ -111,6 +111,22 @@ class TraceTest {
     }
 
     /**
+     * A message's value stands three containers inside the trace and nests there as
+     * deep as one a delivery carries; one container more is refused. Red if
+     * `Trace.parse` reads a trace no deeper than a delivery.
+     */
+    @Test
+    fun `a trace holds a value as deep as a delivery carries`() {
+        val holding = { depth: Int ->
+            changed("{\"code\":\"0\",\"job\":\"7\"}", "[".repeat(depth) + "]".repeat(depth))
+        }
+        val deepest = holding(Json.MAX_DEPTH)
+        assertEquals(deepest, Trace.parse(deepest).canonicalText())
+        val reason = refused(holding(Json.MAX_DEPTH + 1))
+        assertTrue(reason.contains("nested deeper than"), reason)
+    }
+
+    /**
      * A number past the range of a double has no canonical text, so a trace
      * whose value holds one is refused as not written in it, not thrown out of
      * the reader.

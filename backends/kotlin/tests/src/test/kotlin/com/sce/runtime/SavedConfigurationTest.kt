@@ -62,7 +62,8 @@ private class ConfiguredMachine(private val shape: SavedShape) :
 
     override fun eventNameOf(event: ConfiguredEvent): String? = "ping"
 
-    fun saveAt(wallNowMs: Long): SavedState = savedState(shape, linkedMapOf(), wallNowMs)
+    fun saveAt(wallNowMs: Long, variables: Map<String, Any?> = linkedMapOf()): SavedState =
+        savedState(shape, variables, wallNowMs)
 
     fun restoreAt(saved: SavedState, wallNowMs: Long) {
         enterSaved(beginRestore(saved, shape), wallNowMs)
@@ -226,6 +227,53 @@ class SavedConfigurationTest {
             SavedState.fromJson(text("""["","😀"]""")).features,
         )
         assertFailsWith<StateRefusal> { SavedState.fromJson(text("""["😀",""]""")) }
+    }
+
+    /** `depth` arrays, one inside another. */
+    private fun nested(depth: Int): Any? = (0 until depth).fold(null as Any?) { inner, _ -> listOf(inner) }
+
+    /**
+     * A state whose text a restore reads is saved, and one container more is
+     * refused as it is saved: a variable stands two containers inside the state,
+     * and a text is read to 64 (docs/adr/0087, "Amendment (2026-12-25)"). Red if
+     * `savedState` hands out a state without asking whether a restore reads it, or
+     * refuses one a restore does read.
+     */
+    @Test
+    fun `a state no restore would read is not saved`() {
+        val sm = machine(null)
+        try {
+            sm.clock = ManualClock(0)
+            sm.initialize()
+            val deepest = sm.saveAt(savedAtMs, mapOf("held" to nested(Json.MAX_DEPTH - 2)))
+            assertEquals(deepest, SavedState.fromJson(deepest.toJson()))
+            val reason = assertFailsWith<StateRefusal> {
+                sm.saveAt(savedAtMs, mapOf("held" to nested(Json.MAX_DEPTH - 1)))
+            }.message ?: ""
+            assertTrue(reason.contains("no restore would read it"), reason)
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    /**
+     * A tree of running children nests three levels each: twenty-one of them
+     * inside one another is a text no restore reads, and its reading is refused.
+     * Red if the reader of a saved state holds no bound.
+     */
+    @Test
+    fun `a tree nested past the reader is refused where it is read`() {
+        val tree = { running: Int ->
+            (0 until running).fold(session("leaf", null)) { child, _ ->
+                session("parent", null, listOf(SavedChild("worker", 1L, "worker", "worker", child)))
+            }
+        }
+        val read = tree(20)
+        assertEquals(read, SavedState.fromJson(read.toJson()))
+        assertEquals(
+            "the saved state is nested deeper than the 64 levels a JSON text is read to",
+            assertFailsWith<StateRefusal> { SavedState.fromJson(tree(21).toJson()) }.message,
+        )
     }
 
     @Test
