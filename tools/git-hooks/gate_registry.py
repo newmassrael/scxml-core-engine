@@ -3192,10 +3192,10 @@ INERT = [
     # The generator of the print diagram's glyph-advance table, inert on the
     # strongest reading of the claim: NOTHING reads it. Checked 2026-10-03
     # rather than assumed — a search of the tree for its name finds the two
-    # `@generated` comments it leaves in `sce-build/src/diagram/` and its own
+    # `@generated` comments it leaves in `sce-build/crates/diagram/src/diagram/` and its own
     # usage line, and no gate script, workflow or test opens it. What the
     # build and the tests consume is the table it WRITES
-    # (`sce-build/src/diagram/metrics_table.rs`, path-scoped like every
+    # (`sce-build/crates/diagram/src/diagram/metrics_table.rs`, path-scoped like every
     # source under that crate and pinned to one font revision by
     # `the_table_is_pinned_to_one_font_revision`), so an edit to the
     # generator that is not followed by a regeneration changes no behaviour

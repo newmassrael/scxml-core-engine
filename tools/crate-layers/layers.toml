@@ -458,18 +458,6 @@ modules = [
     "w3c_suite",
 ]
 
-# A document drawn.
-[[crate]]
-name = "diagram"
-step = 10
-closed = true
-package = "sce-gen-diagram"
-at = "sce-build/crates/diagram"
-sources = "src"
-modules = [
-    "diagram",
-]
-
 # One generation, from a document and its options to the files, in whichever language.
 [[crate]]
 name = "emit"

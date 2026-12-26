@@ -18,10 +18,10 @@
 //
 // The generator is cut into crates (docs/adr/0245), and this is the topmost: the
 // command line, the action store, the C interface and the generator's own
-// name. The formal judges are `sce-gen-formal`'s, the TTCN-3 export is
-// `sce-gen-ttcn3`'s and everything else is `sce-gen-core`'s; each is given on
-// from here, so a consumer names one crate, and a path of it is one whichever
-// crate holds it.
+// name. The print diagram is `sce-gen-diagram`'s, the formal judges are
+// `sce-gen-formal`'s, the TTCN-3 export is `sce-gen-ttcn3`'s and everything else
+// is `sce-gen-core`'s; each is given on from here, so a consumer names one crate,
+// and a path of it is one whichever crate holds it.
 
 // This is the generator's internal crate, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -31,6 +31,7 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 pub use sce_gen_core::*;
+pub use sce_gen_diagram::diagram;
 pub use sce_gen_formal::seam_contract_module_file;
 pub use sce_gen_ttcn3::ttcn3_export;
 

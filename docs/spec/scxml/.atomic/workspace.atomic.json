@@ -447,14 +447,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/diagram/mod.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/diagram/boxes.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/Configuration.kt",
           "symbol": "HistoryRejection",
           "kind": "references"
@@ -501,6 +493,14 @@
         {
           "file": "backends/rust/runtime/src/helpers/run_store.rs",
           "symbol": "history_value",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/diagram/src/diagram/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/diagram/src/diagram/boxes.rs",
           "kind": "references"
         }
       ],
@@ -603,10 +603,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/diagram/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/gui_structure.rs",
           "kind": "references"
         },
@@ -621,6 +617,10 @@
         },
         {
           "file": "sce/src/parsing/ScxmlContentModel.cpp",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/diagram/src/diagram/mod.rs",
           "kind": "references"
         }
       ],
@@ -2412,10 +2412,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/diagram/layout.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/gui_structure.rs",
           "kind": "references"
         },
@@ -2433,6 +2429,10 @@
           "file": "sce/src/parsing/ScxmlContentModel.cpp",
           "symbol": "outsideContentModel",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/diagram/src/diagram/layout.rs",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -2715,10 +2715,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/diagram/layout.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/gui_structure.rs",
           "kind": "references"
         },
@@ -2730,6 +2726,10 @@
         {
           "file": "backends/rust/runtime/src/helpers/tables.rs",
           "symbol": "StateRow",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/diagram/src/diagram/layout.rs",
           "kind": "references"
         }
       ],
@@ -23191,6 +23191,36 @@
       "target_kind": "section",
       "target_id": "scxml-C-2-3",
       "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.10",
+      "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.10",
+      "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.10.2",
+      "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.2",
+      "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.3",
+      "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
     }
   ],
   "frames": {},

@@ -4,7 +4,7 @@
 """Generate the print diagram's glyph-advance table from the font it prints in.
 
 Usage: python3 tools/diagram/gen_font_metrics.py <NotoSansCJK-Regular.ttc> \
-           --out sce-build/src/diagram/metrics_table.rs
+           --out sce-build/crates/diagram/src/diagram/metrics_table.rs
 
 The print diagram decides whether a figure fits a page at a minimum font size,
 so the width of every label is a fact the split depends on. A guessed width is

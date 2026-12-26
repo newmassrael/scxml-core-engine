@@ -472,9 +472,9 @@ mod tests {
     use crate::parser::SCXMLParser;
     use std::collections::BTreeSet;
 
-    const SCHEMA: &str = include_str!("../../../schemas/sce-diagram.v1.schema.json");
+    const SCHEMA: &str = include_str!("../../../../../schemas/sce-diagram.v1.schema.json");
     const OVERLAY_SCHEMA: &str =
-        include_str!("../../../schemas/sce-annotation-overlay.v2.schema.json");
+        include_str!("../../../../../schemas/sce-annotation-overlay.v2.schema.json");
 
     /// A machine whose figures reach every role a box has, a brief arrow, a
     /// box describing a targetless transition, a `<history>` and its

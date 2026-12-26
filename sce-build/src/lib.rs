@@ -4,11 +4,11 @@
 // sce-gen-core — what the rest of the generator stands on (docs/adr/0245).
 //
 // Everything between a document and the files generated of it: the readers,
-// the checks, the lowerings, the printers of every language and the diagrams.
-// The library `sce-build` (its root is `crates/facade/lib.rs`) re-exports all
-// of it beside the command line, the action store and the crates that stand on
-// this one (`crates/formal`, `crates/ttcn3`), and is what a consumer names:
-// `sce_build::compile_scxml` is this crate's `compile_scxml`.
+// the checks, the lowerings and the printers of every language. The library
+// `sce-build` (its root is `crates/facade/lib.rs`) re-exports all of it beside
+// the command line, the action store and the crates that stand on this one
+// (`crates/diagram`, `crates/formal`, `crates/ttcn3`), and is what a consumer
+// names: `sce_build::compile_scxml` is this crate's `compile_scxml`.
 
 // This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -104,10 +104,6 @@ pub mod design_set;
 // generate manifest carries it, a driver copies it into the observation trace,
 // and the scenario judge compares the two.
 pub mod design_surface;
-// The print diagram's figure model: how a statechart splits into figures
-// by hierarchy and where each transition is described. Renderers draw
-// from it; the completeness and described-once properties are tested on it.
-pub mod diagram;
 // A document's state tree as the rows the Rust runtime's one Appendix D core
 // reads: its states, histories and transitions numbered in document order, and
 // their targets, children and history records as spans of shared pools.

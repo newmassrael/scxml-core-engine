@@ -47,7 +47,7 @@
 //! So the bridge is published from the side that owns the identity: every
 //! node carries the coordinates the browser already has ([`NodeKey`]) next
 //! to the path SCE knows it by. The browser matches on those and never
-//! parses a path. The print diagram's JSON form ([`crate::diagram::json`])
+//! parses a path. The print diagram's JSON form (`sce_gen_diagram::diagram::json`)
 //! keys its boxes, arrows and rows by the same type, so a host joins a
 //! requirement to the element that draws it by comparing keys alone.
 //!

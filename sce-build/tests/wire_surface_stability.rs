@@ -575,7 +575,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-diagram.v1.schema.json",
         "every_document_the_product_writes_validates_against_the_wire_schema",
-        "sce-build/src/diagram/json.rs",
+        "sce-build/crates/diagram/src/diagram/json.rs",
     ),
     (
         "schemas/sce-diagram.v1.schema.json",
@@ -870,7 +870,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-diagram.v1.schema.json",
         "the_wire_schema_rejects_what_the_producer_does_not_write",
-        "sce-build/src/diagram/json.rs",
+        "sce-build/crates/diagram/src/diagram/json.rs",
     ),
     (
         "schemas/sce-annotation-overlay.v2.schema.json",

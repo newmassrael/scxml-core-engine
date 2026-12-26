@@ -32,13 +32,15 @@ description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 document-private-items = true
 
 [dependencies]
-# What the rest of the generator stands on (docs/adr/0245): the readers, the checks, the lowerings,
-# the printers and the diagrams. This library re-exports what it offers, so a path `sce_build::a::b`
-# names what it always named. Its features are forwarded to it by the table below, and its defaults
-# with them, so a consumer that takes this package with `default-features = false` takes the core
-# without them too.
+# What the rest of the generator stands on (docs/adr/0245): the readers, the checks, the lowerings
+# and the printers. This library re-exports what it offers, so a path `sce_build::a::b` names what
+# it always named. Its features are forwarded to it by the table below, and its defaults with them,
+# so a consumer that takes this package with `default-features = false` takes the core without them
+# too.
 sce-gen-core = { path = "src", default-features = false }
-# The formal judges, given on as `sce_build::formal` in the same way.
+# The print diagram of a document, given on as `sce_build::diagram` in the same way.
+sce-gen-diagram = { path = "crates/diagram", default-features = false }
+# The formal judges, given on as `sce_build::formal`.
 sce-gen-formal = { path = "crates/formal", default-features = false }
 # The TTCN-3 export of a test suite, given on as `sce_build::ttcn3_export`.
 sce-gen-ttcn3 = { path = "crates/ttcn3", default-features = false }
@@ -131,6 +133,7 @@ default = [
     "xsd",
     "swift-reader",
     "sce-gen-core/default",
+    "sce-gen-diagram/default",
     "sce-gen-formal/default",
     "sce-gen-ttcn3/default",
 ]

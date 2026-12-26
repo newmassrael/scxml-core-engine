@@ -4033,6 +4033,7 @@ dependencies = [
  "roxmltree",
  "sce-codegen-build",
  "sce-gen-core",
+ "sce-gen-diagram",
  "sce-gen-formal",
  "sce-gen-ttcn3",
  "sce-rust-lua",
@@ -4150,6 +4151,17 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-swift",
  "yaml-rust2",
+]
+
+[[package]]
+name = "sce-gen-diagram"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "roxmltree",
+ "sce-gen-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

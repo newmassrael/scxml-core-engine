@@ -102,6 +102,7 @@ rust_library(
     version = "0.1.0",
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/diagram:__pkg__",
         "//sce-build/crates/formal:__pkg__",
         "//sce-build/crates/ttcn3:__pkg__",
     ],

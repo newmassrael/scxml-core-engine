@@ -3,13 +3,13 @@
 #
 # sce-gen-core — what the rest of the generator stands on (docs/adr/0245).
 #
-# The readers, the checks, the lowerings and the printers of every language,
-# and the diagrams. The package `sce-build`, whose manifest stands one directory
-# above, is the command line, the action store and the name a consumer takes all
-# of this by: it re-exports what this crate offers and forwards its features. The
-# formal judges are `sce-gen-formal` and the TTCN-3 export is `sce-gen-ttcn3`
-# (../crates), which stand on this crate. Nothing but the packages of the
-# generator depends on this one, and it carries no published version.
+# The readers, the checks, the lowerings and the printers of every language. The
+# package `sce-build`, whose manifest stands one directory above, is the command
+# line, the action store and the name a consumer takes all of this by: it
+# re-exports what this crate offers and forwards its features. The print diagram,
+# the formal judges and the TTCN-3 export are packages of ../crates, which stand
+# on this crate. Nothing but the packages of the generator depends on this one,
+# and it carries no published version.
 #
 # This manifest stands beside `lib.rs` and not above a `src`, so that no file
 # moved when the command line left: a file moves once, when its own crate is cut.

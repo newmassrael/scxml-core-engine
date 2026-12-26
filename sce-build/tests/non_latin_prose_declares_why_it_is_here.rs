@@ -192,7 +192,7 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          hide the one thing the assertion compares",
     ),
     (
-        "sce-build/src/diagram/words.rs",
+        "sce-build/crates/diagram/src/diagram/words.rs",
         "holds the print figure's Korean phrases beside page.rs's lexicon: \
          each spelling is what the figure prints for that lexicon, and its \
          test checks the Korean word order, which an escape would hide",

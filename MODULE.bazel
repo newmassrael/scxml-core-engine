@@ -111,6 +111,7 @@ crate.from_cargo(
         "//backends/rust/view-reference:Cargo.toml",
         "//:backends/rust/world/Cargo.toml",
         "//sce-build:Cargo.toml",
+        "//sce-build/crates/diagram:Cargo.toml",
         "//sce-build/crates/formal:Cargo.toml",
         "//sce-build/crates/ttcn3:Cargo.toml",
         "//sce-build/src:Cargo.toml",

@@ -391,7 +391,7 @@ pub enum CliError {
     PseudoUnavailable { kind: String, feature: String },
 
     /// A print figure was asked for of a document carrying something a
-    /// figure cannot say ([`crate::diagram::boxes::BoxError`]). Refused
+    /// figure cannot say (`sce_gen_diagram::diagram::boxes::BoxError`). Refused
     /// for the same reason as [`Self::PseudoUnavailable`]: a figure is
     /// read as the whole document, so it is drawn whole or not at all.
     #[error("no print figure — {feature}")]

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-gen-diagram — the print diagram of a document (docs/adr/0245).
+#
+# How a statechart and each other kind of document is split into figures and drawn as SVG and
+# as JSON. It stands on the core and below the command line, and no reader, check or printer
+# of a document asks it anything. A consumer names it by `sce_build::diagram`, which the
+# package `sce-build` re-exports. It carries no published version.
+
+[package]
+name = "sce-gen-diagram"
+version.workspace = true
+edition.workspace = true
+# The core's own, which a build of this crate compiles.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The print diagram of the SCXML code generator sce-build"
+publish = false
+
+# The generator's crates are read by its own developers, so the rustdoc gate
+# (scripts/gates/rustdoc-links.sh) documents them with their private items, and
+# their docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
+[dependencies]
+# The documents drawn, and what the core says of each. Its defaults are forwarded by the
+# table below.
+sce-gen-core = { path = "../../src", default-features = false }
+# The figures as one JSON document. `float_roundtrip` as the core asks for it, whose manifest
+# says why.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+# The core's own defaults and none of this crate's, so that a build of either package with its
+# defaults compiles one core. The package `sce-build` forwards it.
+default = ["sce-gen-core/default"]
+
+[dev-dependencies]
+# Holds the JSON document to its published schema (`schemas/sce-diagram.v1.schema.json`).
+jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
+# Reads a drawn SVG back.
+roxmltree = "0.20"
+
+[lints]
+workspace = true

@@ -27,6 +27,7 @@ members = [
     # each other member under that directory is a crate cut out of it.
     "sce-build",
     "sce-build/src",
+    "sce-build/crates/diagram",
     "sce-build/crates/formal",
     "sce-build/crates/ttcn3",
     # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
@@ -180,6 +181,9 @@ opt-level = 1
 debug = false
 
 [profile.dev.package.sce-gen-core]
+debug = false
+
+[profile.dev.package.sce-gen-diagram]
 debug = false
 
 [profile.dev.package.sce-gen-formal]
