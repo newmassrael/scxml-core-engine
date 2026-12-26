@@ -39,6 +39,23 @@ impl GeneratedSet {
             .1
     }
 
+    /// The module of the set's shared bodies up to its one function that names
+    /// the codecs of the set, which answers the names its chains' sites stand
+    /// for (docs/adr/0225, D7, sixteenth amendment) and is printed last: what a
+    /// test that holds the bodies to name none of their callers reads.
+    pub fn shared_without_names(&self) -> &str {
+        match self.shared.split_once("pub fn chain_site_name(") {
+            Some((bodies, names)) => {
+                assert!(
+                    !names.contains("\npub") && !names.contains("\nimpl"),
+                    "the module prints an item after the names of its chains:\n{names}"
+                );
+                bodies
+            }
+            None => &self.shared,
+        }
+    }
+
     /// Every module of the set, by its name: each codec's, then the module of
     /// the shared bodies where the set has one.
     pub fn modules(&self) -> Vec<(&str, &str)> {

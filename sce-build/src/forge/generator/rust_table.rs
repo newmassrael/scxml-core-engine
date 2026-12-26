@@ -547,7 +547,7 @@ fn lower_with(
                 // places its view keeps entries in, no part of what it admits
                 // (docs/adr/0229, amendment of 2026-12-15).
                 format!(
-                    "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, site: &{site}, admit: {}, kept: {}, entry: {entry}, held: {held} }}",
+                    "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, site: {site}, admit: {}, kept: {}, entry: {entry}, held: {held} }}",
                     admit
                         .as_ref()
                         .map_or_else(|| "None".to_string(), |admit| format!("Some({admit})")),
@@ -2280,7 +2280,7 @@ mod tests {
         assert!(!owned.rows[0].contains(".deriving("), "{}", owned.rows[0]);
         assert!(
             owned.rows[1].contains(&format!(
-                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: &CODEC_LAID_EXTENSIONS_SITE, admit: None, kept: None, entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
+                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: CODEC_LAID_EXTENSIONS_SITE, admit: None, kept: None, entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
             )),
             "{}",
             owned.rows[1]

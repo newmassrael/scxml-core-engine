@@ -289,6 +289,9 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
     // of such a schema in a type of its own and names no unit of it.
     let mut map_holders: BTreeSet<String> = BTreeSet::new();
     let mut unit_named: BTreeSet<String> = BTreeSet::new();
+    // docs/adr/0225, D7, sixteenth amendment: the site of each chain of the
+    // set, no two of which are one number.
+    let mut chain_sites = crate::forge::chain_site::ChainSites::default();
     while let Some(next) = pending.pop_front() {
         let identity = match &next.instance {
             Some(instance) => instance.identity.clone(),
@@ -338,6 +341,15 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                     {
                         map_holders.insert(identity.clone());
                     }
+                    chain_sites
+                        .hold(&parsed.document, |line| {
+                            loaded.positions.authored_location(&SourceLocation {
+                                file: label.diagnostic_label.to_string(),
+                                line,
+                                col: None,
+                            })
+                        })
+                        .map_err(refused)?;
                     (
                         UnitKind::Forge,
                         parsed.document.name().to_string(),

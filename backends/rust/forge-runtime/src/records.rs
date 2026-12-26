@@ -40,14 +40,72 @@ use crate::law::Judge;
 use crate::reader::SceReader;
 use crate::view::{ListWalk, ListWalkWith};
 
-/// The chain an entry belongs to: the codec that declares it and the chain's
-/// field.
+/// The chain an entry belongs to: the number of the chain among the chains of
+/// its document set (docs/adr/0225, D7, sixteenth amendment), which a hook
+/// compares, or matches, with the constant the chain's codec names it by,
+/// `{CODEC}_{FIELD}_SITE`.
+///
+/// It is a number of its set and of nothing else: two chains of one set are
+/// two numbers, and the generator refuses a set two of whose chains are one;
+/// chains of two sets may be one number, so a hook that reads the entries of
+/// two sets tells them apart by which of the two it reads. It is on no wire,
+/// and a set generated again from other documents may number a chain anew
+/// where its codec or its field is renamed, so no store holds it. It holds no
+/// address, so no constant that holds it is one a position-independent image
+/// relocates; the names it stands for are the generated `chain_site_name`'s
+/// to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChainSite(u32);
+
+impl ChainSite {
+    /// The chain whose number in its set is `number`.
+    pub const fn new(number: u32) -> Self {
+        Self(number)
+    }
+
+    /// The chain's number in its set.
+    pub const fn number(self) -> u32 {
+        self.0
+    }
+}
+
+/// Where the names of one chain end in the text that holds the names of the
+/// chains of a set, each chain's codec and then its field, one after another
+/// ([`chain_site_text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChainSite {
-    /// The codec's document name.
-    pub codec: &'static str,
-    /// The `<sce:tlv-chain>` field's id.
-    pub field: &'static str,
+pub struct ChainSiteNames {
+    /// The chain.
+    pub site: ChainSite,
+    /// The byte the name of its codec ends before, which the name of its field
+    /// starts at.
+    pub codec_end: u32,
+    /// The byte the name of its field ends before, which the name of the next
+    /// chain's codec starts at.
+    pub field_end: u32,
+}
+
+/// The document name of the codec that declares the chain `site` and the id of
+/// the chain's field, read off `text`, which holds the names of each chain of
+/// `names` in their order; `None` for a chain that is none of them.
+///
+/// The one text and the numbers of its ends are what a set's
+/// `chain_site_name` holds, so the names of a set are no table of addresses,
+/// and an image none of whose functions asks for a name holds none of them
+/// (docs/adr/0225, D7, sixteenth amendment).
+pub fn chain_site_text(
+    site: ChainSite,
+    text: &'static str,
+    names: &[ChainSiteNames],
+) -> Option<(&'static str, &'static str)> {
+    let mut start = 0;
+    for name in names {
+        let (codec_end, field_end) = (name.codec_end as usize, name.field_end as usize);
+        if name.site == site {
+            return Some((text.get(start..codec_end)?, text.get(codec_end..field_end)?));
+        }
+        start = field_end;
+    }
+    None
 }
 
 /// A chain hook's refusal of an entry: the entry is well formed and the
@@ -135,14 +193,13 @@ impl AdmissionSet {
     /// if it names one: a number its `static` holds ([`SetBody::number`]),
     /// which the read of the chain's bodies reads the body by
     /// ([`crate::codec::ChainAdmit::known_body`]), so no name of a codec is
-    /// compared. Out of line, and asked only of a set that names a body; the
-    /// identity, an integer, is compared before the site, whose names are
-    /// compared only where the identity is the entry's.
+    /// compared: the identity and the site are each an integer. Out of line,
+    /// and asked only of a set that names a body.
     #[inline(never)]
-    pub fn body_number(&self, site: &ChainSite, id: u64) -> Option<u8> {
+    pub fn body_number(&self, site: ChainSite, id: u64) -> Option<u8> {
         self.bodies
             .iter()
-            .find(|body| body.id == id && body.site == *site)
+            .find(|body| body.id == id && body.site == site)
             .map(|body| body.number)
     }
 }
@@ -156,8 +213,7 @@ impl AdmissionSet {
 /// set names it ([`AdmissionSet::body_number`], docs/adr/0225, D7, amendment
 /// of 2026-12-20), judged as the document's codec's read would be: its refusal
 /// is the entry's, and the bytes it leaves unread are refused where the set
-/// refuses them. Data alone: no read is a value of it, so a set is numbers and
-/// names.
+/// refuses them. Data alone: no read is a value of it, so a set is numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetBody {
     /// The chain whose identity it is.
@@ -227,14 +283,14 @@ pub struct RefusedEntry {
 ///
 /// Every read carries the room for it on its stack, beside its cursor and
 /// its reader, whether it refuses an entry or not (docs/adr/0229, D2), so the
-/// chain is held by the place of its site, which is data of its codec, and the
-/// identity as two words, which a `u64`'s alignment would pad.
+/// chain is held by its site, a number, and the identity as two words, which a
+/// `u64`'s alignment would pad.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum HeldRefusal {
     /// The entry a chain's admission refused, whose frame's refusal is
     /// `CodecError::ChainEntryRefused`.
     Entry {
-        site: &'static ChainSite,
+        site: ChainSite,
         identity_high: u32,
         identity_low: u32,
         mandatory: bool,
@@ -256,11 +312,7 @@ const _: () = assert!(core::mem::size_of::<Option<HeldRefusal>>() == 16);
 impl HeldRefusal {
     /// The entry `refused` of the chain `site`, with the rule `rule` that
     /// refused a tag of its body, where one did.
-    pub(crate) const fn of(
-        site: &'static ChainSite,
-        refused: RefusedEntry,
-        rule: Option<u8>,
-    ) -> Self {
+    pub(crate) const fn of(site: ChainSite, refused: RefusedEntry, rule: Option<u8>) -> Self {
         Self::Entry {
             site,
             identity_high: (refused.identity >> 32) as u32,
@@ -283,7 +335,7 @@ impl HeldRefusal {
                 why,
                 rule: _,
             } => Some((
-                *site,
+                site,
                 RefusedEntry {
                     identity: ((identity_high as u64) << 32) | identity_low as u64,
                     mandatory,
@@ -738,10 +790,77 @@ mod tests {
     use crate::table::Span;
 
     /// The chain a [`Counted`] record's body is shown to a hook as.
-    const SITE: ChainSite = ChainSite {
-        codec: "counted",
-        field: "body",
-    };
+    const SITE: ChainSite = ChainSite::new(1);
+
+    /// docs/adr/0225, D7, sixteenth amendment: a site is its number and
+    /// nothing else. It is as wide as the number, two sites are one where
+    /// their numbers are, a constant site is a pattern a hook matches, and
+    /// what it prints is the number.
+    ///
+    /// Turns red where `ChainSite` holds a name or an address beside its
+    /// number, or is no type a constant of is a pattern.
+    #[test]
+    fn a_site_is_its_number() {
+        const OTHER: ChainSite = ChainSite::new(2);
+        let told = |site: ChainSite| match site {
+            SITE => "the first",
+            OTHER => "the second",
+            _ => "neither",
+        };
+        assert_eq!(
+            [told(SITE), told(OTHER), told(ChainSite::new(3))],
+            ["the first", "the second", "neither"]
+        );
+        assert_eq!(core::mem::size_of::<ChainSite>(), 4);
+        assert_eq!((SITE.number(), ChainSite::new(1)), (1, SITE));
+        let mut printed = heapless::String::<32>::new();
+        core::fmt::write(&mut printed, format_args!("{:?}", ChainSite::new(70_000)))
+            .expect("the number fits");
+        assert_eq!(printed, "ChainSite(70000)");
+    }
+
+    /// docs/adr/0225, D7, sixteenth amendment: the names of a chain are read
+    /// off the one text of its set's by where they end, of the first chain,
+    /// of one between two and of the last, whatever the order of the numbers;
+    /// a chain the set does not hold has none, and so has one whose ends lie
+    /// past the text, which no generator prints.
+    ///
+    /// Turns red where `chain_site_text` starts a chain's names anywhere but
+    /// after those of the chain before it, or answers a chain it was not asked
+    /// for.
+    #[test]
+    fn a_chains_names_are_read_off_the_one_text_by_where_they_end() {
+        const TEXT: &str = "pushextsqueryitemsreplyexts";
+        const NAMES: &[ChainSiteNames] = &[
+            ChainSiteNames {
+                site: ChainSite::new(9),
+                codec_end: 4,
+                field_end: 8,
+            },
+            ChainSiteNames {
+                site: ChainSite::new(4),
+                codec_end: 13,
+                field_end: 18,
+            },
+            ChainSiteNames {
+                site: ChainSite::new(7),
+                codec_end: 23,
+                field_end: 27,
+            },
+            ChainSiteNames {
+                site: ChainSite::new(8),
+                codec_end: 27,
+                field_end: 28,
+            },
+        ];
+        let named = |number| chain_site_text(ChainSite::new(number), TEXT, NAMES);
+        assert_eq!(named(9), Some(("push", "exts")));
+        assert_eq!(named(4), Some(("query", "items")));
+        assert_eq!(named(7), Some(("reply", "exts")));
+        assert_eq!(named(8), None);
+        assert_eq!(named(1), None);
+        assert_eq!(chain_site_text(SITE, "", &[]), None);
+    }
 
     /// A record of a tag byte and a count of bytes after it, its body shown to
     /// a hook as an entry.
@@ -791,7 +910,7 @@ mod tests {
         fn read(r: &mut SceReader<'_>) -> u8 {
             r.take_array::<1>();
             let entry = r.take_array::<1>()[0];
-            KNOWS_ONE.admit(r, &SITE, u64::from(entry), &mut 0);
+            KNOWS_ONE.admit(r, SITE, u64::from(entry), &mut 0);
             entry
         }
     }

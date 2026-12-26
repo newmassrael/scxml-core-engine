@@ -121,6 +121,8 @@ three of them more than the list they decode, which the probe refuses. The room 
 site is data of its codec, and the identity as two words, which no alignment pads (`HeldRefusal`,
 `backends/rust/forge-runtime/src/records.rs`, its size asserted where it is compiled for a 32-bit target). So a scan
 is handed its site as `&'static ChainSite`, as a table's chain always was, and `refused()` answers what it answered.
+Since docs/adr/0225, D7, sixteenth amendment (2026-12-26), a site is a number of 32 bits, held there by value in the
+word its place took, and `SceCursor::refused()` answers that number.
 A room the caller lends instead (a reference the cursor carries) was not taken: the cursor has one lifetime, the
 frame's, so a view read from it could not outlive the room.
 

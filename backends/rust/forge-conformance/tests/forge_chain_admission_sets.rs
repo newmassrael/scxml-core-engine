@@ -458,19 +458,22 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
         (true, false, true)
     );
     assert_eq!(request::ADMISSION_STRICT, push::ADMISSION_STRICT);
+    // Each codec generated alone says the names of its own chain, and of no
+    // other's (docs/adr/0225, D7, sixteenth amendment).
+    assert_ne!(PUSH, REQUEST);
     assert_eq!(
-        PUSH,
-        ChainSite {
-            codec: "codec_admission_push",
-            field: "extensions",
-        }
-    );
-    assert_eq!(
-        REQUEST,
-        ChainSite {
-            codec: "codec_admission_request",
-            field: "extensions",
-        }
+        [
+            push::chain_site_name(PUSH),
+            push::chain_site_name(REQUEST),
+            request::chain_site_name(REQUEST),
+            request::chain_site_name(PUSH),
+        ],
+        [
+            Some(("codec_admission_push", "extensions")),
+            None,
+            Some(("codec_admission_request", "extensions")),
+            None,
+        ]
     );
 }
 

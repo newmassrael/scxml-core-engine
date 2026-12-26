@@ -634,7 +634,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let said = format!(
         "const CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE: \
          {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery<CodecChainPrevCarrierChains>> = \
-         {RUNTIME}ChainSiteRule::new(&CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE, \
+         {RUNTIME}ChainSiteRule::new(CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE, \
          CodecChainPrevCarrierChains::SCAN_"
     );
     assert!(

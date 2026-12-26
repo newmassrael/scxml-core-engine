@@ -182,7 +182,7 @@ fn the_heads_of_one_shape_are_written_by_one_body() {
                 .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
         "the head is named by the digest of its text in lower case: {body}"
     );
-    let module = flat(&set.shared);
+    let module = flat(set.shared_without_names());
     assert!(
         !module.contains("codec_hw_request")
             && !module.contains("codec_hw_response")

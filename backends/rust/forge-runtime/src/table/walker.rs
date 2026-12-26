@@ -694,7 +694,7 @@ unsafe fn decode_row<'f>(
 #[derive(Clone, Copy)]
 struct Link {
     scan: &'static ChainScanTable,
-    site: &'static ChainSite,
+    site: ChainSite,
     admit: Option<&'static ChainAdmit>,
     kept: Option<&'static KeptPlaces>,
     entry: &'static CodecTable,
@@ -922,7 +922,7 @@ unsafe fn chain_entry<'f>(
         // SAFETY: the slot holds a value of the entry's type, read from the
         // frame of `'f`, live and not written while the hook is shown it.
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
-        show_entry(reader, &mut Shown(hook), *link.site, &entry, at);
+        show_entry(reader, &mut Shown(hook), link.site, &entry, at);
     }
     let kept = link
         .kept

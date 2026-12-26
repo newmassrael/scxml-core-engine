@@ -279,7 +279,8 @@ backend refuses a document that states admission, by name, until it prints a hoo
 
 - **Compare a hook's sites by the address of the rule's static** (the request's form). Rust does not promise that two
   statics of equal content keep distinct addresses under every optimisation, and the hook's signature would change for
-  no gain over comparing a two-pointer value. Refused: the site stays a value.
+  no gain over comparing a two-pointer value. Refused: the site stays a value. (It is a value of 32 bits since ADR 0225,
+  D7, sixteenth amendment, 2026-12-26.)
 - **A writer that checks a row's bound** (the request's form of decision 2). No document's encode refuses a bound,
   since the field's type holds it; such a writer would be reached by nothing. Refused.
 - **Judge admission in the eager decode too.** The observer that reads a capture must still see a mandatory extension

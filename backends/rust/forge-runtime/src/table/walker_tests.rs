@@ -1864,10 +1864,7 @@ impl<'f> ChainHook<'f, Pair> for RefuseNine {
 // entry of another type is admitted without it.
 #[test]
 fn a_typed_hook_is_shown_the_entries_of_its_type() {
-    const SITE: ChainSite = ChainSite {
-        codec: "Batch",
-        field: "items",
-    };
+    const SITE: ChainSite = ChainSite::new(1);
     let mut typed = RefuseNine { shown: 0 };
     let mut hook = ChainHookOf::<_, Pair>::new(&mut typed);
     let admitted = Pair { k: 1, v: 0 };
@@ -2278,10 +2275,7 @@ const EXT: CodecTable =
     CodecTable::new(owned("Ext"), size_of::<Ext>(), align_of::<Ext>(), &EXT_ROWS);
 laid_out!(Ext, EXT);
 
-const EXTS_SITE: ChainSite = ChainSite {
-    codec: "Exts",
-    field: "exts",
-};
+const EXTS_SITE: ChainSite = ChainSite::new(2);
 
 /// A chain closed by its entries' high bit, three entries deep, whose carrier
 /// is the entry's header.
@@ -2313,7 +2307,7 @@ const EXTS_ROWS: [CodecRow; 2] = [
         offset_of!(Exts, exts),
         Form::Chain {
             scan: &EXTS_SCAN,
-            site: &EXTS_SITE,
+            site: EXTS_SITE,
             admit: None,
             kept: None,
             entry: &EXT,
@@ -2415,7 +2409,7 @@ const SINGLE_ROWS: [CodecRow; 1] = [CodecRow::new(
     offset_of!(Single, exts),
     Form::Chain {
         scan: &ONE_SCAN,
-        site: &EXTS_SITE,
+        site: EXTS_SITE,
         admit: None,
         kept: None,
         entry: &EXT,
@@ -2498,7 +2492,7 @@ const JUDGED_ROWS: [CodecRow; 2] = [
         offset_of!(Judged, exts),
         Form::Chain {
             scan: &EXTS_SCAN,
-            site: &EXTS_SITE,
+            site: EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             kept: None,
             entry: &EXT,
@@ -2582,7 +2576,7 @@ const HOPS_ROWS: [CodecRow; 2] = [
         offset_of!(Hops<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
-            site: &EXTS_SITE,
+            site: EXTS_SITE,
             admit: Some(&EXTS_READING),
             kept: None,
             entry: &HOP,
@@ -2784,7 +2778,7 @@ impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for HopBodies {
     fn read<'n>(
         reader: &mut SceReader<'f>,
         hook: &mut H,
-        entry_of: (&'static ChainSite, u64),
+        entry_of: (ChainSite, u64),
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
@@ -2984,7 +2978,7 @@ const KEPT_HOPS_ROWS: [CodecRow; 2] = [
         offset_of!(KeptHops<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
-            site: &EXTS_SITE,
+            site: EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             kept: Some(KEPT_HOPS_PLACES),
             entry: &HOP,
@@ -3024,7 +3018,7 @@ macro_rules! kept_hops_rows {
                 offset_of!(KeptHops<'static>, hops),
                 Form::Chain {
                     scan: &EXTS_SCAN,
-                    site: &EXTS_SITE,
+                    site: EXTS_SITE,
                     admit: $admit,
                     kept: $kept,
                     entry: &HOP,
@@ -3329,7 +3323,7 @@ const HOPPED_ROWS: [CodecRow; 3] = [
         offset_of!(Hopped<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
-            site: &EXTS_SITE,
+            site: EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             kept: None,
             entry: &HOP,

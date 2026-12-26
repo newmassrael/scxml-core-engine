@@ -23530,6 +23530,23 @@ fn render_codec(
                 l.render(env, "chain_tables", tables_ctx)?.into(),
             );
         }
+        // docs/adr/0225, D7, sixteenth amendment: the names the sites of the
+        // codec's chains stand for, handed up to the set's one function that
+        // answers them, or answered by the codec's own.
+        let sites = m
+            .fields
+            .iter()
+            .filter(|field| emit_views && field.is_tlv_chain())
+            .map(|field| (m.name.as_str(), field.id.as_str()));
+        if set_tables {
+            shared_items.extend(sites.map(|(codec, field)| {
+                crate::forge::shared_bodies::SharedItem::chain_site(codec, field)
+            }));
+        } else if let Some(item) =
+            rust_chain_site_names(env, &l, sites, &format!("the codec `{}`", m.name))?
+        {
+            ctx.insert("chain_site_names_item".into(), item.into());
+        }
         // docs/adr/0195: a printed view no read of which reaches a chain shows
         // its hook nothing, so its body is read by `read`, one function, and
         // `read_with` is that read under the hooked name, whatever the hook.
@@ -24195,6 +24212,28 @@ fn rust_chain_named(
         scan,
         admit,
     })
+}
+
+/// The one function that answers the names the site of each of `chains`, a
+/// number, stands for (docs/adr/0225, D7, sixteenth amendment), each chain its
+/// codec's document name and the id of its field, the chains of `scope`; `None`
+/// where there is no chain.
+fn rust_chain_site_names<'c>(
+    env: &minijinja::Environment,
+    l: &LangCtx,
+    chains: impl IntoIterator<Item = (&'c str, &'c str)>,
+    scope: &str,
+) -> Result<Option<String>, ForgeError> {
+    let mut chains = chains.into_iter().peekable();
+    if chains.peek().is_none() {
+        return Ok(None);
+    }
+    let mut ctx = serde_json::Map::new();
+    ctx.insert(
+        "n".into(),
+        crate::forge::chain_site::names_context(chains, scope),
+    );
+    Ok(Some(l.render(env, "chain_site_names", ctx)?))
 }
 
 /// The import of the entry codec of the chain `field` of `m`, whose imports are
@@ -40107,6 +40146,11 @@ pub(crate) fn render_rust_shared_bodies(
         texts.push(l.render(&env, "chain_tables", tables_ctx)?.into());
     }
     texts.extend(items.items().iter().map(|item| item.text().into()));
+    // docs/adr/0225, D7, sixteenth amendment: the names the sites of the set's
+    // chains stand for, answered by one function of the set, printed last.
+    if let Some(names) = rust_chain_site_names(&env, &l, items.sites(), "the set")? {
+        texts.push(names.into());
+    }
     ctx.insert("items".into(), serde_json::Value::Array(texts));
     let text = l.render(&env, "shared_bodies", ctx)?;
     Ok(rust_view::keep_named_uses(text, &uses))

@@ -17,8 +17,11 @@
 //! read by `walk_chain`, and the rule says why. What the routines do, frame by frame,
 //! is held by their unit tests in `backends/rust/forge-runtime/src/chain.rs`.
 
+mod common;
+
 use std::path::PathBuf;
 
+use common::chain_site::number as site_number;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -96,7 +99,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let rule = format!(
             "const {upper}_EXTENSIONS_SITE_RULE: \
              {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery<{tables}>> = \
-             {RUNTIME}ChainSiteRule::new(&{upper}_EXTENSIONS_SITE, {tables}::SCAN_"
+             {RUNTIME}ChainSiteRule::new({upper}_EXTENSIONS_SITE, {tables}::SCAN_"
         );
         assert!(
             code.contains(&rule) && code.contains(&format!(", {RUNTIME}AdmitsEvery::new());")),
@@ -112,10 +115,12 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
             );
         }
         // docs/adr/0199, D6: the site is a public constant of the module,
-        // which the rule of the site points at (docs/adr/0225, D7).
+        // which the rule of the site holds by value: the number of the chain
+        // among those of its set (docs/adr/0225, D7, sixteenth amendment).
         let site = format!(
             "pub const {upper}_EXTENSIONS_SITE: {RUNTIME}ChainSite = \
-             {RUNTIME}ChainSite {{ codec: \"{name}\", field: \"extensions\" }};"
+             {RUNTIME}ChainSite::new(0x{:08x});",
+            site_number(name, "extensions")
         );
         assert!(
             code.contains(&site),
@@ -152,7 +157,7 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
              cursor, CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE_RULE, &mut _keep)"
         ),
         format!(
-            "{RUNTIME}ChainSiteRule::new(&CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, \
+            "{RUNTIME}ChainSiteRule::new(CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, \
              CodecTlvChainBasicChains::SCAN_"
         ),
         format!(

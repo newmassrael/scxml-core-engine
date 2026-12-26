@@ -24,12 +24,13 @@
 //! another reads, so each codec compiles beside the module and its own imports
 //! whatever other codec of the set a build leaves out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::chain_tables::{ChainTableEntry, ChainTableKind, ChainTableSet};
+use crate::forge::error::{ChainSiteCollision, ForgeError, GenerateError, ManifestError};
 use crate::forge::generator::NamedUse;
 
 /// The name of the module of a set's shared bodies, beside the codec modules:
@@ -109,6 +110,19 @@ pub struct SharedItem {
     /// places it holds, where it is one ([`Self::chain_table`]): the module
     /// prints it in the tables of the set's chains, and not as an item.
     table: Option<(ChainTableKind, usize)>,
+    /// The chain whose names the item is, where it is that
+    /// ([`Self::chain_site`]): the module prints it in its one function that
+    /// answers them, and not as an item.
+    site: Option<NamedChain>,
+}
+
+/// A chain of a codec of a set, by the two names its site stands for
+/// (docs/adr/0225, D7, sixteenth amendment): the codec's document name and the
+/// id of the chain's field.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NamedChain {
+    pub(crate) codec: String,
+    pub(crate) field: String,
 }
 
 impl SharedItem {
@@ -121,6 +135,7 @@ impl SharedItem {
             uses: Vec::new(),
             holds_self: false,
             table: None,
+            site: None,
         }
     }
 
@@ -133,6 +148,7 @@ impl SharedItem {
             uses: Vec::new(),
             holds_self: true,
             table: None,
+            site: None,
         }
     }
 
@@ -147,6 +163,27 @@ impl SharedItem {
             uses: Vec::new(),
             holds_self: true,
             table: Some((entry.kind, entry.len)),
+            site: None,
+        }
+    }
+
+    /// The names of the chain `field` of the codec `codec` (docs/adr/0225, D7,
+    /// sixteenth amendment): the item's name and its text are the two joined
+    /// by a full stop, which is no name of an item the module prints, so two
+    /// chains are two items. Its text names nothing, so it carries no `use`
+    /// line.
+    pub(crate) fn chain_site(codec: &str, field: &str) -> Self {
+        let text = format!("{codec}.{field}");
+        Self {
+            name: text.clone(),
+            text,
+            uses: Vec::new(),
+            holds_self: true,
+            table: None,
+            site: Some(NamedChain {
+                codec: codec.to_string(),
+                field: field.to_string(),
+            }),
         }
     }
 
@@ -157,6 +194,10 @@ impl SharedItem {
     /// there. `None` where the item names only what it carries, its own
     /// items, and paths (docs/adr/0225, D6).
     pub(crate) fn foreign_name(&self, module: &str) -> Option<String> {
+        // The names of a chain are text and no code.
+        if self.site.is_some() {
+            return None;
+        }
         let code = crate::forge::generator::naming_code(&self.text);
         if !self.holds_self && crate::filters::names_word(&code, "Self") {
             return Some("Self".to_string());
@@ -266,28 +307,39 @@ fn module_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Why the items a set's codecs name are not one module: two items of one
-/// name whose texts differ, which no generation prints, since a name holds
-/// the digest of its item's text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SharedItemConflict {
-    /// The name the two items share.
-    pub name: String,
+/// Why the items a set's codecs name are not one module.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SharedItemConflict {
+    /// Two items of one name whose texts differ, which no generation prints,
+    /// since a name holds the digest of its item's text.
+    #[error(
+        "two shared bodies of the set are named `{name}` and their texts differ \
+         (docs/adr/0225, D6): the name is the digest of the text, so the \
+         generations that printed them disagree"
+    )]
+    Texts {
+        /// The name the two items share.
+        name: String,
+    },
+    /// Two chains of the set whose sites are one number (docs/adr/0225, D7,
+    /// sixteenth amendment): what a build that generates its set one document
+    /// at a time, whose runs see no set, is refused by.
+    #[error(transparent)]
+    Sites(ChainSiteCollision),
 }
 
-impl std::fmt::Display for SharedItemConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "two shared bodies of the set are named `{}` and their texts differ \
-             (docs/adr/0225, D6): the name is the digest of the text, so the \
-             generations that printed them disagree",
-            self.name
-        )
+impl From<SharedItemConflict> for ForgeError {
+    fn from(conflict: SharedItemConflict) -> Self {
+        match conflict {
+            SharedItemConflict::Texts { .. } => {
+                Self::from(GenerateError::TemplateRender(conflict.to_string()))
+            }
+            SharedItemConflict::Sites(collision) => {
+                Self::from(ManifestError::ChainSiteCollision(Box::new(collision)))
+            }
+        }
     }
 }
-
-impl std::error::Error for SharedItemConflict {}
 
 /// The items of the module of a set's shared bodies: each item a codec of the
 /// set names, once, in the order of their names, and the `use` lines any of
@@ -299,13 +351,18 @@ pub struct SharedItems {
     /// ([`SharedItem::chain_table`]), which the module prints as one type
     /// ([`crate::forge::chain_tables::SET_TABLES`]).
     tables: ChainTableSet,
+    /// The chains whose names the items are ([`SharedItem::chain_site`]), which
+    /// the module's one function answers by the numbers of their sites.
+    sites: BTreeSet<NamedChain>,
 }
 
 impl SharedItems {
     /// The module of the items `named`, each item the generation of a codec of
     /// the set handed up: items of one name are one item, which every codec of
     /// its group prints alike, so it is kept once. Two items of one name whose
-    /// texts differ are refused, since no generation prints them.
+    /// texts differ are refused, since no generation prints them, and so are
+    /// two chains whose sites are one number, which no run of a build that
+    /// generates one document at a time sees.
     pub fn of<'a>(
         named: impl IntoIterator<Item = &'a SharedItem>,
     ) -> Result<Self, SharedItemConflict> {
@@ -313,7 +370,7 @@ impl SharedItems {
         for item in named {
             match by_name.get_mut(item.name.as_str()) {
                 Some(kept) if kept.text != item.text => {
-                    return Err(SharedItemConflict {
+                    return Err(SharedItemConflict::Texts {
                         name: item.name.clone(),
                     })
                 }
@@ -331,24 +388,43 @@ impl SharedItems {
         }
         let mut items = Vec::new();
         let mut tables = ChainTableSet::default();
+        let mut sites = BTreeSet::new();
         for item in by_name.into_values() {
-            match item.table {
-                Some((kind, len)) => {
-                    tables.add(ChainTableEntry {
-                        kind,
-                        len,
-                        expr: item.text,
-                    });
-                }
-                None => items.push(item),
+            if let Some(chain) = item.site {
+                sites.insert(chain);
+            } else if let Some((kind, len)) = item.table {
+                tables.add(ChainTableEntry {
+                    kind,
+                    len,
+                    expr: item.text,
+                });
+            } else {
+                items.push(item);
             }
         }
-        Ok(Self { items, tables })
+        let named = Self {
+            items,
+            tables,
+            sites,
+        };
+        match crate::forge::chain_site::collision(named.sites()) {
+            Some(collision) => Err(SharedItemConflict::Sites(collision)),
+            None => Ok(named),
+        }
     }
 
     /// Whether the set's codecs name no shared item.
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.tables.is_empty()
+        self.items.is_empty() && self.tables.is_empty() && self.sites.is_empty()
+    }
+
+    /// The chains the module's one function answers the names of
+    /// ([`SharedItem::chain_site`]), each its codec's document name and the id
+    /// of its field, in the order of those names.
+    pub(crate) fn sites(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sites
+            .iter()
+            .map(|chain| (chain.codec.as_str(), chain.field.as_str()))
     }
 
     /// The entries of the tables of the set's chains, which the module prints
@@ -432,11 +508,58 @@ mod tests {
         let other = item("write_shaped_01", "fn c() {}");
         assert_eq!(
             SharedItems::of([&one, &other]),
-            Err(SharedItemConflict {
+            Err(SharedItemConflict::Texts {
                 name: "write_shaped_01".to_string()
             })
         );
         assert!(SharedItems::of([]).expect("no item").is_empty());
+    }
+
+    /// docs/adr/0225, D7, sixteenth amendment: the names of the chains the
+    /// codecs of a set hand up are the module's own, each once, no item and no
+    /// table of it; a module of them alone is a module to print; and two chains
+    /// whose sites are one number are refused by name.
+    ///
+    /// Turns red where `SharedItems::of` keeps a chain as an item, whose text
+    /// is no Rust, where `SharedItems::is_empty` forgets them, or where a
+    /// build that generates its set one document at a time is told nothing of
+    /// two chains of one number.
+    #[test]
+    fn the_module_holds_the_names_of_the_sets_chains() {
+        let [b, a] = [
+            SharedItem::chain_site("codec_b", "exts"),
+            SharedItem::chain_site("codec_a", "exts"),
+        ];
+        let body = item("write_shaped_01", "fn a() {}");
+        let items = SharedItems::of([&b, &body, &a, &b]).expect("one module");
+        assert_eq!(
+            items.sites().collect::<Vec<_>>(),
+            [("codec_a", "exts"), ("codec_b", "exts")]
+        );
+        assert_eq!(items.items(), [body]);
+        assert!(items.tables().is_empty());
+        assert!(!SharedItems::of([&a]).expect("one module").is_empty());
+        // The names are text: a module that brings in a word of them does not
+        // make the item one the module of shared bodies does not hold.
+        assert_eq!(a.foreign_name("use super::other::codec_a;\n"), None);
+
+        let refused = SharedItems::of([
+            &SharedItem::chain_site("codec_site_first", "ext_569"),
+            &SharedItem::chain_site("codec_site_second", "ext_28426"),
+        ])
+        .expect_err("the two chains are one number");
+        assert_eq!(
+            refused,
+            SharedItemConflict::Sites(ChainSiteCollision {
+                number: 0x2e23_8efd,
+                chain: "codec_site_second.ext_28426".to_string(),
+                first: "codec_site_first.ext_569".to_string(),
+            })
+        );
+        assert!(matches!(
+            ForgeError::from(refused),
+            ForgeError::Manifest(ManifestError::ChainSiteCollision(_))
+        ));
     }
 
     /// A codec's module, as a generated one is written: its runtime line, an

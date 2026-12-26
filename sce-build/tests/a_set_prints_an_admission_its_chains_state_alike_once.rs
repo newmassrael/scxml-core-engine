@@ -215,7 +215,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         let code = flat(&codes, twin);
         assert!(
             code.contains(&format!(
-                "ChainSiteRule::new(&{own}_SITE, {SET_CHAINS}::{scan}, \
+                "ChainSiteRule::new({own}_SITE, {SET_CHAINS}::{scan}, \
                  ::sce_forge_runtime::codec::AdmitsReading::new({SET_CHAINS}::{shared})"
             )),
             "{twin} does not scan by the rule and the admission its set shares, at its own site:\n{code}"
@@ -251,7 +251,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     let admits = named(&other, "ADMIT");
     assert!(
         other.contains(&format!(
-            "ChainSiteRule::new(&CODEC_OTHER_EXTENSIONS_SITE, {SET_CHAINS}::{scan}, \
+            "ChainSiteRule::new(CODEC_OTHER_EXTENSIONS_SITE, {SET_CHAINS}::{scan}, \
              ::sce_forge_runtime::codec::AdmitsReading::new({SET_CHAINS}::ADMIT_"
         )) && admits.len() == 1
             && admits[0] != shared,
@@ -730,7 +730,7 @@ fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
         let code = shared_set::flat(set.code(name));
         let own = name.to_ascii_uppercase();
         let said = format!(
-            "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, {SET_CHAINS}::{rule}, \
+            "ChainSiteRule::new({own}_EXTENSIONS_SITE, {SET_CHAINS}::{rule}, \
              ::sce_forge_runtime::codec::AdmitsReading::new({SET_CHAINS}::{shared})"
         );
         assert!(
@@ -2598,7 +2598,7 @@ fn chains_over_two_entry_codecs_name_one_rule() {
         let own = name.to_ascii_uppercase();
         assert!(
             code.contains(&format!(
-                "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, {SET_CHAINS}::{scan}, \
+                "ChainSiteRule::new({own}_EXTENSIONS_SITE, {SET_CHAINS}::{scan}, \
                  ::sce_forge_runtime::codec::AdmitsReading::new({SET_CHAINS}::ADMIT_"
             )),
             "{name} does not scan by the one rule:\n{code}"

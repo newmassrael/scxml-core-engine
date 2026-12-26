@@ -124,6 +124,13 @@ const _: () = assert!(
    generated alone and no module of shared bodies prints its set's. #}
 {{ chain_tables_item }}
 {% endif %}
+{% if chain_site_names_item is defined %}
+
+{# docs/adr/0225, D7, sixteenth amendment: the names the sites of this codec's
+   chains stand for, where the codec is generated alone and no module of shared
+   bodies answers its set's. #}
+{{ chain_site_names_item }}
+{% endif %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}

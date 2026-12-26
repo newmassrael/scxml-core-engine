@@ -470,7 +470,7 @@ pub enum Form {
         /// The site its entries are shown to a hook at (docs/adr/0130), no
         /// part of the rule, so chains of one rule name one table
         /// (docs/adr/0225).
-        site: &'static ChainSite,
+        site: ChainSite,
         /// What the chain admits of the entries it reads, where its document
         /// states it.
         admit: Option<&'static ChainAdmit>,

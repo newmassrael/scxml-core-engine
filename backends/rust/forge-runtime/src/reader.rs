@@ -186,7 +186,7 @@ impl<'a> SceReader<'a> {
     #[inline(never)]
     pub(crate) fn refuse_entry(
         &mut self,
-        site: &'static ChainSite,
+        site: ChainSite,
         refused: RefusedEntry,
         rule: Option<u8>,
     ) {

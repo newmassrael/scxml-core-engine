@@ -1061,7 +1061,8 @@ const READS_EACH_ARM: &str = r#"
 use ::sce_forge_runtime::codec::{BodyHook, ChainHook, ChainSite, EntryRefused, SceCursor};
 use codec_arm_declare::{CodecArmDeclareView, CodecArmDeclareViewVariant as Arm};
 
-/// The codec whose chain each entry was shown at, in order.
+/// The codec whose chain each entry was shown at, in order, by the name the
+/// set's one function answers for its site.
 struct Sites(Vec<&'static str>);
 
 impl<'f> ChainHook<'f, codec_walks_entry::CodecWalksEntryView<'f>> for Sites {
@@ -1071,7 +1072,8 @@ impl<'f> ChainHook<'f, codec_walks_entry::CodecWalksEntryView<'f>> for Sites {
         _entry: &codec_walks_entry::CodecWalksEntryView<'f>,
         _bytes: &'f [u8],
     ) -> Result<(), EntryRefused> {
-        self.0.push(site.codec);
+        let (codec, _) = shared_bodies::chain_site_name(site).expect("a chain of the set");
+        self.0.push(codec);
         Ok(())
     }
 }

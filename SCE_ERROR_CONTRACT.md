@@ -972,6 +972,7 @@ references against a real document and drift silently.
 | `link/role-listener-with-non-session-arming-trust-class` | `validation` | no |  |
 | `manifest/artifact-path-collision` | `manifest` | no |  |
 | `manifest/c-identifier-collision` | `manifest` | no |  |
+| `manifest/chain-site-collision` | `manifest` | no | ADR 0225 D7 |
 | `manifest/circular-dependency` | `manifest` | no |  |
 | `manifest/duplicate-document-name` | `manifest` | no |  |
 | `manifest/io` | `manifest` | no |  |

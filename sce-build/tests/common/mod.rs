@@ -34,6 +34,7 @@ use std::process::{Command, Output};
 
 pub mod build_instructions;
 pub mod c_engine;
+pub mod chain_site;
 pub mod cmake;
 pub mod cmake_text;
 pub mod composed_lowering;

@@ -63,7 +63,7 @@ pub trait TableHook<'f> {
         &mut self,
         _reader: &mut SceReader<'f>,
         _admit: &ChainAdmit,
-        _entry_of: (&'static ChainSite, u64),
+        _entry_of: (ChainSite, u64),
         _rank: Option<u32>,
         _entry: &'f [u8],
     ) {
@@ -209,7 +209,7 @@ where
         &mut self,
         reader: &mut SceReader<'f>,
         admit: &ChainAdmit,
-        entry_of: (&'static ChainSite, u64),
+        entry_of: (ChainSite, u64),
         rank: Option<u32>,
         entry: &'f [u8],
     ) {

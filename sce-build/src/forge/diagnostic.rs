@@ -1944,6 +1944,9 @@ pub enum DiagnosticCode {
     /// Two documents of one C11 unit write one file-scope identifier.
     #[serde(rename = "manifest/c-identifier-collision")]
     ManifestCIdentifierCollision,
+    /// Two chains of one set of codecs whose sites are one number.
+    #[serde(rename = "manifest/chain-site-collision")]
+    ManifestChainSiteCollision,
 
     #[serde(rename = "generate/invalid-config")]
     GenerateInvalidConfig,
@@ -5464,6 +5467,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ManifestDuplicateDocumentName,
         ManifestArtifactPathCollision,
         ManifestCIdentifierCollision,
+        ManifestChainSiteCollision,
         // Generate
         GenerateInvalidConfig,
         GenerateTemplateLoad,
@@ -6488,6 +6492,9 @@ impl DiagnosticCode {
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
             CodegenInlineDecodeCodecAmbiguous => Some("ADR 0140"),
             CodegenInlineChainNotWalkable => Some("ADR 0225 D7"),
+
+            // ── Two chains of a set one hook could not tell apart (docs/adr/0225) ──
+            ManifestChainSiteCollision => Some("ADR 0225 D7"),
 
             // ── A text codec on a lane that holds no printer (docs/adr/0185) ──
             CodegenTextCodecNotServed => Some("ADR 0185 D8"),
@@ -7774,6 +7781,7 @@ impl DiagnosticCode {
             | ManifestDuplicateDocumentName
             | ManifestArtifactPathCollision
             | ManifestCIdentifierCollision
+            | ManifestChainSiteCollision
             | GenerateInvalidConfig
             | GenerateTemplateLoad
             | GenerateTemplateRender
@@ -8566,6 +8574,7 @@ impl DiagnosticCode {
             ManifestDuplicateDocumentName => "manifest/duplicate-document-name",
             ManifestArtifactPathCollision => "manifest/artifact-path-collision",
             ManifestCIdentifierCollision => "manifest/c-identifier-collision",
+            ManifestChainSiteCollision => "manifest/chain-site-collision",
             GenerateInvalidConfig => "generate/invalid-config",
             GenerateTemplateLoad => "generate/template-load",
             GenerateTemplateRender => "generate/template-render",
@@ -16321,6 +16330,21 @@ fn manifest_fields(e: &ManifestError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![collision.identifier.clone()],
         },
+        // The number is the generator's, which no document writes. The two
+        // names key the record in one order whichever chain the set reached
+        // first: the pair named in the other order is one defect.
+        ManifestError::ChainSiteCollision(collision) => DiagnosticPayload {
+            code: DiagnosticCode::ManifestChainSiteCollision,
+            stage: Stage::Manifest,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: {
+                let mut names = vec![collision.chain.clone(), collision.first.clone()];
+                names.sort();
+                names
+            },
+        },
     }
 }
 
@@ -22122,6 +22146,16 @@ mod tests {
                 }))
                 .into(),
                 r#"{"v":1,"id":"fnv1a:4d06b7d997165ca0","code":"manifest/c-identifier-collision","stage":"manifest","message":"'SM_STATE_X_0J_MIN_BYTES' is a macro of sm_state_x_0j.h, which sm_state_x_0j.scxml generates, and an enumeration constant of sm_sm.h, which sm.scxml generates: a program declares a file-scope name of C once, so rename one of the two documents, or the name in it the identifier is spelled from (a state id, an invoke id, a declared name)"}"#,
+            ),
+            (
+                "forge/manifest-chain-site-collision",
+                ManifestError::ChainSiteCollision(Box::new(crate::forge::error::ChainSiteCollision {
+                    number: 0x2e23_8efd,
+                    chain: "codec_site_second.ext_28426".into(),
+                    first: "codec_site_first.ext_569".into(),
+                }))
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8e1a9e95bb4348ae","code":"manifest/chain-site-collision","stage":"manifest","spec":"ADR 0225 D7","message":"the chains 'codec_site_second.ext_28426' and 'codec_site_first.ext_569' of one set have one site number, 0x2e238efd, so a hook of the set could not tell the entries of one from the entries of the other: the number is a digest of the codec's name and the chain's id, so rename one of the two chains, or the codec that declares it; no byte on the wire changes"}"#,
             ),
             (
                 "forge/generate-invalid-config",
@@ -28601,6 +28635,7 @@ mod tests {
             | ManifestDuplicateDocumentName
             | ManifestArtifactPathCollision
             | ManifestCIdentifierCollision
+            | ManifestChainSiteCollision
             | GenerateInvalidConfig
             | GenerateTemplateLoad
             | GenerateTemplateRender
@@ -30408,6 +30443,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ManifestDuplicateDocumentName
             | ManifestArtifactPathCollision
             | ManifestCIdentifierCollision
+            | ManifestChainSiteCollision
             | GenerateInvalidConfig
             | GenerateTemplateLoad
             | GenerateTemplateRender

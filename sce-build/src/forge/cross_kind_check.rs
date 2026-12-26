@@ -24,9 +24,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::forge::error::{Located, ValidationError};
+use crate::forge::chain_site::ChainSites;
+use crate::forge::error::{ForgeError, Located, SourceLocation, ValidationError};
 use crate::forge::instance::InstanceOf;
-use crate::forge::model::{ForgeImport, ForgeKind, ParsedForge};
+use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 
 /// Walk the `<sce:import>` graph rooted at `entry_label` (the document
 /// being compiled) and reject any cycle with
@@ -69,6 +70,27 @@ pub(crate) fn check_imports_acyclic(
     entry_label: &str,
     base_dir: &Path,
 ) -> Result<Vec<PathBuf>, Located<crate::forge::error::ForgeError>> {
+    walk_imports(
+        entry_imports,
+        entry_instance,
+        entry_label,
+        base_dir,
+        &mut |_, _| Ok(()),
+    )
+}
+
+/// What a walk of an import graph asks of each document it reads, once, by the
+/// path it read it from: a refusal ends the walk.
+type OfEachDocument<'o> = dyn FnMut(&ForgeDocument, &Path) -> Result<(), Located<ForgeError>> + 'o;
+
+/// [`check_imports_acyclic`], `each` asked of every document the walk reads.
+fn walk_imports(
+    entry_imports: &[ForgeImport],
+    entry_instance: Option<&InstanceOf>,
+    entry_label: &str,
+    base_dir: &Path,
+    each: &mut OfEachDocument<'_>,
+) -> Result<Vec<PathBuf>, Located<ForgeError>> {
     // `visited` holds the identity of each document fully processed (no
     // cycle through it); `stack` is the current DFS frontier, so a back-edge
     // into it is the cycle signal and the cycle is the stack from that
@@ -128,7 +150,7 @@ pub(crate) fn check_imports_acyclic(
         imports: &[ForgeImport],
         added: &[String],
         base_dir: &Path,
-        walk: &mut Walk<'_>,
+        walk: &mut Walk<'_, '_>,
     ) -> Result<(), Located<crate::forge::error::ForgeError>> {
         for imp in imports {
             let child_path = crate::forge::stdlib::resolve(base_dir, &imp.src);
@@ -189,6 +211,11 @@ pub(crate) fn check_imports_acyclic(
                 // dirty.
                 walk.sources.push(canonical);
             }
+            if let Ok(read) = &imported {
+                if let Some(parsed) = &read.parsed {
+                    (walk.each)(&parsed.document, &child_path)?;
+                }
+            }
             let (child_imports, child_added): (Vec<ForgeImport>, Vec<String>) = match imported {
                 Ok(read) => (
                     read.parsed.map(|parsed| parsed.imports).unwrap_or_default(),
@@ -227,6 +254,7 @@ pub(crate) fn check_imports_acyclic(
             visited: &mut visited,
             stack: &mut stack,
             sources: &mut sources,
+            each,
         },
     )?;
     Ok(sources)
@@ -244,11 +272,13 @@ struct Frame {
 }
 
 /// What the walk carries down: the identity of each document fully
-/// processed, the documents on the way, and every document read.
-struct Walk<'w> {
+/// processed, the documents on the way, every document read, and what is
+/// asked of each.
+struct Walk<'w, 'o> {
     visited: &'w mut HashSet<String>,
     stack: &'w mut Vec<Frame>,
     sources: &'w mut Vec<PathBuf>,
+    each: &'w mut OfEachDocument<'o>,
 }
 
 /// The entry document's place on the import graph: its canonical path and
@@ -270,7 +300,10 @@ fn entry_identity(entry_label: &str, base_dir: &Path) -> Option<(PathBuf, String
     Some((canonical, name.to_string_lossy().into_owned()))
 }
 
-/// Refuse a cyclic `<sce:import>` graph below `parsed`, and return every
+/// Refuse a cyclic `<sce:import>` graph below `parsed`, and two chains of the
+/// document and those it reaches whose sites are one number
+/// (`manifest/chain-site-collision`, docs/adr/0225, D7, sixteenth amendment):
+/// a hook of the document's view is shown the entries of both. Return every
 /// forge document the walk read, sorted — the transitive closure of
 /// `<sce:import>`, which callers surface as
 /// [`crate::generator::GeneratedOutput::deps`] so a build system can
@@ -280,8 +313,22 @@ pub fn check(
     base_dir: &Path,
     label: &str,
 ) -> Result<Vec<PathBuf>, Located<crate::forge::error::ForgeError>> {
-    let mut sources =
-        check_imports_acyclic(&parsed.imports, parsed.instance.as_ref(), label, base_dir)?;
+    let at = |file: String| {
+        move |line| SourceLocation {
+            file: file.clone(),
+            line,
+            col: None,
+        }
+    };
+    let mut chain_sites = ChainSites::default();
+    chain_sites.hold(&parsed.document, at(label.to_string()))?;
+    let mut sources = walk_imports(
+        &parsed.imports,
+        parsed.instance.as_ref(),
+        label,
+        base_dir,
+        &mut |document, path| chain_sites.hold(document, at(path.display().to_string())),
+    )?;
     // Deterministic and duplicate-free: a depfile that reorders between
     // runs defeats a "regenerate and expect no diff" gate as surely as a
     // changing timestamp, and a diamond import graph reaches the same

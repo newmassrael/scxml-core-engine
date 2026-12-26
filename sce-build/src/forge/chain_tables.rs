@@ -9,7 +9,8 @@
 //! what it admits in a table of admissions, and where the runs of the slot and
 //! the kind its view keeps and notes the entry of each rank in start in a
 //! table of places. A rule is a constant a read hands its walk, and none of it
-//! is a pointer an image relocates but the site's, so no `static` holds a rule.
+//! is an address, the site's number no more than the places (docs/adr/0225, D7,
+//! sixteenth amendment), so no image relocates one.
 //!
 //! Each value is printed once in its table, named by the digest of the
 //! expression that makes it ([`ChainTableEntry::name`]), and a codec's rule

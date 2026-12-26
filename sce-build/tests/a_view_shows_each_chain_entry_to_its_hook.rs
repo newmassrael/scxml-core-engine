@@ -187,7 +187,7 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let site_rule = "const CODEC_ZENOH_OAM_EXTENSIONS_SITE_RULE: \
                      ::sce_forge_runtime::codec::ChainSiteRule<\
                      ::sce_forge_runtime::codec::AdmitsEvery<CodecZenohOamChains>> = \
-                     ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_OAM_EXTENSIONS_SITE, \
+                     ::sce_forge_runtime::codec::ChainSiteRule::new(CODEC_ZENOH_OAM_EXTENSIONS_SITE, \
                      CodecZenohOamChains::SCAN_";
     assert!(
         flat.contains(site_rule)

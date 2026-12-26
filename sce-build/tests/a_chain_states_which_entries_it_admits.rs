@@ -274,7 +274,7 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
         format!(
             "const CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE: \
              {runtime}ChainSiteRule<{runtime}AdmitsReading<CodecChainAdmitChains, ()>> = \
-             {runtime}ChainSiteRule::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, \
+             {runtime}ChainSiteRule::new(CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, \
              CodecChainAdmitChains::SCAN_"
         ),
         format!("{runtime}AdmitsReading::new(CodecChainAdmitChains::ADMIT_"),

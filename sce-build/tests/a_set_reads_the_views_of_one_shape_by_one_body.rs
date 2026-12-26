@@ -169,7 +169,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
                 .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()),
         "the read is named by the digest of its text in upper case: {body}"
     );
-    let module = flat(&set.shared);
+    let module = flat(set.shared_without_names());
     assert!(
         module.contains("ChainHook::walk::<")
             && module.contains("_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<"),
@@ -188,7 +188,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         assert!(
             code.contains(&format!(
                 "super::shared_bodies::{body}::read_with(cursor, {site}_RULE, _hook)"
-            )) && code.contains(&format!("::ChainSiteRule::new(&{site}, ")),
+            )) && code.contains(&format!("::ChainSiteRule::new({site}, ")),
             "{name} does not read by the body of its shape with the rule of its own site:\n{code}"
         );
         assert_eq!(
@@ -206,7 +206,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         !narrow.contains("ShapedView")
             && narrow.contains("ChainHook::walk::<")
             && narrow.contains(
-                "ChainSiteRule::new(&CODEC_DECL_NARROW_EXTENSIONS_SITE, \
+                "ChainSiteRule::new(CODEC_DECL_NARROW_EXTENSIONS_SITE, \
                  super::shared_bodies::SetChains::SCAN_",
             ),
         "codec_decl_narrow, of another shape, does not read by its own body:\n{narrow}"
@@ -355,7 +355,10 @@ impl<'f> ChainHook<'f, codec_chain_admit_entry::CodecChainAdmitEntryView> for Si
         _entry: &codec_chain_admit_entry::CodecChainAdmitEntryView,
         _bytes: &'f [u8],
     ) -> Result<(), EntryRefused> {
-        self.0.push(site.codec);
+        // The names a site stands for are answered by the set's one function.
+        let (codec, field) = shared_bodies::chain_site_name(site).expect("a chain of the set");
+        assert_eq!(field, "extensions");
+        self.0.push(codec);
         Ok(())
     }
 }

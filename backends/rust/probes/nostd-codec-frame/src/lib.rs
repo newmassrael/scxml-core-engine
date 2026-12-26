@@ -1080,8 +1080,8 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_two_by_document_decode(
 /// its codec alone.
 #[derive(Default)]
 pub struct Observer {
-    /// The codec of the chain the last entry was shown at.
-    site: &'static str,
+    /// The number of the chain the last entry was shown at.
+    site: u32,
     /// The identities seen, one bit each.
     seen: u16,
     /// The identities seen marked mandatory, one bit each.
@@ -1104,7 +1104,7 @@ impl Observer {
     fn observe(&mut self, site: ChainSite, header: u8, number: u64, bytes: &[u8]) {
         let identity = usize::from(header & 0x0f);
         let bit = 1u16 << identity;
-        self.site = site.codec;
+        self.site = site.number();
         self.seen |= bit;
         if header & 0x10 != 0 {
             self.mandatory |= bit;
@@ -1301,10 +1301,7 @@ const STAMP_AT: u16 = {
 };
 
 /// The site of the chain of one identity.
-const SOLE_SITE: ChainSite = ChainSite {
-    codec: "sole",
-    field: "extensions",
-};
+const SOLE_SITE: ChainSite = ChainSite::new(1);
 
 /// What the chain of one identity admits.
 const SOLE_ADMITS: AdmitsReading<SoleChains, SetBodies> =
@@ -1313,12 +1310,12 @@ const SOLE_ADMITS: AdmitsReading<SoleChains, SetBodies> =
 /// The rule of the chain's site in a build that does not name the chain, which
 /// is walked by the instance every such site shares.
 const SOLE_SHARED: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
-    ChainSiteRule::new(&SOLE_SITE, 0, SOLE_ADMITS);
+    ChainSiteRule::new(SOLE_SITE, 0, SOLE_ADMITS);
 
 /// The rule of the chain's site in a build that names the chain for its last
 /// entry to be read in place (docs/adr/0225, D7, fifteenth amendment).
 const SOLE_LAST: ChainSiteRule<SoleLast<SoleChains, SetBodies, 0, 0>> =
-    ChainSiteRule::new(&SOLE_SITE, 0, SoleLast::new().placing(0, NO_PLACES));
+    ChainSiteRule::new(SOLE_SITE, 0, SoleLast::new().placing(0, NO_PLACES));
 
 /// The hook of the reads of the chain of one identity: shown each entry and no
 /// body, a type of its own so that the walks of the reads handed it are told

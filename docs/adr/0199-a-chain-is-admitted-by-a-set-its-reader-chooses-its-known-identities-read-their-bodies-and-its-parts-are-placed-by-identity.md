@@ -10,6 +10,9 @@
   codec (D4; below).
 - Amended: 2026-12-17, a reader's set may refuse every entry its chain does not know (below).
 - Amended: 2026-12-17, an identity a build leaves out keeps its rank and is noted (D3; ADR 0229, D8).
+- Amended by: ADR 0225, D7, sixteenth amendment (2026-12-26): the site is a number on the Rust backend, and a set in
+  which two chains are one number is refused on every backend; what D6 says a site holds is withdrawn, its public
+  constants stand.
 - Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
   carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
   Its D2, amended 2026-12-17, carries the Rust backend's set and refusal in the cursor too, so what D1, D5 and D8
@@ -130,6 +133,10 @@ into one program (ADR 0171 names sites by codec and field so that they need no r
 chain's static rule is not stable either, since two identical rules may be one constant after the linker folds
 them (ADR 0173), and a table route names its rule as an associated constant, which has no address of its own; a
 hash of the names is an identity only with a probability. `ChainSite` keeps its two `&'static str`.
+
+Withdrawn 2026-12-26 for the Rust backend (docs/adr/0225, D7, sixteenth amendment): the two texts are what a loader
+relocates in every image, and no image reads them. The site is the hash. That it is an identity only with a probability
+is answered by the generator, which refuses a set where it is none.
 
 What a consumer does need is to name a site without spelling it: a hook that tells two chains apart writes the
 codec's document name and the field's id again, and nothing holds the copy to the document. So each chain's site is

@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- docs/adr/0225, D7, sixteenth amendment: the one function that answers the
+    names the site of a chain, a number, stands for, from the context
+    `chain_site::names_context` writes (`n`): the set's, in its module of
+    shared bodies, or a codec's own, in its module. The names are one text and
+    the numbers of where each ends in it, so no table of addresses holds them,
+    and an image that calls the function nowhere holds none of them. #}
+/// The document name of the codec that declares the chain `site` and the id of
+/// the chain's field, of {{ n.scope }}; `None` for a site of none of
+/// them (docs/adr/0225, D7, sixteenth amendment).
+#[allow(dead_code)]
+pub fn chain_site_name(
+    site: ::sce_forge_runtime::codec::ChainSite,
+) -> Option<(&'static str, &'static str)> {
+    const NAMES: &[::sce_forge_runtime::codec::ChainSiteNames] = &[
+{% for c in n.chains %}
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new({{ c.number }}),
+            codec_end: {{ c.codec_end }},
+            field_end: {{ c.field_end }},
+        },
+{% endfor %}
+    ];
+    ::sce_forge_runtime::codec::chain_site_text(site, "{{ n.text }}", NAMES)
+}

@@ -314,7 +314,7 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
             set.shared
         );
     }
-    let module = flat(&set.shared);
+    let module = flat(set.shared_without_names());
     assert!(
         module.contains("pub(super) fn read(cursor: &mut SceReader<")
             && !module.contains("_hook: &mut H")
@@ -635,7 +635,8 @@ impl<'f> ChainHook<'f, codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> for Si
         _entry: &codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>,
         _bytes: &'f [u8],
     ) -> Result<(), EntryRefused> {
-        self.0.push(site.codec);
+        let (codec, _) = shared_bodies::chain_site_name(site).expect("a chain of the set");
+        self.0.push(codec);
         Ok(())
     }
 }

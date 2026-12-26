@@ -435,7 +435,7 @@ pub(super) fn hook_item(
                  &mut self,\n        \
                  reader: &mut {RUNTIME_CODEC}::SceReader<'f>,\n        \
                  admit: &{RUNTIME_CODEC}::ChainAdmit,\n        \
-                 entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
+                 entry_of: ({RUNTIME_CODEC}::ChainSite, u64),\n        \
                  rank: Option<u32>,\n        \
                  entry: &'f [u8],\n    \
              ) {{\n        \
@@ -508,7 +508,7 @@ fn table_answers(entries: &[String], bodies: &[OwnBodies], children: &[String]) 
     } in bodies
     {
         reads.push_str(&format!(
-            "        if *{entry_of}.0 == {chain_site} {{\n            \
+            "        if {entry_of}.0 == {chain_site} {{\n            \
                  {RUNTIME_CODEC}::body_step::<{bodies}, Self>({admit}, {reader}, self, {entry_of}, {rank}, {body});\n            \
                  return true;\n        \
              }}\n"
@@ -555,7 +555,7 @@ fn table_answers(entries: &[String], bodies: &[OwnBodies], children: &[String]) 
                  &mut self,\n        \
                  {reader}: &mut {RUNTIME_CODEC}::SceReader<'f>,\n        \
                  {admit}: &{RUNTIME_CODEC}::ChainAdmit,\n        \
-                 {entry_of}: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
+                 {entry_of}: ({RUNTIME_CODEC}::ChainSite, u64),\n        \
                  {rank}: Option<u32>,\n        \
                  {body}: &'f [u8],\n    \
              ) -> bool {{\n\
@@ -2517,7 +2517,7 @@ impl ChainSiteRule<'_> {
              /// it admits and of the slot and the kind its view keeps and notes the\n\
              /// entry of each rank by, which the view's read hands the walk of its hook.\n\
              {held}\
-             const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, {tables}::{scan}, {admit});\n",
+             const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new({site}, {tables}::{scan}, {admit});\n",
             name = chain_site_rule_name(codec, field),
             ty = self.ty(),
             site = chain_site_name(codec, field),
@@ -2528,14 +2528,18 @@ impl ChainSiteRule<'_> {
     }
 }
 
-/// The public constant [`chain_site_name`] names, with what it says.
+/// The public constant [`chain_site_name`] names, with what it says: the
+/// number of the chain among those of its set (docs/adr/0225, D7, sixteenth
+/// amendment).
 pub(super) fn chain_site_item(codec: &str, field: &str) -> String {
     format!(
         "/// The site the entries of the chain `{field}` are shown to a hook at\n\
-         /// (docs/adr/0130), which a hook that tells its chains apart names rather\n\
-         /// than spells (docs/adr/0199, D6).\n\
-         pub const {}: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field}\" }};\n",
-        chain_site_name(codec, field)
+         /// (docs/adr/0130), a number of its set, which a hook that tells its chains\n\
+         /// apart names rather than spells (docs/adr/0199, D6; docs/adr/0225, D7,\n\
+         /// sixteenth amendment).\n\
+         pub const {name}: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite::new({number});\n",
+        name = chain_site_name(codec, field),
+        number = crate::forge::chain_site::literal(crate::forge::chain_site::number(codec, field)),
     )
 }
 
@@ -3624,7 +3628,7 @@ fn read_signature(unkept: &str) -> [String; 13] {
         "    fn read<'n>(".to_string(),
         format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
         "        hook: &mut H,".to_string(),
-        format!("        entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),"),
+        format!("        entry_of: ({RUNTIME_CODEC}::ChainSite, u64),"),
         "        number: u8,".to_string(),
         "        body: &'f [u8],".to_string(),
         "        refuse_unread: bool,".to_string(),
@@ -4138,7 +4142,7 @@ mod tests {
         let cost = "for its last entry to be read in place (`--inline-chain`)";
         let head = format!("const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<");
         let made =
-            format!("{RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, ");
+            format!("{RUNTIME_CODEC}::ChainSiteRule::new(CODEC_X_EXTS_SITE, XChains::SCAN_0, ");
         for (bodies, spelled) in [(None, NO_BODIES), (Some(&bodies), "XBodies")] {
             let last = item(rule(Some("ADMIT_0"), bodies, true), Some("SLOTS_0"));
             let stated = format!(

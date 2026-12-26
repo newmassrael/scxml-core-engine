@@ -3682,8 +3682,45 @@ pub fn check_forge_files(
     // tell a capacity whose codec is misspelled from one for another document.
     if checks.iter().all(ForgeFileCheck::passed) {
         checks.extend(unreached_capacities(&reached, include_dirs, options));
+        checks.extend(chains_of_one_site(&reached, include_dirs));
     }
     checks
+}
+
+/// A verdict for the first two chains of the documents of `reached` whose sites
+/// are one number (docs/adr/0225, D7, sixteenth amendment), `None` where no two
+/// are. One compile holds the chains of its document and of those its imports
+/// reach, so only the set holds those of two documents neither of which imports
+/// the other. It stands under the later chain's document.
+fn chains_of_one_site(reached: &[PathBuf], include_dirs: &[PathBuf]) -> Option<ForgeFileCheck> {
+    use forge::diagnostic::ToDiagnostics;
+    let mut sites = forge::chain_site::ChainSites::default();
+    for path in reached {
+        let path_text = path.to_string_lossy();
+        let Ok(loaded) = load_forge_source(path, include_dirs) else {
+            continue;
+        };
+        let label = DocumentLabel::for_input_path(&path_text);
+        let Ok(Some(document)) = forge::parser::parse_forge(loaded.text(), label) else {
+            continue;
+        };
+        let held = sites.hold(&document, |line| {
+            loaded
+                .positions
+                .authored_location(&forge::error::SourceLocation {
+                    file: path_text.to_string(),
+                    line,
+                    col: None,
+                })
+        });
+        if let Err(refused) = held {
+            return Some(ForgeFileCheck {
+                path: path.clone(),
+                diagnostics: refused.to_diagnostics(),
+            });
+        }
+    }
+    None
 }
 
 /// A verdict for each codec the deployment states a capacity of and no document
@@ -6571,11 +6608,7 @@ pub fn compile_rust_shared_bodies<'a>(
     items: impl IntoIterator<Item = &'a forge::shared_bodies::SharedItem>,
     options: &ForgeCompileOptions,
 ) -> Result<generator::GeneratedOutput, forge::error::ForgeError> {
-    let items = forge::shared_bodies::SharedItems::of(items).map_err(|conflict| {
-        forge::error::ForgeError::from(forge::error::GenerateError::TemplateRender(
-            conflict.to_string(),
-        ))
-    })?;
+    let items = forge::shared_bodies::SharedItems::of(items)?;
     if items.is_empty() {
         return Ok(generator::GeneratedOutput::default());
     }
@@ -7836,6 +7869,9 @@ fn compile_document_set(
     // types — so that surface lives on a dedicated map (decision
     // 2026-05-13).
     let mut namespace = DocumentNamespace::default();
+    // docs/adr/0225, D7, sixteenth amendment: the site of each chain of the
+    // set, no two of which are one number.
+    let mut chain_sites = forge::chain_site::ChainSites::default();
     let mut cross_doc = SceCrossDocRegistry::new();
     let mut pool_reg = ForgePoolRegistry::new();
     let mut workers_for_outbox: Vec<(String, forge::model::WorkerModel)> = Vec::new();
@@ -7936,6 +7972,11 @@ fn compile_document_set(
             )
         })?;
         namespace.claim(parsed.document.name(), path_str)?;
+        chain_sites.hold(&parsed.document, |line| forge::error::SourceLocation {
+            file: path_str.to_string(),
+            line,
+            col: None,
+        })?;
         cross_doc.record_document(&parsed.document);
         pool_reg.record_document(&parsed.document);
         // Aggregate every parsed doc's externs into the

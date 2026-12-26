@@ -42,11 +42,8 @@ use codecs::codec_chain_admit_entry::CodecChainAdmitEntryView;
 use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
 use serde_json::Value;
 
-/// The chain the entries belong to, by the codec that declares it and its field.
-const EXTENSIONS: ChainSite = ChainSite {
-    codec: "codec_chain_admit",
-    field: "extensions",
-};
+/// The chain the entries belong to, by its generated name.
+const EXTENSIONS: ChainSite = codecs::codec_chain_admit::CODEC_CHAIN_ADMIT_EXTENSIONS_SITE;
 
 /// The header of each entry it is shown, at the chain it is shown at.
 #[derive(Default)]

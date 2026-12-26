@@ -16,8 +16,11 @@
 //! does with each set, frame by frame, is held by `chain::tests` in the runtime
 //! and by the document vectors of `forge_conformance.rs`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::chain_site::number as site_number;
 use sce_build::forge::diagnostic::SingleDiagnostic;
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
 use sce_build::forge::model::{BitSize, CodecModel, ForgeDocument, TlvAdmission};
@@ -692,9 +695,10 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
              const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE]; \
              const CHOSEN_BY_SETS: bool = false;"
         ),
+        // The first 32 bits of the SHA-256 of `push_message.exts`.
         format!(
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
-             {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
+             {RUNTIME}ChainSite::new(0x9e3791d6);"
         ),
         "pub enum PushMessageBodies {}".to_string(),
         format!("pub trait PushMessageBodiesHook<'f>: {RUNTIME}BodyHook<'f, {ZINT_VIEW}> {{}}"),
@@ -712,7 +716,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         format!(
             "const PUSH_MESSAGE_EXTS_SITE_RULE: \
              {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageChains, PushMessageBodies>> = \
-             {RUNTIME}ChainSiteRule::new(&PUSH_MESSAGE_EXTS_SITE, PushMessageChains::SCAN_"
+             {RUNTIME}ChainSiteRule::new(PUSH_MESSAGE_EXTS_SITE, PushMessageChains::SCAN_"
         ),
         format!("{RUNTIME}AdmitsReading::new(PushMessageChains::ADMIT_"),
         "(_hook, cursor, PUSH_MESSAGE_EXTS_SITE_RULE, &mut _keep)".to_string(),
@@ -910,9 +914,8 @@ fn rust_names_the_site_of_every_chain_as_a_public_constant() {
                 sce_build::filters::to_upper_snake_case(f.id.clone())
             );
             let said = format!(
-                "pub const {name}: {RUNTIME}ChainSite = {RUNTIME}ChainSite {{ codec: \"{}\", \
-                 field: \"{}\" }};",
-                m.name, f.id
+                "pub const {name}: {RUNTIME}ChainSite = {RUNTIME}ChainSite::new(0x{:08x});",
+                site_number(&m.name, &f.id)
             );
             assert!(
                 code.contains(&said),
@@ -995,11 +998,11 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
         "as usize].kept_by_rank::<3>(&[(0x2, 0), (0x3, 1)]) },".to_string(),
         format!("{RUNTIME}KeptEntry {{ at: ::core::mem::offset_of!(Self, shm_ext),"),
         "kept: Some(Self::LAYOUT_EXTS_KEPT),".to_string(),
-        "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
+        "site: PUSH_MESSAGE_EXTS_SITE,".to_string(),
         format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::entry("),
         "<H as PushMessageHook<'f>>::show_table_entry(self.0, site, bytes, entry)".to_string(),
         format!(
-            "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {{ {RUNTIME}body_step::<{SET_BODIES}, Self>(admit, \
+            "if entry_of.0 == PUSH_MESSAGE_EXTS_SITE {{ {RUNTIME}body_step::<{SET_BODIES}, Self>(admit, \
              reader, self, entry_of, rank, entry); return true; }}"
         ),
         "<H as PushMessageHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);"
@@ -1124,7 +1127,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
              number: {RUNTIME}codec_number(<{SET_BODIES} as {RUNTIME}ChainBodies>::CODECS, \
              \"codec_zenoh_ext_zint\") }}"
         ),
-        "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
+        "if entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
     ] {
         assert!(
             code.contains(&said),

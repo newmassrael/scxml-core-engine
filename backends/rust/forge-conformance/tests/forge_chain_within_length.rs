@@ -31,11 +31,8 @@ use codecs::codec_chain_within_length::CodecChainWithinLengthView;
 use codecs::codec_tlv_entry::CodecTlvEntryView;
 use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
 
-/// The chain of the bounded body, by the codec that declares it and its field.
-const EXTENSIONS: ChainSite = ChainSite {
-    codec: "codec_tlv_chain_basic",
-    field: "extensions",
-};
+/// The chain of the bounded body, by its generated name.
+const EXTENSIONS: ChainSite = codecs::codec_tlv_chain_basic::CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE;
 
 /// A length of 9; the body, its header byte 0x01 and two entries, (0x10 "ABC")
 /// and (0x20 "X"); and the byte 0x7e after the body.

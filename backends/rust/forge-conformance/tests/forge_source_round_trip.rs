@@ -1430,10 +1430,8 @@ mod records {
     use super::codecs::codec_zenoh_oam::CodecZenohOamView;
     use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
 
-    const OAM_EXTENSIONS: ChainSite = ChainSite {
-        codec: "codec_zenoh_oam",
-        field: "extensions",
-    };
+    const OAM_EXTENSIONS: ChainSite =
+        super::codecs::codec_zenoh_oam::CODEC_ZENOH_OAM_EXTENSIONS_SITE;
 
     /// Each entry shown, by its site, as the bytes it occupies; the header of
     /// each entry as the walk decoded it; the entry whose first byte is
