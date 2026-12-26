@@ -1256,7 +1256,21 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 #     crate the build compiles that has a build script is read whole
 #     (`<crate>/**`), and each directory from the root down to it is listed,
 #     as cargo finds the files of a package inside a git repository (measured
-#     in bx RFC 0020, 4.2, the amendment of 2026-12-22).
+#     in bx RFC 0020, 4.2, the amendment of 2026-12-22);
+#   * a build script cargo has run in that target directory before, which the
+#     second cargo command of a gate meets, and the first in a directory an
+#     earlier run left: to know whether it has to run again cargo asks each path
+#     the script told it (`rerun-if-changed`) for its time, and a path that is a
+#     directory it walks whole ("Change Detection" again), listing every
+#     directory below and asking every file there. A script that writes trees
+#     tells it the directories its trees find their members in (`watched_paths`
+#     in sce-build/src/action/build_script.rs), so each of those is read whole
+#     (`<dir>/**`), whatever pattern the members are found by. Measured
+#     2026-12-26: in the first landing of `workspace-compiles` as two commands bx
+#     named 78 listings its key did not give, which are the directories of
+#     `integration_resources/`: the key held their documents as
+#     `integration_resources/*/*.scxml`, which gives no listing. The run was no
+#     verdict, and the unit ran again in the whole tree, 1390 s.
 # Measured 2026-11-24 with `bx --checks prepush --learn` (bx 340e9f9e):
 # `forge-c11` and `forge-cpp` read every member's manifest and target roots,
 # their `tests/` and `examples/` listings, and every file of `sce-build`, of
@@ -1413,8 +1427,9 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
     """What cargo reads for a build of `crates` beside what changes its answer
     (`cargo_build_globs`), as input patterns: the workspace's load
     (`workspace_load_reads`) for a build as members of this workspace, and,
-    for each crate the build compiles that has a build script, the whole of it
-    and the listing of each directory above it. The one derivation, for a
+    for each crate the build compiles that has a build script, the whole of it,
+    the listing of each directory above it, and the whole of each directory the
+    script lists, which it has cargo watch. The one derivation, for a
     build a gate names and for a command its script runs. See "What a build
     reads that does not select it"."""
     reads = workspace_load_reads(repo_root) if in_workspace else []
@@ -1425,7 +1440,8 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
             reads.extend("/".join(parts[:depth]) + "/"
                          for depth in range(1, len(parts)))
             reads.append(f"{crate}/**")
-            reads.extend(build_script_reads(repo_root, crate)[1])
+            reads.extend(f"{listed}**" for listed
+                         in build_script_reads(repo_root, crate)[1])
     return list(dict.fromkeys(reads))
 
 

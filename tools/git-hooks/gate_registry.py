@@ -15926,13 +15926,13 @@ def self_test(repo_root: Path) -> int:
                         f"names no readme, does not hold its README.md")
     with_script = cargo_reads_beside(repo_root, ["backends/rust/mesh"], False)
     if with_script != ["./", "backends/", "backends/rust/",
-                       "backends/rust/mesh/**", "stdlib/mesh/", "stdlib/rate/",
-                       "sce-build/**"]:
+                       "backends/rust/mesh/**", "stdlib/mesh/**",
+                       "stdlib/rate/**", "sce-build/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
                         f"as reading {with_script[:8]} beside what it compiles, "
                         f"not both crates whole, each directory above them and "
-                        f"the two the script lists for its documents")
+                        f"whole the two the script lists for its documents")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
         if cargo_run_reads(repo_root, unkeyed) is not None:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
@@ -16178,9 +16178,9 @@ def self_test(repo_root: Path) -> int:
             '--features "$FEATURES" \\\n    || sce_gate_fail "it"\n',
     }
 
-    def compiled_from(files):
-        """The answer over a repository that tracks `files`, and the tracked
-        files it gives."""
+    def compiled_from(files, asked=cargo_answer_globs):
+        """What `asked` derives of the script over a repository that tracks
+        `files`, its answer unless said, and the tracked files that gives."""
         with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
             fixture_root = Path(scratch)
             for path, text in files.items():
@@ -16188,7 +16188,7 @@ def self_test(repo_root: Path) -> int:
                 (fixture_root / path).write_text(text, encoding="utf-8")
             fixture_git(fixture_root, "init", "-q")
             fixture_git(fixture_root, "add", "-A")
-            globs = cargo_answer_globs(fixture_root, compile_script)
+            globs = asked(fixture_root, compile_script)
         return globs, paths_given_by(sorted(files), globs)
 
     whole_fixture = {**compile_fixture, **beside_fixture}
@@ -16198,6 +16198,24 @@ def self_test(repo_root: Path) -> int:
             f"compiles-from: a compile of a workspace was derived without "
             f"{sorted(set(compile_fixture) - compile_given)} and with "
             f"{sorted(compile_given - set(compile_fixture))}, by {compile_globs}")
+    # And what cargo looks at for a script it has run before, which the second
+    # cargo command of a gate meets: `models/`, where the script of `one` finds
+    # its members, whole, though its generations read the documents in it alone.
+    # That is the key's and selects nothing.
+    watched_fixture = {**whole_fixture, "models/kept/unread.txt": "",
+                       "models/kept/below/unread.txt": ""}
+    watched_answer = compiled_from(watched_fixture)[0]
+    watched_run = compiled_from(watched_fixture, cargo_run_reads)[0]
+    for read in ("models/", "models/kept/", "models/kept/unread.txt",
+                 "models/kept/below/", "models/kept/below/unread.txt"):
+        if not any(pattern_gives(p, read) for p in watched_run):
+            failures.append(
+                f"compiles-from: cargo walks the directory a build script finds "
+                f"its members in to know whether to run the script again, and "
+                f"what it reads for a compile was derived without {read}")
+        if any(pattern_gives(p, read) for p in watched_answer):
+            failures.append(f"compiles-from: {read} changes nothing the compile "
+                            f"answers, and it was derived as if it did")
     for label, changed in (
             ("a build script that writes a tree no manifest names",
              {"one/build.rs": 'fn main() {\n    materialize_trees(tree());\n}\n'}),
@@ -16279,6 +16297,28 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"workspace-compiles: {path} selects {compile_gate}, and no "
                 f"compile of the workspace reads it")
+
+    # What the key of that gate lacked until 2026-12-26: every directory a
+    # member's build script has cargo watch is walked whole by the second of the
+    # gate's two commands, and the first landing of the two lost its verdict to
+    # the 78 directories of `integration_resources/`, of whose names nothing in
+    # the key spoke. Its documents were each given, by a pattern of two levels.
+    watched_trees = {f"{listed}**" for member in scripted
+                     for listed in build_script_reads(repo_root, member)[1]}
+    if "integration_resources/**" not in watched_trees:
+        failures.append(
+            f"workspace-compiles: the directories the build scripts list were "
+            f"read as {sorted(watched_trees)}, without the one "
+            f"`rust-integration` finds its members in, so the check that "
+            f"{compile_gate} is keyed on them read less than it says")
+    unwatched = reads_left_out(compile_inputs or ["**"], sorted(watched_trees),
+                               everything)
+    if unwatched:
+        failures.append(
+            f"workspace-compiles: cargo asks for {unwatched[0]} ({len(unwatched)} "
+            f"such file(s) and listing(s)) to know whether a build script it ran "
+            f"has to run again, and the inputs of {compile_gate}'s unit do not "
+            f"give it: the run in bx's copy is no verdict")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`
