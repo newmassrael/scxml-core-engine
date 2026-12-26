@@ -8,12 +8,12 @@
 #   python3 scripts/measure_compile_peaks.py
 #   python3 scripts/measure_compile_peaks.py --self-test
 #
-# WHY. The gate compiles the workspace in two commands so that the largest
+# WHY. The gate compiles the workspace in three commands so that the largest
 # compiles do not stand together (scripts/gates/workspace-compiles.sh). Whether
-# they do is a matter of how long each takes, on how many cores, and no total says
-# it: two different pairs explained the total of the one command equally well
-# (docs/adr/0196, the amendment of 2026-12-26 on this gate). So this names what
-# stands at the peak.
+# those of one command do is a matter of how long each takes, on how many cores,
+# and no total says it: two different pairs explained the total of the one
+# command there was equally well (docs/adr/0196, the amendments of 2026-12-26 on
+# this gate). So this names what stands at the peak.
 #
 # WHAT IT RUNS. The cargo commands of the gate's own script, one after another,
 # with the flags the gate library gives cargo, in one target directory of their

@@ -425,3 +425,53 @@ ends the gate before the tests are compiled, so the errors those have are not in
 **How long it stands.** ADR 0245 cuts `sce-build` into crates and gives the largest compile 8 GB after its first
 landing, 5 after its second and under 2 after its third. The order of the two commands buys less with each, and the
 number of compiles at once begins to count. The program above says when one command does.
+
+## Amendment, 2026-12-26: the build of the generator has a command of its own, and the unit asks for 13 GiB
+
+The unit was read twice on the machines that judge a landing, after the two commands above:
+
+| the two commands, read | needed, MB | took, s | cores used |
+|---|---|---|---|
+| from nothing, with `scripts/measure_compile_peaks.py` | 11,078 | 2,616 of processor time | 2 |
+| the unit in a landing, on a busy machine | 7,257 | 1,295 | 2.3 on average |
+| the unit over the whole tree | 10,093 | 695 | 3.8 on average, 13.8 at most |
+
+The largest with 2 GB above it is 13 GiB, where the entry asked for 18. A unit that ends at its declared figure is a
+red that is not run again, so the figure must not rest on which compiles happened to meet. The first command started
+the build of `sce-build` and its plain check together, 14,642 MB, and only their lengths kept the peaks apart.
+Cargo's order does not: the two wait for the same crates.
+
+**So the build has a command before the others.** `cargo check --workspace --test <one test>` asks for one small test
+of `sce-feature-conformance`, whose build script links the generator. Cargo builds the generator for it, and no crate
+the test is compiled with is one of the generator's, so no check of the generator can start. The two commands of the
+amendment above follow as they were. They find the build done, because the features of the crates it is made of are
+resolved from what is the same in all three: every package of the workspace, one list of features, and a target that
+may use the dev-dependencies.
+
+The registry's self-test holds this at the commit (`the-generator-is-built-before-it-is-checked`), off the script and
+the manifests: the first command names tests alone, their crate checks no package under `sce-build/`, a build script
+among what it compiles links the generator, and the commands after it ask for the same workspace and features. A crate
+cut out of `sce-build` is one of those packages from the commit that adds it.
+
+**What is bounded now, and what is not.**
+
+| command | the largest that can meet | together, MB |
+|---|---|---|
+| first | `sce-build` built, alone | 9,867 |
+| second | `sce-build` and `sce-rust-tests`, checked | 9,626 |
+| third | `sce-build`, `sce-rust-tests` and `sce-rust-scenarios`, checked with their unit tests | 14,051 |
+
+The third is over the figure and stays so. Its three can start together, and came to their peaks 44, 78 and 137 s
+after their starts, the smallest first. The reading that used up to 13.8 cores was of every command, this one with
+them, and needed 10,093 MB. A need read above 12 GiB is the time to look at what stands at its peak, and the remedy
+is a command more for one of the three.
+
+**What it costs.** A compile that ran beside the build of the generator now waits for it. That is the check of the
+generator, 65 s of wall time, and it meets there what waited for the build in any case: the trees the build scripts
+write and the check of `sce-rust-tests`, 70 s on two cores. So the unit is expected to take under a minute longer, and
+nothing longer where a compile cache answers for the build. No run of the three commands had been read when this was
+written. The 695 s above is what the next one is set beside.
+
+**What was not taken.** Building the generator without optimisation (ADR 0245) lowers the build to about 7 GB. That
+is no reason to let it stand beside its check again: both then spend their time in the same front end, so their peaks
+come closer together, about 11.9 GB for the two, and any third compile beside them has 1.4 GB left.

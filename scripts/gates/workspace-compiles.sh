@@ -14,34 +14,48 @@
 # warning fails it as it fails every build of a gate
 # (scripts/lib/rust_warnings.sh, which lib.sh sources).
 #
-# TWO COMMANDS, SO THAT THE LARGEST COMPILES DO NOT STAND TOGETHER. A check of
+# THREE COMMANDS, SO THAT THE LARGEST COMPILES DO NOT STAND TOGETHER. A check of
 # the workspace compiles the library of sce-build in three forms: built, for the
 # build scripts that link it, checked, and checked with its unit tests. Their
 # peaks were 9,867, 4,775 and 6,404 MB on 2026-12-26 (docs/adr/0196, the
-# amendment of that day on this gate). One command starts all three as soon as
-# what they depend on is there, and needed up to 15,842 MB. So the first command
-# compiles what no test is part of, the build with it, and the second finds that
-# done and compiles the tests.
+# amendments of that day on this gate). One command starts all three as soon as
+# what they depend on is there, and needed up to 15,842 MB. So each has a command:
+# the first builds the library, the second finds that done and checks what no
+# test is part of, and the third finds both done and checks the tests.
 #
-# WHAT IT RESTS ON. The plain check still starts beside the build, and has to be
-# over before the build's code generation reaches its peak. On two cores it was
-# over 46 s before. A check that takes longer, or a build whose code generation
-# starts earlier, puts its peak on top of the build's, 14,642 MB together, and no
-# total says that this is what happened: scripts/measure_compile_peaks.py names
-# what stood at the peak.
+# THE FIRST ASKS FOR ONE TEST, OF A CRATE WHOSE BUILD SCRIPT LINKS THE GENERATOR.
+# Cargo builds the generator for that build script, and nothing the test is
+# compiled with is a crate of the generator, so no check of it can start. The
+# build is the one the other commands look for, since cargo resolves the
+# features of the crates it is made of alike: from the same packages, all of
+# them, from the same features, and with what the dev-dependencies ask for,
+# which a test turns on. `generator_build_beside_its_check` in
+# tools/git-hooks/gate_registry.py holds the script to each of these, and its
+# self-test runs at the commit. Any test of such a crate would do. This one's
+# crate is the smallest of them: it depends on the runtime alone.
 #
-# The first asks for the examples as well, and not for their own sake: cargo
+# The second asks for the examples as well, and not for their own sake: cargo
 # turns on the features the dev-dependencies ask for only where a target that
-# may use them is asked for. Without one, 17 packages of the workspace resolve to
-# other features than in the second command (cargo tree, 2026-12-26), and would
-# be compiled again there with all that depends on them.
+# may use them is asked for. Without one, 17 packages resolve to other features
+# than in the third command (cargo tree, 2026-12-26), crates the generator
+# depends on among them, and would be compiled again there with all that depends
+# on them.
 #
-# The second command alone answers the question: every target the first asks for
+# WHAT STILL STANDS TOGETHER. In the second command the check of the generator
+# and that of sce-rust-tests, 9,626 MB together. In the third the checks with
+# their unit tests of sce-build, sce-rust-tests and sce-rust-scenarios: they
+# start together and came to their peaks one after another, and are 14,051 MB
+# together. No total says which compiles stood at a peak:
+# scripts/measure_compile_peaks.py names them.
+#
+# The third command alone answers the question: every target the others ask for
 # is one of its own.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
+sce_gate_tested -- cargo check --workspace --test the_machine_for_every_build_is_the_machine_of_this_build --features "$SCE_WORKSPACE_FEATURES" \
+    || sce_gate_fail "cargo check --workspace --test the_machine_for_every_build_is_the_machine_of_this_build --features $SCE_WORKSPACE_FEATURES"
 sce_gate_tested -- cargo check --workspace --lib --bins --examples --features "$SCE_WORKSPACE_FEATURES" \
     || sce_gate_fail "cargo check --workspace --lib --bins --examples --features $SCE_WORKSPACE_FEATURES"
 sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSPACE_FEATURES" \
