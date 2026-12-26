@@ -24,9 +24,9 @@
 //! it. `cargo test --profile dev` judges level 0 here.
 #![cfg(feature = "cli")]
 
-#[path = "common/generator_sources.rs"]
-mod generator_sources;
+mod common;
 
+use common::generator_sources;
 use sce_build::stack;
 use sce_rust_runtime::stack_meter::on_a_measured_stack;
 use std::collections::BTreeSet;
