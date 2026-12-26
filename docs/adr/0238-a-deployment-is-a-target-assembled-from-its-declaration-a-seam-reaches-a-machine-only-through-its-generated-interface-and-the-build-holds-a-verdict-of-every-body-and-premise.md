@@ -785,6 +785,20 @@ them first:
   documented.
 - The door's own refusals carry no `Error` body (item 2); no rule found asks for one of a `401`.
 
+## Open questions
+
+1. **Whether a machine of a server program is of the class `ap` where its deployment names no platform.** It is
+   generated today for no class, as every machine whose deployment names none, so it keeps its collections in itself
+   (ADR 0086, section 16.3, item 2); one that is told a request past a stack is refused, and the refusal names the line
+   to write. The case for it: a server program runs on a hosted system and nowhere else, which the build knows as it
+   knows the target of a build script, and section 16.11 of ADR 0086 (item 1) derives the class there already, as a
+   fact of the target and not a number chosen for it. It would save each deployment a line, and a `platform:` of
+   `class: mcu` on a machine of a server, which nothing refuses today, would have an answer. The case against taking it
+   up with an endpoint: it moves how every server that exists holds its data, from `Inline` to `Heap`, so a host that
+   names the storage stops compiling, which is a decision of its own with its own entry in
+   docs/SCE_CODEC_CONSUMER_MIGRATION.md; and item 4 of step 7 gives no key of a server a default. Until it is decided
+   the deployment says it (docs/SCE_SERVER_DEPLOY.md, section 2.8).
+
 ## Consequences
 
 Better:
