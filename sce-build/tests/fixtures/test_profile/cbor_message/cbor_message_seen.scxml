@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.4: a template over the record view of a CBOR
+     codec, whose fields are the entries by their ids: a record it holds whole
+     matched by its own fields, a union by its case, a list of unions element by
+     element, and a list whose elements may be absent as any value. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="cbor_message_seen"
+       sce:type="record:Note">
+  <sce:import kind="codec" src="cbor_message_note.scxml" as="Note"/>
+  <sce:record-match>
+    <sce:specific field="token" value="01020304"/>
+    <sce:any-value field="serial"/>
+    <sce:specific field="level" value="high"/>
+    <sce:any-value field="title" length-min="1"/>
+    <sce:value-range field="offset" ifpresent="true">
+      <sce:upper value="0"/>
+    </sce:value-range>
+    <sce:any-value-or-none field="memo"/>
+    <sce:any-value-or-none field="seal"/>
+    <sce:record-match field="place">
+      <sce:any-value field="page"/>
+      <sce:union-match field="mark" variant="spot">
+        <sce:record-match>
+          <sce:any-value field="x"/>
+          <sce:specific field="y" value="-2"/>
+        </sce:record-match>
+      </sce:union-match>
+      <sce:any-value-or-none field="height"/>
+    </sce:record-match>
+    <sce:union-match field="mark" variant="trail">
+      <sce:record-match>
+        <sce:specific field="label" value="walk"/>
+        <sce:any-value field="spots"/>
+      </sce:record-match>
+    </sce:union-match>
+    <sce:list-match field="marks">
+      <sce:union-match variant="bare"/>
+      <sce:union-match variant="spot">
+        <sce:record-match>
+          <sce:any-value field="x"/>
+          <sce:any-value field="y"/>
+        </sce:record-match>
+      </sce:union-match>
+    </sce:list-match>
+    <sce:any-value field="gaps"/>
+  </sce:record-match>
+</scxml>

@@ -118,6 +118,22 @@ pub fn is_message_view(identity: &str) -> bool {
         .is_some_and(|written| written.is_empty() || written.starts_with('-'))
 }
 
+/// What follows `#` in the identity of the union of the arms of a codec's
+/// variant, which the codec's record view derives (docs/adr/0102, section 1.1).
+const ARM_UNION: &str = "arm";
+
+/// Whether a record view derives `union`, the union of the arms of a codec's
+/// variant: its unit, and the unit of the enum of its tag, are then the view's
+/// to write. Every other union a view holds is one a document declares, which an
+/// entry of a CBOR codec names, and has the unit its own document is generated
+/// as (docs/adr/0102, amendment of 2026-12-27).
+pub fn is_derived_union(union: &ScopedUnion) -> bool {
+    union
+        .identity
+        .strip_suffix(ARM_UNION)
+        .is_some_and(|document| document.ends_with('#'))
+}
+
 /// The name of the native unit the record `record` is generated as: a
 /// message type's record view is `<codec unit>_message`, since the codec's
 /// own unit holds the codec's name on every backend (docs/adr/0102, section
@@ -879,7 +895,7 @@ impl Views {
         scope.unions.insert(
             union_alias.clone(),
             ScopedUnion {
-                identity: format!("{}#arm", codec.identity),
+                identity: format!("{}#{ARM_UNION}", codec.identity),
                 name: union_alias.clone(),
                 tag: ARM_FIELD.to_string(),
                 tag_enum: tag_alias,

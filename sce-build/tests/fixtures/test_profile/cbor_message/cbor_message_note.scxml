@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A CBOR codec that is a message type (docs/adr/0102, section 4.3 and the
+     amendment of 2026-12-27): its record view is its entries, a number, an enum,
+     a text, a byte string of an exact length, each kind of optional entry, a
+     record, a union, a list of unions and a list whose elements may be absent.
+     Its encode refuses no value, since no list states a lower count. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2"
+       name="cbor_message_note">
+  <sce:import kind="enum" src="cbor_message_level.scxml" as="Level"/>
+  <sce:import kind="event-schema" src="cbor_message_place.scxml" as="Place"/>
+  <sce:import kind="union" src="cbor_message_mark.scxml" as="Mark"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="token" sce:type="bytes" sce:key="0" sce:length="4" sce:direction="out"/>
+    <data id="serial" sce:type="uint32" sce:key="1" sce:direction="out"/>
+    <data id="level" sce:type="enum:Level" sce:key="2" sce:direction="out"/>
+    <data id="title" sce:type="string[16]" sce:key="3" sce:direction="out"/>
+    <data id="offset" sce:type="optional&lt;int32&gt;" sce:key="4" sce:direction="out"/>
+    <data id="memo" sce:type="optional&lt;string[8]&gt;" sce:key="5" sce:direction="out"/>
+    <data id="seal" sce:type="optional&lt;bytes[8]&gt;" sce:key="6" sce:direction="out"/>
+    <data id="place" sce:type="optional&lt;record:Place&gt;" sce:key="7" sce:direction="out"/>
+    <data id="mark" sce:type="union:Mark" sce:key="8" sce:direction="out"/>
+    <data id="marks" sce:type="list&lt;union:Mark&gt;[3]" sce:key="9" sce:direction="out"/>
+    <data id="gaps" sce:type="list&lt;optional&lt;uint16&gt;&gt;[3]" sce:key="10" sce:direction="out"/>
+  </datamodel>
+</scxml>

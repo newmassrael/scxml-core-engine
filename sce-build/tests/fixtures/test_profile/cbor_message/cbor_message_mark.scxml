@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A mark on a page, a union a document declares: a case that holds nothing, one
+     of a record of numbers and one of a record of a text and a list. The record
+     view of a codec that holds it names this document's unit and derives none
+     of its own (docs/adr/0102, amendment of 2026-12-27). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="cbor_message_mark">
+  <sce:import kind="enum" src="cbor_message_mark_kind.scxml" as="MarkKind"/>
+  <sce:import kind="event-schema" src="cbor_message_spot.scxml" as="Spot"/>
+  <sce:import kind="event-schema" src="cbor_message_trail.scxml" as="Trail"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:MarkKind">
+      <sce:case variant="bare"/>
+      <sce:case variant="spot" record="Spot"/>
+      <sce:case variant="trail" record="Trail"/>
+    </data>
+  </datamodel>
+</scxml>

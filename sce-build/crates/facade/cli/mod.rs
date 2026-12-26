@@ -9562,6 +9562,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         messages,
         lang,
         &include_dirs,
+        &externs,
         &mut writers,
         &mut set,
         error_format,
@@ -9637,18 +9638,22 @@ struct MessagesOf {
 /// run names (docs/adr/0102, section 1.1), beside the documents that name them:
 /// each record, union and enum a view derives, once whichever documents name it
 /// ([`crate::compile_message_units`]), headed by the closure of those documents.
-/// A file the run wrote already at its path is refused as a second writer of it
-/// is, and each unit is a file the run wrote.
+/// A document whose unit the run names by its path (`externs`, docs/adr/0174) is
+/// named by it here too, and the documents that name the messages hold that unit
+/// to its digest. A file the run wrote already at its path is refused as a second
+/// writer of it is, and each unit is a file the run wrote.
 fn write_message_units(
     messages: BTreeMap<PathBuf, MessagesOf>,
     lang: Language,
     include_dirs: &[PathBuf],
+    externs: &BTreeMap<String, String>,
     writers: &mut BTreeMap<PathBuf, String>,
     set: &mut GenerateReport,
     error_format: ErrorFormat,
 ) {
     let options = crate::ForgeCompileOptions {
         include_dirs: include_dirs.to_vec(),
+        externs: externs.clone(),
         ..Default::default()
     };
     for (directory, of) in messages {

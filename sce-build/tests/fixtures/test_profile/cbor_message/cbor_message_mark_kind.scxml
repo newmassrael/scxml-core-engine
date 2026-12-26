@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tag of the union of marks: nothing, a spot or a trail. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="cbor_message_mark_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="bare" value="0"/>
+      <sce:variant name="spot" value="1"/>
+      <sce:variant name="trail" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

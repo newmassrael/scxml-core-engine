@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Where a note stands: a record of a text, a union and an optional number, which
+     an entry of a CBOR codec holds whole. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="cbor_message_place"
+       sce:event-name="cbor.message.place">
+  <sce:import kind="union" src="cbor_message_mark.scxml" as="Mark"/>
+  <datamodel>
+    <data id="page" sce:type="string[8]" sce:direction="in"/>
+    <data id="mark" sce:type="union:Mark" sce:direction="in"/>
+    <data id="height" sce:type="optional&lt;int32&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

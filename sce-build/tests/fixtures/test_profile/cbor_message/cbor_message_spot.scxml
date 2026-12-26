@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A place on a page: the record the spot case of a mark holds, whose fields are
+     numbers, so a value of it is copied where one that holds a list is cloned. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="cbor_message_spot"
+       sce:event-name="cbor.message.spot">
+  <datamodel>
+    <data id="x" sce:type="int16" sce:direction="in"/>
+    <data id="y" sce:type="int16" sce:direction="in"/>
+  </datamodel>
+</scxml>

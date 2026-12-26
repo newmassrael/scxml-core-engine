@@ -22,6 +22,9 @@
 //     leaf with its inline hint whether a document of the run calls it or not;
 //   - Swift: every forge unit lands beside the others, the files of one module;
 //   - no file is written twice, and the run's manifest names each once;
+//   - a message that is the record view of a CBOR codec writes the units the
+//     view derives, and none of a document an entry of the codec names, which
+//     has the unit its own document is generated as (docs/adr/0102);
 //   - a second run with `--assert-unchanged` passes, and an edit to one
 //     imported document makes it fail;
 //   - `--plan` names exactly the files the run writes, and writes nothing;
@@ -384,6 +387,65 @@ fn rust_places_every_unit_beside_the_others() {
     for path in &written {
         assert!(out.join(path).is_file(), "{path} was not written");
     }
+}
+
+/// docs/adr/0102, section 1.1 and the amendment of 2026-12-27: a template over a
+/// CBOR codec names, through the codec's entries, a union, its tag, its records
+/// and an enum that documents declare. The run writes each of their units once,
+/// as their documents', and beside them the one unit the view derives, the
+/// record of the message. A record the run names by its path is written by no
+/// one, and the message's record names it there (docs/adr/0174).
+#[test]
+fn a_cbor_message_writes_the_units_its_view_derives_and_no_declared_one() {
+    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/cbor_message/cbor_message_seen.scxml");
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let units = |written: &[String]| -> BTreeSet<String> { written.iter().cloned().collect() };
+    let declared = [
+        "cbor_message_level",
+        "cbor_message_mark",
+        "cbor_message_mark_kind",
+        "cbor_message_note",
+        "cbor_message_seen",
+        "cbor_message_spot",
+        "cbor_message_trail",
+    ];
+    let expected = |also: &[&str]| -> BTreeSet<String> {
+        declared
+            .iter()
+            .chain(["cbor_message_note_message"].iter())
+            .chain(also)
+            .map(|name| format!("{name}.rs"))
+            .collect()
+    };
+
+    let out = tmp.path().join("beside");
+    let run = generate_documents(std::slice::from_ref(&template), &out, "rust", &[]);
+    succeeded(&run, "the run of the template");
+    let written = artifacts(&run, &out);
+    each_once(&written);
+    assert_eq!(units(&written), expected(&["cbor_message_place"]));
+
+    let out = tmp.path().join("elsewhere");
+    let run = generate_documents(
+        &[template],
+        &out,
+        "rust",
+        &[
+            "--extern",
+            "cbor_message_place=::records::cbor_message_place",
+        ],
+    );
+    succeeded(&run, "the run that names the place by its path");
+    let written = artifacts(&run, &out);
+    each_once(&written);
+    assert_eq!(units(&written), expected(&[]));
+    let message = rust_of(&out, "cbor_message_note_message");
+    assert!(
+        message.contains("::records::cbor_message_place")
+            && !message.contains("super::cbor_message_place"),
+        "the record of the message names the place by its path:\n{message}"
+    );
 }
 
 /// A unit is written with the same bytes by every run that reaches it: the

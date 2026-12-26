@@ -5,7 +5,11 @@
 //! names as message types (docs/adr/0102, section 1.1): each record a view
 //! derives, generated as the unit of an event schema is, under the name
 //! [`record_unit`] gives it; the union of a variant's arms, as the unit of a
-//! union is; and the enum of the union's tags, as the unit of an enum is.
+//! union is; and the enum of the union's tags, as the unit of an enum is. A
+//! record, a union or an enum a document declares, which an entry of a CBOR
+//! codec names, is none of them: it has the unit its own document is generated
+//! as, and the run that writes these units writes that one too (the amendment
+//! of 2026-12-27).
 //!
 //! A unit of the profile names each of them through its sibling module, as it
 //! names a record, a union or an enum a document declares, so they are written
@@ -17,12 +21,13 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::forge::record_view::{record_unit, MessageView};
+use crate::forge::record_view::{is_derived_union, record_unit, MessageView};
 use crate::forge::value_type::{ScopedUnion, TypeScope};
 
 /// The files of the Rust units the views `views` derive, each record, union
 /// and enum once, in the order the views made them, from the templates under
-/// `template_dir`.
+/// `template_dir`, each naming a type of a document the build names by its path
+/// (`options`, docs/adr/0174) by that path.
 pub(crate) fn render_message_units_rust(
     template_dir: &Path,
     views: &[MessageView],
@@ -42,7 +47,7 @@ pub(crate) fn render_message_units_rust(
                 scope_imports(&record.scope, options),
             ));
             for union in record.scope.unions.values() {
-                if !written.insert(union.identity.clone()) {
+                if !is_derived_union(union) || !written.insert(union.identity.clone()) {
                     continue;
                 }
                 units.push((
