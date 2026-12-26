@@ -25,7 +25,8 @@
 // This mirrors the Rust runtime's `Lawful` (backends/rust/forge-runtime,
 // `law.rs`), so the two languages' codecs hold the same refinement.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_LAW_H
+#define SCE_CPP_SCE_FORGE_LAW_H
 
 #include <cstddef>
 #include <optional>
@@ -280,3 +281,5 @@ template <class L, class L2, class A> bool operator!=(const Lawful<L, A> &a, con
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_LAW_H

@@ -6,7 +6,8 @@
 // which a decode refuses otherwise, and what a text held to its bound
 // (`Text<MAX>`, sce/forge/bounded.h) is made of.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_UTF8_H
+#define SCE_CPP_SCE_FORGE_UTF8_H
 
 #include <cstddef>
 #include <cstdint>
@@ -87,3 +88,5 @@ template <typename Byte> [[nodiscard]] constexpr bool is_well_formed_utf8(const 
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_UTF8_H

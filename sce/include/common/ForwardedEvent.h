@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_FORWARDED_EVENT_H
+#define SCE_CPP_COMMON_FORWARDED_EVENT_H
 
 #include "core/EventOrigin.h"
 
@@ -62,3 +63,5 @@ struct ForwardedEvent {
 };
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_FORWARDED_EVENT_H

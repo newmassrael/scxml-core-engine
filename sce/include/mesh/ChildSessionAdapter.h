@@ -24,7 +24,8 @@
 //     `setMeshSendCallback(...)`, and `raiseExternal(const std::string&,
 //     const std::string&)`.
 
-#pragma once
+#ifndef SCE_CPP_MESH_CHILD_SESSION_ADAPTER_H
+#define SCE_CPP_MESH_CHILD_SESSION_ADAPTER_H
 
 #include "common/ErrorData.h"
 #include "common/ForwardedEvent.h"
@@ -287,3 +288,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_CHILD_SESSION_ADAPTER_H

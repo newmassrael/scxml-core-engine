@@ -82,7 +82,8 @@
 //   read(reader, out) -> Read    Item{seq}, Empty or Lagged{skipped >= 1}.
 //   head()                       the number of entries published.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_BROADCAST_LOG_H
+#define SCE_CPP_SCE_FORGE_BROADCAST_LOG_H
 
 #include <array>
 #include <atomic>
@@ -642,3 +643,5 @@ private:
 };
 
 }  // namespace SCE::Forge::Broadcast
+
+#endif  // SCE_CPP_SCE_FORGE_BROADCAST_LOG_H

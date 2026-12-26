@@ -14,7 +14,8 @@
 // Header-only and dependency-free because its callers are header-only helpers that a
 // generated machine compiles against `sce/include` alone, with no runtime library.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_LATIN1_BYTES_H
+#define SCE_CPP_COMMON_LATIN1_BYTES_H
 
 #include <cstddef>
 #include <cstdint>
@@ -69,3 +70,5 @@ inline std::string bytesOf(std::string_view text, std::vector<uint8_t> &out) {
 }
 
 }  // namespace SCE::Latin1Bytes
+
+#endif  // SCE_CPP_COMMON_LATIN1_BYTES_H

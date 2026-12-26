@@ -46,7 +46,8 @@
 //     engine-side `_event.data.envelope_id` get the familiar hex-dash
 //     shape rather than raw bytes.
 
-#pragma once
+#ifndef SCE_CPP_MESH_COMMUNICATION_ERROR_H
+#define SCE_CPP_MESH_COMMUNICATION_ERROR_H
 
 #include "common/ErrorData.h"
 #include "common/Uuid.h"
@@ -523,3 +524,5 @@ struct CommunicationError {
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_COMMUNICATION_ERROR_H

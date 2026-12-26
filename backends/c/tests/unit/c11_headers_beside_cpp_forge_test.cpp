@@ -13,8 +13,8 @@
 //   codec, content_line, optional, queue, queue_segmented, text_template and the
 //   two broadcast logs), so the order of the include paths chose the header.
 // - Include guards. The C runtime's are SCE_C_FORGE_<NAME>_H and a generated C11
-//   header's SCE_C_GENERATED_<NAME>_H; the C++ runtime's are #pragma once or
-//   SCE_FORGE_<NAME>_H, and so is a generated C++ header's. One document
+//   header's SCE_C_GENERATED_<NAME>_H; the C++ runtime's are SCE_CPP_<PATH>_H
+//   and a generated C++ header's SCE_FORGE_<NAME>_H. One document
 //   generated in both lanes (error_reason.h) gave both headers one guard, and
 //   the second included was read as empty.
 // - Macros both lanes define. SCE_QUEUE_SCQ_SPINS, SCE_TRACE_PORT and

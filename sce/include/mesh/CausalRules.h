@@ -18,7 +18,8 @@
 // generated type, as MeshEnvelopeCodec.cpp stands between MeshEnvelope and
 // the generated envelope. CausalLayer.h applies them to a copy's state.
 
-#pragma once
+#ifndef SCE_CPP_MESH_CAUSAL_RULES_H
+#define SCE_CPP_MESH_CAUSAL_RULES_H
 
 #include "mesh/CausalEntry.h"
 
@@ -91,3 +92,5 @@ causalCut(std::uint32_t members, ::SCE::Forge::Span<const CausalKnown> known);
                                                        const CausalEntry &own, const CausalEntry &last);
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_CAUSAL_RULES_H

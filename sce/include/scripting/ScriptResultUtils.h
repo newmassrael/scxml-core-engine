@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_SCRIPTING_SCRIPT_RESULT_UTILS_H
+#define SCE_CPP_SCRIPTING_SCRIPT_RESULT_UTILS_H
 
 #include "ScriptResult.h"
 #include "ScriptSource.h"
@@ -117,3 +118,5 @@ template <typename T> std::optional<T> resultToValue(const ScriptResult &result)
 
 }  // namespace ScriptResultUtils
 }  // namespace SCE
+
+#endif  // SCE_CPP_SCRIPTING_SCRIPT_RESULT_UTILS_H

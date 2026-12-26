@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_COMMON_FOREACH_VALIDATOR_H
+#define SCE_CPP_COMMON_FOREACH_VALIDATOR_H
 #include <stdexcept>
 #include <string>
 
@@ -39,3 +40,5 @@ inline bool validateForeachAttributes(const std::string &array, const std::strin
 }
 
 }  // namespace SCE::Validation
+
+#endif  // SCE_CPP_COMMON_FOREACH_VALIDATOR_H

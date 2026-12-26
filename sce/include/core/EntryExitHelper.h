@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_ENTRY_EXIT_HELPER_H
+#define SCE_CPP_CORE_ENTRY_EXIT_HELPER_H
 
 #include "core/LogMacros.h"
 #include <functional>
@@ -204,3 +205,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_ENTRY_EXIT_HELPER_H

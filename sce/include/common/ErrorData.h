@@ -16,7 +16,8 @@
 // Header-only and free of nlohmann, as JsonText.h is, because generated code
 // includes it through the static engine.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_ERROR_DATA_H
+#define SCE_CPP_COMMON_ERROR_DATA_H
 
 #include <cstdint>
 #include <string>
@@ -68,3 +69,5 @@ inline std::string errorData(ErrorReason reason, std::string_view detail) {
 }
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_ERROR_DATA_H

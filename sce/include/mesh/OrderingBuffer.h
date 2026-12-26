@@ -41,7 +41,8 @@
 // runs while the lock is held, so a slow engine cannot stall pending
 // admits on the same buffer.
 
-#pragma once
+#ifndef SCE_CPP_MESH_ORDERING_BUFFER_H
+#define SCE_CPP_MESH_ORDERING_BUFFER_H
 
 #include "mesh/MeshEnvelope.h"
 
@@ -253,3 +254,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_ORDERING_BUFFER_H

@@ -17,7 +17,8 @@
 // queue is involved — each entry action returns the single event that
 // was "raised" by its sole <send sce:service> (if any).
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_PROCEDURE_STATE_MACHINE_H
+#define SCE_CPP_SCE_FORGE_PROCEDURE_STATE_MACHINE_H
 
 #include <cstddef>
 #include <optional>
@@ -165,3 +166,5 @@ template <typename Policy> ProcedureRunResult run_procedure(Policy &policy) {
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_PROCEDURE_STATE_MACHINE_H

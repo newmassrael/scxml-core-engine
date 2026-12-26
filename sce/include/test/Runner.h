@@ -34,7 +34,8 @@
 // The Rust sibling is `sce_rust_runtime::test::runner`, whose command line,
 // output and refusals these are, word for word.
 
-#pragma once
+#ifndef SCE_CPP_TEST_RUNNER_H
+#define SCE_CPP_TEST_RUNNER_H
 
 #include <cerrno>
 #include <cstddef>
@@ -400,3 +401,5 @@ inline ModuleParameterValue bytesParameter(const std::string &id, const std::str
 }
 
 }  // namespace SCE::Test::Runner
+
+#endif  // SCE_CPP_TEST_RUNNER_H

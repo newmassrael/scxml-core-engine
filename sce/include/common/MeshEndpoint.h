@@ -19,7 +19,8 @@
 // free of the transport's headers, because the generated engine, which includes
 // none of them, has to tell an endpoint from the other values a target can take.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_MESH_ENDPOINT_H
+#define SCE_CPP_COMMON_MESH_ENDPOINT_H
 
 #include "common/UrlEncodingHelper.h"
 
@@ -72,3 +73,5 @@ inline bool isMeshSessionEndpoint(const std::string &uri) {
 }
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_MESH_ENDPOINT_H

@@ -10,7 +10,8 @@
 //
 // Authoritative schema and key map: SCE_MESH.md §mesh-13 "Pattern Realization".
 
-#pragma once
+#ifndef SCE_CPP_MESH_MESH_ENVELOPE_H
+#define SCE_CPP_MESH_MESH_ENVELOPE_H
 
 #include "mesh/CausalEntry.h"
 #include "mesh/PatternKind.h"
@@ -131,3 +132,5 @@ struct MeshEnvelope {
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_MESH_ENVELOPE_H

@@ -31,7 +31,8 @@
 // `done`/`error`, and a late reply after a deadline is silently
 // dropped.
 
-#pragma once
+#ifndef SCE_CPP_MESH_INVOKE_CORRELATION_H
+#define SCE_CPP_MESH_INVOKE_CORRELATION_H
 
 #include "mesh/MeshUuidKey.h"
 #include "mesh/RpcStatus.h"
@@ -331,3 +332,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_INVOKE_CORRELATION_H

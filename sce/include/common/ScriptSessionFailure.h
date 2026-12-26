@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_COMMON_SCRIPT_SESSION_FAILURE_H
+#define SCE_CPP_COMMON_SCRIPT_SESSION_FAILURE_H
 
 #include <string>
 
@@ -81,3 +82,5 @@ inline bool operator!=(const ScriptSessionFailure &a, const ScriptSessionFailure
 }
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_SCRIPT_SESSION_FAILURE_H

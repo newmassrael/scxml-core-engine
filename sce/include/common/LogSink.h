@@ -19,7 +19,8 @@
 // does not export it holds a copy of its own, so a program made of several such
 // libraries installs its sink in each. SCE builds static libraries.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_LOG_SINK_H
+#define SCE_CPP_COMMON_LOG_SINK_H
 
 #include "common/ILoggerBackend.h"
 #include "common/SourceLocation.h"
@@ -97,3 +98,5 @@ inline void logEmit(LogLevel level, std::string message, const SCE::source_locat
 }  // namespace detail
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_LOG_SINK_H

@@ -136,6 +136,34 @@ fn assert_routes_through_the_causal_route(router: &str) {
 }
 
 #[test]
+fn a_router_is_one_include_guard_named_by_its_namespace() {
+    // Red if the header goes back to a `#pragma once`, or if something is
+    // printed outside the guard (docs/adr/0236, D1).
+    let fx = Fixture::new("guard");
+    let router = fx
+        .router("", "            transport: local\n")
+        .expect("C++ routes a causal binding over local");
+    let said: Vec<&str> = router
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect();
+    assert_eq!(
+        said[..2],
+        [
+            "#ifndef SCE_GENERATED_BRAKE_TRANSPORT_H",
+            "#define SCE_GENERATED_BRAKE_TRANSPORT_H",
+        ],
+        "{router}"
+    );
+    assert_eq!(
+        said.last(),
+        Some(&"#endif  // SCE_GENERATED_BRAKE_TRANSPORT_H"),
+        "{router}"
+    );
+    assert!(!router.contains("#pragma"), "{router}");
+}
+
+#[test]
 fn a_causal_binding_over_zenoh_puts_its_vector_on_the_bindings_key() {
     // Red if the vector is left out of the put arm of `send_zenoh`: the
     // switch then refuses pattern 23 and no repair is ever asked for.

@@ -56,7 +56,8 @@
 // Interface: the one of broadcast_log.h, over `Entry` of `W` 32-bit words, with
 // `NarrowBroadcastLog<W, Slots>` the log of a row.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_BROADCAST_LOG_NARROW_H
+#define SCE_CPP_SCE_FORGE_BROADCAST_LOG_NARROW_H
 
 #include <atomic>
 #include <cstddef>
@@ -97,3 +98,5 @@ template <std::size_t W, std::size_t Slots, unsigned Bits = kNarrowStampBits>
 using NarrowBroadcastLog = BroadcastLog<W, Slots, Narrow<Bits>>;
 
 }  // namespace SCE::Forge::Broadcast
+
+#endif  // SCE_CPP_SCE_FORGE_BROADCAST_LOG_NARROW_H

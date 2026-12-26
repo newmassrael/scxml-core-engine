@@ -21,7 +21,8 @@
 // Header-only and dependency-free because its callers include header-only
 // helpers that generated code compiles without nlohmann.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_JSON_TEXT_H
+#define SCE_CPP_COMMON_JSON_TEXT_H
 
 #include <charconv>
 #include <cmath>
@@ -332,3 +333,5 @@ inline std::string quoted(std::string_view text) {
 }
 
 }  // namespace SCE::JsonText
+
+#endif  // SCE_CPP_COMMON_JSON_TEXT_H

@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_NO_PARENT_H
+#define SCE_CPP_COMMON_NO_PARENT_H
 
 #include "common/ForwardedEvent.h"
 #include "common/ScriptSessionFailure.h"
@@ -120,3 +121,5 @@ inline const char *reason(const RootStartRefusal &refusal) {
 }
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_NO_PARENT_H

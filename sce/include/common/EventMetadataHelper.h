@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_EVENT_METADATA_HELPER_H
+#define SCE_CPP_COMMON_EVENT_METADATA_HELPER_H
 
 #include "SCXMLTypes.h"
 #include "common/EventDataHelper.h"
@@ -432,3 +433,5 @@ public:
 };
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_EVENT_METADATA_HELPER_H

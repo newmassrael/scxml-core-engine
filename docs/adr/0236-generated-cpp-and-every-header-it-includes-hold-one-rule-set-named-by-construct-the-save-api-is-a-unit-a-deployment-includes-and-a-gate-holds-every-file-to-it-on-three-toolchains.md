@@ -221,6 +221,13 @@ each of its files compiled three times.
   include stands under. That is no less than a compiler reaches in any one generated file, and it is no list kept by
   hand. On the tree of this amendment it is 172 of 318 headers, among them every one the consumer named. The C++ goldens
   of the forge kinds are read with them.
+- **A header is guarded by the name its path gives it.** It is `SCE_CPP_` and the words of the path below the include
+  directory (`core/AOTEventQueue.h` is `SCE_CPP_CORE_AOT_EVENT_QUEUE_H`), so no two are equal, and the text gate
+  holds the name as it holds the guard. No guard the generator prints begins so. Those go on with a name a document
+  chose, and a runtime header guarded by `SCE_FORGE_QUEUE_H` would be read as empty beside the header of a document
+  named `queue`. A header the generator writes keeps the guard of its unit.
+- **A template that prints C++ is read for a `#pragma`,** since no tracked file shows one a statechart prints. Two still
+  printed `#pragma once`, the header of a link and the router of a mesh deployment, and the corpus reaches neither.
 - **The text of a generated file is `cpp-rule-set`'s to read,** by the same reader, since the file exists only where the
   corpus is generated. No line of the baseline stands for one, so a finding there fails.
 - **A chain of one logical operator is one operation.** `a && b && c` has one reading, so the missing-parentheses class

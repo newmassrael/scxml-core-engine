@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_COMPILER_HINTS_H
+#define SCE_CPP_COMMON_COMPILER_HINTS_H
 
 /**
  * @brief Branch prediction hints, written around a condition
@@ -50,3 +51,5 @@
 #else
 #define SCE_HOT
 #endif
+
+#endif  // SCE_CPP_COMMON_COMPILER_HINTS_H

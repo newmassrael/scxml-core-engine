@@ -10,7 +10,8 @@
 // field is in-memory only — the optional CBOR key stays omitted until a
 // transport starts consuming it.
 
-#pragma once
+#ifndef SCE_CPP_MESH_QOS_HINTS_H
+#define SCE_CPP_MESH_QOS_HINTS_H
 
 #include <cstdint>
 
@@ -41,3 +42,5 @@ static_assert(static_cast<uint8_t>(QosHints::Ordering::Unordered) == 0, "QosHint
 static_assert(static_cast<uint8_t>(QosHints::Ordering::Ordered) == 1, "QosHints wire value changed");
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_QOS_HINTS_H

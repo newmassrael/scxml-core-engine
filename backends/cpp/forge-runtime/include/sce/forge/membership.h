@@ -27,7 +27,8 @@
 // generated for each identifier a gate looks for, over every source of the
 // chain's entry codec. This mirrors the Rust runtime's `membership.rs`.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_MEMBERSHIP_H
+#define SCE_CPP_SCE_FORGE_MEMBERSHIP_H
 
 #include <cassert>
 #include <cstddef>
@@ -323,3 +324,5 @@ constexpr bool operator!=(const Placed<L, K, Max> &a, const Placed<L2, K, Max2> 
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_MEMBERSHIP_H

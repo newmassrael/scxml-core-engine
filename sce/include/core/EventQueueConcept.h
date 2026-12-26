@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_QUEUE_CONCEPT_H
+#define SCE_CPP_CORE_EVENT_QUEUE_CONCEPT_H
 
 #include <type_traits>
 #include <utility>
@@ -30,3 +31,5 @@ struct EventQueueAdapterTrait<
     : std::is_convertible<decltype(std::declval<Q &>().hasEvents()), bool> {};
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EVENT_QUEUE_CONCEPT_H

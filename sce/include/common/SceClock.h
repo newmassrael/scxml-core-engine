@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_SCE_CLOCK_H
+#define SCE_CPP_COMMON_SCE_CLOCK_H
 
 #include <chrono>
 #include <cstdint>
@@ -127,3 +128,5 @@ private:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_SCE_CLOCK_H

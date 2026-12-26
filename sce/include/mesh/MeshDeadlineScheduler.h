@@ -38,7 +38,8 @@
 //     capture. The destructor joins the timer thread so callbacks
 //     cannot still be executing when it returns.
 
-#pragma once
+#ifndef SCE_CPP_MESH_MESH_DEADLINE_SCHEDULER_H
+#define SCE_CPP_MESH_MESH_DEADLINE_SCHEDULER_H
 
 #include "mesh/MeshUuidKey.h"
 
@@ -231,3 +232,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_MESH_DEADLINE_SCHEDULER_H

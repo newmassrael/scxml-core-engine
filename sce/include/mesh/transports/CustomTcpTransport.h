@@ -28,7 +28,8 @@
 // init() and client init()). The server bind happens in the ctor so the
 // listen socket is ready before peers attempt to connect.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_CUSTOM_TCP_TRANSPORT_H
+#define SCE_CPP_MESH_TRANSPORTS_CUSTOM_TCP_TRANSPORT_H
 
 #include "mesh/MeshEnvelope.h"
 #include "mesh/MeshEnvelopeCodec.h"
@@ -976,3 +977,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::CustomTcp
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_CUSTOM_TCP_TRANSPORT_H

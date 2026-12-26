@@ -65,7 +65,8 @@
 // hosted `<parallel>` as a direct member (value semantics); no heap
 // allocation is required.
 
-#pragma once
+#ifndef SCE_CPP_MESH_PARALLEL_COMPLETION_TRACKER_H
+#define SCE_CPP_MESH_PARALLEL_COMPLETION_TRACKER_H
 
 #include <cstddef>
 #include <cstdint>
@@ -314,3 +315,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_PARALLEL_COMPLETION_TRACKER_H

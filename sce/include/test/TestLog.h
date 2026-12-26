@@ -14,7 +14,8 @@
 // whichever runtime wrote each. The Rust sibling is
 // `backends/rust/runtime/src/test/test_log.rs`, record for record.
 
-#pragma once
+#ifndef SCE_CPP_TEST_TEST_LOG_H
+#define SCE_CPP_TEST_TEST_LOG_H
 
 #include <optional>
 #include <string>
@@ -294,3 +295,5 @@ inline std::string writeTestLog(const std::string &suite, const std::string &tes
 }
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_TEST_LOG_H

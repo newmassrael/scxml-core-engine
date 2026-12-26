@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_ASSIGNMENT_EXECUTION_HELPER_H
+#define SCE_CPP_COMMON_ASSIGNMENT_EXECUTION_HELPER_H
 
 #include "core/LogMacros.h"
 #include "scripting/IScriptEngine.h"
@@ -116,3 +117,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_ASSIGNMENT_EXECUTION_HELPER_H

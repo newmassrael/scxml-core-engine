@@ -92,7 +92,8 @@
 // so the same application can host multiple peers without spawning
 // per-peer threads.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_SOMEIP_SCXML_INVOKE_ENDPOINT_H
+#define SCE_CPP_MESH_TRANSPORTS_SOMEIP_SCXML_INVOKE_ENDPOINT_H
 
 #include "core/LogMacros.h"
 #include "mesh/MeshEnvelope.h"
@@ -471,3 +472,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::Someip
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_SOMEIP_SCXML_INVOKE_ENDPOINT_H

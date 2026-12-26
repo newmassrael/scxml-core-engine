@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_TYPES_H
+#define SCE_CPP_TYPES_H
 
 namespace SCE {
 
@@ -21,3 +22,5 @@ enum class HistoryType {
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_TYPES_H

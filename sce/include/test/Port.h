@@ -4,7 +4,8 @@
 // A port of a test component (docs/SCE_TEST_PROFILE.md §2.2): a FIFO queue of
 // received messages and the snapshot of its head (ES 201 873-4 §8.3.3).
 
-#pragma once
+#ifndef SCE_CPP_TEST_PORT_H
+#define SCE_CPP_TEST_PORT_H
 
 #include <any>
 #include <cstdint>
@@ -187,3 +188,5 @@ private:
 };
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_PORT_H

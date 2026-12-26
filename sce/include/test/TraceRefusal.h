@@ -9,7 +9,8 @@
 // not take. The Rust sibling is `sce_rust_runtime::test::TraceRefusal`, whose
 // reasons these are, word for word.
 
-#pragma once
+#ifndef SCE_CPP_TEST_TRACE_REFUSAL_H
+#define SCE_CPP_TEST_TRACE_REFUSAL_H
 
 #include <algorithm>
 #include <stdexcept>
@@ -44,3 +45,5 @@ public:
 };
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_TRACE_REFUSAL_H

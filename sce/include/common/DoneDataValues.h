@@ -7,8 +7,8 @@
 // `DoneDataHelper` (common/DoneDataHelper.h) evaluates the same data through a script
 // engine and writes it with the same object, so the two cannot differ in a byte.
 
-#ifndef SCE_COMMON_DONE_DATA_VALUES_H
-#define SCE_COMMON_DONE_DATA_VALUES_H
+#ifndef SCE_CPP_COMMON_DONE_DATA_VALUES_H
+#define SCE_CPP_COMMON_DONE_DATA_VALUES_H
 
 #include "common/EventDataHelper.h"
 #include "common/JsonText.h"
@@ -124,4 +124,4 @@ public:
 
 }  // namespace SCE
 
-#endif  // SCE_COMMON_DONE_DATA_VALUES_H
+#endif  // SCE_CPP_COMMON_DONE_DATA_VALUES_H

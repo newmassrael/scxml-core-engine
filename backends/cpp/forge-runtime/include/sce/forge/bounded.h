@@ -32,7 +32,8 @@
 // the owned forms mirror `sce-portable-bytes`' `SceString`, `SceBytes` and
 // `BoundedList`, so the two languages' machines hold the same places.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_BOUNDED_H
+#define SCE_CPP_SCE_FORGE_BOUNDED_H
 
 #include <cstddef>
 #include <cstdint>
@@ -681,3 +682,5 @@ bool operator!=(const char *a, const Bounded<L, Max, Min> &b) {
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_BOUNDED_H

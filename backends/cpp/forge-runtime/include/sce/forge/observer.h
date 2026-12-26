@@ -8,7 +8,8 @@
 //   Event<Domain>          — domain-tagged event value (cross-file safety)
 //   EventQueue<Domain, N>  — fixed-capacity FIFO returned from update()
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_OBSERVER_H
+#define SCE_CPP_SCE_FORGE_OBSERVER_H
 
 #include <array>
 #include <cstddef>
@@ -119,3 +120,5 @@ private:
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_OBSERVER_H

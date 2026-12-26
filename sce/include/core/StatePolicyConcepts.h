@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_STATE_POLICY_CONCEPTS_H
+#define SCE_CPP_CORE_STATE_POLICY_CONCEPTS_H
 
 #include "common/ForwardedEvent.h"
 
@@ -499,3 +500,5 @@ struct ParallelStatePolicyTrait<
                          std::is_convertible_v<detail::IsFinalStateResult<P>, bool>> {};
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_STATE_POLICY_CONCEPTS_H

@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_GUARD_HELPER_H
+#define SCE_CPP_COMMON_GUARD_HELPER_H
 #include "core/LogMacros.h"
 #include "scripting/IScriptEngine.h"
 #include <optional>
@@ -51,3 +52,5 @@ inline std::optional<bool> evaluateGuard(IScriptEngine &jsEngine, const std::str
 }
 
 }  // namespace SCE::GuardHelper
+
+#endif  // SCE_CPP_COMMON_GUARD_HELPER_H

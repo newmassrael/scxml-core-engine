@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_METADATA_H
+#define SCE_CPP_CORE_EVENT_METADATA_H
 
 #include "SCXMLTypes.h"
 #include "core/EventOrigin.h"
@@ -65,3 +66,5 @@ struct EventMetadata {
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EVENT_METADATA_H

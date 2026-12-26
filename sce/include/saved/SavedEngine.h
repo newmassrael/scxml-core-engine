@@ -40,7 +40,8 @@
 //   historyIsDeep(history)             whether it is a deep history
 //   setHistoryValue(history, states)   what it recorded, as a restore sets it
 
-#pragma once
+#ifndef SCE_CPP_SAVED_SAVED_ENGINE_H
+#define SCE_CPP_SAVED_SAVED_ENGINE_H
 
 #include "common/IOProcessorHelper.h"
 #include "core/ConfigurationHelper.h"
@@ -830,3 +831,5 @@ private:
 };
 
 }  // namespace SCE::Saved
+
+#endif  // SCE_CPP_SAVED_SAVED_ENGINE_H

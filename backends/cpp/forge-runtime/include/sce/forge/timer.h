@@ -7,7 +7,8 @@
 // ITimer& member, never owns the timer object, and bridges into instance
 // methods through static-trampoline callbacks. See SCE_FORGE.md §4.10.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_TIMER_H
+#define SCE_CPP_SCE_FORGE_TIMER_H
 
 #include <cstdint>
 
@@ -30,3 +31,5 @@ public:
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_TIMER_H

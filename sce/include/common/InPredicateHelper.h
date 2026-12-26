@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_IN_PREDICATE_HELPER_H
+#define SCE_CPP_COMMON_IN_PREDICATE_HELPER_H
 
 #include <string>
 #include <vector>
@@ -52,3 +53,5 @@ inline bool isStateActive(const std::vector<StateType> &activeStates, StateGette
 }
 
 }  // namespace SCE::InPredicateHelper
+
+#endif  // SCE_CPP_COMMON_IN_PREDICATE_HELPER_H

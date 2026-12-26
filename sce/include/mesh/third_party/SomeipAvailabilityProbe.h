@@ -33,7 +33,8 @@
 // callback, asserting the handler is still invoked exactly once via
 // the probe path with the correct availability state.
 
-#pragma once
+#ifndef SCE_CPP_MESH_THIRD_PARTY_SOMEIP_AVAILABILITY_PROBE_H
+#define SCE_CPP_MESH_THIRD_PARTY_SOMEIP_AVAILABILITY_PROBE_H
 
 #include <memory>
 
@@ -73,3 +74,5 @@ inline void probeAndDispatch(const std::shared_ptr<App> &app, vsomeip::service_t
 }
 
 }  // namespace SCE::Mesh::ThirdParty
+
+#endif  // SCE_CPP_MESH_THIRD_PARTY_SOMEIP_AVAILABILITY_PROBE_H

@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_HISTORY_HELPER_H
+#define SCE_CPP_CORE_HISTORY_HELPER_H
 
 #include "types.h"
 #include <algorithm>
@@ -134,3 +135,5 @@ std::vector<StateType> filterDeepHistory(const std::vector<StateType> &activeSta
 }
 
 }  // namespace SCE::Core::HistoryHelper
+
+#endif  // SCE_CPP_CORE_HISTORY_HELPER_H

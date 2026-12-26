@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_EXTERNAL_EVENT_BUDGET_H
+#define SCE_CPP_CORE_EXTERNAL_EVENT_BUDGET_H
 
 #include <atomic>
 #include <cstdint>
@@ -162,3 +163,5 @@ private:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EXTERNAL_EVENT_BUDGET_H

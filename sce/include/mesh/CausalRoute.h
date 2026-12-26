@@ -29,7 +29,8 @@
 // Transport-free and not synchronised, like CausalLayer: the generated router
 // serialises the calls and moves the envelopes.
 
-#pragma once
+#ifndef SCE_CPP_MESH_CAUSAL_ROUTE_H
+#define SCE_CPP_MESH_CAUSAL_ROUTE_H
 
 #include "common/Uuid.h"
 #include "mesh/CausalLayer.h"
@@ -258,3 +259,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_CAUSAL_ROUTE_H

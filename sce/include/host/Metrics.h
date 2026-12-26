@@ -16,7 +16,8 @@
 // `sce_host_operation_duration_seconds` and `sce_host_audit_appends`. It reports no level, so it
 // has no gauge.
 
-#pragma once
+#ifndef SCE_CPP_HOST_METRICS_H
+#define SCE_CPP_HOST_METRICS_H
 
 #include <array>
 #include <cstddef>
@@ -481,3 +482,5 @@ private:
 };
 
 }  // namespace SCE::Metrics
+
+#endif  // SCE_CPP_HOST_METRICS_H

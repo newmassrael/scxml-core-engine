@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_LOG_MACROS_H
+#define SCE_CPP_CORE_LOG_MACROS_H
 
 /**
  * @brief The logging macros of SCE's code, header-only code included
@@ -57,3 +58,5 @@
 #define SCE_LOG_INFO(...) SCE_DETAIL_LOG(::SCE::LogLevel::Info, __VA_ARGS__)
 #define SCE_LOG_WARN(...) SCE_DETAIL_LOG(::SCE::LogLevel::Warn, __VA_ARGS__)
 #define SCE_LOG_ERROR(...) SCE_DETAIL_LOG(::SCE::LogLevel::Error, __VA_ARGS__)
+
+#endif  // SCE_CPP_CORE_LOG_MACROS_H

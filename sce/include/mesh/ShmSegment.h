@@ -7,7 +7,8 @@
 // The creator owns the segment and calls shm_unlink on destruction.
 // The opener only munmaps — it does not unlink or destroy contents.
 
-#pragma once
+#ifndef SCE_CPP_MESH_SHM_SEGMENT_H
+#define SCE_CPP_MESH_SHM_SEGMENT_H
 
 #include <cstddef>
 #include <string>
@@ -165,3 +166,5 @@ public:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_SHM_SEGMENT_H

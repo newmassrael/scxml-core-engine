@@ -49,7 +49,8 @@
 // Header-only, as the payload lift is: a generated machine compiles against it
 // with no runtime library.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_RECORD_CBOR_H
+#define SCE_CPP_COMMON_RECORD_CBOR_H
 
 #include "common/Latin1Bytes.h"
 #include "common/ScriptValueJson.h"
@@ -843,3 +844,5 @@ inline std::string openCompletion(const std::string &data, std::string_view fiel
 }
 
 }  // namespace SCE::Common::RecordCbor
+
+#endif  // SCE_CPP_COMMON_RECORD_CBOR_H

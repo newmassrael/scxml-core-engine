@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_NAME_RESOLVER_H
+#define SCE_CPP_CORE_EVENT_NAME_RESOLVER_H
 
 #include <string>
 #include <string_view>
@@ -64,3 +65,5 @@ template <typename Lookup> auto resolveArrivingEventName(std::string_view name, 
 }
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EVENT_NAME_RESOLVER_H

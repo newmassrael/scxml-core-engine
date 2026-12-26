@@ -24,7 +24,8 @@
 // backends/python/runtime/sce_runtime/session_id.py, com.sce.runtime.SessionId (Kotlin)
 // and sce_rust_runtime::helpers::session_id (Rust).
 
-#pragma once
+#ifndef SCE_CPP_COMMON_SESSION_ID_H
+#define SCE_CPP_COMMON_SESSION_ID_H
 
 #include <array>
 #include <cstdint>
@@ -221,3 +222,5 @@ inline std::optional<Incarnation> incarnationOfText(std::string_view text) {
 }
 
 }  // namespace SCE::SessionId
+
+#endif  // SCE_CPP_COMMON_SESSION_ID_H

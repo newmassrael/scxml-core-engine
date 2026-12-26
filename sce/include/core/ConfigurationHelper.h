@@ -16,7 +16,8 @@
 // the same questions of the same static hierarchy, so a configuration one
 // engine accepts is one the other accepts.
 
-#pragma once
+#ifndef SCE_CPP_CORE_CONFIGURATION_HELPER_H
+#define SCE_CPP_CORE_CONFIGURATION_HELPER_H
 
 #include "common/ScriptSessionFailure.h"
 
@@ -491,3 +492,5 @@ template <typename State, typename ParentOf, typename IsParallel>
 }
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_CONFIGURATION_HELPER_H

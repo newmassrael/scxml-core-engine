@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_FINALIZE_HELPER_H
+#define SCE_CPP_COMMON_FINALIZE_HELPER_H
 
 #include "core/EventOrigin.h"
 #include "core/LogMacros.h"
@@ -104,3 +105,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_FINALIZE_HELPER_H

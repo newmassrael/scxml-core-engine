@@ -35,7 +35,8 @@
 //
 // Both may be called from several threads at once.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_QUEUE_SEGMENTED_H
+#define SCE_CPP_SCE_FORGE_QUEUE_SEGMENTED_H
 #ifndef SCE_FORGE_QUEUE_SEGMENTED_H
 #define SCE_FORGE_QUEUE_SEGMENTED_H
 
@@ -963,3 +964,5 @@ private:
 }  // namespace SCE::Forge::Queue
 
 #endif  // SCE_FORGE_QUEUE_SEGMENTED_H
+
+#endif  // SCE_CPP_SCE_FORGE_QUEUE_SEGMENTED_H

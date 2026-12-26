@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_AOT_SM_MESH_CONCEPT_H
+#define SCE_CPP_CORE_AOT_SM_MESH_CONCEPT_H
 
 // SCE Mesh — AOT-emitted state machine integration contract for mesh
 // transport code generation.
@@ -45,3 +46,5 @@ struct AotSmMeshIntegrationTrait<T,
     : std::true_type {};
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_AOT_SM_MESH_CONCEPT_H

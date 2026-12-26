@@ -20,7 +20,8 @@
 // helpers, which take no failure record. So is `max(a, b)` or `min(a, b)`
 // (SCE_FORGE.md §3.4.2), lowered to the `Lattice` helpers.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_ALGORITHM_H
+#define SCE_CPP_SCE_FORGE_ALGORITHM_H
 
 #include <algorithm>
 #include <cstddef>
@@ -808,3 +809,5 @@ template <typename B, typename V> B held(const V &value) {
 
 }  // namespace Proven
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_ALGORITHM_H

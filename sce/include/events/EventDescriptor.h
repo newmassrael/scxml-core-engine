@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_EVENTS_EVENT_DESCRIPTOR_H
+#define SCE_CPP_EVENTS_EVENT_DESCRIPTOR_H
 
 #include "SCXMLTypes.h"
 #include <chrono>
@@ -161,3 +162,5 @@ struct SendResult {
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_EVENTS_EVENT_DESCRIPTOR_H

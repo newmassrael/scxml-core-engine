@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_RUNTIME_ACTION_REALIZATION_H
+#define SCE_CPP_RUNTIME_ACTION_REALIZATION_H
 
 namespace SCE {
 
@@ -30,3 +31,5 @@ enum class ActionRealization {
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_RUNTIME_ACTION_REALIZATION_H

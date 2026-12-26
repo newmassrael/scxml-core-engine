@@ -17,7 +17,8 @@
 // canonical 36-character textual form when the value crosses the engine
 // metadata boundary (`_event.invokeid`, logs, deploy manifests).
 
-#pragma once
+#ifndef SCE_CPP_COMMON_UUID_H
+#define SCE_CPP_COMMON_UUID_H
 
 #include <array>
 #include <cstddef>
@@ -124,3 +125,5 @@ inline constexpr std::array<std::size_t, 4> kCanonicalDashPositions = {8, 13, 18
 }
 
 }  // namespace SCE::uuid
+
+#endif  // SCE_CPP_COMMON_UUID_H

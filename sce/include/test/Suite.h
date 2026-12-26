@@ -16,7 +16,8 @@
 // test case (runSuiteWithTraces()), which the program of a generated suite
 // does (sce/include/test/Runner.h).
 
-#pragma once
+#ifndef SCE_CPP_TEST_SUITE_H
+#define SCE_CPP_TEST_SUITE_H
 
 #include <algorithm>
 #include <functional>
@@ -219,3 +220,5 @@ inline std::vector<CaseResult> runSuiteWithTraces(const Suite &suite, const Feat
 }
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_SUITE_H

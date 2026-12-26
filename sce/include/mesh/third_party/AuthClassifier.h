@@ -37,7 +37,8 @@
 // runtime classifier transitions to live the moment upstream message
 // vocabulary starts containing a manifest keyword.
 
-#pragma once
+#ifndef SCE_CPP_MESH_THIRD_PARTY_AUTH_CLASSIFIER_H
+#define SCE_CPP_MESH_THIRD_PARTY_AUTH_CLASSIFIER_H
 
 #include <array>
 #include <string>
@@ -91,3 +92,5 @@ inline constexpr std::array<std::string_view, 4> kZenohAuthFailKeywords{
 }
 
 }  // namespace SCE::Mesh::ThirdParty
+
+#endif  // SCE_CPP_MESH_THIRD_PARTY_AUTH_CLASSIFIER_H

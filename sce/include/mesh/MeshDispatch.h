@@ -82,7 +82,8 @@
 // Returns false for outbound-only patterns (misconfigured echo-back) and
 // unknown pattern kinds (forward compatibility).
 
-#pragma once
+#ifndef SCE_CPP_MESH_MESH_DISPATCH_H
+#define SCE_CPP_MESH_MESH_DISPATCH_H
 
 #include "common/MeshEndpoint.h"
 #include "common/SCXMLConstants.h"
@@ -536,3 +537,5 @@ template <typename Policy, typename Engine> bool dispatchEnvelope(const MeshEnve
 }
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_MESH_DISPATCH_H

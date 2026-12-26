@@ -33,7 +33,8 @@
 //     own;
 //   * a cancellation the caller requests ends a waiting exchange promptly.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_HTTPS_TRANSPORT_H
+#define SCE_CPP_MESH_TRANSPORTS_HTTPS_TRANSPORT_H
 
 #include <atomic>
 #include <chrono>
@@ -265,3 +266,5 @@ public:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_HTTPS_TRANSPORT_H

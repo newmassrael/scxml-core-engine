@@ -16,7 +16,8 @@
 // the standard documents generate, as MeshEnvelope stands for the generated
 // envelope: no public header names a generated type.
 
-#pragma once
+#ifndef SCE_CPP_MESH_CAUSAL_ENTRY_H
+#define SCE_CPP_MESH_CAUSAL_ENTRY_H
 
 #include <cstdint>
 
@@ -40,3 +41,5 @@ struct CausalEntry {
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_CAUSAL_ENTRY_H

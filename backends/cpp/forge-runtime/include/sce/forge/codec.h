@@ -12,7 +12,8 @@
 // at the cap) are the two concrete impls. Caller owns the destination
 // storage, mirroring the borrow contract on the decode cursor side.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_CODEC_H
+#define SCE_CPP_SCE_FORGE_CODEC_H
 
 #include <cstddef>
 #include <cstdint>
@@ -1012,3 +1013,5 @@ struct IsVariantOf<std::variant<A...>, N> : std::bool_constant<sizeof...(A) == N
 }  // namespace Detail
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_CODEC_H

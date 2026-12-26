@@ -9,7 +9,8 @@
 //
 // All filters keep state in a fixed-size internal buffer (no heap).
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_FILTER_H
+#define SCE_CPP_SCE_FORGE_FILTER_H
 
 #include <array>
 #include <cstddef>
@@ -118,3 +119,5 @@ private:
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_FILTER_H

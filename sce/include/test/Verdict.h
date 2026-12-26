@@ -5,7 +5,8 @@
 // document sets with `<sce:setverdict>` (P12) and `error`, which only the
 // runtime sets (P13), in the order ETSI ES 201 873-1 §24.1 gives them.
 
-#pragma once
+#ifndef SCE_CPP_TEST_VERDICT_H
+#define SCE_CPP_TEST_VERDICT_H
 
 #include <cstdint>
 
@@ -43,3 +44,5 @@ constexpr const char *verdictName(Verdict verdict) {
 }
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_VERDICT_H

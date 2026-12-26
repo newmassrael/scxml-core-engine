@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_COMMON_SCXML_CONSTANTS_H
+#define SCE_CPP_COMMON_SCXML_CONSTANTS_H
 
 /**
  * @file SCXMLConstants.h
@@ -69,3 +70,5 @@ constexpr const char *SCXML_INVOKE_PROCESSOR_URI = "http://www.w3.org/TR/scxml/"
 constexpr const char *DEFAULT_DATAMODEL = "ecmascript";
 
 }  // namespace SCE::Constants
+
+#endif  // SCE_CPP_COMMON_SCXML_CONSTANTS_H

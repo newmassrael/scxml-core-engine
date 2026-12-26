@@ -83,7 +83,8 @@
 // otherwise — revisit if a Zenoh subscriber stream at > 10 kHz
 // contends on this lock.
 
-#pragma once
+#ifndef SCE_CPP_MESH_DEDUP_ROUTER_H
+#define SCE_CPP_MESH_DEDUP_ROUTER_H
 
 #include "mesh/MeshUuidKey.h"
 
@@ -253,3 +254,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_DEDUP_ROUTER_H

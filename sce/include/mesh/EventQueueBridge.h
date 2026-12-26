@@ -18,7 +18,8 @@
 // elements are stored inline, so the queue means the same in every process
 // that maps it.
 
-#pragma once
+#ifndef SCE_CPP_MESH_EVENT_QUEUE_BRIDGE_H
+#define SCE_CPP_MESH_EVENT_QUEUE_BRIDGE_H
 
 #include "sce/forge/queue.h"
 
@@ -57,3 +58,5 @@ template <typename T, std::size_t Capacity = 256>
 using EventQueueBridge = ::SCE::Forge::Queue::Scq<T, Capacity, Capacity>;
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_EVENT_QUEUE_BRIDGE_H

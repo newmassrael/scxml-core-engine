@@ -17,7 +17,8 @@
 // Interpreter's takes the ending through the session's own door, as a direct
 // call would (`runtime/StateMachine.h`).
 
-#pragma once
+#ifndef SCE_CPP_CORE_TREE_SESSIONS_H
+#define SCE_CPP_CORE_TREE_SESSIONS_H
 
 #include "core/EngineInbox.h"
 #include "core/HostProcessor.h"
@@ -182,3 +183,5 @@ struct SessionTree {
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_TREE_SESSIONS_H

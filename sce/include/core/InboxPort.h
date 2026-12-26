@@ -34,7 +34,8 @@
 // engine's `SetInboxPort`, and the Rust runtime's external queue a policy
 // supplies (docs/adr/0076). Header-only.
 
-#pragma once
+#ifndef SCE_CPP_CORE_INBOX_PORT_H
+#define SCE_CPP_CORE_INBOX_PORT_H
 
 #include <functional>
 #include <string_view>
@@ -88,3 +89,5 @@ template <> struct InboxPortSlot<true> {
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_INBOX_PORT_H

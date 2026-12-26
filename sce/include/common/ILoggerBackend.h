@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_I_LOGGER_BACKEND_H
+#define SCE_CPP_COMMON_I_LOGGER_BACKEND_H
 
 #include "common/SourceLocation.h"
 #include <string>
@@ -117,3 +118,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_I_LOGGER_BACKEND_H

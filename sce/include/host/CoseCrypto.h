@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_HOST_COSE_CRYPTO_H
+#define SCE_CPP_HOST_COSE_CRYPTO_H
 
 /**
  * @file CoseCrypto.h
@@ -63,3 +64,5 @@ public:
 };
 
 }  // namespace SCE::StandardHost
+
+#endif  // SCE_CPP_HOST_COSE_CRYPTO_H

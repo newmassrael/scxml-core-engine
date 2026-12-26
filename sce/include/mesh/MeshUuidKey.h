@@ -31,7 +31,8 @@
 // The key is a random UUID v7 so distribution quality of FNV-1a is not
 // load-bearing against a hostile workload.
 
-#pragma once
+#ifndef SCE_CPP_MESH_MESH_UUID_KEY_H
+#define SCE_CPP_MESH_MESH_UUID_KEY_H
 
 #include <array>
 #include <cstddef>
@@ -53,3 +54,5 @@ struct MeshUuidKeyHash {
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_MESH_UUID_KEY_H

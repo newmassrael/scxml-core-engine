@@ -14,7 +14,8 @@
 // backends/python/runtime/sce_runtime/saved_values.py, com.sce.runtime.SavedValues (Kotlin)
 // and the `SavedValue` trait of sce_rust_runtime::saved_state (Rust).
 
-#pragma once
+#ifndef SCE_CPP_SAVED_SAVED_VALUES_H
+#define SCE_CPP_SAVED_SAVED_VALUES_H
 
 #include "common/IRegexp.h"
 #include "common/JsonText.h"
@@ -552,3 +553,5 @@ inline std::string savedReadUnionTag(const JsonValue &value, const std::string &
 }
 
 }  // namespace SCE::Saved
+
+#endif  // SCE_CPP_SAVED_SAVED_VALUES_H

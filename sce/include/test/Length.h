@@ -7,7 +7,8 @@
 // UTF-8 bytes, so the two counts differ wherever a character takes more than
 // one byte.
 
-#pragma once
+#ifndef SCE_CPP_TEST_LENGTH_H
+#define SCE_CPP_TEST_LENGTH_H
 
 #include <cstddef>
 #include <cstdint>
@@ -40,3 +41,5 @@ namespace SCE::Test {
 }
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_LENGTH_H

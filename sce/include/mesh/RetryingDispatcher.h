@@ -79,7 +79,8 @@
 //     (mirrors `MeshDeadlineScheduler::shutdown` semantics). The
 //     RetryingDispatcher itself owns no thread.
 
-#pragma once
+#ifndef SCE_CPP_MESH_RETRYING_DISPATCHER_H
+#define SCE_CPP_MESH_RETRYING_DISPATCHER_H
 
 #include "mesh/CommunicationError.h"
 #include "mesh/MeshDeadlineScheduler.h"
@@ -458,3 +459,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_RETRYING_DISPATCHER_H

@@ -9,7 +9,8 @@
 // successful replies (absent == Ok). See SCE_MESH.md §mesh-13 "Pattern Realization".
 // Serialized into MeshEnvelope key 10 as CBOR uint8 when present.
 
-#pragma once
+#ifndef SCE_CPP_MESH_RPC_STATUS_H
+#define SCE_CPP_MESH_RPC_STATUS_H
 
 #include <cstdint>
 
@@ -36,3 +37,5 @@ static_assert(static_cast<uint8_t>(RpcStatus::InternalError) == 13, "RpcStatus w
 static_assert(static_cast<uint8_t>(RpcStatus::Unavailable) == 14, "RpcStatus wire value changed");
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_RPC_STATUS_H

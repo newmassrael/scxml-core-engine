@@ -14,7 +14,8 @@
 //   which holds a present text to the bound of the place it is written to;
 // - `presentText`: a present value as a `<log>` shows it.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_OPTIONAL_H
+#define SCE_CPP_SCE_FORGE_OPTIONAL_H
 
 #include <charconv>
 #include <optional>
@@ -105,3 +106,5 @@ template <typename V> std::string presentText(const V &value) {
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_OPTIONAL_H

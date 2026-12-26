@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-#pragma once
+#ifndef SCE_CPP_COMMON_EVENT_PAYLOAD_LIFT_H
+#define SCE_CPP_COMMON_EVENT_PAYLOAD_LIFT_H
 
 #include "common/IRegexp.h"
 #include "common/JsonText.h"
@@ -1984,3 +1985,5 @@ private:
 };
 
 }  // namespace SCE::Common
+
+#endif  // SCE_CPP_COMMON_EVENT_PAYLOAD_LIFT_H

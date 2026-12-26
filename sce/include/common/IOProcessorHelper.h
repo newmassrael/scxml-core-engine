@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_IO_PROCESSOR_HELPER_H
+#define SCE_CPP_COMMON_IO_PROCESSOR_HELPER_H
 
 #include "common/SCXMLConstants.h"
 #include "common/UrlEncodingHelper.h"
@@ -277,3 +278,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_IO_PROCESSOR_HELPER_H

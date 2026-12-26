@@ -21,7 +21,8 @@
 // generated engine and the Interpreter (`runtime/StateMachine.h`) each have
 // their inbox here.
 
-#pragma once
+#ifndef SCE_CPP_CORE_ENGINE_INBOX_H
+#define SCE_CPP_CORE_ENGINE_INBOX_H
 
 #include "sce/forge/queue.h"
 #include "sce/forge/queue_segmented.h"
@@ -503,3 +504,5 @@ private:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_ENGINE_INBOX_H

@@ -28,7 +28,8 @@
 // the cursor, so a generated decode works on a copy of the caller's cursor
 // and assigns it back only once the whole map is read.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_CBOR_H
+#define SCE_CPP_SCE_FORGE_CBOR_H
 
 #include "sce/forge/codec.h"
 #include "sce/forge/span.h"
@@ -712,3 +713,5 @@ namespace detail {
 }
 
 }  // namespace SCE::Forge::Cbor
+
+#endif  // SCE_CPP_SCE_FORGE_CBOR_H

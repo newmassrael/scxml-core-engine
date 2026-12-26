@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_TRANSITION_HELPER_H
+#define SCE_CPP_CORE_TRANSITION_HELPER_H
 #include "core/EventMatchingHelper.h"
 #include <string>
 #include <vector>
@@ -134,3 +135,5 @@ inline bool isWildcardDescriptor(const std::string &descriptor) {
 }
 
 }  // namespace SCE::Core::TransitionHelper
+
+#endif  // SCE_CPP_CORE_TRANSITION_HELPER_H

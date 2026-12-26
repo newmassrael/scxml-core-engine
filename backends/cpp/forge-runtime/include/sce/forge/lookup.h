@@ -4,7 +4,8 @@
 // sce_forge_runtime — lookup
 // Exact-match lookup tables. See SCE_FORGE.md §4.9.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_LOOKUP_H
+#define SCE_CPP_SCE_FORGE_LOOKUP_H
 
 #include <cstddef>
 #include <optional>
@@ -25,3 +26,5 @@ constexpr std::optional<V> lookup(const K (&keys)[N], const V (&values)[N], K ne
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_LOOKUP_H

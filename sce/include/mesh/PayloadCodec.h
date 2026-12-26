@@ -9,7 +9,8 @@
 // envelope + per-event payload codec). Serialized into envelope key 4 as
 // CBOR uint8. CloudEvents v1.0 'datacontenttype' equivalent.
 
-#pragma once
+#ifndef SCE_CPP_MESH_PAYLOAD_CODEC_H
+#define SCE_CPP_MESH_PAYLOAD_CODEC_H
 
 #include <cstdint>
 
@@ -30,3 +31,5 @@ static_assert(static_cast<uint8_t>(PayloadCodec::Typed) == 3, "PayloadCodec wire
 static_assert(static_cast<uint8_t>(PayloadCodec::Raw) == 4, "PayloadCodec wire value changed");
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_PAYLOAD_CODEC_H

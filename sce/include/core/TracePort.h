@@ -50,7 +50,8 @@
 // `sce/trace_json.h`. Header-only; strings are written through
 // `SCE::JsonText`, whose escapes are the one set every engine writes.
 
-#pragma once
+#ifndef SCE_CPP_CORE_TRACE_PORT_H
+#define SCE_CPP_CORE_TRACE_PORT_H
 
 #include "common/JsonText.h"
 
@@ -471,3 +472,5 @@ template <> struct TracePortSlot<true> {
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_TRACE_PORT_H

@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_STATIC_STATIC_EXECUTION_ENGINE_H
+#define SCE_CPP_STATIC_STATIC_EXECUTION_ENGINE_H
 
 #include "common/CompilerHints.h"
 #include "common/ErrorData.h"
@@ -5724,3 +5725,5 @@ private:
 };
 
 }  // namespace SCE::Static
+
+#endif  // SCE_CPP_STATIC_STATIC_EXECUTION_ENGINE_H

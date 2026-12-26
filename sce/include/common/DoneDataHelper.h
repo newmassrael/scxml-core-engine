@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_DONE_DATA_HELPER_H
+#define SCE_CPP_COMMON_DONE_DATA_HELPER_H
 
 #include "common/DoneDataValues.h"
 #include "common/EventDataHelper.h"
@@ -198,3 +199,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_DONE_DATA_HELPER_H

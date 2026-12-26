@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_PARALLEL_COMPLETION_HELPER_H
+#define SCE_CPP_CORE_PARALLEL_COMPLETION_HELPER_H
 
 #include "core/StatePolicyConcepts.h"
 #include <algorithm>
@@ -106,3 +107,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_PARALLEL_COMPLETION_HELPER_H

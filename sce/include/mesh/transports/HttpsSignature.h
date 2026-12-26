@@ -37,7 +37,8 @@
 // library: the host hands its implementation (host/SodiumCoseCrypto.h) to the
 // client.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_HTTPS_SIGNATURE_H
+#define SCE_CPP_MESH_TRANSPORTS_HTTPS_SIGNATURE_H
 
 #include "host/CoseCrypto.h"
 #include "mesh/transports/HttpsTransport.h"
@@ -392,3 +393,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::Https::Signatures
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_HTTPS_SIGNATURE_H

@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_SOURCE_LOCATION_H
+#define SCE_CPP_COMMON_SOURCE_LOCATION_H
 
 #include <cstdint>
 
@@ -72,3 +73,5 @@ private:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_SOURCE_LOCATION_H

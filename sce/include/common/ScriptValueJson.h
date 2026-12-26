@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-#pragma once
+#ifndef SCE_CPP_COMMON_SCRIPT_VALUE_JSON_H
+#define SCE_CPP_COMMON_SCRIPT_VALUE_JSON_H
 
 #include "SCXMLTypes.h"
 #include "common/JsonText.h"
@@ -115,3 +116,5 @@ inline std::string text(const ScriptValue &value) {
 }
 
 }  // namespace SCE::ScriptValueJson
+
+#endif  // SCE_CPP_COMMON_SCRIPT_VALUE_JSON_H

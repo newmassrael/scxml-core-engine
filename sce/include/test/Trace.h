@@ -25,7 +25,8 @@
 // The Rust sibling, which is the authoritative reader, is
 // `sce_rust_runtime::test::trace`; the refusals here are its, word for word.
 
-#pragma once
+#ifndef SCE_CPP_TEST_TRACE_H
+#define SCE_CPP_TEST_TRACE_H
 
 #include <algorithm>
 #include <array>
@@ -317,3 +318,5 @@ private:
 };
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_TRACE_H

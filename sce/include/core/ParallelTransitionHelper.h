@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_PARALLEL_TRANSITION_HELPER_H
+#define SCE_CPP_CORE_PARALLEL_TRANSITION_HELPER_H
 
 #include "core/HierarchicalStateHelper.h"
 #include "core/StatePolicyConcepts.h"
@@ -346,3 +347,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_PARALLEL_TRANSITION_HELPER_H

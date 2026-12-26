@@ -36,7 +36,8 @@
 // refusals these are, word for word. An object that names a member twice,
 // which the Rust reader refuses, is not one a SCE::Saved::JsonObject can hold.
 
-#pragma once
+#ifndef SCE_CPP_TEST_FROM_CANONICAL_H
+#define SCE_CPP_TEST_FROM_CANONICAL_H
 
 #include <algorithm>
 #include <cstddef>
@@ -529,3 +530,5 @@ inline void noRecord(const Value &value, std::string_view what) {
 }
 
 }  // namespace SCE::Test::FromCanonical
+
+#endif  // SCE_CPP_TEST_FROM_CANONICAL_H

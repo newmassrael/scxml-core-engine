@@ -4,7 +4,8 @@
 // A one-shot test timer (docs/SCE_TEST_PROFILE.md §4.7, P7): its status, its
 // expiry instant on the logical clock, and its snapshot (ES 201 873-4 §8.3.2.4).
 
-#pragma once
+#ifndef SCE_CPP_TEST_TIMER_H
+#define SCE_CPP_TEST_TIMER_H
 
 #include <optional>
 
@@ -70,3 +71,5 @@ private:
 };
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_TIMER_H

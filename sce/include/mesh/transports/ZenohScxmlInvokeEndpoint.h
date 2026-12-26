@@ -79,7 +79,8 @@
 // receive handler can be installed before any inbound sample can
 // arrive.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_ZENOH_SCXML_INVOKE_ENDPOINT_H
+#define SCE_CPP_MESH_TRANSPORTS_ZENOH_SCXML_INVOKE_ENDPOINT_H
 
 #include "mesh/MeshEnvelope.h"
 #include "mesh/MeshEnvelopeCodec.h"
@@ -331,3 +332,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::Zenoh
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_ZENOH_SCXML_INVOKE_ENDPOINT_H

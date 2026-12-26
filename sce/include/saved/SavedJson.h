@@ -25,7 +25,8 @@
 // backends/python/runtime/sce_runtime/saved_json.py, com.sce.runtime.Json (Kotlin) and
 // sce_rust_runtime::json (Rust).
 
-#pragma once
+#ifndef SCE_CPP_SAVED_SAVED_JSON_H
+#define SCE_CPP_SAVED_SAVED_JSON_H
 
 #include "common/JsonText.h"
 
@@ -714,3 +715,5 @@ inline std::string writeCanonical(const JsonValue &value) {
 }
 
 }  // namespace SCE::Saved
+
+#endif  // SCE_CPP_SAVED_SAVED_JSON_H

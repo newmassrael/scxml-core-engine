@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_RUNTIME_SIMULATED_HOST_H
+#define SCE_CPP_RUNTIME_SIMULATED_HOST_H
 
 #include <stdexcept>
 #include <string>
@@ -53,3 +54,5 @@ inline void requireHostPerforms(const char *machine, ActionRealization realizati
 }
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_RUNTIME_SIMULATED_HOST_H

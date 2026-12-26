@@ -6,8 +6,8 @@
 // machine that runs no script engine reaches without `scripting/`, and which
 // `ScriptResultUtils::valueText` calls for one that does.
 
-#ifndef SCE_COMMON_VALUE_TEXT_H
-#define SCE_COMMON_VALUE_TEXT_H
+#ifndef SCE_CPP_COMMON_VALUE_TEXT_H
+#define SCE_CPP_COMMON_VALUE_TEXT_H
 
 #include "SCXMLTypes.h"
 #include "common/JsonText.h"
@@ -76,4 +76,4 @@ inline std::string of(const ScriptValue &value) {
 
 }  // namespace SCE::ValueText
 
-#endif  // SCE_COMMON_VALUE_TEXT_H
+#endif  // SCE_CPP_COMMON_VALUE_TEXT_H

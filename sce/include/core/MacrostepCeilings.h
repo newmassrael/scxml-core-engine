@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_MACROSTEP_CEILINGS_H
+#define SCE_CPP_CORE_MACROSTEP_CEILINGS_H
 
 #include <cstdint>
 
@@ -77,3 +78,5 @@ static_assert(MAX_MACROSTEP_MICROSTEPS == 10 * MAX_ERROR_CASCADE_DEPTH,
               "the microstep ceiling is ten times the error-cascade depth, so the cascade report stays reachable");
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_MACROSTEP_CEILINGS_H

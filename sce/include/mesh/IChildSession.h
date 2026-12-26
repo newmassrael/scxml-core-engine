@@ -22,7 +22,8 @@
 // compile-time factory switch emitted by
 // `tools/codegen/templates/mesh/cpp/worker_session_host.jinja2`.
 
-#pragma once
+#ifndef SCE_CPP_MESH_I_CHILD_SESSION_H
+#define SCE_CPP_MESH_I_CHILD_SESSION_H
 
 #include "common/ForwardedEvent.h"
 
@@ -98,3 +99,5 @@ public:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_I_CHILD_SESSION_H

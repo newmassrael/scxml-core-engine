@@ -16,7 +16,8 @@
 // it answers each operation with what the engine is left to do (`HostInvokeReport`,
 // `HostInvokeEnded`), which the engine does in its own spelling of an event.
 
-#pragma once
+#ifndef SCE_CPP_CORE_HOST_INVOKE_LEDGER_H
+#define SCE_CPP_CORE_HOST_INVOKE_LEDGER_H
 
 #include "core/HostProcessor.h"
 #include "core/InvokeHelper.h"
@@ -564,3 +565,5 @@ private:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_HOST_INVOKE_LEDGER_H

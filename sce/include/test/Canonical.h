@@ -29,7 +29,8 @@
 // form a value takes, since a byte string and a list of `uint8` are one C++
 // type. The Rust sibling is `sce_rust_runtime::test::canonical`.
 
-#pragma once
+#ifndef SCE_CPP_TEST_CANONICAL_H
+#define SCE_CPP_TEST_CANONICAL_H
 
 #include <cstdint>
 #include <optional>
@@ -165,3 +166,5 @@ inline Value unionCase(std::string_view variant, std::optional<Value> caseRecord
 }
 
 }  // namespace SCE::Test::Canonical
+
+#endif  // SCE_CPP_TEST_CANONICAL_H

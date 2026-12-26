@@ -89,7 +89,8 @@
 // single-mutex posture; per-target striping would be the optimization
 // path if a measured bottleneck appeared.
 
-#pragma once
+#ifndef SCE_CPP_MESH_OUTBOUND_BUFFER_H
+#define SCE_CPP_MESH_OUTBOUND_BUFFER_H
 
 #include "mesh/CommunicationError.h"
 #include "mesh/MeshEnvelope.h"
@@ -439,3 +440,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_OUTBOUND_BUFFER_H

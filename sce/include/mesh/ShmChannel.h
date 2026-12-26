@@ -40,7 +40,8 @@
 // pool (iceoryx pattern) — needed only if multiple machines on the
 // same host ever share an outbound channel.
 
-#pragma once
+#ifndef SCE_CPP_MESH_SHM_CHANNEL_H
+#define SCE_CPP_MESH_SHM_CHANNEL_H
 
 #include "mesh/EventQueueBridge.h"
 #include "mesh/MeshDispatch.h"
@@ -395,3 +396,5 @@ private:
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_SHM_CHANNEL_H

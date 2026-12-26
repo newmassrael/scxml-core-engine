@@ -35,7 +35,8 @@
 // beside the highest number it used (CausalStart). A copy that cannot know
 // its highest number begins a new incarnation, never one asked of its peers.
 
-#pragma once
+#ifndef SCE_CPP_MESH_CAUSAL_LAYER_H
+#define SCE_CPP_MESH_CAUSAL_LAYER_H
 
 #include "mesh/CausalEntry.h"
 #include "mesh/CausalRules.h"
@@ -814,3 +815,5 @@ inline void stampCausalPartner(MeshEnvelope &env, const std::optional<CausalRepl
 }
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_CAUSAL_LAYER_H

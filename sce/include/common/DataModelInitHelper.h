@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_DATA_MODEL_INIT_HELPER_H
+#define SCE_CPP_COMMON_DATA_MODEL_INIT_HELPER_H
 
 #include "scripting/IScriptEngine.h"
 #include <functional>
@@ -255,3 +256,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_DATA_MODEL_INIT_HELPER_H

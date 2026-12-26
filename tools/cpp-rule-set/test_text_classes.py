@@ -75,6 +75,80 @@ class IsOneGuard(unittest.TestCase):
         self.assertFalse(self.guard("#ifndef A_H\n#define A_H 1\n#endif\n"))
 
 
+class GuardOf(unittest.TestCase):
+    def test_a_guard_is_the_words_of_the_path_below_its_include_directory(self):
+        for path, guard in (
+                ("sce/include/types.h", "SCE_CPP_TYPES_H"),
+                ("sce/include/core/AOTEventQueue.h", "SCE_CPP_CORE_AOT_EVENT_QUEUE_H"),
+                ("sce/include/mesh/third_party/AuthClassifier.h",
+                 "SCE_CPP_MESH_THIRD_PARTY_AUTH_CLASSIFIER_H"),
+                ("backends/cpp/forge-runtime/include/sce/forge/queue_rings.h",
+                 "SCE_CPP_SCE_FORGE_QUEUE_RINGS_H")):
+            with self.subTest(path):
+                self.assertEqual(tool.guard_of(path), guard)
+
+    def test_a_header_the_generator_writes_is_guarded_as_it_names_it(self):
+        self.assertIsNone(tool.guard_of("sce/include/generated/error_reason.h"))
+        self.assertIsNone(tool.guard_of("tests/forge/expected/a.h"))
+
+    def test_no_two_headers_of_the_tree_have_one_guard(self):
+        named: dict = {}
+        for path in tool.tracked_files(tool.ROOT):
+            if path.startswith(tool.INCLUDE_ROOTS) and path.endswith(tool.HEADER_SUFFIXES):
+                named.setdefault(tool.guard_of(path), []).append(path)
+        named.pop(None, None)
+        self.assertGreater(len(named), 300)
+        self.assertEqual({guard: paths for guard, paths in named.items() if len(paths) > 1}, {})
+
+    def test_no_printer_writes_a_name_that_begins_as_a_guard_of_a_path_does(self):
+        # A document names what the generator guards, so a guard it could print
+        # is one a document can take from a header of the runtime.
+        self.assertEqual([path for path in tool.tracked_files(tool.ROOT)
+                          if path.startswith(tool.PRINTERS) and tool.GUARD_PREFIX
+                          in (tool.ROOT / path).read_text(encoding="utf-8", errors="replace")],
+                         [])
+
+
+class WithGuard(unittest.TestCase):
+    def test_it_stands_in_place_of_the_pragma_and_ends_the_file(self):
+        text = "// The licence.\n\n#pragma once\n\n#include <a>\n\nint a;"
+        guarded = tool.with_guard(text, "SCE_CPP_A_H")
+        self.assertEqual(guarded, "// The licence.\n\n#ifndef SCE_CPP_A_H\n#define SCE_CPP_A_H\n\n"
+                                  "#include <a>\n\nint a;\n\n#endif  // SCE_CPP_A_H\n")
+        self.assertEqual(tool.findings_in(guarded, "SCE_CPP_A_H"), [])
+        self.assertEqual(tool.with_guard(guarded, "SCE_CPP_A_H"), guarded)
+
+    def test_a_guard_by_another_name_is_found_and_takes_the_name_of_the_path(self):
+        text = GUARDED.format("int a;")
+        self.assertEqual([(finding.line, finding.name, finding.text)
+                          for finding in tool.findings_in(text, "SCE_CPP_A_H")],
+                         [(2, "no-include-guard",
+                           "#ifndef SCE_A_H, and its path names it SCE_CPP_A_H")])
+        self.assertEqual(tool.with_guard(text, "SCE_CPP_A_H"),
+                         text.replace("SCE_A_H", "SCE_CPP_A_H"))
+
+    def test_a_header_that_begins_with_neither_is_refused(self):
+        for text in ("int a;\n", "#include <a>\n#pragma once\n", ""):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "no guard and no #pragma"):
+                tool.with_guard(text, "SCE_CPP_A_H")
+
+
+class CppTemplates(unittest.TestCase):
+    TREE = {
+        "tools/codegen/templates/state_machine.jinja2": "{# It's one. #}\n#ifndef {{ guard }}\n",
+        "tools/codegen/templates/mesh/cpp/transport.h.jinja2": "// A router.\n#pragma once\n",
+        "tools/codegen/templates/forge/c/seam.h.jinja2": "#pragma once\n",
+        "tools/codegen/templates/_macros/section.jinja2": '#define A _Pragma("b")\n',
+    }
+
+    def test_a_pragma_a_template_of_cpp_prints_is_found_and_nothing_else_is(self):
+        templates = tool.cpp_templates(list(self.TREE))
+        self.assertEqual(templates, ["tools/codegen/templates/mesh/cpp/transport.h.jinja2",
+                                     "tools/codegen/templates/state_machine.jinja2"])
+        found, _ = tool.read_all([], templates, self.TREE.__getitem__)
+        self.assertEqual(found, {(templates[0], "pragma"): 1})
+
+
 class HeldHeaders(unittest.TestCase):
     TREE = {
         "tools/codegen/templates/machine.jinja2": '#include "static/Engine.h"\n{{ header }}',
@@ -121,7 +195,7 @@ class Baseline(unittest.TestCase):
         self.assertEqual(classes.held_by(classes.CORPUS_GATE, self.OWED), {("b.h", "union"): 2})
 
     def test_it_is_held_both_ways(self):
-        found, places = tool.read_all(["a.h"], {"a.h": GUARDED.format(
+        found, places = tool.read_all(["a.h"], [], {"a.h": GUARDED.format(
             "#pragma pack(1)\n#pragma pack()")}.__getitem__)
         self.assertEqual(classes.judge(found, {("a.h", "pragma"): 2}, places), [])
         self.assertEqual(classes.judge(found, {("a.h", "pragma"): 1}, places), [

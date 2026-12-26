@@ -27,7 +27,8 @@
 // exit set and conflict resolution already use, fed the effective targets
 // computed below.
 
-#pragma once
+#ifndef SCE_CPP_CORE_ENTRY_SET_HELPER_H
+#define SCE_CPP_CORE_ENTRY_SET_HELPER_H
 
 #include "core/HierarchicalStateHelper.h"
 #include "core/ParallelTransitionHelper.h"
@@ -445,3 +446,5 @@ private:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_ENTRY_SET_HELPER_H

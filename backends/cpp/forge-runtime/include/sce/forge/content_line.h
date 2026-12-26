@@ -16,7 +16,8 @@
 // 2026-11-16), each kind the one the Rust reader answers for the same bytes.
 // Encode refusals are a `CodecError`.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_CONTENT_LINE_H
+#define SCE_CPP_SCE_FORGE_CONTENT_LINE_H
 
 #include "sce/forge/codec.h"
 
@@ -1145,3 +1146,5 @@ private:
 };
 
 }  // namespace SCE::Forge::ContentLine
+
+#endif  // SCE_CPP_SCE_FORGE_CONTENT_LINE_H

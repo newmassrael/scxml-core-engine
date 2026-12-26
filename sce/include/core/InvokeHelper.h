@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_INVOKE_HELPER_H
+#define SCE_CPP_CORE_INVOKE_HELPER_H
 
 #include "core/LogMacros.h"
 #include <algorithm>
@@ -338,3 +339,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_INVOKE_HELPER_H

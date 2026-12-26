@@ -8,7 +8,8 @@
 // (c/microstep.jinja2), sized by the same bounds; these are their C++ form,
 // sized by the document at compile time, so a machine allocates nothing to run.
 
-#pragma once
+#ifndef SCE_CPP_STATIC_ENGINE_RUN_STORE_H
+#define SCE_CPP_STATIC_ENGINE_RUN_STORE_H
 
 #include "sce/engine/procedures.h"
 
@@ -163,3 +164,5 @@ private:
 };
 
 }  // namespace SCE::Static
+
+#endif  // SCE_CPP_STATIC_ENGINE_RUN_STORE_H

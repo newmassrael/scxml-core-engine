@@ -94,7 +94,8 @@
 // Rust host core's vocabulary; Client is its shell, which draws, signs,
 // carries and waits as the core asks, on one thread for each lane.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_HTTPS_CLIENT_H
+#define SCE_CPP_MESH_TRANSPORTS_HTTPS_CLIENT_H
 
 #include "host/CoseCrypto.h"
 #include "host/Metrics.h"
@@ -623,3 +624,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::Https
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_HTTPS_CLIENT_H

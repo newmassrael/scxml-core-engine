@@ -55,7 +55,8 @@
 // element and a few words, and no caller code; the drain hands each element to
 // its caller outside the lock.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_QUEUE_RINGS_H
+#define SCE_CPP_SCE_FORGE_QUEUE_RINGS_H
 
 #include <cstddef>
 #include <cstdint>
@@ -438,3 +439,5 @@ public:
 };
 
 }  // namespace SCE::Forge::Queue
+
+#endif  // SCE_CPP_SCE_FORGE_QUEUE_RINGS_H

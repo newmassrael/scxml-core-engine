@@ -4,7 +4,8 @@
 // sce_forge_runtime — interpolation
 // 1D linear and 2D bilinear table interpolation. See SCE_FORGE.md §4.9.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_INTERPOLATION_H
+#define SCE_CPP_SCE_FORGE_INTERPOLATION_H
 
 #include <cstddef>
 
@@ -100,3 +101,5 @@ constexpr double bilinear(const double (&axis_x)[Rows], const double (&axis_y)[C
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_INTERPOLATION_H

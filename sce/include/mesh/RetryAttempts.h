@@ -10,7 +10,8 @@
 // them with it, so that the router counts the failure of a later hand-back on
 // from them toward SCE_MESH.md section 16.7 row 3 rather than as a first one.
 
-#pragma once
+#ifndef SCE_CPP_MESH_RETRY_ATTEMPTS_H
+#define SCE_CPP_MESH_RETRY_ATTEMPTS_H
 
 #include <chrono>
 #include <cstdint>
@@ -36,3 +37,5 @@ struct RetryAttempts {
 };
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_RETRY_ATTEMPTS_H

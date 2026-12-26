@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_PROCEDURE_SERVICE_TYPES_H
+#define SCE_CPP_SCE_FORGE_PROCEDURE_SERVICE_TYPES_H
 
 #include <cstdint>
 #include <functional>
@@ -85,3 +86,5 @@ struct ProcedureRunResult {
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_PROCEDURE_SERVICE_TYPES_H

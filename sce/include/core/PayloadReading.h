@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_PAYLOAD_READING_H
+#define SCE_CPP_CORE_PAYLOAD_READING_H
 
 #include <string>
 
@@ -76,3 +77,5 @@ inline PayloadReading payloadReadingOfText(const std::string &payload) {
 }
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_CORE_PAYLOAD_READING_H

@@ -15,7 +15,8 @@
 // standards in one program, and a header whose meaning depends on the standard
 // breaks the One Definition Rule there (docs/adr/0059, section 3).
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_SPAN_H
+#define SCE_CPP_SCE_FORGE_SPAN_H
 
 #include <cstddef>
 #include <type_traits>
@@ -153,3 +154,5 @@ private:
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_SPAN_H

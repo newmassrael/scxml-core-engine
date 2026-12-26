@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_SCXML_TYPES_H
+#define SCE_CPP_SCXML_TYPES_H
 
 #include "common/IOProcessorHelper.h"
 #include <cstdint>
@@ -235,3 +236,5 @@ struct SCXML_API SessionInfo {
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_SCXML_TYPES_H

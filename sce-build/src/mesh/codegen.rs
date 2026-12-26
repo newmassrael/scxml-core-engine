@@ -2477,8 +2477,19 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
     // lives in the same header.
     let sm_header_stem = machine_name;
 
+    // The namespace the header declares into, the machine's own or a
+    // partition's in it, which is also what its include guard is named by
+    // (docs/adr/0236, D1).
+    let cpp_namespace = if wire21_self.is_empty() {
+        format!("SCE::Generated::{machine_name}")
+    } else {
+        format!("SCE::Generated::{machine_name}::P_{wire21_self}")
+    };
+
     let ctx = minijinja::context! {
         machine_name => machine_name,
+        header_guard => crate::generator::cpp_include_guard(&cpp_namespace, "_TRANSPORT"),
+        cpp_namespace => cpp_namespace,
         device_name => device_name.unwrap_or_default(),
         sm_header_stem => sm_header_stem,
         machine_pascal => machine_pascal,

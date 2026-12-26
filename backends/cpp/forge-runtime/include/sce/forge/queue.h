@@ -51,7 +51,8 @@
 // reuse. Rust's AcqRel / Acquire / SeqCst map to std::memory_order_acq_rel /
 // acquire / seq_cst one for one.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_QUEUE_H
+#define SCE_CPP_SCE_FORGE_QUEUE_H
 
 #include <array>
 #include <atomic>
@@ -1108,3 +1109,5 @@ private:
 };
 
 }  // namespace SCE::Forge::Queue
+
+#endif  // SCE_CPP_SCE_FORGE_QUEUE_H

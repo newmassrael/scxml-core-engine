@@ -11,7 +11,8 @@
 // event (section 2), and nothing converts it later. An event that no processor
 // stamped carries none, never half of a pair.
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_ORIGIN_H
+#define SCE_CPP_CORE_EVENT_ORIGIN_H
 
 #include <optional>
 #include <string>
@@ -60,3 +61,5 @@ inline std::string originProcessorOf(const std::optional<EventOrigin> &origin) {
 }
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EVENT_ORIGIN_H

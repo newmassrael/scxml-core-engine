@@ -9,7 +9,8 @@
 // no value for a number outside the range, or by `of`, whose number is a
 // constant the build holds to the range. `get` answers the number.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_RANGED_H
+#define SCE_CPP_SCE_FORGE_RANGED_H
 
 #include <limits>
 #include <optional>
@@ -76,3 +77,5 @@ private:
 };
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_RANGED_H

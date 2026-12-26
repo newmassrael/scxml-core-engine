@@ -13,7 +13,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_COMMON_NAMELIST_HELPER_H
+#define SCE_CPP_COMMON_NAMELIST_HELPER_H
 
 #include "scripting/ScriptResultUtils.h"
 #include <map>
@@ -133,3 +134,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_NAMELIST_HELPER_H

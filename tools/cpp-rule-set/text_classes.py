@@ -5,7 +5,7 @@
 (docs/adr/0236, D1 and D6): a `#pragma`, a header that is not one include
 guard, an `#include` after code.
 
-    text_classes.py [--root DIR] [--write-baseline]
+    text_classes.py [--root DIR] [--write-guards] [--write-baseline]
 
 No compiler is needed to read them, so a landing judges them. The headers are:
 
@@ -17,6 +17,13 @@ No compiler is needed to read them, so a landing judges them. The headers are:
   stands under. That is at least what a compiler reaches in any one generated
   file.
 * the C++ goldens of the forge kinds, `tests/forge/expected/*.h`.
+
+The templates that print C++ are read for a `#pragma` alone: what else a template
+prints is seen in the file it prints, and no tracked file is one of a statechart.
+
+A header of the two directories is guarded by the name its path gives it
+(`guard_of`). `--write-guards` writes that guard in each of them, in place of a
+`#pragma once` or of a guard by another name.
 
 Each class is held to `baseline.tsv` both ways (`rule_set_classes.judge`).
 `--write-baseline` writes what this run found in place of the lines of the text
@@ -38,8 +45,16 @@ import rule_set_classes as classes
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE_ROOTS = ("sce/include/", "backends/cpp/forge-runtime/include/")
-PRINTERS = ("tools/codegen/templates/", "sce-build/src/forge/")
+TEMPLATES = "tools/codegen/templates/"
+PRINTERS = (TEMPLATES, "sce-build/src/forge/")
 GOLDENS = "tests/forge/expected/"
+# Its headers are written by the generator and guarded as it guards a unit.
+GENERATED = "sce/include/generated/"
+# How a guard made from a path begins. No guard the generator prints does:
+# those begin SCE_FORGE_, SCE_GENERATED_ or SCE_C_, and go on with a name a
+# document chose, so `sce/forge/queue.h` guarded by SCE_FORGE_QUEUE_H would be
+# read as empty beside the header of a document named `queue`.
+GUARD_PREFIX = "SCE_CPP_"
 HEADER_SUFFIXES = (".h", ".hpp")
 # A header every generated statechart includes. Where the search does not come
 # to it, it did not read this tree, and a clean answer would say nothing.
@@ -59,6 +74,8 @@ _DIRECTIVE = re.compile(r"\s*#\s*(\w*)\s*(.*)", re.S)
 _INCLUDED = re.compile(r'(["<])([^">]+)[">]')
 _NAMED_HEADER = re.compile(r'\\?["<]([\w./+-]+\.(?:h|hpp))\\?[">]')
 _PRAGMA_OPERATOR = re.compile(r"\b_Pragma\s*\(")
+_WORD_START = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_NO_NAME = re.compile(r"[^A-Za-z0-9]+")
 
 
 @dataclass(frozen=True)
@@ -124,17 +141,54 @@ def is_one_guard(lines: Sequence[Line]) -> bool:
     return False
 
 
-def findings_in(text: str) -> List[Finding]:
-    """The findings of the text classes in the header `text`."""
+def guard_of(path: str) -> str | None:
+    """The name `path` gives its include guard: the prefix and the words of the
+    path below its include directory. `None` for a header the generator names
+    the guard of."""
+    if path.startswith(GENERATED):
+        return None
+    for root in INCLUDE_ROOTS:
+        if path.startswith(root):
+            words = _NO_NAME.sub("_", _WORD_START.sub("_", path[len(root):].rpartition(".")[0]))
+            return f"{GUARD_PREFIX}{words.upper()}_H"
+    return None
+
+
+def with_guard(text: str, guard: str) -> str:
+    """The header `text` guarded by `guard`, in place of its `#pragma once` or of
+    the name of the guard it has. `ValueError` where it is neither: what stands
+    outside a guard is moved by who knows why it is there."""
     lines = list(lines_of(text))
-    found: List[Finding] = []
-    if not is_one_guard(lines):
-        first = lines[0] if lines else Line(1, "", None, "")
-        found.append(Finding(first.number, "no-include-guard", first.text))
-    code = False
+    if is_one_guard(lines):
+        return re.sub(rf"\b{re.escape(lines[0].rest)}\b", guard, text)
+    if not lines or lines[0].directive != "pragma" or lines[0].rest != "once":
+        raise ValueError("it begins with no guard and no #pragma once")
+    physical = text.split("\n")
+    physical[lines[0].number - 1] = f"#ifndef {guard}\n#define {guard}"
+    return "\n".join(physical).rstrip("\n") + f"\n\n#endif  // {guard}\n"
+
+
+def pragmas_in(lines: Iterable[Line]) -> Iterator[Finding]:
+    """The `#pragma` directives and `_Pragma` operators among `lines`."""
     for line in lines:
         if line.directive == "pragma" or _PRAGMA_OPERATOR.search(line.text):
-            found.append(Finding(line.number, "pragma", line.text))
+            yield Finding(line.number, "pragma", line.text)
+
+
+def findings_in(text: str, guard: str | None = None) -> List[Finding]:
+    """The findings of the text classes in the header `text`, whose guard is to
+    be named `guard` where its path says one."""
+    lines = list(lines_of(text))
+    found: List[Finding] = []
+    first = lines[0] if lines else Line(1, "", None, "")
+    if not is_one_guard(lines):
+        found.append(Finding(first.number, "no-include-guard", first.text))
+    elif guard is not None and first.rest != guard:
+        found.append(Finding(first.number, "no-include-guard",
+                             f"{first.text}, and its path names it {guard}"))
+    found += pragmas_in(lines)
+    code = False
+    for line in lines:
         if line.directive == "include" and code:
             found.append(Finding(line.number, "include-after-code", line.text))
         code = code or line.directive is None
@@ -169,15 +223,26 @@ def held_headers(tracked: Sequence[str], read: Callable[[str], str]) -> List[str
     return sorted(reached | goldens)
 
 
-def read_all(headers: Iterable[str], read: Callable[[str], str]
+def cpp_templates(tracked: Sequence[str]) -> List[str]:
+    """The templates of `tracked` that print C++: those of a statechart, which
+    stand in no directory of a language, and those of a `cpp` directory."""
+    names = {path: path[len(TEMPLATES):] for path in tracked if path.startswith(TEMPLATES)}
+    return sorted(path for path, name in names.items()
+                  if "/" not in name or "cpp" in name.split("/")[:-1])
+
+
+def read_all(headers: Iterable[str], templates: Iterable[str], read: Callable[[str], str]
              ) -> Tuple[classes.Owed, Dict[Tuple[str, str], List[str]]]:
-    """How many findings each of `headers` holds, by class, and where."""
+    """How many findings each of `headers` and `templates` holds, by class, and
+    where."""
     counts: Counter = Counter()
     places: Dict[Tuple[str, str], List[str]] = defaultdict(list)
-    for path in headers:
-        for finding in findings_in(read(path)):
+    held = [(path, findings_in(read(path), guard_of(path))) for path in headers]
+    held += [(path, list(pragmas_in(lines_of(read(path))))) for path in templates]
+    for path, found in held:
+        for finding in found:
             counts[path, finding.name] += 1
-            places[path, finding.name].append(f"  {path}:{finding.line}: {finding.text[:120]}")
+            places[path, finding.name].append(f"  {path}:{finding.line}: {finding.text[:160]}")
     return dict(counts), places
 
 
@@ -188,21 +253,48 @@ def tracked_files(root: Path) -> List[str]:
     return [path for path in listed if path and (root / path).is_file()]
 
 
+def write_guards(root: Path, headers: Iterable[str], read: Callable[[str], str]) -> int:
+    """Write in each of `headers` the guard its path names."""
+    written = 0
+    refused = 0
+    for path in headers:
+        guard = guard_of(path)
+        if guard is None:
+            continue
+        text = read(path)
+        try:
+            guarded = with_guard(text, guard)
+        except ValueError as error:
+            print(f"cpp-rule-set-text: {path}: {error}", file=sys.stderr)
+            refused += 1
+            continue
+        if guarded != text:
+            (root / path).write_text(guarded, encoding="utf-8")
+            written += 1
+    print(f"cpp-rule-set-text: {written} header(s) guarded by the name of their path")
+    return 1 if refused else 0
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--write-guards", action="store_true")
     parser.add_argument("--write-baseline", action="store_true")
     args = parser.parse_args(argv)
 
     def read(path: str) -> str:
         return (args.root / path).read_text(encoding="utf-8", errors="replace")
 
-    headers = held_headers(tracked_files(args.root), read)
+    tracked = tracked_files(args.root)
+    headers = held_headers(tracked, read)
     if WITNESS not in headers:
         print(f"cpp-rule-set-text: the headers read do not hold {WITNESS}, which every generated "
               f"statechart includes, so the search did not read this tree", file=sys.stderr)
         return 1
-    found, places = read_all(headers, read)
+    if args.write_guards:
+        return write_guards(args.root, headers, read)
+    templates = cpp_templates(tracked)
+    found, places = read_all(headers, templates, read)
     try:
         owed = classes.read_baseline()
     except classes.BaselineError as error:
@@ -217,8 +309,8 @@ def main(argv: Sequence[str]) -> int:
     wrong = classes.judge(found, mine, places)
     for line in wrong:
         print(f"cpp-rule-set-text: {line}", file=sys.stderr)
-    print(f"cpp-rule-set-text: {len(headers)} header(s) read, {sum(found.values())} finding(s) "
-          f"of the text classes, {sum(mine.values())} owed")
+    print(f"cpp-rule-set-text: {len(headers)} header(s) and {len(templates)} template(s) read, "
+          f"{sum(found.values())} finding(s) of the text classes, {sum(mine.values())} owed")
     return 1 if wrong else 0
 
 

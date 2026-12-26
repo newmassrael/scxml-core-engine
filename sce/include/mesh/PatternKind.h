@@ -23,7 +23,8 @@
 // partition. Adding a variant requires a new wire value — never reuse.
 // Serialized into MeshEnvelope key 3 as CBOR uint16.
 
-#pragma once
+#ifndef SCE_CPP_MESH_PATTERN_KIND_H
+#define SCE_CPP_MESH_PATTERN_KIND_H
 
 #include <cstdint>
 
@@ -82,3 +83,5 @@ static_assert(static_cast<uint16_t>(PatternKind::ParallelRegionDone) == 21, "Pat
 static_assert(static_cast<uint16_t>(PatternKind::CausalVector) == 23, "PatternKind wire value changed");
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_PATTERN_KIND_H

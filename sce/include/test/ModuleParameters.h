@@ -14,7 +14,8 @@
 // refused by name rather than converted. The runtime knows the type of no
 // module parameter, so it is written once for every suite.
 
-#pragma once
+#ifndef SCE_CPP_TEST_MODULE_PARAMETERS_H
+#define SCE_CPP_TEST_MODULE_PARAMETERS_H
 
 #include <map>
 #include <stdexcept>
@@ -66,3 +67,5 @@ private:
 };
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_MODULE_PARAMETERS_H

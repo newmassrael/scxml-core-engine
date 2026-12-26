@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_MATCHING_HELPER_H
+#define SCE_CPP_CORE_EVENT_MATCHING_HELPER_H
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -152,3 +153,5 @@ inline bool isErrorEvent(const std::string &eventName) {
 }
 
 }  // namespace SCE::Core::EventMatchingHelper
+
+#endif  // SCE_CPP_CORE_EVENT_MATCHING_HELPER_H

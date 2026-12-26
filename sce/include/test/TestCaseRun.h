@@ -12,7 +12,8 @@
 // knows nothing of the engine or of the record types, so it is written once
 // for every suite and tested on its own.
 
-#pragma once
+#ifndef SCE_CPP_TEST_TEST_CASE_RUN_H
+#define SCE_CPP_TEST_TEST_CASE_RUN_H
 
 #include <algorithm>
 #include <cstdint>
@@ -701,3 +702,5 @@ bool receives(const ComponentContext &context, const std::string &port, const st
 }
 
 }  // namespace SCE::Test
+
+#endif  // SCE_CPP_TEST_TEST_CASE_RUN_H

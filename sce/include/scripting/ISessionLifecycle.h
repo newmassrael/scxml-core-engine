@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_SCRIPTING_I_SESSION_LIFECYCLE_H
+#define SCE_CPP_SCRIPTING_I_SESSION_LIFECYCLE_H
 
 #include <string>
 
@@ -41,3 +42,5 @@ public:
 };
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_SCRIPTING_I_SESSION_LIFECYCLE_H

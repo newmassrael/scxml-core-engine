@@ -7,8 +7,8 @@
 // (core/TracePort.h), so a machine whose trace port is off includes no JSON model
 // (docs/adr/0236, D3).
 
-#ifndef SCE_CORE_TRACE_DATA_H
-#define SCE_CORE_TRACE_DATA_H
+#ifndef SCE_CPP_CORE_TRACE_DATA_H
+#define SCE_CPP_CORE_TRACE_DATA_H
 
 #include "saved/SavedJson.h"
 
@@ -37,4 +37,4 @@ inline std::optional<std::string> saidData(const std::string &data) {
 
 }  // namespace SCE::Core
 
-#endif  // SCE_CORE_TRACE_DATA_H
+#endif  // SCE_CPP_CORE_TRACE_DATA_H

@@ -29,7 +29,8 @@
 // backends/python/runtime/sce_runtime/saved_state.py, com.sce.runtime.SavedState (Kotlin)
 // and sce_rust_runtime::saved_state (Rust).
 
-#pragma once
+#ifndef SCE_CPP_SAVED_SAVED_STATE_H
+#define SCE_CPP_SAVED_SAVED_STATE_H
 
 #include "common/IOProcessorHelper.h"
 #include "common/SessionId.h"
@@ -2226,3 +2227,5 @@ inline SavedState upgradeSavedState(const SavedState &given, const SavedShape &s
 }
 
 }  // namespace SCE::Saved
+
+#endif  // SCE_CPP_SAVED_SAVED_STATE_H

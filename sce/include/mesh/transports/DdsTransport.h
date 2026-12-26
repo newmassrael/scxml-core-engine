@@ -51,7 +51,8 @@
 // dispatch to the engine is the caller's concern, exactly as for the other
 // transports.
 
-#pragma once
+#ifndef SCE_CPP_MESH_TRANSPORTS_DDS_TRANSPORT_H
+#define SCE_CPP_MESH_TRANSPORTS_DDS_TRANSPORT_H
 
 #include "mesh/MeshEnvelope.h"
 #include "mesh/MeshEnvelopeCodec.h"
@@ -829,3 +830,5 @@ private:
 };
 
 }  // namespace SCE::Mesh::Dds
+
+#endif  // SCE_CPP_MESH_TRANSPORTS_DDS_TRANSPORT_H

@@ -15,7 +15,8 @@
 //
 // Holds no state and does no I/O, as every forge runtime header.
 
-#pragma once
+#ifndef SCE_CPP_SCE_FORGE_TEXT_TEMPLATE_H
+#define SCE_CPP_SCE_FORGE_TEXT_TEMPLATE_H
 
 #include <algorithm>
 #include <cstddef>
@@ -60,3 +61,5 @@ inline std::string removeMarkers(std::string_view value, std::string_view open, 
 }
 
 }  // namespace SCE::Forge
+
+#endif  // SCE_CPP_SCE_FORGE_TEXT_TEMPLATE_H

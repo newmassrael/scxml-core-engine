@@ -14,7 +14,8 @@
 //
 // Full terms: https://github.com/newmassrael/scxml-core-engine/blob/main/LICENSE
 
-#pragma once
+#ifndef SCE_CPP_CORE_FOREACH_HELPER_H
+#define SCE_CPP_CORE_FOREACH_HELPER_H
 #include "core/LogMacros.h"
 #include "scripting/ScriptDialect.h"
 #include "scripting/ScriptResultUtils.h"
@@ -414,3 +415,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_FOREACH_HELPER_H

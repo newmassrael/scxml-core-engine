@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_COMMON_STRING_UTILS_H
+#define SCE_CPP_COMMON_STRING_UTILS_H
 
 #include <cstring>
 #include <string>
@@ -54,3 +55,5 @@ inline void lowerAsciiInPlace(std::string &text) {
 }
 
 }  // namespace SCE
+
+#endif  // SCE_CPP_COMMON_STRING_UTILS_H

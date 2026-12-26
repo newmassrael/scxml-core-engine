@@ -23,7 +23,8 @@
 // shortest digits too, and `<<` would write six significant ones.
 // An argument with no `operator<<` does not compile, as it did not with std::format.
 
-#pragma once
+#ifndef SCE_CPP_COMMON_LOG_FORMAT_H
+#define SCE_CPP_COMMON_LOG_FORMAT_H
 
 #include "common/JsonText.h"
 
@@ -107,3 +108,5 @@ template <typename... Args> std::string formatLog(const char *pattern, const Arg
 }
 
 }  // namespace SCE::detail
+
+#endif  // SCE_CPP_COMMON_LOG_FORMAT_H

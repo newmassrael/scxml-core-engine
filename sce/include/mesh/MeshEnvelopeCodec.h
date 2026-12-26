@@ -10,7 +10,8 @@
 // Schema and key map are pinned in SCE_MESH.md §mesh-13 "Pattern Realization"; see
 // the kEnvelopeKey* constants below for the wire integers.
 
-#pragma once
+#ifndef SCE_CPP_MESH_MESH_ENVELOPE_CODEC_H
+#define SCE_CPP_MESH_MESH_ENVELOPE_CODEC_H
 
 #include "mesh/MeshEnvelope.h"
 
@@ -73,3 +74,5 @@ inline constexpr std::size_t kMaxEnvelopeBytes = 16u * 1024u * 1024u;
 [[nodiscard]] bool decodeEnvelope(const uint8_t *raw, std::size_t len, MeshEnvelope &out);
 
 }  // namespace SCE::Mesh
+
+#endif  // SCE_CPP_MESH_MESH_ENVELOPE_CODEC_H

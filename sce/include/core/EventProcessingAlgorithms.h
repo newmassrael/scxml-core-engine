@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_EVENT_PROCESSING_ALGORITHMS_H
+#define SCE_CPP_CORE_EVENT_PROCESSING_ALGORITHMS_H
 
 #include "core/EventQueueConcept.h"
 #include "core/LogMacros.h"
@@ -105,3 +106,5 @@ public:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_EVENT_PROCESSING_ALGORITHMS_H

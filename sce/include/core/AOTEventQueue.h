@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
-#pragma once
+#ifndef SCE_CPP_CORE_AOT_EVENT_QUEUE_H
+#define SCE_CPP_CORE_AOT_EVENT_QUEUE_H
 
 #include "core/EventQueueManager.h"
 
@@ -56,3 +57,5 @@ private:
 };
 
 }  // namespace SCE::Core
+
+#endif  // SCE_CPP_CORE_AOT_EVENT_QUEUE_H
