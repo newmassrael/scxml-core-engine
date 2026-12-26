@@ -156,8 +156,12 @@ fn an_algorithm_holds_an_optional_record_in_a_local_and_a_return() {
     holds_each(
         &written,
         &[
-            "inline std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload>\n",
-            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload> found = std::nullopt;",
+            // The record holds a text, so an algorithm names it in the value itself
+            // (docs/adr/0086, section 16.12).
+            "inline std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload<\
+             ::SCE::Forge::Inline>>",
+            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload<\
+             ::SCE::Forge::Inline>> found = std::nullopt;",
             "!found.has_value()",
             "found = it;",
             "return found;",
@@ -202,15 +206,17 @@ fn a_field_of_an_algorithms_optional_record_is_written_through_the_present_recor
         &written,
         &[
             // The parameter and the local, by value.
-            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload> x",
-            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload> held = std::nullopt;",
+            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload<\
+             ::SCE::Forge::Inline>> x",
+            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload<\
+             ::SCE::Forge::Inline>> held = std::nullopt;",
             "held = x;",
             "held.has_value()",
             // A number and a text written through the present record, the text from
             // a literal the validator bounds, built in the field's own bounded type
             // (docs/adr/0086, section 7.4).
             "(*held).count = 7;",
-            "(*held).title = ::SCE::Forge::OwnedText<16, ::SCE::Forge::Heap>::literal(\"bumped\");",
+            "(*held).title = ::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>::literal(\"bumped\");",
             // And read the same way.
             "(*held).count",
         ],
@@ -291,7 +297,8 @@ fn slots(param: &str, ret: &str, local: &str) -> String {
 #[test]
 fn an_algorithm_holds_an_optional_text_enum_and_record_in_every_slot() {
     let status = "std::optional<SCE::Generated::EnumItemStatus::EnumItemStatus>";
-    let item = "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload>";
+    let item = "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload<\
+                ::SCE::Forge::Inline>>";
     let text = "std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>>";
     for (written, lent, held, returned) in [
         (
@@ -428,7 +435,8 @@ fn an_algorithm_reads_the_optional_fields_of_a_record_it_holds() {
     );
 }
 
-/// The record crosses the adapter field by field: an optional text as it is, and an
+/// The record crosses the adapter field by field: an optional text in the storage the
+/// algorithm holds it in (docs/adr/0086, section 16.12), and an
 /// optional enum by the declared name of its variant, mapped where it is present
 /// (`mapPresent`) and absent where it is absent; the answer is the optional text the
 /// algorithm holds in it.
@@ -445,7 +453,7 @@ fn an_optional_enum_field_crosses_an_adapter_by_the_declared_name_of_its_variant
         &written,
         &[
             "std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>> call_Retitle__v(",
-            "/*title=*/p0.title",
+            "/*title=*/std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>>(p0.title)",
             "SCE::Forge::mapPresent(p0.status, [&](const auto &scePresent)",
         ],
     );

@@ -914,9 +914,14 @@ impl ComposedSpelling for KotlinComposed<'_> {
     // one that holds a record by its class, whose `value` the arm binds to `it`
     // and makes the machine's case of the same variant from. Every case is an
     // arm, so the `when` is exhaustive.
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
         use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(document, Language::Kotlin);
+        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Kotlin);
         let arms: Vec<String> = arms
             .iter()
             .map(|arm| {

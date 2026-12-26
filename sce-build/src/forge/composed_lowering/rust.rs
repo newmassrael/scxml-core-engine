@@ -1171,9 +1171,14 @@ impl ComposedSpelling for RustComposed<'_> {
     // A `match` over every case of the unit's sum, a case that holds a record
     // binding it by reference, each arm the machine's case of the same
     // variant: exhaustive, as a union crosses a call.
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
         use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(document, Language::Rust);
+        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Rust);
         let arms: String = arms
             .iter()
             .map(|arm| {

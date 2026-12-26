@@ -31,7 +31,7 @@
 {% macro saved_part(part, raw) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload { {% for fld in part.fields %}{{ fld.ident }}: {{ (raw ~ "[\"" ~ fld.name ~ "\"]") | rust_saved_unmarshal(fld.type) }}, {% endfor %}}{% else %}{{ raw | rust_saved_unmarshal(part) }}{% endif %}{% endmacro %}
 {# The Rust type a key or a value of a map is held in: a record the type its
    unit declares, every other part the type of its canonical type. A record's
-   payload is named with `rust_storage`, the type arguments the generator names
+   payload is named with `storage_arguments`, the type arguments the generator names
    it with (docs/adr/0086, section 16.3), which the harness folds onto every
    record it names. #}
-{% macro part_type(part) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload{{ part.rust_storage }}{% else %}{{ part | rust_type }}{% endif %}{% endmacro %}
+{% macro part_type(part) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload{{ part.storage_arguments }}{% else %}{{ part | rust_type }}{% endif %}{% endmacro %}

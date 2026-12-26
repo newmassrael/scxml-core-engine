@@ -20,7 +20,6 @@
 #include <initializer_list>
 #include <optional>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 namespace {
@@ -39,11 +38,14 @@ int failures = 0;
 
 using Bytes = std::vector<std::uint8_t>;
 using Value = ::SCE::Generated::CodecCborSealed::CodecCborSealed;
-using Entry = ::SCE::Generated::CborSealedEntry::CborSealedEntryPayload;
+// The entry holds a byte string, so its unit is named in the storage a codec
+// holds one in (docs/adr/0086, section 16.12); the spot holds none.
+using Entry = ::SCE::Generated::CborSealedEntry::CborSealedEntryPayload<::SCE::Forge::Heap>;
 using Spot = ::SCE::Generated::CborSealedSpot::CborSealedSpotPayload;
+using Seal = ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>;
 
-static_assert(std::is_same_v<decltype(Entry::seal), std::optional<std::vector<std::uint8_t>>>,
-              "a byte string that may be absent is held in the type a call of a seam carries one in");
+static_assert(std::is_same_v<decltype(Entry::seal), std::optional<Seal>>,
+              "a byte string that may be absent is held to its bound where it is present");
 static_assert(std::is_same_v<decltype(Entry::origin), std::optional<Spot>>,
               "a record that may be absent is held in the optional of its own unit's struct");
 
@@ -64,10 +66,13 @@ Spot spot() {
 }
 
 /// The record of id 7 holding `seal` and `origin`.
-Entry entry(std::optional<Bytes> seal, std::optional<Spot> origin) {
+Entry entry(const std::optional<Bytes> &seal, const std::optional<Spot> &origin) {
     Entry e;
     e.id = 7;
-    e.seal = std::move(seal);
+    if (seal) {
+        e.seal = Seal::make(*seal);
+        CHECK(e.seal.has_value(), "the seal is within its bound");
+    }
     e.origin = origin;
     return e;
 }
@@ -143,9 +148,8 @@ void a_record_is_read_with_its_keys_in_any_order() {
           "`origin` before `seal` before `id` reads the same record");
 }
 
-void a_byte_string_past_its_bound_is_refused_on_the_write_and_the_read() {
-    CHECK(!encoded(entry(Bytes{1, 2, 3, 4, 5}, std::nullopt)).has_value(),
-          "a present byte string of five bytes past its bound of four has no encoding");
+void a_byte_string_past_its_bound_is_no_value_and_is_refused_on_the_read() {
+    CHECK(!Seal::make(Bytes{1, 2, 3, 4, 5}).has_value(), "no seal holds five bytes past its bound of four");
     CHECK(encoded(entry(Bytes{1, 2, 3, 4}, std::nullopt)).has_value(), "one at its bound is written");
     const Bytes bytes = framed({Bytes{0xA2}, kId, kSealKey, Bytes{0x45, 0x01, 0x02, 0x03, 0x04, 0x05}});
     ::SCE::Forge::SceCursor cursor(bytes.data(), bytes.size());
@@ -161,7 +165,7 @@ int main() {
     a_present_byte_string_and_record_are_written_in_the_order_of_their_keys();
     a_record_without_its_byte_string_holds_the_other_field_that_may_be_absent();
     a_record_is_read_with_its_keys_in_any_order();
-    a_byte_string_past_its_bound_is_refused_on_the_write_and_the_read();
+    a_byte_string_past_its_bound_is_no_value_and_is_refused_on_the_read();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

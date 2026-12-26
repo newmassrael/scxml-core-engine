@@ -19,6 +19,7 @@
     const auto &spec = ref["{{ f.ref_section }}"]["{{ f.name }}"];
     {
         namespace G = SCE::Generated::{{ f.name | to_pascal_case }};
+        using Payload = G::{{ f.name | to_pascal_case }}Payload{{ f.storage_arguments }};
 
         // Count first: a payload that gained or lost a field without the
         // manifest moving would otherwise satisfy every assertion below.
@@ -29,16 +30,16 @@
         // Positional initialisation on purpose: it binds each value to a
         // field BY ORDER, so a reordered struct puts the values in the wrong
         // places and the read-backs below disagree.
-        G::{{ f.name | to_pascal_case }}Payload payload{
+        Payload payload{
 {% for field in f.fields %}
 {% if field.sce_type == "string" %}
-            text_of<decltype(G::{{ f.name | to_pascal_case }}Payload::{{ field.name }})>(std::string("{{ field.value }}")){{ "," if not loop.last }}
+            text_of<decltype(Payload::{{ field.name }})>(std::string("{{ field.value }}")){{ "," if not loop.last }}
 {% elif field.enum_document is defined %}
 {# A value of an enum is the variant the manifest names, the enum fixture's own
    member; it reads back as the name the document declares for it. #}
             SCE::Generated::{{ field.enum_document | to_pascal_case }}::{{ field.enum_document | to_pascal_case }}::{{ field.ident }}{{ "," if not loop.last }}
 {% else %}
-            static_cast<decltype(G::{{ f.name | to_pascal_case }}Payload::{{ field.name }})>({{ field.value }}){{ "," if not loop.last }}
+            static_cast<decltype(Payload::{{ field.name }})>({{ field.value }}){{ "," if not loop.last }}
 {% endif %}
 {% endfor %}
         };

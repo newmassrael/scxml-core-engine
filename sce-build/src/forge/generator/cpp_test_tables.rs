@@ -15,7 +15,7 @@
 //! C++, and the templates (`forge/cpp/test_{configuration,case,suite}.h.jinja2`)
 //! write the declarations around them.
 
-use super::cpp_test_template::{cpp_literal as literal, CppCanonical, CppReading};
+use super::cpp_test_template::{cpp_literal as literal, cpp_record_type, CppCanonical, CppReading};
 use super::test_tables::{
     configuration_rows, execute_rows, module_parameter_rows, selection_expr,
     test_case_configuration, trace_records, EndpointRow,
@@ -164,10 +164,7 @@ fn trace_inputs(
         .iter()
         .map(|record| {
             let row = &record.row;
-            let payload = format!(
-                "::{}",
-                event_schema_payload_type(&row.record.name, Language::Cpp)
-            );
+            let payload = cpp_record_type(row.record);
             let reading = CppReading {
                 payload: payload.clone(),
                 what: record.type_name.clone(),

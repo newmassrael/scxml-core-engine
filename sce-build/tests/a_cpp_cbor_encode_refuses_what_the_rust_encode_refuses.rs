@@ -8,8 +8,10 @@
 //!
 //! The totality analysis names two such values (`codec_totality`, the CBOR
 //! arm): a list of fewer records than its lower count, and a record whose byte
-//! string, which the schema's unit holds in the language's own vector, is past
-//! its bound. Each has a codec of `tests/fixtures/cbor_codec`, generated here
+//! string is past its bound, which it names for every lane alike. The unit of
+//! the record holds that byte string to its bound on C++ and on Rust
+//! (docs/adr/0086, sections 16.3 and 16.12), so the check of it never refuses
+//! there. Each has a codec of `tests/fixtures/cbor_codec`, generated here
 //! with no toolchain; what the printed C++ does with real bytes is held by
 //! `backends/cpp/forge-runtime/tests/conformance/codec_source_generated_test.cpp`.
 //! A negative value of an enum whose carrier is signed is no such value: both
@@ -165,7 +167,7 @@ fn a_negative_value_of_a_signed_carrier_is_written_on_cpp_as_on_rust() {
 fn a_list_of_fewer_records_than_its_lower_count_is_refused_on_cpp_as_on_rust() {
     let stem = "codec_cbor_record_list_least";
     let code = printed_cpp(stem);
-    let payload = "SCE::Generated::CborCausalEntry::CborCausalEntryPayload";
+    let payload = "SCE::Generated::CborCausalEntry::CborCausalEntryPayload<::SCE::Forge::Heap>";
     // The list holds the most it holds and not its lower count, as Rust's
     // `BoundedList` does, so the value can hold fewer and the encode refuses it.
     let seen = format!(
@@ -202,7 +204,7 @@ fn a_list_of_fewer_records_than_its_lower_count_is_refused_on_cpp_as_on_rust() {
 }
 
 #[test]
-fn a_record_byte_string_past_its_bound_is_refused_on_cpp_as_on_rust() {
+fn a_record_byte_string_is_held_to_its_bound_and_checked_on_cpp_as_on_rust() {
     let stem = "codec_cbor_record_list_bytes";
     let code = printed_cpp(stem);
     // Each record of either list is held to the one check of its document
@@ -216,15 +218,18 @@ fn a_record_byte_string_past_its_bound_is_refused_on_cpp_as_on_rust() {
         &[
             format!("            const auto& v = _e_latest;\n            {each_record}").as_str(),
             format!("        if (_e_pending) {{\n            const auto& v = *_e_pending;\n            {each_record}").as_str(),
-            // The record holds the byte string in the schema's vector, read
-            // within its bound (a read answers `Decoded`, its refusal kind
-            // handed back as it is), written as it is, and held to its bound
-            // by its document's check.
-            "        std::optional<std::vector<uint8_t>> held_digest;\n",
-            "auto _r0 = cbor::read_bytes(c, 4);\n                if (!_r0) return _r0.error();\n                held_digest = std::move(*_r0);",
-            "if (auto _e = cbor::write_bytes(w, record.digest); _e) return _e;",
+            // The record holds the byte string to its bound, in the bytes of
+            // the codec's storage, made of what is read within that bound (a
+            // read answers `Decoded`, its refusal kind handed back as it is),
+            // lent whole to the write, and checked by its document's check.
+            "        std::optional<::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>> held_digest;\n",
+            "auto _r0 = cbor::read_bytes(c, 4);\n                if (!_r0) return _r0.error();\n                \
+             auto _b0 = ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>::make(std::move(*_r0));",
+            "held_digest = std::move(*_b0);",
+            "if (auto _e = cbor::write_bytes(w, record.digest.inner()); _e) return _e;",
             "static std::optional<::SCE::Forge::CodecError> check_record_cbor_digest_entry(\
-             const SCE::Generated::CborDigestEntry::CborDigestEntryPayload& record) noexcept {\n        \
+             const SCE::Generated::CborDigestEntry::CborDigestEntryPayload<::SCE::Forge::Heap>& \
+             record) noexcept {\n        \
              if (record.digest.size() > 4) return ::SCE::Forge::CodecError::CborOutOfRange;\n        \
              return std::nullopt;\n",
         ],

@@ -374,7 +374,7 @@ pub(super) fn result_records(imports: &[ImportContext]) -> BTreeMap<String, Resu
 /// a seam's (`forge::seam::check`), so it names no record.
 fn record_storage(record: &ResultRecord) -> Option<&'static str> {
     let holds = |ty: &ValueType| {
-        crate::forge::schema_unit_type::rust_holds_storage(
+        crate::forge::schema_unit_type::holds_storage(
             ty,
             &crate::forge::value_type::TypeScope::default(),
         )

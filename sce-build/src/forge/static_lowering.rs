@@ -1712,12 +1712,45 @@ impl AdapterSpec<'_> {
             .optional_enum_crossing(target, ty, value, crossing)
     }
 
+    /// The type the algorithm holds the union `union` in, as an adapter names it:
+    /// the one the union's own unit declares
+    /// ([`crate::forge::generator::union_unit_type`]), on C++ in the storage the
+    /// algorithm holds its values in where a case's record holds a text
+    /// (docs/adr/0086, section 16.12). A Rust adapter names it with no storage,
+    /// which the call it stands in infers. `None` for a target with no
+    /// generated backend.
+    fn algorithm_union(&self, union: &crate::forge::type_ctx::UnionSlot) -> Option<String> {
+        use crate::forge::composed_lowering::CPP_ALGORITHM_STORAGE;
+        use crate::forge::schema_unit_type::{cpp_storage_arguments, entries_hold_storage};
+        let lang = self.lang?;
+        let arguments = match lang {
+            Language::Cpp => {
+                let holds = union
+                    .cases
+                    .iter()
+                    .filter_map(|case| self.schemas.get(case.record.as_deref()?))
+                    .any(|schema| entries_hold_storage(&schema.fields));
+                cpp_storage_arguments(holds, CPP_ALGORITHM_STORAGE)
+            }
+            Language::Rust
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift => String::new(),
+        };
+        Some(format!(
+            "{}{arguments}",
+            crate::forge::generator::union_unit_type(&union.document, lang)
+        ))
+    }
+
     /// The union `union` a call hands over or takes back, as `target` maps it case
     /// by case in `crossing`'s direction (docs/adr/0092, section 6.1 item 7): the
     /// machine's own sum ([`crate::forge::composed_lowering::ComposedSpelling::union_type`]),
     /// and each case as the side the value leaves names it and as the side it
     /// arrives at builds it, between the machine's sum and the type the union's own
-    /// unit declares ([`crate::forge::generator::union_unit_type`]), which the
+    /// unit declares ([`Self::algorithm_union`]), which the
     /// algorithm holds. The record a case holds is read through `binding` and built
     /// on the arriving side by `record(alias, binding)`, the copy of a record slot in
     /// the same direction, so a union crosses exactly as each of its records does.
@@ -1732,11 +1765,10 @@ impl AdapterSpec<'_> {
         binding: &str,
         record: &dyn Fn(&str, &str) -> Option<String>,
     ) -> Option<(String, Vec<CrossedCase>)> {
-        use crate::forge::generator::union_unit_type;
         let lang = self.lang?;
         let spelling = target.composed_spelling(self.machine)?;
         let machine = spelling.union_type(&union.document);
-        let unit = union_unit_type(&union.document, lang);
+        let unit = self.algorithm_union(union)?;
         let cases = union
             .cases
             .iter()
@@ -7855,7 +7887,7 @@ impl StaticTarget for RustTarget<'_> {
                     "{}{}",
                     event_schema_payload_type(&schema.name, Language::Rust),
                     crate::forge::schema_unit_type::rust_storage_arguments(
-                        crate::forge::schema_unit_type::rust_entries_hold_storage(&schema.fields)
+                        crate::forge::schema_unit_type::entries_hold_storage(&schema.fields)
                     )
                 )
             })
@@ -9126,7 +9158,7 @@ impl StaticTarget for RustTarget<'_> {
         use crate::forge::composed_lowering::RUST_STORAGE;
         let unit = self.unit_identity(lift.unit, false).module;
         let storage = crate::forge::schema_unit_type::rust_storage_arguments(
-            crate::forge::schema_unit_type::rust_holds_storage(lift.codec_type, lift.codec_scope),
+            crate::forge::schema_unit_type::holds_storage(lift.codec_type, lift.codec_scope),
         );
         // The refusal, as a record of the standard refusal document.
         let (code_alias, code_model) = lift.refusal.code()?;
@@ -10147,7 +10179,7 @@ impl StaticTarget for RustTarget<'_> {
                         Language::Rust
                     ),
                     crate::forge::schema_unit_type::rust_storage_arguments(
-                        crate::forge::schema_unit_type::rust_entries_hold_storage(&schema.fields)
+                        crate::forge::schema_unit_type::entries_hold_storage(&schema.fields)
                     )
                 ),
                 enum_crossing_function_names(&self.record_type(machine, alias)),
@@ -19817,6 +19849,27 @@ fn cpp_saved_name(attr: &str) -> String {
     }
 }
 
+/// `value`, the field `field` of a record a C++ call hands over or takes back,
+/// as the side it arrives at holds it (docs/adr/0086, section 16.12): a text or
+/// a byte string, present or absent, made in `storage`, that side's, at the
+/// bound both sides hold it to, and any other field as it is.
+fn cpp_field_in_storage(
+    field: &crate::forge::model::EntryField,
+    value: &str,
+    storage: &str,
+) -> String {
+    use crate::forge::composed_lowering::{cpp_owned_bytes, cpp_owned_text};
+    let held = match (field.sce_type.present_type(), field.max_size) {
+        (SceType::String, Some(max)) => cpp_owned_text(max, storage),
+        (SceType::Bytes, Some(max)) => cpp_owned_bytes(max, storage),
+        (_, _) => return value.to_string(),
+    };
+    match field.sce_type {
+        EntryType::Scalar(_) => format!("{held}({value})"),
+        EntryType::Optional { .. } => format!("std::optional<{held}>({value})"),
+    }
+}
+
 /// The alternative of a case a C++ adapter's arm is handed while it maps a union
 /// across a call ([`cpp_union_crossing`]), and the record it holds, which each
 /// case's record is copied from.
@@ -20084,23 +20137,39 @@ impl StaticTarget for CppTarget<'_> {
     // handed is a copy, and what it returns is copied, so nothing it does reaches the
     // machine's state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
+        use crate::forge::composed_lowering::{CPP_ALGORITHM_STORAGE, CPP_STORAGE};
         use crate::forge::generator::{
             cpp_positional_init, event_schema_field_ident, event_schema_payload_type,
         };
         let value = spec.callee.value.as_ref()?;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
+        // The algorithm holds a record that holds a text in its own storage, the
+        // value itself (docs/adr/0086, section 16.12).
         let algorithm_record = |alias: &str| {
-            plain_schema(spec, alias)
-                .map(|schema| event_schema_payload_type(&schema.name, Language::Cpp))
+            plain_schema(spec, alias).map(|schema| {
+                format!(
+                    "{}{}",
+                    event_schema_payload_type(&schema.name, Language::Cpp),
+                    crate::forge::schema_unit_type::cpp_storage_arguments(
+                        crate::forge::schema_unit_type::entries_hold_storage(&schema.fields),
+                        CPP_ALGORITHM_STORAGE
+                    )
+                )
+            })
         };
         // A record of `ty` made field by field from `from`, an enum field as the
-        // variant of the same declared name the other side's type holds. Both
+        // variant of the same declared name the other side's type holds and a text
+        // in the storage the other side holds it in. Both
         // sides declare one member per schema field in the schema's order (the
         // payload struct and [`Self::record_def`]), so the record is made by
         // position in that order (docs/adr/0059, section 5).
         let record_of =
             |alias: &str, ty: String, from: &str, crossing: Crossing| -> Option<String> {
                 let schema = plain_schema(spec, alias)?;
+                let storage = match crossing {
+                    Crossing::ToAlgorithm => CPP_ALGORITHM_STORAGE,
+                    Crossing::FromAlgorithm => CPP_STORAGE,
+                };
                 let fields = schema
                     .fields
                     .iter()
@@ -20111,7 +20180,7 @@ impl StaticTarget for CppTarget<'_> {
                             f,
                             &format!("{from}.{field}"),
                             crossing,
-                            str::to_string,
+                            |value| cpp_field_in_storage(f, value, storage),
                         )
                         .map(|value| (field, value))
                     })
@@ -20294,8 +20363,7 @@ impl StaticTarget for CppTarget<'_> {
                             record_of(alias, algorithm_record(alias)?, from, Crossing::ToAlgorithm)
                         },
                     )?;
-                    let unit =
-                        crate::forge::generator::union_unit_type(&union.document, Language::Cpp);
+                    let unit = spec.algorithm_union(union)?;
                     declarations.push(format!("const {machine} &{name}"));
                     arguments.push(cpp_union_crossing(&machine, &unit, &name, &cases));
                 }
@@ -20371,8 +20439,7 @@ impl StaticTarget for CppTarget<'_> {
                             record_of(alias, machine_record(alias), held, Crossing::FromAlgorithm)
                         },
                     )?;
-                    let unit =
-                        crate::forge::generator::union_unit_type(&union.document, Language::Cpp);
+                    let unit = spec.algorithm_union(union)?;
                     cpp_union_crossing(&unit, &machine, from, &cases)
                 }
                 // The machine's own record, made of the algorithm's where there is

@@ -24,7 +24,7 @@
    the schema's field ids; `fields` carries each field's Rust identifier,
    derived from the schema document when the harness renders. A list of
    records is a JSON array of such objects, held in a `Vec` of the payload
-   named with `rust_storage`, the type arguments the generator names it with.
+   named with `storage_arguments`, the type arguments the generator names it with.
 
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns `Result<T,
    AlgorithmError>`. A case that names a failure (`"fails": "overflow"`)
@@ -98,7 +98,7 @@
             .collect();
 {% elif arg_ty.list_of is defined and arg_ty.list_of.record is defined %}
 {% set r = arg_ty.list_of %}
-        let arg{{ i }}: Vec<fixtures::{{ r.record }}::{{ r.record | to_pascal_case }}Payload{{ r.rust_storage }}> = case["args"][{{ i }}]
+        let arg{{ i }}: Vec<fixtures::{{ r.record }}::{{ r.record | to_pascal_case }}Payload{{ r.storage_arguments }}> = case["args"][{{ i }}]
             .as_array()
             .expect("a list argument is an array")
             .iter()

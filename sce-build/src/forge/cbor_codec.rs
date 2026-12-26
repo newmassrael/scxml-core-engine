@@ -375,6 +375,40 @@ pub(crate) fn reached_composites<'p>(plan: &'p CborPlan<'_>) -> Vec<CborComposit
     reached
 }
 
+/// Whether a value of `shape` holds a text, a byte string or a list at any
+/// depth, as [`crate::forge::schema_unit_type::holds_storage`] asks of its
+/// type: a record or a union that does is generic over its storage on Rust and
+/// C++ (docs/adr/0086, sections 16.3 and 16.12).
+fn holds_storage(shape: &CborShape) -> bool {
+    match shape {
+        CborShape::Text { .. } | CborShape::Bytes { .. } | CborShape::List { .. } => true,
+        CborShape::Nullable(elem) => holds_storage(elem),
+        CborShape::Record(record) => record_holds_storage(record),
+        CborShape::Union(union) => union_holds_storage(union),
+        CborShape::Int { .. }
+        | CborShape::Float { .. }
+        | CborShape::Bool
+        | CborShape::Enum(_)
+        | CborShape::Unresolved { .. } => false,
+    }
+}
+
+/// Whether the record `record` holds a collection ([`holds_storage`]).
+pub(crate) fn record_holds_storage(record: &CborRecord) -> bool {
+    record
+        .fields
+        .iter()
+        .any(|field| holds_storage(&field.shape))
+}
+
+/// Whether a case of the union `union` holds a record that holds a collection.
+pub(crate) fn union_holds_storage(union: &CborUnion) -> bool {
+    union
+        .cases
+        .iter()
+        .any(|case| case.record.as_ref().is_some_and(record_holds_storage))
+}
+
 /// [`unheld_value`] of a record.
 fn unheld_record(record: &CborRecord) -> Option<String> {
     if record.fields.is_empty() {

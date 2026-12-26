@@ -928,7 +928,7 @@ pub(in super::super) fn render(
     let printer = Printer {
         codec: c11_codec_prefix(&plan.model.name),
     };
-    let names = SchemaUnitNames { l, imports };
+    let names = SchemaUnitNames::of_unit(l, imports);
     let mut compositions = C11Declarations::default();
     let entries = plan
         .entries

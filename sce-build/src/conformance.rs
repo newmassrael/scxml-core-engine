@@ -375,7 +375,9 @@ pub struct UnionShape {
     pub document: String,
     /// The type the union's unit declares: its document's name in Pascal case,
     /// qualified by the fragment as any type of the fixture's unit is, and on
-    /// C11 the typedef the unit's header declares.
+    /// C11 the typedef the unit's header declares. In C++ it names the storage
+    /// of what the union holds, where the unit is generic over it
+    /// (docs/adr/0086, section 16.12); Rust reads that storage from the value.
     pub type_name: String,
     /// The key the tag is written under on the wire.
     pub tag: String,
@@ -3914,22 +3916,39 @@ fn read_record_schema(
     read_event_schema(&document, record)
 }
 
-/// Put on every record a Rust fragment names, wherever the fixture `value` holds
-/// one (an argument, a list's element, a map's key or value, an answer, a
-/// union's case: each object whose `record` names an event-schema fixture), the
-/// type arguments its unit's payload is named with, `rust_storage`: `::<SceStorage>`
-/// for a payload generic over the storage of what it holds, nothing for any
-/// other (docs/adr/0086, section 16.3). The answer is the generator's own
-/// ([`crate::forge::schema_unit_type::rust_storage_arguments`] of
-/// [`crate::forge::schema_unit_type::rust_entries_hold_storage`]), so the harness
-/// names a payload as the unit declares it; `SceStorage` is the one storage the
-/// harness holds every value in (`forge/rust/conformance/harness.rs.jinja2`).
-fn fold_rust_record_storage(
+/// The type arguments a fragment of `language` names the payload of the
+/// event-schema fixture `record` with, `storage_arguments`: for a payload
+/// generic over the storage of what it holds, `::<SceStorage>` in Rust, the one
+/// storage the harness holds every value in
+/// (`forge/rust/conformance/harness.rs.jinja2`; docs/adr/0086, section 16.3),
+/// and `<::SCE::Forge::Inline>` in C++, the storage an algorithm takes and
+/// answers its records in (section 16.12); nothing for any other. The answer is
+/// the generator's own ([`crate::forge::schema_unit_type::algorithm_storage_arguments`]
+/// of [`crate::forge::schema_unit_type::entries_hold_storage`]), so the harness
+/// names a payload as the unit declares it.
+fn record_storage_arguments(
+    manifest: &Manifest,
+    resource_dir: &Path,
+    record: &str,
+    language: Language,
+) -> Result<serde_json::Value, String> {
+    use crate::forge::schema_unit_type::{algorithm_storage_arguments, entries_hold_storage};
+    let (schema, _) = read_record_schema(manifest, resource_dir, record)?;
+    let holds = entries_hold_storage(&schema.fields);
+    Ok(algorithm_storage_arguments(language, holds).into())
+}
+
+/// Put on every record a Rust or a C++ fragment names, wherever the fixture
+/// `value` holds one (an argument, a list's element, a map's key or value, an
+/// answer, a union's case: each object whose `record` names an event-schema
+/// fixture), the type arguments its payload is named with
+/// ([`record_storage_arguments`]).
+fn fold_record_storage(
     value: &mut serde_json::Value,
     manifest: &Manifest,
     resource_dir: &Path,
+    language: Language,
 ) -> Result<(), String> {
-    use crate::forge::schema_unit_type::{rust_entries_hold_storage, rust_storage_arguments};
     match value {
         serde_json::Value::Object(object) => {
             if let Some(record) = object
@@ -3937,17 +3956,17 @@ fn fold_rust_record_storage(
                 .and_then(|r| r.as_str())
                 .map(str::to_owned)
             {
-                let (schema, _) = read_record_schema(manifest, resource_dir, &record)?;
-                let arguments = rust_storage_arguments(rust_entries_hold_storage(&schema.fields));
-                object.insert("rust_storage".into(), serde_json::Value::from(arguments));
+                let arguments =
+                    record_storage_arguments(manifest, resource_dir, &record, language)?;
+                object.insert("storage_arguments".into(), arguments);
             }
             for held in object.values_mut() {
-                fold_rust_record_storage(held, manifest, resource_dir)?;
+                fold_record_storage(held, manifest, resource_dir, language)?;
             }
         }
         serde_json::Value::Array(items) => {
             for item in items {
-                fold_rust_record_storage(item, manifest, resource_dir)?;
+                fold_record_storage(item, manifest, resource_dir, language)?;
             }
         }
         serde_json::Value::Null
@@ -4225,6 +4244,7 @@ fn read_union_shape(
         ));
     }
     let mut cases = Vec::with_capacity(tag_enum.variants.len());
+    let mut holds_storage = false;
     for variant in &tag_enum.variants {
         let case = model.case(&variant.name).ok_or_else(|| {
             format!(
@@ -4255,6 +4275,9 @@ fn read_union_shape(
                         variant.name
                     ));
                 };
+                let (entries, _) = read_record_schema(manifest, resource_dir, &schema.name)?;
+                holds_storage |=
+                    crate::forge::schema_unit_type::entries_hold_storage(&entries.fields);
                 Some(RecordRef {
                     fields: read_record_fields(manifest, resource_dir, &schema.name, language)?,
                     record: schema.name,
@@ -4275,8 +4298,15 @@ fn read_union_shape(
         // which the fragment qualifies as it qualifies any type of a fixture.
         type_name: match language {
             Language::C11 => crate::forge::generator::union_unit_type(&model.name, language),
+            Language::Cpp => format!(
+                "{}{}",
+                crate::filters::to_pascal_case(model.name.clone()),
+                crate::forge::schema_unit_type::algorithm_storage_arguments(
+                    language,
+                    holds_storage
+                )
+            ),
             Language::Rust
-            | Language::Cpp
             | Language::Kotlin
             | Language::Go
             | Language::Python
@@ -6640,8 +6670,13 @@ pub fn render_harness(
                 fold_admission_cases(&mut v, &reference, f, language, &reference_path)?;
             fold_enum_identifiers(&mut v, f, language)?;
             fold_event_schema_enum_fields(&mut v, f, language, resource_dir)?;
-            if matches!(language, Language::Rust) {
-                fold_rust_record_storage(&mut v, manifest, resource_dir)?;
+            if matches!(language, Language::Rust | Language::Cpp) {
+                fold_record_storage(&mut v, manifest, resource_dir, language)?;
+                // The payload of an event-schema fixture is the fixture itself.
+                if matches!(f.spec, FixtureSpec::EventSchema { .. }) {
+                    v["storage_arguments"] =
+                        record_storage_arguments(manifest, resource_dir, &f.name, language)?;
+                }
             }
             // `oracle_eligible: false` fixtures don't have a field oracle —
             // they're compile-only. Skip the lookup + merge so the harness

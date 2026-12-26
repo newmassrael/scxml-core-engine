@@ -15,7 +15,9 @@
 //! are lent by `const` reference, in the type a schema unit holds them in
 //! (docs/adr/0101, section 5.3): the runtime's `OwnedList` of the list's bound,
 //! the payload type of the record's event schema and the type of the union's
-//! unit, inside a `std::optional` for an entry that may be absent.
+//! unit, inside a `std::optional` for an entry that may be absent. Each text,
+//! byte string and list of them grows on the heap to its bound ([`CPP_STORAGE`]),
+//! the storage a codec names a unit's type in (docs/adr/0086, section 16.12).
 //!
 //! The encoding rule is the one the Rust printer writes (`rust_source::cbor`):
 //! the map head, then each entry present in ascending key order, every head in
@@ -26,20 +28,23 @@
 //! the codec reaches, named for that document and shared wherever it is met
 //! (section 5.1). What no type holds is refused where the plan's totality names
 //! it, as the Rust printer refuses it: a list of fewer elements than its lower
-//! count at any depth, and a record's byte string, which the schema's unit
-//! holds in a `std::vector` with no bound, past its bound. Each is found before
-//! the first byte is written, so a refusal leaves the sink untouched.
+//! count at any depth, and a record's byte string past its bound, which the
+//! totality names for the units that hold one in their language's own vector
+//! and the unit of C++ holds in the `OwnedBytes` of its bound, so its check
+//! refuses none. Each is found before the first byte is written, so a refusal
+//! leaves the sink untouched.
 
 use super::super::*;
 use super::source_readers;
-use crate::forge::cbor_codec::{self, CborComposite};
+use crate::forge::cbor_codec::{self, record_holds_storage, union_holds_storage, CborComposite};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::composed_lowering::{
-    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_text_type, CPP_CASE_VALUE,
+    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_text_type, CPP_CASE_VALUE, CPP_STORAGE,
     CPP_UNION_CASES, CPP_UNREACHED,
 };
 use crate::forge::encode_plan::{CborEnum, CborItem, CborPlan, CborRecord, CborShape, CborUnion};
 use crate::forge::model::CborEntry;
+use crate::forge::schema_unit_type::cpp_storage_arguments;
 use crate::generator::Language;
 
 /// Every form of the CBOR codec `plan` the C++ printer does not print, each a
@@ -61,11 +66,14 @@ pub(in super::super) fn unlowered_forms(
 
 // ── Values below an entry's own level ───────────────────────────────────
 
-/// Where a value stands in the type a schema unit declares, which decides the
-/// type C++ holds a byte string in (docs/adr/0086, section 7.1): a record's
-/// own field, bare or optional, is held as the unit holds one entry, a byte
-/// string in the language's own vector, which carries no bound; every other
-/// value, inside a list or held whole by an entry, in the bounded types of a
+/// Where a value stands in the type a schema unit declares, which decides how
+/// the plan's totality reads a byte string (docs/adr/0086, section 7.1;
+/// [`crate::forge::codec_totality::cbor_value_refuses`]): a record's own
+/// field, bare or optional, is one entry of the record, which the units of the
+/// languages that hold it in their own vector can hold past its bound, and the
+/// totality, the document's on every lane, reads it so on C++ too, whose unit
+/// holds it in the `OwnedBytes` of its bound as every other value, inside a
+/// list or held whole by an entry, is held in the bounded types of a
 /// composition.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Held {
@@ -128,30 +136,44 @@ fn int_type(bits: u32, signed: bool) -> SceType {
     }
 }
 
-/// The C++ type a value of `shape` is held in where it stands (`held`): the
+/// The payload type the unit of the record `record` declares, in the codec's
+/// storage where it holds a collection.
+fn record_type(record: &CborRecord) -> String {
+    format!(
+        "{}{}",
+        event_schema_payload_type(&record.name, Language::Cpp),
+        cpp_storage_arguments(record_holds_storage(record), CPP_STORAGE)
+    )
+}
+
+/// The type the unit of the union `union` declares, as [`record_type`].
+fn union_type(union: &CborUnion) -> String {
+    format!(
+        "{}{}",
+        union_unit_type(&union.name, Language::Cpp),
+        cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+    )
+}
+
+/// The C++ type a value of `shape` is held in: the
 /// type a schema unit holds it in (docs/adr/0086, section 7.1; docs/adr/0101,
 /// section 5.3), the payload type of a record's event schema, the type of a
 /// union's unit, the runtime's `OwnedList` of a list's bound, its bounded text
 /// and byte string, and `std::optional` around a list's element that may be
 /// absent.
-fn held_type(shape: &CborShape, held: Held) -> String {
+fn held_type(shape: &CborShape) -> String {
     match shape {
         CborShape::Int { bits, signed } => cpp_type(&int_type(*bits, *signed)).to_string(),
         CborShape::Float { bits: 32 } => cpp_type(&SceType::Float32).to_string(),
         CborShape::Float { .. } => cpp_type(&SceType::Float64).to_string(),
         CborShape::Bool => cpp_type(&SceType::Bool).to_string(),
         CborShape::Text { max } => cpp_text_type(*max),
-        CborShape::Bytes { .. } if held == Held::Field => cpp_type(&SceType::Bytes).to_string(),
         CborShape::Bytes { max, .. } => cpp_bytes_type(*max),
         CborShape::Enum(enumeration) => enum_qualified_type(&enumeration.name, Language::Cpp),
-        CborShape::Record(record) => event_schema_payload_type(&record.name, Language::Cpp),
-        CborShape::Union(union) => union_unit_type(&union.name, Language::Cpp),
-        CborShape::List { elem, max, .. } => {
-            cpp_bounded_list(&held_type(elem, Held::Composed), *max)
-        }
-        CborShape::Nullable(elem) => {
-            format!("std::optional<{}>", held_type(elem, Held::Composed))
-        }
+        CborShape::Record(record) => record_type(record),
+        CborShape::Union(union) => union_type(union),
+        CborShape::List { elem, max, .. } => cpp_bounded_list(&held_type(elem), *max),
+        CborShape::Nullable(elem) => format!("std::optional<{}>", held_type(elem)),
         CborShape::Unresolved { what } => unresolved(what),
     }
 }
@@ -175,7 +197,7 @@ fn declared(qualified: &str) -> &str {
     qualified.trim_start_matches("Composites::")
 }
 
-/// The statements that read a value of `shape` standing at `held` from the
+/// The statements that read a value of `shape` from the
 /// cursor `c` into the place `into`, which holds the value's type or an
 /// optional of it: a read answers its `Decoded`, whose refusal is returned as
 /// it is (docs/adr/0099, amendment of 2026-11-16). A number past its type's
@@ -184,19 +206,13 @@ fn declared(qualified: &str) -> &str {
 /// (docs/adr/0101, section 3.3); a number a closed enum does not declare is
 /// `UndeclaredEnumValue`; `null` stands only for a list's element that may be
 /// absent. Every name it binds is suffixed by `depth`.
-fn read_stmts(shape: &CborShape, into: &str, held: Held, depth: usize) -> Vec<String> {
-    read_stmts_from(shape, "c", into, held, depth)
+fn read_stmts(shape: &CborShape, into: &str, depth: usize) -> Vec<String> {
+    read_stmts_from(shape, "c", into, depth)
 }
 
 /// [`read_stmts`] from the cursor named `c`, the cursor a read of the input
 /// reads from, or another: the cursor over the bytes of a field's default.
-fn read_stmts_from(
-    shape: &CborShape,
-    c: &str,
-    into: &str,
-    held: Held,
-    depth: usize,
-) -> Vec<String> {
+fn read_stmts_from(shape: &CborShape, c: &str, into: &str, depth: usize) -> Vec<String> {
     let read = bound_name("_r", depth);
     // A read whose `Decoded` holds the value as the place holds it.
     let whole = |call: String| {
@@ -224,7 +240,7 @@ fn read_stmts_from(
             signed: false,
         } => whole(format!("cbor::read_uint({c})")),
         CborShape::Int { signed: false, .. } => {
-            let ty = held_type(shape, held);
+            let ty = held_type(shape);
             vec![format!(
                 "const auto {read} = cbor::read_uint_upto({c}, static_cast<std::uint64_t>(std::numeric_limits<{ty}>::max()));\n\
                  if (!{read}) return {read}.error();\n\
@@ -232,7 +248,7 @@ fn read_stmts_from(
             )]
         }
         CborShape::Int { signed: true, .. } => {
-            let ty = held_type(shape, held);
+            let ty = held_type(shape);
             vec![format!(
                 "const auto {read} = cbor::read_int_within({c}, static_cast<std::int64_t>(std::numeric_limits<{ty}>::min()), static_cast<std::int64_t>(std::numeric_limits<{ty}>::max()));\n\
                  if (!{read}) return {read}.error();\n\
@@ -242,17 +258,12 @@ fn read_stmts_from(
         CborShape::Float { bits: 32 } => whole(format!("cbor::read_float32({c})")),
         CborShape::Float { .. } => whole(format!("cbor::read_float({c})")),
         CborShape::Bool => whole(format!("cbor::read_bool({c})")),
-        CborShape::Text { max } => bounded(
-            format!("cbor::read_text({c}, {max})"),
-            held_type(shape, held),
-        ),
-        CborShape::Bytes { max, .. } if held == Held::Field => {
-            whole(format!("cbor::read_bytes({c}, {max})"))
+        CborShape::Text { max } => {
+            bounded(format!("cbor::read_text({c}, {max})"), held_type(shape))
         }
-        CborShape::Bytes { max, .. } => bounded(
-            format!("cbor::read_bytes({c}, {max})"),
-            held_type(shape, held),
-        ),
+        CborShape::Bytes { max, .. } => {
+            bounded(format!("cbor::read_bytes({c}, {max})"), held_type(shape))
+        }
         CborShape::Enum(enumeration) => enum_read(enumeration, c, into, &read),
         CborShape::Record(record) => {
             let [decode, _, _] = composite_fns("record", &record.name);
@@ -277,7 +288,7 @@ fn read_stmts_from(
             } else {
                 String::new()
             };
-            let element = read_stmts_from(elem, c, &item, Held::Composed, depth + 1);
+            let element = read_stmts_from(elem, c, &item, depth + 1);
             vec![format!(
                 "const auto {len} = cbor::read_array_len({c});\n\
                  if (!{len}) return {len}.error();\n\
@@ -289,8 +300,8 @@ fn read_stmts_from(
                  \x20   if (!{list}.push(std::move({item}))) return ::SCE::Forge::CodecError::CborOutOfRange;\n\
                  }}\n\
                  {into} = std::move({list});",
-                list_ty = held_type(shape, Held::Composed),
-                elem_ty = held_type(elem, Held::Composed),
+                list_ty = held_type(shape),
+                elem_ty = held_type(elem),
                 element = indented(&element, 4),
             )]
         }
@@ -298,7 +309,7 @@ fn read_stmts_from(
         // which refuses what is no value of it.
         CborShape::Nullable(elem) => {
             let (null, present) = (bound_name("_null", depth), bound_name("_present", depth));
-            let element = read_stmts_from(elem, c, &present, Held::Composed, depth + 1);
+            let element = read_stmts_from(elem, c, &present, depth + 1);
             vec![format!(
                 "const auto {null} = cbor::take_null({c});\n\
                  if (!{null}) return {null}.error();\n\
@@ -309,7 +320,7 @@ fn read_stmts_from(
                  {element}\
                  \x20   {into} = std::move({present});\n\
                  }}",
-                elem_ty = held_type(elem, Held::Composed),
+                elem_ty = held_type(elem),
                 element = indented(&element, 4),
             )]
         }
@@ -358,12 +369,12 @@ fn written(call: String) -> String {
     format!("if (auto _e = {call}; _e) return _e;")
 }
 
-/// The statements that write the value of `shape` standing at `held` that the
+/// The statements that write the value of `shape` that the
 /// expression `value` names, in its one form (docs/adr/0101, section 2.1), into
 /// the sink `w`. They refuse nothing but the sink's own failure: what a value
 /// can break is checked before ([`check_stmts`]). Every name they bind is
 /// suffixed by `depth`.
-fn write_stmts(shape: &CborShape, value: &str, held: Held, depth: usize) -> Vec<String> {
+fn write_stmts(shape: &CborShape, value: &str, depth: usize) -> Vec<String> {
     let line = match shape {
         CborShape::Int { signed: false, .. } => written(format!(
             "cbor::write_uint(w, static_cast<std::uint64_t>({value}))"
@@ -376,11 +387,6 @@ fn write_stmts(shape: &CborShape, value: &str, held: Held, depth: usize) -> Vec<
         )),
         CborShape::Bool => written(format!("cbor::write_bool(w, {value})")),
         CborShape::Text { .. } => written(format!("cbor::write_text(w, {value}.inner())")),
-        // A record's own byte string is the vector itself; any other is a
-        // bounded byte string, which lends its vector.
-        CborShape::Bytes { .. } if held == Held::Field => {
-            written(format!("cbor::write_bytes(w, {value})"))
-        }
         CborShape::Bytes { .. } => written(format!("cbor::write_bytes(w, {value}.inner())")),
         CborShape::Enum(enumeration) => {
             let (to, _) =
@@ -406,7 +412,7 @@ fn write_stmts(shape: &CborShape, value: &str, held: Held, depth: usize) -> Vec<
         // A definite-length array of the elements in their order.
         CborShape::List { elem, .. } => {
             let item = bound_name("_item", depth);
-            let inner = write_stmts(elem, &item, Held::Composed, depth + 1);
+            let inner = write_stmts(elem, &item, depth + 1);
             format!(
                 "{}\nfor (const auto& {item} : {value}) {{\n{}}}",
                 written(format!(
@@ -418,7 +424,7 @@ fn write_stmts(shape: &CborShape, value: &str, held: Held, depth: usize) -> Vec<
         // An absent element is `null`, the one item no other form takes.
         CborShape::Nullable(elem) => {
             let present = bound_name("_present", depth);
-            let inner = write_stmts(elem, &present, Held::Composed, depth + 1);
+            let inner = write_stmts(elem, &present, depth + 1);
             format!(
                 "if (!{value}.has_value()) {{\n\
                  \x20   {}\n\
@@ -438,7 +444,8 @@ fn write_stmts(shape: &CborShape, value: &str, held: Held, depth: usize) -> Vec<
 /// still have no encoding (docs/adr/0101, section 3.5): the one reading the
 /// plan's totality makes of the shape
 /// ([`crate::forge::codec_totality::cbor_value_refuses`]), so the checks are
-/// written exactly where it names a refusal.
+/// written exactly where it names a refusal. The C++ unit holds a record's byte
+/// string in the `OwnedBytes` of its bound, so its check of one never refuses.
 fn can_refuse(shape: &CborShape, held: Held) -> bool {
     crate::forge::codec_totality::cbor_value_refuses(shape, held == Held::Field)
 }
@@ -556,7 +563,7 @@ fn field_names(field: &crate::forge::encode_plan::CborField) -> FieldNames {
     FieldNames {
         member: event_schema_field_ident(&field.id, Language::Cpp),
         key: literal(&field.id),
-        ty: held_type(&field.shape, Held::Field),
+        ty: held_type(&field.shape),
     }
 }
 
@@ -565,7 +572,7 @@ fn field_names(field: &crate::forge::encode_plan::CborField) -> FieldNames {
 fn record_fns(record: &CborRecord) -> String {
     let [decode, encode, check] = composite_fns("record", &record.name);
     let (decode, encode, check) = (declared(&decode), declared(&encode), declared(&check));
-    let payload = event_schema_payload_type(&record.name, Language::Cpp);
+    let payload = record_type(record);
     let schema = &record.name;
 
     // The read: each field held until the map has been read to its end, so a
@@ -582,7 +589,7 @@ fn record_fns(record: &CborRecord) -> String {
             "        std::optional<{}> held_{member};\n",
             names.ty
         ));
-        let read = read_stmts(&field.shape, &format!("held_{member}"), Held::Field, 0);
+        let read = read_stmts(&field.shape, &format!("held_{member}"), 0);
         arms.push_str(&format!(
             "            {open}if (*key == {key}) {{\n\
              \x20               // A key given twice is not one map entry.\n\
@@ -600,13 +607,7 @@ fn record_fns(record: &CborRecord) -> String {
             // A field a later revision of the schema added: a map a writer of an
             // earlier revision wrote lacks its key, and it reads the value the
             // plan holds for it, by the reader of the field's own value.
-            let read = read_stmts_from(
-                &field.shape,
-                "lacked",
-                &format!("held_{member}"),
-                Held::Field,
-                0,
-            );
+            let read = read_stmts_from(&field.shape, "lacked", &format!("held_{member}"), 0);
             missing.push_str(&format!(
                 "        if (!held_{member}.has_value()) {{\n\
                  \x20           // A map of a revision before the field was added lacks its key, and\n\
@@ -688,7 +689,7 @@ fn record_fns(record: &CborRecord) -> String {
                 format!("const auto& value = *record.{};", names.member),
                 key,
             ];
-            inner.extend(write_stmts(&field.shape, "value", Held::Field, 0));
+            inner.extend(write_stmts(&field.shape, "value", 0));
             body.push(format!(
                 "if (record.{}.has_value()) {{\n{}}}",
                 names.member,
@@ -699,7 +700,6 @@ fn record_fns(record: &CborRecord) -> String {
             body.extend(write_stmts(
                 &field.shape,
                 &format!("record.{}", names.member),
-                Held::Field,
                 0,
             ));
         }
@@ -768,7 +768,7 @@ fn record_fns(record: &CborRecord) -> String {
 fn union_fns(union: &CborUnion) -> String {
     let [decode, encode, check] = composite_fns("union", &union.name);
     let (decode, encode, check) = (declared(&decode), declared(&encode), declared(&check));
-    let ty = union_unit_type(&union.name, Language::Cpp);
+    let ty = union_type(union);
     let name = &union.name;
     let alternative = |variant: &str| format!("{ty}::{}", cpp_case_ident(variant));
     let names: Vec<String> = union.cases.iter().map(|c| literal(&c.variant)).collect();
@@ -1003,11 +1003,11 @@ fn entry<'p>(l: &LangCtx, item: &'p CborItem<'p>) -> Entry<'p> {
         }
         shape @ (CborShape::List { .. } | CborShape::Record(_) | CborShape::Union(_)) => {
             Form::Lent {
-                ty: held_type(shape, Held::Composed),
+                ty: held_type(shape),
             }
         }
         shape => Form::Value {
-            ty: held_type(shape, Held::Composed),
+            ty: held_type(shape),
         },
     };
     let init = match &item.value {
@@ -1031,9 +1031,7 @@ fn write_value(entry: &Entry<'_>) -> Vec<String> {
             vec![written("cbor::write_text(w, v.inner())".to_string())]
         }
         (Form::View { .. }, _) => vec![written("cbor::write_bytes(w, v.inner())".to_string())],
-        (Form::Value { .. } | Form::Lent { .. }, shape) => {
-            write_stmts(shape, "v", Held::Composed, 0)
-        }
+        (Form::Value { .. } | Form::Lent { .. }, shape) => write_stmts(shape, "v", 0),
     }
 }
 
@@ -1058,8 +1056,8 @@ fn present(entry: &Entry<'_>) -> (String, String) {
 /// names at the entry, and the one the Rust printer writes there
 /// (`rust_source::cbor`): `CodecError::CborOutOfRange` for a list of fewer
 /// elements than its lower count, which its type does not hold, and for a
-/// record whose byte string is past its bound, which the schema's unit holds
-/// in a `std::vector` with no bound, each at any depth.
+/// record whose byte string is past its bound, which no value of the unit of
+/// C++ is, each at any depth.
 fn refusal_checks(plan: &CborPlan<'_>, entry: &Entry<'_>) -> Option<String> {
     let shape = &entry.item.value;
     if !can_refuse(shape, Held::Composed) {
@@ -1108,7 +1106,7 @@ fn read_value(entry: &Entry<'_>) -> String {
         )),
         (Form::View { .. }, _) => whole(format!("cbor::read_bytes(c, {})", limit())),
         (Form::Value { .. } | Form::Lent { .. }, shape) => {
-            indented(&read_stmts(shape, name, Held::Composed, 0), 16)
+            indented(&read_stmts(shape, name, 0), 16)
         }
     }
 }
@@ -1578,41 +1576,44 @@ mod tests {
         }
     }
 
-    // Red if `held_type` holds a record's own byte string bounded, or a list,
-    // a record or a union in another type than its unit's.
+    // Red if `held_type` holds a byte string in anything but the bytes of its
+    // bound, or a list, a record or a union in another type than its unit's: one
+    // that holds a text, a byte string or a list names the codec's storage, and
+    // one that holds none names no storage.
     #[test]
     fn a_value_is_held_in_the_type_a_schema_unit_holds_it_in() {
-        assert_eq!(held_type(&bytes(4), Held::Field), "std::vector<uint8_t>");
         assert_eq!(
-            held_type(&list(bytes(4), 2, 0), Held::Composed),
+            held_type(&bytes(4)),
+            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>"
+        );
+        assert_eq!(
+            held_type(&list(bytes(4), 2, 0)),
             "::SCE::Forge::OwnedList<::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>, 2, \
              ::SCE::Forge::Heap>"
         );
         assert_eq!(
-            held_type(
-                &list(CborShape::Nullable(Box::new(int(8, true))), 3, 0),
-                Held::Composed
-            ),
+            held_type(&list(CborShape::Nullable(Box::new(int(8, true))), 3, 0)),
             "::SCE::Forge::OwnedList<std::optional<int8_t>, 3, ::SCE::Forge::Heap>"
         );
+        assert_eq!(held_type(&CborShape::Float { bits: 32 }), "float");
         assert_eq!(
-            held_type(&CborShape::Float { bits: 32 }, Held::Composed),
-            "float"
-        );
-        assert_eq!(
-            held_type(&color(), Held::Composed),
+            held_type(&color()),
             "SCE::Generated::PaintColor::PaintColor"
         );
         assert_eq!(
-            held_type(&CborShape::Union(payment()), Held::Composed),
-            "SCE::Generated::OrderPayment::OrderPayment"
+            held_type(&CborShape::Union(payment())),
+            "SCE::Generated::OrderPayment::OrderPayment<::SCE::Forge::Heap>"
         );
         assert_eq!(
-            held_type(
-                &CborShape::Record(record("order_customer", Vec::new())),
-                Held::Composed
-            ),
+            held_type(&CborShape::Record(record("order_customer", Vec::new()))),
             "SCE::Generated::OrderCustomer::OrderCustomerPayload"
+        );
+        assert_eq!(
+            held_type(&CborShape::Record(record(
+                "order_digest",
+                vec![field("digest", "bytes[4]", bytes(4))]
+            ))),
+            "SCE::Generated::OrderDigest::OrderDigestPayload<::SCE::Forge::Heap>"
         );
     }
 
@@ -1620,7 +1621,7 @@ mod tests {
     // past its type's range, or a closed enum's undeclared number admitted.
     #[test]
     fn a_number_is_read_within_its_type_and_written_in_either_sign() {
-        let read = read_stmts(&int(16, true), "x", Held::Composed, 0).join("\n");
+        let read = read_stmts(&int(16, true), "x", 0).join("\n");
         holds_all(
             &read,
             &[
@@ -1632,25 +1633,25 @@ mod tests {
             ],
         );
         assert_eq!(
-            read_stmts(&CborShape::Float { bits: 32 }, "x", Held::Composed, 0),
+            read_stmts(&CborShape::Float { bits: 32 }, "x", 0),
             ["auto _r0 = cbor::read_float32(c);\nif (!_r0) return _r0.error();\nx = std::move(*_r0);"]
         );
         assert_eq!(
-            write_stmts(&int(16, true), "record.n", Held::Field, 0),
+            write_stmts(&int(16, true), "record.n", 0),
             ["if (auto _e = cbor::write_int(w, static_cast<std::int64_t>(record.n)); _e) return _e;"]
         );
         assert_eq!(
-            write_stmts(&int(64, false), "_item0", Held::Composed, 1),
+            write_stmts(&int(64, false), "_item0", 1),
             ["if (auto _e = cbor::write_uint(w, static_cast<std::uint64_t>(_item0)); _e) return _e;"]
         );
         assert_eq!(
-            write_stmts(&CborShape::Float { bits: 32 }, "v", Held::Composed, 0),
+            write_stmts(&CborShape::Float { bits: 32 }, "v", 0),
             ["if (auto _e = cbor::write_float(w, static_cast<double>(v)); _e) return _e;"]
         );
         // An enum is the integer of its declared number, the variant it names
         // read back and a number a closed enum does not declare refused.
         holds_all(
-            &read_stmts(&color(), "x", Held::Composed, 0).join("\n"),
+            &read_stmts(&color(), "x", 0).join("\n"),
             &[
                 "const auto _r0 = cbor::read_uint_upto(c, \
                  static_cast<std::uint64_t>(std::numeric_limits<uint8_t>::max()));",
@@ -1661,7 +1662,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            write_stmts(&color(), "record.color", Held::Field, 0),
+            write_stmts(&color(), "record.color", 0),
             [
                 "if (auto _e = cbor::write_uint(w, static_cast<std::uint64_t>(\
               SCE::Generated::PaintColor::to_underlying(record.color))); _e) return _e;"
@@ -1675,7 +1676,7 @@ mod tests {
     fn a_list_is_read_within_its_counts_and_an_absent_element_is_null() {
         let shape = list(CborShape::Nullable(Box::new(int(16, false))), 3, 1);
         holds_all(
-            &read_stmts(&shape, "v", Held::Composed, 0).join("\n"),
+            &read_stmts(&shape, "v", 0).join("\n"),
             &[
                 "const auto _len0 = cbor::read_array_len(c);",
                 "if (*_len0 > 3 || *_len0 < 1) return ::SCE::Forge::CodecError::CborOutOfRange;",
@@ -1690,7 +1691,7 @@ mod tests {
             ],
         );
         holds_all(
-            &write_stmts(&shape, "v", Held::Composed, 0).join("\n"),
+            &write_stmts(&shape, "v", 0).join("\n"),
             &[
                 "if (auto _e = cbor::write_array_head(w, static_cast<std::uint64_t>(v.size())); \
                  _e) return _e;",
@@ -1704,10 +1705,11 @@ mod tests {
         );
         // A list in a list reads and writes its own, named apart.
         let nested = list(list(int(8, false), 2, 0), 2, 0);
-        assert!(read_stmts(&nested, "v", Held::Composed, 0)[0]
+        assert!(read_stmts(&nested, "v", 0)[0]
             .contains("    const auto _len1 = cbor::read_array_len(c);\n"));
-        assert!(write_stmts(&nested, "v", Held::Composed, 0)[0]
-            .contains("    for (const auto& _item1 : _item0) {\n"));
+        assert!(
+            write_stmts(&nested, "v", 0)[0].contains("    for (const auto& _item1 : _item0) {\n")
+        );
     }
 
     // Red if `can_refuse` reads another rule than the totality's, or a check
@@ -1760,8 +1762,8 @@ mod tests {
         holds_all(
             &code,
             &[
-                "static ::SCE::Forge::Decoded<SCE::Generated::OrderLine::OrderLinePayload> \
-                 decode_record_order_line(::SCE::Forge::SceCursor& c) {",
+                "static ::SCE::Forge::Decoded<SCE::Generated::OrderLine::OrderLinePayload<\
+                 ::SCE::Forge::Heap>> decode_record_order_line(::SCE::Forge::SceCursor& c) {",
                 "        std::optional<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>> \
                  held_note;\n",
                 "            } else if (*key == \"note\") {\n",
@@ -1771,7 +1773,8 @@ mod tests {
                 "        record.quantity = std::move(*held_quantity);\n",
                 "[[nodiscard]] static std::optional<::SCE::Forge::CodecError> \
                  encode_record_order_line(::SCE::Forge::SceSink& w, \
-                 const SCE::Generated::OrderLine::OrderLinePayload& record) noexcept {",
+                 const SCE::Generated::OrderLine::OrderLinePayload<::SCE::Forge::Heap>& record) \
+                 noexcept {",
                 // An absent field is left out of the map and its count.
                 "        std::uint64_t count = 3;\n        if (record.note.has_value()) ++count;\n",
                 "        if (record.note.has_value()) {\n            \
@@ -1846,7 +1849,9 @@ mod tests {
     #[test]
     fn a_union_is_one_entry_named_by_its_case_and_an_empty_case_is_the_empty_map() {
         let code = union_fns(&payment());
-        let ty = "SCE::Generated::OrderPayment::OrderPayment";
+        // A case's record holds a text, so the union is named in the codec's
+        // storage.
+        let ty = "SCE::Generated::OrderPayment::OrderPayment<::SCE::Forge::Heap>";
         let decode = format!(
             "static ::SCE::Forge::Decoded<{ty}> decode_union_order_payment(\
              ::SCE::Forge::SceCursor& c) {{"

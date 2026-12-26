@@ -11184,19 +11184,18 @@ fn validate_and_enrich_imports(
                         }
                     },
                 };
-                // docs/adr/0086, section 16.3: a Rust record that holds a
-                // collection is generic over its storage, and an algorithm names
-                // it in its own (`<SceStorage>`).
-                let generic = *language == generator::Language::Rust
-                    && ctx
-                        .record_type
-                        .as_ref()
-                        .is_some_and(forge::schema_unit_type::rust_record_holds_storage);
+                // docs/adr/0086, sections 16.3 and 16.12: a Rust or a C++ record
+                // that holds a collection is generic over its storage, and an
+                // algorithm names it in its own.
+                let holds = ctx
+                    .record_type
+                    .as_ref()
+                    .is_some_and(forge::schema_unit_type::record_holds_storage);
                 ctx.record = sm.map(|sm| forge::generator::RecordImport {
                     qualified_type: format!(
                         "{}{}",
                         forge::generator::event_schema_payload_type(&sm.name, *language),
-                        forge::schema_unit_type::rust_storage_arguments(generic)
+                        forge::schema_unit_type::algorithm_storage_arguments(*language, holds)
                     ),
                     fields: sm
                         .fields
@@ -13291,23 +13290,22 @@ fn algorithm_record_slots(
         let forge::model::ForgeDocument::EventSchema(sm) = &parsed.document else {
             return None;
         };
-        // docs/adr/0086, section 16.3: a Rust record that holds a collection
-        // is named in the storage of the algorithm that holds it.
-        let generic = language == generator::Language::Rust
-            && forge::schema_unit_type::rust_record_holds_storage(
-                &forge::import_source::scoped_record(
-                    &source,
-                    sm,
-                    &parsed.imports,
-                    source.path.parent().unwrap_or(callee_base),
-                ),
-            );
+        // docs/adr/0086, sections 16.3 and 16.12: a Rust or a C++ record that
+        // holds a collection is named in the storage of the algorithm that
+        // holds it.
+        let holds =
+            forge::schema_unit_type::record_holds_storage(&forge::import_source::scoped_record(
+                &source,
+                sm,
+                &parsed.imports,
+                source.path.parent().unwrap_or(callee_base),
+            ));
         Some((
             forge::types::RecordId::intern(&source.identity(), &sm.name),
             format!(
                 "{}{}",
                 forge::generator::event_schema_payload_type(&sm.name, language),
-                forge::schema_unit_type::rust_storage_arguments(generic)
+                forge::schema_unit_type::algorithm_storage_arguments(language, holds)
             ),
         ))
     };

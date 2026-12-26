@@ -626,7 +626,7 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    | Rust (schema unit) | `BoundedList<T, N>` | bounded text / `SceBytes<N>` checked | `Option<T>` | struct, `Clone` |
    | Rust (machine) | `sce_portable_bytes::BoundedList<T, N>` | `SceString<N>` / `SceBytes<N>` | `Option<T>` | the machine's record |
    | Kotlin | `List<T>` | `String` / `ByteArray` | `T?` | data class, checked in `init` |
-   | C++ (schema unit) | `SCE::Forge::OwnedList<T, N>` | `OwnedText<N>` / `std::vector<uint8_t>` (entry), `OwnedBytes<N>` (composed) | `std::optional<T>` | struct |
+   | C++ (schema unit) | `SCE::Forge::OwnedList<T, N, SceStorage>` | `OwnedText<N, SceStorage>` / `OwnedBytes<N, SceStorage>` | `std::optional<T>` | struct, a template over `SceStorage` where it holds one of them (section 16.12) |
    | C++ (machine) | `SCE::Forge::OwnedList<T, N>` | `OwnedText<N>` / `OwnedBytes<N>` | `std::optional<T>` | the machine's record |
    | Go | `[]T` | `string` / `[]byte` | the backend's optional (ADR 0055) | struct |
    | Python | `list[T]` | `str` / `bytes` | `Optional[T]` | the record class, checked in `__post_init__` |

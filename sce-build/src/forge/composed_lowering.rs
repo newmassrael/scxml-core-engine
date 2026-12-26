@@ -75,9 +75,10 @@ pub(crate) use c11::{
 };
 pub(crate) use cpp::{
     cpp_algorithm_bytes, cpp_algorithm_list, cpp_algorithm_list_mapped, cpp_algorithm_text,
-    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_case_read, cpp_raise_checks,
-    cpp_text_type, cpp_union_member, cpp_unit_union_read, CPP_CASE_VALUE, CPP_FORGE,
-    CPP_UNION_CASES, CPP_UNION_KIND, CPP_UNREACHED,
+    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_case_read, cpp_owned_bytes,
+    cpp_owned_list, cpp_owned_text, cpp_raise_checks, cpp_text_type, cpp_union_member,
+    cpp_unit_union_read, CPP_ALGORITHM_STORAGE, CPP_CASE_VALUE, CPP_FORGE, CPP_STORAGE,
+    CPP_UNION_CASES, CPP_UNION_KIND, CPP_UNIT_STORAGE, CPP_UNREACHED,
 };
 pub(crate) use go::{
     go_case_ident, go_case_member, go_case_read, go_raise_checks, go_union_member,
@@ -1036,11 +1037,16 @@ pub trait ComposedSpelling {
         None
     }
     /// The machine's value of a union made from `held`, a value of the type
-    /// the union document named `document` declares in its own unit, by the
-    /// arm of the case it is in. A backend that binds a case's record in no
+    /// the document of `union` declares in its own unit, by the arm of the
+    /// case it is in. A backend that binds a case's record in no
     /// expression (C11) makes it by a function of the machine, which
     /// [`Self::take_functions`] answers. `None` as for [`Self::unit_field`].
-    fn unit_union(&self, _held: &Held, _document: &str, _arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        _held: &Held,
+        _union: &ScopedUnion,
+        _arms: &[UnitUnionArm],
+    ) -> Option<String> {
         None
     }
     /// A value of the machine's record held in `ty`, each field's id with its
@@ -2625,7 +2631,7 @@ fn part_from_unit(
                 });
             }
             spelling
-                .unit_union(held, &union.union.name, &arms)
+                .unit_union(held, union.union, &arms)
                 .ok_or_else(|| unmade(&format!("`union:{alias}`")))
         }
         ValueType::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),

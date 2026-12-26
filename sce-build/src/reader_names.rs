@@ -988,8 +988,12 @@ pub(crate) fn is_reserved_word(language: Language, spelled: &str) -> bool {
         Language::Kotlin => KOTLIN_HARD_KEYWORDS.contains(&spelled),
         Language::Python => PYTHON_KEYWORDS.contains(&spelled),
         Language::Go => filters::GO_KEYWORDS.contains(&spelled),
+        // The storage parameter of a schema unit's record or union is a name of
+        // its struct's scope, which no member and no case may take
+        // (docs/adr/0086, section 16.12).
         Language::Cpp => {
             CPP_RESERVED.contains(&spelled)
+                || spelled == crate::forge::composed_lowering::CPP_UNIT_STORAGE
                 || is_c_preprocessor_name(spelled)
                 || c_type_names(language).contains(spelled)
         }

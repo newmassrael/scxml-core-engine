@@ -1351,8 +1351,10 @@ pub(crate) fn cbor_totality(items: &[CborItem<'_>]) -> Totality {
 /// list in the bounded types of a composition (docs/adr/0086, section 7.1).
 /// What none of them holds is refused: a list of fewer elements than its lower
 /// count, at any depth, and a byte string a record's field holds, bare or
-/// optional, which the unit holds in the language's own vector, past its
-/// bound. A number of any sign is a value of its type, written as major type 0
+/// optional, past its bound: a value the units of Kotlin, Go, Python and Swift
+/// can hold, in the language's own vector, and those of Rust, C++ and C11
+/// cannot. The totality is the document's, one reading on every lane, so it
+/// names the entry on each. A number of any sign is a value of its type, written as major type 0
 /// or 1, so an enum of a signed carrier refuses nothing (docs/adr/0101,
 /// sections 2.1 and 5.2).
 fn cbor(items: &[CborItem<'_>], out: &mut Vec<Refusal>) {
@@ -1828,7 +1830,7 @@ mod tests {
         // A byte string the codec's map holds is presented as the `Bytes` of
         // its bound, and one inside a list is held in the bounded byte string
         // of a composition; one a record's field holds, bare or optional, is
-        // held in the language's own vector, which carries none.
+        // held in the vector of some languages, which carries none.
         assert!(scoped_refusals("bytes[4]", scope(&[])).is_empty());
         assert!(scoped_refusals("list<bytes[4]>[2]", scope(&[])).is_empty());
         assert!(scoped_refusals("record:R", scope(&[("blobs", "list<bytes[4]>[2]")])).is_empty());

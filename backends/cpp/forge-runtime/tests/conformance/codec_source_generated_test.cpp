@@ -1973,7 +1973,7 @@ using LeastValue = RecordListLeast::CodecCborRecordListLeast;
 // reference and the value is made of a copy.
 using LeastSeen = std::decay_t<decltype(std::declval<const LeastValue &>().seen())>;
 using LeastContext = std::decay_t<decltype(std::declval<const LeastValue &>().context())>::value_type;
-using CausalEntry = ::SCE::Generated::CborCausalEntry::CborCausalEntryPayload;
+using CausalEntry = ::SCE::Generated::CborCausalEntry::CborCausalEntryPayload<::SCE::Forge::Heap>;
 
 static_assert(std::is_same<decltype(std::declval<const LeastValue &>().seen()), const LeastSeen &>::value,
               "a list is lent, not copied");
@@ -2028,26 +2028,32 @@ namespace RecordListBytes = ::SCE::Generated::CodecCborRecordListBytes;
 using BytesValue = RecordListBytes::CodecCborRecordListBytes;
 using BytesLatest = std::decay_t<decltype(std::declval<const BytesValue &>().latest())>;
 using BytesPending = std::decay_t<decltype(std::declval<const BytesValue &>().pending())>::value_type;
-using DigestEntry = ::SCE::Generated::CborDigestEntry::CborDigestEntryPayload;
+using DigestEntry = ::SCE::Generated::CborDigestEntry::CborDigestEntryPayload<::SCE::Forge::Heap>;
+using Digest = decltype(DigestEntry::digest);
 
-DigestEntry digest_entry(std::vector<std::uint8_t> digest, std::uint64_t seq) {
+DigestEntry digest_entry(const Digest &digest, std::uint64_t seq) {
     DigestEntry entry;
-    entry.digest = std::move(digest);
+    entry.digest = digest;
     entry.seq = seq;
     return entry;
 }
 
-void a_record_byte_string_past_its_bound_is_refused_before_the_first_byte() {
+void a_record_byte_string_past_its_bound_is_no_value_and_is_refused_on_the_read() {
     const std::vector<std::uint8_t> four{0x01, 0x02, 0x03, 0x04};
     const std::vector<std::uint8_t> five{0x01, 0x02, 0x03, 0x04, 0x05};
-    const std::vector<DigestEntry> within{digest_entry(four, 7)};
-    const std::vector<DigestEntry> past{digest_entry(five, 7)};
+    // The record holds its byte string to the bound its schema declares, so a
+    // consumer that has one past it makes no record and the encode meets none.
+    CHECK(!Digest::make(five), "a digest of five bytes past its bound of four is no digest");
+    const auto digest = Digest::make(four);
+    CHECK(digest.has_value(), "a digest at its bound is one");
+    if (!digest) {
+        return;
+    }
+    const std::vector<DigestEntry> within{digest_entry(*digest, 7)};
     const auto latest = BytesLatest::make(within);
-    const auto latest_past = BytesLatest::make(past);
-    const auto pending_past = BytesPending::make(past);
-    CHECK(latest && latest_past && pending_past,
-          "a list within its count is a value of its type, whatever its records hold");
-    if (!latest || !latest_past || !pending_past) {
+    const auto pending = BytesPending::make(within);
+    CHECK(latest && pending, "a list within its count is a value of its type");
+    if (!latest || !pending) {
         return;
     }
     // {0: [{"seq": 7, "digest": h'01020304'}]}: `seq` (three bytes) before `digest` (six).
@@ -2062,12 +2068,8 @@ void a_record_byte_string_past_its_bound_is_refused_before_the_first_byte() {
               decoded->latest().begin()->seq == 7 && !decoded->pending(),
           "a decoded map holds the records it read");
 
-    const BytesValue past_latest(*latest_past, std::nullopt);
-    const BytesValue past_pending(*latest, *pending_past);
-    CHECK(encoded_into_empty(past_latest) == refused_out_of_range(), "a record of the required list past its bound");
-    CHECK(encoded_into_empty(past_pending) == refused_out_of_range(),
-          "a record past its bound in a list after a list the encode could have written");
-    CHECK(!past_latest.encode_to_vec().has_value(), "the vector of the bytes answers the refusal");
+    const BytesValue both(*latest, *pending);
+    CHECK(both.encode_to_vec().has_value(), "a record at its bound in either list is written");
 
     // A record whose byte string is past its bound has no value either: the
     // decode refuses it.
@@ -2229,7 +2231,7 @@ int main() {
     a_cbor_map_is_made_within_its_bounds_and_written_in_key_order();
     a_negative_value_of_a_signed_carrier_is_written_as_the_integer_it_is();
     a_list_of_fewer_records_than_its_lower_count_is_refused_before_the_first_byte();
-    a_record_byte_string_past_its_bound_is_refused_before_the_first_byte();
+    a_record_byte_string_past_its_bound_is_no_value_and_is_refused_on_the_read();
     a_component_of_content_lines_is_written_from_any_source_or_not_at_all();
     encode_source_reports_the_sinks_failure();
     if (failures != 0) {

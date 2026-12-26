@@ -513,11 +513,13 @@ fn cpp_prints_an_entry_of_every_type_of_the_language() {
     // docs/adr/0101, Landing order step 4b: each shape of section 5.1, read and
     // written in its one form of section 2.1, held in the type section 5.3
     // names for C++: a list in the runtime's `OwnedList` of its bound, a record
-    // in its schema's payload type, a union in its unit's type, each lent, and
+    // in its schema's payload type, a union in its unit's type, each lent and
+    // named in the storage a codec grows a value in where it holds a text, a
+    // byte string or a list (docs/adr/0086, section 16.12), and
     // `std::optional` around one that may be absent. `may_fail` where a value of
     // the type can have no encoding, as on Rust.
-    let customer = "SCE::Generated::OrderCustomer::OrderCustomerPayload";
-    let payment = "SCE::Generated::OrderPayment::OrderPayment";
+    let customer = "SCE::Generated::OrderCustomer::OrderCustomerPayload<::SCE::Forge::Heap>";
+    let payment = "SCE::Generated::OrderPayment::OrderPayment<::SCE::Forge::Heap>";
     let lent_customer =
         format!("[[nodiscard]] const {customer}& v() const noexcept {{ return v_; }}");
     let read_customer = format!(

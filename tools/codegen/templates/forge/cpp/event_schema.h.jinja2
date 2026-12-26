@@ -64,6 +64,13 @@ inline constexpr {{ json_schema_array }} JSON_SCHEMA{ {{ json_schema_chars }} };
 {% endif %}
 
 {% if fields %}
+{% if cpp_generic %}
+{# docs/adr/0086, section 16.12: the storage has no default, so a holder says
+   whether the value lies in place or grows on the heap. #}
+/// `SceStorage` is the storage every text, byte string and list of the payload lies in: `::SCE::Forge::Inline`,
+/// in the payload itself, or `::SCE::Forge::Heap`, on the heap. Both hold the same bounds.
+template <typename SceStorage>
+{% endif %}
 struct {{ payload_struct_name }} {
 {# Value-initialized, as a codec's fields are (codec.h.jinja2): a payload built
    by default holds no indeterminate member. #}

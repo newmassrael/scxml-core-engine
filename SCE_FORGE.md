@@ -1475,10 +1475,11 @@ A record is the payload type the event schema's own unit declares
 too: the codec brings the schema's unit into scope as it brings an enum's, reads
 and writes the record's map by functions of its own scope, and declares no record
 type of its own, so the schema is generated beside the codec. That unit holds a
-text in a bounded text on Rust and a byte string in the language's own vector,
-which carries no bound: a record with a byte string makes the encode refusable
+text and a byte string in the bounded types of their bounds on Rust and C++, and
+in the language's own string and vector, which carry no bound, on Kotlin, Go,
+Python and Swift: a record with a byte string makes the encode refusable
 (a byte string past its bound), so its codec declares `sce:encode-may-fail="true"`
-as for a lower count. C11's unit holds a byte string in the buffer of its bound
+as for a lower count, one document for every language. C11's unit holds a byte string in the buffer of its bound
 beside its length (`sce_static_bytes_<N>_t`), which a list the codec holds by
 value owns: the read fills both and the write refuses a length past the bound.
 
@@ -1522,10 +1523,13 @@ codec's `Composites` struct named for the document (`decode_record_<document>`,
 `encode_union_<document>`, `check_record_<document>`), shared wherever it is met;
 the header of each document the codec imports includes those of the documents it
 names. A value inside a list is held in the bounded types of a composition
-(docs/adr/0086, section 7.4), and a record's text in the `OwnedText` of its
-bound, so the encode refuses only a list below its lower count and a byte string
-a record's field holds in its unit's `std::vector` past its bound, each before
-the first byte. The corpus's `codec_cbor_composed` holds the printer to its
+(docs/adr/0086, section 7.4), and a record's text and byte string in the
+`OwnedText` and `OwnedBytes` of their bounds, all in the storage `Heap`, the one
+a codec's record names its schema's payload in
+(`<Schema>Payload<::SCE::Forge::Heap>`, docs/adr/0086, section 16.12), so the
+encode refuses only a list below its lower count, before the first byte; the
+check of a record's byte string, which its document's totality names on every
+lane, finds none past its bound. The corpus's `codec_cbor_composed` holds the printer to its
 cases, its variant encodings and its rejects
 (`backends/cpp/forge-runtime/tests/conformance/cbor_composed_generated_test.cpp`).
 
@@ -2806,7 +2810,7 @@ A value that is several numbers at once — a clock stamp of wall time, counter 
 |---------|-------------|----------|
 | Rust | `<schema>::<Pascal>Payload` | struct literal, `let mut` when a field is updated |
 | C11 | `<Pascal>Payload_t` | designated initializer |
-| C++ | `SCE::Generated::<Pascal>::<Pascal>Payload` | aggregate initializer by position, each value beside its field's name as a comment (`T{/*value=*/v, /*fault=*/f}`, docs/adr/0059) |
+| C++ | `SCE::Generated::<Pascal>::<Pascal>Payload`, with `<::SCE::Forge::Inline>` where the record holds a text, a byte string or a list, which an algorithm holds in the value itself (docs/adr/0086, section 16.12) | aggregate initializer by position, each value beside its field's name as a comment (`T{/*value=*/v, /*fault=*/f}`, docs/adr/0059) |
 | Go | `<schema>.<Pascal>Payload` | composite literal |
 | Python | `<schema>.<Pascal>Payload` | keyword arguments |
 | Kotlin | `<Pascal>Payload` | named arguments; field updates through `copy` |
@@ -2819,7 +2823,7 @@ The fields are written in the SCHEMA's order whatever order the author gave them
 |---------|-----------------------------|------------------------|----------------------|----------|
 | Rust | `sce_portable_bytes::SceString<N, SceStorage>`, the storage a type parameter of the record its holder chooses: the `N` bytes in the value at `Inline`, grown and never past `N` at `Heap`, `N` a hard bound on both (docs/adr/0086, sections 7.4 and 16.3) | `sce_text!(N, SceStorage, "…")`, which compares the literal's length with `N` at build time | `SceString::<N, SceStorage>::widened(&x.text)`, where a source bound past `N` is a build error | `a.text.as_str() == b.text.as_str()` |
 | C11 | `sce_static_string_<N>_t` — `{ char data[N + 1]; }`, the type a `sce-static` statechart holds the same text in, declared under one guard by the event-schema header and the machine's, so a record is still copied by assignment | `sce_static_string_<N>_of("…")` | `sce_static_string_<N>_of(x.text.data)` | `strcmp(a.text.data, b.text.data) == 0` |
-| C++ | `SCE::Forge::OwnedText<N, Heap>` (`sce/forge/bounded.h`, `Bounded<std::string, N>`), the type a `sce-static` statechart holds the same text in, `N` a hard bound and `Heap` the storage its bytes lie in (docs/adr/0086, sections 7.4 and 16.12) | `OwnedText<N, Heap>::literal("…")`, whose length a `static_assert` compares with `N` at build time | `OwnedText<N, Heap>(x.text)`, a widening that does not compile where the source bound is past `N` | `==` |
+| C++ | `SCE::Forge::OwnedText<N, SceStorage>` (`sce/forge/bounded.h`), the storage a type parameter of the record its holder chooses, as on Rust: an algorithm names it `Inline`, the `N` bytes in the value, and a codec or a test component `Heap`, a `std::string` that never passes `N`; `N` a hard bound on both (docs/adr/0086, sections 7.4 and 16.12) | `OwnedText<N, Inline>::literal("…")`, whose length a `static_assert` compares with `N` at build time | `OwnedText<N, Inline>(x.text)`, a widening that does not compile where the source bound is past `N` | `==` |
 | Go | `string` | the literal | `x.Text` | `==` |
 | Python | `str` | the literal | `x.text` | `==` |
 | Kotlin | `String` | the literal | `x.text` | `==` |
@@ -2851,7 +2855,7 @@ A list's element may be a record: `type="list&lt;record:Entry&gt;"`. It is the p
 |---------|-----------|-----------------|
 | Rust | `&[R]` | `BoundedList<R, N, SceStorage>` — a plain-data schema's payload is `Copy`; one that holds text is `Clone` only, so its `foreach` borrows each element and an append or a return of a borrowed element clones it |
 | C11 | `<Pascal>Payload_view_t` `{const R *data; size_t len}`, declared beside the algorithm under a guard (the record's header serves every kind, and a view is an algorithm's shape) | `<symbol>_result_t { R items[N]; … }` |
-| C++ | `SCE::Forge::Span<const R>` (`sce/forge/span.h`) | `std::vector<R>` |
+| C++ | `SCE::Forge::Span<const R>` (`sce/forge/span.h`), `R` a payload that holds a text, a byte string or a list named in the value itself (`<Schema>Payload<::SCE::Forge::Inline>`) | `SCE::Forge::OwnedList<R, N, ::SCE::Forge::Inline>` |
 | Go | `[]R` | `[]R` |
 | Python | `list[R]` | `list[R]` |
 | Kotlin | `List<R>` | `ArrayList<R>(N)`, returned as `List<R>` — `SceListBuf` holds 64-bit slots, not objects |

@@ -679,7 +679,9 @@ old encode, the old encode and its templates are removed in the same landing.
    the value's `encode_to_vec` answers an optional. A list is viewed within the most records it holds and not
    its lower count, as Rust's `BoundedList` holds it, so the two languages refuse the same values. Every CBOR
    plan is printed. A C++ test holds three CBOR fixtures, one for each refusal, to the bytes and the refusals
-   of the Rust encode.
+   of the Rust encode. (Since 2026-12-26 the C++ unit of a schema holds a `bytes` entry in the `OwnedBytes` of
+   its bound, docs/adr/0086 §16.12, so no value of it is past the bound; the check stands, for the totality is
+   the document's.)
 
    *The thirty-seventh C++ landing, 2026-11-10:* the C++ harness runs every `sources` case (§5), as the Rust
    harness does. The generator folds each `source` into the C++ harness as the printed value its constructor

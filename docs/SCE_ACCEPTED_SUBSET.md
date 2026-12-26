@@ -6789,10 +6789,11 @@ renders as `generate/unsupported-feature`, naming the entry and the field. A rec
 is the payload type of its schema's own unit, which the codec names and does not
 declare again. A lower count is a refusal of the encode (a value of fewer records),
 and so is a byte string of a record, which the schema's unit holds without its
-bound on the languages whose own vector holds it (C++, Kotlin, Go, Python); each is
+bound on the languages whose own vector holds it (Kotlin, Go, Python, Swift); each is
 held to `sce:encode-may-fail` as every other refusal is, on every lane, since the
 codec is one document. The Rust unit holds a record's byte string in the
-`SceBytes<N>` of its bound, which the read builds and whose check never refuses,
+`SceBytes<N>` of its bound and the C++ unit in the `OwnedBytes<N>` of it, which the
+read builds and whose check never refuses,
 and C11's unit in the buffer of its bound beside its length, which the read fills
 and the write holds to the bound. The backends
 `cbor_codec::lowers_record_list` names generate such a codec, one whose list type

@@ -1720,7 +1720,7 @@ fn present_read(language: Language) -> Option<&'static str> {
             Some("::widened(sce_forge_runtime::optional::proven_ref(&proposal.name))")
         }
         Language::C11 => Some("= (*proposal).name.value.data;"),
-        Language::Cpp => Some("OwnedText<128, ::SCE::Forge::Heap>(*proposal.name)"),
+        Language::Cpp => Some("OwnedText<128, ::SCE::Forge::Inline>(*proposal.name)"),
         Language::Go => Some("proposal.Name.Proven()"),
         Language::Kotlin => Some("com.sce.forge.runtime.SceOptional.proven(proposal.name)"),
         Language::Python | Language::Swift => None,

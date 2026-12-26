@@ -774,7 +774,12 @@ impl ComposedSpelling for PythonComposed<'_> {
     // crosses a call (`python_union_crossing`), each the builder of the
     // machine's case of the same variant from the unit's case, whose record
     // is its `value`.
-    fn unit_union(&self, held: &Held, _document: &str, arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        held: &Held,
+        _union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
         let arms = arms
             .iter()
             .map(|arm| {

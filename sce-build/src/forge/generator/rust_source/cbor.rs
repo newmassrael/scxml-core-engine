@@ -27,7 +27,9 @@
 //! reaches, named for that document and shared wherever it is met.
 
 use super::super::*;
-use crate::forge::cbor_codec::{self, CborComposite as Composite};
+use crate::forge::cbor_codec::{
+    self, record_holds_storage, union_holds_storage, CborComposite as Composite,
+};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{CborEnum, CborItem, CborPlan, CborRecord, CborShape, CborUnion};
 use crate::forge::model::CborEntry;
@@ -257,39 +259,6 @@ fn storage_arguments(holds: bool) -> String {
     } else {
         String::new()
     }
-}
-
-/// Whether a value of `shape` holds a text, a byte string or a list at any
-/// depth, as [`crate::forge::schema_unit_type::rust_holds_storage`] asks of its
-/// type: a record or a union that does is generic over its storage.
-fn holds_storage(shape: &CborShape) -> bool {
-    match shape {
-        CborShape::Text { .. } | CborShape::Bytes { .. } | CborShape::List { .. } => true,
-        CborShape::Nullable(elem) => holds_storage(elem),
-        CborShape::Record(record) => record_holds_storage(record),
-        CborShape::Union(union) => union_holds_storage(union),
-        CborShape::Int { .. }
-        | CborShape::Float { .. }
-        | CborShape::Bool
-        | CborShape::Enum(_)
-        | CborShape::Unresolved { .. } => false,
-    }
-}
-
-/// Whether the record `record` holds a collection ([`holds_storage`]).
-fn record_holds_storage(record: &CborRecord) -> bool {
-    record
-        .fields
-        .iter()
-        .any(|field| holds_storage(&field.shape))
-}
-
-/// Whether a case of the union `union` holds a record that holds a collection.
-fn union_holds_storage(union: &CborUnion) -> bool {
-    union
-        .cases
-        .iter()
-        .any(|case| case.record.as_ref().is_some_and(record_holds_storage))
 }
 
 /// The payload type the record's own unit declares, in the codec's storage

@@ -12,7 +12,9 @@
 //! template (`forge/cpp/test_template.h.jinja2`) writes the declarations around
 //! the two expressions.
 //!
-//! Every type is the one the schema unit spells. The template's own type and
+//! Every type is the one the schema unit spells, a unit over its storage named
+//! in the heap's ([`CPP_STORAGE`]): a message of a test is held to its bound and
+//! grows to it (docs/adr/0086, section 16.12). The template's own type and
 //! its parameters' are spelled by [`unit_type`], as a field of that type is.
 //! A position below a record's field is read through the type the record's
 //! unit declares for the field (`decltype(<Record>Payload::<field>)`), and
@@ -45,9 +47,11 @@ use super::test_template_walk::{
 };
 use super::*;
 use crate::forge::composed_lowering::{
-    cpp_case_ident, cpp_case_read, CPP_CASE_VALUE, CPP_UNION_CASES, CPP_UNREACHED,
+    cpp_case_ident, cpp_case_read, CPP_CASE_VALUE, CPP_STORAGE, CPP_UNION_CASES, CPP_UNREACHED,
 };
-use crate::forge::schema_unit_type::{unit_type, C11Declarations};
+use crate::forge::schema_unit_type::{
+    cpp_storage_arguments, record_holds_storage, union_holds_storage, unit_type, C11Declarations,
+};
 use crate::forge::value_type::{Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -89,7 +93,11 @@ pub(super) fn render_test_template_cpp(
     };
     walk.refuse_codec_messages(crate::generator::Language::Cpp)?;
     walk.refuse_unlowered_unions(&scope)?;
-    let names = SchemaUnitNames { l: &l, imports };
+    let names = SchemaUnitNames {
+        l: &l,
+        imports,
+        cpp_storage: CPP_STORAGE,
+    };
     let spell = |ty: &ValueType| {
         unit_type(Language::Cpp, ty, &names, &mut C11Declarations::default())
             .map_err(|why| walk.refused(why))
@@ -158,11 +166,26 @@ fn cpp_parameter(id: &str) -> String {
     format!("param_{id}")
 }
 
-/// The struct the unit of the union `union` declares, named from the global
-/// namespace ([`union_unit_type`]), whatever namespace the unit that names it
-/// is written in.
+/// The struct the unit of the record `record` declares, named from the global
+/// namespace ([`event_schema_payload_type`]), whatever namespace the unit that
+/// names it is written in, in the heap's storage where it holds a text, a byte
+/// string or a list.
+pub(super) fn cpp_record_type(record: &ScopedRecord) -> String {
+    format!(
+        "::{}{}",
+        event_schema_payload_type(&record.name, Language::Cpp),
+        cpp_storage_arguments(record_holds_storage(record), CPP_STORAGE)
+    )
+}
+
+/// The struct the unit of the union `union` declares, named as
+/// [`cpp_record_type`] names a record's.
 fn cpp_union_type(union: &ScopedUnion) -> String {
-    format!("::{}", union_unit_type(&union.name, Language::Cpp))
+    format!(
+        "::{}{}",
+        union_unit_type(&union.name, Language::Cpp),
+        cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+    )
 }
 
 /// The alternative of the case `variant` of the union `union`: the struct of
@@ -660,8 +683,8 @@ impl CanonicalForm for CppReading {
             .map(|(id, value)| (event_schema_field_ident(&id, Language::Cpp), value))
             .collect();
         let built = format!(
-            "::{}{{{}}}",
-            event_schema_payload_type(&record.name, Language::Cpp),
+            "{}{{{}}}",
+            cpp_record_type(record),
             cpp_positional_init(&members)
         );
         if members.is_empty() {
@@ -877,7 +900,7 @@ impl TemplateSpelling for CppSpelling {
 
     fn field(&self, at: &CppAt, record: &ScopedRecord, id: &str, _ty: &ValueType) -> CppAt {
         let member = event_schema_field_ident(id, Language::Cpp);
-        let payload = event_schema_payload_type(&record.name, Language::Cpp);
+        let payload = cpp_record_type(record);
         CppAt {
             expr: format!("{}.{member}", at.expr),
             cpp: format!("decltype({payload}::{member})"),
@@ -912,9 +935,8 @@ impl TemplateSpelling for CppSpelling {
     /// text, or a byte string in hex. A text and a byte string compare as the
     /// literal they are, and are built as the runtime's bounded type of their
     /// bound (`OwnedText`, `OwnedBytes`; docs/adr/0086, section 7.4), whose
-    /// `literal` the compiler judges against it; a field of the schema unit
-    /// that holds a byte string in a `std::vector` takes the bounded one as the
-    /// vector it holds.
+    /// `literal` the compiler judges against it, the type the field of the
+    /// schema unit holds it in.
     fn literal(
         &self,
         text: &str,
@@ -1047,7 +1069,7 @@ impl TemplateSpelling for CppSpelling {
         record: &ScopedRecord,
         fields: Vec<(String, String)>,
     ) -> String {
-        let payload = event_schema_payload_type(&record.name, Language::Cpp);
+        let payload = cpp_record_type(record);
         let members: Vec<(String, String)> = fields
             .into_iter()
             .map(|(id, value)| (event_schema_field_ident(&id, Language::Cpp), value))

@@ -58,9 +58,11 @@ using ::SCE::Forge::CodecError;
 using ::SCE::Forge::SceCursor;
 
 /// The storage a generated codec holds a composed entry's elements in
-/// (docs/adr/0086, section 16.12), and the types it holds a text and a list in.
+/// (docs/adr/0086, section 16.12), and the types it holds a text, a byte string
+/// and a list in. A record and a union that hold one are named in it too.
 using Storage = ::SCE::Forge::Heap;
 template <std::size_t Max> using OwnedText = ::SCE::Forge::OwnedText<Max, Storage>;
+template <std::size_t Max> using OwnedBytes = ::SCE::Forge::OwnedBytes<Max, Storage>;
 template <typename T, std::size_t Max> using OwnedList = ::SCE::Forge::OwnedList<T, Max, Storage>;
 
 using Value = ::SCE::Generated::CodecCborComposed::CodecCborComposed;
@@ -71,11 +73,11 @@ using Color = ColorUnit::CborComposedColor;
 namespace CodeUnit = ::SCE::Generated::CborComposedCode;
 using Code = CodeUnit::CborComposedCode;
 using Point = ::SCE::Generated::CborComposedPoint::CborComposedPointPayload;
-using Reading = ::SCE::Generated::CborComposedReading::CborComposedReadingPayload;
-using Revised = ::SCE::Generated::CborComposedRevised::CborComposedRevisedPayload;
-using Card = ::SCE::Generated::CborComposedCard::CborComposedCardPayload;
-using Batch = ::SCE::Generated::CborComposedBatch::CborComposedBatchPayload;
-using Choice = ::SCE::Generated::CborComposedChoice::CborComposedChoice;
+using Reading = ::SCE::Generated::CborComposedReading::CborComposedReadingPayload<Storage>;
+using Revised = ::SCE::Generated::CborComposedRevised::CborComposedRevisedPayload<Storage>;
+using Card = ::SCE::Generated::CborComposedCard::CborComposedCardPayload<Storage>;
+using Batch = ::SCE::Generated::CborComposedBatch::CborComposedBatchPayload<Storage>;
+using Choice = ::SCE::Generated::CborComposedChoice::CborComposedChoice<Storage>;
 
 // docs/adr/0101, section 5.3: a composed entry is held in the type a schema unit
 // holds it in, and lent; a number is presented by value, a text within its
@@ -237,7 +239,7 @@ Choice choice(const Json &v) {
     }
     if (variant == "card") {
         Card card{};
-        card.token = hex(record.at("token"));
+        card.token = OwnedBytes<4>::make(hex(record.at("token"))).value();
         card.amount = integer<std::uint32_t>(record.at("amount"));
         return Choice{Choice::Card{card}};
     }
@@ -414,14 +416,11 @@ void what_is_no_value_of_the_type_is_refused_by_the_name_of_its_class() {
     }
 }
 
-/// The `card` case of a token of `len` bytes, which the card's unit holds in a
-/// `std::vector` and its type bounds at four.
-Choice card_of(std::uint8_t len) {
+/// The `card` case of a token of four bytes, the most its type bounds it at,
+/// which the card's unit holds.
+Choice card_at_its_bound() {
     Card card{};
-    for (std::uint8_t b = 1; b <= len; ++b) {
-        card.token.push_back(b);
-    }
-    card.amount = 0;
+    card.token = OwnedBytes<4>::literal({1, 2, 3, 4});
     return Choice{Choice::Card{card}};
 }
 
@@ -439,15 +438,6 @@ void a_value_its_types_hold_and_no_encoding_carries_is_refused_before_a_byte() {
     const std::pair<const char *, void (*)(Parts &)> changes[] = {
         {"no flag, below the lower count 1", [](Parts &p) { p.flags = OwnedList<bool, 2>{}; }},
         {"no union in choices, below the lower count 1", [](Parts &p) { p.choices = OwnedList<Choice, 3>{}; }},
-        {"a card of a long token in choice", [](Parts &p) { p.choice = card_of(5); }},
-        {"a card of a long token in maybe", [](Parts &p) { p.maybe = card_of(5); }},
-        {"a card of a long token in choices",
-         [](Parts &p) {
-             p.choices = OwnedList<Choice, 3>{};
-             const bool idle = p.choices.push(Choice{Choice::Idle{}});
-             const bool card = p.choices.push(card_of(5));
-             CHECK(idle && card, "within the bound of three");
-         }},
     };
     for (const auto &[why, change] : changes) {
         Parts p = smallest;
@@ -456,10 +446,13 @@ void a_value_its_types_hold_and_no_encoding_carries_is_refused_before_a_byte() {
         CHECK(refused == std::optional<CodecError>(CodecError::CborOutOfRange), why);
         CHECK(untouched, std::string(why) + ": the encode wrote before it refused");
     }
-    // A token at its bound has an encoding.
+    // A token at its bound has an encoding, and one past it is no value of the
+    // card's type.
     Parts p = smallest;
-    p.choice = card_of(4);
+    p.choice = card_at_its_bound();
     CHECK(made(p).encode_to_vec().has_value(), "a token at its bound is written");
+    static_assert(std::is_same<decltype(Card::token), OwnedBytes<4>>::value, "a token is held to its bound");
+    CHECK(!OwnedBytes<4>::make(Bytes{1, 2, 3, 4, 5}).has_value(), "a token past its bound is no token");
 }
 
 void a_nan_is_written_as_the_one_half_precision_nan() {

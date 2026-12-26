@@ -118,7 +118,7 @@ pub(super) fn render_test_template_c11(
     walk.refuse_codec_messages(crate::generator::Language::C11)?;
     walk.refuse_unlowered_unions(&scope)?;
     walk.refuse_unread_enums(&scope)?;
-    let names = SchemaUnitNames { l: &l, imports };
+    let names = SchemaUnitNames::of_unit(&l, imports);
     let mut held = HeldTypes::default();
     let value_type = held.of(&walk, &l, imports, &names, &m.template_type)?;
     let mut parameters = Vec::new();

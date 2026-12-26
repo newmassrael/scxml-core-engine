@@ -56,21 +56,26 @@ using SCE::Test::Verdict;
 namespace Forms = SCE::Generated::UnionlessFormsConfiguration;
 namespace UnionForms = SCE::Generated::FormsConfiguration;
 
-using Order = SCE::Generated::OrderTaken::OrderTakenPayload;
-using Placed = SCE::Generated::OrderPlaced::OrderPlacedPayload;
-using Payment = SCE::Generated::OrderPayment::OrderPayment;
-using Card = SCE::Generated::CardPayment::CardPaymentPayload;
-using Voucher = SCE::Generated::VoucherPayment::VoucherPaymentPayload;
-using OrderLine = SCE::Generated::OrderLine::OrderLinePayload;
-using Customer = SCE::Generated::OrderCustomer::OrderCustomerPayload;
+// The storage the units of a test hold a message in (docs/adr/0086, section
+// 16.12).
+using Storage = SCE::Forge::Heap;
+using Order = SCE::Generated::OrderTaken::OrderTakenPayload<Storage>;
+using Placed = SCE::Generated::OrderPlaced::OrderPlacedPayload<Storage>;
+using Payment = SCE::Generated::OrderPayment::OrderPayment<Storage>;
+using Card = SCE::Generated::CardPayment::CardPaymentPayload<Storage>;
+using Voucher = SCE::Generated::VoucherPayment::VoucherPaymentPayload<Storage>;
+using OrderLine = SCE::Generated::OrderLine::OrderLinePayload<Storage>;
+using Customer = SCE::Generated::OrderCustomer::OrderCustomerPayload<Storage>;
 using Color = SCE::Generated::PaintColor::PaintColor;
-using Status = SCE::Generated::JobStatus::JobStatusPayload;
-using Extras = SCE::Generated::FormExtras::FormExtrasPayload;
+using Status = SCE::Generated::JobStatus::JobStatusPayload<Storage>;
+using Extras = SCE::Generated::FormExtras::FormExtrasPayload<Storage>;
 using Shape = SCE::Generated::ShapeKindOpen::ShapeKindOpen;
 
-// The types the schema units hold a bounded text and list in (docs/adr/0086,
-// section 7.4).
+// The types the schema units hold a bounded text, byte string and list in
+// (docs/adr/0086, section 7.4).
 using Lines = decltype(Order::lines);
+using OrderVoucher = decltype(Order::voucher_code);
+using VoucherCode = decltype(Voucher::voucher_code);
 using Sku = decltype(OrderLine::sku);
 using Note = decltype(Order::note)::value_type;
 using FullName = decltype(Customer::full_name);
@@ -119,7 +124,7 @@ Order order(std::vector<std::uint8_t> voucher) {
     made.priority = std::nullopt;
     made.customer.full_name = FullName::literal("Ada");
     made.customer.vip = true;
-    made.voucher_code = std::move(voucher);
+    made.voucher_code = held<OrderVoucher>(std::move(voucher));
     return made;
 }
 
@@ -150,7 +155,7 @@ std::vector<Payment> payments() {
     card.last4 = Last4::literal("4242");
     card.amount = 1;
     Voucher voucher{};
-    voucher.voucher_code = {0x00, 0xab, 0xff};
+    voucher.voucher_code = VoucherCode::literal({0x00, 0xab, 0xff});
     return {Payment{Payment::Card{card}}, Payment{Payment::Cash{}}, Payment{Payment::Voucher{voucher}}};
 }
 

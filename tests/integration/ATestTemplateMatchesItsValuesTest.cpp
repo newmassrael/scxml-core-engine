@@ -28,9 +28,11 @@
 
 namespace {
 
-using JobStatus = SCE::Generated::JobStatus::JobStatusPayload;
-using OrderLine = SCE::Generated::OrderLine::OrderLinePayload;
-using Card = SCE::Generated::CardPayment::CardPaymentPayload;
+// The storage the units of a test hold a message in (docs/adr/0086, section 16.12).
+using Storage = SCE::Forge::Heap;
+using JobStatus = SCE::Generated::JobStatus::JobStatusPayload<Storage>;
+using OrderLine = SCE::Generated::OrderLine::OrderLinePayload<Storage>;
+using Card = SCE::Generated::CardPayment::CardPaymentPayload<Storage>;
 using Color = SCE::Generated::PaintColor::PaintColor;
 
 namespace EveryMatcher = SCE::Generated::EveryMatcher;
@@ -268,7 +270,7 @@ TEST(ATestTemplate, AByteStringLiteralIsItsOctets) {
     EXPECT_EQ(voucher.voucher_code, (std::vector<std::uint8_t>{0x00, 0xff, 0x10, 0xa0}));
     EXPECT_TRUE(VoucherIs::match(voucher));
     auto other = voucher;
-    other.voucher_code[3] = 0xa1;
+    other.voucher_code = decltype(other.voucher_code)::literal({0x00, 0xff, 0x10, 0xa1});
     EXPECT_FALSE(VoucherIs::match(other));
 }
 

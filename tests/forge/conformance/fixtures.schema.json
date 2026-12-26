@@ -1410,7 +1410,7 @@
           "type": "string"
         },
         "type_name": {
-          "description": "The type the union's unit declares: its document's name in Pascal case, qualified by the fragment as any type of the fixture's unit is, and on C11 the typedef the unit's header declares.",
+          "description": "The type the union's unit declares: its document's name in Pascal case, qualified by the fragment as any type of the fixture's unit is, and on C11 the typedef the unit's header declares. In C++ it names the storage of what the union holds, where the unit is generic over it (docs/adr/0086, section 16.12); Rust reads that storage from the value.",
           "type": "string"
         }
       }

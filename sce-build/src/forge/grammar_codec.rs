@@ -18,7 +18,7 @@ use crate::forge::generator::{
 use crate::forge::grammar::{PathStep, PlanNode, PlanPoint, SiteAction, TextPlan, END};
 use crate::forge::model::{CodecModel, GrammarTokenValue, SceType};
 use crate::forge::schema_unit_type::{
-    rust_enum_type, rust_holds_storage, rust_payload_path, rust_scope_type, rust_storage_arguments,
+    holds_storage, rust_enum_type, rust_payload_path, rust_scope_type, rust_storage_arguments,
     rust_union_path,
 };
 use crate::forge::value_type::{ScopedCase, ScopedUnion, TypeScope, ValueType};
@@ -58,7 +58,7 @@ pub fn render_rust(
         options,
     };
     let arms = binder.arms(&plan, root).map_err(refused)?;
-    let generic = rust_holds_storage(root, &scope);
+    let generic = holds_storage(root, &scope);
     let l = LangCtx::new(Language::Rust, imports);
     let mut ctx = l.base_context(&m.name);
     ctx.insert("codec_name".into(), m.name.clone().into());

@@ -1444,7 +1444,13 @@ impl ComposedSpelling for C11Composed<'_> {
     // made by a function of the machine, one arm per case binding a pointer
     // to the unit's record of the case, as an adapter maps a union across a
     // call ([`c11_union_crossing`]).
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
+        let document = &union.name;
         let unit =
             crate::forge::generator::union_unit_type(document, crate::generator::Language::C11);
         let ty = self.union_type(document);

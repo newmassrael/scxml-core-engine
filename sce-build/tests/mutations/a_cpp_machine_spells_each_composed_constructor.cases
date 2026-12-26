@@ -26,8 +26,8 @@ mutation_oracles sce-build/src/forge/composed_lowering/cpp.rs sce-build/src/forg
 # A list is held in a type one past its bound (section 7.4).
 mutation_case "a C++ list is held past its bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/cpp.rs",
-     r'''    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {CPP_STORAGE}>")''',
-     r'''    format!("{CPP_FORGE}::OwnedList<{elem}, {}, {CPP_STORAGE}>", max + 1)''')
+     r'''    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {storage}>")''',
+     r'''    format!("{CPP_FORGE}::OwnedList<{elem}, {}, {storage}>", max + 1)''')
 PY
 
 # A list is read past its bound (section 4.1).

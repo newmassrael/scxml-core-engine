@@ -48,6 +48,13 @@ inline constexpr {{ json_schema_array }} JSON_SCHEMA{ {{ json_schema_chars }} };
 /// A value of `{{ union_name }}`: exactly one case, told apart by its tag `{{ tag }}`, a value of
 /// `{{ kind_type }}`. Each case is the alternative of its own struct, so two cases that hold one record
 /// stay two types, and a value is built only whole, from the alternative of its case.
+{% if cpp_generic %}
+{# docs/adr/0086, section 16.12: the storage has no default, so a holder says
+   whether the value lies in place or grows on the heap. #}
+/// `SceStorage` is the storage every text, byte string and list of a case's record lies in:
+/// `::SCE::Forge::Inline`, in the value itself, or `::SCE::Forge::Heap`, on the heap. Both hold the same bounds.
+template <typename SceStorage>
+{% endif %}
 struct {{ union_type }} {
 {% for c in cases %}
 {% if c.record %}

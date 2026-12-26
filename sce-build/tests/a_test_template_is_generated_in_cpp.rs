@@ -169,7 +169,9 @@ fn every_matcher_is_spelled_over_the_schemas_record() {
         "#include \"elapsed_at_most.h\"",
         // A text's length is counted in characters by the profile's runtime.
         "#include \"test/Length.h\"",
-        "using Value = SCE::Generated::JobStatus::JobStatusPayload;",
+        // The record holds a text and a list, so it is named in the storage a
+        // test holds a message in (docs/adr/0086, section 16.12).
+        "using Value = SCE::Generated::JobStatus::JobStatusPayload<::SCE::Forge::Heap>;",
         "[[maybe_unused]] const uint32_t &param_limit",
         // value-list of a specific value and an inclusive range.
         "((value.elapsed_ms == 1) || ((value.elapsed_ms >= 10) && (value.elapsed_ms <= param_limit)))",
@@ -211,10 +213,12 @@ fn a_specific_templates_value_is_its_record_in_declared_order() {
     let report = header_of(&profile_dir(), "job_report");
     assert!(
         report.contains(
-            "return SCE::Generated::JobStatus::JobStatusPayload{/*elapsed_ms=*/0, \
+            "return ::SCE::Generated::JobStatus::JobStatusPayload<::SCE::Forge::Heap>{\
+             /*elapsed_ms=*/0, \
              /*note=*/::SCE::Forge::OwnedText<32, ::SCE::Forge::Heap>::literal(\"started on \
              time\"), \
-             /*codes=*/decltype(SCE::Generated::JobStatus::JobStatusPayload::codes)::literal({7}), \
+             /*codes=*/decltype(::SCE::Generated::JobStatus::JobStatusPayload<\
+             ::SCE::Forge::Heap>::codes)::literal({7}), \
              /*tag=*/std::nullopt, /*retry=*/std::nullopt, /*count=*/1};"
         ),
         "{report}"
@@ -234,7 +238,8 @@ fn a_specific_templates_value_is_its_record_in_declared_order() {
         "(value.retry.has_value() && ((*value.retry) == 2))",
         "(value.count == 4294967295)",
         "/*note=*/param_note",
-        "decltype(SCE::Generated::JobStatus::JobStatusPayload::codes)::literal({param_code, 255})",
+        "decltype(::SCE::Generated::JobStatus::JobStatusPayload<::SCE::Forge::Heap>::codes)\
+         ::literal({param_code, 255})",
         "/*retry=*/2",
         "/*count=*/4294967295",
     ] {
@@ -250,10 +255,12 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
     let exact = header_of(&imports_dir(), "order_line_exact");
     for part in [
         "#include \"quantity_two.h\"",
-        "(value.color == decltype(SCE::Generated::OrderLine::OrderLinePayload::color)::Red)",
+        "(value.color == decltype(::SCE::Generated::OrderLine::OrderLinePayload<\
+         ::SCE::Forge::Heap>::color)::Red)",
         "SCE::Generated::QuantityTwo::match(value.quantity)",
         "/*quantity=*/SCE::Generated::QuantityTwo::value()",
-        "/*color=*/decltype(SCE::Generated::OrderLine::OrderLinePayload::color)::Red",
+        "/*color=*/decltype(::SCE::Generated::OrderLine::OrderLinePayload<::SCE::Forge::Heap>\
+         ::color)::Red",
     ] {
         assert!(exact.contains(part), "`{part}` is not in:\n{exact}");
     }
@@ -333,7 +340,7 @@ fn a_template_that_reaches_a_union_is_generated_on_cpp() {
     assert!(circle.contains(&holds), "`{holds}` is not in:\n{circle}");
 
     let order = header_of(&imports_dir(), "order_placed_match");
-    let payment = "::SCE::Generated::OrderPayment::OrderPayment";
+    let payment = "::SCE::Generated::OrderPayment::OrderPayment<::SCE::Forge::Heap>";
     let c = CANONICAL;
     for needle in [
         format!("(::std::holds_alternative<{payment}::Card>(value.payment.cases) && ("),

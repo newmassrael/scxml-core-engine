@@ -904,10 +904,15 @@ impl ComposedSpelling for SwiftComposed<'_> {
     // (`swift_union_crossing`), a case that holds a record binding it, each arm
     // the machine's case of the same variant; every case is an arm, so the
     // `switch` is exhaustive. A closure called where the value stands.
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
         use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(document, Language::Swift);
-        let ty = self.union_type(document);
+        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Swift);
+        let ty = self.union_type(&union.name);
         let arms: Vec<String> = arms
             .iter()
             .map(|arm| {

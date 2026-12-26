@@ -2309,12 +2309,10 @@ pub(crate) fn algorithm_optional_spelled(
 /// The unit's struct is the record an algorithm reads, so it spells what an
 /// algorithm's record holds ([`algorithm_optional_spelled`]), and besides it a
 /// byte string on Rust, C++ and C11, where no algorithm's record holds one but
-/// the unit does: in the one type each of the three holds a byte string of its
-/// bound that may be absent in where a call of a seam carries it (docs/adr/0212,
-/// the order of work, step 6): Rust's `Option` over the bounded bytes a present
-/// one is held in, C++'s [`cpp_optional_bytes_type`] and C11's struct over the
-/// buffer of its bound ([`LangCtx::c11_codec_optional`]). Swift holds none in a
-/// unit yet, and refuses the field by name where the unit is rendered.
+/// the unit does: over the bytes of its bound a present one is held in, by Rust's
+/// `Option`, C++'s `std::optional` and C11's struct over the buffer of its bound
+/// ([`LangCtx::c11_codec_optional`]). Swift holds none in a unit yet, and
+/// refuses the field by name where the unit is rendered.
 pub(crate) fn schema_optional_spelled(lang: crate::generator::Language, elem: &SceType) -> bool {
     use crate::generator::Language;
     let unit_alone_holds_bytes = match lang {
@@ -2325,12 +2323,10 @@ pub(crate) fn schema_optional_spelled(lang: crate::generator::Language, elem: &S
         || algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(elem.clone()))
 }
 
-/// The type C++ holds a byte string that may be absent in, wherever a value of
-/// one is held whole: `std::optional` over the vector a present one is held in,
-/// its bound checked where it is written, as a present one's is. The one
-/// spelling a call of a seam that carries one (docs/adr/0212, the order of
-/// work, step 6) and a field of an event schema's unit share, so a value
-/// crosses between the two as it is.
+/// The type a call of a C++ seam holds a byte string that may be absent in
+/// (docs/adr/0212, the order of work, step 6): `std::optional` over the vector a
+/// present one is held in, its bound checked where the seam is called, as a
+/// present one's is.
 pub(crate) fn cpp_optional_bytes_type() -> String {
     optional_of(crate::generator::Language::Cpp, cpp_type(&SceType::Bytes))
         .expect("C++ wraps the type of the present value")
@@ -5330,25 +5326,51 @@ pub(crate) fn event_schema_payload_type(
     }
 }
 
-/// The type another document names the record the event-schema import `import`
-/// declares by, on `lang`: its payload struct ([`event_schema_payload_type`]),
-/// on Rust named in the storage of its holder, `::<SceStorage>`, where the record
-/// holds a collection and so is generic over it (docs/adr/0086, section 16.3).
-pub(crate) fn rust_unit_record_type(
-    import: &ImportContext,
-    lang: crate::generator::Language,
-) -> String {
-    let payload = event_schema_payload_type(&import.document_name, lang);
-    if lang != crate::generator::Language::Rust {
-        return payload;
-    }
+/// The Rust type another document names the record the event-schema import
+/// `import` declares by, its payload struct ([`event_schema_payload_type`]),
+/// named in the storage of its holder, `::<SceStorage>`, where the record holds a
+/// collection and so is generic over it (docs/adr/0086, section 16.3).
+pub(crate) fn rust_unit_record_type(import: &ImportContext) -> String {
+    let payload =
+        event_schema_payload_type(&import.document_name, crate::generator::Language::Rust);
     let holds = import
         .record_type
         .as_ref()
-        .is_some_and(crate::forge::schema_unit_type::rust_record_holds_storage);
+        .is_some_and(crate::forge::schema_unit_type::record_holds_storage);
     format!(
         "{payload}{}",
         crate::forge::schema_unit_type::rust_storage_arguments(holds)
+    )
+}
+
+/// The C++ type another document names the record the event-schema import
+/// `import` declares by, its payload struct ([`event_schema_payload_type`]),
+/// held in `storage` where the record holds a collection and so is declared
+/// over its storage (docs/adr/0086, section 16.12).
+pub(crate) fn cpp_unit_record_type(import: &ImportContext, storage: &str) -> String {
+    let holds = import
+        .record_type
+        .as_ref()
+        .is_some_and(crate::forge::schema_unit_type::record_holds_storage);
+    format!(
+        "{}{}",
+        event_schema_payload_type(&import.document_name, crate::generator::Language::Cpp),
+        crate::forge::schema_unit_type::cpp_storage_arguments(holds, storage)
+    )
+}
+
+/// The C++ type the union import `import` names, the struct its unit declares
+/// in its namespace, held in `storage` where a case's record holds a
+/// collection (docs/adr/0086, section 16.12).
+pub(crate) fn cpp_unit_union_type(import: &ImportContext, storage: &str) -> String {
+    let holds = import
+        .union_type
+        .as_ref()
+        .is_some_and(crate::forge::schema_unit_type::union_holds_storage);
+    format!(
+        "{}{}",
+        union_unit_type(&import.document_name, crate::generator::Language::Cpp),
+        crate::forge::schema_unit_type::cpp_storage_arguments(holds, storage)
     )
 }
 
@@ -5359,7 +5381,7 @@ pub(crate) fn rust_unit_union_type(import: &ImportContext) -> String {
     let holds = import
         .union_type
         .as_ref()
-        .is_some_and(crate::forge::schema_unit_type::rust_union_holds_storage);
+        .is_some_and(crate::forge::schema_unit_type::union_holds_storage);
     format!(
         "{}::{}{}",
         import.namespace,
@@ -5673,23 +5695,49 @@ pub fn import_type_scope(imports: &[ImportContext]) -> crate::forge::value_type:
 /// unit's language spells it ([`crate::forge::schema_unit_type::UnitNames`]):
 /// a scalar as every field of the unit spells it, a record as the payload type
 /// its event schema's own unit declares, which an algorithm's record names too
-/// ([`event_schema_payload_type`]).
+/// ([`event_schema_payload_type`]). `cpp_storage` is the storage a C++ value is
+/// held in ([`crate::forge::schema_unit_type::UnitNames::cpp_storage`]): the
+/// parameter of the unit a schema is rendered to, and the storage of a test's
+/// message where a test template holds one.
 struct SchemaUnitNames<'a> {
     l: &'a LangCtx,
     imports: &'a [ImportContext],
+    cpp_storage: &'static str,
+}
+
+impl<'a> SchemaUnitNames<'a> {
+    /// The names of the unit of a schema itself, whose values stand in the
+    /// storage the unit's parameter names.
+    fn of_unit(l: &'a LangCtx, imports: &'a [ImportContext]) -> Self {
+        Self {
+            l,
+            imports,
+            cpp_storage: crate::forge::composed_lowering::CPP_UNIT_STORAGE,
+        }
+    }
 }
 
 impl crate::forge::schema_unit_type::UnitNames for SchemaUnitNames<'_> {
     fn scalar(&self, ty: &SceType) -> String {
         self.l.type_name(ty).into_owned()
     }
-    // A Rust record generic over the storage of what it holds is named in the
-    // storage of the unit that holds it (docs/adr/0086, section 16.3).
+    // A Rust or a C++ record generic over the storage of what it holds is named
+    // in the storage of the unit that holds it (docs/adr/0086, sections 16.3 and
+    // 16.12).
     fn record(&self, alias: &str) -> Option<String> {
+        use crate::generator::Language;
         self.imports
             .iter()
             .find(|i| i.kind == "event-schema" && i.alias == alias)
-            .map(|i| rust_unit_record_type(i, self.l.lang))
+            .map(|i| match self.l.lang {
+                Language::Rust => rust_unit_record_type(i),
+                Language::Cpp => cpp_unit_record_type(i, self.cpp_storage),
+                Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::C11
+                | Language::Swift => event_schema_payload_type(&i.document_name, self.l.lang),
+            })
     }
     // The type the union's own unit declares, as the import line that brings
     // its unit into scope names it ([`forge_import_identity`]): Rust's
@@ -5709,7 +5757,7 @@ impl crate::forge::schema_unit_type::UnitNames for SchemaUnitNames<'_> {
             .find(|i| i.kind == "union" && i.alias == alias)
             .map(|i| match self.l.lang {
                 Language::Rust => rust_unit_union_type(i),
-                Language::Cpp => format!("{}::{}", i.namespace, i.type_name),
+                Language::Cpp => cpp_unit_union_type(i, self.cpp_storage),
                 Language::Go | Language::Python => format!("{}.{}", i.namespace, i.type_name),
                 // C has no namespace: the unit's typedef, named by its document
                 // (`<snake>_t`), which its `#include` declares.
@@ -5725,6 +5773,9 @@ impl crate::forge::schema_unit_type::UnitNames for SchemaUnitNames<'_> {
                 || alias.to_string(),
                 |i| filters::to_snake_case(i.document_name.clone()),
             )
+    }
+    fn cpp_storage(&self) -> &str {
+        self.cpp_storage
     }
 }
 
@@ -6088,7 +6139,7 @@ fn render_event_schema(
     // case name`. The existing fixture never showed it because its one field
     // was already `payload_byte`. Found 2026-09-17 by a conformance fixture
     // with camelCase fields, which is what such a fixture is for.
-    let names = SchemaUnitNames { l: &l, imports };
+    let names = SchemaUnitNames::of_unit(&l, imports);
     let mut c11_composites = crate::forge::schema_unit_type::C11Declarations::default();
     let fields: Vec<serde_json::Value> = m
         .fields
@@ -6112,10 +6163,11 @@ fn render_event_schema(
                 (SceType::String, Some(bound)) => Some(bound),
                 _ => None,
             };
-            // ... and a `bytes` field on Rust in the one byte-string type of its
-            // bound, `SceBytes<N>`, the type a machine holds the same bytes in
-            // and a composition holds a byte string in (docs/adr/0086, section
-            // 7.4), so a record crosses between the two as it is.
+            // ... and a `bytes` field on Rust and C++ in the one byte-string type
+            // of its bound, `SceBytes<N, S>` and `OwnedBytes<N, S>`, the type a
+            // machine holds the same bytes in and a composition holds a byte
+            // string in (docs/adr/0086, section 7.4), so a record crosses between
+            // the two as it is.
             let bytes_bound = match (f.sce_type.present_type(), f.max_size) {
                 (SceType::Bytes, Some(bound)) => Some(bound),
                 _ => None,
@@ -6133,9 +6185,19 @@ fn render_event_schema(
                 .into(),
                 (None, None) => resolved.clone(),
             };
-            let cpp_type: std::borrow::Cow<'static, str> = match text_bound {
-                Some(bound) => crate::forge::composed_lowering::cpp_text_type(bound).into(),
-                None => resolved.clone(),
+            // Both in the storage the holder of the C++ struct names.
+            let cpp_type: std::borrow::Cow<'static, str> = match (text_bound, bytes_bound) {
+                (Some(bound), _) => crate::forge::composed_lowering::cpp_owned_text(
+                    bound,
+                    crate::forge::composed_lowering::CPP_UNIT_STORAGE,
+                )
+                .into(),
+                (None, Some(bound)) => crate::forge::composed_lowering::cpp_owned_bytes(
+                    bound,
+                    crate::forge::composed_lowering::CPP_UNIT_STORAGE,
+                )
+                .into(),
+                (None, None) => resolved.clone(),
             };
             // A byte string is held on C11 in the buffer of its bound beside the
             // length it holds, the type a `sce-static` statechart holds the same
@@ -6166,14 +6228,13 @@ fn render_event_schema(
                 ),
                 // A byte string, which no algorithm's slot of Rust or C++ holds,
                 // is held where it is present in the bytes of its bound a present
-                // field is on Rust, and on C++ in the type a call of a seam carries
-                // one in ([`schema_optional_spelled`]).
+                // field is ([`schema_optional_spelled`]).
                 EntryType::Optional {
                     elem: SceType::Bytes,
                 } if _lang == crate::generator::Language::Rust => l.optional_of(&rs_type),
                 EntryType::Optional {
                     elem: SceType::Bytes,
-                } if _lang == crate::generator::Language::Cpp => Some(cpp_optional_bytes_type()),
+                } if _lang == crate::generator::Language::Cpp => l.optional_of(&cpp_type),
                 EntryType::Optional { elem } => {
                     let held = algorithm_optional_type(
                         &l,
@@ -6183,7 +6244,7 @@ fn render_event_schema(
                     // A text the schema bounds is held, where it is present, in the
                     // buffer a present one is: the runtime's bounded text on Rust,
                     // which an algorithm's record reads as the `&str` it derefs to,
-                    // and on C++, which it reads as the `std::string` it holds.
+                    // and on C++, which it reads as a `std::string_view` of it.
                     Some(match (_lang, text_bound) {
                         (crate::generator::Language::Rust, Some(_))
                             if matches!(elem, SceType::String) =>
@@ -6518,6 +6579,14 @@ fn render_event_schema(
             .is_some_and(|ty| ty.contains(crate::forge::composed_lowering::CPP_FORGE))
     });
     ctx.insert("needs_bounded".into(), holds_bounded.into());
+    // docs/adr/0086, section 16.12: a C++ payload whose field names the storage
+    // of what it holds is declared over that storage, which its holder names.
+    let cpp_generic = fields.iter().any(|f| {
+        f["cpp_type"]
+            .as_str()
+            .is_some_and(|ty| ty.contains(crate::forge::composed_lowering::CPP_UNIT_STORAGE))
+    });
+    ctx.insert("cpp_generic".into(), cpp_generic.into());
     // The declaration of each bounded buffer the C11 struct holds a text in, a
     // field's own or one a composition holds, once per bound, under the guard
     // every header that declares it shares.
@@ -7000,12 +7069,12 @@ fn render_union_rust(
             "variant": variant,
             "kind": format!("{kind_type}::{ident}"),
             "view": view,
-            "record": record.map(|import| rust_unit_record_type(import, Language::Rust)),
+            "record": record.map(rust_unit_record_type),
             "generic": record.is_some_and(|import| {
                 import
                     .record_type
                     .as_ref()
-                    .is_some_and(crate::forge::schema_unit_type::rust_record_holds_storage)
+                    .is_some_and(crate::forge::schema_unit_type::record_holds_storage)
             }),
         }));
     }
@@ -7152,7 +7221,9 @@ fn render_union_go(
 /// named as the union's own struct, which C++ refuses as a member, is refused
 /// by name rather than left to the compiler. Two variants are two
 /// alternatives: the tag's enum declares no two that PascalCase spells alike
-/// (docs/adr/0213, D9).
+/// (docs/adr/0213, D9). A union whose case holds a record of a collection is
+/// declared over the storage of what it holds, as the record is
+/// (docs/adr/0086, section 16.12).
 fn render_union_cpp(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -7161,7 +7232,7 @@ fn render_union_cpp(
 ) -> Result<String, ForgeError> {
     use crate::forge::composed_lowering::{
         cpp_case_ident, cpp_case_read, CPP_CASE_VALUE, CPP_UNION_CASES, CPP_UNION_KIND,
-        CPP_UNREACHED,
+        CPP_UNIT_STORAGE, CPP_UNREACHED,
     };
     use crate::generator::Language;
     let unit = UnionUnit::read(m, imports)?;
@@ -7203,9 +7274,8 @@ fn render_union_cpp(
                 )
             ),
             "proven": cpp_case_read(variant),
-            "record": record.map(|import| {
-                format!("::{}", event_schema_payload_type(&import.document_name, Language::Cpp))
-            }),
+            "record": record
+                .map(|import| format!("::{}", cpp_unit_record_type(import, CPP_UNIT_STORAGE))),
         }));
     }
     let l = LangCtx::new(Language::Cpp, imports);
@@ -7227,6 +7297,10 @@ fn render_union_cpp(
     ctx.insert("case_value".into(), CPP_CASE_VALUE.into());
     ctx.insert("unreached".into(), CPP_UNREACHED.into());
     ctx.insert("cpp_type_includes".into(), serde_json::json!(includes));
+    ctx.insert(
+        "cpp_generic".into(),
+        crate::forge::schema_unit_type::union_holds_storage(&unit.union).into(),
+    );
     ctx.insert("cases".into(), serde_json::json!(cases));
     l.render(env, "union", ctx)
 }
@@ -53133,7 +53207,10 @@ fn record_field_inits(
 /// by the value struct of the package its import binds, Swift by the enum of
 /// its module, Python by the class of the module its import binds and C11 by
 /// the typedef its header declares, as a schema unit names it
-/// (`SchemaUnitNames::union`; [`union_unit_type`]).
+/// (`SchemaUnitNames::union`; [`union_unit_type`]). A Rust or a C++ union
+/// whose case holds a collection is generic over its storage, and the algorithm
+/// names it in its own, as it does a record (docs/adr/0086, sections 16.3 and
+/// 16.12).
 fn algorithm_union_type(
     l: &LangCtx,
     imports: &[ImportContext],
@@ -53148,7 +53225,15 @@ fn algorithm_union_type(
                  before a backend renders it"
             ))
         })?;
-    Ok(union_unit_type(&import.document_name, l.lang))
+    let holds = import
+        .union_type
+        .as_ref()
+        .is_some_and(crate::forge::schema_unit_type::union_holds_storage);
+    Ok(format!(
+        "{}{}",
+        union_unit_type(&import.document_name, l.lang),
+        crate::forge::schema_unit_type::algorithm_storage_arguments(l.lang, holds)
+    ))
 }
 
 /// The type the unit of the union document `document` declares, as a unit of
@@ -55103,12 +55188,13 @@ fn lower_text_write(
                     crate::forge::composed_lowering::RUST_STORAGE
                 ),
                 Language::C11 => c11_text_whole(ctx.wholes, bound, &literal),
-                // The schema unit's `OwnedText` (docs/adr/0086, section 7.4),
-                // built from the literal by a construction the compiler judges
-                // against the bound, as the build judged it here.
+                // The schema unit's `OwnedText` in the algorithm's storage
+                // (docs/adr/0086, sections 7.4 and 16.12), built from the literal
+                // by a construction the compiler judges against the bound, as the
+                // build judged it here.
                 Language::Cpp => format!(
                     "{}::literal({})",
-                    crate::forge::composed_lowering::cpp_text_type(bound),
+                    crate::forge::composed_lowering::cpp_algorithm_text(bound),
                     expr::cpp_literal_elements(rhs, false)
                         .flatten()
                         .unwrap_or(literal)
@@ -55248,7 +55334,7 @@ fn widened_text(
         Language::C11 => c11_text_whole(wholes, bound, text),
         Language::Cpp => format!(
             "{}({text})",
-            crate::forge::composed_lowering::cpp_text_type(bound)
+            crate::forge::composed_lowering::cpp_algorithm_text(bound)
         ),
         Language::Go | Language::Python | Language::Kotlin | Language::Swift => text.to_string(),
     }

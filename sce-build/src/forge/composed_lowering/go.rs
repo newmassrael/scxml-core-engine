@@ -1009,8 +1009,13 @@ impl ComposedSpelling for GoComposed<'_> {
     // binding it through the unit's `Proven<Case>()`; Go holds a `switch` to
     // no case, so a value in none panics after it rather than make the zero
     // struct. A function literal, so the value stands where an expression does.
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
-        let ty = self.union_type(document);
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
+        let ty = self.union_type(&union.name);
         let cases: String = arms
             .iter()
             .map(|arm| {
@@ -1033,7 +1038,7 @@ impl ComposedSpelling for GoComposed<'_> {
         Some(format!(
             "func() {ty} {{ switch {tag} {{ {cases}}}; panic(\"a value of {} is in no case of \
              its tag\") }}()",
-            crate::filters::escape_go(document.to_string())
+            crate::filters::escape_go(union.name.clone())
         ))
     }
 

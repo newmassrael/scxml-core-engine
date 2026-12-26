@@ -17,26 +17,48 @@
 //! which copies a list by value at every depth.
 
 use super::*;
+use crate::forge::schema_unit_type::{cpp_storage_arguments, union_holds_storage};
 
 /// The namespace of the forge runtime's bounded types and checked
 /// constructions (`sce/forge/bounded.h`, `sce/forge/algorithm.h`).
 pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
 
-/// The storage every bounded value of generated C++ holds its elements in
-/// (docs/adr/0086, section 16.12), the last argument of each of its types: the
-/// runtime's `Heap`, a `std::string` or a `std::vector` that grows to the bound.
+/// The storage a bounded value of a generated C++ machine, of a codec and of a
+/// test holds its elements in (docs/adr/0086, section 16.12), the last argument
+/// of each of its types: the runtime's `Heap`, a `std::string` or a
+/// `std::vector` that grows to the bound.
 pub(crate) const CPP_STORAGE: &str = "::SCE::Forge::Heap";
 
-/// The storage a generated C++ algorithm holds the lists and byte strings it
-/// builds and returns in (docs/adr/0086, section 16.12): the value itself, so
-/// a call allocates nothing.
-const CPP_ALGORITHM_STORAGE: &str = "::SCE::Forge::Inline";
+/// The storage a generated C++ algorithm holds the lists, texts and byte strings
+/// it builds and returns in, and names the records it reads and returns in
+/// (docs/adr/0086, section 16.12): the value itself, so a call allocates nothing.
+pub(crate) const CPP_ALGORITHM_STORAGE: &str = "::SCE::Forge::Inline";
+
+/// The storage parameter of a record or a union a C++ schema unit declares
+/// (docs/adr/0086, section 16.12): every list, text and byte string of it lies
+/// in the storage its holder names, and none is named by default.
+pub(crate) const CPP_UNIT_STORAGE: &str = "SceStorage";
+
+/// The type of a list of at most `max` values held in `elem`, in `storage`.
+pub(crate) fn cpp_owned_list(elem: &str, max: u32, storage: &str) -> String {
+    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {storage}>")
+}
+
+/// The type of a text of at most `max` bytes, in `storage`.
+pub(crate) fn cpp_owned_text(max: u32, storage: &str) -> String {
+    format!("{CPP_FORGE}::OwnedText<{max}, {storage}>")
+}
+
+/// The type of a byte string of at most `max` bytes, in `storage`.
+pub(crate) fn cpp_owned_bytes(max: u32, storage: &str) -> String {
+    format!("{CPP_FORGE}::OwnedBytes<{max}, {storage}>")
+}
 
 /// The type a generated C++ algorithm builds and returns a list of at most
 /// `max` values held in `elem` in, and the type an adapter hands one across a
 /// call in.
 pub(crate) fn cpp_algorithm_list(elem: &str, max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {CPP_ALGORITHM_STORAGE}>")
+    cpp_owned_list(elem, max, CPP_ALGORITHM_STORAGE)
 }
 
 /// The list `from`, a `Bounded`, with each element `item` of it copied by
@@ -58,32 +80,32 @@ pub(crate) fn cpp_algorithm_list_mapped(
 /// The type a generated C++ algorithm builds and returns a byte string of at
 /// most `max` bytes in.
 pub(crate) fn cpp_algorithm_bytes(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedBytes<{max}, {CPP_ALGORITHM_STORAGE}>")
+    cpp_owned_bytes(max, CPP_ALGORITHM_STORAGE)
 }
 
 /// The type a generated C++ algorithm holds a text of at most `max` bytes in: a
 /// local of the body, the text it builds, and the one it returns.
 pub(crate) fn cpp_algorithm_text(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedText<{max}, {CPP_ALGORITHM_STORAGE}>")
+    cpp_owned_text(max, CPP_ALGORITHM_STORAGE)
 }
 
 /// The type a C++ machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one C++ type.
 pub(crate) fn cpp_bounded_list(elem: &str, max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {CPP_STORAGE}>")
+    cpp_owned_list(elem, max, CPP_STORAGE)
 }
 
 /// The type a C++ machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_text_type(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedText<{max}, {CPP_STORAGE}>")
+    cpp_owned_text(max, CPP_STORAGE)
 }
 
 /// The type a C++ machine holds a byte string of at most `max` bytes in,
 /// every place alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_bytes_type(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedBytes<{max}, {CPP_STORAGE}>")
+    cpp_owned_bytes(max, CPP_STORAGE)
 }
 
 /// The C++ spellings of the walks, for the machine `machine` (section 7.1, the
@@ -839,9 +861,10 @@ impl ComposedSpelling for CppComposed<'_> {
 
     // A record's unit names its fields as the schema does
     // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
-    // number, a `bool`, a text, and a list or an optional value of them, in
-    // the types the machine holds them in (the runtime's `OwnedText`,
-    // `OwnedList`, `std::optional`), which a copy copies whole.
+    // number, a `bool`, a text, a byte string, and a list or an optional value
+    // of them, in the types the machine holds them in (the runtime's
+    // `OwnedText`, `OwnedBytes`, `OwnedList`, `std::optional`), in the storage
+    // the message's type names ([`CPP_STORAGE`]), so a copy copies each whole.
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {
         Some(format!(
             "{}.{}",
@@ -852,6 +875,17 @@ impl ComposedSpelling for CppComposed<'_> {
             )
         ))
     }
+    // A byte string that may be absent is one type in the unit and the machine,
+    // as one that is always there is, so it is copied whole and not element by
+    // element.
+    fn unit_optional_entry_bytes(
+        &self,
+        _max: u32,
+        held: &Held,
+        _machine_ty: &str,
+    ) -> Option<String> {
+        Some(self.copy_whole(held, false))
+    }
     // An element by the list's index, and the record of a case by the case's
     // proven read the union's unit declares, as an algorithm reads one
     // ([`cpp_unit_union_read`]).
@@ -860,15 +894,6 @@ impl ComposedSpelling for CppComposed<'_> {
     }
     fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
         Some(format!("{}.{}()", held.text, cpp_case_read(variant)))
-    }
-    // A unit holds a byte string that is one entry of its record in a
-    // `std::vector<uint8_t>`, which holds no bound, and the machine in the
-    // `OwnedBytes` of the field's bound. A message holds a value of its type,
-    // its bytes within the bound, so the bound's `make` answers it; one past
-    // it, which only a host's own adapter could hand the run, is a defect,
-    // and `value()` throws on it.
-    fn unit_entry_bytes(&self, max: u32, held: &Held) -> String {
-        format!("{}::make({}).value()", cpp_bytes_type(max), held.text)
     }
     // A conditional over every variant the machine's enum declares, each the
     // unit's variant of the same declared name, as a value of an enum crosses
@@ -906,11 +931,20 @@ impl ComposedSpelling for CppComposed<'_> {
     // operator per case, as a union crosses a call (`cpp_union_crossing`), the
     // one that holds a record binding it, each answering the machine's case
     // of the same variant; `std::visit` asks for every alternative, so a case
-    // either side gains is a build error.
-    fn unit_union(&self, held: &Held, document: &str, arms: &[UnitUnionArm]) -> Option<String> {
-        let unit =
-            crate::forge::generator::union_unit_type(document, crate::generator::Language::Cpp);
-        let ty = self.union_type(document);
+    // either side gains is a build error. The unit's union is named in the
+    // storage a message holds its values in ([`CPP_STORAGE`]).
+    fn unit_union(
+        &self,
+        held: &Held,
+        union: &ScopedUnion,
+        arms: &[UnitUnionArm],
+    ) -> Option<String> {
+        let unit = format!(
+            "{}{}",
+            crate::forge::generator::union_unit_type(&union.name, crate::generator::Language::Cpp),
+            cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+        );
+        let ty = self.union_type(&union.name);
         let operators: String = arms
             .iter()
             .map(|arm| {
@@ -2323,9 +2357,9 @@ mod tests {
     /// A list of records is widened element by element into the machine's
     /// structs, built by position with each member's name in a comment beside
     /// its value (docs/adr/0059, section 5), an enum chosen by the declared
-    /// name of the unit's variant, a byte string that is one entry of its
-    /// record made into the `OwnedBytes` of its bound, and every other value,
-    /// one runtime type in the unit and the machine, copied whole.
+    /// name of the unit's variant, and every other value, a text, a byte string
+    /// or a list among them, one runtime type in the unit and the machine,
+    /// copied whole.
     #[test]
     fn a_cpp_message_is_made_from_its_units_value_field_by_field() {
         let held = held();
@@ -2349,9 +2383,7 @@ mod tests {
              -> MItemRecord { return MItemRecord{/*id=*/sceCopied.id, /*level=*/[&](const ",
             " &sceEnum) -> MLevelEnum { return sceEnum == ",
             " ? MLevelEnum::Low : MLevelEnum::High; }(sceCopied.level), /*due=*/sceCopied.due, \
-             /*blob=*/::SCE::Forge::OwnedBytes<4, \
-             ::SCE::Forge::Heap>::make(sceCopied.blob).value(), \
-             /*tags=*/sceCopied.tags}; })",
+             /*blob=*/sceCopied.blob, /*tags=*/sceCopied.tags}; })",
         ] {
             assert!(fields[0].1.contains(needle), "{needle} in {}", fields[0].1);
         }

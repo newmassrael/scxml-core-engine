@@ -71,8 +71,8 @@ use crate::forge::model::{
     RelationRewrite, RewriteCombine, RewriteTerm, SceType, ViewJoinKind, ViewModel,
 };
 use crate::forge::schema_unit_type::{
-    rust_enum_type, rust_holds_storage, rust_payload_path, rust_record_holds_storage,
-    rust_record_type, rust_scope_type, rust_unit_module,
+    holds_storage, record_holds_storage, rust_enum_type, rust_payload_path, rust_record_type,
+    rust_scope_type, rust_unit_module,
 };
 use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::generator::Language;
@@ -441,7 +441,7 @@ impl<'o> Converters<'o> {
                 "The atom of a record of '{}': its fields in the order its schema declares them.",
                 record.name
             ),
-            generic: rust_record_holds_storage(record),
+            generic: record_holds_storage(record),
             param: format!("record: &{}", rust_record_type(record, self.options)),
             ret: "Atom".to_string(),
             body: record_of(&fields),
@@ -475,7 +475,7 @@ impl<'o> Converters<'o> {
                 "The record of '{}' an atom is, each field of the type the build proved it.",
                 record.name
             ),
-            generic: rust_record_holds_storage(record),
+            generic: record_holds_storage(record),
             param: format!("{param}: &Atom"),
             ret: rust_record_type(record, self.options),
             body: format!(
@@ -1169,7 +1169,7 @@ fn table_signature(
         .key
         .as_ref()
         .ok_or_else(|| format!("the table '{}' has no key", typing.name))?;
-    let mut generic = rust_holds_storage(key, types);
+    let mut generic = holds_storage(key, types);
     let mut params = vec![(
         "key".to_string(),
         format!("&{}", rust_scope_type(key, types, options)?),
@@ -1177,7 +1177,7 @@ fn table_signature(
     match &typing.row {
         Some(TableRow::Value(value)) => {
             let value_type = rust_scope_type(value, types, options)?;
-            generic |= rust_holds_storage(value, types);
+            generic |= holds_storage(value, types);
             params.push(("old".to_string(), format!("Option<&{value_type}>")));
             params.push(("new".to_string(), format!("Option<&{value_type}>")));
         }

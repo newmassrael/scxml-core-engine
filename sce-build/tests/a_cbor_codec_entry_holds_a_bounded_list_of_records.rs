@@ -385,12 +385,11 @@ fn the_cpp_map_is_printed_with_its_lists_of_records_that_hold_a_text() {
             "#include \"cbor_causal_entry.h\"",
             // The list is held in the type a schema unit holds it in
             // (docs/adr/0101, section 5.3), and lent.
-            "::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2, \
-             ::SCE::Forge::Heap> \
-             seen_{};",
+            "::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload<\
+             ::SCE::Forge::Heap>, 2, ::SCE::Forge::Heap> seen_{};",
             "[[nodiscard]] const \
-             ::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2, \
-             ::SCE::Forge::Heap>& \
+             ::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload<\
+             ::SCE::Forge::Heap>, 2, ::SCE::Forge::Heap>& \
              seen() const noexcept { return seen_; }",
             // A read past the bound is refused before any record is read.
             "if (*_len0 > 2) return ::SCE::Forge::CodecError::CborOutOfRange;",

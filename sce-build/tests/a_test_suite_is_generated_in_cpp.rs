@@ -198,7 +198,8 @@ fn a_configuration_reads_the_inputs_of_its_system_ports() {
 /// record of every form C++ holds generates a reader and a writer of each,
 /// which `tests/integration/ARecordReadsBackTheFormItWritesTest.cpp` compiles
 /// and round-trips; the one whose record holds a union reads and writes the
-/// union a case at a time.
+/// union a case at a time. A record and a union that hold a text, a byte string
+/// or a list are named in the heap's storage (docs/adr/0086, section 16.12).
 #[test]
 fn a_configuration_reads_a_record_of_every_form_it_holds() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -228,11 +229,12 @@ fn a_configuration_reads_a_record_of_every_form_it_holds() {
         "{\"green\", ::SCE::Generated::PaintColor::PaintColor::Green}",
         "::SCE::Test::FromCanonical::nullable(item_0)",
         "::SCE::Test::FromCanonical::optionalField(record_0, \"note\")",
-        "::SCE::Test::FromCanonical::bytes<decltype(::SCE::Generated::OrderTaken::OrderTakenPayload::\
-         voucher_code)>(",
+        "::SCE::Test::FromCanonical::bytes<decltype(::SCE::Generated::OrderTaken::OrderTakenPayload<\
+         ::SCE::Forge::Heap>::voucher_code)>(",
         "::SCE::Test::FromCanonical::elements(::SCE::Test::FromCanonical::field(record_0, \"flags\", \
          \"form_extras.flags\"), 1u, 2u, \"form_extras.flags\")",
-        "decltype(::SCE::Generated::FormExtras::FormExtrasPayload::grid)::value_type::value_type",
+        "decltype(::SCE::Generated::FormExtras::FormExtrasPayload<::SCE::Forge::Heap>::grid)\
+         ::value_type::value_type",
         "return ::std::nullopt;",
     ] {
         assert!(forms.contains(needle), "`{needle}` in\n{forms}");
@@ -251,7 +253,7 @@ fn a_configuration_reads_a_record_of_every_form_it_holds() {
     let files = generate(&union)
         .unwrap_or_else(|e| panic!("the configuration with a union generates on C++: {e:?}"));
     let with_union = &files[0].1;
-    let payment = "::SCE::Generated::OrderPayment::OrderPayment";
+    let payment = "::SCE::Generated::OrderPayment::OrderPayment<::SCE::Forge::Heap>";
     for needle in [
         format!(
             "[&]() -> {payment} {{ const ::SCE::Test::FromCanonical::CanonicalCase union_0 = \
@@ -260,7 +262,8 @@ fn a_configuration_reads_a_record_of_every_form_it_holds() {
              \"order_placed.payment\"); if (union_0.variant() == \"card\") {{ const \
              ::SCE::Saved::JsonValue &case_0 = union_0.value(); return {payment}{{{payment}::Card{{"
         ),
-        "decltype(decltype(::SCE::Generated::OrderPlaced::OrderPlacedPayload::payment)::Card::value)"
+        "decltype(decltype(::SCE::Generated::OrderPlaced::OrderPlacedPayload<::SCE::Forge::Heap>\
+         ::payment)::Card::value)"
             .to_string(),
         format!(
             "if (union_0.variant() == \"cash\") {{ \
