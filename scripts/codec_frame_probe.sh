@@ -72,9 +72,9 @@
 # Every walk out of line of the x86_64 image is read for its loop besides
 # (docs/adr/0225, D7, thirteenth amendment): its code calls the judgement of an
 # entry, or the rank of one, at one place, so the loop stands in it once. A
-# test in the loop that is true in the first turn only makes the compiler take
-# that turn out of it, and the walk holds the read, the judgement and the show
-# of an entry twice.
+# state of the loop that the first turn alone finds as it is makes the compiler
+# take that turn out of it, and the walk holds the read, the judgement and the
+# show of an entry twice.
 #
 # Sixteen more read the chains of the walks set
 # (`sce_codec_frame_walks_*_decode`, fifth amendment of 2026-12-20), the
@@ -90,8 +90,7 @@
 # are where no view keeps a body: which bodies a view keeps, and where, is data
 # its read hands the walk (docs/adr/0225, D7, amendment of 2026-12-25). The four
 # are handed an input, so each names a walk of its own, and it holds them to
-# two: the three that state an admission, whose equal functions the compiler
-# folds, and the one that states none. It holds that the image holds
+# one instance each. It holds that the image holds
 # no read of a body generic over that hook either, and prints, at both
 # profiles, each instance of the walker, the admission's judgement, the
 # known entry's answer and the reads and judgements of a body, with its bytes.
@@ -573,15 +572,14 @@ DOCUMENT_WALKERS='^sce_forge_runtime::chain::walk_chain_with::<.*::Documented>, 
 # images 5,792 to 8,048 bytes larger.
 #
 # `WALKS_WALK` reads every walk handed `Observer`, whatever the type of the walk
-# is called. It is held to three: the one above and two over
+# is called. It is held to five, by type: the one above and four over
 # `codec_walks_handed_entry`. That entry is handed an input, so its walk is a
 # type of each chain (`CodecWalksTwoAExtensionsWalk`), and its four chains ask
-# for four instances. The image holds one for the three that state an
-# admission and one for the one that states none, whose admission is a type of
-# its own. The three are one because the compiler folds functions of equal code
-# at both profiles (fat LTO, one unit); no linker reads the image, a static
-# library. So the count says that the three have equal code, and not that
-# they are asked for once: a build that leaves them apart holds two more.
+# for four instances. Each has one site, whose rule is a constant of its read,
+# so the compiler writes the site's places into the walk and no two of the four
+# are equal code (docs/adr/0225, D7, eleventh and fourteenth amendments). It was
+# held to three while a site made its rule anew: the three that state an
+# admission were equal code then, and the compiler folded them.
 #
 # And what the reading prints of each instance at both profiles: the walker, the
 # admission's judgement and its count of a rank (docs/adr/0225, D7, twelfth
@@ -616,7 +614,7 @@ held_walks=(
     'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
     'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'
     'walks of one entry, three chains keeping a body:'"$ENTRY_WALK"':1'
-    'walks handed an observer, equal ones folded:'"$WALKS_WALK"':3'
+    'walks handed an observer, one by type:'"$WALKS_WALK"':5'
     'judgements of an admission:'"$ADMISSION_JUDGE"':1'
     'reads of a body shown to a hook:'"$BODY_READS"':1'
     'judgements of a body no hook looks at:'"$BODY_JUDGES"':1'
@@ -815,10 +813,12 @@ fi
 # thirteenth amendment). The walk's body names one call that each turn makes
 # once: the walker's the judgement of an entry by a set (`admit_judged`), the
 # straight read's the rank of one (`rank_counted`). More of them in one walk
-# are copies of its loop, which the compiler makes where a test in the loop is
-# true in its first turn and in no later one ("is this the first entry
-# counted"): it takes that turn out, and the walk is nearly twice as large for a
-# test the later turns no longer make. The image read is the one at opt-level 3;
+# are copies of its loop, which the compiler makes where a state of the loop is
+# one thing in its first turn and another in every later one: the count of the
+# entries, asked whether this is the first, or whether the entry before declared
+# another, on a chain that ends on a flag (fourteenth amendment). It takes that
+# turn out, and the walk is nearly twice as large for a test the later turns no
+# longer make. The image read is the one at opt-level 3;
 # at opt-level s no turn is taken out. A walk of a chain that states no
 # admission makes neither call and says nothing. A call is read off its
 # relocation, whose symbol holds the function's name in either form a compiler
@@ -1155,10 +1155,10 @@ if (( refused || panicking || reaching || stopping || writes_refused || walks_re
         echo "codec_frame_probe: a message of many chains weighs other than $MESSAGE_BUDGET says, measured with $MEASURED_WITH: re-pin it in the commit that moved it and say there what the bytes bought, or what gave them back (docs/adr/0225, D7, eleventh amendment)" >&2
     fi
     if (( walks_refused )); then
-        echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by more than one instance of the walker for a hook, or the walks of the chains over one that is handed an input are no longer equal functions the compiler folds, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, whatever bodies its view keeps, which its read hands the walk as data of the set's one type, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20 and amendment of 2026-12-25)" >&2
+        echo "codec_frame_probe: the chains over an entry codec that is handed no input are walked by more than one instance of the walker for a hook, or the chains over one that is handed an input by other than one instance each, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, whatever bodies its view keeps, which its read hands the walk as data of the set's one type, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20 and amendment of 2026-12-25)" >&2
     fi
     if (( loops_refused )); then
-        echo "codec_frame_probe: a walk out of line holds its loop more than once; the compiler copies it where a test in it is true in its first turn alone, or alike in every turn: what the first entry asks for is held with the entry, in the keep's type, and is asked of that and not of the count (docs/adr/0225, D7, thirteenth amendment)" >&2
+        echo "codec_frame_probe: a walk out of line holds its loop more than once; the compiler copies it where a state of the loop is one thing in its first turn and another in every later one: what the first entry asks for is held with the entry, in the keep's type, and is asked of that and not of the count, and what an entry declares of the next is read in the turn that read the entry, or after the last turn (docs/adr/0225, D7, thirteenth and fourteenth amendments)" >&2
     fi
     if (( rules_refused )); then
         echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and its places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2

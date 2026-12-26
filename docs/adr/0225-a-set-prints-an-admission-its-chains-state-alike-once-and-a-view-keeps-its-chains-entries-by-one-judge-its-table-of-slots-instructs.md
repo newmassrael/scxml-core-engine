@@ -53,7 +53,7 @@
   question answered alike in every turn but the first holds the loop twice).
 - Amended: 2026-12-26 (D7, fourteenth amendment: a walk that is refused leaves its chain without judging how it ended,
   so no turn of its loop reads what the turn before it declared, the second state for which a compiler held the loop
-  twice).
+  twice; and the frame probe holds the walks of its set to five by type, where three was the compiler's fold).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -1010,9 +1010,10 @@ data the keep's slots already are for entries (`slots: &mut [&mut Maybe<E>]`), a
   change it. The image holds two: one for the three chains that state an admission, 1,100 bytes and 2,018, and one for
   the chain that states none, 488 and 947. The three are one because the compiler folds functions of equal code; the
   instrument is a static library, which no linker reads. A build that does not fold them holds one for each chain, and
-  so do chains whose entries' inputs are bound by different constants. The script holds the sixteen chains to three
-  instances, equal ones folded. A walk named by what it binds and not by its chain would make the three one by type; it
-  is not built.
+  so do chains whose entries' inputs are bound by different constants. The script held the sixteen chains to three
+  instances, equal ones folded, until 2026-12-26: three was the compiler's fold and no statement of the types, and it
+  holds five since (fourteenth amendment). A walk named by what it binds and not by its chain would make the three one
+  by type; it is not built.
 
 No verdict moves, and no byte a codec reads or writes. A body is read once, and the order of the refusals, of what a
 hook is shown and of what is kept stands. The generated text of a chain's read, of the set's bodies and of a codec that
@@ -1233,6 +1234,18 @@ of them are the first turn a second time.
   first refusal, and the reader of a refused frame has no byte left, so on such a frame it changed nothing. What an
   entry declares is now read in the turn that read the entry and, after the last turn, by the judgement of the end. No
   turn is handed it.
+- **What the script held of the four chains over an entry that is handed an input.** Four statements of the probe were
+  refused, and one of them stated a bound that was wrong. The walk of such a chain is a type of its chain, so the four
+  ask for an instance each (tenth amendment), and the script held the set's sixteen chains to three instances because
+  the compiler had folded three of those into one. It folded them while a site made its rule anew at each call and its
+  walk read it. Since the eleventh amendment a site hands its rule whole, as a constant of its read; a walk of one site
+  has that site's places written into it, and no two of the four are equal code. The set's five walks weigh 3,368 bytes
+  at thumbv7em where the three weighed 2,682, and 6,981 at the consumer's profile where they weighed 4,719. At the
+  consumer's profile two of the five hold their loop twice, and that part goes with this amendment. At thumbv7em none
+  does, and what they weigh more is what the constant costs a set of this shape: it was handed for a walk of many sites,
+  which gives bytes back. The script holds five, by type, which no compiler's fold moves. **Open, and not wanted now:**
+  a walk named by what it binds and not by its chain would make the three that state an admission one by type. The
+  consumer's image whose listing was read holds one chain of that shape, and nothing for it to share with.
 - **What it gives back.** By the listing 591 and 518 bytes in the two walks of that consumer, an estimate until it
   builds them. The first entry of a chain is read by the steps it was, so a frame of few entries is read in as many
   instructions.
@@ -1499,7 +1512,7 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
   type of keep (`the_chains_whose_views_keep_different_bodies_are_walked_by_one_instance`).
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, tenth amendment): the twelve chains of the walks set over
   one entry codec, three of them keeping a body and of two codecs, are walked by one instance of the walker, and its
-  sixteen chains by three once equal functions are folded.
+  sixteen chains by five, by type (three once equal functions were folded, until the fourteenth amendment).
 - `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, eleventh amendment): the place of a body is looked for
   once, whatever codecs read it (`the_place_of_a_body_is_looked_for_once_whatever_codecs_read_it`); a kept body is read
   at the address its view is kept at, over what the place held, and judged by no arm
