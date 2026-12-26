@@ -1494,11 +1494,12 @@ with the port types they read.
 
 A codec message type (§6.3, ADR 0102 §1.1) is parsed and checked on every backend and generated on those
 `codegen_matrix::CODEC_MESSAGE_BACKENDS` lists, Rust since ADR 0102's step 5: each record its record view derives is
-a unit `<name>_message`, and the configuration's unit declares the codec door of each codec type its system ports
-carry (§12.2). On every other backend a template whose type or a formal parameter's holds a codec's record view, a
-component that uses such a template, and a configuration whose system port carries a codec are refused by name
-(`generate/unsupported-feature`, naming the language), until ADR 0102's step 6 lifts the refusal for each. The
-TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) and refuses by name a positional or a
+a unit `<name>_message`, and the configuration's unit declares the codec door of each positional codec type its system
+ports carry (§12.2). A configuration whose system port carries a CBOR or a content-line codec is refused by name on
+Rust until ADR 0102's steps 5c and 5d. On every other backend a template whose type or a formal parameter's holds a
+codec's record view, a component that uses such a template, and a configuration whose system port carries a codec are
+refused by name (`generate/unsupported-feature`, naming the language), until ADR 0102's step 6 lifts the refusal for
+each. The TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) and refuses by name a positional or a
 grammar codec that no binding binds to a consumer's module, until its step 8.
 
 What a map hands the system adapter (§11.3, §11.6, docs/adr/0247, D12) is parsed and checked on every backend and
