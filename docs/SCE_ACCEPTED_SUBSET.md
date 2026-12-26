@@ -11727,7 +11727,10 @@ event's schema declares `optional<T>` (a delivery that lacks the key is another
 thing, refused as a field of the first revision a delivery lacks is), a variable or
 a record's field declared so (in a record variable, an optional record and a list's
 record alike), a pair of a `<donedata>` whose value is of an optional type, and a
-field of what the machine sent whose schema declares it so. `sce-codegen scenarios`
+field of what the machine sent whose schema declares it so. Inside a JSON object of no
+schema (`json_object[B, depth D, members K]`) no type says what stands, so a `null`
+there, at any depth, is a value of it and stands; the object itself is `null` only
+where it is optional. `sce-codegen scenarios`
 holds a scenario to that with its machine in hand (`--machine`, or a standard
 statechart by its library name) and refuses a `null` anywhere else —
 a variable of `int64`, a field every delivery carries, a host call's argument, the
@@ -12533,9 +12536,11 @@ points, as it reads the file, and then hands a step's data to the machine and co
 what it holds with no type in hand. Digits that are not two a byte are `bytes-hex`, at
 the `hex` member; with the machine in hand, a text where every type the place may hold
 is a byte string is `bytes-not-hex`, naming the hex form, and hex where none of them is
-`hex-not-bytes`. Until 2026-12 a scenario wrote a byte string as that Latin-1 text,
-which no reader could tell from a text, and a character past U+00FF in it stated a
-value no type holds; that spelling is the one `bytes-not-hex` refuses.
+`hex-not-bytes`, inside a JSON object of no schema too: a driver, which has no type in
+hand, would hand such a member as a byte string. Until 2026-12 a scenario wrote a byte
+string as that Latin-1 text, which no reader could tell from a text, and a character past
+U+00FF in it stated a value no type holds; that spelling is the one `bytes-not-hex`
+refuses.
 
 A scenario of a machine built from the values its deployment supplies
 (`<data sce:from="deployment">`, §2.15, "A value the deployment supplies") gives them in
