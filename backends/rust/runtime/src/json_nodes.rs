@@ -299,7 +299,8 @@ fn step_under<'a>(container: &Node, node: Option<&'a Node>) -> Option<&'a str> {
     (above == container.path.as_slice()).then_some(step.as_str())
 }
 
-/// `nodes` as an event's data carries a list of the library's record.
+/// `nodes` as an event's data carries a list of the library's record: each with
+/// the fields the record declares, in its order.
 pub fn to_data(nodes: Vec<Node>) -> Value {
     Value::Array(
         nodes
@@ -307,12 +308,12 @@ pub fn to_data(nodes: Vec<Node>) -> Value {
             .map(|node| {
                 Value::Object(vec![
                     (
-                        "kind".to_string(),
-                        Value::Text(node.kind.name().to_string()),
-                    ),
-                    (
                         "path".to_string(),
                         Value::Array(node.path.into_iter().map(Value::Text).collect()),
+                    ),
+                    (
+                        "kind".to_string(),
+                        Value::Text(node.kind.name().to_string()),
                     ),
                     ("text".to_string(), Value::Text(node.text)),
                 ])
@@ -380,12 +381,16 @@ mod tests {
         }
     }
 
+    /// The text of the library's document `file`.
+    fn library(file: &str) -> String {
+        let path = format!("{}/../../../stdlib/json/{file}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path).expect("a document of the library")
+    }
+
     /// The names of the variants a library enumeration declares, in the order
     /// of their numbers, which begin at 0.
     fn declared(file: &str) -> Vec<String> {
-        let path = format!("{}/../../../stdlib/json/{file}", env!("CARGO_MANIFEST_DIR"));
-        let document = std::fs::read_to_string(&path).expect("the library's enumeration");
-        document
+        library(file)
             .split("<sce:variant name=\"")
             .skip(1)
             .enumerate()
@@ -414,6 +419,27 @@ mod tests {
         let mut read = vec![READ_NONE, READ_COMPLETE];
         read.extend(Unread::ALL.map(Unread::name));
         assert_eq!(declared("json_read.scxml"), read);
+    }
+
+    /// A node's data holds the fields the library's record declares, in the
+    /// order it declares them, as the data of every record does. Red if a field
+    /// is added, renamed or moved on one side alone.
+    #[test]
+    fn the_fields_of_a_node_are_those_the_library_declares() {
+        let document = library("json_node.scxml");
+        let fields: Vec<&str> = document
+            .split("<data id=\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("a closed name").0)
+            .collect();
+        let Value::Array(items) = to_data(vec![node("a", NodeKind::Text, "x")]) else {
+            panic!("a list of nodes");
+        };
+        let [Value::Object(members)] = items.as_slice() else {
+            panic!("the one node: {items:?}");
+        };
+        let written: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(written, fields);
     }
 
     /// A container stands before what it holds, a member by its name as it is
